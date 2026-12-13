@@ -253,8 +253,9 @@ void encodeCommon(Records &r, const ShadowView &view, float scale) {
     void putInt(int32_t v) { r.batch.putInt(v); }
     int32_t addString(const std::string &s) { return r.batch.addString(s); }
   } out{r};
+  // React Native 0.89 changed AccessibilityProps::role from Role to std::optional<Role>; unset maps to Role::None (not sent on wire).
   a11y::encode(out, a11y::Fields{p.accessibilityState, p.accessibilityValue, p.accessibilityHint, p.accessibilityActions,
-      p.accessibilityLiveRegion, p.importantForAccessibility, p.role});
+      p.accessibilityLiveRegion, p.importantForAccessibility, p.role.value_or(Role::None)});
   if (!p.testId.empty()) {
     r.begin(kTestId);
     b.putInt(b.addString(p.testId));
@@ -365,10 +366,13 @@ void encodeProps(Batch &batch, Kind kind, const ShadowView &view, float fallback
         batch.putFloat(sanitize(static_cast<float>(sp.contentOffset.y) * scale));
       }
       int32_t alignment = 0;
-      switch (sp.snapToAlignment) {
-        case ScrollViewSnapToAlignment::Start: alignment = 1; break;
-        case ScrollViewSnapToAlignment::Center: alignment = 2; break;
-        case ScrollViewSnapToAlignment::End: alignment = 3; break;
+      // React Native 0.89 changed ScrollViewProps::snapToAlignment from ScrollViewSnapToAlignment to std::optional<...>.
+      if (sp.snapToAlignment.has_value()) {
+        switch (*sp.snapToAlignment) {
+          case ScrollViewSnapToAlignment::Start: alignment = 1; break;
+          case ScrollViewSnapToAlignment::Center: alignment = 2; break;
+          case ScrollViewSnapToAlignment::End: alignment = 3; break;
+        }
       }
       r.begin(kScrollSnap);
       batch.putInt(sp.pagingEnabled ? 1 : 0);

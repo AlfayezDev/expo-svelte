@@ -210,6 +210,14 @@ describe("headless Android config", () => {
     expect(once).toMatch(/fabricEnabled\n {10}\) \{\n[\s\S]*override fun getLaunchOptions\(\): android\.os\.Bundle\? =[\s\S]*\n {10}\}\)\n/);
     expect(applyMainActivity(once)).toBe(once);
   });
+  test("MainActivity (Expo SDK 59 / RN 0.89 without fabricEnabled arg) keeps navigation state idempotently", () => {
+    const sdk59Activity = activity.replace(",\n              fabricEnabled", "");
+    const once = applyMainActivity(sdk59Activity);
+    expect(once).toContain("expo.modules.svelteengine.NavigationState.saveTo(outState)");
+    expect(once).toContain('putString("navigation", json)');
+    expect(once).toMatch(/mainComponentName\n {10}\) \{\n[\s\S]*override fun getLaunchOptions\(\): android\.os\.Bundle\? =[\s\S]*\n {10}\}\)\n/);
+    expect(applyMainActivity(once)).toBe(once);
+  });
   test("MainActivity: a template without the expected shape fails with a message", () => {
     expect(() => applyMainActivity("class MainActivity : AppCompatActivity() {}")).toThrow("could not find the class, super.onCreate(null) and the ReactActivityDelegate in MainActivity.kt");
   });

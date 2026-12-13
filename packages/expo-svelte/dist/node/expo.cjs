@@ -1517,7 +1517,7 @@ function applyMainActivity(contents) {
   const stripped = contents.replace(blockPattern(activityBegin, activityEnd), "").replace(blockPattern(savedBegin, savedEnd), "").replace(blockPattern(warmBegin, warmEnd), "").replace(blockPattern(launchBegin, launchEnd), "");
   const classAnchor = /^class MainActivity : ReactActivity\(\) \{[ \t]*$/m.exec(stripped);
   const createAnchor = /^[ \t]*super\.onCreate\(null\)[ \t]*$/m.exec(stripped);
-  const delegateAnchor = /(fabricEnabled\s*\))\s*\{\s*\}/.exec(stripped);
+  const delegateAnchor = /((?:fabricEnabled|mainComponentName)\s*\))\s*\{\s*\}/.exec(stripped);
   if (!classAnchor || !createAnchor || !delegateAnchor || !(classAnchor.index < createAnchor.index && createAnchor.index < delegateAnchor.index)) {
     throw new Error("Svelte native could not find the class, super.onCreate(null) and the ReactActivityDelegate in MainActivity.kt");
   }
