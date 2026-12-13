@@ -41,13 +41,14 @@ function app(dependencies: Record<string, string> = {}) {
 describe("the three are in the registry, with what autolinking prints for them", () => {
   test("the Android entries: the ReactPackage, the codegen library name, and for hermes-intl the pure C++ TurboModule's CMake module", () => {
     expect(androidOf("react-native-quick-crypto")).toMatchObject({ packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()", libraryName: "QuickCrypto", componentDescriptors: [], cxxModuleCMakeListsModuleName: null, cxxModuleCMakeListsPath: null, cxxModuleHeaderName: null, isPureCxxDependency: false });
-    expect(androidOf("react-native-quick-base64")).toMatchObject({ packageImportPath: "import com.reactnativequickbase64.QuickBase64Package;", packageInstance: "new QuickBase64Package()", libraryName: "QuickBase64", componentDescriptors: [], cxxModuleCMakeListsPath: null });
+    expect(androidOf("react-native-quick-base64")).toMatchObject({ packageImportPath: null, packageInstance: null, libraryName: "QuickBase64Spec", componentDescriptors: [], cmakeListsPath: join(vendoredRoot("react-native-quick-base64"), "android/generated/jni/CMakeLists.txt"), cxxModuleCMakeListsModuleName: "react-native-quick-base64", cxxModuleCMakeListsPath: join(vendoredRoot("react-native-quick-base64"), "android/CMakeLists.txt"), cxxModuleHeaderName: "QuickBase64Impl", isPureCxxDependency: true });
     expect(androidOf("hermes-intl")).toMatchObject({ packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", libraryName: "HermesIntlSpec", componentDescriptors: [], isPureCxxDependency: false });
     for (const name of names) {
       const android = androidOf(name);
-      // The Gradle project is `:<name>` (settings.gradle gets it from `sourceDir`), in the copy; the codegen CMake file is below the copy's android/build/, where React Native's Gradle plugin writes it.
+      // The Gradle project is `:<name>` (settings.gradle gets it from `sourceDir`), in the copy; the codegen CMake file is below the copy's android/build/ unless the package ships pre-generated CMake (`quick-base64` 3.x).
       expect([name, android.sourceDir]).toEqual([name, join(vendoredRoot(name), "android")]);
-      expect([name, android.cmakeListsPath]).toEqual([name, join(vendoredRoot(name), "android/build/generated/source/codegen/jni/CMakeLists.txt")]);
+      const expectedCmake = name === "react-native-quick-base64" ? "android/generated/jni/CMakeLists.txt" : "android/build/generated/source/codegen/jni/CMakeLists.txt";
+      expect([name, android.cmakeListsPath]).toEqual([name, join(vendoredRoot(name), expectedCmake)]);
     }
     const intl = androidOf("hermes-intl");
     expect([intl.cxxModuleCMakeListsModuleName, intl.cxxModuleCMakeListsPath, intl.cxxModuleHeaderName]).toEqual(["hermesintl", join(vendoredRoot("hermes-intl"), "android/CMakeLists.txt"), "NativeHermesIntl"]);
@@ -56,7 +57,7 @@ describe("the three are in the registry, with what autolinking prints for them",
     expect(existsSync(join(vendoredRoot("hermes-intl"), "cpp", `${intl.cxxModuleHeaderName}.h`))).toBe(true);
     expect(JSON.parse(read("hermes-intl", "package.json")).codegenConfig.name).toBe("HermesIntlSpec");
     expect(read("react-native-quick-crypto", "android/build.gradle")).toContain('libraryName = "QuickCrypto"');
-    expect(read("react-native-quick-base64", "android/build.gradle")).toContain('libraryName = "QuickBase64"');
+    expect(JSON.parse(read("react-native-quick-base64", "package.json")).codegenConfig.name).toBe("QuickBase64Spec");
   });
 
   test("the iOS entries: the podspec at the copy's root, and the version of the package", () => {
@@ -146,7 +147,7 @@ describe("quick-crypto keeps linking the vendored Nitro runtime, and stays defer
     const instance = (name: string) => platformOf<{ packageInstance?: string }>(relinked, name, "android").packageInstance;
     expect(instance("react-native-quick-crypto")).toBe('new DeferredNitroPackage("QuickCrypto")');
     expect(instance("react-native-nitro-modules")).toBe("new NitroGate(new com.margelo.nitro.NitroModulesPackage())");
-    expect(instance("react-native-quick-base64")).toBe("new QuickBase64Package()");
+    expect(instance("react-native-quick-base64")).toBeNull();
     expect(instance("hermes-intl")).toBe("new HermesIntlPackage()");
     expect(platformOf<{ sourceDir: string }>(relinked, "react-native-quick-crypto", "android").sourceDir).toBe(join(vendoredRoot("react-native-quick-crypto"), "android"));
     // The library the stand-in loads is the one the copy's package class loads.

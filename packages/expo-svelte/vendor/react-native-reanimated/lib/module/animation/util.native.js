@@ -1,8 +1,13 @@
 'use strict';
 
-import { isWorkletFunction, RuntimeKind, scheduleOnUI } from 'react-native-worklets';
+import { isWorkletFunction, RuntimeKind, scheduleOnUI, setSerializableMapping } from 'react-native-worklets';
 import { decorateAnimation, IN_STYLE_UPDATER } from "./utilCommon.js";
 export { getReduceMotionForAnimation, getReduceMotionFromConfig, initialUpdaterRun, isValidLayoutAnimationProp, recognizePrefixSuffix } from "./utilCommon.js";
+
+// is-tree-shakable-suppress
+setSerializableMapping(IN_STYLE_UPDATER, {
+  current: false
+});
 export function assertEasingIsWorklet(easing) {
   'worklet';
 

@@ -1,6 +1,6 @@
 # expo-blur
 
-- **Current**: 58.0.6
+- **Current**: 59.0.0
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/expo/expo
 - **Copy**: `vendor/expo-blur/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

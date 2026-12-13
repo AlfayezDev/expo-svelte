@@ -131,7 +131,7 @@ private fun watchers() {
 }
 
 /** React Native's watchers (the sources are the arguments): a boolean prop that is off by default, the size they report, when they send it, and the payload of a scroll. */
-private fun watchersAgainstReactNative(manager: String, contentSize: String, scroll: String, scrollEvent: String) {
+private fun watchersAgainstReactNative(manager: String, contentSize: String, scroll: String, scrollEvent: String, scrollEventHelper: String?) {
   val managerText = java.io.File(manager).readText().replace(Regex("\\s+"), " ")
   expect("RN: onContentSizeChange is a boolean prop, off by default", managerText.contains("@ReactProp(name = \"onContentSizeChange\", defaultBoolean = false)"), true)
   expect("RN: onScroll is a boolean prop, off by default", managerText.contains("@ReactProp(name = \"onScroll\", defaultBoolean = false)"), true)
@@ -145,11 +145,12 @@ private fun watchersAgainstReactNative(manager: String, contentSize: String, scr
   expect("RN: a scroll is sent when the offset is not the one sent last", scrollText.contains("if (previousHorizontal != horiz || previousVert != vert)"), true)
   expect("RN: a scroll has the offset, no velocity and no content size, and the view's size", scrollText.contains("horiz.toFloat(), vert.toFloat(), 0f, // can't get x velocity 0f, // can't get y velocity 0, // can't get content width 0, // can't get content height editText.width, editText.height"), true)
   val eventText = java.io.File(scrollEvent).readText().replace(Regex("\\s+"), " ")
+  val helperText = if (scrollEventHelper != null) java.io.File(scrollEventHelper).readText().replace(Regex("\\s+"), " ") else ""
   for (key in listOf("contentInset", "contentOffset", "contentSize", "layoutMeasurement", "velocity")) {
-    expect("RN: a scroll event has $key", eventText.contains("event.putMap(\"$key\", $key)"), true)
+    expect("RN: a scroll event has $key", helperText.contains("payload->putNativeMap(\"$key\", &$key)"), true)
   }
-  expect("RN: a scroll event has target and timestamp", eventText.contains("event.putInt(\"target\", viewTag)") && eventText.contains("event.putDouble(\"timestamp\", timestamp.toDouble())"), true)
-  expect("RN: responderIgnoreScroll is the flag's opposite", eventText.contains("\"responderIgnoreScroll\", !ReactNativeFeatureFlags.shouldTriggerResponderTransferOnScrollAndroid()"), true)
+  expect("RN: a scroll event has target and timestamp", helperText.contains("payload->putInt(\"target\", target)") && helperText.contains("payload->putDouble(\"timestamp\", fields[kTimestampIndex])"), true)
+  expect("RN: responderIgnoreScroll is the flag's opposite", eventText.contains("!ReactNativeFeatureFlags.shouldTriggerResponderTransferOnScrollAndroid()") && helperText.contains("payload->putBoolean(\"responderIgnoreScroll\", responderIgnoreScroll != 0u)"), true)
   expect("RN: a scroll event coalesces", eventText.contains("override fun canCoalesce(): Boolean = scrollEventType == ScrollEventType.SCROLL"), true)
 }
 
@@ -202,8 +203,8 @@ private fun reactNativeInputType(keyboard: Int, secure: Boolean, capitalize: Int
         3 -> 0x2 or 0x2000 // decimal-pad
         4 -> 0x20 or 0x1 // email-address
         5 -> 0x3 // phone-pad
-        6 -> 0x90 // visible-password: a variation, no class
-        7 -> 0x10 // url: a variation, no class
+        6 -> 0x1 or 0x90 // visible-password: text class + variation (RN 0.89+)
+        7 -> 0x1 or 0x10 // url: text class + variation (RN 0.89+)
         else -> 0x1
       }
       update(0xF, set)
@@ -245,7 +246,7 @@ private fun inputTypes(androidJar: String?) {
   expect("a password keeps the flags React Native keeps on it", InputRules.inputType(0, secure = true, capitalize = 3, autoCorrect = InputRules.AUTO_CORRECT_ON, multiline = false), 0x1 or 0x80 or 0x4000 or 0x8000)
   expect("a numeric field takes no capital letters, and keeps auto-correction and multiline as React Native does", InputRules.inputType(2, secure = false, capitalize = 3, autoCorrect = InputRules.AUTO_CORRECT_ON, multiline = true), 0x2 or 0x8000 or 0x20000)
   expect("a numeric password is the number variation", InputRules.inputType(2, secure = true, capitalize = 3, autoCorrect = InputRules.AUTO_CORRECT_CLEARED, multiline = false), 0x2 or 0x10)
-  expect("visible-password wins over secureTextEntry", InputRules.inputType(6, secure = true, capitalize = 3, autoCorrect = InputRules.AUTO_CORRECT_CLEARED, multiline = false), 0x90)
+  expect("visible-password wins over secureTextEntry", InputRules.inputType(6, secure = true, capitalize = 3, autoCorrect = InputRules.AUTO_CORRECT_CLEARED, multiline = false), 0x1 or 0x90 or 0x4000)
   // What the platform masks, and what it leaves single-line (the engine sets the masking again after making a number class multi-line: `setSingleLine(false)` drops it).
   fun typeOf(keyboard: Int, secure: Boolean, multiline: Boolean) = InputRules.inputType(keyboard, secure, 3, InputRules.AUTO_CORRECT_CLEARED, multiline)
   val textPassword = typeOf(0, secure = true, multiline = true)
@@ -297,8 +298,8 @@ private fun inputTypeAgainstReactNative(source: String) {
     "flagsToSet = INPUT_TYPE_KEYBOARD_DECIMAL_PAD",
     "flagsToSet = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or InputType.TYPE_CLASS_TEXT",
     "flagsToSet = InputType.TYPE_CLASS_PHONE",
-    "flagsToSet = InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD",
-    "flagsToSet = InputType.TYPE_TEXT_VARIATION_URI",
+    "flagsToSet = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD",
+    "flagsToSet = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI",
     "updateStagedInputTypeFlag(view, InputType.TYPE_MASK_CLASS, flagsToSet)",
     "private const val INPUT_TYPE_KEYBOARD_NUMBER_PAD = InputType.TYPE_CLASS_NUMBER",
     "INPUT_TYPE_KEYBOARD_NUMBER_PAD or InputType.TYPE_NUMBER_FLAG_DECIMAL",
@@ -355,11 +356,11 @@ private fun masking() {
   fun typeOf(keyboard: Int, secure: Boolean = true, multiline: Boolean = false) = InputRules.inputType(keyboard, secure, 3, InputRules.AUTO_CORRECT_CLEARED, multiline)
   expect("React Native's flags for a secure email field are kept", typeOf(InputRules.KEYBOARD_EMAIL), 0x40a1)
   expect("for a secure phone field", typeOf(InputRules.KEYBOARD_PHONE), 0x13)
-  expect("for a secure url field", typeOf(InputRules.KEYBOARD_URL), 0x80)
+  expect("for a secure url field", typeOf(InputRules.KEYBOARD_URL), 0x4081)
   expect("for the default one", typeOf(0), 0x4081)
   expect("for a number-pad one", typeOf(InputRules.KEYBOARD_NUMBER_PAD), 0x12)
-  expect("for visible-password", typeOf(InputRules.KEYBOARD_VISIBLE_PASSWORD), 0x90)
-  for (keyboard in listOf(InputRules.KEYBOARD_EMAIL, InputRules.KEYBOARD_PHONE, InputRules.KEYBOARD_URL))
+  expect("for visible-password", typeOf(InputRules.KEYBOARD_VISIBLE_PASSWORD), 0x4091)
+  for (keyboard in listOf(InputRules.KEYBOARD_EMAIL, InputRules.KEYBOARD_PHONE))
     expect("the platform alone leaves a secure field with keyboard $keyboard unmasked, which is why the field masks by itself", InputRules.isPassword(typeOf(keyboard)), false)
   // Every keyboard, secure or not, single- or multi-line, mounted: masked exactly when it is secure and not visible-password.
   for ((keyboard, secure, multiline) in states) for (start in listOf(FakeTextView(0x20001, false, InputRules.Transformation.NONE), FakeTextView(0x1, true, InputRules.Transformation.SINGLE_LINE))) {
@@ -386,7 +387,7 @@ private fun masking() {
     if ((view.transformation == InputRules.Transformation.PASSWORD) != InputRules.masks(after.second, after.first)) failedBefore++
   }
   expect("the platform's masking alone is wrong for some of them (the check can fail)", failedBefore > 0, true)
-  for (keyboard in listOf(InputRules.KEYBOARD_EMAIL, InputRules.KEYBOARD_PHONE, InputRules.KEYBOARD_URL)) {
+  for (keyboard in listOf(InputRules.KEYBOARD_EMAIL, InputRules.KEYBOARD_PHONE)) {
     val mounted = FakeTextView(0x20001, false, InputRules.Transformation.NONE)
     applyLikeEngine(mounted, keyboard, true, false, engine = false)
     expect("keyboard $keyboard, secure, the platform alone: shows the text", mounted.transformation == InputRules.Transformation.PASSWORD, false)
@@ -448,7 +449,7 @@ private fun textMetrics(editText: String?, textAttributes: String?, engineInput:
   }
   if (editText != null) {
     val rnBody = java.io.File(editText).readText().replace(Regex("\\s+"), " ")
-    expect("RN: a field applies its text attributes again when the configuration changes", rnBody.contains("public override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig) if ( ReactNativeNewArchitectureFeatureFlags.enableBridgelessArchitecture() && ReactNativeFeatureFlags.enableFontScaleChangesUpdatingLayout() ) { applyTextAttributes() } }"), true)
+    expect("RN: a field applies its text attributes again when the configuration changes", rnBody.contains("public override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig) if (ReactNativeNewArchitectureFeatureFlags.enableBridgelessArchitecture()) { applyTextAttributes() } }"), true)
     val body = java.io.File(editText).readText().replace(Regex("\\s+"), " ")
     expect("RN: a family, a weight or a style turn subpixel text on", body.contains("fontStyle != ReactConstants.UNSET || fontWeight != ReactConstants.UNSET || fontFamily != null") && body.contains("paintFlags or Paint.SUBPIXEL_TEXT_FLAG"), true)
     expect("RN: and linear text", body.contains("paintFlags or Paint.LINEAR_TEXT_FLAG"), true)
@@ -489,7 +490,7 @@ fun main(args: Array<String>) {
   if (args.size > 3) hintsAgainstReactNative(args[0], args[3])
   if (args.size > 4) selectionAgainstEncoder(args[4])
   if (args.size > 9) {
-    watchersAgainstReactNative(args[0], args[5], args[6], args[7])
+    watchersAgainstReactNative(args[0], args[5], args[6], args[7], args.getOrNull(13))
     watchersAgainstEngine(args[1], args[4], args[8], args[9])
   }
   masking()

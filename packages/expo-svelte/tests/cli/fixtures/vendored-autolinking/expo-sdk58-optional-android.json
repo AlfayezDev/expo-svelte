@@ -112,10 +112,12 @@
           "RNMapsCalloutComponentDescriptor",
           "RNMapsCircleComponentDescriptor",
           "RNMapsGoogleMapViewComponentDescriptor",
+          "RNMapsGoogleMarkerComponentDescriptor",
           "RNMapsGooglePolygonComponentDescriptor",
           "RNMapsMapViewComponentDescriptor",
           "RNMapsMarkerComponentDescriptor",
           "RNMapsOverlayComponentDescriptor",
+          "RNMapsPolygonComponentDescriptor",
           "RNMapsPolylineComponentDescriptor",
           "RNMapsUrlTileComponentDescriptor",
           "RNMapsWMSTileComponentDescriptor"

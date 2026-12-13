@@ -1,4 +1,4 @@
-import type { BaseDiscreteGestureConfig, ExcludeInternalConfigProps, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
+import type { BaseDiscreteGestureConfig, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
 export type FlingGestureNativeProperties = {
     /**
      * Expressed allowed direction of movement. It's possible to pass one or many
@@ -30,7 +30,11 @@ export type FlingHandlerData = {
 export type FlingGestureProperties = WithSharedValue<FlingGestureNativeProperties>;
 export type FlingGestureInternalConfig = BaseDiscreteGestureConfig<FlingGestureProperties, FlingHandlerData>;
 export type FlingGestureConfig = ExcludeInternalConfigProps<FlingGestureInternalConfig>;
-export type FlingGestureEvent = GestureEvent<FlingHandlerData>;
-export type FlingGestureActiveEvent = FlingGestureEvent;
+export type FlingGestureBeginEvent = GestureEvent<FlingHandlerData>;
+export type FlingGestureActiveEvent = FlingGestureBeginEvent;
+export type FlingGestureDeactivateEvent = GestureEndEvent<FlingHandlerData>;
+export type FlingGestureFinalizeEvent = GestureEndEvent<FlingHandlerData>;
+/** @deprecated Use `FlingGestureBeginEvent` instead. */
+export type FlingGestureEvent = FlingGestureBeginEvent;
 export type FlingGesture = SingleGesture<FlingGestureProperties, FlingHandlerData>;
 //# sourceMappingURL=FlingTypes.d.ts.map

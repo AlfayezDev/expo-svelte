@@ -4,6 +4,7 @@ import { createSign, createVerify, sign, verify, Sign, Verify } from './signVeri
 import { publicEncrypt, publicDecrypt, privateEncrypt, privateDecrypt } from './publicCipher';
 import { isCryptoKey, parseKeyEncoding, parsePrivateKeyEncoding, parsePublicKeyEncoding } from './utils';
 import type { BinaryLike, JWK } from '../utils';
+import type { SlhDsaKeyPairType } from '../utils';
 interface KeyInputObject {
     key: BinaryLike | KeyObject | CryptoKey | JWK;
     format?: 'pem' | 'der' | 'jwk' | 'raw-public' | 'raw-private' | 'raw-seed';
@@ -14,6 +15,15 @@ interface KeyInputObject {
     namedCurve?: string;
 }
 type KeyInput = BinaryLike | KeyInputObject | KeyObject | CryptoKey;
+/** RNQC extension: imports an SLH-DSA private key off-thread. 'raw-private'
+ * validates a complete key. 'raw-seed' derives the key from its 3n-byte seed.
+ * The native call snapshots the ArrayBuffer before this function returns.
+ */
+export declare function createPrivateKeyAsync(input: {
+    key: ArrayBuffer;
+    format: 'raw-private' | 'raw-seed';
+    asymmetricKeyType: SlhDsaKeyPairType;
+}): Promise<PrivateKeyObject>;
 declare function createSecretKey(key: BinaryLike): SecretKeyObject;
 declare function createPublicKey(key: KeyInput): PublicKeyObject;
 declare function createPrivateKey(key: KeyInput): PrivateKeyObject;

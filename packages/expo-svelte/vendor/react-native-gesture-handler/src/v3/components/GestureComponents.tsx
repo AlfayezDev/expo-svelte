@@ -20,6 +20,7 @@ import createNativeWrapper from '../createNativeWrapper';
 import { GestureDetectorType } from '../detectors';
 import type { NativeGesture } from '../hooks/gestures/native/NativeTypes';
 import { NativeWrapperProps } from '../hooks/utils';
+import { registerNativeWrappers } from '../nativeWrapperGuard';
 import type { NativeWrapperProperties } from '../types/NativeWrapperType';
 import { ScrollViewResponderProvider } from './ScrollViewResponderInterceptor';
 
@@ -35,7 +36,9 @@ export const RefreshControl: React.ComponentType<
     disallowInterruption: true,
     shouldCancelWhenOutside: false,
   },
-  GestureDetectorType.Virtual
+  GestureDetectorType.Virtual,
+  // On Android it is the parent of the whole list, so it must not mark taps
+  false
 );
 
 // eslint-disable-next-line @typescript-eslint/no-redeclare
@@ -80,7 +83,8 @@ export const ScrollView = (
 
   return (
     <ScrollViewResponderProvider
-      keyboardShouldPersistTaps={keyboardShouldPersistTaps}>
+      keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+      disableScrollViewPanResponder={rest.disableScrollViewPanResponder}>
       <GHScrollView
         {...rest}
         ref={props.ref}
@@ -211,3 +215,11 @@ export const FlatList = ((props) => {
 
 // eslint-disable-next-line @typescript-eslint/no-redeclare
 export type FlatList<ItemT = any> = typeof FlatList & RNFlatList<ItemT>;
+
+registerNativeWrappers({
+  ScrollView,
+  FlatList,
+  Switch,
+  TextInput,
+  RefreshControl,
+});

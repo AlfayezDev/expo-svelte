@@ -202,7 +202,7 @@ export default class GestureHandlerOrchestrator {
       }
     }
   }
-  recordHandlerIfNotPresent(handler) {
+  recordHandlerIfNotPresent(handler, pointerId) {
     this.dropIdleHandlers();
     if (this.isHandlerRecorded(handler)) {
       return;
@@ -210,7 +210,11 @@ export default class GestureHandlerOrchestrator {
     handler.active = false;
     handler.awaiting = false;
     handler.activationIndex = Number.MAX_SAFE_INTEGER;
-    if (!handler.shouldBeginWithRecordedHandlers(this.gestureHandlers)) {
+
+    // Only handlers recorded for the same pointer (they already track it) may
+    // block this one
+    const recorded = pointerId === undefined ? [] : this.gestureHandlers.filter(other => other.tracker.isTrackingPointer(pointerId));
+    if (!handler.shouldBeginWithRecordedHandlers(recorded)) {
       handler.cancel();
     }
     this.gestureHandlers.push(handler);

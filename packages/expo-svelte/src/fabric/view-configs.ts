@@ -153,7 +153,8 @@ const viewPlain = `
     borderBottomStartRadius borderBottomWidth borderEndEndRadius borderEndStartRadius borderEndWidth borderLeftWidth
     borderRadius borderRightWidth borderStartEndRadius borderStartStartRadius borderStartWidth borderStyle
     borderTopEndRadius borderTopLeftRadius borderTopRightRadius borderTopStartRadius borderTopWidth borderWidth bottom
-    boxSizing collapsable collapsableChildren columnGap display end experimental_accessibilityOrder flex flexBasis
+    boxSizing collapsable collapsableChildren columnGap display end experimental_accessibilityOrder
+    experimental_onSafeAreaInsetsChange flex flexBasis
     flexDirection flexGrow flexShrink flexWrap focusable gap height hitSlop id inset insetBlock insetBlockEnd
     insetBlockStart insetInline insetInlineEnd insetInlineStart isolation justifyContent left margin marginBlock
     marginBlockEnd marginBlockStart marginBottom marginEnd marginHorizontal marginInline marginInlineEnd
@@ -170,7 +171,7 @@ const viewPlain = `
   `;
 const androidViewPlain = `
     accessibilityCollection accessibilityCollectionItem accessibilityLabelledBy accessibilityLiveRegion elevation
-    hasTVPreferredFocus importantForAccessibility nativeBackgroundAndroid nativeForegroundAndroid nextFocusDown
+    importantForAccessibility nativeBackgroundAndroid nativeForegroundAndroid nextFocusDown
     nextFocusForward nextFocusLeft nextFocusRight nextFocusUp onGotPointerCapture onGotPointerCaptureCapture
     onLostPointerCapture onLostPointerCaptureCapture onPointerEnterCapture onPointerLeaveCapture
     onPointerMoveCapture onPointerOutCapture onPointerOverCapture outlineOffset outlineStyle outlineWidth
@@ -193,7 +194,7 @@ const stylePlain = `
     borderEndStartRadius borderEndWidth borderLeftWidth borderRadius borderRightWidth borderStartEndRadius
     borderStartStartRadius borderStartWidth borderStyle borderTopEndRadius borderTopLeftRadius borderTopRightRadius
     borderTopStartRadius borderTopWidth borderWidth bottom boxSizing columnGap cursor direction display elevation end
-    flex flexBasis flexDirection flexGrow flexShrink flexWrap fontFamily fontSize fontStyle fontWeight gap height
+    experimental_textWidthMode flex flexBasis flexDirection flexGrow flexShrink flexWrap fontFamily fontSize fontStyle fontWeight gap height
     includeFontPadding inset insetBlock insetBlockEnd insetBlockStart insetInline insetInlineEnd insetInlineStart
     isolation justifyContent left letterSpacing lineHeight margin marginBlock marginBlockEnd marginBlockStart
     marginBottom marginEnd marginHorizontal marginInline marginInlineEnd marginInlineStart marginLeft marginRight
@@ -213,14 +214,14 @@ const androidEvents = `
     onGestureHandlerEvent onGestureHandlerStateChange topAccessibilityAction topBlur topChange topClick
     topContentSizeChange topFocus topGotPointerCapture topKeyDown topKeyUp topLayout topLoadingError topLoadingFinish topLoadingStart
     topLostPointerCapture topMessage topMomentumScrollBegin topMomentumScrollEnd topPointerCancel topPointerDown topPointerEnter
-    topPointerLeave topPointerMove topPointerOut topPointerOver topPointerUp topScroll topScrollBeginDrag
+    topPointerLeave topPointerMove topPointerOut topPointerOver topPointerUp topSafeAreaInsetsChange topScroll topScrollBeginDrag
     topScrollEndDrag topSelect topSelectionChange topTouchCancel topTouchEnd topTouchMove topTouchStart
   `;
 const iosEvents = `
     onGestureHandlerEvent onGestureHandlerStateChange topAccessibilityAction topAccessibilityEscape
     topAccessibilityTap topBlur topChange topClick topEndEditing topFocus topGotPointerCapture topKeyPress topLayout
     topLostPointerCapture topMagicTap topPointerCancel topPointerDown topPointerEnter topPointerLeave topPointerMove
-    topPointerOut topPointerOver topPointerUp topPress topSubmitEditing topTouchCancel topTouchEnd topTouchMove
+    topPointerOut topPointerOver topPointerUp topPress topSafeAreaInsetsChange topSubmitEditing topTouchCancel topTouchEnd topTouchMove
     topTouchStart
   `;
 
@@ -307,12 +308,12 @@ const foreignKinds: Record<string, Kind> = {
     assetSources: "image",
     events: "topCalloutPress topDeselect topDrag topDragEnd topDragStart topPress topSelect",
   },
-  // react-native-video 6.19: a legacy view manager (`requireNativeComponent("RCTVideo")`, no codegen), mounted through React Native's Fabric interop
+  // react-native-video 6.20: a legacy view manager (`requireNativeComponent("RCTVideo")`, no codegen), mounted through React Native's Fabric interop
   RCTVideo: {
     legacy: true,
     plain: `
       allowsExternalPlayback audioOutput automaticallyWaitsToMinimizeStalling bufferingStrategy controls controlsStyles
-      currentPlaybackTime debug disableAudioSessionManagement disableDisconnectError disableFocus
+      debug disableAudioSessionManagement disableDisconnectError disableFocus
       enterPictureInPictureOnLeave filter filterEnabled focusable fullscreen fullscreenAutorotate fullscreenOrientation
       hideShutterView ignoreSilentSwitch maxBitRate mixWithOthers muted paused playInBackground playWhenInactive
       preferredForwardBufferDuration preventsDisplaySleepDuringVideoPlayback progressUpdateInterval rate repeat
@@ -384,8 +385,8 @@ const kinds: Record<Platform, Record<string, Kind>> = {
     RCTText: {
       plain: `
         adjustsFontSizeToFit allowFontScaling android_hyphenationFrequency dataDetectorType disabled dynamicTypeRamp
-        ellipsizeMode isHighlighted isPressable lineBreakStrategyIOS maxFontSizeMultiplier minimumFontScale
-        numberOfLines onTextLayout selectable selectionColor textBreakStrategy
+        ellipsizeMode isHighlighted isPressable lineBreak lineBreakStrategyIOS maxFontSizeMultiplier minimumFontScale
+        numberOfLines onTextLayout selectable selectionColor textBreakStrategy wordBreak
       `,
       events: "topTextLayout",
     },
@@ -460,8 +461,8 @@ const kinds: Record<Platform, Record<string, Kind>> = {
     RCTText: {
       plain: `
         adjustsFontSizeToFit allowFontScaling android_hyphenationFrequency dataDetectorType disabled dynamicTypeRamp
-        ellipsizeMode isHighlighted isPressable lineBreakStrategyIOS maxFontSizeMultiplier minimumFontScale
-        numberOfLines onTextLayout selectable selectionColor textBreakStrategy
+        ellipsizeMode isHighlighted isPressable lineBreak lineBreakStrategyIOS maxFontSizeMultiplier minimumFontScale
+        numberOfLines onTextLayout selectable selectionColor textBreakStrategy wordBreak
       `,
       events: "topTextLayout",
     },
@@ -473,7 +474,7 @@ const kinds: Record<Platform, Record<string, Kind>> = {
         alwaysBounceHorizontal alwaysBounceVertical automaticallyAdjustContentInsets automaticallyAdjustKeyboardInsets
         automaticallyAdjustsScrollIndicatorInsets bounces bouncesZoom canCancelContentTouches centerContent
         contentInset contentInsetAdjustmentBehavior contentOffset decelerationRate directionalLockEnabled
-        disableIntervalMomentum endDraggingSensitivityMultiplier indicatorStyle inverted keyboardDismissMode
+        disableIntervalMomentum endDraggingSensitivityMultiplier horizontal indicatorStyle inverted keyboardDismissMode
         maintainVisibleContentPosition maximumZoomScale minimumZoomScale onMomentumScrollBegin onMomentumScrollEnd
         onScroll onScrollBeginDrag onScrollEndDrag onScrollToTop pagingEnabled pinchGestureEnabled scrollEnabled
         scrollEventThrottle scrollIndicatorInsets scrollToOverflowEnabled scrollsToTop showsHorizontalScrollIndicator
@@ -591,9 +592,11 @@ function attributesFor(platform: Platform, kind: Kind): Table {
   return attributes;
 }
 
+/** Native event types whose React registration name does not follow `top<X>` -> `on<X>`. */
+const EVENT_NAMES: Record<string, string> = { topSafeAreaInsetsChange: "experimental_onSafeAreaInsetsChange" };
 /** The registration name for a native event type: `topChange` is `onChange`; the gesture handler's own types are their registration names. */
 function eventsOf(types: string, into = new Map<string, string>()): Map<string, string> {
-  for (const type of types.split(/\s+/)) if (type) into.set(type, type.startsWith("top") ? `on${type.slice(3)}` : type);
+  for (const type of types.split(/\s+/)) if (type) into.set(type, EVENT_NAMES[type] ?? (type.startsWith("top") ? `on${type.slice(3)}` : type));
   return into;
 }
 

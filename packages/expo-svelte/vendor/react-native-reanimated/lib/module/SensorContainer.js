@@ -1,16 +1,26 @@
 'use strict';
 
+import { ReanimatedModule } from './ReanimatedModule';
 import Sensor from "./Sensor.js";
 export class SensorContainer {
   nativeSensors = new Map();
+  // The sensors of a device do not change while the app runs.
+  availability = new Map();
+  isSensorAvailable(sensorType) {
+    let isAvailable = this.availability.get(sensorType);
+    if (isAvailable === undefined) {
+      isAvailable = ReanimatedModule.isSensorAvailable(sensorType);
+      this.availability.set(sensorType, isAvailable);
+    }
+    return isAvailable;
+  }
   getSensorId(sensorType, config) {
     return sensorType * 100 + config.iosReferenceFrame * 10 + Number(config.adjustToInterfaceOrientation);
   }
   initializeSensor(sensorType, config) {
     const sensorId = this.getSensorId(sensorType, config);
     if (!this.nativeSensors.has(sensorId)) {
-      const newSensor = new Sensor(sensorType, config);
-      this.nativeSensors.set(sensorId, newSensor);
+      this.nativeSensors.set(sensorId, new Sensor(sensorType, config));
     }
     const sensor = this.nativeSensors.get(sensorId);
     return sensor.getSharedValue();

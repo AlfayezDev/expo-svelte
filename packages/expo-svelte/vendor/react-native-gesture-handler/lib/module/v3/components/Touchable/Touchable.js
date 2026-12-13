@@ -5,7 +5,8 @@ import { Platform } from 'react-native';
 import GestureHandlerButton from '../../../components/GestureHandlerButton';
 import { getTVProps } from '../../../components/utils';
 import { getNextHandlerTag } from '../../../handlers/getNextHandlerTag';
-import { isKeyboardDismissingTap, JSResponderContext, updateResponderEventValue } from '../../scrollViewInterop';
+import { getModuleId } from '../../../moduleId';
+import { dismissKeyboardForDroppedTap, isKeyboardDismissingTap, JSResponderContext, updateResponderEventValue } from '../../scrollViewInterop';
 import { jsx as _jsx } from "react/jsx-runtime";
 const isAndroid = Platform.OS === 'android';
 const TRANSPARENT_RIPPLE = {
@@ -13,6 +14,18 @@ const TRANSPARENT_RIPPLE = {
 };
 const DEFAULT_IN_DURATION_MS = 50;
 const DEFAULT_OUT_DURATION_MS = 100;
+
+// Whether the current press is the tap dismissing the keyboard whose callbacks are swallowed.
+var KeyboardTapState = /*#__PURE__*/function (KeyboardTapState) {
+  KeyboardTapState[KeyboardTapState["Undecided"] = 0] = "Undecided";
+  KeyboardTapState[KeyboardTapState["Passed"] = 1] = "Passed";
+  KeyboardTapState[KeyboardTapState["Dropped"] = 2] = "Dropped";
+  KeyboardTapState[KeyboardTapState["DroppedAfterLongPress"] = 3] = "DroppedAfterLongPress";
+  return KeyboardTapState;
+}(KeyboardTapState || {});
+function isDropped(state) {
+  return state === KeyboardTapState.Dropped || state === KeyboardTapState.DroppedAfterLongPress;
+}
 
 // Clamp user-supplied durations to finite, non-negative milliseconds.
 // Negative, NaN, or Infinity values would produce invalid CSS transitions
@@ -73,6 +86,7 @@ export const Touchable = props => {
     children,
     disabled = false,
     cancelOnLeave = true,
+    immediatePressOut = true,
     ref,
     ...rest
   } = props;
@@ -81,7 +95,7 @@ export const Touchable = props => {
   const resolvedDelayLongPress = sanitizeDuration(delayLongPress);
   const shouldUseNativeRipple = isAndroid && androidRipple !== undefined;
   const jsResponderContext = use(JSResponderContext);
-  const dropKeyboardTapRef = useRef(null);
+  const keyboardTapRef = useRef(KeyboardTapState.Undecided);
 
   // The button handles presses natively, without a NativeDetector, so it has
   // to mark its responder events as RNGH-handled itself — otherwise a tap on
@@ -94,7 +108,8 @@ export const Touchable = props => {
     return false;
   }, [disabled, jsResponderContext]);
   const internalOnPress = useCallback(e => {
-    if (dropKeyboardTapRef.current) {
+    if (isDropped(keyboardTapRef.current)) {
+      dismissKeyboardForDroppedTap();
       return;
     }
     onPress?.(e.nativeEvent);
@@ -103,20 +118,23 @@ export const Touchable = props => {
     // PressIn opens every press sequence; capture the verdict once per
     // sequence so a re-entry PressIn (with cancelOnLeave={false}) doesn't
     // overwrite it after the keyboard is already dismissed.
-    dropKeyboardTapRef.current ??= isKeyboardDismissingTap(jsResponderContext);
-    if (dropKeyboardTapRef.current) {
+    if (keyboardTapRef.current === KeyboardTapState.Undecided) {
+      keyboardTapRef.current = isKeyboardDismissingTap(jsResponderContext) ? KeyboardTapState.Dropped : KeyboardTapState.Passed;
+    }
+    if (isDropped(keyboardTapRef.current)) {
       return;
     }
     onPressIn?.(e.nativeEvent);
   }, [jsResponderContext, onPressIn]);
   const internalOnPressOut = useCallback(e => {
-    if (dropKeyboardTapRef.current) {
+    if (isDropped(keyboardTapRef.current)) {
       return;
     }
     onPressOut?.(e.nativeEvent);
   }, [onPressOut]);
   const internalOnLongPress = useCallback(e => {
-    if (dropKeyboardTapRef.current) {
+    if (isDropped(keyboardTapRef.current)) {
+      keyboardTapRef.current = KeyboardTapState.DroppedAfterLongPress;
       return;
     }
     onLongPress?.(e.nativeEvent);
@@ -131,7 +149,10 @@ export const Touchable = props => {
   // InteractionFinished is dispatched after the terminal PressOut/Press
   // events, so resetting synchronously here is safe.
   const internalOnInteractionFinished = useCallback(() => {
-    dropKeyboardTapRef.current = null;
+    if (keyboardTapRef.current === KeyboardTapState.DroppedAfterLongPress) {
+      dismissKeyboardForDroppedTap();
+    }
+    keyboardTapRef.current = KeyboardTapState.Undecided;
   }, []);
   const rippleProps = shouldUseNativeRipple ? {
     rippleColor: androidRipple?.color,
@@ -154,7 +175,7 @@ export const Touchable = props => {
     ref: ref ?? null,
     enabled: !disabled,
     onStartShouldSetResponderCapture: handleStartShouldSetResponderCapture,
-    moduleId: globalThis._RNGH_MODULE_ID,
+    moduleId: getModuleId(),
     handlerTag: handlerTag,
     cancelOnLeave: cancelOnLeave,
     gestureTestID: props.testID,
@@ -164,6 +185,7 @@ export const Touchable = props => {
     activeUnderlayOpacity: activeUnderlayOpacity,
     underlayColor: underlayColor,
     longPressDuration: resolvedDelayLongPress,
+    immediatePressOut: immediatePressOut,
     hasLongPressHandler: onLongPress !== undefined,
     onButtonPress: internalOnPress,
     onButtonPressIn: internalOnPressIn,

@@ -3,6 +3,7 @@
 export function setupRequestAnimationFrame() {
   'worklet';
 
+  const UNREPORTABLE_ERROR_MESSAGE = '[Worklets] A requestAnimationFrame callback threw a value that cannot be reported.';
   let queuedCallbacks = [];
   let queuedCallbacksBegin = 0;
   let queuedCallbacksEnd = 0;
@@ -10,33 +11,96 @@ export function setupRequestAnimationFrame() {
   let flushedCallbacksBegin = 0;
   let flushedCallbacksEnd = 0;
   let queuedFinalizers = [];
+  let frameRequested = false;
+  let isFlushing = false;
   function executeQueue(timestamp) {
     flushedCallbacks = queuedCallbacks;
     queuedCallbacks = [];
     flushedCallbacksBegin = queuedCallbacksBegin;
     flushedCallbacksEnd = queuedCallbacksEnd;
     queuedCallbacksBegin = queuedCallbacksEnd;
+    const errors = [];
     if (flushedCallbacks.length > 0) {
       for (const callback of flushedCallbacks) {
-        callback(timestamp);
-        globalThis.__drainMicrotasks();
+        try {
+          callback(timestamp);
+        } catch (error) {
+          errors.push(error);
+        }
+        drainMicrotasks(errors);
       }
     } else {
-      globalThis.__drainMicrotasks();
+      drainMicrotasks(errors);
     }
     flushedCallbacksBegin = flushedCallbacksEnd;
+    flushedCallbacks = [];
     const finalizers = queuedFinalizers;
     queuedFinalizers = [];
-    for (const finalizer of finalizers) {
-      finalizer();
+    let finalizerIndex = 0;
+    try {
+      for (; finalizerIndex < finalizers.length; finalizerIndex++) {
+        finalizers[finalizerIndex]();
+      }
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      if (finalizerIndex < finalizers.length) {
+        queuedFinalizers = finalizers.slice(finalizerIndex + 1).concat(queuedFinalizers);
+      }
+    }
+    drainMicrotasks(errors);
+    throwErrors(errors);
+  }
+  function drainMicrotasks(errors) {
+    for (;;) {
+      try {
+        globalThis.__drainMicrotasks();
+        return;
+      } catch (error) {
+        errors.push(error);
+      }
     }
   }
-  // expo-svelte patch: a native frame is requested only while something waits for one (see src/runLoop/uiRuntime/requestAnimationFrame.ts).
-  let frameRequested = false;
-  function requestFrame() {
-    if (!frameRequested) {
-      frameRequested = true;
-      globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+  function throwErrors(errors) {
+    if (errors.length === 0) {
+      return;
+    }
+    for (let i = 1; i < errors.length; i++) {
+      reportError(errors[i]);
+    }
+    throw errors[0];
+  }
+  function reportError(error) {
+    try {
+      const {
+        message,
+        stack,
+        name
+      } = describeError(error);
+      globalThis.__workletsModuleProxy.reportFatalErrorOnJS(message, stack, name);
+    } catch {
+      globalThis.__workletsModuleProxy.reportFatalErrorOnJS(UNREPORTABLE_ERROR_MESSAGE, '', 'Error');
+    }
+  }
+  function describeError(error) {
+    if (error instanceof Error) {
+      return {
+        message: typeof error.message === 'string' ? error.message : '',
+        stack: typeof error.stack === 'string' ? error.stack : '',
+        name: typeof error.name === 'string' ? error.name : 'Error'
+      };
+    }
+    return {
+      message: describeThrownValue(error),
+      stack: '',
+      name: 'Error'
+    };
+  }
+  function describeThrownValue(value) {
+    try {
+      return String(value);
+    } catch {
+      return Object.prototype.toString.call(value);
     }
   }
   function requestAnimationFrame(callback) {
@@ -55,30 +119,33 @@ export function setupRequestAnimationFrame() {
       queuedCallbacks[handle - queuedCallbacksBegin] = () => {};
     }
   }
+  function requestAnimationFrameFinalizer(callback) {
+    queuedFinalizers.push(callback);
+    requestFrame();
+  }
+  function requestFrame() {
+    if (frameRequested || isFlushing) {
+      return;
+    }
+    frameRequested = true;
+    globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+  }
   function nativeFlushQueue(timestamp) {
     frameRequested = false;
-    flushQueue(timestamp);
-
-    /* Schedule next frame only if a callback or finalizer was queued during this one */
-    if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
-      requestFrame();
-    }
-  }
-  function flushQueue(timestamp) {
+    isFlushing = true;
     globalThis.__frameTimestamp = timestamp;
-    executeQueue(timestamp);
-    globalThis.__frameTimestamp = undefined;
+    try {
+      executeQueue(timestamp);
+    } finally {
+      globalThis.__frameTimestamp = undefined;
+      isFlushing = false;
+      if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
+        requestFrame();
+      }
+    }
   }
   globalThis.requestAnimationFrame = requestAnimationFrame;
   globalThis.cancelAnimationFrame = cancelAnimationFrame;
-  globalThis.requestAnimationFrameFinalizer = callback => {
-    queuedFinalizers.push(callback);
-    requestFrame();
-  };
-
-  // TODO: Remove it after support for Reanimated 4.3 is dropped.
-  globalThis.__flushAnimationFrame = eventTimestamp => {
-    flushQueue(eventTimestamp);
-  };
+  globalThis.requestAnimationFrameFinalizer = requestAnimationFrameFinalizer;
 }
 //# sourceMappingURL=requestAnimationFrame.js.map

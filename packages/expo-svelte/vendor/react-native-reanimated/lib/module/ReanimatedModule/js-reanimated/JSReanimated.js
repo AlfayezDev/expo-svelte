@@ -1,28 +1,15 @@
 'use strict';
 
-import { WorkletsModule } from 'react-native-worklets';
 import { IS_JEST, IS_WEB, IS_WINDOW_AVAILABLE, logger } from "../../common/index.js";
 import { SensorType } from "../../commonTypes.js";
 import { DefaultStaticFeatureFlags } from "../../featureFlags/staticFeatureFlags.js";
-import { assertWorkletsVersion } from "../../platform-specific/workletsVersion.js";
 export function createJSReanimatedModule() {
   return new JSReanimated();
 }
 class JSReanimated {
-  /**
-   * We keep the instance of `WorkletsModule` here to keep correct coupling of
-   * the modules and initialization order.
-   */
-  // eslint-disable-next-line no-unused-private-class-members
-  #workletsModule = WorkletsModule;
   nextSensorId = 0;
   sensors = new Map();
   platform = undefined;
-  constructor() {
-    if (__DEV__) {
-      assertWorkletsVersion();
-    }
-  }
   registerEventHandler(_eventHandler, _eventName, _emitterReactTag) {
     throw new Error('[Reanimated] registerEventHandler is not available in JSReanimated.');
   }
@@ -35,6 +22,10 @@ class JSReanimated {
   setShouldAnimateExitingForTag() {
     // no-op
   }
+  isSensorAvailable(sensorType) {
+    // the window object is unavailable when building the server portion of a site that uses SSG
+    return IS_WINDOW_AVAILABLE && this.getSensorName(sensorType) in window;
+  }
   registerSensor(sensorType, interval, _iosReferenceFrame, eventHandler) {
     if (!IS_WINDOW_AVAILABLE) {
       // the window object is unavailable when building the server portion of a site that uses SSG
@@ -44,7 +35,7 @@ class JSReanimated {
     if (this.platform === undefined) {
       this.detectPlatform();
     }
-    if (!(this.getSensorName(sensorType) in window)) {
+    if (!this.isSensorAvailable(sensorType)) {
       // https://w3c.github.io/sensors/#secure-context
       logger.warn('Sensor is not available.' + (IS_WEB && location.protocol !== 'https:' ? ' Make sure you use secure origin with `npx expo start --web --https`.' : '') + (this.platform === Platform.WEB_IOS ? ' For iOS web, you will also have to also grant permission in the browser: https://dev.to/li/how-to-requestpermission-for-devicemotion-and-deviceorientation-events-in-ios-13-46g2.' : ''));
       return -1;
@@ -211,6 +202,9 @@ class JSReanimated {
   setCSSEventHandler(_handler) {
     throw new Error('[Reanimated] `setCSSEventHandler` is not available in JSReanimated.');
   }
+  createDetachedShadowNodeWrapper(shadowNodeWrapper) {
+    return shadowNodeWrapper;
+  }
   markNodeAsRemovable(_shadowNodeWrapper) {
     throw new Error('[Reanimated] markNodeAsRemovable is not available in JSReanimated.');
   }
@@ -237,6 +231,9 @@ class JSReanimated {
   }
   getSettledUpdates() {
     throw new Error('[Reanimated] `getSettledUpdates` is not available in JSReanimated.');
+  }
+  hasPendingSettledUpdates() {
+    throw new Error('[Reanimated] `hasPendingSettledUpdates` is not available in JSReanimated.');
   }
   registerPseudoStyles() {
     throw new Error('[Reanimated] `registerPseudoStyles` is not available in JSReanimated.');

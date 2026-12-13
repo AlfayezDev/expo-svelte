@@ -3,7 +3,7 @@
 import { ColorProperties } from "../Colors.js";
 import { logger, processColor } from "../common/index.js";
 import { withTiming } from "./timing.js";
-import { defineAnimation, isValidLayoutAnimationProp } from './util';
+import { defineAnimation } from './util';
 
 // resolves path to value for nested objects
 // if path cannot be resolved returns undefined
@@ -45,7 +45,7 @@ function setPath(obj, path, value) {
 }
 export function withStyleAnimation(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-styleAnimations, callback) {
+styleAnimations, callback, startFromPreviousAnimation = false) {
   'worklet';
 
   return defineAnimation({}, () => {
@@ -121,17 +121,13 @@ styleAnimations, callback) {
         } else {
           const prevAnimation = resolvePath(previousAnimation?.styleAnimations, currentEntry.path);
           let prevVal = resolvePath(value, currentEntry.path);
-          if (prevAnimation && prevVal === undefined) {
+          if (prevAnimation && (prevVal === undefined || startFromPreviousAnimation && prevAnimation.onStart !== undefined)) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             prevVal = prevAnimation.current;
           }
           if (__DEV__) {
             if (prevVal === undefined) {
               logger.warn(`Initial values for animation are missing for property ${currentEntry.path.join('.')}`);
-            }
-            const propName = currentEntry.path[0];
-            if (typeof propName === 'string' && !isValidLayoutAnimationProp(propName.trim())) {
-              logger.warn(`'${propName}' property is not officially supported for layout animations. It may not work as expected.`);
             }
           }
           setPath(animation.current, currentEntry.path, prevVal);

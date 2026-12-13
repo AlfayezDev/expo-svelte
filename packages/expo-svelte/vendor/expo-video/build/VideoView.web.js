@@ -1,7 +1,6 @@
 import { jsx as _jsx } from "react/jsx-runtime";
 import React, { useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { StyleSheet } from 'react-native';
-import { getSourceUri } from './VideoPlayer.web';
 function createAudioContext() {
     return typeof window !== 'undefined' ? new window.AudioContext() : null;
 }
@@ -233,8 +232,7 @@ export const VideoView = /*#__PURE__*/ forwardRef((props, ref)=>{
             }
         },
         disablePictureInPicture: !props.allowsPictureInPicture,
-        playsInline: props.playsInline,
-        src: getSourceUri(props.player?.src) ?? undefined
+        playsInline: props.playsInline
     });
 });
 export default VideoView;

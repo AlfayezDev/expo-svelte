@@ -3,10 +3,12 @@
 import * as React from 'react';
 import { FlatList as RNFlatList, ScrollView as RNScrollView, Switch as RNSwitch, TextInput as RNTextInput, View } from 'react-native';
 import createNativeWrapper from '../createNativeWrapper';
+import { GestureDetectorType } from '../detectors';
+import { registerNativeWrappers } from '../nativeWrapperGuard';
 import { jsx as _jsx } from "react/jsx-runtime";
 export const ScrollView = createNativeWrapper(RNScrollView, {
   disallowInterruption: false
-});
+}, GestureDetectorType.Intercepting);
 export const Switch = createNativeWrapper(RNSwitch, {
   shouldCancelWhenOutside: false,
   shouldActivateOnStart: true,
@@ -27,5 +29,12 @@ export const FlatList = props => /*#__PURE__*/_jsx(RNFlatList, {
   renderScrollComponent: scrollProps => /*#__PURE__*/_jsx(ScrollView, {
     ...scrollProps
   })
+});
+registerNativeWrappers({
+  ScrollView,
+  FlatList,
+  Switch,
+  TextInput,
+  RefreshControl
 });
 //# sourceMappingURL=GestureComponents.web.js.map

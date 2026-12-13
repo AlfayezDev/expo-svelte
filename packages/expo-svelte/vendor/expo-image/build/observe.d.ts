@@ -1,5 +1,4 @@
-import type { ExpoAppMetricsModuleType } from 'expo-app-metrics';
-import type { ObserveIntegrationsConfig } from 'expo-observe';
+import type { ExpoAppMetricsModuleType, ObserveIntegrationsConfig } from 'expo-observe';
 import type { ImageNativeModule } from './Image.types';
 /**
  * Configuration for the `expo-observe` integration, set through

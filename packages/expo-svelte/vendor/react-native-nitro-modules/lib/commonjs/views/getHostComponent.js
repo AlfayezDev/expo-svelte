@@ -3,14 +3,15 @@
 Object.defineProperty(exports, "__esModule", {
   value: true
 });
-exports.callback = callback;
 exports.getHostComponent = getHostComponent;
 var _reactNative = require("react-native");
-var NativeComponentRegistry = _interopRequireWildcard(require("react-native/Libraries/NativeComponent/NativeComponentRegistry"));
-function _interopRequireWildcard(e, t) { if ("function" == typeof WeakMap) var r = new WeakMap(), n = new WeakMap(); return (_interopRequireWildcard = function (e, t) { if (!t && e && e.__esModule) return e; var o, i, f = { __proto__: null, default: e }; if (null === e || "object" != typeof e && "function" != typeof e) return f; if (o = t ? n : r) { if (o.has(e)) return o.get(e); o.set(e, f); } for (const t in e) "default" !== t && {}.hasOwnProperty.call(e, t) && ((i = (o = Object.defineProperty) && Object.getOwnPropertyDescriptor(e, t)) && (i.get || i.set) ? o(f, t, i) : f[t] = e[t]); return f; })(e, t); }
+// Keep the runtime import compatible with React Native < 0.82. The public
+// TypeScript export was added in 0.83; use it because RN 0.88 no longer exposes
+// declarations at the deep-import path.
 // TODO: Migrate to the official export of `NativeComponentRegistry` from `react-native` once react-native 0.83.0 becomes more established as this is deprecated
+const NativeComponentRegistry =
 // eslint-disable-next-line @react-native/no-deep-imports
-
+require('react-native/Libraries/NativeComponent/NativeComponentRegistry');
 function typesafe(config) {
   // TODO: Remove this unsafe cast and make it safe
   return config;
@@ -75,20 +76,5 @@ function getHostComponent(name, getViewConfig) {
     config.validAttributes = wrapValidAttributes(config.validAttributes);
     return typesafe(config);
   });
-}
-
-/**
- * Wrap the given {@linkcode func} in a Nitro callback.
- * - For older versions of react-native, this wraps the callback in a `{ f: T }` object.
- * - For newer versions of react-native, this just returns the function as-is.
- */
-
-function callback(func) {
-  if (typeof func === 'function') {
-    return {
-      f: func
-    };
-  }
-  return func;
 }
 //# sourceMappingURL=getHostComponent.js.map

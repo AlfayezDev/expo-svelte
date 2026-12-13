@@ -2,7 +2,9 @@
 
 import { STYLE_PROPERTIES_CONFIG } from "./config.js";
 import { createNativePropsBuilder, stylePropsBuilder } from "./propsBuilder.js";
-const DEFAULT_SEPARATELY_INTERPOLATED_NESTED_PROPERTIES = new Set(['boxShadow', 'shadowOffset', 'textShadowOffset', 'transformOrigin']);
+const DEFAULT_SEPARATELY_INTERPOLATED_NESTED_PROPERTIES = new Set([
+// for RN versions before 0.87, use experimental_backgroundImage
+'backgroundImage', 'experimental_backgroundImage', 'boxShadow', 'shadowOffset', 'textShadowOffset', 'transformOrigin']);
 const PROPS_BUILDERS = new Map();
 const PATTERN_PROPS_BUILDERS = [];
 const SUPPORTED_BUILDER_PROPS = new Set(Object.keys(STYLE_PROPERTIES_CONFIG));

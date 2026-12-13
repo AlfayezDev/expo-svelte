@@ -4,7 +4,6 @@ import { Reanimated, Worklets } from '../../../handlers/gestures/reanimatedWrapp
 import { normalizeHitSlop } from '../../../handlers/hitSlop';
 import { NativeProxy } from '../../NativeProxy';
 import { HandlerCallbacks } from './propsWhiteList';
-import { isComposedGesture } from './relationUtils';
 
 // Variant of djb2 hash function.
 // Taken from https://gist.github.com/eplawless/52813b1d8ad9af510d85?permalink_comment_id=3367765#gistcomment-3367765
@@ -19,6 +18,13 @@ function hash(str) {
   return h >>> 0;
 }
 export const SHARED_VALUE_OFFSET = 1.618;
+const UNREACHABLE_OFFSET = 1e9;
+export function splitSingleOffset(value) {
+  'worklet';
+
+  return value < 0 ? [value, UNREACHABLE_OFFSET] : [-UNREACHABLE_OFFSET, value];
+}
+const PAN_OFFSET_KEYS = new Set(['activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY']);
 
 // Don't transfer entire NativeProxy to the UI thread
 const {
@@ -38,7 +44,7 @@ export function bindSharedValues(config, handlerTag) {
 
     const keyHash = hash(configKey);
     const listenerId = baseListenerId + keyHash;
-    sharedValue.addListener(listenerId, value => {
+    const sendUpdate = value => {
       if (configKey === 'runOnJS') {
         updateGestureHandlerConfig(handlerTag, {
           dispatchesReanimatedEvents: shouldUseReanimatedDetector && !value
@@ -51,10 +57,25 @@ export function bindSharedValues(config, handlerTag) {
         });
         return;
       }
+      if (PAN_OFFSET_KEYS.has(configKey)) {
+        const [start, end] = splitSingleOffset(value);
+        updateGestureHandlerConfig(handlerTag, {
+          [`${configKey}Start`]: start,
+          [`${configKey}End`]: end
+        });
+        return;
+      }
       updateGestureHandlerConfig(handlerTag, {
         [configKey]: value
       });
-    });
+    };
+    sharedValue.addListener(listenerId, sendUpdate);
+
+    // The full config carries the value read on the JS thread, which can be
+    // stale by the time it lands. Re-send the current value from here so it is
+    // the last write for this key and a change made before the listener
+    // existed is not lost.
+    sendUpdate(sharedValue.value);
   };
   for (const [key, maybeSharedValue] of Object.entries(config)) {
     if (!Reanimated.isSharedValue(maybeSharedValue)) {
@@ -93,15 +114,5 @@ export function maybeUnpackValue(v) {
   'worklet';
 
   return Reanimated?.isSharedValue(v) ? v.value : v;
-}
-export function getEnabledSharedValues(gesture) {
-  if (Reanimated === undefined) {
-    return [];
-  }
-  if (isComposedGesture(gesture)) {
-    return gesture.gestures.flatMap(getEnabledSharedValues);
-  }
-  const enabled = gesture.config.enabled;
-  return Reanimated.isSharedValue(enabled) ? [enabled] : [];
 }
 //# sourceMappingURL=reanimatedUtils.js.map

@@ -1,5 +1,16 @@
 'use strict';
 
+export function normalizeTextProp(text) {
+  'worklet';
+
+  if (typeof text === 'number') {
+    return String(text);
+  }
+  if (typeof text === 'string' && text !== '') {
+    return text;
+  }
+  return '\u200b'; // use zero-width space when text is empty to prevent collapsing of the Text component
+}
 export function flattenArray(array) {
   if (!Array.isArray(array)) {
     return [array];

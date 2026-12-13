@@ -68,8 +68,11 @@ const { smokeOnlyBundlePackages, libraryVendoredPackages } = createRequire(impor
  * alone stayed within 1 %. Most of it is library code every app carries: the keyboard-following views (KeyboardStickyView, KeyboardChatScrollView, KeyboardAwareScrollView,
  * createKeyboardMotion and the keyboard state), the box styles' conversions (boxShadow, transformOrigin and the per-side colours, for styles and for setNativeProps), and the
  * List, TextInput, sheet, Back and Reanimated-load fixes. It is not split by pull request. The production variant read 5,981,207 bytes in 1,309 modules, within 1 % of its own baseline.
+ *
+ * Moved on 13 December 2026 (chore/upgrade-latest-deps: Expo SDK 59.0.1, React Native 0.89.0, React 19.3.1, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core,
+ * Svelte 5.61.0, SvelteKit 3.5.2) from 7,510,888 to 7,941,312 bytes (+430,424, 5.7 %; 1,521 to 1,561 modules; `rnIndex: false`, no full react-native index pulled in).
  */
-const baseline = { commit: "The thirteen pull requests #123 to #142 merged together (26 November 2026: 7,510,888 bytes in 1,521 modules, +1.26 % over the 7,417,442 of SDK 58 with Svelte 5.59.1 from the registry); before that, Expo SDK 58 with React Native 0.88 and Svelte 5.59.1 from the registry (chore/expo-sdk-58 with chore/svelte-from-npm: 7,417,442 bytes in 1,513 modules, +2.3 % over SDK 57 with Svelte 5.59.1 measured the same day); before that, Svelte 5.59.1 in place of the custom-renderer pull request's build (+116,132 bytes, 1.6 %), the library's own fetch, Blob, crypto and localStorage with the Web APIs lab (+139,202 bytes, 2.3 %), and the four packages the library requires as peers, which every app bundles now (+938,646 bytes; feat/native-fetch: 7,085,004 bytes in 1,403 modules, +17.9 % over the 6,007,156 of feat/exports-grouped)", bytes: 7_510_888 };
+const baseline = { commit: "Expo SDK 59 with React Native 0.89.0, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core, Svelte 5.61.0 and SvelteKit 3.5.2 (chore/upgrade-latest-deps: 7,941,312 bytes in 1,561 modules, +5.7 % over the 7,510,888 of PRs #123-#142 on SDK 58)", bytes: 7_941_312 };
 
 /**
  * The production variant's bundle without the lab, built with the same recipe. It may grow by 1 % before a test says so. Measured again at 727bded, which makes the library's
@@ -87,8 +90,11 @@ const baseline = { commit: "The thirteen pull requests #123 to #142 merged toget
  *
  * With Svelte 5.59.1 from the registry (chore/svelte-from-npm merged in, 23 November 2026): 5,942,439 bytes in 1,304 modules, +58,937 (1.0 %) over SDK 58 with the pull
  * request's build, +185,358 (3.2 %) over SDK 57 with 5.59.1 (5,757,081).
+ *
+ * Moved on 13 December 2026 (chore/upgrade-latest-deps: Expo SDK 59.0.1, React Native 0.89.0, React 19.3.1, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core,
+ * Svelte 5.61.0) from 5,942,439 to 6,393,860 bytes (+451,421, 7.6 %; 1,304 to 1,346 modules; `rnIndex: false`).
  */
-const productBaseline = { commit: "Expo SDK 58 with React Native 0.88 and Svelte 5.59.1 from the registry (chore/expo-sdk-58 with chore/svelte-from-npm: 5,942,439 bytes in 1,304 modules, +3.2 % over SDK 57 with Svelte 5.59.1 measured the same day); before that, Svelte 5.59.1 in place of the custom-renderer pull request's build (+120,165 bytes, 2.1 %), the library's own fetch, Blob, crypto and localStorage (+139,369 bytes, 3.1 %), and the four packages the library requires as peers, which every app bundles now (+941,308 bytes; feat/native-fetch: 5,586,438 bytes in 1,180 modules, +24.0 % over the 4,505,761 of feat/exports-grouped)", bytes: 5_942_439 };
+const productBaseline = { commit: "Expo SDK 59 with React Native 0.89.0, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core and Svelte 5.61.0 (chore/upgrade-latest-deps: 6,393,860 bytes in 1,346 modules, +7.6 % over the 5,942,439 of SDK 58 with Svelte 5.59.1)", bytes: 6_393_860 };
 
 /** What this run made: the bundle directories (about 15 to 34 MB each) and the Metro caches of their own. All removed when the tests end. */
 const made: string[] = [];

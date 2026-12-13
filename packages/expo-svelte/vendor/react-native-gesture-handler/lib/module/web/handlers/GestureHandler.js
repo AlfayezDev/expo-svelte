@@ -28,7 +28,7 @@ export default class GestureHandler {
   mouseButton = undefined;
   needsPointerData = false;
   _tracker = new PointerTracker();
-  _enableContextMenu = false;
+  _enableContextMenu = undefined;
   _activeCursor = undefined;
   _touchAction = undefined;
   _userSelect = undefined;
@@ -232,7 +232,7 @@ export default class GestureHandler {
   //
 
   onPointerDown(event) {
-    GestureHandlerOrchestrator.instance.recordHandlerIfNotPresent(this);
+    GestureHandlerOrchestrator.instance.recordHandlerIfNotPresent(this, event.pointerId);
     this._pointerType = event.pointerType;
     if (this.pointerType === PointerType.TOUCH) {
       GestureHandlerOrchestrator.instance.cancelMouseAndPenGestures(this);
@@ -265,10 +265,12 @@ export default class GestureHandler {
       }
       return;
     }
-    this.tryToSendTouchEvent(event);
+    event.eventType = EventTypes.MOVE;
+    this.onPointerOutOfBounds(event);
   }
   onPointerEnter(event) {
-    this.tryToSendTouchEvent(event);
+    event.eventType = EventTypes.MOVE;
+    this.onPointerMove(event);
   }
   onPointerCancel(_event) {
     // No need to send a cancel touch event explicitly here. `cancel` will
@@ -430,7 +432,6 @@ export default class GestureHandler {
     };
   }
   transformTouchEvent(event) {
-    const rect = this.delegate.measureView();
     const all = [];
     const changed = [];
     const trackerData = this.tracker.trackedPointers;
@@ -446,8 +447,8 @@ export default class GestureHandler {
       const id = this.tracker.getMappedTouchEventId(key);
       all.push({
         id: id,
-        x: element.abosoluteCoords.x - rect.pageX,
-        y: element.abosoluteCoords.y - rect.pageY,
+        x: element.relativeCoords.x,
+        y: element.relativeCoords.y,
         absoluteX: element.abosoluteCoords.x,
         absoluteY: element.abosoluteCoords.y
       });
@@ -458,8 +459,8 @@ export default class GestureHandler {
     if (event.eventType !== EventTypes.CANCEL) {
       changed.push({
         id: this.tracker.getMappedTouchEventId(event.pointerId),
-        x: event.x - rect.pageX,
-        y: event.y - rect.pageY,
+        x: event.offsetX,
+        y: event.offsetY,
         absoluteX: event.x,
         absoluteY: event.y
       });
@@ -468,8 +469,8 @@ export default class GestureHandler {
         const id = this.tracker.getMappedTouchEventId(key);
         changed.push({
           id: id,
-          x: element.abosoluteCoords.x - rect.pageX,
-          y: element.abosoluteCoords.y - rect.pageY,
+          x: element.relativeCoords.x,
+          y: element.relativeCoords.y,
           absoluteX: element.abosoluteCoords.x,
           absoluteY: element.abosoluteCoords.y
         });
@@ -515,7 +516,6 @@ export default class GestureHandler {
   }
   cancelTouches() {
     this.ensurePropsRef();
-    const rect = this.delegate.measureView();
     const all = [];
     const changed = [];
     const trackerData = this.tracker.trackedPointers;
@@ -526,15 +526,15 @@ export default class GestureHandler {
       const id = this.tracker.getMappedTouchEventId(key);
       all.push({
         id: id,
-        x: element.abosoluteCoords.x - rect.pageX,
-        y: element.abosoluteCoords.y - rect.pageY,
+        x: element.relativeCoords.x,
+        y: element.relativeCoords.y,
         absoluteX: element.abosoluteCoords.x,
         absoluteY: element.abosoluteCoords.y
       });
       changed.push({
         id: id,
-        x: element.abosoluteCoords.x - rect.pageX,
-        y: element.abosoluteCoords.y - rect.pageY,
+        x: element.relativeCoords.x,
+        y: element.relativeCoords.y,
         absoluteX: element.abosoluteCoords.x,
         absoluteY: element.abosoluteCoords.y
       });
@@ -634,6 +634,9 @@ export default class GestureHandler {
     }
     if (config.mouseButton !== undefined) {
       this.mouseButton = config.mouseButton;
+      // Without `enableContextMenu`, the button decides whether the context
+      // menu is blocked, so the listener has to follow it.
+      this.needsDOMUpdate = true;
     }
     if (config.needsPointerData !== undefined) {
       this.needsPointerData = config.needsPointerData;
@@ -644,8 +647,10 @@ export default class GestureHandler {
     if (config.activeCursor !== undefined) {
       this._activeCursor = config.activeCursor;
     }
+
+    // An explicit `null` clears the value, so the handler's default applies again.
     if (config.enableContextMenu !== undefined) {
-      this.enableContextMenu = config.enableContextMenu;
+      this.enableContextMenu = config.enableContextMenu ?? undefined;
       this.needsDOMUpdate = true;
     }
     if (config.touchAction !== undefined) {
@@ -741,10 +746,16 @@ export default class GestureHandler {
     this.needsPointerData = false;
     this.forAnimated = false;
     this.forReanimated = false;
-    this.enableContextMenu = false;
     this._activeCursor = undefined;
-    this._touchAction = undefined;
-    this._userSelect = undefined;
+
+    // On the v3 path these belong to the detector, which sends them (or their
+    // defaults) through partial updates only. Legacy handlers carry them in the
+    // full config and still get the reset.
+    if (!this.usesNativeOrVirtualDetector()) {
+      this.enableContextMenu = undefined;
+      this._touchAction = undefined;
+      this._userSelect = undefined;
+    }
     this.needsDOMUpdate = true;
   }
   onDestroy() {
@@ -789,6 +800,9 @@ export default class GestureHandler {
   get pointerType() {
     return this._pointerType;
   }
+  set pointerType(value) {
+    this._pointerType = value;
+  }
   get active() {
     return this._active;
   }
@@ -825,8 +839,14 @@ export default class GestureHandler {
   set shouldResetProgress(value) {
     this._shouldResetProgress = value;
   }
+
+  // `undefined` keeps the browser's context menu, unless the gesture listens to
+  // the right mouse button (see `GestureHandlerWebDelegate`).
+  get defaultEnableContextMenu() {
+    return undefined;
+  }
   get enableContextMenu() {
-    return this._enableContextMenu;
+    return this._enableContextMenu ?? this.defaultEnableContextMenu;
   }
   set enableContextMenu(value) {
     this._enableContextMenu = value;

@@ -4,7 +4,7 @@ import { isSharedValue } from "../isSharedValue.js";
 import { startMapper, stopMapper } from '../mappers';
 import { updateProps } from "../updateProps/index.js";
 import { makeViewDescriptorsSet } from "../ViewDescriptorsSet.js";
-import { flattenArray } from "./utils.js";
+import { flattenArray, normalizeTextProp } from "./utils.js";
 function isInlineStyleTransform(transform) {
   if (!Array.isArray(transform)) {
     return false;
@@ -119,6 +119,7 @@ export class InlinePropManager {
       const hasInlineStyleProps = Object.keys(inlineStyleProps).length > 0;
       const hasInlineTopLevelProps = Object.keys(inlineTopLevelProps).length > 0;
       const hasInlineProps = hasInlineStyleProps || hasInlineTopLevelProps;
+      const isText = animatedComponent.ChildComponent.displayName === 'Text';
       const updaterFunction = () => {
         'worklet';
 
@@ -130,7 +131,11 @@ export class InlinePropManager {
           // props, not styles — process them like `useAnimatedProps` updates
           // (in particular, don't run them through the style props builder,
           // which drops non-style keys).
-          updateProps(shareableViewDescriptors, getInlinePropsUpdate(inlineTopLevelProps), true);
+          const update = getInlinePropsUpdate(inlineTopLevelProps);
+          if (isText && 'children' in update) {
+            update.children = normalizeTextProp(update.children);
+          }
+          updateProps(shareableViewDescriptors, update, true);
         }
       };
       this._inlineStyleProps = inlineStyleProps;

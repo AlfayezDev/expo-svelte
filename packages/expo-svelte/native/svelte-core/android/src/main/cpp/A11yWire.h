@@ -28,7 +28,8 @@ constexpr int32_t kDisabled = 1, kSelected = 2, kBusy = 4, kCheckedShift = 3, kE
 
 inline int32_t stateBits(const facebook::react::AccessibilityState &s) {
   using State = facebook::react::AccessibilityState;
-  int32_t bits = (s.disabled ? kDisabled : 0) | (s.selected ? kSelected : 0) | (s.busy ? kBusy : 0);
+  // React Native 0.89 changed AccessibilityState::selected from bool to std::optional<bool>; value_or(false) avoids treating optional(false) as true.
+  int32_t bits = (s.disabled ? kDisabled : 0) | (s.selected.value_or(false) ? kSelected : 0) | (s.busy ? kBusy : 0);
   switch (s.checked) {
     case State::Unchecked: bits |= 1 << kCheckedShift; break;
     case State::Checked: bits |= 2 << kCheckedShift; break;

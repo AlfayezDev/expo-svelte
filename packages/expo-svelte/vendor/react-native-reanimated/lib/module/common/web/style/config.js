@@ -1,7 +1,7 @@
 'use strict';
 
 import { boxShadowBuilder, processTransform, processTransformOrigin, textShadowBuilder } from "./builders/index.js";
-import { processBoxShadowWeb, processColor, processFilterWeb, processFontVariant, processFontWeight, processMarginHorizontal, processMarginVertical, processPaddingHorizontal, processPaddingVertical } from "./processors/index.js";
+import { processBackgroundImageWeb, processBoxShadowWeb, processColor, processFilterWeb, processFontVariant, processFontWeight, processMarginHorizontal, processMarginVertical, processPaddingHorizontal, processPaddingVertical } from "./processors/index.js";
 const colorAttributes = {
   process: processColor
 };
@@ -201,10 +201,15 @@ export const PROPERTIES_CONFIG = {
   backfaceVisibility: true,
   opacity: true,
   mixBlendMode: true,
-  // eslint-disable-next-line camelcase
-  experimental_backgroundImage: false,
-  // TODO
-
+  // @ts-ignore Available since RN 0.87
+  backgroundImage: {
+    process: processBackgroundImageWeb
+  },
+  // eslint-disable-next-line eslint-core/camelcase
+  experimental_backgroundImage: {
+    name: 'backgroundImage',
+    process: processBackgroundImageWeb
+  },
   /** Typography */
   // Font
   fontFamily: true,

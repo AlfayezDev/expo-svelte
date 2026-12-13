@@ -4,7 +4,7 @@ import type { HitSlop, NumberProp } from '../lib/extract/types';
 import Shape from './Shape';
 import type { GProps } from './G';
 import { ViewProps } from '../fabric/utils';
-export interface SvgProps extends GProps, ViewProps, HitSlop {
+export interface SvgProps extends GProps, Omit<ViewProps, keyof GProps>, HitSlop {
     width?: NumberProp;
     height?: NumberProp;
     viewBox?: string;

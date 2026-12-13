@@ -23,7 +23,7 @@ export { PerformanceMonitor } from "./component/PerformanceMonitor.js";
 export { ReducedMotionConfig } from "./component/ReducedMotionConfig.js";
 export { SharedTransitionBoundary } from "./component/SharedTransitionBoundary.js";
 export { configureReanimatedLogger } from './ConfigHelper';
-export { enableLayoutAnimations, getViewProp, isConfigured, isReanimated3, makeMutable } from "./core.js";
+export { enableLayoutAnimations, getViewProp, isConfigured, isReanimated3, makeMutable } from './core';
 export { NativeEventsManager } from "./createAnimatedComponent/index.js";
 export * from "./css/index.js";
 export { Easing } from "./Easing.js";
@@ -51,7 +51,7 @@ PinwheelIn, PinwheelOut,
 // Roll
 RollInLeft, RollInRight, RollOutLeft, RollOutRight,
 // Rotate
-RotateInDownLeft, RotateInDownRight, RotateInUpLeft, RotateInUpRight, RotateOutDownLeft, RotateOutDownRight, RotateOutUpLeft, RotateOutUpRight, SequencedTransition, SharedTransition, SlideInDown, SlideInLeft,
+RotateInDownLeft, RotateInDownRight, RotateInUpLeft, RotateInUpRight, RotateOutDownLeft, RotateOutDownRight, RotateOutUpLeft, RotateOutUpRight, SequencedTransition, SharedTransition, SharedTransitionType, SlideInDown, SlideInLeft,
 // Slide
 SlideInRight, SlideInUp, SlideOutDown, SlideOutLeft, SlideOutRight, SlideOutUp,
 // Stretch
@@ -64,5 +64,5 @@ export { dispatchCommand, getRelativeCoords, measure, scrollTo, setGestureState,
 export { getUseOfValueInStyleWarning } from "./pluginUtils.js";
 export { createAnimatedPropAdapter } from "./PropAdapters.js";
 export { finishScreenTransition, ScreenTransition, startScreenTransition } from "./screenTransition/index.js";
-export { createWorkletRuntime, executeOnUIRuntimeSync, isWorkletFunction, makeShareableCloneRecursive, runOnJS, runOnRuntime, runOnUI } from "./workletFunctions.js";
+export { createWorkletRuntime, executeOnUIRuntimeSync, isWorkletFunction, makeShareableCloneRecursive, runOnJS, runOnRuntime, runOnUI } from './workletFunctions';
 //# sourceMappingURL=index.js.map

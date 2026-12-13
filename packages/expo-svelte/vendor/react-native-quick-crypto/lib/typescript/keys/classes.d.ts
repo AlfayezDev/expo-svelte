@@ -33,7 +33,7 @@ export declare class KeyObject {
     constructor(type: string, key: ArrayBuffer);
     static from(key: CryptoKey): KeyObject;
     toCryptoKey(algorithm: SubtleAlgorithm, extractable: boolean, keyUsages: KeyUsage[]): CryptoKey;
-    static createKeyObject(type: string, key: ArrayBuffer, format?: KFormatType, encoding?: KeyEncoding): KeyObject;
+    static createKeyObject(type: string, key: ArrayBuffer, format?: KFormatType, encoding?: KeyEncoding, passphrase?: ArrayBuffer): KeyObject;
     getAsymmetricKeyType(): undefined;
     getAsymmetricKeyDetails(): undefined;
 }

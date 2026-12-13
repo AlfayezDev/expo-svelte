@@ -40,7 +40,7 @@ describe("the manifest holds nothing that only resolves inside this repository",
     for (const group of [manifest.dependencies, manifest.peerDependencies, manifest.optionalDependencies ?? {}])
       for (const [name, spec] of Object.entries(group)) expect([name, /^(file|link|workspace|catalog):/.test(spec)]).toEqual([name, false]);
     expect(Object.keys(manifest.dependencies)).not.toContain("svelte");
-    expect(manifest.peerDependencies.svelte).toBe("5.59.1");
+    expect(manifest.peerDependencies.svelte).toBe("5.61.0");
   });
 
   test("the entries are in the package, and package.json is an entry (tools that resolve a package's directory ask for it)", () => {
@@ -210,9 +210,8 @@ describe("what `files` packs", () => {
       "vendor/react-native-mmkv/ios/HybridMMKVPlatformContext.swift",
       "vendor/react-native-mmkv/android/src/main/java/com/margelo/nitro/mmkv/NitroMmkvPackage.java",
       "vendor/react-native-nitro-modules/NitroModules.podspec",
-      "vendor/react-native-nitro-modules/nitro_pod_utils.rb",
       "vendor/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt",
-      "vendor/react-native-nitro-modules/ios/core/HybridObject.swift",
+      "vendor/react-native-nitro-modules/apple/core/core/HybridObject.swift",
     ])
       expect([path, listed.includes(path)]).toEqual([path, true]);
   });

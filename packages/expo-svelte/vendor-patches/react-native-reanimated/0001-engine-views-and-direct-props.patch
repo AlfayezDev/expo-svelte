@@ -1,5 +1,5 @@
 diff --git a/android/src/main/cpp/reanimated/android/NativeProxy.cpp b/android/src/main/cpp/reanimated/android/NativeProxy.cpp
-index c9e9b87..57c2427 100644
+index 980adeb..2648e26 100644
 --- a/android/src/main/cpp/reanimated/android/NativeProxy.cpp
 +++ b/android/src/main/cpp/reanimated/android/NativeProxy.cpp
 @@ -11,6 +11,8 @@
@@ -28,7 +28,7 @@ index c9e9b87..57c2427 100644
  NativeProxy::NativeProxy(
      jni::alias_ref<NativeProxy::javaobject> jThis, // NOLINT //(performance-unnecessary-value-param)
      jsi::Runtime *rnRuntime,
-@@ -209,12 +221,38 @@ std::optional<std::unique_ptr<int[]>> NativeProxy::preserveMountedTags(std::vect
+@@ -246,12 +258,38 @@ std::optional<MountedViewProps> NativeProxy::obtainMountedViewProps(Tag tag, boo
  void NativeProxy::synchronouslyUpdateUIProps(
      const std::vector<int> &intBuffer,
      const std::vector<double> &doubleBuffer) {
@@ -72,10 +72,10 @@ index c9e9b87..57c2427 100644
  }
  
 diff --git a/android/src/main/cpp/reanimated/android/NativeProxy.h b/android/src/main/cpp/reanimated/android/NativeProxy.h
-index 8448ad3..cd08d04 100644
+index 7d36f7b..077586d 100644
 --- a/android/src/main/cpp/reanimated/android/NativeProxy.h
 +++ b/android/src/main/cpp/reanimated/android/NativeProxy.h
-@@ -20,6 +20,21 @@ namespace reanimated {
+@@ -21,6 +21,21 @@ namespace reanimated {
  using namespace facebook;
  using namespace facebook::jni;
  
@@ -94,12 +94,12 @@ index 8448ad3..cd08d04 100644
 +    std::size_t *restDoubleCount);
 +constexpr std::size_t kSynchronousPropsUntouched = static_cast<std::size_t>(-1);
 +
- class NativeProxy : public jni::HybridClass<NativeProxy>, std::enable_shared_from_this<NativeProxy> {
+ class NativeProxy : public jni::HybridClass<NativeProxy>, public std::enable_shared_from_this<NativeProxy> {
   public:
    static auto constexpr kJavaDescriptor = "Lcom/swmansion/reanimated/NativeProxy;";
-@@ -49,6 +64,9 @@ class NativeProxy : public jni::HybridClass<NativeProxy>, std::enable_shared_fro
-   void installJSIBindings();
-   std::optional<std::unique_ptr<int[]>> preserveMountedTags(std::vector<int> &tags);
+@@ -59,6 +74,9 @@ class NativeProxy : public jni::HybridClass<NativeProxy>, public std::enable_sha
+   void releaseViewTransitions(std::vector<int> &tags, bool isBatchQueued);
+   std::optional<MountedViewProps> obtainMountedViewProps(Tag tag, bool presented);
    void synchronouslyUpdateUIProps(const std::vector<int> &intBuffer, const std::vector<double> &doubleBuffer);
 +  // expo-svelte patch: what a SynchronousPropsSink leaves for the Java path; kept between frames so a frame allocates nothing.
 +  std::vector<int> sinkRestInts_;
@@ -108,30 +108,21 @@ index 8448ad3..cd08d04 100644
  
    double getAnimationTimestamp();
 diff --git a/android/src/main/java/com/swmansion/reanimated/NativeProxy.kt b/android/src/main/java/com/swmansion/reanimated/NativeProxy.kt
-index 1c989e0..8efa761 100644
+index 5ea3107..13622d2 100644
 --- a/android/src/main/java/com/swmansion/reanimated/NativeProxy.kt
 +++ b/android/src/main/java/com/swmansion/reanimated/NativeProxy.kt
-@@ -6,9 +6,11 @@ import android.provider.Settings
- import android.util.Log
+@@ -11,8 +11,10 @@ import android.view.ViewParent
+ import androidx.core.view.children
  import com.facebook.jni.HybridData
  import com.facebook.proguard.annotations.DoNotStrip
 +import com.facebook.react.bridge.JavaOnlyMap
  import com.facebook.react.bridge.NativeModule
  import com.facebook.react.bridge.ReactApplicationContext
- import com.facebook.react.bridge.UIManager
 +import com.facebook.react.bridge.ReadableType
+ import com.facebook.react.bridge.UIManager
  import com.facebook.react.bridge.UIManagerListener
  import com.facebook.react.bridge.UiThreadUtil
- import com.facebook.react.common.annotations.FrameworkAPI
-@@ -16,6 +18,7 @@ import com.facebook.react.common.annotations.UnstableReactNativeAPI
- import com.facebook.react.fabric.FabricUIManager
- import com.facebook.react.turbomodule.core.CallInvokerHolderImpl
- import com.facebook.react.uimanager.IllegalViewOperationException
-+import com.facebook.react.uimanager.PixelUtil
- import com.facebook.react.uimanager.UIManagerHelper
- import com.facebook.react.uimanager.common.UIManagerType
- import com.facebook.soloader.SoLoader
-@@ -320,6 +323,66 @@ open class NativeProxy {
+@@ -443,6 +445,66 @@ open class NativeProxy {
          runCatching { mountingManager.javaClass.getMethod("getViewExists", Int::class.javaPrimitiveType) }.getOrNull()
      }
  
@@ -198,7 +189,7 @@ index 1c989e0..8efa761 100644
      @DoNotStrip
      fun synchronouslyUpdateUIProps(
          intBuffer: IntArray,
-@@ -327,6 +390,8 @@ open class NativeProxy {
+@@ -450,6 +512,8 @@ open class NativeProxy {
      ) {
          cssPlatformTransitionsManager.onPropsWrittenSynchronously()
          SynchronousPropsBufferParser.parse(intBuffer, doubleBuffer) { viewTag, props ->
@@ -207,9 +198,9 @@ index 1c989e0..8efa761 100644
              try {
                  // The props stay in the registry, and the commit hook applies them to the shadow tree.
                  if (getViewExistsMethod?.invoke(mountingManager, viewTag) == false) {
-diff --git a/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt b/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt
+diff --git a/home/pc/.gemini/antigravity/brain/3a5096c3-d953-4a30-b454-dbed187f92e1/scratch/es-patch-check/rea-b/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt b/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt
 new file mode 100644
-index 0000000..8d73b90
+index 0000000..5c7098f
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt
 @@ -0,0 +1,14 @@

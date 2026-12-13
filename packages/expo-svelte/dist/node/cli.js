@@ -637,13 +637,6 @@ function reanimatedProblems(read2) {
     ...inFile(read2, "src/featureFlags/staticFlags.json", [["has the synchronous Android update off by default", has('"ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS": true')]], true)
   ];
 }
-function workletsProblems(read2) {
-  const check = (path) => inFile(read2, path, [
-    ["does not request a native frame on demand", (code) => code.includes("let frameRequested = false;") && code.includes("function requestFrame()")],
-    ["still starts the per-frame loop", (code) => !code.includes("/* Start the loop */") && code.split("__nativeRequestAnimationFrame(").length - 1 === 1]
-  ], true);
-  return [...check("lib/module/runLoop/uiRuntime/requestAnimationFrame.js"), ...check("src/runLoop/uiRuntime/requestAnimationFrame.ts")];
-}
 function addedLines(patch, file) {
   const start = patch.indexOf(`diff --git a/${file}`);
   if (start < 0) return "";
@@ -678,23 +671,6 @@ function expoModulesCoreProblems(read2, patch) {
     ...inFile(read2, "android/src/main/java/expo/modules/adapters/react/NativeModulesProxy.java", [["cannot build the interop registry in the background", has("startInteropInBackground")]], true),
     ...inFile(read2, "src/NativeViewManagerAdapter.native.tsx", [["imports the native component registry when it loads", adapterLoadsRegistryLazily]], true)
   ];
-}
-function blobUtilProblems(read2) {
-  return inFile(read2, "android/build.gradle", [
-    ["still names `proguard-android.txt`, which AGP 9 refuses", (code) => !code.includes("getDefaultProguardFile('proguard-android.txt')")],
-    ["does not name `proguard-android-optimize.txt`", has("getDefaultProguardFile('proguard-android-optimize.txt')")]
-  ], true);
-}
-function nitroProblems(read2) {
-  return inFile(read2, "ios/turbomodule/NativeNitroModules+NewArch.mm", [
-    ["has no `installJSIBindingsWithRuntime:callInvoker:`, the only overload React Native 0.87 and later call", has("installJSIBindingsWithRuntime:(jsi::Runtime&)runtime callInvoker:")]
-  ], true);
-}
-function quickBase64Problems(read2) {
-  return inFile(read2, "ios/QuickBase64Module.mm", [
-    ["still casts the bridge to `RCTCxxBridge`, which React Native 0.88 removed", (code) => !code.includes("(RCTCxxBridge *)")],
-    ["does not ask the bridge for its runtime", has("[(id<QuickBase64RuntimeOwner>)_bridge runtime]")]
-  ], true);
 }
 function riveProblems(read2) {
   return inFile(read2, "android/src/main/java/com/rivereactnative/RiveReactNativeView.kt", [
@@ -746,15 +722,11 @@ var init_patches = __esm({
       { package: "@sveltejs/kit", does: "SvelteKit leaves the `+mobile.svelte` files of a route directory alone", inspect: kitProblems },
       { package: "expo-modules-core", via: "expo", does: "Expo modules register lazily and the common ones are prewarmed (Android start)", inspect: expoModulesCoreProblems },
       { package: "lottie-react-native", vendored: true, does: "Lottie's events are delivered one by one (Android) and a load or failure before the emitter exists is kept (iOS)", inspect: lottieProblems },
-      { package: "react-native-blob-util", vendored: true, does: "the release build type names the optimizing Proguard file: Android Gradle plugin 9 refuses the default one (Android)", inspect: blobUtilProblems },
       { package: "react-native-gesture-handler", vendored: true, does: "the root gesture recognizer can be registered for the screens the library presents, and the podspec finds the Worklets copy beside it (iOS)", inspect: rnghProblems },
       { package: "react-native-maps", vendored: true, does: "the map's discrete events are delivered one by one, its streams still coalesce (Android); its iOS plugin points the Podfile at the library's copy", inspect: mapsProblems },
-      { package: "react-native-nitro-modules", vendored: true, does: "Nitro installs its JSI bindings through the overload React Native 0.87 and later call (iOS)", inspect: nitroProblems },
       { package: "react-native-pdf", vendored: true, does: "the pdf view's one event, which carries every message, no longer coalesces, and react-native is found from the app's directory (Android)", inspect: pdfProblems },
-      { package: "react-native-quick-base64", vendored: true, does: "the module finds the JavaScript runtime without `RCTCxxBridge`, which React Native 0.88 removed (iOS)", inspect: quickBase64Problems },
       { package: "react-native-reanimated", vendored: true, does: "the engine's views are written natively and opacity/translate/scale skip React Native's prop path (Android), the Android synchronous update is on by default, the keyboard's events come from the engine's frames, and Worklets is the copy beside it", inspect: reanimatedProblems },
       { package: "react-native-video", vendored: true, does: "only progress and bandwidth events coalesce; every other video event is delivered (Android)", inspect: videoProblems },
-      { package: "react-native-worklets", vendored: true, does: "the UI runtime asks for a frame only while a callback waits, with no idle per-frame loop", inspect: workletsProblems },
       { package: "rive-react-native", vendored: true, does: "the Rive view sends its events through the event dispatcher, not the old event emitter that a bridgeless app reports for every event (Android)", inspect: riveProblems }
     ];
     patchKey = (patch) => `${patch.package}@${patch.version}`;
@@ -859,7 +831,7 @@ var init_svelte_build = __esm({
   "src/svelte-build.ts"() {
     "use strict";
     requiredSvelte = {
-      version: "5.59.1",
+      version: "5.61.0",
       /** The first release with custom renderers. */
       firstWithRenderer: "5.59.0"
     };
@@ -875,22 +847,22 @@ var init_optional_libraries = __esm({
     expo = "expo";
     optionalLibraries = [
       // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
-      { name: "expo-blur", version: "58.0.6", optional: { kind: expo } },
+      { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
       { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
-      { name: "expo-image", version: "58.0.18", optional: { kind: expo, plugin: "app.plugin.js" } },
-      { name: "expo-linear-gradient", version: "58.0.4", optional: { kind: expo } },
-      { name: "expo-video", version: "58.0.14", optional: { kind: expo, plugin: "app.plugin.js" } },
+      { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
+      { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
+      { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
       // React Native packages: an entry of the autolinking config for each platform.
       {
         name: "@react-native-community/datetimepicker",
-        version: "9.2.1",
+        version: "9.3.1",
         android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
         ios: { podspec: "RNDateTimePicker.podspec" },
         optional: { kind: react, plugin: "app.plugin.js" }
       },
       {
         name: "lottie-react-native",
-        version: "7.5.0",
+        version: "7.5.2",
         android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
         ios: { podspec: "lottie-react-native.podspec" },
         optional: { kind: react }
@@ -910,7 +882,7 @@ var init_optional_libraries = __esm({
       },
       {
         name: "react-native-blob-util",
-        version: "0.24.9",
+        version: "1.2.0",
         android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
         ios: { podspec: "react-native-blob-util.podspec" },
         optional: { kind: react }
@@ -932,10 +904,12 @@ var init_optional_libraries = __esm({
             "RNMapsCalloutComponentDescriptor",
             "RNMapsCircleComponentDescriptor",
             "RNMapsGoogleMapViewComponentDescriptor",
+            "RNMapsGoogleMarkerComponentDescriptor",
             "RNMapsGooglePolygonComponentDescriptor",
             "RNMapsMapViewComponentDescriptor",
             "RNMapsMarkerComponentDescriptor",
             "RNMapsOverlayComponentDescriptor",
+            "RNMapsPolygonComponentDescriptor",
             "RNMapsPolylineComponentDescriptor",
             "RNMapsUrlTileComponentDescriptor",
             "RNMapsWMSTileComponentDescriptor"
@@ -948,21 +922,21 @@ var init_optional_libraries = __esm({
       {
         // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
         name: "react-native-pdf",
-        version: "7.0.3",
+        version: "7.0.5",
         android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
         ios: { podspec: "react-native-pdf.podspec" },
         optional: { kind: react, requires: ["react-native-blob-util"] }
       },
       {
         name: "react-native-video",
-        version: "6.19.3",
+        version: "6.20.0",
         android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
         ios: { podspec: "react-native-video.podspec" },
         optional: { kind: react, plugin: "app.plugin.js" }
       },
       {
         name: "react-native-view-shot",
-        version: "6.1.1",
+        version: "6.4.0",
         android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
         ios: { podspec: "react-native-view-shot.podspec" },
         optional: { kind: react }
@@ -976,7 +950,7 @@ var init_optional_libraries = __esm({
       },
       {
         name: "rive-react-native",
-        version: "9.7.1",
+        version: "9.8.6",
         android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
         ios: { podspec: "rive-react-native.podspec" },
         optional: { kind: react }
@@ -1021,7 +995,7 @@ function vendoredDependency(vendored2, platform, root2 = packageRoot) {
           cxxModuleCMakeListsModuleName: cxx?.cmakeListsModuleName ?? null,
           cxxModuleCMakeListsPath: cxx ? join3(directory, cxx.cmakeListsPath) : null,
           cxxModuleHeaderName: cxx?.headerName ?? null,
-          isPureCxxDependency: false
+          isPureCxxDependency: android.isPureCxxDependency ?? false
         }
       }
     };
@@ -1088,7 +1062,7 @@ var init_vendored = __esm({
       ...optionalLibraries,
       {
         name: "react-native-nitro-modules",
-        version: "0.35.10",
+        version: "0.37.2",
         android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
         ios: { podspec: "NitroModules.podspec" }
       },
@@ -1099,43 +1073,57 @@ var init_vendored = __esm({
         ios: { podspec: "NitroMmkv.podspec" }
       },
       {
-        // The base64 module quick-crypto and its Buffer ask for (`libraryName` QuickBase64 is the `react { }` block of its build.gradle).
+        // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
         name: "react-native-quick-base64",
-        version: "2.2.2",
-        android: { packageImportPath: "import com.reactnativequickbase64.QuickBase64Package;", packageInstance: "new QuickBase64Package()" },
+        version: "3.0.3",
+        android: {
+          packageImportPath: null,
+          packageInstance: null,
+          cmakeListsPath: "android/generated/jni/CMakeLists.txt",
+          cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
+          isPureCxxDependency: true
+        },
         ios: { podspec: "react-native-quick-base64.podspec" }
       },
       {
         // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
         name: "react-native-quick-crypto",
-        version: "1.1.3",
+        version: "1.1.11",
         android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
         ios: { podspec: "QuickCrypto.podspec" }
       },
       {
         // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
         name: "hermes-intl",
-        version: "0.1.2",
+        version: "0.5.0",
         android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
         ios: { podspec: "HermesIntl.podspec" }
       },
       {
         name: "react-native-gesture-handler",
-        version: "3.3.0",
-        // The one component descriptor and the CMake file its `react-native.config.js` names (`RNGestureHandlerDetector`: the shadow node of `shared/shadowNodes`, and `android/CMakeLists.txt`
-        // builds it with the codegen's); the button and the root view are the codegen's alone and need no registration. `libraryName` is `codegenConfig.name`.
-        android: { packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;", packageInstance: "new RNGestureHandlerPackage()", componentDescriptors: ["RNGestureHandlerDetectorComponentDescriptor"], cmakeListsPath: "android/CMakeLists.txt" },
+        version: "3.5.1",
+        // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
+        android: {
+          packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
+          packageInstance: "new RNGestureHandlerPackage()",
+          componentDescriptors: [
+            "RNGestureHandlerButtonComponentDescriptor",
+            "RNGestureHandlerDetectorComponentDescriptor",
+            "RNGestureHandlerRootViewComponentDescriptor"
+          ],
+          cmakeListsPath: "android/CMakeLists.txt"
+        },
         ios: { podspec: "RNGestureHandler.podspec" }
       },
       {
         name: "react-native-worklets",
-        version: "0.13.0",
+        version: "0.14.1",
         android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
         ios: { podspec: "RNWorklets.podspec" }
       },
       {
         name: "react-native-reanimated",
-        version: "4.7.1",
+        version: "4.8.1",
         // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
         android: {
           packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
@@ -1147,7 +1135,7 @@ var init_vendored = __esm({
       },
       {
         name: "react-native-svg",
-        version: "15.16.0",
+        version: "15.16.2",
         // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
         android: {
           packageImportPath: "import com.horcrux.svg.SvgPackage;",
@@ -1796,10 +1784,10 @@ var init_init_app = __esm({
     init_svelte_build();
     init_vendored();
     appDependencies = {
-      expo: "58.0.26",
-      "expo-constants": "58.0.16",
-      react: "19.3.0",
-      "react-native": "0.88.1"
+      expo: "59.0.1",
+      "expo-constants": "59.0.0",
+      react: "19.3.1",
+      "react-native": "0.89.0"
     };
     alwaysPatched = ["expo-modules-core"];
     plugin = "expo-svelte";

@@ -20,14 +20,15 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
   private val jsGestureHandler: GestureHandler?
   val rootView: ViewGroup
   private var shouldIntercept = false
-  private var wasIntercepting = false
   private var passingTouch = false
   private var passingNativeTouch = false
   private var nativeTouchGrabRequested = false
+  private var nativeTouchCancelled = false
 
   init {
     val registry =
-      RNGestureHandlerModule.registries[moduleId] ?: throw Exception("Tried to access a non-existent registry")
+      RNGestureHandlerModule.registries[moduleId]
+        ?: throw Exception("Tried to access a non-existent registry for module $moduleId")
 
     UiThreadUtil.assertOnUiThread()
     val wrappedViewTag = wrappedView.id
@@ -65,7 +66,8 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
 
   fun tearDown() {
     val registry =
-      RNGestureHandlerModule.registries[moduleId] ?: throw Exception("Tried to access a non-existent registry")
+      RNGestureHandlerModule.registries[moduleId]
+        ?: throw Exception("Tried to access a non-existent registry for module $moduleId")
 
     Log.i(
       ReactConstants.TAG,
@@ -112,6 +114,11 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
     override fun onHandleHover(event: MotionEvent, sourceEvent: MotionEvent) = handleEvent(event)
 
     override fun onCancel() {
+      // On the transition into interception, cancel the native views the pointers landed on - the
+      // framework's ACTION_CANCEL never reaches them since RNGH ignores `onInterceptTouchEvent`.
+      if (!shouldIntercept) {
+        orchestrator?.scheduleInterceptedViewsCancel()
+      }
       shouldIntercept = true
     }
   }
@@ -137,13 +144,24 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
   }
 
   /**
+   * A detector got ACTION_CANCEL from the native dispatch: an ancestor took over the touch and its
+   * disallow-intercept request never reached the root (stopped at a flagged ancestor, or never
+   * made, e.g. DrawerLayout). CANCELs outside a native pass are the root's or a native handler's own.
+   */
+  fun onNativeTouchCancelled() {
+    if (passingNativeTouch) {
+      nativeTouchCancelled = true
+    }
+  }
+
+  /**
    * Deferred handling of a disallow-intercept request recorded during this dispatch pass. The
    * request alone doesn't say what the caller did with the event: a scrollable calls it when it
    * takes over the touch, but e.g. a nested pager calls it already on DOWN, just to keep its
    * ancestors from stealing a swipe it may recognize later, and the event still reaches the
-   * button - at request time both calls look identical. They only become
-   * distinguishable once the native dispatch completes (did the button receive the DOWN?), which
-   * is why cancellation runs here instead of in `requestDisallowInterceptTouchEvent`.
+   * button or detector - at request time both calls look identical. They only become
+   * distinguishable once the native dispatch completes (did the button or detector receive the
+   * DOWN?), which is why cancellation runs here instead of in `requestDisallowInterceptTouchEvent`.
    */
   fun onNativeDispatchEnd(event: MotionEvent) {
     passingNativeTouch = false
@@ -154,7 +172,12 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
       val grabbedMidGesture = event.actionMasked != MotionEvent.ACTION_DOWN &&
         event.actionMasked != MotionEvent.ACTION_POINTER_DOWN
 
-      orchestrator?.cancelHandlersOnNativeTouchGrab(grabbedMidGesture)
+      orchestrator?.cancelHandlersOnNativeTouchGrab(grabbedMidGesture, event.downTime)
+    }
+
+    if (nativeTouchCancelled) {
+      nativeTouchCancelled = false
+      orchestrator?.cancelHandlersOnNativeTouchCancel(event.eventTime)
     }
   }
 
@@ -165,13 +188,6 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
     passingTouch = true
     orchestrator!!.onTouchEvent(event)
     passingTouch = false
-
-    // On the transition into interception, cancel the native views the pointers landed on - the
-    // framework's ACTION_CANCEL never reaches them since RNGH ignores `onInterceptTouchEvent`
-    if (shouldIntercept && !wasIntercepting) {
-      orchestrator!!.cancelTouchesInInterceptedViews(event)
-    }
-    wasIntercepting = shouldIntercept
 
     return shouldIntercept
   }
@@ -185,7 +201,8 @@ class RNGestureHandlerRootHelper(private val context: ReactContext, wrappedView:
   }
 
   companion object {
-    private const val MIN_ALPHA_FOR_TOUCH = 0.1f
+    // Same threshold as UIKit / RCTViewComponentView hit testing on iOS.
+    private const val MIN_ALPHA_FOR_TOUCH = 0.01f
     private fun findRootViewTag(viewGroup: ViewGroup): ViewGroup {
       UiThreadUtil.assertOnUiThread()
       var parent: ViewParent? = viewGroup

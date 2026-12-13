@@ -7,14 +7,6 @@ import { isTestEnv, tagMessage } from '../../../utils';
 import { isNativeAnimatedEvent, shouldHandleTouchEvents } from './eventUtils';
 import { allowedNativeProps, applyProductionTestIDFilter, EMPTY_WHITE_LIST, PropsToFilter, PropsWhiteLists } from './propsWhiteList';
 import { hasWorkletEventHandlers, maybeUnpackValue } from './reanimatedUtils';
-import { isComposedGesture } from './relationUtils';
-export function isGestureEnabled(gesture) {
-  if (isComposedGesture(gesture)) {
-    // For composed gestures, we need to check if at least one of the composed gestures is enabled
-    return gesture.gestures.some(isGestureEnabled);
-  }
-  return maybeUnpackValue(gesture.config.enabled) !== false;
-}
 export function resolveInternalConfigProps(config) {
   if (isTestEnv() && config.disableReanimated === undefined) {
     config.disableReanimated = true;

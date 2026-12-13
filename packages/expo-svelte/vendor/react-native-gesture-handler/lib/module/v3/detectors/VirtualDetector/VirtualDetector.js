@@ -1,15 +1,23 @@
 "use strict";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findNodeHandle, Platform } from 'react-native';
 import { tagMessage } from '../../../utils';
+import { useJSResponderHandler } from '../../hooks/useJSResponderHandler';
 import { isComposedGesture } from '../../hooks/utils/relationUtils';
+import { warnIfNativeGestureWrapsNativeWrapper } from '../../nativeWrapperGuard';
 import { useDetectorAttachmentGuard } from '../useDetectorAttachmentGuard';
 import { useGestureRelationsUpdater } from '../useGestureRelationsUpdater';
 import { useNativeGestureRole } from '../useNativeGestureRole';
 import { InterceptingDetectorMode, useInterceptingDetectorContext } from './useInterceptingDetectorContext';
 import { Wrap } from './Wrap';
 import { jsx as _jsx } from "react/jsx-runtime";
+function getChildName(children) {
+  const {
+    type
+  } = Children.only(children);
+  return typeof type === 'string' ? type : type.displayName ?? type.name ?? 'Unknown';
+}
 function useRequiredInterceptingDetectorContext() {
   const context = useInterceptingDetectorContext();
   if (!context) {
@@ -27,6 +35,9 @@ export function VirtualDetector(props) {
     unregister,
     setMode
   } = useRequiredInterceptingDetectorContext();
+  const {
+    handleStartShouldSetResponder
+  } = useJSResponderHandler(props.gesture);
   const viewRef = useRef(null);
   const [viewTag, setViewTag] = useState(-1);
   const handleRef = useCallback(node => {
@@ -42,6 +53,18 @@ export function VirtualDetector(props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [props.children]);
   useNativeGestureRole(viewRef, props.children);
+  warnIfNativeGestureWrapsNativeWrapper(props.gesture, props.children);
+
+  // Dev-only: no host instance after a commit means the child did not hand
+  // its `ref` to one. A child that renders null first is reported as well.
+  const reportedRef = useRef(false);
+  useEffect(() => {
+    if (!__DEV__ || reportedRef.current || viewRef.current) {
+      return;
+    }
+    reportedRef.current = true;
+    console.error(tagMessage(`VirtualGestureDetector could not attach to its child (${getChildName(props.children)}). The child must be a host view or forward its \`ref\` to one.`));
+  });
   const handlerTags = useMemo(() => isComposedGesture(props.gesture) ? props.gesture.handlerTags : [props.gesture.handlerTag], [props.gesture]);
   useDetectorAttachmentGuard(handlerTags);
   useEffect(() => {
@@ -71,6 +94,7 @@ export function VirtualDetector(props) {
   useGestureRelationsUpdater(props.gesture);
   return /*#__PURE__*/_jsx(Wrap, {
     ref: handleRef,
+    onStartShouldSetResponderCapture: handleStartShouldSetResponder,
     children: props.children
   });
 }

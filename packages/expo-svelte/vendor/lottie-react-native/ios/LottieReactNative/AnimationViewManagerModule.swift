@@ -13,13 +13,16 @@ typealias View = UIView
 
 #endif
 
+#if SWIFT_PACKAGE
+@usableFromInline
+#endif
 @objc(LottieAnimationView)
 class AnimationViewManagerModule: RCTViewManager {
     override func view() -> View! {
         return ContainerView()
     }
 
-    @objc override func constantsToExport() -> [AnyHashable: Any]! {
+    @objc override func constantsToExport() -> [AnyHashable: Any] {
         return ["VERSION": 1]
     }
 

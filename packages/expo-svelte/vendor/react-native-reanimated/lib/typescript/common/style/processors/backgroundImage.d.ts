@@ -14,6 +14,7 @@ export declare const ERROR_MESSAGES: {
     invalidPosition(position: unknown): string;
     invalidShape(shape: string): string;
     invalidSize(size: unknown): string;
+    invalidRadialPosition(position: unknown): string;
     invalidTransitionHint(position: unknown): string;
     notEnoughColorStops(count: number): string;
 };

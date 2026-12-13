@@ -1,4 +1,4 @@
-import type { FrameInfo } from '../frameCallback/FrameCallbackRegistryUI';
+import type { FrameInfo } from '../frameCallback/commonTypes';
 /**
  * @param setActive - A function that lets you start the frame callback or stop
  *   it from running.

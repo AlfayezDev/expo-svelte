@@ -9,7 +9,7 @@ export interface UseHandlerContext<TContext extends UnknownRecord> {
     context: TContext;
     doDependenciesDiffer: boolean;
 }
-export declare function ensureWorkletHandlers(handlers: UnknownRecord): void;
+export declare function ensureWorkletHandlers(handlers: UnknownRecord, isWorkletFunction: (value: unknown) => boolean): void;
 export declare function areWorkletHandlersEqual(next: Partial<Record<string, WorkletFunction>> | undefined, prev: Partial<Record<string, WorkletFunction>> | undefined): boolean;
 export declare function areDependenciesEqual(next: Array<unknown> | undefined, prev: Array<unknown> | undefined): boolean;
 export {};

@@ -5,13 +5,13 @@ export function setupSetTimeout() {
 
   const timeoutHandleToRafHandle = new Map();
   const setTimeoutPolyfill = (callback, delay = 0, ...args) => {
-    const start = performance.now();
+    const start = globalThis._getTimerTimestamp();
     let timeoutHandle = 0;
     const rafCallback = () => {
-      const now = performance.now();
+      const now = globalThis._getTimerTimestamp();
       if (now - start >= delay) {
-        callback(...args);
         timeoutHandleToRafHandle.delete(timeoutHandle);
+        callback(...args);
       } else {
         const rafHandle = requestAnimationFrame(rafCallback);
         timeoutHandleToRafHandle.set(timeoutHandle, rafHandle);

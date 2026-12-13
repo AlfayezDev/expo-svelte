@@ -7,7 +7,7 @@ export function parseTransformProp(transform, props) {
       transformArray.push(`matrix(${transform.join(' ')})`);
     } else {
       const stringifiedProps = stringifyTransformArrayProps(
-      // @ts-expect-error FIXME
+      // @ts-ignore FIXME
       transform).split(' ');
       transformArray.push(...stringifiedProps);
     }

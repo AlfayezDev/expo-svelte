@@ -1,6 +1,6 @@
 import type { StylusData } from '../../../../handlers/gestureHandlerCommon';
 import type { HoverEffect } from '../../../../HoverEffect';
-import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
+import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
 export type HoverGestureExternalProperties = {
     /**
      * Visual effect applied to the view while the view is hovered. The possible values are:
@@ -32,7 +32,11 @@ export type HoverGestureProperties = WithSharedValue<HoverGestureExternalPropert
 export type HoverGestureInternalProperties = WithSharedValue<HoverGestureNativeProperties, HoverEffect>;
 export type HoverGestureConfig = ExcludeInternalConfigProps<BaseGestureConfig<HoverGestureProperties, HoverHandlerData, HoverExtendedHandlerData>>;
 export type HoverGestureInternalConfig = BaseGestureConfig<HoverGestureInternalProperties, HoverHandlerData, HoverExtendedHandlerData>;
-export type HoverGestureEvent = GestureEvent<HoverHandlerData>;
+export type HoverGestureBeginEvent = GestureEvent<HoverHandlerData>;
 export type HoverGestureActiveEvent = GestureEvent<HoverExtendedHandlerData>;
+export type HoverGestureDeactivateEvent = GestureEndEvent<HoverExtendedHandlerData>;
+export type HoverGestureFinalizeEvent = GestureEndEvent<HoverHandlerData>;
+/** @deprecated Use `HoverGestureBeginEvent` instead. */
+export type HoverGestureEvent = HoverGestureBeginEvent;
 export type HoverGesture = SingleGesture<HoverGestureInternalProperties, HoverHandlerData, HoverExtendedHandlerData>;
 //# sourceMappingURL=HoverTypes.d.ts.map

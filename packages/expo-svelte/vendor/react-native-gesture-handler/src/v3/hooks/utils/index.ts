@@ -1,5 +1,4 @@
 export {
-  isGestureEnabled,
   prepareConfigForNativeSide,
   useClonedAndRemappedConfig,
 } from './configUtils';
@@ -29,6 +28,7 @@ export {
   bindSharedValues,
   hasWorkletEventHandlers,
   maybeUnpackValue,
+  splitSingleOffset,
   unbindSharedValues,
 } from './reanimatedUtils';
 export {

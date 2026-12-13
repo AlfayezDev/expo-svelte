@@ -1,11 +1,11 @@
-# hermes-intl 0.1.2 (vendored)
+# hermes-intl 0.5.0 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts hermes-intl@0.1.2` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts hermes-intl@0.5.0` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `hermes-intl` 0.1.2 on npm, repository https://github.com/magrinj/hermes-intl
-- Tarball: `npm pack hermes-intl@0.1.2`, 3015961 bytes, 32 files
-- Integrity (npm's `dist.integrity`): `sha512-1+5FZQsKsVHJca7m12jJsCok/h35Ur2M6x2Ln+KaUfE8a4E7dGDI7phiv0BstbqEhqvqG0CtbFBFHiLgeH3pVQ==`
-- sha256: `4bca3343ff5f3428b17024036ef86a683b8203a496612f1067204190295cc03f`
+- Upstream: `hermes-intl` 0.5.0 on npm, repository https://github.com/magrinj/hermes-intl
+- Tarball: `npm pack hermes-intl@0.5.0`, 35117142 bytes, 32 files
+- Integrity (npm's `dist.integrity`): `sha512-Klf+aUoqHYXrNrMFNn8RufL8YQpQK9vkh+FgkP04NH36bTmfRTKZ7K8+LUs7ZaAaJf+6NP8sSRXkKoCWlGQMpA==`
+- sha256: `a5666b04780ade1dbf8139254ec028fca383f017e260e4b74d2163d4ae5ea5a0`
 - License: `LICENSE` from the tarball, sha256 `a403556911800e13a1addb94a9642b51b3226d826a373b30f144cf2fc222fb92`
 
 ## Left out

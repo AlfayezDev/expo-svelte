@@ -70,6 +70,7 @@ function normalizeAdConfig(ad, legacyAdTagUrl, legacyAdLanguage) {
 const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, posterResizeMode, renderLoader, contentStartTime, drm, textTracks, selectedVideoTrack, selectedAudioTrack, selectedTextTrack, useTextureView, useSecureView, viewType, shutterColor, adTagUrl, adLanguage, onLoadStart, onLoad, onError, onProgress, onSeek, onEnd, onBuffer, onBandwidthUpdate, onControlsVisibilityChange, onExternalPlaybackChange, onFullscreenPlayerWillPresent, onFullscreenPlayerDidPresent, onFullscreenPlayerWillDismiss, onFullscreenPlayerDidDismiss, onReadyForDisplay, onPlaybackRateChange, onVolumeChange, onAudioBecomingNoisy, onPictureInPictureStatusChanged, onRestoreUserInterfaceForPictureInPictureStop, onReceiveAdEvent, onPlaybackStateChanged, onAudioFocusChanged, onIdle, onTimedMetadata, onAudioTracks, onTextTracks, onTextTrackDataChanged, onVideoTracks, onAspectRatio, localSourceEncryptionKeyScheme, minLoadRetryCount, bufferConfig, ...rest }, ref) => {
     const nativeRef = (0, react_1.useRef)(null);
     const isPosterDeprecated = typeof poster === 'string';
+    const sourceObject = typeof source === 'number' ? undefined : source;
     const _renderLoader = (0, react_1.useMemo)(() => !renderLoader
         ? undefined
         : renderLoader instanceof Function
@@ -90,6 +91,7 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
         if (!_source) {
             return undefined;
         }
+        const _sourceObject = typeof _source === 'number' ? undefined : _source;
         const isLocalAssetFile = typeof _source === 'number' ||
             ('uri' in _source && typeof _source.uri === 'number') ||
             ('uri' in _source &&
@@ -102,14 +104,14 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
         if (uri && uri.match(/^\//)) {
             uri = `file://${uri}`;
         }
-        if (!uri && _source.ad?.type !== 'ssai') {
+        if (!uri && _sourceObject?.ad?.type !== 'ssai') {
             console.log('Trying to load empty source');
         }
         const isNetwork = !!(uri && uri.match(/^(rtp|rtsp|http|https):/));
         const isAsset = !!(uri &&
             uri.match(/^(assets-library|ipod-library|file|content|ms-appx|ms-appdata|asset):/));
-        const selectedDrm = _source.drm || drm;
-        const _textTracks = _source.textTracks || textTracks;
+        const selectedDrm = _sourceObject?.drm || drm;
+        const _textTracks = _sourceObject?.textTracks || textTracks;
         const _drm = !selectedDrm
             ? undefined
             : {
@@ -125,8 +127,8 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
                     localSourceEncryptionKeyScheme,
             };
         let _cmcd;
-        if (react_native_1.Platform.OS === 'android' && source?.cmcd) {
-            const cmcd = source.cmcd;
+        if (react_native_1.Platform.OS === 'android' && sourceObject?.cmcd) {
+            const cmcd = sourceObject.cmcd;
             if (typeof cmcd === 'boolean') {
                 _cmcd = cmcd ? { mode: types_1.CmcdMode.MODE_QUERY_PARAMETER } : undefined;
             }
@@ -144,10 +146,10 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
                 throw new Error('Invalid CMCD configuration: Expected a boolean or an object.');
             }
         }
-        const selectedContentStartTime = _source.contentStartTime || contentStartTime;
-        const _ad = normalizeAdConfig(_source.ad, adTagUrl, adLanguage);
-        const _minLoadRetryCount = _source.minLoadRetryCount || minLoadRetryCount;
-        const _bufferConfig = _source.bufferConfig || bufferConfig;
+        const selectedContentStartTime = _sourceObject?.contentStartTime || contentStartTime;
+        const _ad = normalizeAdConfig(_sourceObject?.ad, adTagUrl, adLanguage);
+        const _minLoadRetryCount = _sourceObject?.minLoadRetryCount || minLoadRetryCount;
+        const _bufferConfig = _sourceObject?.bufferConfig || bufferConfig;
         return {
             uri,
             isNetwork,
@@ -178,7 +180,7 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
         drm,
         localSourceEncryptionKeyScheme,
         minLoadRetryCount,
-        source?.cmcd,
+        sourceObject?.cmcd,
         textTracks,
         bufferConfig,
     ]);
@@ -391,7 +393,7 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
     const _onControlsVisibilityChange = (0, react_1.useCallback)((e) => {
         onControlsVisibilityChange?.(e.nativeEvent);
     }, [onControlsVisibilityChange]);
-    const selectedDrm = source?.drm || drm;
+    const selectedDrm = sourceObject?.drm || drm;
     const usingExternalGetLicense = selectedDrm?.getLicense instanceof Function;
     const onGetLicense = (0, react_1.useCallback)(async (event) => {
         if (!usingExternalGetLicense) {
@@ -450,7 +452,7 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
         setSource,
     ]);
     const _viewType = (0, react_1.useMemo)(() => {
-        const hasValidDrmProp = drm !== undefined && Object.keys(drm).length !== 0;
+        const hasValidDrmProp = selectedDrm !== undefined && Object.keys(selectedDrm).length !== 0;
         const shallForceViewType = hasValidDrmProp && (viewType === types_1.ViewType.TEXTURE || useTextureView);
         if (useSecureView && useTextureView) {
             console.warn('cannot use SecureView on texture view. please set useTextureView={false}');
@@ -469,7 +471,7 @@ const Video = (0, react_1.forwardRef)(({ source, style, resizeMode, poster, post
             return types_1.ViewType.TEXTURE;
         }
         return types_1.ViewType.SURFACE;
-    }, [drm, useSecureView, useTextureView, viewType]);
+    }, [selectedDrm, useSecureView, useTextureView, viewType]);
     const _renderPoster = (0, react_1.useCallback)(() => {
         if (!hasPoster || !showPoster) {
             return null;

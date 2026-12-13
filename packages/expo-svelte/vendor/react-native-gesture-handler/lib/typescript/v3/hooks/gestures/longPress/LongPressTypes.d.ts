@@ -1,4 +1,4 @@
-import type { BaseDiscreteGestureConfig, ExcludeInternalConfigProps, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
+import type { BaseDiscreteGestureConfig, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
 type CommonLongPressGestureProperties = {
     /**
      * Determine exact number of points required to handle the long press gesture.
@@ -35,8 +35,12 @@ export type LongPressGestureProperties = WithSharedValue<LongPressGestureExterna
 export type LongPressGestureInternalProperties = WithSharedValue<LongPressGestureNativeProperties>;
 export type LongPressGestureConfig = ExcludeInternalConfigProps<BaseDiscreteGestureConfig<LongPressGestureProperties, LongPressHandlerData>>;
 export type LongPressGestureInternalConfig = BaseDiscreteGestureConfig<LongPressGestureInternalProperties, LongPressHandlerData>;
-export type LongPressGestureEvent = GestureEvent<LongPressHandlerData>;
-export type LongPressGestureActiveEvent = LongPressGestureEvent;
+export type LongPressGestureBeginEvent = GestureEvent<LongPressHandlerData>;
+export type LongPressGestureActiveEvent = LongPressGestureBeginEvent;
+export type LongPressGestureDeactivateEvent = GestureEndEvent<LongPressHandlerData>;
+export type LongPressGestureFinalizeEvent = GestureEndEvent<LongPressHandlerData>;
+/** @deprecated Use `LongPressGestureBeginEvent` instead. */
+export type LongPressGestureEvent = LongPressGestureBeginEvent;
 export type LongPressGesture = SingleGesture<LongPressGestureProperties, LongPressHandlerData>;
 export {};
 //# sourceMappingURL=LongPressTypes.d.ts.map

@@ -15,7 +15,7 @@ export const allowedNativeProps = new Set([...CommonConfig,
 export const HandlerCallbacks = new Set(['onBegin', 'onActivate', 'onUpdate', 'onDeactivate', 'onFinalize', 'onTouchesDown', 'onTouchesMove', 'onTouchesUp', 'onTouchesCancel']);
 export const PropsToFilter = new Set([...HandlerCallbacks, ...ExternalRelationsConfig,
 // Config props
-'fillInDefaultValues', 'changeEventCalculator', 'disableReanimated', 'shouldUseReanimatedDetector', 'useAnimated', 'runOnJS',
+'fillInDefaultValues', 'changeEventCalculator', 'disableReanimated', 'shouldUseReanimatedDetector', 'countNativeAsHandled', 'useAnimated', 'runOnJS',
 // Pan offset props before remapping:
 'activeOffsetY', 'failOffsetX', 'failOffsetY', 'activeOffsetX']);
 let productionTestIDFilterApplied = false;
@@ -36,5 +36,8 @@ export function applyProductionTestIDFilter() {
 }
 export const PropsWhiteLists = new Map([[SingleGestureName.Pan, PanNativeProperties], [SingleGestureName.Tap, TapNativeProperties], [SingleGestureName.Native, NativeHandlerNativeProperties], [SingleGestureName.Fling, FlingNativeProperties], [SingleGestureName.Hover, HoverNativeProperties], [SingleGestureName.LongPress, LongPressNativeProperties]]);
 export const EMPTY_WHITE_LIST = new Set();
-export const NativeWrapperProps = new Set([...CommonConfig, ...HandlerCallbacks, ...NativeHandlerNativeProperties, ...ExternalRelationsConfig, 'disableReanimated']);
+
+// `disableReanimated` and `runOnJS` are not wrapper props, but route them to
+// the gesture (where the wrapper overrides them) instead of the wrapped view.
+export const NativeWrapperProps = new Set([...CommonConfig, ...HandlerCallbacks, ...NativeHandlerNativeProperties, ...ExternalRelationsConfig, 'disableReanimated', 'runOnJS']);
 //# sourceMappingURL=propsWhiteList.js.map

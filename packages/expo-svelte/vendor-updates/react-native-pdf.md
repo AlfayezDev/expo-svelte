@@ -1,6 +1,6 @@
 # react-native-pdf
 
-- **Current**: 7.0.3
+- **Current**: 7.0.5
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/wonday/react-native-pdf
 - **Copy**: `vendor/react-native-pdf/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

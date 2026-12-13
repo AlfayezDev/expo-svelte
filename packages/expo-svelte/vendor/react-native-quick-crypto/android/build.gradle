@@ -22,7 +22,14 @@ def isNewArchitectureEnabled() {
 }
 
 apply plugin: "com.android.library"
-apply plugin: "org.jetbrains.kotlin.android"
+// AGP 9 ships built-in Kotlin support and registers the `kotlin` extension
+// itself. Applying the Kotlin plugin on top of it fails configuration with
+// "Cannot add extension with name 'kotlin'". Only apply it when nothing has
+// registered that extension yet.
+if (project.extensions.findByName('kotlin') == null) {
+  apply plugin: "org.jetbrains.kotlin.android"
+}
+
 apply from: "../nitrogen/generated/android/QuickCrypto+autolinking.gradle"
 
 if (isNewArchitectureEnabled()) {
@@ -149,12 +156,14 @@ dependencies {
   // Add a dependency on NitroModules
   implementation project(":react-native-nitro-modules")
 
-  // Add a dependency on OpenSSL
-  implementation 'io.github.ronickg:openssl:3.6.0-1'
+  // Static OpenSSL: linked into libQuickCrypto.so with its symbols localized, so we
+  // neither ship a libcrypto.so that collides with another library's nor export
+  // OpenSSL symbols that could interpose. See CMakeLists.txt and issue #1059.
+  implementation 'io.github.ronickg:openssl-static:3.6.2-3'
 
   if (sodiumEnabled) {
     // Add a dependency on libsodium
-    implementation 'io.github.ronickg:sodium:1.0.20-1'
+    implementation 'io.github.ronickg:sodium:1.0.22-2'
   }
 }
 

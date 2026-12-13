@@ -1,7 +1,7 @@
 'use strict';
 
 import { logger } from "../../common/index.js";
-import { createReactDOMStyle, createTextShadowValue, createTransformValue } from './webUtils';
+import { createReactDOMStyle } from './webUtils';
 export { createJSReanimatedModule } from "./JSReanimated.js";
 // TODO: Move these functions outside of index file.
 export const _updatePropsJS = (updates, viewRef, isAnimatedProps) => {
@@ -15,15 +15,20 @@ export const _updatePropsJS = (updates, viewRef, isAnimatedProps) => {
       acc[index][key] = value;
       return acc;
     }, [{}, {}]);
-    if (typeof component.setNativeProps === 'function') {
-      // This is the legacy way to update props on React Native Web <= 0.18.
-      // Also, some components (e.g. from react-native-svg) don't have styles
-      // and always provide setNativeProps function instead (even on React Native Web 0.19+).
-      setNativeProps(component, rawStyles, isAnimatedProps);
-    } else if (createReactDOMStyle !== undefined && component.style !== undefined) {
-      // React Native Web 0.19+ no longer provides setNativeProps function,
-      // so we need to update DOM nodes directly.
+
+    // Check for a DOM node first: React Native Web 0.22 gives its DOM nodes
+    // a setNativeProps function that does nothing.
+    if (createReactDOMStyle !== undefined && 'nodeType' in component && component.style !== undefined) {
+      // For Animated.Text we need to update textContent directly
+      if ('children' in rawStyles) {
+        component.textContent = rawStyles.children;
+        delete rawStyles.children;
+      }
       updatePropsDOM(component, rawStyles, isAnimatedProps);
+    } else if (typeof component.setNativeProps === 'function') {
+      // Some components (e.g. from react-native-svg) don't have styles
+      // and always provide setNativeProps function instead.
+      setNativeProps(component, rawStyles, isAnimatedProps);
     } else if (component.props && Object.keys(component.props).length > 0) {
       Object.keys(component.props).forEach(key => {
         if (!(key in rawStyles)) {
@@ -61,30 +66,56 @@ const updatePropsDOM = (component, style, isAnimatedProps) => {
     ...style
   };
   component.previousStyle = currentStyle;
-  const domStyle = createReactDOMStyle(currentStyle);
-  if (Array.isArray(domStyle.transform) && createTransformValue !== undefined) {
-    domStyle.transform = createTransformValue(domStyle.transform);
+  if (createReactDOMStyle == null) {
+    return;
   }
-  if (createTextShadowValue !== undefined && (domStyle.textShadowColor || domStyle.textShadowRadius || domStyle.textShadowOffset)) {
-    domStyle.textShadow = createTextShadowValue({
-      textShadowColor: domStyle.textShadowColor,
-      textShadowOffset: domStyle.textShadowOffset,
-      textShadowRadius: domStyle.textShadowRadius
-    });
-  }
-  for (const key in domStyle) {
-    if (isAnimatedProps) {
+  if (isAnimatedProps) {
+    // Props are attributes, not styles: keep their names, and use the raw
+    // value when StyleSheet renames or drops the key (`start`, `tintColor`).
+    const resolved = createReactDOMStyle(currentStyle);
+    for (const key in currentStyle) {
+      const attributeValue = key in resolved ? resolved[key] : currentStyle[key];
+      if (attributeValue == null) {
+        continue;
+      }
+
       // We need to explicitly set the 'text' property on input component because React Native's
       // internal _valueTracker (https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/client/inputValueTracking.js)
       // prevents updates when only modifying attributes.
       if (component.nodeName === 'INPUT' && key === 'text') {
-        component.value = domStyle[key];
+        component.value = String(attributeValue);
       } else {
-        component.setAttribute(key, domStyle[key]);
+        component.setAttribute(key, String(attributeValue));
       }
-    } else {
-      component.style[key] = domStyle[key];
+    }
+    return;
+  }
+
+  // StyleSheet builds `boxShadow` from the animated shadow* keys only, which
+  // would replace a static shadow with a partial one. Leave them out.
+  const {
+    shadowColor: _shadowColor,
+    shadowOpacity: _shadowOpacity,
+    shadowOffset: _shadowOffset,
+    shadowRadius: _shadowRadius,
+    ...styleWithoutShadow
+  } = currentStyle;
+  const domStyle = createReactDOMStyle(styleWithoutShadow, getWritingDirection(component));
+  for (const key in domStyle) {
+    component.style[key] = domStyle[key];
+  }
+};
+const DIR_SELECTOR = '[dir]:not(html):not(body)';
+
+// Same rule as react-native-web: the nearest `dir`, ignoring <html> and <body>.
+// An element's own `auto` (set by a root Text) defers to its ancestors.
+const getWritingDirection = component => {
+  if ('closest' in component) {
+    const start = component.getAttribute('dir') === 'auto' ? component.parentElement : component;
+    if (start?.closest(DIR_SELECTOR)?.getAttribute('dir') === 'rtl') {
+      return 'rtl';
     }
   }
+  return 'ltr';
 };
 //# sourceMappingURL=index.js.map

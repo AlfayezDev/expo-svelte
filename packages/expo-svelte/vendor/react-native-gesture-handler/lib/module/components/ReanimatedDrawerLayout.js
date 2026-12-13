@@ -183,6 +183,11 @@ const DrawerLayout = function DrawerLayout(props) {
   const handleRelease = useCallback(event => {
     'worklet';
 
+    if (event.canceled) {
+      // Settle the drawer where it rested before the gesture.
+      animateDrawer(isDrawerOpen.value ? drawerWidth : 0, 0);
+      return;
+    }
     let {
       translationX: dragX,
       velocityX,

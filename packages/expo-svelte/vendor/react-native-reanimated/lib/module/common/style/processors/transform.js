@@ -2,7 +2,11 @@
 
 import { isAngle, isNumber, isNumberArray, isPercentage } from "../../utils/index.js";
 export const ERROR_MESSAGES = {
-  invalidTransform: transform => `Invalid transform property: ${transform}`
+  invalidTransform(transform) {
+    'worklet';
+
+    return `Invalid transform property: ${transform}`;
+  }
 };
 function parseValues(valueString) {
   'worklet';
@@ -166,6 +170,9 @@ export const processTransform = value => {
 
   if (typeof value !== 'string') {
     return value;
+  }
+  if (value === 'none') {
+    return [];
   }
   return value.split(/\)\s*/).filter(Boolean).flatMap(part => {
     const parsed = parseTransformProperty(part);

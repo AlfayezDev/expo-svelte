@@ -7,12 +7,19 @@ verifyDepsBeforeRun: false
 strictDepBuilds: true
 blockExoticSubdeps: true
 minimumReleaseAge: 4320
-# svelte 5.59.1 (custom renderers) was published on 2026-11-20 19:07 UTC; this line can go once it is three days old.
+# Expo 59.0.1 (2026-12-12) and Svelte 5.61.0 (2026-12-13) are within the 72h window; these lines can go once three days old.
 minimumReleaseAgeExclude:
-  - svelte@5.59.1
+  - svelte@5.61.0
+  - expo@59.0.1
+  - expo-modules-core@59.0.1
+  - expo-modules-jsi@59.0.1
+  - expo-modules-autolinking@59.0.1
+  - babel-preset-expo@59.0.1
+  - "@expo/*"
+  - "expo-*"
 peerDependencyRules:
   allowedVersions:
-    "@sveltejs/kit": 3.4.0
+    "@sveltejs/kit": 3.5.2
 
 allowBuilds:
   "@firebase/util": true
@@ -21,19 +28,21 @@ allowBuilds:
   protobufjs: true
 
 catalog:
-  "@types/react": ~19.3.0
-  esbuild: 0.28.1
-  react: 19.3.0
-  vite: ^8.3.8
+  "@types/react": ~19.3.3
+  esbuild: 0.28.2
+  react: 19.3.1
+  vite: ^8.4.2
   valibot: ^1.4.2
 overrides:
-  react-dom: 19.3.0
+  react-dom: 19.3.1
   "@babel/core": 7.29.7
-  "@types/react": 19.3.0
+  "@types/react": 19.3.3
+  "@react-native/metro-config": 0.89.0
+  expo-modules-core: 59.0.1
   "brace-expansion@5.0.6": 5.0.12
   "browserslist@4.28.5": 4.28.7
   "devalue@5.9.0": 5.9.3
-  "esbuild@0.18.20": 0.28.1
+  "esbuild@0.18.20": 0.28.2
   "js-yaml@4.3.0": 4.3.2
   "nanoid@3.3.15": 3.3.18
   "postcss@8.5.16": 8.5.26
@@ -43,7 +52,7 @@ overrides:
   "shell-quote@1.8.4": 1.11.0
   "source-map-js@1.2.1": 1.2.2
 patchedDependencies:
-  "@sveltejs/kit@3.4.0": packages/expo-svelte/patches/@sveltejs__kit@3.4.0.patch
-  expo-modules-core@58.1.0: packages/expo-svelte/patches/expo-modules-core@58.1.0.patch
+  "@sveltejs/kit@3.5.2": packages/expo-svelte/patches/@sveltejs__kit@3.5.2.patch
+  expo-modules-core@59.0.1: packages/expo-svelte/patches/expo-modules-core@59.0.1.patch
   react-native-live-direction@0.1.1: patches/react-native-live-direction@0.1.1.patch
-  svelte@5.59.1: patches/svelte@5.59.1.patch
+  svelte@5.61.0: patches/svelte@5.61.0.patch

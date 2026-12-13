@@ -1,6 +1,5 @@
 'use strict';
 
-import { RuntimeKind } from 'react-native-worklets';
 import { decorateAnimation, IN_STYLE_UPDATER } from "./utilCommon.js";
 export { getReduceMotionForAnimation, getReduceMotionFromConfig, initialUpdaterRun, isValidLayoutAnimationProp, recognizePrefixSuffix } from "./utilCommon.js";
 export function assertEasingIsWorklet(_easing) {
@@ -11,7 +10,7 @@ export function assertEasingIsWorklet(_easing) {
 export function defineAnimation(starting, factory) {
   'worklet';
 
-  if (globalThis.__RUNTIME_KIND === RuntimeKind.ReactNative && IN_STYLE_UPDATER.current) {
+  if (IN_STYLE_UPDATER.current) {
     return starting;
   }
   const create = () => {

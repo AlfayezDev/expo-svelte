@@ -44,6 +44,9 @@ See https://docs.swmansion.com/react-native-reanimated/docs/guides/troubleshooti
     }
     this.#reanimatedModuleProxy = global.__reanimatedModuleProxy;
   }
+  isSensorAvailable(sensorType) {
+    return this.#reanimatedModuleProxy.isSensorAvailable(sensorType);
+  }
   registerSensor(sensorType, interval, iosReferenceFrame, handler) {
     return this.#reanimatedModuleProxy.registerSensor(sensorType, interval, iosReferenceFrame, handler);
   }
@@ -84,6 +87,9 @@ See https://docs.swmansion.com/react-native-reanimated/docs/guides/troubleshooti
   setCSSEventHandler(handler) {
     this.#reanimatedModuleProxy.setCSSEventHandler(handler);
   }
+  createDetachedShadowNodeWrapper(shadowNodeWrapper) {
+    return this.#reanimatedModuleProxy.createDetachedShadowNodeWrapper(shadowNodeWrapper);
+  }
   markNodeAsRemovable(shadowNodeWrapper) {
     this.#reanimatedModuleProxy.markNodeAsRemovable(shadowNodeWrapper);
   }
@@ -108,8 +114,11 @@ See https://docs.swmansion.com/react-native-reanimated/docs/guides/troubleshooti
   unregisterCSSTransition(viewTag) {
     this.#reanimatedModuleProxy.unregisterCSSTransition(viewTag);
   }
-  getSettledUpdates() {
-    return this.#reanimatedModuleProxy.getSettledUpdates();
+  getSettledUpdates(isViewRegistered) {
+    return this.#reanimatedModuleProxy.getSettledUpdates(isViewRegistered);
+  }
+  hasPendingSettledUpdates(isViewRegistered) {
+    return this.#reanimatedModuleProxy.hasPendingSettledUpdates(isViewRegistered);
   }
   registerPseudoStyles(shadowNodeWrapper, config) {
     this.#reanimatedModuleProxy.registerPseudoStyles(shadowNodeWrapper, config);

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ReactNativeBlobUtil">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Required to download files from Google Play -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -11,9 +11,6 @@
         and respond to changes -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Required to check whether Wi-Fi is enabled -->
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-
     <!-- Required to read and write the expansion files on shared storage -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
@@ -24,6 +21,15 @@
     <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION"/>
 
     <application>
+        <!-- Finishes a background download (config({background})) when the
+             DownloadManager ends it, also while the app is not running. -->
+        <receiver
+            android:name="com.ReactNativeBlobUtil.ReactNativeBlobUtilBackgroundReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="com.ReactNativeBlobUtil.Utils.FileProvider"
             android:authorities="${applicationId}.provider"

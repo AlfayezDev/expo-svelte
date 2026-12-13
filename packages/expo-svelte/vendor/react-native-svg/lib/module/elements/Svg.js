@@ -49,7 +49,7 @@ export default class Svg extends Shape {
     if (!callback) {
       return;
     }
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGSvgViewModule =
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     require('../fabric/NativeSvgViewModule').default;

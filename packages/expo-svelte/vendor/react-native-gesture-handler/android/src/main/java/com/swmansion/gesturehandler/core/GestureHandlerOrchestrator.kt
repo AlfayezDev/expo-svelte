@@ -56,6 +56,7 @@ class GestureHandlerOrchestrator(
     private set
   private var handlingChangeSemaphore = 0
   private var finishedHandlersCleanupScheduled = false
+  private var interceptedViewsCancelScheduled = false
   private var activationIndex = 0
 
   /**
@@ -74,6 +75,11 @@ class GestureHandlerOrchestrator(
       cancelAll()
     }
     deliverEventToGestureHandlers(event)
+    if (interceptedViewsCancelScheduled) {
+      interceptedViewsCancelScheduled = false
+      cancelTouchesInInterceptedViews(event)
+    }
+    releasePointerDownPoints(event)
     isHandlingTouch = false
     if (finishedHandlersCleanupScheduled && handlingChangeSemaphore == 0) {
       cleanupFinishedHandlers()
@@ -101,7 +107,7 @@ class GestureHandlerOrchestrator(
 
   private fun cleanupFinishedHandlers() {
     for (handler in gestureHandlers.asReversed()) {
-      if (isFinished(handler.state) && !handler.isAwaiting) {
+      if (GestureHandler.isFinished(handler.state) && !handler.isAwaiting) {
         handler.reset()
         handler.apply {
           isActive = false
@@ -111,13 +117,13 @@ class GestureHandlerOrchestrator(
       }
     }
 
-    gestureHandlers.removeAll { isFinished(it.state) && !it.isAwaiting }
+    gestureHandlers.removeAll { GestureHandler.isFinished(it.state) && !it.isAwaiting }
 
     finishedHandlersCleanupScheduled = false
   }
 
   private fun hasOtherHandlerToWaitFor(handler: GestureHandler) =
-    gestureHandlers.any { !isFinished(it.state) && shouldHandlerWaitForOther(handler, it) }
+    gestureHandlers.any { !GestureHandler.isFinished(it.state) && shouldHandlerWaitForOther(handler, it) }
 
   private fun shouldBeCancelledByFinishedHandler(handler: GestureHandler) =
     gestureHandlers.any { shouldHandlerWaitForOther(handler, it) && it.state == GestureHandler.STATE_END }
@@ -167,7 +173,7 @@ class GestureHandlerOrchestrator(
       handler.isAwaiting = false
     }
 
-    if (isFinished(newState)) {
+    if (GestureHandler.isFinished(newState)) {
       // We have to loop through copy in order to avoid modifying collection
       // while iterating over its elements
       val currentlyAwaitingHandlers = awaitingHandlers.toList()
@@ -366,19 +372,23 @@ class GestureHandlerOrchestrator(
   }
 
   private inline fun cancelHandlersMatching(predicate: (GestureHandler) -> Boolean) {
-    val handlersToProcess = obtainHandlerList()
-    handlersToProcess.addAll(gestureHandlers)
+    val handlersToCancel = obtainHandlerList()
+    gestureHandlers.filterTo(handlersToCancel, predicate)
 
     try {
-      handlersToProcess.forEach {
-        if (predicate(it)) {
-          it.cancel()
+      // Cancelling a handler activates the handlers awaiting its failure. Drop the batch from the
+      // awaiting pool first, so cancelling one member cannot activate another before its turn.
+      for (handler in handlersToCancel) {
+        if (awaitingHandlersTags.remove(handler.tag)) {
+          awaitingHandlers.remove(handler)
         }
       }
 
+      handlersToCancel.forEach { it.cancel() }
+
       scheduleFinishedHandlersCleanup()
     } finally {
-      recycleHandlerList(handlersToProcess)
+      recycleHandlerList(handlersToCancel)
     }
   }
 
@@ -390,10 +400,27 @@ class GestureHandlerOrchestrator(
   }
 
   /**
-   * Cancels handlers whose view opted out of surviving a native view taking over the touch stream.
+   * Cancels handlers that shouldn't survive a native view taking over the touch stream: handlers
+   * whose view opted out through its hook (buttons), and handlers attached through a detector that
+   * haven't activated, native gestures included.
    */
-  fun cancelHandlersOnNativeTouchGrab(grabbedMidGesture: Boolean) = cancelHandlersMatching {
-    it is NativeViewGestureHandler && it.shouldCancelOnNativeTouchGrab(grabbedMidGesture)
+  fun cancelHandlersOnNativeTouchGrab(grabbedMidGesture: Boolean, downTime: Long) = cancelHandlersMatching {
+    val cancelledByHook = it is NativeViewGestureHandler && it.shouldCancelOnNativeTouchGrab(grabbedMidGesture)
+    val cancelledByDetector = !it.isActive &&
+      GestureHandler.usesNativeOrVirtualDetector(it.actionType) &&
+      it.hostDetectorView?.shouldCancelOnNativeTouchGrab(grabbedMidGesture, downTime) == true
+
+    cancelledByHook || cancelledByDetector
+  }
+
+  /**
+   * Cancels pending detector handlers whose detector got ACTION_CANCEL from the native dispatch of
+   * the event with `eventTime`. Unlike a disallow-intercept request, the CANCEL names its target.
+   */
+  fun cancelHandlersOnNativeTouchCancel(eventTime: Long) = cancelHandlersMatching {
+    !it.isActive &&
+      GestureHandler.usesNativeOrVirtualDetector(it.actionType) &&
+      it.hostDetectorView?.shouldCancelOnNativeTouchCancel(eventTime) == true
   }
 
   /**
@@ -512,7 +539,7 @@ class GestureHandlerOrchestrator(
     }
   }
 
-  fun recordHandlerIfNotPresent(handler: GestureHandler, view: View?) {
+  fun recordHandlerIfNotPresent(handler: GestureHandler, view: View?, pointerId: Int = -1) {
     if (gestureHandlers.contains(handler)) {
       return
     }
@@ -522,7 +549,9 @@ class GestureHandlerOrchestrator(
     handler.activationIndex = Int.MAX_VALUE
     handler.prepare(view, this)
 
-    if (!handler.shouldBeginWithRecordedHandlers(gestureHandlers)) {
+    // Only handlers extracted for the same pointer (they already track it) may block this one
+    val recorded = if (pointerId >= 0) gestureHandlers.filter { it.isTrackingPointer(pointerId) } else emptyList()
+    if (!handler.shouldBeginWithRecordedHandlers(recorded)) {
       handler.cancel()
     }
 
@@ -568,7 +597,7 @@ class GestureHandlerOrchestrator(
 
               if (handler.isEnabled && handler.isWithinBounds(view, coords[0], coords[1])) {
                 found = true
-                recordHandlerIfNotPresent(handler, parentViewGroup)
+                recordHandlerIfNotPresent(handler, parentViewGroup, pointerId)
                 handler.startTrackingPointer(pointerId)
               }
             }
@@ -633,7 +662,7 @@ class GestureHandlerOrchestrator(
             continue
           }
 
-          recordHandlerIfNotPresent(handler, view)
+          recordHandlerIfNotPresent(handler, view, pointerId)
           handler.startTrackingPointer(pointerId)
           found = true
         }
@@ -641,9 +670,12 @@ class GestureHandlerOrchestrator(
     }
 
     // if the pointer is inside the view but it overflows its parent, handlers attached to the parent
-    // might not have been extracted (pointer might be in a child, but may be outside parent)
-    if (coords[0] in 0f..view.width.toFloat() &&
-      coords[1] in 0f..view.height.toFloat() &&
+    // might not have been extracted (pointer might be in a child, but may be outside parent).
+    // Checked against the same bounds as the handlers above: a detector frame widened to cover a
+    // transformed child overflows its parent, but a pointer in the area the child vacated is not
+    // over its content and must not record the ancestors ahead of the views behind it.
+    if (boundsX in 0f..boundsView.width.toFloat() &&
+      boundsY in 0f..boundsView.height.toFloat() &&
       isViewOverflowingParent(view) &&
       extractAncestorHandlers(view, coords, pointerId, event)
     ) {
@@ -667,7 +699,7 @@ class GestureHandlerOrchestrator(
                 continue
               }
 
-              recordHandlerIfNotPresent(handler, view)
+              recordHandlerIfNotPresent(handler, view, pointerId)
               handler.startTrackingPointer(pointerId)
               found = true
             }
@@ -735,18 +767,26 @@ class GestureHandlerOrchestrator(
   }
 
   private fun trackPointerDownPoints(event: MotionEvent) {
-    val index = event.actionIndex
-    when (event.actionMasked) {
-      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-        pointerDownPoints.put(event.getPointerId(index), PointF(event.getX(index), event.getY(index)))
-      MotionEvent.ACTION_POINTER_UP ->
-        pointerDownPoints.remove(event.getPointerId(index))
-      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-        pointerDownPoints.clear()
+    val action = event.actionMasked
+    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+      val index = event.actionIndex
+      pointerDownPoints.put(event.getPointerId(index), PointF(event.getX(index), event.getY(index)))
     }
   }
 
-  fun cancelTouchesInInterceptedViews(event: MotionEvent) {
+  // Runs after the event is handled, so a sweep started by a lifting pointer still sees it.
+  private fun releasePointerDownPoints(event: MotionEvent) {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_POINTER_UP -> pointerDownPoints.remove(event.getPointerId(event.actionIndex))
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pointerDownPoints.clear()
+    }
+  }
+
+  fun scheduleInterceptedViewsCancel() {
+    interceptedViewsCancelScheduled = true
+  }
+
+  private fun cancelTouchesInInterceptedViews(event: MotionEvent) {
     viewsToCancel.clear()
     for (i in 0 until pointerDownPoints.size()) {
       val point = pointerDownPoints.valueAt(i)
@@ -767,6 +807,7 @@ class GestureHandlerOrchestrator(
         continue
       }
       view.onTouchEvent(cancelEvent)
+      view.stopNestedScroll()
     }
 
     cancelEvent.recycle()
@@ -871,9 +912,11 @@ class GestureHandlerOrchestrator(
                 // A child view is handling touch, also extract handlers attached to this view
                 if (found) {
                   recordViewHandlersForPointer(view, coords, pointerId, event)
-                } else if (view is RNGestureHandlerDetectorView) {
+                } else if (view is RNGestureHandlerDetectorView && !allChildrenHidden(view)) {
                   // No child consumed the touch, but we still record the detector's own handlers so
-                  // that `hitSlop` expansion keeps working. The detector's frame ignores
+                  // that `hitSlop` expansion keeps working. Skipped when every child is hidden or
+                  // below the alpha gate, otherwise the detector would stay tappable while its
+                  // content is invisible. The detector's frame ignores
                   // child transforms, so for a single-child detector we check bounds in the child's
                   // transform-aware coordinate space - otherwise the detector would steal presses over
                   // areas its content has been moved away from.
@@ -910,6 +953,10 @@ class GestureHandlerOrchestrator(
     }
 
   private fun canReceiveEvents(view: View) = view.visibility == View.VISIBLE && view.alpha >= minimumAlphaForTraversal
+
+  // True when the group has children and none of them can receive events (hidden or below the alpha gate).
+  private fun allChildrenHidden(viewGroup: ViewGroup) =
+    viewGroup.childCount > 0 && (0 until viewGroup.childCount).none { canReceiveEvents(viewGroup.getChildAt(it)) }
 
   // if view is not a view group it is clipping, otherwise we check for `getClipChildren` flag to
   // be turned on and also confirm with the ViewConfigHelper implementation
@@ -1021,9 +1068,5 @@ class GestureHandlerOrchestrator(
         true
       }
     }
-
-    private fun isFinished(state: Int) = state == GestureHandler.STATE_CANCELLED ||
-      state == GestureHandler.STATE_FAILED ||
-      state == GestureHandler.STATE_END
   }
 }

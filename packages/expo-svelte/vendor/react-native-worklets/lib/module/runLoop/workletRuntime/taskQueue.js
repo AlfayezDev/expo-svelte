@@ -9,8 +9,8 @@ export function setupTaskQueue() {
   globalThis._taskQueue = queue;
   globalThis.__runTimeoutCallback = function (handlerId) {
     const task = queue.timeoutCallbacks.get(handlerId);
-    task?.();
     queue.timeoutCallbacks.delete(handlerId);
+    task?.();
   };
 }
 export function pushTask(callback, handlerId, delay) {

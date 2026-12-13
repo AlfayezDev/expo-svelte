@@ -19,7 +19,7 @@ const copy = (name: string, path = "") => join(vendoredRoot(name), path);
 const filesUnder = (directory: string): string[] => readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(directory.length + 1));
 
 describe("the three copies are what scripts/vendor.ts wrote", () => {
-  for (const [name, version] of [["react-native-quick-crypto", "1.1.3"], ["react-native-quick-base64", "2.2.2"], ["hermes-intl", "0.1.2"]] as const) {
+  for (const [name, version] of [["react-native-quick-crypto", "1.1.11"], ["react-native-quick-base64", "3.0.3"], ["hermes-intl", "0.5.0"]] as const) {
     test(`${name}: the registry's version, package.json, LICENSE and VENDOR.md agree, and its local changes are the files of vendor-patches/ (none for most)`, () => {
       const directory = copy(name);
       expect(vendoredPackages.find((vendored) => vendored.name === name)?.version).toBe(version);
@@ -61,7 +61,7 @@ describe("the three copies are what scripts/vendor.ts wrote", () => {
   test("a package's native build inputs are all there: hermes-intl's prebuilt ICU4X libraries (one per ABI, and the xcframework), the C++ of the three, the podspecs", () => {
     for (const abi of ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]) expect([abi, statSync(copy("hermes-intl", `prebuilt/android/${abi}/libhermes_intl.so`)).size > 100_000]).toEqual([abi, true]);
     expect(existsSync(copy("hermes-intl", "prebuilt/ios/HermesIntlCore.xcframework/Info.plist"))).toBe(true);
-    for (const path of ["hermes-intl/cpp/hermes_intl.cpp", "hermes-intl/android/CMakeLists.txt", "hermes-intl/HermesIntl.podspec", "react-native-quick-base64/cpp/react-native-quick-base64.cpp", "react-native-quick-base64/android/CMakeLists.txt", "react-native-quick-base64/ios/QuickBase64Module.mm", "react-native-quick-base64/react-native-quick-base64.podspec"])
+    for (const path of ["hermes-intl/cpp/hermes_intl.cpp", "hermes-intl/android/CMakeLists.txt", "hermes-intl/HermesIntl.podspec", "react-native-quick-base64/cpp/QuickBase64Impl.cpp", "react-native-quick-base64/android/CMakeLists.txt", "react-native-quick-base64/ios/OnLoad.mm", "react-native-quick-base64/react-native-quick-base64.podspec"])
       expect([path, existsSync(join(packageRoot, "vendor", path))]).toEqual([path, true]);
   });
 });
@@ -111,7 +111,7 @@ describe("what the three asked the app to install is not asked any more", () => 
     expect(lockfile).not.toContain("react-native-nitro-modules@");
     expect(lockfile).not.toContain("react-native-quick-crypto@");
     expect(lockfile).not.toContain("hermes-intl@");
-    expect(lockfile).toContain("react-native-quick-base64@2.2.2");
+    expect(lockfile).toContain("react-native-quick-base64@3.0.3");
   });
 });
 
@@ -141,7 +141,7 @@ describe("quick-crypto's JavaScript dependencies are the library's", () => {
       expect([name, manifestOf(directory).codegenConfig]).toEqual([name, undefined]);
     }
     const buffer = manifestOf(dirname(requireFrom.resolve("@craftzdog/react-native-buffer/package.json")));
-    expect(Object.keys(buffer.dependencies ?? {}).sort()).toEqual(["ieee754", "react-native-quick-base64"]);
+    expect(Object.keys(buffer.dependencies ?? {}).sort()).toEqual(["base64-js", "ieee754", "react-native-quick-base64"]);
     expect(vendoredPackages.some((vendored) => vendored.name === "react-native-quick-base64")).toBe(true);
   });
 
@@ -172,7 +172,7 @@ describe("what `files` packs", () => {
       "vendor/react-native-quick-crypto/deps/ncrypto/src/ncrypto.cpp", "vendor/react-native-quick-crypto/deps/blake3/c/blake3.c", "vendor/react-native-quick-crypto/nitrogen/generated/android/QuickCrypto+autolinking.gradle",
       "vendor/react-native-quick-crypto/nitrogen/generated/ios/QuickCrypto+autolinking.rb",
       "vendor/react-native-quick-base64/LICENSE", "vendor/react-native-quick-base64/VENDOR.md", "vendor/react-native-quick-base64/package.json", "vendor/react-native-quick-base64/lib/module/index.js", "vendor/react-native-quick-base64/react-native-quick-base64.podspec",
-      "vendor/react-native-quick-base64/android/build.gradle", "vendor/react-native-quick-base64/cpp/react-native-quick-base64.cpp", "vendor/react-native-quick-base64/ios/QuickBase64Module.mm",
+      "vendor/react-native-quick-base64/android/CMakeLists.txt", "vendor/react-native-quick-base64/cpp/QuickBase64Impl.cpp", "vendor/react-native-quick-base64/ios/OnLoad.mm",
       "vendor/hermes-intl/LICENSE", "vendor/hermes-intl/VENDOR.md", "vendor/hermes-intl/package.json", "vendor/hermes-intl/src/index.js", "vendor/hermes-intl/src/hostLocale.js", "vendor/hermes-intl/js/bootstrap.js", "vendor/hermes-intl/HermesIntl.podspec",
       "vendor/hermes-intl/android/CMakeLists.txt", "vendor/hermes-intl/android/build.gradle", "vendor/hermes-intl/cpp/hermes_intl.cpp", "vendor/hermes-intl/prebuilt/android/arm64-v8a/libhermes_intl.so", "vendor/hermes-intl/prebuilt/android/x86_64/libhermes_intl.so",
       "vendor/hermes-intl/prebuilt/ios/HermesIntlCore.xcframework/Info.plist",

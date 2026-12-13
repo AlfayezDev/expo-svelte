@@ -1,13 +1,18 @@
 'use strict';
 
-import { makeMutable } from "./core.js";
+import { makeMutable } from './core';
+import { ReanimatedModule } from './ReanimatedModule';
 export function makeViewDescriptorsSet() {
   const shareableViewDescriptors = makeMutable([]);
   const viewTags = new Set();
   const data = {
     shareableViewDescriptors,
-    add: (item, updaterContainer) => {
-      viewTags.add(item.tag);
+    add: (input, updaterContainer) => {
+      viewTags.add(input.tag);
+      const item = input.shadowNodeWrapper ? {
+        ...input,
+        shadowNodeWrapper: ReanimatedModule.createDetachedShadowNodeWrapper(input.shadowNodeWrapper)
+      } : input;
       const updater = updaterContainer?.current;
       shareableViewDescriptors.modify(descriptors => {
         'worklet';

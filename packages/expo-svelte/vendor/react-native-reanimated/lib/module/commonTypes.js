@@ -9,9 +9,13 @@ export let LayoutAnimationType = /*#__PURE__*/function (LayoutAnimationType) {
   LayoutAnimationType[LayoutAnimationType["ENTERING"] = 1] = "ENTERING";
   LayoutAnimationType[LayoutAnimationType["EXITING"] = 2] = "EXITING";
   LayoutAnimationType[LayoutAnimationType["LAYOUT"] = 3] = "LAYOUT";
+  /** Keyed by view tag. */
   LayoutAnimationType[LayoutAnimationType["SHARED_ELEMENT_TRANSITION"] = 4] = "SHARED_ELEMENT_TRANSITION";
+  /** Keyed by placeholder nativeID until the view mounts. */
   LayoutAnimationType[LayoutAnimationType["SHARED_ELEMENT_TRANSITION_NATIVE_ID"] = 5] = "SHARED_ELEMENT_TRANSITION_NATIVE_ID";
+  /** Keyed by view tag. */
   LayoutAnimationType[LayoutAnimationType["SHARED_ELEMENT_TRANSITION_PROGRESS"] = 6] = "SHARED_ELEMENT_TRANSITION_PROGRESS";
+  /** Keyed by placeholder nativeID until the view mounts. */
   LayoutAnimationType[LayoutAnimationType["SHARED_ELEMENT_TRANSITION_PROGRESS_NATIVE_ID"] = 7] = "SHARED_ELEMENT_TRANSITION_PROGRESS_NATIVE_ID";
   return LayoutAnimationType;
 }({});

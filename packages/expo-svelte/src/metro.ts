@@ -32,6 +32,19 @@ export const LITE_ORIGINS = /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]nod
 export const NODE_CRYPTO: ReadonlySet<string> = new Set(["crypto", "node:crypto"]);
 export const QUICK_CRYPTO = "react-native-quick-crypto";
 
+const NODE_MODULES_SEGMENT = "/node_modules/";
+/**
+ * A vendored package reached through `node_modules` instead of `vendor/` — e.g. via a dependency's `"react-native"` browser-field alias
+ * (`@craftzdog/react-native-buffer` mapping `"base64-js"` to `"react-native-quick-base64"`), which Metro applies inside `resolveRequest`
+ * after the request-level `vendoredImport` check.
+ */
+function vendoredFromNodeModules(filePath: string): ReturnType<typeof vendoredImport> {
+  const normalized = filePath.replaceAll("\\", "/");
+  const idx = normalized.lastIndexOf(NODE_MODULES_SEGMENT);
+  if (idx === -1) return undefined;
+  return vendoredImport(normalized.slice(idx + NODE_MODULES_SEGMENT.length));
+}
+
 /** Whether a file is one `react-native` is shimmed for (`LITE_ORIGINS`): a package of `node_modules`, or one of the library's vendored packages standing in for it. */
 export function isLiteOrigin(path: string): boolean {
   if (LITE_ORIGINS.test(path)) return true;
@@ -350,7 +363,25 @@ export function withExpoSvelte(config: ConfigT, options: ExpoSvelteMetroOptions 
     const libraryStub = stubbedName ? libraryStubs.get(stubbedName.vendored.name) : undefined;
     if (libraryStub !== undefined) return { type: "sourceFile", filePath: libraryStub };
     const target = vendoredName ? join(vendoredRoot(vendoredName.vendored.name), vendoredName.subpath) : moduleName;
-    const result = resolveRequest ? resolveRequest(context, target, platform) : context.resolveRequest(context, target, platform);
+    let result = resolveRequest ? resolveRequest(context, target, platform) : context.resolveRequest(context, target, platform);
+    if (result.type === "sourceFile") {
+      // Package-level browser / "react-native" rewrites happen inside Metro's resolver after `vendoredImport(moduleName)`,
+      // so redirect any resolved `node_modules/<vendored>` file to `vendor/` (or its stub if disabled/stubbed).
+      const redirected = vendoredName === undefined ? vendoredFromNodeModules(result.filePath) : undefined;
+      if (redirected !== undefined) {
+        const pkgStub = stubs.get(redirected.vendored.name);
+        if (pkgStub !== undefined) return { type: "sourceFile", filePath: pkgStub };
+        const redirectedStub = libraryStubs.get(redirected.vendored.name);
+        if (redirectedStub !== undefined) return { type: "sourceFile", filePath: redirectedStub };
+        const candidate = join(vendoredRoot(redirected.vendored.name), redirected.subpath);
+        if (existsSync(candidate)) {
+          result = { type: "sourceFile", filePath: candidate };
+        } else {
+          const rootTarget = vendoredRoot(redirected.vendored.name);
+          result = resolveRequest ? resolveRequest(context, rootTarget, platform) : context.resolveRequest(context, rootTarget, platform);
+        }
+      }
+    }
     if (result.type === "sourceFile") {
       const stubbedFile = stubForFile(result.filePath);
       if (stubbedFile !== null) return { type: "sourceFile", filePath: stubbedFile };

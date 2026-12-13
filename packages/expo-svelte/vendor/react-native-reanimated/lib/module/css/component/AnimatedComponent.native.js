@@ -16,6 +16,7 @@ import { jsx as _jsx } from "react/jsx-runtime";
 export default class AnimatedComponent extends Component {
   _cssStyle = {}; // RN style object with Reanimated CSS properties
   _componentRef = null;
+  _rawComponentRef = null;
   _componentDOMRef = null;
   _willUnmount = false;
   constructor(ChildComponent, props) {
@@ -32,6 +33,10 @@ export default class AnimatedComponent extends Component {
     if (this._viewInfo !== undefined) {
       return this._viewInfo;
     }
+    this._viewInfo = this._resolveViewInfo();
+    return this._viewInfo;
+  }
+  _resolveViewInfo() {
     const hostInstance = findHostInstance(this);
     if (!hostInstance) {
       /*
@@ -45,12 +50,11 @@ export default class AnimatedComponent extends Component {
     const viewTag = viewInfo.viewTag ?? -1;
     const reactViewName = viewInfo.reactViewName;
     const shadowNodeWrapper = getShadowNodeWrapperFromRef(this, hostInstance);
-    this._viewInfo = {
+    return {
       viewTag,
       shadowNodeWrapper,
       reactViewName
     };
-    return this._viewInfo;
   }
   _setComponentRef = ref => {
     // Forward to user ref prop (if one has been specified)
@@ -66,13 +70,75 @@ export default class AnimatedComponent extends Component {
       return;
     }
     this._forwardedRefCleanup = assignRef(forwardedRef, ref);
-    if (ref !== this._componentRef) {
-      this._componentRef = this._resolveComponentRef(ref);
-      // if ref is changed, reset viewInfo
-      this._viewInfo = undefined;
+    if (ref !== this._rawComponentRef) {
+      this._rawComponentRef = ref;
+      const resolved = this._resolveComponentRef(ref);
+      if (resolved !== this._componentRef) {
+        this._updateComponentRef(resolved);
+      }
     }
     this._onSetLocalRef();
   };
+  _refreshComponentRef() {
+    // A component exposing `getAnimatableRef` may point at a different host
+    // instance than when its ref was set (its own child may have been replaced),
+    // while React never calls `_setComponentRef` again.
+    const rawRef = this._rawComponentRef;
+    if (!rawRef?.getAnimatableRef) {
+      return;
+    }
+    const resolved = this._resolveComponentRef(rawRef);
+    if (resolved !== this._componentRef) {
+      this._updateComponentRef(resolved);
+    }
+  }
+  _updateComponentRef(componentRef) {
+    const previousViewInfo = this._viewInfo;
+    this._componentRef = componentRef;
+    if (previousViewInfo === undefined) {
+      return;
+    }
+
+    // A new ref (e.g. a fresh imperative handle) may still resolve to the same host.
+    const viewInfo = this._resolveViewInfo();
+    if (viewInfo.viewTag === previousViewInfo.viewTag) {
+      this._viewInfo = viewInfo;
+      return;
+    }
+
+    // Release the previous host's bindings while its view info is still cached.
+    this._detachHostBindings(previousViewInfo);
+
+    // Let the native registries drop the previous host once it has left
+    // the shadow tree, as `componentWillUnmount` does.
+    const wrapper = previousViewInfo.shadowNodeWrapper;
+    if (wrapper) {
+      markNodeAsRemovable(wrapper);
+    }
+    this._viewInfo = viewInfo;
+    if (this._CSSManager) {
+      this._CSSManager.unmountCleanup();
+      this._CSSManager = this._createCSSManager();
+      this._CSSManager.update(this._cssStyle, this.props);
+    }
+
+    // Bind here as well: the ref callback may fire without an update of this component.
+    this._attachHostBindings();
+  }
+  _detachHostBindings(_previousViewInfo) {
+    // Called with the previous host's view info right before the component is
+    // pointed at a new host. Subclasses release what they bound to that view.
+  }
+  _attachHostBindings() {
+    // Subclasses bind to the new host what `_detachHostBindings` released.
+  }
+  _createCSSManager() {
+    return new CSSManager(this._getViewInfo(),
+    // `react-native-svg`'s web classes don't set `static displayName`
+    // (only the native side does), so fall back to the class `name` which
+    // matches the React `displayName` pattern used elsewhere.
+    this.ChildComponent.displayName ?? this.ChildComponent.name);
+  }
   _resolveComponentRef = ref => {
     const componentRef = ref;
     // Component can specify ref which should be animated when animated version of the component is created.
@@ -91,11 +157,7 @@ export default class AnimatedComponent extends Component {
     if (this._willUnmount && typeof viewTag === 'number') {
       unmarkNodeAsRemovable(viewTag);
     }
-    this._CSSManager ??= new CSSManager(this._getViewInfo(),
-    // `react-native-svg`'s web classes don't set `static displayName`
-    // (only the native side does), so fall back to the class `name` which
-    // matches the React `displayName` pattern used elsewhere.
-    this.ChildComponent.displayName ?? this.ChildComponent.name);
+    this._CSSManager ??= this._createCSSManager();
     this._CSSManager?.update(this._cssStyle, this.props);
     this._willUnmount = false;
   }

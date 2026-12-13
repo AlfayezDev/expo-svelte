@@ -1,6 +1,6 @@
 # react-native-quick-base64
 
-- **Current**: 2.2.2
+- **Current**: 3.0.3
 - **Linked**: every app
 - **Upstream**: https://github.com/craftzdog/react-native-quick-base64
 - **Copy**: `vendor/react-native-quick-base64/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)
@@ -21,7 +21,7 @@ The newest 2.x within quick-crypto's peer range.
 
 ## Local changes
 
-- `vendor-patches/react-native-quick-base64/0001-the-runtime-without-rctcxxbridge.patch` (iOS): React Native 0.88 removed `RCTCxxBridge`, which the module's `install` cast the bridge to for the JavaScript runtime. The bridge a module is given is the bridgeless `RCTBridgeProxy`, which still answers `runtime`, so the patch asks it through a small protocol. Drop it when an update reads the runtime another way (3.x is a C++ TurboModule and has no such method).
+None (3.x is a pure C++ TurboModule with no `RCTCxxBridge` cast).
 
 ## What the library relies on
 

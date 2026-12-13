@@ -1,25 +1,20 @@
 'use strict';
 
 import { Fragment } from 'react';
-import { maybeBuild } from "../animationBuilder.js";
 import { logger } from "../common/index.js";
 import { LayoutAnimationType } from "../commonTypes.js";
 import { SkipEnteringContext } from "../component/LayoutAnimationConfig.js";
 import ReanimatedAnimatedComponent from '../css/component/AnimatedComponent';
-import { getStaticFeatureFlag } from "../featureFlags/index.js";
-import { SharedTransition } from "../layoutReanimation/SharedTransition.js";
+import { isSharedValue } from "../isSharedValue.js";
 import { configureWebLayoutAnimations, getReducedMotionFromConfig, saveSnapshot, startWebLayoutAnimation, tryActivateLayoutTransition } from "../layoutReanimation/web/index.js";
 import { addHTMLMutationObserver } from "../layoutReanimation/web/domUtils.js";
-import { updateLayoutAnimations } from '../UpdateLayoutAnimations';
 import { InlinePropManager } from "./InlinePropManager.js";
 import jsPropsUpdater from './JSPropsUpdater';
 import { PropsFilter } from "./PropsFilter.js";
-import { filterStyles, flattenArray } from "./utils.js";
+import { filterStyles, flattenArray, normalizeTextProp } from "./utils.js";
 import { jsx as _jsx } from "react/jsx-runtime";
-let id = 0;
+configureWebLayoutAnimations(); // is-tree-shakable-suppress
 
-// is-tree-shakable-suppress
-configureWebLayoutAnimations();
 export default class AnimatedComponent extends ReanimatedAnimatedComponent {
   _animatedStyles = [];
   _prevAnimatedStyles = [];
@@ -35,15 +30,12 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
   _InlinePropManager = new InlinePropManager();
   _PropsFilter = new PropsFilter();
   static contextType = SkipEnteringContext;
-  reanimatedID = id++;
-  constructor(ChildComponent, props, displayName, options) {
+  constructor(ChildComponent, props, displayName, options, context) {
     super(ChildComponent, props);
     this._options = options;
     this._displayName = displayName;
-    this._configureSharedTransition(true);
     const entering = this.props.entering;
-    const skipEntering = this.context?.current;
-    if (!skipEntering) {
+    if (!context?.current) {
       this._configureLayoutAnimation(LayoutAnimationType.ENTERING, entering);
     }
   }
@@ -104,18 +96,28 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
       startWebLayoutAnimation(this.props, this._componentDOMRef, LayoutAnimationType.EXITING);
     }
   }
-  _syncStylePropsBackToReact(_props) {
+  _syncStylePropsBackToReact(_props, _style) {
     // noop
   }
-  _detachStyles() {
-    const viewTag = this.getComponentViewTag();
-    if (viewTag !== -1) {
-      for (const style of this._animatedStyles) {
-        style.viewDescriptors.remove(viewTag);
-      }
-      for (const animatedProp of this._animatedProps) {
-        animatedProp?.viewDescriptors?.remove(viewTag);
-      }
+  _detachHostBindings(previousViewInfo) {
+    this._detachStyles(previousViewInfo.viewTag);
+    this._InlinePropManager.detachInlineProps();
+  }
+  _attachHostBindings() {
+    this._updateAnimatedStylesAndProps();
+    this._InlinePropManager.attachInlineProps(this, this._getViewInfo());
+  }
+  _detachStyles(viewTag = this.getComponentViewTag()) {
+    if (viewTag === -1) {
+      return;
+    }
+    // A style change in the same update has already moved the attached
+    // styles to the previous lists, so detach from both.
+    for (const style of [...this._prevAnimatedStyles, ...this._animatedStyles]) {
+      style.viewDescriptors.remove(viewTag);
+    }
+    for (const animatedProp of [...this._prevAnimatedProps, ...this._animatedProps]) {
+      animatedProp?.viewDescriptors?.remove(viewTag);
     }
   }
   setNativeProps(props) {
@@ -167,10 +169,10 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
     this._handleAnimatedStylesUpdate(this._prevAnimatedProps, this._animatedProps, this.jestAnimatedProps);
   }
   componentDidUpdate(prevProps, _prevState, snapshot) {
+    this._refreshComponentRef();
     this._configureLayoutAnimation(LayoutAnimationType.LAYOUT, this.props.layout, prevProps.layout);
     this._configureLayoutAnimation(LayoutAnimationType.EXITING, this.props.exiting, prevProps.exiting);
-    this._configureSharedTransition();
-    this._NativeEventsManager?.updateEvents(prevProps);
+    this._NativeEventsManager?.updateEvents();
     this._updateAnimatedStylesAndProps();
     this._InlinePropManager.attachInlineProps(this, this._getViewInfo());
     if (this.props.exiting && this._componentDOMRef) {
@@ -214,24 +216,6 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
   _configureLayoutAnimation(_type, _currentConfig, _previousConfig) {
     // noop
   }
-  _configureSharedTransition(useNativeId) {
-    if (!getStaticFeatureFlag('ENABLE_SHARED_ELEMENT_TRANSITIONS')) {
-      return;
-    }
-    if (!this.props.sharedTransitionTag) {
-      if (this._sharedTransitionTag) {
-        updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, undefined, undefined, undefined);
-        this._sharedTransitionTag = undefined;
-      }
-      return;
-    }
-    this._sharedTransitionTag = this.props.sharedTransitionTag;
-    const sharedTransition = this.props.sharedTransitionStyle ?? this._sharedTransition ?? new SharedTransition();
-    if (this._sharedTransition !== sharedTransition) {
-      updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, maybeBuild(sharedTransition), undefined, this.props.sharedTransitionTag);
-      this._sharedTransition = sharedTransition;
-    }
-  }
 
   // This is a component lifecycle method from React, therefore we are not calling it directly.
   // It is called before the component gets rerendered. This way we can access components' position before it changed
@@ -258,6 +242,9 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
         ...(filteredProps.style ?? {}),
         visibility: 'hidden' // Hide component until `componentDidMount` triggers
       };
+    }
+    if (this.ChildComponent.displayName === 'Text' && isSharedValue(this.props.children)) {
+      filteredProps.children = normalizeTextProp(this.props.children.value);
     }
 
     // TODO: Remove need for this \/\/\/\/.

@@ -42,7 +42,7 @@ const isDeepEqual = (a, b) => {
         Object.keys(a).length === Object.keys(b).length &&
         Object.entries(a).every(([k, v]) => isDeepEqual(v, b[k])));
 };
-const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, rate, repeat, controls, showNotificationControls = false, poster, fullscreen, fullscreenAutorotate, fullscreenOrientation, onBuffer, onLoad, onProgress, onPlaybackRateChange, onError, onReadyForDisplay, onSeek, onVolumeChange, onEnd, onPlaybackStateChanged, onPictureInPictureStatusChanged, }, ref) => {
+const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, rate, repeat, controls, resizeMode = 'none', showNotificationControls = false, poster, fullscreen, fullscreenAutorotate, fullscreenOrientation, onBuffer, onLoad, onProgress, onPlaybackRateChange, onError, onReadyForDisplay, onSeek, onVolumeChange, onEnd, onPlaybackStateChanged, onPictureInPictureStatusChanged, }, ref) => {
     const nativeRef = (0, react_1.useRef)(null);
     const isSeeking = (0, react_1.useRef)(false);
     const seek = (0, react_1.useCallback)(async (time, _tolerance) => {
@@ -58,6 +58,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
         onSeek?.({ seekTime: time, currentTime: nativeRef.current.currentTime });
     }, [onSeek]);
     const [src, setSource] = (0, react_1.useState)(source);
+    const srcObject = typeof src === 'number' ? undefined : src;
     const currentSourceProp = (0, react_1.useRef)(source);
     (0, react_1.useEffect)(() => {
         if (isDeepEqual(source, currentSourceProp.current)) {
@@ -76,13 +77,15 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
         if (!nativeRef.current) {
             return;
         }
-        nativeRef.current.play();
+        nativeRef.current.play().catch((error) => {
+            console.warn('Could not resume video playback', error);
+        });
     }, []);
     const setVolume = (0, react_1.useCallback)((vol) => {
         if (!nativeRef.current) {
             return;
         }
-        nativeRef.current.volume = Math.max(0, Math.min(vol, 100)) / 100;
+        nativeRef.current.volume = Math.max(0, Math.min(vol, 1));
     }, []);
     const getCurrentPosition = (0, react_1.useCallback)(async () => {
         if (!nativeRef.current) {
@@ -111,7 +114,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
                     navigationUI: 'hide',
                 });
                 if (orientation === 'all' || !orientation || autorotate) {
-                    screen.orientation.unlock();
+                    screen.orientation?.unlock?.();
                 }
                 else {
                     await screen.orientation.lock(orientation);
@@ -121,7 +124,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
                 if (document.fullscreenElement) {
                     await document.exitFullscreen();
                 }
-                screen.orientation.unlock();
+                screen.orientation?.unlock?.();
             }
         }
         catch (e) {
@@ -140,24 +143,24 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
     ]);
     const presentFullscreenPlayer = (0, react_1.useCallback)(() => setFullScreen(true), [setFullScreen]);
     const dismissFullscreenPlayer = (0, react_1.useCallback)(() => setFullScreen(false), [setFullScreen]);
-    const enterPictureInPicture = (0, react_1.useCallback)(() => {
+    const enterPictureInPicture = (0, react_1.useCallback)(async () => {
         try {
             if (!nativeRef.current) {
                 console.error('Video Component is not mounted');
             }
             else {
-                nativeRef.current.requestPictureInPicture();
+                await nativeRef.current.requestPictureInPicture();
             }
         }
         catch (e) {
             console.error(e);
         }
     }, []);
-    const exitPictureInPicture = (0, react_1.useCallback)(() => {
+    const exitPictureInPicture = (0, react_1.useCallback)(async () => {
         if (nativeRef.current &&
             nativeRef.current === document.pictureInPictureElement) {
             try {
-                document.exitPictureInPicture();
+                await document.exitPictureInPicture();
             }
             catch (e) {
                 console.error(e);
@@ -213,7 +216,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
     playbackStateRef.current = onPlaybackStateChanged;
     (0, react_1.useEffect)(() => {
         // Not sure about how to do this but we want to wait for nativeRef to be initialized
-        setTimeout(() => {
+        const timeout = setTimeout(() => {
             if (!nativeRef.current) {
                 return;
             }
@@ -225,6 +228,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
                 isSeeking: isSeeking.current,
             });
         }, 500);
+        return () => clearTimeout(timeout);
     }, []);
     (0, react_1.useEffect)(() => {
         if (!nativeRef.current || rate === undefined) {
@@ -247,8 +251,8 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
             video.removeEventListener('leavepictureinpicture', onLeavePip);
         };
     }, [onPictureInPictureStatusChanged]);
-    useMediaSession(src?.metadata, nativeRef, showNotificationControls);
-    return (react_1.default.createElement(WebVideo, { ref: nativeRef, src: src?.uri, muted: muted, autoPlay: !paused, controls: controls, loop: repeat, playsInline: true, poster: typeof poster === 'object'
+    useMediaSession(srcObject?.metadata, nativeRef, showNotificationControls);
+    return (react_1.default.createElement(WebVideo, { ref: nativeRef, src: srcObject?.uri, muted: muted, autoPlay: !paused, controls: controls, loop: repeat, playsInline: true, poster: typeof poster === 'object'
             ? typeof poster.source === 'object'
                 ? poster.source.uri
                 : undefined
@@ -297,8 +301,8 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
                 },
             });
         }, onLoadedMetadata: () => {
-            if (src?.startPosition) {
-                seek(src.startPosition / 1000);
+            if (srcObject?.startPosition) {
+                seek(srcObject.startPosition / 1000);
             }
         }, onPlay: () => onPlaybackStateChanged?.({
             isPlaying: true,
@@ -321,7 +325,7 @@ const Video = (0, react_1.forwardRef)(({ style, source, paused, muted, volume, r
                 return;
             }
             onVolumeChange?.({ volume: nativeRef.current.volume });
-        }, onEnded: onEnd, style: [videoStyle, style] }));
+        }, onEnded: onEnd, style: [videoStyle, videoResizeModeStyles[resizeMode], style] }));
 });
 const videoStyle = {
     position: 'absolute',
@@ -329,6 +333,12 @@ const videoStyle = {
     objectFit: 'contain',
     width: '100%',
     height: '100%',
+};
+const videoResizeModeStyles = {
+    contain: { objectFit: 'contain' },
+    cover: { objectFit: 'cover' },
+    none: { objectFit: 'contain' },
+    stretch: { objectFit: 'fill' },
 };
 const useMediaSession = (metadata, nativeRef, showNotification) => {
     const isPlaying = nativeRef.current ? nativeRef.current.paused : false;

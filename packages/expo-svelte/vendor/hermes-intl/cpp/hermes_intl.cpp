@@ -3,6 +3,7 @@
 #include "hermes_intl_core.h"
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 using namespace facebook::jsi;
@@ -20,6 +21,12 @@ struct Owned : NativeState {
 using PluralRulesState = Owned<HiPluralRules, hi_pr_free>;
 using RelativeTimeFormatState = Owned<HiRelativeTimeFormat, hi_rtf_free>;
 using ListFormatState = Owned<HiListFormat, hi_lf_free>;
+#if defined(__APPLE__) || defined(__ANDROID__)
+using NumberFormatState = Owned<HiNumberFormat, hi_nf_free>;
+#endif
+using SegmenterState = Owned<HiSegmenter, hi_seg_free>;
+using DisplayNamesState = Owned<HiDisplayNames, hi_dn_free>;
+using DurationFormatState = Owned<HiDurationFormat, hi_df_free>;
 
 template <class S>
 Value handleFor(Runtime &rt, decltype(S::ptr) p, const char *what) {
@@ -33,6 +40,15 @@ template <class S>
 decltype(S::ptr) unwrap(Runtime &rt, const Value &handle) {
   return handle.getObject(rt).getNativeState<S>(rt)->ptr;
 }
+
+// A Rust-owned u32 array as the backing store of an ArrayBuffer.
+struct U32Buffer : MutableBuffer {
+  explicit U32Buffer(HiU32s a) : a(a) {}
+  ~U32Buffer() override { hi_u32s_free(a); }
+  size_t size() const override { return a.len * sizeof(uint32_t); }
+  uint8_t *data() override { return reinterpret_cast<uint8_t *>(a.ptr); }
+  HiU32s a;
+};
 
 // Takes ownership of a Rust string; undefined when it is empty-handed.
 Value take(Runtime &rt, HiStr s) {
@@ -54,16 +70,46 @@ HiNumber toNumber(Runtime &rt, const Value &v, std::string &storage) {
   return {0, storage.data(), storage.size()};
 }
 
-void def(Runtime &rt, Object &o, const char *name, unsigned length, HostFunctionType f) {
-  o.setProperty(rt, name, Function::createFromHostFunction(rt, PropNameID::forAscii(rt, name), length, std::move(f)));
+// The host functions as a HostObject: react-native-worklets passes HostObjects to its runtimes by
+// reference, and each function is made in the runtime that reads it. Read-only once built, so
+// safe to read from any runtime's thread.
+struct Native : HostObject {
+  std::string defaultLocale;
+  std::unordered_map<std::string, std::pair<unsigned, HostFunctionType>> functions;
+
+  Value get(Runtime &rt, const PropNameID &name) override {
+    std::string n = name.utf8(rt);
+    if (n == "defaultLocale") return String::createFromUtf8(rt, defaultLocale);
+    auto f = functions.find(n);
+    if (f == functions.end()) return Value::undefined();
+    return Function::createFromHostFunction(rt, name, f->second.first, f->second.second);
+  }
+
+  std::vector<PropNameID> getPropertyNames(Runtime &rt) override {
+    std::vector<PropNameID> names;
+    names.push_back(PropNameID::forAscii(rt, "defaultLocale"));
+    for (auto &f : functions) names.push_back(PropNameID::forUtf8(rt, f.first));
+    return names;
+  }
+};
+
+void def(Runtime &, Native &o, const char *name, unsigned length, HostFunctionType f) {
+  o.functions.emplace(name, std::make_pair(length, std::move(f)));
 }
 
 uint8_t u8(const Value &v) { return static_cast<uint8_t>(v.getNumber()); }
 
+// The 11 digit options after the locale, as the bootstrap passes them to prNew and nfNew.
+HiPluralOptions pluralOptions(const Value *a) {
+  return {a[0].getBool(), u8(a[1]), a[2].getBool(), u8(a[3]), u8(a[4]), u8(a[5]), u8(a[6]),
+          u8(a[7]),       static_cast<uint16_t>(a[8].getNumber()), u8(a[9]), a[10].getBool()};
+}
+
 } // namespace
 
 Object createNative(Runtime &rt, const std::string &hostLocale) {
-  Object native(rt);
+  auto host = std::make_shared<Native>();
+  Native &native = *host;
 
   def(rt, native, "canonicalize", 1, [](Runtime &rt, const Value &, const Value *a, size_t) {
     return tagCall(rt, hi_canonicalize, a[0]);
@@ -71,13 +117,13 @@ Object createNative(Runtime &rt, const std::string &hostLocale) {
   def(rt, native, "lookup", 1, [](Runtime &rt, const Value &, const Value *a, size_t) {
     return tagCall(rt, hi_lookup, a[0]);
   });
-  native.setProperty(rt, "defaultLocale", take(rt, hi_default_locale(hostLocale.data(), hostLocale.size())));
+  HiStr locale = hi_default_locale(hostLocale.data(), hostLocale.size());
+  native.defaultLocale.assign(locale.ptr, locale.len);
+  hi_str_free(locale);
 
   def(rt, native, "prNew", 12, [](Runtime &rt, const Value &, const Value *a, size_t) {
     std::string locale = a[0].getString(rt).utf8(rt);
-    HiPluralOptions o{
-        a[1].getBool(), u8(a[2]), a[3].getBool(), u8(a[4]), u8(a[5]), u8(a[6]), u8(a[7]),
-        u8(a[8]),       static_cast<uint16_t>(a[9].getNumber()), u8(a[10]), a[11].getBool()};
+    HiPluralOptions o = pluralOptions(a + 1);
     return handleFor<PluralRulesState>(rt, hi_pr_new(locale.data(), locale.size(), &o), "Intl.PluralRules");
   });
   def(rt, native, "prCategories", 1, [](Runtime &rt, const Value &, const Value *a, size_t) {
@@ -120,6 +166,14 @@ Object createNative(Runtime &rt, const std::string &hostLocale) {
     return Value(hi_numbering_system_supported(t.data(), t.size()));
   });
 
+  // Intl.supportedValuesOf
+  def(rt, native, "timeZones", 0, [](Runtime &rt, const Value &, const Value *, size_t) {
+    return take(rt, hi_time_zones());
+  });
+  def(rt, native, "numberingSystems", 0, [](Runtime &rt, const Value &, const Value *, size_t) {
+    return take(rt, hi_numbering_systems());
+  });
+
   // Intl.RelativeTimeFormat
   def(rt, native, "rtfNew", 3, [](Runtime &rt, const Value &, const Value *a, size_t) {
     std::string locale = a[0].getString(rt).utf8(rt);
@@ -149,7 +203,99 @@ Object createNative(Runtime &rt, const std::string &hostLocale) {
     return take(rt, hi_lf_format(unwrap<ListFormatState>(rt, a[0]), slices.data(), n, a[2].getBool()));
   });
 
-  return native;
+#if defined(__APPLE__) || defined(__ANDROID__)
+  // Intl.NumberFormat: the digit options as for prNew, then style, currency, currencyDisplay,
+  // accounting, unit, unitDisplay, useGrouping, signDisplay, minimumIntegerDigits.
+  def(rt, native, "nfNew", 21, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string locale = a[0].getString(rt).utf8(rt);
+    HiNumberOptions o{};
+    o.digits = pluralOptions(a + 1);
+    o.style = u8(a[12]);
+    std::string currency = a[13].getString(rt).utf8(rt);
+    for (size_t i = 0; i < 3 && i < currency.size(); i++) o.currency[i] = currency[i];
+    o.currency_display = u8(a[14]);
+    o.accounting = a[15].getBool();
+    std::string unit = a[16].getString(rt).utf8(rt);
+    o.unit_display = u8(a[17]);
+    o.grouping = u8(a[18]);
+    o.sign_display = u8(a[19]);
+    o.min_integer = u8(a[20]);
+    return handleFor<NumberFormatState>(
+        rt, hi_nf_new(locale.data(), locale.size(), &o, unit.data(), unit.size()), "Intl.NumberFormat");
+  });
+  def(rt, native, "nfFormat", 3, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string s;
+    HiNumber x = toNumber(rt, a[1], s);
+    Value v = take(rt, hi_nf_format(unwrap<NumberFormatState>(rt, a[0]), &x, a[2].getBool()));
+    if (v.isUndefined()) throw JSError(rt, "Intl.NumberFormat: formatting failed");
+    return v;
+  });
+  def(rt, native, "nfFormatRange", 4, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string s1, s2;
+    HiNumber x = toNumber(rt, a[1], s1), y = toNumber(rt, a[2], s2);
+    Value v = take(rt, hi_nf_format_range(unwrap<NumberFormatState>(rt, a[0]), &x, &y, a[3].getBool()));
+    if (v.isUndefined()) throw JSError(rt, "Intl.NumberFormat: formatting failed");
+    return v;
+  });
+  def(rt, native, "currencyDigits", 1, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string code = a[0].getString(rt).utf8(rt);
+    return Value(static_cast<int>(hi_currency_digits(code.data(), code.size())));
+  });
+#endif
+
+  // Intl.Segmenter
+  def(rt, native, "segNew", 2, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string locale = a[0].getString(rt).utf8(rt);
+    return handleFor<SegmenterState>(rt, hi_seg_new(locale.data(), locale.size(), u8(a[1])), "Intl.Segmenter");
+  });
+  def(rt, native, "segBreaks", 2, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::u16string text = a[1].getString(rt).utf16(rt);
+    HiU32s ends = hi_seg_breaks(unwrap<SegmenterState>(rt, a[0]), reinterpret_cast<const uint16_t *>(text.data()), text.size());
+    return ArrayBuffer(rt, std::make_shared<U32Buffer>(ends));
+  });
+
+  // Intl.DisplayNames
+  def(rt, native, "dnNew", 4, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string locale = a[0].getString(rt).utf8(rt);
+    return handleFor<DisplayNamesState>(
+        rt, hi_dn_new(locale.data(), locale.size(), u8(a[1]), u8(a[2]), a[3].getBool()), "Intl.DisplayNames");
+  });
+  def(rt, native, "dnOf", 2, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string code = a[1].getString(rt).utf8(rt);
+    return take(rt, hi_dn_of(unwrap<DisplayNamesState>(rt, a[0]), code.data(), code.size()));
+  });
+
+  // Intl.DurationFormat
+  def(rt, native, "dfTwoDigitHours", 1, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string locale = a[0].getString(rt).utf8(rt);
+    return Value(hi_df_two_digit_hours(locale.data(), locale.size()));
+  });
+  // styles: three bits per unit, years first.
+  def(rt, native, "dfNew", 5, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    std::string locale = a[0].getString(rt).utf8(rt);
+    auto packed = static_cast<uint32_t>(a[2].getNumber());
+    uint8_t styles[10];
+    for (int i = 0; i < 10; i++) styles[i] = (packed >> (3 * i)) & 7;
+    return handleFor<DurationFormatState>(
+        rt,
+        hi_df_new(locale.data(), locale.size(), u8(a[1]), styles, static_cast<uint16_t>(a[3].getNumber()),
+                  static_cast<int8_t>(a[4].getNumber())),
+        "Intl.DurationFormat");
+  });
+  def(rt, native, "dfValid", 10, [](Runtime &, const Value &, const Value *a, size_t) {
+    double fields[10];
+    for (int i = 0; i < 10; i++) fields[i] = a[i].getNumber();
+    return Value(hi_duration_valid(fields));
+  });
+  def(rt, native, "dfFormat", 12, [](Runtime &rt, const Value &, const Value *a, size_t) {
+    double fields[10];
+    for (int i = 0; i < 10; i++) fields[i] = a[1 + i].getNumber();
+    Value v = take(rt, hi_df_format(unwrap<DurationFormatState>(rt, a[0]), fields, a[11].getBool()));
+    if (v.isUndefined()) throw JSError(rt, "Intl.DurationFormat: formatting failed");
+    return v;
+  });
+
+  return Object::createFromHostObject(rt, host);
 }
 
 } // namespace hermes_intl

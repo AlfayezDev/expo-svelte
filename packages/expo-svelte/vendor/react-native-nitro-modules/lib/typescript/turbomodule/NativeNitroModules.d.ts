@@ -1,4 +1,4 @@
-import type { NitroModulesProxy } from '../NitroModulesProxy';
-export declare const NitroModules: NitroModulesProxy;
-export declare function isRuntimeAlive(): boolean;
+import { isRuntimeAlive } from 'nitro-core';
+export declare const NitroModules: import("nitro-core").NitroModulesProxy;
+export { isRuntimeAlive };
 //# sourceMappingURL=NativeNitroModules.d.ts.map

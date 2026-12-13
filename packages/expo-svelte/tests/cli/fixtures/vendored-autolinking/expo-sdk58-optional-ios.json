@@ -5,7 +5,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/RNDateTimePicker.podspec",
-        "version": "9.2.1",
+        "version": "9.3.1",
         "configurations": [],
         "scriptPhases": []
       }
@@ -17,7 +17,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/lottie-react-native.podspec",
-        "version": "7.5.0",
+        "version": "7.5.2",
         "configurations": [],
         "scriptPhases": []
       }
@@ -41,7 +41,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/react-native-blob-util.podspec",
-        "version": "0.24.9",
+        "version": "1.2.0",
         "configurations": [],
         "scriptPhases": []
       }
@@ -65,7 +65,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/react-native-pdf.podspec",
-        "version": "7.0.3",
+        "version": "7.0.5",
         "configurations": [],
         "scriptPhases": []
       }
@@ -77,7 +77,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/react-native-video.podspec",
-        "version": "6.19.3",
+        "version": "6.20.0",
         "configurations": [],
         "scriptPhases": []
       }
@@ -89,7 +89,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/react-native-view-shot.podspec",
-        "version": "6.1.1",
+        "version": "6.4.0",
         "configurations": [],
         "scriptPhases": []
       }
@@ -113,7 +113,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/rive-react-native.podspec",
-        "version": "9.7.1",
+        "version": "9.8.6",
         "configurations": [],
         "scriptPhases": []
       }

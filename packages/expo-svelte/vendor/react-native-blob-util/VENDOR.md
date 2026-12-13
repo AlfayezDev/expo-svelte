@@ -1,11 +1,11 @@
-# react-native-blob-util 0.24.9 (vendored)
+# react-native-blob-util 1.2.0 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-blob-util@0.24.9 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-blob-util@1.2.0 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `react-native-blob-util` 0.24.9 on npm, repository https://github.com/RonRadtke/react-native-blob-util
-- Tarball: `npm pack react-native-blob-util@0.24.9`, 169080 bytes, 110 files
-- Integrity (npm's `dist.integrity`): `sha512-tG3+m0WhVdBGifvxSFxZDVqtr85D0fGBJU6E4UxmK3tU+RabJZTumXEn8k7jn5/NFe8OhQhPjtBEZ11ZJ6L7Vw==`
-- sha256: `1d755544462c97d8985a23cf00762d9872e1e1989680200265110369f9bef7ce`
+- Upstream: `react-native-blob-util` 1.2.0 on npm, repository https://github.com/RonRadtke/react-native-blob-util
+- Tarball: `npm pack react-native-blob-util@1.2.0`, 285314 bytes, 137 files
+- Integrity (npm's `dist.integrity`): `sha512-GJ2Q+Kbb0a94vaFepif9f5FVZ4Agf7R9FLJHogJ7TZWQEU0qUDA4iVotQ63V9u2FHV+gui+Y53iDIrdHjSqxWQ==`
+- sha256: `2b180806154695ef14a947a45dff7ce15d951cad55b04c599441c72e18c7b651`
 - License: `LICENSE` from the tarball, sha256 `a6242e0072081faaf72826e0dfa23f69760fe6760b8243b63b3c006f8af028f9`
 
 ## Left out
@@ -14,4 +14,4 @@ Third-party code, copied into this package (VENDORING.md). Nothing here is edite
 
 ## Local changes
 
-- `vendor-patches/react-native-blob-util/0001-the-optimizing-proguard-file.patch` (sha256 `c663dbecdf8ceace84fd0011a82b47c546af522dc6f3593e446a28033f2a88ca`), applied with `patch -p1` after the unpack
+None.

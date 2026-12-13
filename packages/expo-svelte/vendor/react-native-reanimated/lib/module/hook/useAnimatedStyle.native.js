@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { makeShareable } from 'react-native-worklets';
 import { initialUpdaterRun } from "../animation/index.js";
 import { logger } from "../common/index.js";
-import { startMapper, stopMapper } from "../core.js";
+import { startMapper, stopMapper } from '../core';
 import { makeViewDescriptorsSet } from "../ViewDescriptorsSet.js";
 import { buildWorkletsHash, checkSharedValueUsage, createAnimatedStyleHandle, styleUpdater } from "./useAnimatedStyleCommon.js";
 import { useSharedValue } from "./useSharedValue.js";

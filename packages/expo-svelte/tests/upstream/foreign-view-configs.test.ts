@@ -107,7 +107,7 @@ for (const [name, file] of legacyManagers) {
     const base = ios.viewConfigFor("RCTView", "ios");
     for (const other of ["LottieAnimationView", "RNDateTimePicker", "RNPDFPdfView", "RNCWebView", "RNMapsMapView", "RNMapsMarker"]) {
       const view = ios.viewConfigFor(other, "ios");
-      for (const registration of view.events.values()) if (!base.events.has(`top${registration.slice(2)}`)) expect(registration in view.attributes, `${other} ${registration}`).toBe(false);
+      for (const [nativeType, registration] of view.events) if (!base.events.has(nativeType)) expect(registration in view.attributes, `${other} ${registration}`).toBe(false);
     }
   });
 }

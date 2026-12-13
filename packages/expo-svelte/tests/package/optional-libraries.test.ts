@@ -40,7 +40,7 @@ describe("the copies", () => {
     const directory = vendoredRoot("lottie-react-native");
     expect(JSON.parse(readFileSync(join(directory, "package.json"), "utf8")).license).toBe("Apache-2.0");
     expect(readFileSync(join(directory, "LICENSE"), "utf8")).toContain("Apache License\n                           Version 2.0, January 2004");
-    expect(readFileSync(join(directory, "VENDOR.md"), "utf8")).toMatch(/- License: `LICENSE` from https:\/\/raw\.githubusercontent\.com\/lottie-react-native\/lottie-react-native\/2d60a7b0b6782d1f606991654880b993566dba6d\/LICENSE/);
+    expect(readFileSync(join(directory, "VENDOR.md"), "utf8")).toMatch(/- License: `LICENSE` from https:\/\/raw\.githubusercontent\.com\/lottie-react-native\/lottie-react-native\/5288b64e8e62c56cab066029664c607ba6482c5e\/LICENSE/);
     expect(existsSync(join(directory, "NOTICE"))).toBe(false);
   });
 
@@ -79,7 +79,7 @@ describe("the copies", () => {
 describe("the patches", () => {
   test("each patch of vendor-patches/ is listed in its copy's VENDOR.md with its sha256, and its shape is in the copy (what the doctor looks for)", () => {
     const patched = readdirSync(join(root, "vendor-patches"));
-    expect(patched.sort()).toEqual(["lottie-react-native", "react-native-blob-util", "react-native-gesture-handler", "react-native-maps", "react-native-nitro-modules", "react-native-pdf", "react-native-quick-base64", "react-native-reanimated", "react-native-video", "react-native-worklets", "rive-react-native"]);
+    expect(patched.sort()).toEqual(["lottie-react-native", "react-native-gesture-handler", "react-native-maps", "react-native-pdf", "react-native-reanimated", "react-native-video", "rive-react-native"]);
     for (const name of patched) {
       const files = readdirSync(join(root, "vendor-patches", name)).filter((file) => file.endsWith(".patch")).sort();
       expect(files.length).toBeGreaterThan(0);
@@ -147,9 +147,9 @@ describe("what is packed", () => {
         if (vendored.optional.plugin !== undefined) expect([vendored.name, listed.some((path) => path.startsWith(`${prefix}plugin/build/`))]).toEqual([vendored.name, true]);
       }
     }
-    expect(listed.filter((path) => path.startsWith("vendor-patches/")).length).toBe(17);
+    expect(listed.filter((path) => path.startsWith("vendor-patches/")).length).toBe(13);
     // The prebuilt AAR the Android build of an Expo module uses.
-    expect(listed).toContain("vendor/expo-image/local-maven-repo/expo/modules/image/expo.modules.image/58.0.18/expo.modules.image-58.0.18.aar");
+    expect(listed).toContain("vendor/expo-image/local-maven-repo/expo/modules/image/expo.modules.image/59.0.0/expo.modules.image-59.0.0.aar");
     // Left out of the pack as native build output, never the JavaScript below build/.
     expect(listed.filter((path) => /(^|\/)(android|ios)\/build\//.test(path))).toEqual([]);
   });

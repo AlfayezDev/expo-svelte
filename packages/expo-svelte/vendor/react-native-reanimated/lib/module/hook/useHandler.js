@@ -1,7 +1,7 @@
 'use strict';
 
 import { useEffect, useRef } from 'react';
-import { isWorkletFunction, makeShareable } from 'react-native-worklets';
+import { isWorkletFunction } from '../workletFunctions';
 import { areDependenciesEqual, areWorkletHandlersEqual, ensureWorkletHandlers } from "./useHandlerCommon.js";
 function isBabelPluginEnabled(handlers) {
   const handlerFunctions = Object.values(handlers);
@@ -34,7 +34,7 @@ export function useHandler(handlers, dependencies) {
   let doDependenciesDiffer = true;
   if (isBabelPluginEnabled(handlers)) {
     if (__DEV__) {
-      ensureWorkletHandlers(handlers);
+      ensureWorkletHandlers(handlers, isWorkletFunction);
     }
     doDependenciesDiffer = !areWorkletHandlersEqual(handlers, state.prevHandlers);
   } else if (dependencies) {
@@ -49,7 +49,7 @@ export function useHandler(handlers, dependencies) {
   return {
     get context() {
       if (state.context === undefined) {
-        state.context = makeShareable({});
+        state.context = {};
       }
       return state.context;
     },

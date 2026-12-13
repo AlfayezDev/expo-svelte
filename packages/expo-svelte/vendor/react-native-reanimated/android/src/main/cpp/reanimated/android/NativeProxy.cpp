@@ -42,6 +42,12 @@ NativeProxy::NativeProxy(
     const std::shared_ptr<WorkletRuntime> &uiRuntime,
     const std::shared_ptr<UIScheduler> &uiScheduler)
     : javaPart_(jni::make_global(jThis)),
+      strongThis_(
+          this,
+          [](NativeProxy *self) {
+            // The Java part can destroy `self` as soon as it is released, so move it out first.
+            const auto javaPart = std::move(self->javaPart_);
+          }),
       rnRuntime_(rnRuntime),
       uiRuntime_(uiRuntime),
       reanimatedModuleProxy_(std::make_shared<ReanimatedModuleProxy>(
@@ -138,16 +144,25 @@ bool NativeProxy::isAnyHandlerWaitingForEvent(const std::string &eventName, cons
 }
 
 void NativeProxy::performOperations() {
+  if constexpr (!StaticFeatureFlags::getFlag("USE_ANIMATION_BACKEND")) {
+    reanimatedModuleProxy_->performOperations();
+  }
+}
+
+bool NativeProxy::performNonLayoutOperations() {
+  return reanimatedModuleProxy_->performNonLayoutOperations();
+}
+
+void NativeProxy::flushDeferredOperations() {
   if constexpr (StaticFeatureFlags::getFlag("USE_ANIMATION_BACKEND")) {
-    // We don't use performOperations in the backend path,
-    // but we don't have access to the feature flags in Kotlin, so we gate it here
+    reanimatedModuleProxy_->flushDeferredEventUpdates();
   } else {
     reanimatedModuleProxy_->performOperations();
   }
 }
 
-void NativeProxy::performNonLayoutOperations() {
-  reanimatedModuleProxy_->performNonLayoutOperations();
+bool NativeProxy::isAnimationBackendEnabled() {
+  return StaticFeatureFlags::getFlag("USE_ANIMATION_BACKEND");
 }
 
 bool NativeProxy::hasSynchronousWritesTracker() {
@@ -174,6 +189,8 @@ void NativeProxy::registerNatives() {
        makeNativeMethod("isAnyHandlerWaitingForEventCpp", NativeProxy::isAnyHandlerWaitingForEvent),
        makeNativeMethod("performOperationsCpp", NativeProxy::performOperations),
        makeNativeMethod("performNonLayoutOperationsCpp", NativeProxy::performNonLayoutOperations),
+       makeNativeMethod("flushDeferredOperationsCpp", NativeProxy::flushDeferredOperations),
+       makeNativeMethod("isAnimationBackendEnabled", NativeProxy::isAnimationBackendEnabled),
        makeNativeMethod("hasSynchronousWritesTracker", NativeProxy::hasSynchronousWritesTracker),
        makeNativeMethod("rewriteSynchronousProps", NativeProxy::rewriteSynchronousProps),
        makeNativeMethod("invalidateCpp", NativeProxy::invalidateCpp),
@@ -192,11 +209,6 @@ void NativeProxy::registerEventHandler() {
 }
 
 void NativeProxy::maybeFlushUIUpdatesQueue() {
-  // Module might be already destroyed.
-  if (!javaPart_) {
-    return;
-  }
-
   static const auto method = getJniMethod<void()>("maybeFlushUIUpdatesQueue");
   method(javaPart_.get());
 }
@@ -216,6 +228,31 @@ std::optional<std::unique_ptr<int[]>> NativeProxy::preserveMountedTags(std::vect
 
   auto region = jArrayInt->getRegion(0, tags.size());
   return region;
+}
+
+void NativeProxy::releaseViewTransitions(std::vector<int> &tags, bool isBatchQueued) {
+  static const auto method = getJniMethod<void(jni::alias_ref<jni::JArrayInt>, jboolean)>("releaseViewTransitions");
+  auto jArrayInt = jni::JArrayInt::newArray(tags.size());
+  jArrayInt->setRegion(0, tags.size(), tags.data());
+  method(javaPart_.get(), jArrayInt, isBatchQueued);
+}
+
+// Android animators write the view on every frame, so the view's props are the presented ones.
+std::optional<MountedViewProps> NativeProxy::obtainMountedViewProps(Tag tag, bool /*presented*/) {
+  static const auto method = getJniMethod<jni::local_ref<jni::JArrayDouble>(int)>("obtainMountedViewProps");
+  auto values = method(javaPart_.get(), tag);
+  if (!values) {
+    return std::nullopt;
+  }
+  const auto region = values->getRegion(0, 6);
+  return MountedViewProps{
+      .x = region[0],
+      .y = region[1],
+      .width = region[2],
+      .height = region[3],
+      .opacity = region[4],
+      .backgroundColor = static_cast<int>(region[5]),
+  };
 }
 
 void NativeProxy::synchronouslyUpdateUIProps(
@@ -254,6 +291,11 @@ void NativeProxy::synchronouslyUpdateUIProps(
   jArrayInt->setRegion(0, intCount, ints);
   jArrayDouble->setRegion(0, doubleCount, doubles);
   method(javaPart_.get(), jArrayInt, jArrayDouble);
+}
+
+bool NativeProxy::isSensorAvailable(int sensorType) {
+  static const auto method = getJniMethod<jboolean(int)>("isSensorAvailable");
+  return method(javaPart_.get(), sensorType);
 }
 
 int NativeProxy::registerSensor(int sensorType, int interval, int, std::function<void(double[], int)> setter) {
@@ -360,7 +402,7 @@ void NativeProxy::handleEvent(
     jni::alias_ref<JString> eventName,
     jint emitterReactTag,
     jni::alias_ref<react::WritableMap> event,
-    jboolean isInDrawPass) {
+    jboolean isInsideEventDispatch) {
   // handles RCTEvents from RNGestureHandler
   if (event.get() == nullptr) {
     // Ignore events with null payload.
@@ -396,10 +438,22 @@ void NativeProxy::handleEvent(
         eventName->toString(),
         emitterReactTag,
         payload,
-        isInDrawPass ? GrandCallbackSource::EventInAndroidDraw : GrandCallbackSource::Event);
+        isInsideEventDispatch ? GrandCallbackSource::EventInAndroidDispatch : GrandCallbackSource::Event);
+    if (isInsideEventDispatch) {
+      deferPendingEventUpdates();
+    }
   } else {
     reanimatedModuleProxy_->handleEvent(eventName->toString(), emitterReactTag, payload, getAnimationTimestamp());
   }
+}
+
+void NativeProxy::deferPendingEventUpdates() {
+  if (!reanimatedModuleProxy_->hasPendingEventUpdates()) {
+    return;
+  }
+  reanimatedModuleProxy_->startBackendIfNeeded();
+  static const auto method = getJniMethod<void()>("deferLayoutOperations");
+  method(javaPart_.get());
 }
 
 PlatformDepMethodsHolder NativeProxy::getPlatformDependentMethods() {
@@ -409,7 +463,11 @@ PlatformDepMethodsHolder NativeProxy::getPlatformDependentMethods() {
 
   auto preserveMountedTags = bindThis(&NativeProxy::preserveMountedTags);
 
+  auto releaseViewTransitionsFunction = bindThis(&NativeProxy::releaseViewTransitions);
+
   auto synchronouslyUpdateUIPropsFunction = bindThis(&NativeProxy::synchronouslyUpdateUIProps);
+
+  auto isSensorAvailableFunction = bindThis(&NativeProxy::isSensorAvailable);
 
   auto registerSensorFunction = bindThis(&NativeProxy::registerSensor);
 
@@ -427,13 +485,17 @@ PlatformDepMethodsHolder NativeProxy::getPlatformDependentMethods() {
 
   auto detachPseudoSelectorFunction = bindThis(&NativeProxy::detachPseudoSelector);
 
+  auto obtainMountedViewPropsFunction = bindThis(&NativeProxy::obtainMountedViewProps);
+
   auto platformTransitionBackend = makePlatformTransitionBackend();
 
   return {
       requestRender,
       preserveMountedTags,
+      releaseViewTransitionsFunction,
       synchronouslyUpdateUIPropsFunction,
       getAnimationTimestamp,
+      isSensorAvailableFunction,
       registerSensorFunction,
       unregisterSensorFunction,
       setGestureStateFunction,
@@ -442,6 +504,7 @@ PlatformDepMethodsHolder NativeProxy::getPlatformDependentMethods() {
       maybeFlushUiUpdatesQueueFunction,
       attachPseudoSelectorFunction,
       detachPseudoSelectorFunction,
+      obtainMountedViewPropsFunction,
       platformTransitionBackend,
   };
 }
@@ -464,7 +527,8 @@ void NativeProxy::invalidateCpp() {
   // the pointer and it will be too late after it
   reanimatedModuleProxy_->cleanupSensors();
   reanimatedModuleProxy_.reset();
-  javaPart_ = nullptr;
+  // Releases `javaPart_`, but only after the calls in flight on other threads return.
+  strongThis_.reset();
 }
 
 } // namespace reanimated

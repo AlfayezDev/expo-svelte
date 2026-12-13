@@ -1,6 +1,22 @@
+import * as ReactNative from 'react-native';
 import { PixelRatio } from 'react-native';
-// @ts-expect-error react-native/assets-registry doesn't export types.
-import { getAssetByID } from '@react-native/assets-registry/registry';
+function getAssetByID(assetId) {
+  // react-native-web 0.21.4+ exports the registry.
+  // Use a namespace import: older versions do not have this export, and a
+  // named import fails the build there.
+  const publicAssetRegistry = ReactNative.AssetRegistry;
+  if (publicAssetRegistry != null) {
+    return publicAssetRegistry.getAssetByID(assetId);
+  }
+  // Older react-native-web: fallback to @react-native/assets-registry, as before.
+  let registry;
+  try {
+    registry = require('@react-native/assets-registry/registry');
+  } catch {
+    // Not available in this bundle.
+  }
+  return registry?.getAssetByID(assetId);
+}
 const svgDataUriPattern = /^(data:image\/svg\+xml;utf8,)(.*)/;
 
 // Based on that function: https://github.com/necolas/react-native-web/blob/54c14d64dabd175e8055e1dc92e9196c821f9b7d/packages/react-native-web/src/exports/Image/index.js#L118-L156
@@ -26,7 +42,7 @@ export function resolveAssetUri(source) {
     src.uri = asset ? `${asset.httpServerLocation}/${asset.name}${scaleSuffix}.${asset.type}` : '';
   } else if (typeof source === 'string') {
     src.uri = source;
-  } else if (source && !Array.isArray(source) && typeof source.uri === 'string') {
+  } else if (source && 'uri' in source && typeof source.uri === 'string') {
     src.uri = source.uri;
   }
   if (src.uri) {

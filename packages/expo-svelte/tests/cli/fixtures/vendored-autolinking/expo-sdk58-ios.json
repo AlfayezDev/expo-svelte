@@ -5,7 +5,7 @@
     "platforms": {
       "ios": {
         "podspecPath": "$PACKAGE/NitroModules.podspec",
-        "version": "0.35.10",
+        "version": "0.37.2",
         "configurations": [],
         "scriptPhases": []
       }

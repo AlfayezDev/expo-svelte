@@ -1,4 +1,4 @@
-import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
+import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
 export type NativeGestureNativeProperties = {
     /**
      * Android only.
@@ -45,7 +45,11 @@ export type NativeHandlerData = {
 export type NativeGestureProperties = WithSharedValue<NativeGestureNativeProperties>;
 export type NativeGestureInternalConfig = BaseGestureConfig<NativeGestureProperties, NativeHandlerData>;
 export type NativeGestureConfig = ExcludeInternalConfigProps<NativeGestureInternalConfig>;
-export type NativeGestureEvent = GestureEvent<NativeHandlerData>;
-export type NativeGestureActiveEvent = NativeGestureEvent;
+export type NativeGestureBeginEvent = GestureEvent<NativeHandlerData>;
+export type NativeGestureActiveEvent = NativeGestureBeginEvent;
+export type NativeGestureDeactivateEvent = GestureEndEvent<NativeHandlerData>;
+export type NativeGestureFinalizeEvent = GestureEndEvent<NativeHandlerData>;
+/** @deprecated Use `NativeGestureBeginEvent` instead. */
+export type NativeGestureEvent = NativeGestureBeginEvent;
 export type NativeGesture = SingleGesture<NativeGestureProperties, NativeHandlerData>;
 //# sourceMappingURL=NativeTypes.d.ts.map

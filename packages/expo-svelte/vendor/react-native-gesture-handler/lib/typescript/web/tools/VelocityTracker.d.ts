@@ -9,6 +9,7 @@ export default class VelocityTracker {
     add(event: AdaptedEvent): void;
     private getVelocityEstimate;
     get velocity(): [number, number];
+    velocityAt(time: number): [number, number];
     reset(): void;
 }
 //# sourceMappingURL=VelocityTracker.d.ts.map

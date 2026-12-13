@@ -1,193 +1,128 @@
-<a href="https://www.linkedin.com/in/jeremy-magrin/">
-  <img src=".github/assets/hermes-intl-banner.jpg" alt="hermes-intl" width="100%" />
+<a href="https://magrinj.github.io/hermes-intl/">
+  <img src="./.github/assets/banner.png" alt="hermes-intl: a native Intl for React Native" width="100%" />
 </a>
 
-# hermes-intl
+<div align="center">
 
-[![npm version](https://img.shields.io/npm/v/hermes-intl.svg)](https://www.npmjs.com/package/hermes-intl)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-brightgreen)
+[![npm version](https://img.shields.io/npm/v/hermes-intl?color=17A957)](https://www.npmjs.com/package/hermes-intl)
+[![npm downloads](https://img.shields.io/npm/dm/hermes-intl?color=17A957)](https://www.npmjs.com/package/hermes-intl)
 [![CI](https://github.com/magrinj/hermes-intl/actions/workflows/ci.yml/badge.svg)](https://github.com/magrinj/hermes-intl/actions/workflows/ci.yml)
-![npm downloads](https://img.shields.io/npm/dm/hermes-intl)
+[![platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-455049)](https://magrinj.github.io/hermes-intl/docs/installation/)
+[![license](https://img.shields.io/npm/l/hermes-intl?color=0F1411)](./LICENSE)
 
-Native `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat` and `Intl.Locale` for
-React Native's [Hermes](https://github.com/facebook/hermes) engine, backed by
-[ICU4X](https://github.com/unicode-org/icu4x). A drop-in replacement for the
-[FormatJS](https://formatjs.github.io/) polyfills.
+**[Documentation](https://magrinj.github.io/hermes-intl/docs/)** · **[Quick start](#quick-start)** · **[Benchmarks](https://magrinj.github.io/hermes-intl/docs/benchmarks/)** · **[Example app](./example)**
 
-## Why this library?
+</div>
 
-- **Fast.** `PluralRules.select` and `RelativeTimeFormat.format` are 200 to 800 times faster than
-  the FormatJS polyfills.
-  Screens that format dates and counts open about twice as fast, and the worst frame of a fast
-  scroll is half as long.
-- **Correct, and the same everywhere.** It passes test262 for these APIs (2 known failures) and gives
-  byte-identical output on iOS and Android. FormatJS output depends on the platform, and its
-  plurals for decimals are wrong in some languages.
-- **Drop-in.** It installs the standard `Intl` constructors, so code and libraries that use them
-  (i18next, react-intl, Luxon) pick it up without changes. The app ships ~400 KB less JavaScript
-  and 1.0 to 1.7 MB more native code per ABI.
+Native `Intl.PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Segmenter`, `DisplayNames`, `DurationFormat` and `Locale` for React Native's [Hermes](https://github.com/facebook/hermes), backed by [ICU4X](https://github.com/unicode-org/icu4x), and a full `Intl.NumberFormat` in place of Hermes's own on iOS and Android. A drop-in replacement for the [FormatJS](https://formatjs.github.io/) polyfills.
 
-## Benchmarks
+```js
+import 'hermes-intl'; // first line of index.js
 
-Pixel 8a, release builds of the same app with hermes-intl and with FormatJS ([example/](example/)):
+new Intl.PluralRules('pl').select(3); // "few"
+new Intl.RelativeTimeFormat('fr', { numeric: 'auto' }).format(-1, 'day'); // "hier"
+new Intl.ListFormat('en').format(['Anna', 'Omar', 'Yuki']); // "Anna, Omar, and Yuki"
+new Intl.NumberFormat('ja', { notation: 'compact' }).format(1234567); // "123万"
+```
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/chart-interactions-dark.svg">
-  <img alt="Real-world interactions on a Pixel 8a, hermes-intl vs FormatJS" src=".github/assets/chart-interactions-light.svg" width="100%">
-</picture>
+## Features
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/chart-speedup-dark.svg">
-  <img alt="Per-call speedup over FormatJS on a Pixel 8a" src=".github/assets/chart-speedup-light.svg" width="100%">
-</picture>
+- ⚡ **Fast.** `PluralRules.select` and `RelativeTimeFormat.format` are 200 to 800 times faster than the FormatJS polyfills. Screens that format dates and counts open about twice as fast.
+- ✅ **Correct.** 1,892 of 1,900 test262 `intl402` runs pass. The few places it differs from V8 are [documented](https://magrinj.github.io/hermes-intl/docs/conformance/).
+- 📱 **The same everywhere.** Byte-identical output on iOS and Android, from the same CLDR 48 data on both.
+- 🔌 **Drop-in.** It installs the standard constructors, so i18next, react-intl and Luxon pick it up unchanged. Each one is installed only if Hermes lacks it.
+- 🌍 **514 locales.** ICU4X's recommended set, compiled in and loaded on first use. [Fewer locales](https://magrinj.github.io/hermes-intl/docs/locales-and-size/) make it much smaller.
+- 🧵 **Worklets.** The same constructors on a Reanimated or worklet runtime, in [one call](https://magrinj.github.io/hermes-intl/docs/worklets/).
 
-Measured from the outside with [Flashlight](https://github.com/bamlab/flashlight), a fast scroll
-scores **94/100 with hermes-intl and 62 with FormatJS**, which keeps the JS thread saturated for
-3.6 of the 5 seconds.
+### Against FormatJS's native Intl
 
-The charts are from 2026-09-30. Timings move with the phone's state: a re-run the next day, with the
-phone charging and cooler, sped up both builds and FormatJS more, for 200 to 385 times per call and
-89 times on 10,000 notifications ([re-run](bench/README.md#re-run-on-2026-10-01)).
+FormatJS also ships a native Intl for Hermes, [`@formatjs/react-native-hermes-intl`](https://formatjs.github.io/docs/guides/hermes-intl). Same app, Pixel 8a, medians of 5 alternated runs:
 
-Every number, the other devices, conformance and how to reproduce: [bench/README.md](bench/README.md).
+| | hermes-intl | FormatJS native |
+| --- | ---: | ---: |
+| APK, arm64-v8a | **34.2 MB** | 54.3 MB |
+| `Intl` setup at startup | **4.5 ms** | 49 ms |
+| Memory (PSS) after the benchmark | **151 MB** | 201 MB |
+| First `new RelativeTimeFormat("pl")` | **107 µs** | 3,627 µs |
+| Default locale, phone set to French | **`fr-FR`** | `en` |
 
-## Installation
+Once warm, both are about as fast per call. FormatJS native also replaces `DateTimeFormat` and `Collator`, which hermes-intl leaves to Hermes. Every number, the polyfills and how to reproduce: [Benchmarks](https://magrinj.github.io/hermes-intl/docs/benchmarks/).
+
+## Quick start
+
+**Requirements:** React Native 0.86+ with the New Architecture and Hermes (the default engine). Expo works with a [development build](https://docs.expo.dev/develop/development-builds/introduction/), not Expo Go. Tested on React Native 0.87.1 and Expo SDK 57.
+
+**1. Install**
 
 ```sh
-npm install hermes-intl   # or: bun add hermes-intl / yarn add hermes-intl
+npm install hermes-intl
 cd ios && pod install
 ```
 
-Import it on the first line of your entry file, before anything that uses `Intl`:
+**2. Import it** on the first line of your entry file, before anything that uses `Intl`
 
 ```js
 // index.js
 import 'hermes-intl';
 ```
 
-Then remove `@formatjs/intl-pluralrules`, `intl-relativetimeformat`, `intl-listformat`,
-`intl-locale` and `intl-getcanonicallocales` from your app.
+**3. Remove the polyfills** you no longer need: `@formatjs/intl-pluralrules`, `intl-relativetimeformat`, `intl-listformat`, `intl-segmenter`, `intl-displaynames`, `intl-durationformat`, `intl-locale` and `intl-getcanonicallocales`.
 
-**Requirements:** React Native 0.86+ with the New Architecture and Hermes (the default engine). Expo works with a
-development build (`npx expo prebuild`), not Expo Go. Tested on React Native 0.87.1 and Expo SDK 57.
+> [!TIP]
+> With Expo, run `npx expo prebuild` and build the app again. On other engines (JSC, web) the import does nothing. See [Migrating from FormatJS](https://magrinj.github.io/hermes-intl/docs/migrating-from-formatjs/).
 
-## Usage
+## Documentation
 
-Nothing to learn: it is the standard API.
+Everything lives at **[magrinj.github.io/hermes-intl](https://magrinj.github.io/hermes-intl/docs/)**:
 
-```js
-new Intl.PluralRules('pl').select(3); // "few"
-new Intl.RelativeTimeFormat('fr', { numeric: 'auto' }).format(-1, 'day'); // "hier"
-new Intl.ListFormat('en', { type: 'conjunction' }).format(['Anna', 'Omar', 'Yuki']); // "Anna, Omar, and Yuki"
-new Intl.Locale('ar-EG').maximize().getWeekInfo(); // { firstDay: 6, weekend: [5, 6] }
-```
+- [API reference](https://magrinj.github.io/hermes-intl/docs/api/plural-rules/): each constructor, its options and its differences from V8
+- [Locales and size](https://magrinj.github.io/hermes-intl/docs/locales-and-size/): what the binaries weigh, and building them with your own locales
+- [Benchmarks](https://magrinj.github.io/hermes-intl/docs/benchmarks/) and [conformance](https://magrinj.github.io/hermes-intl/docs/conformance/)
+- [Architecture](https://magrinj.github.io/hermes-intl/docs/architecture/): Rust core, C++ binding, JS shell
+- [Troubleshooting](https://magrinj.github.io/hermes-intl/docs/troubleshooting/)
 
-With i18next, plurals just work:
-
-```js
-i18n.t('likes', { count: 3 }); // likes_few in Polish, likes_other in English
-```
-
-## What's included
-
-| API | Notes |
-| --- | --- |
-| `Intl.PluralRules` | `select`, `selectRange`, `resolvedOptions`; all digit options, `notation` (incl. compact) |
-| `Intl.RelativeTimeFormat` | `format`, `formatToParts`, `numeric: "auto"`, `-u-nu-` numbering systems |
-| `Intl.ListFormat` | conjunction / disjunction / unit, long / short / narrow, `formatToParts` |
-| `Intl.Locale` | all getters, `maximize`, `minimize`, and the Locale Info methods (`getWeekInfo`, `getTextInfo`, `getCalendars`, `getHourCycles`, `getNumberingSystems`, `getTimeZones`, `getCollations`) |
-| `Intl.getCanonicalLocales` | replaced so it accepts `Intl.Locale` objects |
-| `Intl.NumberFormat`, `DateTimeFormat`, `Collator`, `toLocaleString`, `localeCompare` | Hermes's own, wrapped so they accept an `Intl.Locale` object as the locale |
-
-Each constructor is installed only if Hermes lacks it. On other engines (JSC, web) the import does
-nothing. Conformance: 838 of 842 test262 `intl402` runs pass for these APIs (each test runs in
-sloppy and strict mode). The 4 others are 2 known failures: a Hermes `NumberFormat` bug and a locale
-outside the shipped set.
-
-## Locales and size
-
-The binaries include ICU4X's recommended set of 514 locales
-([list](rust/locales/recommended.txt)). A locale outside the set falls back to its parent
-(`fr-XX` → `fr`), then to the device locale, like any `Intl` implementation.
-
-| Platform | Native size added |
-| --- | --- |
-| Android | 1.7 MB (arm64-v8a), 1.0 MB (armeabi-v7a), 1.7 MB (x86_64), 1.2 MB (x86) |
-| iOS | 1.2 MB (arm64 device) |
-
-To ship only your app's locales (about 0.6 MB per ABI for 5 locales), build the binaries yourself:
-see [CONTRIBUTING.md](.github/CONTRIBUTING.md#custom-locale-set).
-
-## Not included (yet)
-
-- `Intl.NumberFormat` / `DateTimeFormat` replacements: Hermes's own are kept.
-  Note that Hermes's `NumberFormat` lacks `formatToParts` on iOS and ignores `-u-nu-` there.
-- `DisplayNames`, `Segmenter`, `DurationFormat`, `supportedValuesOf`.
-- Worklet runtimes (Reanimated): install runs on the main JS runtime only.
-
-## Differences from V8 worth knowing
-
-- `new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(0.9999, "day")` is "in 1 day"
-  (the spec: the value is not exactly 1); V8 rounds first and says "tomorrow".
-- `getHourCycles()` and `getCalendars()` use compact CLDR tables; ICU4X ships no hour-cycle data.
-- `getCollations()` returns the spec's fallback list, as no collation data is bundled.
-- A single realm is assumed, as in React Native: subclassing across realms (`Reflect.construct`
-  with a `newTarget` from another realm) uses this realm's prototypes.
-
-## How it works
-
-1. A C++ TurboModule (`cpp/`) exposes a few host functions over a Rust core (`rust/`) built on
-   ICU4X, with locale data compiled in.
-2. A small JS layer (`js/bootstrap.js`, bundled and precompiled to bytecode with your app) builds
-   spec-exact constructors on top: prototypes, property descriptors, option reading order,
-   validation, `formatToParts` objects.
-3. Setup costs under 2 ms on a Pixel 8a; locale data is loaded on first use of each constructor.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) covers the design, how the library is injected at startup and
-what a call goes through.
+The docs are also served as [llms.txt](https://magrinj.github.io/hermes-intl/llms.txt) for coding agents.
 
 ## Example app
 
-[example/](example/) is the demo and benchmark app: a notification feed built twice, with
-hermes-intl and with FormatJS, installable side by side, with an FPS meter and timed real-world
-interactions.
+[`example/`](./example) is the demo and benchmark app: a notification feed built with hermes-intl and with FormatJS, installable side by side, with an FPS meter and timed interactions.
 
-## Contributing
+## Author
 
-See [CONTRIBUTING.md](.github/CONTRIBUTING.md).
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/magrinj"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/3551795&w=160&h=160&fit=cover&mask=circle&output=png" width="80" alt="Jérémy Magrin" /></a><br />
+      <b><a href="https://github.com/magrinj">Jérémy Magrin</a></b><br />
+      <sub>Created the library: the Rust core on ICU4X, the JSI binding, the spec-exact JS layer and the benchmarks.</sub><br /><br />
+      <a href="https://buymeacoffee.com/magrinj"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=000" alt="Buy me a coffee" /></a>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="https://useffect.sh/seal/magrinj/hermes-intl"><img width="120" src="https://useffect.sh/seal/magrinj/hermes-intl.svg" alt="Maintained by useffect.sh"></a><br />
+  <sub>Jérémy is part of <a href="https://useffect.sh">useffect.sh</a>, a collective of senior React Native engineers.</sub>
+</p>
+
+### Contributors
+
+<a href="https://github.com/magrinj/hermes-intl/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=magrinj/hermes-intl" alt="Contributors" />
+</a>
+
+Contributions are welcome: read [CONTRIBUTING.md](./.github/CONTRIBUTING.md) first.
 
 ## Acknowledgements
 
-- [Hermes](https://github.com/facebook/hermes) and [React Native](https://reactnative.dev), by Meta
-  and the open source community. hermes-intl only adds the `Intl` constructors Hermes does not ship;
-  Hermes's own `NumberFormat`, `DateTimeFormat` and `Collator` stay in charge.
-- [ICU4X](https://github.com/unicode-org/icu4x) and the Unicode CLDR, for the algorithms and the
-  locale data.
+- [Hermes](https://github.com/facebook/hermes) and [React Native](https://reactnative.dev), by Meta and the open source community. Hermes's own `DateTimeFormat` and `Collator` stay in charge.
+- [ICU4X](https://github.com/unicode-org/icu4x) and the Unicode CLDR, for the algorithms and the locale data.
 - [test262](https://github.com/tc39/test262), the TC39 suite the implementation is checked against.
 - [FormatJS](https://formatjs.github.io/), the polyfills used as the baseline in the benchmarks.
+- Tzvetan Mikov's [Intl plugin for Hermes](https://github.com/tmikov/hermes/tree/hermes-intl): comparing with it showed that locales with a script (sr-Latn, bs-Cyrl) fell back to root's plural rules, and how to read the right ones.
 
 hermes-intl is an independent project, not affiliated with or endorsed by Meta or the Hermes team.
 
-## Support
-
-If you find this library useful, consider supporting its development:
-
-<a href="https://buymeacoffee.com/magrinj" target="_blank">
-  <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50">
-</a>
-
 ## License
 
-[MIT](LICENSE). Bundled ICU4X code and data are under the Unicode License v3; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
-<p align="center">
-  Made with ❤️ by <a href="https://www.linkedin.com/in/jeremy-magrin/">Jérémy Magrin</a>
-</p>
-
-<p align="center">
-  If you find this useful, please star it ⭐, it helps a lot!
-</p>
+[MIT](./LICENSE). Bundled ICU4X code and data are under the Unicode License v3; see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

@@ -455,7 +455,7 @@ import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:f
 import { createRequire as createRequire3 } from "node:module";
 import { dirname as dirname2, join as join2 } from "node:path";
 var requiredSvelte = {
-  version: "5.59.1",
+  version: "5.61.0",
   /** The first release with custom renderers. */
   firstWithRenderer: "5.59.0"
 };

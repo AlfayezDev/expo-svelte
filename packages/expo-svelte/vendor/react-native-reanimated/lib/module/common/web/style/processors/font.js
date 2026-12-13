@@ -5,7 +5,7 @@ export const processFontWeight = value => {
   if (typeof value === 'number' || !isNaN(+value)) {
     return String(value);
   }
-  if (value in FONT_WEIGHT_MAPPINGS) {
+  if (Object.prototype.hasOwnProperty.call(FONT_WEIGHT_MAPPINGS, value)) {
     return FONT_WEIGHT_MAPPINGS[value];
   }
 };

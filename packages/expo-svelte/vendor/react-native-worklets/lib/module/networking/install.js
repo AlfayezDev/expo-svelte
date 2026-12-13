@@ -5,6 +5,7 @@ import { Blob } from "./Blob.js";
 import { DOMException } from "./DOMException.js";
 import { FileReader } from "./FileReader.js";
 import { FormData } from "./FormData.js";
+import { WebSocket } from "./WebSocket.js";
 import { XMLHttpRequest } from "./XMLHttpRequest.js";
 
 /**
@@ -30,8 +31,7 @@ export function installNetworking() {
   global.DOMException ??= DOMException;
   global.AbortController ??= AbortController;
   global.AbortSignal ??= AbortSignal;
-
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  global.WebSocket ??= WebSocket;
   require('whatwg-fetch');
 }
 //# sourceMappingURL=install.js.map

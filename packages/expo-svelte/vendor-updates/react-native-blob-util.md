@@ -1,6 +1,6 @@
 # react-native-blob-util
 
-- **Current**: 0.24.9
+- **Current**: 1.2.0
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/RonRadtke/react-native-blob-util
 - **Copy**: `vendor/react-native-blob-util/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)
@@ -21,7 +21,7 @@ The newest release react-native-pdf works with (its README or peer range).
 
 ## Local changes
 
-`0001-the-optimizing-proguard-file.patch` (Android): the release build type names `proguard-android-optimize.txt`; Android Gradle plugin 9 (React Native 0.88, Expo SDK 58) refuses the default file the version names, which carries `-dontoptimize` (the 1.x line, a Kotlin rewrite, has the same one-line change). Doctor shape: `blobUtilProblems`. The copy leaves out `windows`.
+None (1.2.0 names `proguard-android-optimize.txt` upstream). The copy leaves out `windows`.
 
 ## What the library relies on
 

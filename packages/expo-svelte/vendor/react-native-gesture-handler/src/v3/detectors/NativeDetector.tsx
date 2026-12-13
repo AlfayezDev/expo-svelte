@@ -1,8 +1,10 @@
 import React, { useMemo } from 'react';
 import { Platform } from 'react-native';
 
+import { getModuleId } from '../../moduleId';
 import { useJSResponderHandler } from '../hooks/useJSResponderHandler';
 import { isComposedGesture } from '../hooks/utils/relationUtils';
+import { warnIfNativeGestureWrapsNativeWrapper } from '../nativeWrapperGuard';
 import type { NativeDetectorProps } from './common';
 import { AnimatedNativeDetector, nativeDetectorStyles } from './common';
 import HostGestureDetector, {
@@ -35,6 +37,7 @@ export function NativeDetector<
   ) as React.FunctionComponent<RNGestureHandlerDetectorNativeComponentProps>;
 
   ensureNativeDetectorComponent(NativeDetectorComponent);
+  warnIfNativeGestureWrapsNativeWrapper(gesture, children);
   useGestureRelationsUpdater(gesture);
 
   const handlerTags = useMemo(() => {
@@ -73,7 +76,9 @@ export function NativeDetector<
 
   return (
     <NativeDetectorComponent
-      onStartShouldSetResponder={handleStartShouldSetResponder}
+      // Capture phase: a bubble-phase handler returning `false` makes
+      // testing-library treat presses on the children as declined (#4689)
+      onStartShouldSetResponderCapture={handleStartShouldSetResponder}
       touchAction={touchAction}
       userSelect={userSelect}
       enableContextMenu={enableContextMenu}
@@ -100,7 +105,7 @@ export function NativeDetector<
       onGestureHandlerAnimatedEvent={
         gesture.detectorCallbacks.animatedEventHandler
       }
-      moduleId={globalThis._RNGH_MODULE_ID}
+      moduleId={getModuleId()}
       handlerTags={handlerTags}
       style={nativeDetectorStyles.detector}>
       {children}

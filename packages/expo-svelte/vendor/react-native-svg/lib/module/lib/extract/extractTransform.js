@@ -102,7 +102,7 @@ export function transformToMatrix(props, transform) {
         append(columnMatrix[0], columnMatrix[1], columnMatrix[2], columnMatrix[3], columnMatrix[4], columnMatrix[5]);
       } else {
         const stringifiedTransform = stringifyTransformArrayProps(
-        // @ts-expect-error FIXME
+        // @ts-ignore FIXME
         transform);
         const t = parse(stringifiedTransform);
         append(t[0], t[3], t[1], t[4], t[2], t[5]);

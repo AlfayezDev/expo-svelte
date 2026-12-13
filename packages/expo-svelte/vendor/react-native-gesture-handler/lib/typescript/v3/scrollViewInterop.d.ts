@@ -8,4 +8,5 @@ export declare const JSResponderContext: React.Context<JSResponderContextValue |
 export declare function updateResponderEventValue(jsResponderContext: JSResponderContextValue | null | undefined, value: boolean): void;
 export declare function setKeyboardVisibility(visible: boolean): void;
 export declare function isKeyboardDismissingTap(jsResponderContext: JSResponderContextValue | null | undefined): boolean;
+export declare function dismissKeyboardForDroppedTap(): void;
 //# sourceMappingURL=scrollViewInterop.d.ts.map

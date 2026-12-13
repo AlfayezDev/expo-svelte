@@ -31,6 +31,7 @@ export type InternalConfigProps<TExtendedHandlerData> = {
     enableContextMenu?: boolean | undefined;
     changeEventCalculator?: ChangeCalculatorType<TExtendedHandlerData> | undefined;
     fillInDefaultValues?: ((event: GestureEvent<TExtendedHandlerData>) => void) | undefined;
+    countNativeAsHandled?: boolean | undefined;
 };
 export type CommonGestureConfig = {
     disableReanimated?: boolean | undefined;

@@ -20,6 +20,8 @@ const node = Bun.which("node");
 const installed = join(scratch, "node_modules/expo-svelte");
 mkdirSync(installed, { recursive: true });
 for (const entry of ["package.json", "dist/types", "vendor"]) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true });
+// `nitro-core` is a dependency of `expo-svelte` (installed beside it in an app's node_modules), which `vendor/react-native-nitro-modules` re-exports its types from.
+cpSync(dirname(require.resolve("nitro-core/package.json")), join(scratch, "node_modules/nitro-core"), { recursive: true });
 
 const source = `import { createMMKV, localStorageMMKV, type MMKV, type Configuration, type Mode } from "expo-svelte/mmkv";
 

@@ -35,14 +35,14 @@ import { jsx as _jsx } from "react/jsx-runtime";
 export function createAnimatedComponent(Component, options) {
   class AnimatedComponent extends AnimatedComponentImpl {
     static displayName = `AnimatedComponent(${Component.displayName || Component.name || 'Component'})`;
-    constructor(props) {
+    constructor(props, context) {
       // User can override component-defined jsProps via options
       const jsProps = options?.jsProps ?? Component.jsProps;
       const modifiedOptions = jsProps?.length ? {
         ...options,
         jsProps
       } : options;
-      super(Component, props, AnimatedComponent.displayName, modifiedOptions);
+      super(Component, props, AnimatedComponent.displayName, modifiedOptions, context);
     }
   }
   const animatedComponent = props => /*#__PURE__*/_jsx(AnimatedComponent

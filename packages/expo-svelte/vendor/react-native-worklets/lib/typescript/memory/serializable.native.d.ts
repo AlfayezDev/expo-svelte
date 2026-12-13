@@ -1,5 +1,11 @@
 import type { FlatSerializableRef, RegistrationData, SerializableRef } from './types';
 export declare function isSerializableRef<TValue = unknown>(value: unknown): value is SerializableRef<TValue>;
+/**
+ * The serializable cached for `value`, or `undefined` when there is none or it
+ * was released. Unlike a raw cache read, it never returns the non-owning marker
+ * or `WeakRef` that stands in for a clone holding a JS function.
+ */
+export declare function getCachedSerializable(value: object): SerializableRef | undefined;
 export declare function createSerializable<TValue>(value: TValue, shouldPersistRemote?: boolean, depth?: number): SerializableRef<TValue>;
 export declare namespace createSerializable {
     var __bundleData: {
@@ -7,6 +13,23 @@ export declare namespace createSerializable {
         source: number;
     };
 }
+export declare function createSerializableArray<TValue extends unknown[]>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableObject<TValue extends object>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableMap<TKey, TValue>(value: Map<TKey, TValue>): SerializableRef<Map<TKey, TValue>>;
+export declare function createSerializableSet<TValue>(value: Set<TValue>): SerializableRef<Set<TValue>>;
+export declare function createSerializableError<TValue extends Error>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableRegExp(value: RegExp): SerializableRef<RegExp>;
+export declare function createSerializableArrayBuffer(value: ArrayBuffer): SerializableRef<ArrayBuffer>;
+export declare function createSerializableArrayBufferView<TValue extends ArrayBufferView>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableHostObject<TValue extends object>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableString(value: string): SerializableRef<string>;
+export declare function createSerializableNumber(value: number): SerializableRef<number>;
+export declare function createSerializableBoolean(value: boolean): SerializableRef<boolean>;
+export declare function createSerializableBigInt(value: bigint): SerializableRef<bigint>;
+export declare function createSerializableNull(value: null): SerializableRef<null>;
+export declare function createSerializableUndefined(value: undefined): SerializableRef<undefined>;
+export declare function createSerializableWorklet<TValue extends (...args: never[]) => unknown>(value: TValue): SerializableRef<TValue>;
+export declare function createSerializableRemoteFunction<TValue extends (...args: never[]) => unknown>(value: TValue): SerializableRef<TValue>;
 /**
  * `registerCustomSerializable` lets you register your own pre-serialization and
  * post-deserialization logic. This is necessary for objects with prototypes

@@ -1,64 +1,45 @@
+// @flow
 // Copyright 2016 wkh237@github. All rights reserved.
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
-import ReactNativeBlobUtil from './codegenSpecs/NativeBlobUtils';
-
-//import StatefulPromise from './class/StatefulPromise.js'
-import fs from './fs';
-import MediaCollection from './mediacollection';
 import base64 from 'base-64';
-import polyfill from './polyfill';
 import android from './android';
-import ios from './ios';
-import JSONStream from './json-stream';
-import {config, fetch} from './fetch';
-import URIUtil from './utils/uri';
+import background from './background';
 import CanceledFetchError from './class/ReactNativeBlobUtilCanceledFetchError';
+import {config, fetch} from './fetch';
+import fs from './fs';
+import ios from './ios';
+import media from './media';
+import MediaCollection from './mediacollection';
+import open from './open';
+import URIUtil from './utils/uri';
 
-const {
-    ReactNativeBlobUtilSession,
-    readStream,
-    createFile,
-    unlink,
-    exists,
-    mkdir,
-    session,
-    writeStream,
-    readFile,
-    ls,
-    isDir,
-    mv,
-    cp
-} = fs;
-
-const Blob = polyfill.Blob;
+const {session} = fs;
 const wrap = URIUtil.wrap;
 
-// Show warning if native module not detected
-if (!ReactNativeBlobUtil || !ReactNativeBlobUtil.fetchBlobForm || !ReactNativeBlobUtil.fetchBlob) {
-    console.warn(
-        'react-native-blob-util could not find valid native module.',
-        'please make sure you have linked native modules using `rnpm link`,',
-        'and restart RN packager or manually compile IOS/Android project.'
-    );
-}
+// Named exports, the same objects as the default export's members:
+// import {fetch, fs} from 'react-native-blob-util'.
+export {background, base64, config, fetch, fs, media, open, session, wrap};
 
-export {ReactNativeBlobUtilConfig, ReactNativeBlobUtilResponseInfo, ReactNativeBlobUtilStream} from './types';
-export { URIUtil } from './utils/uri';
+export type {ReactNativeBlobUtilConfig, ReactNativeBlobUtilResponseInfo, ReactNativeBlobUtilStream} from './types';
+export {default as URIUtil} from './utils/uri';
+export {default as CanceledFetchError} from './class/ReactNativeBlobUtilCanceledFetchError';
 export {FetchBlobResponse} from './class/ReactNativeBlobUtilBlobResponse';
 export { getUUID } from './utils/uuid';
 export default {
     fetch,
-    base64,
-    android,
-    ios,
     config,
     session,
     fs,
+    open,
+    media,
+    background,
     wrap,
-    polyfill,
-    JSONStream,
+    base64,
+    CanceledFetchError,
+    // The namespaces from before 1.0; every member warns once and forwards.
+    android,
+    ios,
     MediaCollection,
-    CanceledFetchError
 };

@@ -35,7 +35,7 @@ const stripFlow = require.resolve("@babel/plugin-transform-flow-strip-types");
 const flowEnums = require.resolve("babel-plugin-transform-flow-enums");
 const codegen = require.resolve("@react-native/babel-plugin-codegen");
 const fabricDirectory = resolve(import.meta.dirname, "../../src/fabric");
-const reactNative = /[\\/]node_modules[\\/]react-native[\\/]/;
+const reactNative = /[\\/]node_modules[\\/](?:react-native|@react-native[\\/][^\\/]+)[\\/]/;
 
 /** The native components whose registration `ReactNativeViewConfigRegistry.get` needs: one import per view name the host maps. */
 const components = [
@@ -52,7 +52,7 @@ function stripped(path: string): string {
   const known = transformed.get(path);
   if (known !== undefined) return known;
   const source = readFileSync(path, "utf8");
-  const plugins = [[hermesParser, { parseLangTypes: "flow" }], ...(/\bcodegenNativeComponent</.test(source) ? [codegen] : []), stripFlow, flowEnums];
+  const plugins = [[hermesParser, { parseLangTypes: "flow" }], ...(/\bcodegenNativeComponent</.test(source) ? [codegen] : []), flowEnums, stripFlow];
   const result: { code?: string | null } | null = transformSync(source, { filename: path, babelrc: false, configFile: false, plugins, sourceType: "unambiguous" });
   const code = result?.code ?? "";
   transformed.set(path, code);
@@ -70,7 +70,7 @@ export function reactNativeSources(platform: Platform): Plugin {
       builder.onResolve({ filter: /RendererProxy$|shims\/ReactFabric$|createReactNativeComponentClass$/ }, (args) => reactNative.test(args.importer)
         ? { path: resolve(fabricDirectory, /RendererProxy/.test(args.path) ? "renderer-stub.ts" : /ReactFabric/.test(args.path) ? "react-fabric-stub.ts" : "component-class-stub.ts") }
         : undefined);
-      builder.onLoad({ filter: reactNative }, (args) => (args.path.endsWith(".js") ? { contents: stripped(args.path), loader: "js" } : undefined));
+      builder.onLoad({ filter: reactNative }, (args) => (args.path.endsWith(".js") ? { contents: stripped(args.path), loader: "jsx" } : undefined));
     },
   };
 }

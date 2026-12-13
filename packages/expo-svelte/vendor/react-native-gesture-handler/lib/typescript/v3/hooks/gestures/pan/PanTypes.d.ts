@@ -1,5 +1,5 @@
 import type { StylusData } from '../../../../handlers/gestureHandlerCommon';
-import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
+import type { BaseGestureConfig, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, SingleGesture, WithSharedValue } from '../../../types';
 type CommonPanGestureProperties = {
     /**
      * Minimum distance the finger (or multiple finger) need to travel before the
@@ -116,8 +116,12 @@ export type PanGestureProperties = WithSharedValue<PanGestureExternalProperties>
 export type PanGestureInternalProperties = WithSharedValue<PanGestureNativeProperties>;
 export type PanGestureConfig = ExcludeInternalConfigProps<BaseGestureConfig<PanGestureProperties, PanHandlerData, PanExtendedHandlerData>>;
 export type PanGestureInternalConfig = BaseGestureConfig<PanGestureInternalProperties, PanHandlerData, PanExtendedHandlerData>;
-export type PanGestureEvent = GestureEvent<PanHandlerData>;
+export type PanGestureBeginEvent = GestureEvent<PanHandlerData>;
 export type PanGestureActiveEvent = GestureEvent<PanExtendedHandlerData>;
+export type PanGestureDeactivateEvent = GestureEndEvent<PanExtendedHandlerData>;
+export type PanGestureFinalizeEvent = GestureEndEvent<PanHandlerData>;
+/** @deprecated Use `PanGestureBeginEvent` instead. */
+export type PanGestureEvent = PanGestureBeginEvent;
 export type PanGesture = SingleGesture<PanGestureInternalProperties, PanHandlerData, PanExtendedHandlerData>;
 export {};
 //# sourceMappingURL=PanTypes.d.ts.map

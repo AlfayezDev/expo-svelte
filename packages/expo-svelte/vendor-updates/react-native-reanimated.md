@@ -1,6 +1,6 @@
 # react-native-reanimated
 
-- **Current**: 4.7.1
+- **Current**: 4.8.1
 - **Linked**: every app
 - **Upstream**: https://github.com/software-mansion/react-native-reanimated
 - **Copy**: `vendor/react-native-reanimated/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

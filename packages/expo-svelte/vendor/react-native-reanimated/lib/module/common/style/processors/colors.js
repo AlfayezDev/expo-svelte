@@ -1,9 +1,11 @@
 'use strict';
 
+/* eslint-disable @typescript-eslint/no-deprecated */
 import { ColorProperties, processColorInitially } from "../../../Colors.js";
 import { IS_ANDROID, IS_IOS } from "../../constants/index.js";
 import { ValueProcessorTarget } from "../../types/index.js";
 import { isRecord } from "../../utils/index.js";
+import { processStylePropInPlace } from "../processStyleValue.js";
 
 /**
  * Copied from:
@@ -15,11 +17,14 @@ export function PlatformColor(...names) {
   return IS_IOS ? {
     semantic: names
   } :
-  // eslint-disable-next-line camelcase
+  // eslint-disable-next-line eslint-core/camelcase
   {
     resource_paths: names
   };
 }
+// TODO: Support react-native-macos colors (`DynamicColorMacOS`,
+// `ColorWithSystemEffectMacOS`) once react-native-macos >= 0.86 is released.
+
 function isPlatformColorObject(value) {
   'worklet';
 
@@ -169,13 +174,17 @@ export function unprocessColor(value) {
   }
   throw new Error(`[Reanimated] ${ERROR_MESSAGES.invalidProcessedColor(value)}`);
 }
+const processColorOrColors = value => {
+  'worklet';
+
+  return Array.isArray(value) ? value.map(color => processColor(color)) : processColor(value);
+};
 export function processColorsInProps(props) {
   'worklet';
 
   for (const key in props) {
     if (!ColorProperties.includes(key)) continue;
-    const value = props[key];
-    props[key] = Array.isArray(value) ? value.map(c => processColor(c)) : processColor(value);
+    processStylePropInPlace(props, key, processColorOrColors);
   }
 }
 export function unprocessColorsInProps(props) {

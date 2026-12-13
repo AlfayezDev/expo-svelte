@@ -1,4 +1,4 @@
-import type { BaseDiscreteGestureConfig, DiscreteSingleGesture, ExcludeInternalConfigProps, GestureEvent, WithSharedValue } from '../../../types';
+import type { BaseDiscreteGestureConfig, DiscreteSingleGesture, ExcludeInternalConfigProps, GestureEndEvent, GestureEvent, WithSharedValue } from '../../../types';
 type CommonTapGestureConfig = {
     /**
      * Minimum number of pointers (fingers) required to be placed before the
@@ -34,7 +34,7 @@ export type TapGestureExternalConfig = CommonTapGestureConfig & {
     maxDuration?: number;
     /**
      * Maximum time, expressed in milliseconds, that can pass before the next tap
-     * if many taps are required. The default value is 500.
+     * if many taps are required. The default value is 200.
      */
     maxDelay?: number;
     /**
@@ -61,8 +61,12 @@ export type TapGestureProperties = WithSharedValue<TapGestureExternalConfig>;
 export type TapGestureInternalProperties = WithSharedValue<TapGestureNativeConfig>;
 export type TapGestureConfig = ExcludeInternalConfigProps<BaseDiscreteGestureConfig<TapGestureProperties, TapHandlerData>>;
 export type TapGestureInternalConfig = BaseDiscreteGestureConfig<TapGestureInternalProperties, TapHandlerData>;
-export type TapGestureEvent = GestureEvent<TapHandlerData>;
-export type TapGestureActiveEvent = TapGestureEvent;
+export type TapGestureBeginEvent = GestureEvent<TapHandlerData>;
+export type TapGestureActiveEvent = TapGestureBeginEvent;
+export type TapGestureDeactivateEvent = GestureEndEvent<TapHandlerData>;
+export type TapGestureFinalizeEvent = GestureEndEvent<TapHandlerData>;
+/** @deprecated Use `TapGestureBeginEvent` instead. */
+export type TapGestureEvent = TapGestureBeginEvent;
 export type TapGesture = DiscreteSingleGesture<TapGestureInternalProperties, TapHandlerData>;
 export {};
 //# sourceMappingURL=TapTypes.d.ts.map

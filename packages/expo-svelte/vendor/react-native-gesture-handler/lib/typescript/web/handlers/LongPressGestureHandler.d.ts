@@ -1,6 +1,5 @@
-import type { ActionType } from '../../ActionType';
 import { State } from '../../State';
-import type { AdaptedEvent, Config, HostDetector, PropsRef } from '../interfaces';
+import type { AdaptedEvent, Config } from '../interfaces';
 import type { GestureHandlerDelegate } from '../tools/GestureHandlerDelegate';
 import GestureHandler from './GestureHandler';
 import type IGestureHandler from './IGestureHandler';
@@ -15,7 +14,6 @@ export default class LongPressGestureHandler extends GestureHandler {
     private previousTime;
     private activationTimeout;
     constructor(delegate: GestureHandlerDelegate<unknown, IGestureHandler>);
-    init(ref: number, propsRef: React.RefObject<PropsRef>, actionType: ActionType, hostDetector?: HostDetector | null): void;
     protected transformNativeEvent(): {
         duration: number;
     };
@@ -31,5 +29,6 @@ export default class LongPressGestureHandler extends GestureHandler {
     private tryBegin;
     private tryActivate;
     private checkDistanceFail;
+    protected get defaultEnableContextMenu(): boolean;
 }
 //# sourceMappingURL=LongPressGestureHandler.d.ts.map

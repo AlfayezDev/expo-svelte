@@ -7,7 +7,10 @@ import { VirtualDetector } from './detectors/VirtualDetector/VirtualDetector';
 import { useNativeGesture } from './hooks/gestures';
 import { NativeWrapperProps } from './hooks/utils';
 import { jsx as _jsx } from "react/jsx-runtime";
-export default function createNativeWrapper(Component, config = {}, detectorType = GestureDetectorType.Native) {
+export default function createNativeWrapper(Component, config = {}, detectorType = GestureDetectorType.Native,
+// Whether a tap on the wrapped component counts as handled, see
+// `useJSResponderHandler`
+countNativeAsHandled = true) {
   const ComponentWrapper = props => {
     const {
       ref,
@@ -39,8 +42,13 @@ export default function createNativeWrapper(Component, config = {}, detectorType
         testID: props.testID
       }
     });
-    if (gestureHandlerProps.disableReanimated === undefined) {
-      gestureHandlerProps.disableReanimated = true;
+
+    // Components built on top of the wrapper (e.g. BaseButton) add plain JS
+    // callbacks of their own, so the gesture must never use the Reanimated
+    // detector, whatever the caller passed.
+    gestureHandlerProps.disableReanimated = true;
+    if (!countNativeAsHandled) {
+      gestureHandlerProps.countNativeAsHandled = false;
     }
     const native = useNativeGesture(gestureHandlerProps);
     useEffect(() => {

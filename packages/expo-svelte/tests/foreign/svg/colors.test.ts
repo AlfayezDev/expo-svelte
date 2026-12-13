@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { find, type FakeNode } from "../support/harness.ts";
 import { svgHarness, type SvgLoaded } from "./support/harness.ts";
 import type { AnimLog } from "../../support/reanimated-stubs.ts";
@@ -56,10 +56,29 @@ for (const platform of ["android", "ios"] as const) {
   });
 }
 
-test("the shape the docs used to give, { type: 0, payload }, throws in Reanimated's processColorsInProps; an ARGB number is not what it takes either (a number is RGBA)", async () => {
+test("the shape the docs used to give, { type: 0, payload }, is rejected by Reanimated's processColor and dropped by processColorsInProps; an ARGB number is not what it takes either (a number is RGBA)", async () => {
   const { loaded } = await mount("android", 162);
-  const { processColorsInProps } = loaded.colors;
-  expect(() => processColorsInProps({ fill: { type: 0, payload: 0xffff0000 } })).toThrow("Invalid color value");
+  const { processColor, processColorsInProps } = loaded.colors as unknown as {
+    processColor(value: unknown): unknown;
+    processColorsInProps(props: Record<string, unknown>): void;
+  };
+  const scope = globalThis as { __DEV__?: boolean };
+  const hadDev = "__DEV__" in scope;
+  const prevDev = scope.__DEV__;
+  scope.__DEV__ = true;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(() => processColor({ type: 0, payload: 0xffff0000 })).toThrow("Invalid color value");
+    // Reanimated 4.8+ catches processor rejections in `processStylePropInPlace`, warns in __DEV__, and deletes the prop so invalid CSS declarations do not crash the UI runtime.
+    const brush: Record<string, unknown> = { fill: { type: 0, payload: 0xffff0000 } };
+    processColorsInProps(brush);
+    expect(brush).toEqual({});
+    expect(warn.mock.calls.some((args) => String(args[0]).includes("Invalid color value"))).toBe(true);
+  } finally {
+    warn.mockRestore();
+    if (hadDev) scope.__DEV__ = prevDev;
+    else delete scope.__DEV__;
+  }
   // A number is read as 0xRRGGBBAA: opaque red is 0xff0000ff there, and 0xffff0000 (ARGB) is a transparent-ish yellow.
   const red: Record<string, unknown> = { fill: 0xff0000ff };
   processColorsInProps(red);

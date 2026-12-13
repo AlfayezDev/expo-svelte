@@ -81,11 +81,11 @@ function getCallbackFromConfig(config) {
 function getReversedFromConfig(config) {
   return !!config.reversed;
 }
-export function getProcessedConfig(animationName, animationType, config) {
+export function getProcessedConfig(animationName, animationType, config, presetName = animationName) {
   return {
     animationName,
     animationType,
-    duration: getDurationFromConfig(config, animationName),
+    duration: getDurationFromConfig(config, presetName),
     delay: getDelayFromConfig(config),
     easing: getEasingFromConfig(config),
     callback: getCallbackFromConfig(config),
@@ -130,7 +130,7 @@ export function setElementAnimation(element, animationConfig, shouldSavePosition
     element.style.animationDuration = `${duration}s`;
     element.style.animationDelay = `${delay}s`;
     element.style.animationTimingFunction = easing;
-    if (animationConfig.animationType === LayoutAnimationType.ENTERING && delay > 0) {
+    if ((animationConfig.animationType === LayoutAnimationType.ENTERING || animationConfig.startsFromCurrentValues) && delay > 0) {
       element.style.animationFillMode = 'backwards';
     }
   };

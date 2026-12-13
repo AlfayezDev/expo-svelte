@@ -1,5 +1,6 @@
 'use strict';
 
+import { installLazyBundleRegistrar, makeLazyBundleRegistrar } from './bundleMode/lazyBundles';
 import { isBundleModeEnabled } from './debug/bundleMode';
 import { getStaticFeatureFlag } from './featureFlags/featureFlags';
 import { addNoBundleModeGuardImplementation } from './guardImplementation';
@@ -53,6 +54,7 @@ export function createWorkletRuntime(nameOrConfig, initializer) {
   let enableEventLoop = true;
   let enableLocking = true;
   let enableNetworking = true;
+  let abortable = false;
   if (typeof nameOrConfig === 'string') {
     name = nameOrConfig;
     initializerFn = initializer;
@@ -77,12 +79,14 @@ export function createWorkletRuntime(nameOrConfig, initializer) {
      * instead of failing visibly.
      */
     enableNetworking = (nameOrConfig?.enableNetworking ?? true) && enableEventLoop;
+    abortable = nameOrConfig?.abortable ?? false;
   }
   const useDefaultQueue = queue === 'default';
   const customQueue = typeof queue === 'object' && queue !== null ? queue : undefined;
   if (initializerFn && !isWorkletFunction(initializerFn)) {
     throw new Error('[Worklets] The initializer passed to `createWorkletRuntime` is not a worklet.');
   }
+  const lazyBundleRegistrar = makeLazyBundleRegistrar();
   return WorkletsModule.createWorkletRuntime(name, createSerializable(() => {
     'worklet';
 
@@ -91,12 +95,13 @@ export function createWorkletRuntime(nameOrConfig, initializer) {
       setupConsole(runtimeBoundCapturableConsole);
     } else if (__DEV__) {
       setupConsoleForwarding(runtimeBoundCapturableConsole);
+      installLazyBundleRegistrar(lazyBundleRegistrar);
     }
     if (enableEventLoop) {
       setupRunLoop(animationQueuePollingRate);
     }
     initializerFn?.();
-  }), useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking);
+  }), useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking, abortable);
 }
 
 /**
@@ -305,6 +310,8 @@ export function runOnRuntimeAsync(workletRuntime, worklet, ...args) {
       createSerializable(args);
     }
     const scheduleStack = SHOULD_CAPTURE_SCHEDULE_STACK ? new Error().stack : undefined;
+    const serializableResolve = createSerializable(resolve);
+    const serializableReject = createSerializable(reject);
     WorkletsModule.scheduleOnRuntime(workletRuntime, createSerializable(() => {
       'worklet';
 
@@ -316,7 +323,7 @@ export function runOnRuntimeAsync(workletRuntime, worklet, ...args) {
         const serializedError = globalThis.__serializer(error);
         globalThis.__workletsModuleProxy.handlePromise(reject, serializedError);
       }
-    }), scheduleStack);
+    }), scheduleStack, serializableResolve, serializableReject);
   });
 }
 
@@ -352,6 +359,8 @@ export function runOnRuntimeAsyncWithId(runtimeId, worklet, ...args) {
       createSerializable(args);
     }
     const scheduleStack = SHOULD_CAPTURE_SCHEDULE_STACK ? new Error().stack : undefined;
+    const serializableResolve = createSerializable(resolve);
+    const serializableReject = createSerializable(reject);
     WorkletsModule.scheduleOnRuntimeWithId(runtimeId, createSerializable(() => {
       'worklet';
 
@@ -363,7 +372,7 @@ export function runOnRuntimeAsyncWithId(runtimeId, worklet, ...args) {
         const serializedError = globalThis.__serializer(error);
         globalThis.__workletsModuleProxy.handlePromise(reject, serializedError);
       }
-    }), scheduleStack);
+    }), scheduleStack, serializableResolve, serializableReject);
   });
 }
 if (__DEV__ && !isBundleModeEnabled()) {
@@ -381,5 +390,16 @@ export function getUIRuntimeHolder() {
 }
 export function getUISchedulerHolder() {
   return WorkletsModule.getUISchedulerHolder();
+}
+export function abortWorkletRuntime(runtimeId) {
+  return WorkletsModule.abortWorkletRuntime(runtimeId);
+}
+if (!isBundleModeEnabled()) {
+  function abortWorkletRuntimeWorklet(runtimeId) {
+    'worklet';
+
+    return globalThis.__workletsModuleProxy.abortWorkletRuntime(runtimeId);
+  }
+  serializableMappingCache.set(abortWorkletRuntime, createSerializable(abortWorkletRuntimeWorklet));
 }
 //# sourceMappingURL=runtimes.native.js.map

@@ -1,9 +1,15 @@
-import {ReactNativeBlobUtilResponseInfo, ReactNativeBlobUtilStream} from "../types";
-import fs from "../fs";
-import Blob from "../polyfill/Blob";
-import ReactNativeBlobUtilSession from "./ReactNativeBlobUtilSession";
-import URIUtil from "../utils/uri";
-import base64 from "base-64";
+// @flow
+import base64 from 'base-64';
+import ReactNativeBlobUtilSession from './ReactNativeBlobUtilSession';
+import fs from '../fs';
+import {binaryStringOfBytes, bytesOfBinaryString, bytesOfUtf8, utf8OfBytes} from '../utils/bytes';
+import {addCode} from '../utils/errors';
+import type {ReactNativeBlobUtilResponseInfo, ReactNativeBlobUtilStream} from '../types';
+
+// The rejection for a file-only accessor on a body held in memory.
+function notAFile(what: string): Error {
+    return addCode('EINVAL', new Error(`${what} needs a response written to a file (config({path}) or config({fileCache: true}))`));
+}
 /**
  * ReactNativeBlobUtil response object class.
  */
@@ -13,12 +19,17 @@ export class FetchBlobResponse {
     path: () => string | null;
     type: 'base64' | 'path' | 'utf8';
     data: any;
-    blob: (contentType: string, sliceSize: number) => Promise<Blob>;
-    text: () => string | Promise<any>;
-    json: () => any;
-    base64: () => any;
-    flush: () => void;
+    array: () => Promise<Array<number>>;
+    text: () => Promise<string>;
+    json: () => Promise<any>;
+    base64: () => Promise<string>;
+    flush: () => Promise<void>;
+    arrayBuffer: () => Promise<ArrayBuffer>;
     respInfo: ReactNativeBlobUtilResponseInfo;
+    status: number;
+    ok: boolean;
+    headers: {[name: string]: string};
+    url: ?string;
     session: (name: string) => ReactNativeBlobUtilSession | null;
     readFile: (encode: 'base64' | 'utf8' | 'ascii') => ?Promise<any>;
     readStream: (
@@ -35,94 +46,93 @@ export class FetchBlobResponse {
             return this.respInfo;
         };
 
-        this.array = (): Promise<Array> => {
-            let cType = info.headers['Content-Type'] || info.headers['content-type'];
-            return new Promise((resolve, reject) => {
-                switch (this.type) {
-                    case 'base64':
-                        // TODO : base64 to array buffer
-                        break;
-                    case 'path':
-                        fs.readFile(this.data, 'ascii').then(resolve);
-                        break;
-                    default:
-                        // TODO : text to array buffer
-                        break;
-                }
-            });
+        // What a fetch Response offers first. An HTTP error status resolves like
+        // any response, and with config({path}) the error body is what was
+        // written to the file, so ok is the thing to check.
+        this.status = info.status;
+        this.ok = info.status >= 200 && info.status <= 299;
+        // Header names in lower case, as fetch's Headers treats them; the platforms
+        // report them in whatever case the server sent.
+        this.headers = Object.keys(info.headers || {}).reduce((headers, name) => {
+            headers[name.toLowerCase()] = info.headers[name];
+            return headers;
+        }, {});
+        // The URL the body came from, after redirects.
+        this.url = Array.isArray(info.redirects) && info.redirects.length > 0
+            ? info.redirects[info.redirects.length - 1]
+            : undefined;
+
+        /**
+         * The response body as an array of byte values.
+         * @return {Promise<Array<number>>}
+         */
+        this.array = (): Promise<Array<number>> => {
+            switch (this.type) {
+                case 'base64':
+                    return Promise.resolve(bytesOfBinaryString(base64.decode(this.data)));
+                case 'path':
+                    return fs.readFile(this.data, 'ascii');
+                default:
+                    return Promise.resolve(bytesOfUtf8(this.data));
+            }
         };
 
         /**
-         * Convert result to javascript ReactNativeBlobUtil object.
-         * @return {Promise<Blob>} Return a promise resolves Blob object.
+         * The body as an ArrayBuffer.
+         * @return {Promise<ArrayBuffer>}
          */
-        this.blob = (): Promise<Blob> => {
-            let cType = info.headers['Content-Type'] || info.headers['content-type'];
-            return new Promise((resolve, reject) => {
-                switch (this.type) {
-                    case 'base64':
-                        Blob.build(this.data, {type: cType + ';BASE64'}).then(resolve);
-                        break;
-                    case 'path':
-                        Blob.build(URIUtil.wrap(this.data), {type: cType}).then(resolve);
-                        break;
-                    default:
-                        Blob.build(this.data, {type: 'text/plain'}).then(resolve);
-                        break;
-                }
-            });
-        };
+        this.arrayBuffer = (): Promise<ArrayBuffer> => this.array().then((bytes) => Uint8Array.from(bytes).buffer);
+
         /**
-         * Convert result to text.
-         * @return {string} Decoded base64 string.
+         * The body as text, decoded as UTF-8. Always a Promise, whether the body
+         * is held in memory or in a file. A file is read as base64 and decoded
+         * here, so an embedded NUL survives on iOS too, whose native utf8 strings
+         * end at the first NUL. A leading byte order mark is dropped, as fetch's
+         * Response.text() does; JSON.parse would fail on it.
+         * @return {Promise<string>}
          */
-        this.text = (): string | Promise<any> => {
+        this.text = (): Promise<string> => {
+            const decode = (b64) => utf8OfBytes(bytesOfBinaryString(base64.decode(b64)));
             switch (this.type) {
                 case 'base64':
-                    return base64.decode(this.data);
+                    return Promise.resolve(decode(this.data));
                 case 'path':
-                    return fs.readFile(this.data, 'base64').then((b64) => Promise.resolve(base64.decode(b64)));
+                    return fs.readFile(this.data, 'base64').then(decode);
                 default:
-                    return this.data;
+                    return Promise.resolve(typeof this.data === 'string' && this.data.charCodeAt(0) === 0xfeff ? this.data.slice(1) : this.data);
             }
         };
         /**
-         * Convert result to JSON object.
-         * @return {object} Parsed javascript object.
+         * The body parsed as JSON.
+         * @return {Promise<any>}
          */
-        this.json = (): any => {
-            switch (this.type) {
-                case 'base64':
-                    return JSON.parse(base64.decode(this.data));
-                case 'path':
-                    return fs.readFile(this.data, 'utf8')
-                        .then((text) => Promise.resolve(JSON.parse(text)));
-                default:
-                    return JSON.parse(this.data);
-            }
+        this.json = (): Promise<any> => {
+            return this.text().then((text) => JSON.parse(text));
         };
         /**
-         * Return BASE64 string directly.
-         * @return {string} BASE64 string of response body.
+         * The body as a base64 string.
+         * @return {Promise<string>}
          */
-        this.base64 = (): string | Promise<any> => {
+        this.base64 = (): Promise<string> => {
             switch (this.type) {
                 case 'base64':
-                    return this.data;
+                    return Promise.resolve(this.data);
                 case 'path':
                     return fs.readFile(this.data, 'base64');
                 default:
-                    return base64.encode(this.data);
+                    return Promise.resolve(base64.encode(binaryStringOfBytes(bytesOfUtf8(this.data))));
             }
         };
         /**
-         * Remove cahced file
-         * @return {Promise}
+         * Remove the response file. Resolves without doing anything when the
+         * body is not a file.
+         * @return {Promise<void>}
          */
-        this.flush = () => {
-            let path = this.path();
-            if (!path || this.type !== 'path')
-                return;
+        this.flush = (): Promise<void> => {
+            const path = this.path();
+            if (!path || this.type !== 'path') {
+                return Promise.resolve();
+            }
             return fs.unlink(path);
         };
         /**
@@ -135,42 +145,38 @@ export class FetchBlobResponse {
             return null;
         };
 
-        this.session = (name: string): ReactNativeBlobUtilSession | null => {
-            if (this.type === 'path')
-                return fs.session(name).add(this.data);
-            else {
-                console.warn('only file paths can be add into session.');
-                return null;
+        /**
+         * Add the response file to a session. Throws EINVAL when the body is not a
+         * file; it used to warn and return null.
+         */
+        this.session = (name: string): ReactNativeBlobUtilSession => {
+            if (this.type !== 'path') {
+                throw notAFile('session()');
             }
+            return fs.session(name).add(this.data);
         };
         /**
          * Start read stream from cached file
          * @param  {String} encoding Encode type, should be one of `base64`, `ascii`, `utf8`.
          * @return {void}
          */
-        this.readStream = (encoding: 'base64' | 'utf8' | 'ascii'): ReactNativeBlobUtilStream | null => {
-            if (this.type === 'path') {
-                return fs.readStream(this.data, encoding);
+        this.readStream = (encoding: 'base64' | 'utf8' | 'ascii'): Promise<ReactNativeBlobUtilStream> => {
+            if (this.type !== 'path') {
+                return Promise.reject(notAFile('readStream()'));
             }
-            else {
-                console.warn('ReactNativeBlobUtil', 'this response data does not contains any available stream');
-                return null;
-            }
+            return fs.readStream(this.data, encoding);
         };
         /**
          * Read file content with given encoding, if the response does not contains
          * a file path, show warning message
-         * @param  {String} encoding Encode type, should be one of `base64`, `ascrii`, `utf8`.
+         * @param  {String} encoding Encode type, should be one of `base64`, `ascii`, `utf8`.
          * @return {String}
          */
-        this.readFile = (encoding: 'base64' | 'utf8' | 'ascii') => {
-            if (this.type === 'path') {
-                return fs.readFile(this.data, encoding);
+        this.readFile = (encoding: 'base64' | 'utf8' | 'ascii'): Promise<any> => {
+            if (this.type !== 'path') {
+                return Promise.reject(notAFile('readFile()'));
             }
-            else {
-                console.warn('ReactNativeBlobUtil', 'this response does not contains a readable file');
-                return null;
-            }
+            return fs.readFile(this.data, encoding);
         };
     }
 

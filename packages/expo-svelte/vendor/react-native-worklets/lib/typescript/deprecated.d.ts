@@ -9,10 +9,23 @@ export type MakeShareableClone = <T>(value: T, shouldPersistRemote?: boolean, de
 export declare const makeShareableCloneRecursive: MakeShareableClone;
 /** @deprecated Use {@link isSerializableRef} instead. */
 export declare const isShareableRef: typeof isSerializableRef;
-/** @deprecated Use {@link serializableMappingCache} instead. */
+/**
+ * @deprecated Use `setSerializableMapping`, `getSerializableMapping`,
+ *   `hasSerializableMapping` and `removeSerializableMapping` instead.
+ */
+export declare const serializableMappingCache: {
+    set(serializable: object, serializableRef?: SerializableRef): void;
+    get(serializable: object): SerializableRef | WeakRef<SerializableRef> | object | symbol | undefined;
+    delete(serializable: object): boolean;
+};
+/**
+ * @deprecated Use `setSerializableMapping`, `getSerializableMapping`,
+ *   `hasSerializableMapping` and `removeSerializableMapping` instead.
+ */
 export declare const shareableMappingCache: {
-    set(serializable: object, serializableRef?: SerializableRef | WeakRef<SerializableRef>): void;
-    get: (key: object) => symbol | SerializableRef | WeakRef<SerializableRef> | undefined;
+    set(serializable: object, serializableRef?: SerializableRef): void;
+    get(serializable: object): SerializableRef | WeakRef<SerializableRef> | object | symbol | undefined;
+    delete(serializable: object): boolean;
 };
 /** @deprecated NOOP, don't use. */
 export declare function callMicrotasks(): void;

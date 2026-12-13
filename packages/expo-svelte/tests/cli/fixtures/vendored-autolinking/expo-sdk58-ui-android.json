@@ -10,7 +10,9 @@
         "buildTypes": [],
         "libraryName": "rngesturehandler_codegen",
         "componentDescriptors": [
-          "RNGestureHandlerDetectorComponentDescriptor"
+          "RNGestureHandlerButtonComponentDescriptor",
+          "RNGestureHandlerDetectorComponentDescriptor",
+          "RNGestureHandlerRootViewComponentDescriptor"
         ],
         "cmakeListsPath": "$PACKAGE/android/CMakeLists.txt",
         "cxxModuleCMakeListsModuleName": null,

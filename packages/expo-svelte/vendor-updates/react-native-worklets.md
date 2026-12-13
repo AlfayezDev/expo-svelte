@@ -1,6 +1,6 @@
 # react-native-worklets
 
-- **Current**: 0.13.0
+- **Current**: 0.14.1
 - **Linked**: every app
 - **Upstream**: https://github.com/software-mansion/react-native-reanimated
 - **Copy**: `vendor/react-native-worklets/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)
@@ -21,7 +21,7 @@ Only with Reanimated, to a version Reanimated's compatibility table names.
 
 ## Local changes
 
-`0001-ui-frame-only-on-demand.patch`: the UI runtime asks for a frame only while a callback waits, with no idle per-frame loop. Doctor shape: `workletsProblems`.
+None (0.14.1 adopted on-demand UI frame scheduling natively in `src/runLoop/uiRuntime/requestAnimationFrame.ts`; `tests/upstream/worklets-frame-loop.test.ts` still verifies it).
 
 ## What the library relies on
 

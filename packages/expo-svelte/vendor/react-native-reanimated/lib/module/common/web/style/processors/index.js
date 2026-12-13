@@ -1,5 +1,6 @@
 'use strict';
 
+export * from "./backgroundImage.js";
 export * from "./colors.js";
 export * from "./filter.js";
 export * from "./font.js";

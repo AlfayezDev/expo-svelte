@@ -20,6 +20,7 @@ export default class CSSAnimationsManager {
   // Keys are processed keyframes
   attachedAnimations = {};
   unmountCleanupCalled = false;
+  cleanupTimeout = null;
   constructor(element, svgElementTag = '') {
     this.element = element;
     this.svgElementTag = svgElementTag;
@@ -32,6 +33,10 @@ export default class CSSAnimationsManager {
     });
   }
   update(animationProperties, callbacks = null) {
+    if (this.cleanupTimeout !== null) {
+      clearTimeout(this.cleanupTimeout);
+      this.cleanupTimeout = null;
+    }
     // Keep listeners tied to callback presence (not animation presence) so an
     // `animationcancel` emitted while detaching still reaches the user.
     this.callbackListeners.sync(callbacks ?? {});
@@ -86,14 +91,16 @@ export default class CSSAnimationsManager {
     this.setElementAnimations(processedAnimations, animationSettings);
   }
   unmountCleanup() {
-    this.callbackListeners.detach();
+    // Browsers dispatch `animationcancel` after the element leaves the DOM.
+    this.callbackListeners.scheduleDetach();
     if (!this.unmountCleanupCalled) {
       this.unmountCleanupCalled = true;
       // We use setTimeout to ensure that the animation is removed after the
       // component is unmounted (it puts the detach call at the end of the event loop)
       // We just remove the animation definition from the style sheet as there is no
       // need to clean up view props if it is removed from the DOM.
-      setTimeout(() => {
+      this.cleanupTimeout = setTimeout(() => {
+        this.cleanupTimeout = null;
         this.removeAnimationsFromStyleSheet(Object.values(this.attachedAnimations));
       });
     }

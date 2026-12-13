@@ -4,5 +4,5 @@ export type WrapperSpecificProperties<T = unknown> = {
     ref?: React.Ref<T> | undefined;
     onGestureUpdate_CAN_CAUSE_INFINITE_RERENDER?: (gesture: NativeGesture) => void;
 };
-export type NativeWrapperProperties<T = unknown> = CommonGestureConfig & GestureCallbacks<NativeHandlerData> & NativeGestureNativeProperties & ExternalRelations & WrapperSpecificProperties<T>;
+export type NativeWrapperProperties<T = unknown> = Omit<CommonGestureConfig, 'disableReanimated' | 'runOnJS'> & GestureCallbacks<NativeHandlerData> & NativeGestureNativeProperties & ExternalRelations & WrapperSpecificProperties<T>;
 //# sourceMappingURL=NativeWrapperType.d.ts.map

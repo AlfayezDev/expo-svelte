@@ -14,22 +14,22 @@ const expo = "expo" as const;
 
 export const optionalLibraries: readonly VendoredPackage[] = [
   // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
-  { name: "expo-blur", version: "58.0.6", optional: { kind: expo } },
+  { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
   { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
-  { name: "expo-image", version: "58.0.18", optional: { kind: expo, plugin: "app.plugin.js" } },
-  { name: "expo-linear-gradient", version: "58.0.4", optional: { kind: expo } },
-  { name: "expo-video", version: "58.0.14", optional: { kind: expo, plugin: "app.plugin.js" } },
+  { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
+  { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
+  { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
   // React Native packages: an entry of the autolinking config for each platform.
   {
     name: "@react-native-community/datetimepicker",
-    version: "9.2.1",
+    version: "9.3.1",
     android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
     ios: { podspec: "RNDateTimePicker.podspec" },
     optional: { kind: react, plugin: "app.plugin.js" },
   },
   {
     name: "lottie-react-native",
-    version: "7.5.0",
+    version: "7.5.2",
     android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
     ios: { podspec: "lottie-react-native.podspec" },
     optional: { kind: react },
@@ -49,7 +49,7 @@ export const optionalLibraries: readonly VendoredPackage[] = [
   },
   {
     name: "react-native-blob-util",
-    version: "0.24.9",
+    version: "1.2.0",
     android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
     ios: { podspec: "react-native-blob-util.podspec" },
     optional: { kind: react },
@@ -71,10 +71,12 @@ export const optionalLibraries: readonly VendoredPackage[] = [
         "RNMapsCalloutComponentDescriptor",
         "RNMapsCircleComponentDescriptor",
         "RNMapsGoogleMapViewComponentDescriptor",
+        "RNMapsGoogleMarkerComponentDescriptor",
         "RNMapsGooglePolygonComponentDescriptor",
         "RNMapsMapViewComponentDescriptor",
         "RNMapsMarkerComponentDescriptor",
         "RNMapsOverlayComponentDescriptor",
+        "RNMapsPolygonComponentDescriptor",
         "RNMapsPolylineComponentDescriptor",
         "RNMapsUrlTileComponentDescriptor",
         "RNMapsWMSTileComponentDescriptor",
@@ -87,21 +89,21 @@ export const optionalLibraries: readonly VendoredPackage[] = [
   {
     // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
     name: "react-native-pdf",
-    version: "7.0.3",
+    version: "7.0.5",
     android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
     ios: { podspec: "react-native-pdf.podspec" },
     optional: { kind: react, requires: ["react-native-blob-util"] },
   },
   {
     name: "react-native-video",
-    version: "6.19.3",
+    version: "6.20.0",
     android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
     ios: { podspec: "react-native-video.podspec" },
     optional: { kind: react, plugin: "app.plugin.js" },
   },
   {
     name: "react-native-view-shot",
-    version: "6.1.1",
+    version: "6.4.0",
     android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
     ios: { podspec: "react-native-view-shot.podspec" },
     optional: { kind: react },
@@ -115,7 +117,7 @@ export const optionalLibraries: readonly VendoredPackage[] = [
   },
   {
     name: "rive-react-native",
-    version: "9.7.1",
+    version: "9.8.6",
     android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
     ios: { podspec: "rive-react-native.podspec" },
     optional: { kind: react },

@@ -3,8 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 import { Reanimated } from '../../../handlers/gestures/reanimatedWrapper';
+import { getModuleId } from '../../../moduleId';
 import { tagMessage } from '../../../utils';
+import { useJSResponderHandler } from '../../hooks/useJSResponderHandler';
 import { isComposedGesture } from '../../hooks/utils/relationUtils';
+import { warnIfNativeGestureWrapsNativeWrapper } from '../../nativeWrapperGuard';
 import { AnimatedNativeDetector, nativeDetectorStyles } from '../common';
 import HostGestureDetector from '../HostGestureDetector';
 import { ReanimatedNativeDetector } from '../ReanimatedNativeDetector';
@@ -22,6 +25,11 @@ export function InterceptingGestureDetector({
   enableContextMenu
 }) {
   useEnsureGestureHandlerRootView();
+  // A Native gesture here belongs to the container hosting virtual children
+  // (a scroller, a pager), not to a tap target
+  const {
+    handleStartShouldSetResponder
+  } = useJSResponderHandler(gesture, false);
   const [virtualChildren, setVirtualChildren] = useState(() => new Set());
   const strippedVirtualChildren = useMemo(() => Platform.OS === 'web' ? Array.from(virtualChildren).map(child => ({
     viewTag: child.viewTag,
@@ -106,6 +114,7 @@ export function InterceptingGestureDetector({
   const reanimatedEvents = useMemo(() => getHandlers('reanimatedEventHandler'), [getHandlers]);
   const reanimatedEventHandler = Reanimated?.useComposedEventHandler(reanimatedEvents);
   ensureNativeDetectorComponent(NativeDetectorComponent);
+  warnIfNativeGestureWrapsNativeWrapper(gesture, children);
   useGestureRelationsUpdater(gesture);
   const handlerTags = useMemo(() => {
     if (gesture) {
@@ -157,10 +166,14 @@ export function InterceptingGestureDetector({
       // @ts-ignore This is a type mismatch between RNGH types and RN Codegen types
       ,
       onGestureHandlerReanimatedTouchEvent: shouldUseReanimatedDetector ? reanimatedHandlers.onGestureHandlerReanimatedTouchEvent : undefined,
-      handlerTags: handlerTags,
+      handlerTags: handlerTags
+      // Capture phase: a bubble-phase handler returning `false` makes
+      // testing-library treat presses on the children as declined (#4689)
+      ,
+      onStartShouldSetResponderCapture: handleStartShouldSetResponder,
       style: nativeDetectorStyles.detector,
       virtualChildren: strippedVirtualChildren,
-      moduleId: globalThis._RNGH_MODULE_ID,
+      moduleId: getModuleId(),
       children: children
     })
   });

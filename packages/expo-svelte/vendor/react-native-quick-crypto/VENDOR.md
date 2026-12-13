@@ -1,12 +1,12 @@
-# react-native-quick-crypto 1.1.3 (vendored)
+# react-native-quick-crypto 1.1.11 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-quick-crypto@1.1.3 --exclude app.plugin.js --exclude lib/commonjs --exclude lib/module --exclude src/expo-plugin --exclude lib/typescript/expo-plugin` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-quick-crypto@1.1.11 --exclude app.plugin.js --exclude lib/commonjs --exclude lib/module --exclude src/expo-plugin --exclude lib/typescript/expo-plugin` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `react-native-quick-crypto` 1.1.3 on npm, repository https://github.com/margelo/react-native-quick-crypto
-- Tarball: `npm pack react-native-quick-crypto@1.1.3`, 916844 bytes, 1020 files
-- Integrity (npm's `dist.integrity`): `sha512-eDjb+EYcR72NdB+Aa/7GFcIqMINawjFgyIOuL9kEcn8r4bXn4xIAB5XYZfsApm/Z9OFIUkkMY5bjeSp3DW6ATQ==`
-- sha256: `842440c00fb0a9c9d919a131695f535762bf356bf328f29cc58ed1408cc0b7d5`
-- License: `LICENSE` from https://raw.githubusercontent.com/margelo/react-native-quick-crypto/14a1b06cf9f531bcdadea17ee7d0b74ca7de065c/LICENSE, sha256 `23a40842fe81de8bb8046e58abc393c2eb6b364989d7c5834cbd420be38ffbb7`
+- Upstream: `react-native-quick-crypto` 1.1.11 on npm, repository https://github.com/margelo/react-native-quick-crypto
+- Tarball: `npm pack react-native-quick-crypto@1.1.11`, 971134 bytes, 1023 files
+- Integrity (npm's `dist.integrity`): `sha512-7TxMH8I6UoCny23Ma3nlACSmQt3jC6i/IFNbiCzkYfwZb3e8VA0Gi6J8J42K+7yC7lkX/+OI9Fdv2KOKb/YEJQ==`
+- sha256: `ce7c6409d970eba2c5163ab4cbb22e71957bb11c09c603e8b94707b153c6011f`
+- License: `LICENSE` from https://raw.githubusercontent.com/margelo/react-native-quick-crypto/adccc9be4d5a95ceab1f2ec80bb96a49f253a2d8/LICENSE, sha256 `23a40842fe81de8bb8046e58abc393c2eb6b364989d7c5834cbd420be38ffbb7`
 
 ## Left out
 

@@ -1,7 +1,7 @@
 {
   "name": "hermes-intl",
-  "version": "0.1.2",
-  "description": "Native Intl.PluralRules, RelativeTimeFormat, ListFormat and Locale for Hermes, backed by ICU4X",
+  "version": "0.5.0",
+  "description": "Native Intl.PluralRules, RelativeTimeFormat, ListFormat, Segmenter, DisplayNames, DurationFormat and Locale for Hermes, backed by ICU4X",
   "main": "src/index.js",
   "react-native": "src/index.js",
   "types": "src/index.d.ts",
@@ -38,12 +38,22 @@
     "icu4x",
     "pluralrules",
     "relativetimeformat",
-    "listformat"
+    "listformat",
+    "numberformat",
+    "segmenter",
+    "displaynames",
+    "durationformat"
   ],
   "author": "Jérémy Magrin <contact@magrin.fr> (magrinj)",
   "license": "MIT",
   "peerDependencies": {
-    "react-native": ">=0.86"
+    "react-native": ">=0.86",
+    "react-native-worklets": ">=0.13"
+  },
+  "peerDependenciesMeta": {
+    "react-native-worklets": {
+      "optional": true
+    }
   },
   "codegenConfig": {
     "name": "HermesIntlSpec",
@@ -62,7 +72,7 @@
   "bugs": {
     "url": "https://github.com/magrinj/hermes-intl/issues"
   },
-  "homepage": "https://github.com/magrinj/hermes-intl#readme",
+  "homepage": "https://magrinj.github.io/hermes-intl/",
   "release-it": {
     "git": {
       "commitMessage": "chore: release v${version}",

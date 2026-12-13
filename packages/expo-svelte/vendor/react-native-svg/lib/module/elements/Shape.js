@@ -263,7 +263,7 @@ export default class Shape extends Component {
       markers = true,
       clipped = true
     } = options || {};
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return RNSVGRenderableModule.getBBox(handle, {
       fill,
@@ -273,32 +273,32 @@ export default class Shape extends Component {
     });
   };
   getCTM = () => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return new SVGMatrix(RNSVGRenderableModule.getCTM(handle));
   };
   getScreenCTM = () => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return new SVGMatrix(RNSVGRenderableModule.getScreenCTM(handle));
   };
   isPointInFill = options => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return RNSVGRenderableModule.isPointInFill(handle, options);
   };
   isPointInStroke = options => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return RNSVGRenderableModule.isPointInStroke(handle, options);
   };
   getTotalLength = () => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return RNSVGRenderableModule.getTotalLength(handle);
   };
   getPointAtLength = length => {
-    const handle = findNodeHandle(this.root);
+    const handle = findNodeHandle(this.root) ?? null;
     const RNSVGRenderableModule = require('../fabric/NativeSvgRenderableModule').default;
     return new SVGPoint(RNSVGRenderableModule.getPointAtLength(handle, {
       length

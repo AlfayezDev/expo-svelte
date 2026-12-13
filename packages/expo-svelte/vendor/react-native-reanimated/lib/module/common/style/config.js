@@ -1,8 +1,8 @@
-/* eslint-disable camelcase */
+/* eslint-disable eslint-core/camelcase */
 'use strict';
 
 import { IS_ANDROID } from "../constants/index.js";
-import { processAspectRatio, processBackgroundImage, processBoxShadow, processColor, processFilter, processFontWeight, processGap, processInset, processInsetBlock, processInsetInline, processTransform, processTransformOrigin } from "./processors/index.js";
+import { processAspectRatio, processBackgroundImage, processBoxShadow, processColor, processFilter, processFontWeight, processGap, processInset, processInsetBlock, processInsetInline, processObjectFit, processTransform, processTransformOrigin, processVerticalAlign } from "./processors/index.js";
 const colorAttributes = {
   process: processColor
 };
@@ -197,7 +197,7 @@ export const STYLE_PROPERTIES_CONFIG = {
   // right
   borderRightWidth: true,
   // Decoration
-  borderCurve: false,
+  borderCurve: true,
   borderStyle: true,
   // OUTLINES
   outlineOffset: true,
@@ -218,8 +218,9 @@ export const STYLE_PROPERTIES_CONFIG = {
   backgroundImage: {
     process: processBackgroundImage
   },
-  experimental_backgroundImage: false,
-  // TODO
+  experimental_backgroundImage: {
+    process: processBackgroundImage
+  },
   // @ts-ignore This type doesn't exist on non-strict-api
   experimental_backgroundPosition: false,
   // TODO
@@ -254,7 +255,9 @@ export const STYLE_PROPERTIES_CONFIG = {
   // Alignment
   textAlign: true,
   textAlignVertical: true,
-  verticalAlign: false,
+  verticalAlign: {
+    process: processVerticalAlign
+  },
   // Decoration
   letterSpacing: true,
   lineHeight: true,
@@ -263,7 +266,7 @@ export const STYLE_PROPERTIES_CONFIG = {
   textDecorationStyle: true,
   // Others
   userSelect: true,
-  writingDirection: false,
+  writingDirection: true,
   // @ts-ignore Available since RN 0.89
   experimental_textWidthMode: false,
   // TODO
@@ -271,7 +274,9 @@ export const STYLE_PROPERTIES_CONFIG = {
   /** Others */
   // Image
   resizeMode: true,
-  objectFit: false,
+  objectFit: {
+    process: processObjectFit
+  },
   // Cursor
   cursor: true,
   pointerEvents: true,

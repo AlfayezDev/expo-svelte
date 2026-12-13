@@ -1,6 +1,6 @@
 # expo-image
 
-- **Current**: 58.0.18
+- **Current**: 59.0.0
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/expo/expo
 - **Copy**: `vendor/expo-image/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

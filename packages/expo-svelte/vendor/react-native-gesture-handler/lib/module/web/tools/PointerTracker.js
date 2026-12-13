@@ -3,7 +3,7 @@
 import VelocityTracker from './VelocityTracker';
 const MAX_POINTERS = 20;
 export default class PointerTracker {
-  velocityTracker = new VelocityTracker();
+  velocityTrackers = new Map();
   _trackedPointers = new Map();
   touchEventsIds = new Map();
   cachedAbsoluteAverages = {
@@ -20,8 +20,11 @@ export default class PointerTracker {
       this.touchEventsIds.set(i, NaN);
     }
   }
+  isTrackingPointer(pointerId) {
+    return this.trackedPointers.has(pointerId);
+  }
   addToTracker(event) {
-    if (this.trackedPointers.has(event.pointerId)) {
+    if (this.isTrackingPointer(event.pointerId)) {
       return;
     }
     this.lastMovedPointerId = event.pointerId;
@@ -34,27 +37,29 @@ export default class PointerTracker {
         x: event.offsetX,
         y: event.offsetY
       },
-      timestamp: event.time,
       velocityX: 0,
       velocityY: 0
     };
     this.trackedPointers.set(event.pointerId, newElement);
+    this.velocityTrackers.set(event.pointerId, new VelocityTracker());
     this.mapTouchEventId(event.pointerId);
     this.cachedAbsoluteAverages = this.getAbsoluteCoordsAverage();
     this.cachedRelativeAverages = this.getRelativeCoordsAverage();
   }
   removeFromTracker(pointerId) {
     this.trackedPointers.delete(pointerId);
+    this.velocityTrackers.delete(pointerId);
     this.removeMappedTouchId(pointerId);
   }
   track(event) {
     const pointerData = this.trackedPointers.get(event.pointerId);
-    if (!pointerData) {
+    const velocityTracker = this.velocityTrackers.get(event.pointerId);
+    if (!pointerData || !velocityTracker) {
       return;
     }
     this.lastMovedPointerId = event.pointerId;
-    this.velocityTracker.add(event);
-    const [velocityX, velocityY] = this.velocityTracker.velocity;
+    velocityTracker.add(event);
+    const [velocityX, velocityY] = velocityTracker.velocity;
     pointerData.velocityX = velocityX;
     pointerData.velocityY = velocityY;
     pointerData.abosoluteCoords = {
@@ -99,6 +104,17 @@ export default class PointerTracker {
       x: pointerData.velocityX,
       y: pointerData.velocityY
     } : null;
+  }
+  getVelocityAt(pointerId, time) {
+    if (!this.isTrackingPointer(pointerId)) {
+      return null;
+    }
+    const velocityTracker = this.velocityTrackers.get(pointerId);
+    const [x, y] = velocityTracker ? velocityTracker.velocityAt(time) : [0, 0];
+    return {
+      x,
+      y
+    };
   }
   getLastAbsoluteCoords(pointerId) {
     return this.trackedPointers.get(pointerId ?? this.lastMovedPointerId)?.abosoluteCoords;
@@ -159,7 +175,7 @@ export default class PointerTracker {
     return sum;
   }
   resetTracker() {
-    this.velocityTracker.reset();
+    this.velocityTrackers.clear();
     this.trackedPointers.clear();
     this.lastMovedPointerId = NaN;
     for (let i = 0; i < MAX_POINTERS; ++i) {

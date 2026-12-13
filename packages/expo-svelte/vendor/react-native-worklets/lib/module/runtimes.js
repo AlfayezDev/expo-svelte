@@ -33,4 +33,7 @@ export function getUIRuntimeHolder() {
 export function getUISchedulerHolder() {
   throw new Error('[Worklets] `getUISchedulerHolder` is not supported on web.');
 }
+export function abortWorkletRuntime() {
+  throw new Error('[Worklets] `abortWorkletRuntime` is not supported on web.');
+}
 //# sourceMappingURL=runtimes.js.map

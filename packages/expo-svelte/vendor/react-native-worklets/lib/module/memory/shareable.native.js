@@ -26,6 +26,9 @@ export function createShareable(hostRuntimeId, initial, config) {
     initSynchronously
   } = config || {};
   if (__DEV__) {
+    if (!Number.isSafeInteger(hostRuntimeId) || hostRuntimeId < 0) {
+      throw new Error(`[Worklets] hostRuntimeId must be the runtimeId of a Worklet Runtime, got ${String(hostRuntimeId)}`);
+    }
     if (hostDecorator && !isWorkletFunction(hostDecorator)) {
       throw new Error('[Worklets] hostDecorator must be a worklet function');
     }

@@ -1,7 +1,7 @@
 'use strict';
 
 import { useEffect } from 'react';
-import { startMapper, stopMapper } from "../core.js";
+import { startMapper, stopMapper } from '../core';
 import { useSharedValue } from "./useSharedValue.js";
 export function useAnimatedReactionBase(prepare, react, dependencies, inputs) {
   const previous = useSharedValue(null);

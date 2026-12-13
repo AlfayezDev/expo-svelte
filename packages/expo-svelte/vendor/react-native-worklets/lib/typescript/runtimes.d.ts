@@ -12,4 +12,5 @@ export declare function runOnRuntimeAsync<Args extends unknown[], ReturnValue>(w
 export declare function runOnRuntimeAsyncWithId<Args extends unknown[], ReturnValue>(runtimeId: number, worklet: (...args: Args) => ReturnValue, ...args: Args): Promise<ReturnValue>;
 export declare function getUIRuntimeHolder(): object;
 export declare function getUISchedulerHolder(): object;
+export declare function abortWorkletRuntime(runtimeId: number): boolean;
 //# sourceMappingURL=runtimes.d.ts.map

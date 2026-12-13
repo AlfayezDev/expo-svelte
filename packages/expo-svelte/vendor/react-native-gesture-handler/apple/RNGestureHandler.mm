@@ -114,9 +114,11 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
 
 - (void)resetConfig
 {
-  self.enabled = YES;
+  // Only the stored value is reset here. The recognizer is synced once the new config is applied,
+  // see `syncRecognizerEnabled`.
+  _enabled = YES;
   self.testID = nil;
-  self.manualActivation = NO;
+  _manualActivation = NO;
   _shouldCancelWhenOutside = NO;
   _cancelsJSResponder = YES;
   _hitSlop = RNGHHitSlopEmpty;
@@ -132,13 +134,14 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
 {
   [self resetConfig];
   [self updateConfig:config];
+  [self syncManualActivationRecognizer];
 }
 
 - (void)updateConfig:(NSDictionary *)config
 {
   id prop = config[@"enabled"];
   if (prop != nil) {
-    self.enabled = [RCTConvert BOOL:prop];
+    _enabled = [RCTConvert BOOL:prop];
   }
 
   prop = config[@"testID"];
@@ -201,6 +204,8 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
   } else if (prop != nil) {
     _hitSlop = RNGHHitSlopEmpty;
   }
+
+  [self syncRecognizerEnabled];
 }
 
 - (void)updateRelations:(NSDictionary *)relations
@@ -214,6 +219,16 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
 {
   _enabled = enabled;
   self.recognizer.enabled = enabled;
+}
+
+// Disabling an active recognizer cancels it synchronously, and the cancellation event is sent right away.
+// The recognizer is therefore synced at the end of `updateConfig:`, once `dispatchesAnimatedEvents` and
+// `dispatchesReanimatedEvents` hold their new values, so that the event reaches the right handler type.
+- (void)syncRecognizerEnabled
+{
+  if (self.recognizer.enabled != _enabled) {
+    self.recognizer.enabled = _enabled;
+  }
 }
 
 - (void)setCurrentPointerType:(RNGestureHandlerPointerType)pointerType
@@ -346,6 +361,7 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
   self.hostDetectorView = nil;
   self.virtualViewTag = nil;
   self.viewTag = nil;
+  self.taggedView = nil;
 
   [self unbindManualActivation];
 }
@@ -409,6 +425,12 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
     return;
   }
 
+  // UIKit can invoke the action synchronously during removeGestureRecognizer:, after clearing view.
+  // unbindFromView already finalizes the gesture while attached, therefore we can ignore the stale callback.
+  if (recognizer.view == nil) {
+    return;
+  }
+
   RNGHUIView *view = [self chooseViewForInteraction:recognizer];
 
   // it may happen that the gesture recognizer is reset after it's been unbound from the view,
@@ -420,6 +442,16 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
   }
 
   _state = [self recognizerState];
+
+  // When the state manager activates a handler it dispatches ACTIVE itself and sets the recognizer's
+  // state to Began so that UIKit keeps driving it. UIKit delivers the action for that
+  // programmatic transition asynchronously, so this method runs later with the recognizer in Began
+  // while ACTIVE has already been sent. `sendEventsInState:` drops that stale event, but by then
+  // `_state` (which touch events report) would have been overwritten. Keep the handler active instead.
+  if (!fromReset && _state == RNGestureHandlerStateBegan && _lastState == RNGestureHandlerStateActive) {
+    _state = RNGestureHandlerStateActive;
+    return;
+  }
 
   // From iOS 26.0 when recognizers are reset, their state is also changed to UIGestureRecognizerStatePossible.
   // This means that our logic that relies on sending events in `reset` methods doesn't work properly. The bug that
@@ -665,14 +697,24 @@ static NSHashTable<RNGestureHandler *> *allGestureHandlers;
 - (void)setManualActivation:(BOOL)manualActivation
 {
   _manualActivation = manualActivation;
+  [self syncManualActivationRecognizer];
+}
 
-  if (manualActivation) {
+- (void)syncManualActivationRecognizer
+{
+  BOOL hasRecognizer = _manualActivationRecognizer != nil;
+
+  if (hasRecognizer == _manualActivation) {
+    return;
+  }
+
+  if (_manualActivation) {
     _manualActivationRecognizer = [[RNManualActivationRecognizer alloc] initWithGestureHandler:self];
 
     if (_recognizer.view != nil) {
       [_recognizer.view addGestureRecognizer:_manualActivationRecognizer];
     }
-  } else if (_manualActivationRecognizer != nil) {
+  } else {
     [_manualActivationRecognizer.view removeGestureRecognizer:_manualActivationRecognizer];
     _manualActivationRecognizer = nil;
   }

@@ -16,7 +16,7 @@ export const processFontWeight = value => {
   if (VALID_FONT_WEIGHTS.has(stringValue)) {
     return stringValue;
   }
-  if (stringValue in FONT_WEIGHT_MAPPINGS) {
+  if (Object.prototype.hasOwnProperty.call(FONT_WEIGHT_MAPPINGS, stringValue)) {
     return FONT_WEIGHT_MAPPINGS[stringValue];
   }
   throw new Error(`[Reanimated] ${ERROR_MESSAGES.invalidFontWeight(value)}`);

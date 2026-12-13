@@ -4,7 +4,9 @@ export function resolveTransformSlot(entry, index, values) {
   'worklet';
 
   const [key, defaultValue] = Object.entries(entry)[0];
-  const value = values?.[key] ?? values?.transform?.[index]?.[key] ?? defaultValue;
+  const value = values?.[key] ??
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  values?.transform?.[index]?.[key] ?? defaultValue;
   return {
     key: key,
     value

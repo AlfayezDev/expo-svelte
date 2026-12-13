@@ -1,7 +1,6 @@
 'use strict';
 
-import { isWorkletFunction } from 'react-native-worklets';
-export function ensureWorkletHandlers(handlers) {
+export function ensureWorkletHandlers(handlers, isWorkletFunction) {
   const nonWorkletNames = Object.entries(handlers).reduce((acc, [name, handler]) => {
     if (!isWorkletFunction(handler)) acc.push(name);
     return acc;

@@ -3,13 +3,13 @@
 virtualStoreDirMaxLength: 60
 allowBuilds:
   esbuild: true
-# expo depends on expo-modules-core by range (~58.1.0), so a fresh install takes the newest 58.1.x; the patch below is for 58.1.0 only.
+# expo depends on expo-modules-core by range (~59.0.1), so a fresh install takes the newest 59.0.x; the patch below is for 59.0.1 only.
 # Packages of the tool chain ask for @react-native/metro-config by a range or any version: it stays at React Native's version.
 overrides:
-  expo-modules-core: 58.1.0
-  "@react-native/metro-config": 0.88.1
+  expo-modules-core: 59.0.1
+  "@react-native/metro-config": 0.89.0
 # The library's patches, copied from node_modules/expo-svelte/patches/ into patches/expo-svelte/ (README, "Apply the patches").
 # Only the libraries this app installs; the view libraries' patches (lottie, maps, pdf, video) are declared when the app installs them.
 patchedDependencies:
-  "@sveltejs/kit@3.4.0": patches/expo-svelte/@sveltejs__kit@3.4.0.patch
-  expo-modules-core@58.1.0: patches/expo-svelte/expo-modules-core@58.1.0.patch
+  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch
+  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch

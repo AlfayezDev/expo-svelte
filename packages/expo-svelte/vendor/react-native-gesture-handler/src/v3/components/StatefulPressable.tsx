@@ -44,6 +44,7 @@ import {
   useSimultaneousGestures,
 } from '../hooks';
 import {
+  dismissKeyboardForDroppedTap,
   isKeyboardDismissingTap,
   JSResponderContext,
 } from '../scrollViewInterop';
@@ -51,6 +52,7 @@ import { PureNativeButton } from './GestureButtons';
 
 const DEFAULT_LONG_PRESS_DURATION = 500;
 const IS_TEST_ENV = isTestEnv();
+const noop = () => undefined;
 
 const StatefulPressable = (props: PressableProps) => {
   const {
@@ -78,6 +80,9 @@ const StatefulPressable = (props: PressableProps) => {
     requireToFail,
     block,
     ref,
+    // Only PressableWithTouchable holds onPressOut; keep the native button at its default here.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    immediatePressOut,
     ...remainingProps
   } = props;
 
@@ -88,6 +93,7 @@ const StatefulPressable = (props: PressableProps) => {
   const isOnPressAllowed = useRef<boolean>(true);
   const jsResponderContext = use(JSResponderContext);
   const isCurrentlyPressed = useRef<boolean>(false);
+  const pressInEventRef = useRef<PressableEvent | null>(null);
   const dimensions = useRef<PressableDimensions>({
     width: 0,
     height: 0,
@@ -121,7 +127,6 @@ const StatefulPressable = (props: PressableProps) => {
     if (longPressTimeoutRef.current) {
       clearTimeout(longPressTimeoutRef.current);
       longPressTimeoutRef.current = null;
-      isOnPressAllowed.current = true;
     }
   }, []);
 
@@ -137,6 +142,7 @@ const StatefulPressable = (props: PressableProps) => {
       if (onLongPress) {
         cancelLongPress();
         longPressTimeoutRef.current = setTimeout(() => {
+          longPressTimeoutRef.current = null;
           isOnPressAllowed.current = false;
           onLongPress(event);
         }, delayLongPress ?? DEFAULT_LONG_PRESS_DURATION);
@@ -184,6 +190,8 @@ const StatefulPressable = (props: PressableProps) => {
       }
 
       isCurrentlyPressed.current = true;
+      isOnPressAllowed.current = true;
+      pressInEventRef.current = event;
       if (unstable_pressDelay) {
         pressDelayTimeoutRef.current = setTimeout(() => {
           innerHandlePressIn(event);
@@ -307,11 +315,9 @@ const StatefulPressable = (props: PressableProps) => {
       );
     },
     onTouchesUp: () => {
-      if (Platform.OS === 'android' && !isScreenReaderEnabled) {
-        // Prevents potential soft-locks
-        stateMachine.reset();
-        handleFinalize();
-      }
+      // The button may still be waiting for another gesture; a long press
+      // must not fire after the finger lifted
+      cancelLongPress();
     },
     onTouchesCancel: (event) => {
       const pressableEvent = gestureTouchToPressableEvent(event);
@@ -397,6 +403,21 @@ const StatefulPressable = (props: PressableProps) => {
         event.canceled ? StateMachineEvent.CANCEL : StateMachineEvent.FINALIZE
       );
 
+      // The button's cancel can land before the long press's touch cancel,
+      // or without one, so deliver the press-out here
+      if (event.canceled && isCurrentlyPressed.current) {
+        handlePressOut(
+          pressInEventRef.current ??
+            viewCenterToPressableEvent(dimensions.current),
+          false
+        );
+        return;
+      }
+
+      if (!event.canceled && dropKeyboardTapRef.current) {
+        dismissKeyboardForDroppedTap();
+      }
+
       handleFinalize();
     },
     enabled: disabled !== true,
@@ -446,6 +467,14 @@ const StatefulPressable = (props: PressableProps) => {
 
   const tvProps = getTVProps(remainingProps);
 
+  // Testing-library calls the `testOnly_*` props in place of the native press
+  // events. A disabled button never fires them, so each callback given is
+  // swapped for a no-op rather than dropped: an unset prop would let
+  // testing-library fall back to handlers further up the tree. Callbacks that
+  // weren't given stay unset, as on an enabled button.
+  const testOnlyHandler = <T,>(handler: T) =>
+    IS_TEST_ENV ? (handler && disabled === true ? noop : handler) : undefined;
+
   return (
     <GestureDetector gesture={gesture}>
       <PureNativeButton
@@ -462,12 +491,12 @@ const StatefulPressable = (props: PressableProps) => {
         borderless={android_ripple?.borderless ?? undefined}
         foreground={android_ripple?.foreground ?? undefined}
         style={[pointerStyle, styleProp]}
-        testOnly_onPress={IS_TEST_ENV ? onPress : undefined}
-        testOnly_onPressIn={IS_TEST_ENV ? onPressIn : undefined}
-        testOnly_onPressOut={IS_TEST_ENV ? onPressOut : undefined}
-        testOnly_onLongPress={IS_TEST_ENV ? onLongPress : undefined}
-        testOnly_onHoverIn={IS_TEST_ENV ? onHoverIn : undefined}
-        testOnly_onHoverOut={IS_TEST_ENV ? onHoverOut : undefined}>
+        testOnly_onPress={testOnlyHandler(onPress)}
+        testOnly_onPressIn={testOnlyHandler(onPressIn)}
+        testOnly_onPressOut={testOnlyHandler(onPressOut)}
+        testOnly_onLongPress={testOnlyHandler(onLongPress)}
+        testOnly_onHoverIn={testOnlyHandler(onHoverIn)}
+        testOnly_onHoverOut={testOnlyHandler(onHoverOut)}>
         {childrenProp}
         {__DEV__ ? (
           <PressabilityDebugView color="red" hitSlop={normalizedHitSlop} />

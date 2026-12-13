@@ -16,7 +16,7 @@ export declare const DefaultStaticFeatureFlags: {
     readonly IOS_CSS_CORE_ANIMATION: false;
     readonly ANDROID_CSS_PLATFORM_TRANSITIONS: false;
     readonly USE_COMMIT_HOOK_ONLY_FOR_REACT_COMMITS: true;
-    readonly ENABLE_SHARED_ELEMENT_TRANSITIONS: false;
+    readonly ENABLE_SHARED_ELEMENT_TRANSITIONS: true;
     readonly USE_LEGACY_LAYOUT_ANIMATIONS_PROXY: false;
     readonly FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS: true;
     readonly USE_ANIMATION_BACKEND: false;

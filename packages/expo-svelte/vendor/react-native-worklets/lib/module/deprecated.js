@@ -1,7 +1,7 @@
 'use strict';
 
 import { createSerializable, isSerializableRef, makeShareable, makeShareableCloneOnUIRecursive } from './memory/serializable';
-import { serializableMappingCache } from './memory/serializableMappingCache';
+import { serializableMappingCache as mappingCache } from './memory/serializableMappingCache';
 
 /** @deprecated Use {@link SerializableRef} instead. */
 
@@ -15,8 +15,17 @@ export const makeShareableCloneRecursive = createSerializable;
 /** @deprecated Use {@link isSerializableRef} instead. */
 export const isShareableRef = isSerializableRef;
 
-/** @deprecated Use {@link serializableMappingCache} instead. */
-export const shareableMappingCache = serializableMappingCache;
+/**
+ * @deprecated Use `setSerializableMapping`, `getSerializableMapping`,
+ *   `hasSerializableMapping` and `removeSerializableMapping` instead.
+ */
+export const serializableMappingCache = mappingCache;
+
+/**
+ * @deprecated Use `setSerializableMapping`, `getSerializableMapping`,
+ *   `hasSerializableMapping` and `removeSerializableMapping` instead.
+ */
+export const shareableMappingCache = mappingCache;
 
 /** @deprecated NOOP, don't use. */
 export function callMicrotasks() {

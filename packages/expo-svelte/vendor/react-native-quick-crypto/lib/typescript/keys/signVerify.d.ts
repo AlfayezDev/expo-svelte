@@ -10,6 +10,7 @@ interface KeyInputObject {
     padding?: number;
     saltLength?: number;
     dsaEncoding?: 'der' | 'ieee-p1363';
+    context?: ArrayBufferView;
 }
 export declare class Sign {
     private handle;

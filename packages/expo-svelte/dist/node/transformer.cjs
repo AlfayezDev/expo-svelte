@@ -2375,7 +2375,7 @@ var import_node_fs3 = require("node:fs");
 var import_node_module = require("node:module");
 var import_node_path3 = require("node:path");
 var requiredSvelte = {
-  version: "5.59.1",
+  version: "5.61.0",
   /** The first release with custom renderers. */
   firstWithRenderer: "5.59.0"
 };
@@ -2501,22 +2501,22 @@ var react = "react-native";
 var expo = "expo";
 var optionalLibraries = [
   // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
-  { name: "expo-blur", version: "58.0.6", optional: { kind: expo } },
+  { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
   { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
-  { name: "expo-image", version: "58.0.18", optional: { kind: expo, plugin: "app.plugin.js" } },
-  { name: "expo-linear-gradient", version: "58.0.4", optional: { kind: expo } },
-  { name: "expo-video", version: "58.0.14", optional: { kind: expo, plugin: "app.plugin.js" } },
+  { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
+  { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
+  { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
   // React Native packages: an entry of the autolinking config for each platform.
   {
     name: "@react-native-community/datetimepicker",
-    version: "9.2.1",
+    version: "9.3.1",
     android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
     ios: { podspec: "RNDateTimePicker.podspec" },
     optional: { kind: react, plugin: "app.plugin.js" }
   },
   {
     name: "lottie-react-native",
-    version: "7.5.0",
+    version: "7.5.2",
     android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
     ios: { podspec: "lottie-react-native.podspec" },
     optional: { kind: react }
@@ -2536,7 +2536,7 @@ var optionalLibraries = [
   },
   {
     name: "react-native-blob-util",
-    version: "0.24.9",
+    version: "1.2.0",
     android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
     ios: { podspec: "react-native-blob-util.podspec" },
     optional: { kind: react }
@@ -2558,10 +2558,12 @@ var optionalLibraries = [
         "RNMapsCalloutComponentDescriptor",
         "RNMapsCircleComponentDescriptor",
         "RNMapsGoogleMapViewComponentDescriptor",
+        "RNMapsGoogleMarkerComponentDescriptor",
         "RNMapsGooglePolygonComponentDescriptor",
         "RNMapsMapViewComponentDescriptor",
         "RNMapsMarkerComponentDescriptor",
         "RNMapsOverlayComponentDescriptor",
+        "RNMapsPolygonComponentDescriptor",
         "RNMapsPolylineComponentDescriptor",
         "RNMapsUrlTileComponentDescriptor",
         "RNMapsWMSTileComponentDescriptor"
@@ -2574,21 +2576,21 @@ var optionalLibraries = [
   {
     // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
     name: "react-native-pdf",
-    version: "7.0.3",
+    version: "7.0.5",
     android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
     ios: { podspec: "react-native-pdf.podspec" },
     optional: { kind: react, requires: ["react-native-blob-util"] }
   },
   {
     name: "react-native-video",
-    version: "6.19.3",
+    version: "6.20.0",
     android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
     ios: { podspec: "react-native-video.podspec" },
     optional: { kind: react, plugin: "app.plugin.js" }
   },
   {
     name: "react-native-view-shot",
-    version: "6.1.1",
+    version: "6.4.0",
     android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
     ios: { podspec: "react-native-view-shot.podspec" },
     optional: { kind: react }
@@ -2602,7 +2604,7 @@ var optionalLibraries = [
   },
   {
     name: "rive-react-native",
-    version: "9.7.1",
+    version: "9.8.6",
     android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
     ios: { podspec: "rive-react-native.podspec" },
     optional: { kind: react }
@@ -2615,7 +2617,7 @@ var vendoredPackages = [
   ...optionalLibraries,
   {
     name: "react-native-nitro-modules",
-    version: "0.35.10",
+    version: "0.37.2",
     android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
     ios: { podspec: "NitroModules.podspec" }
   },
@@ -2626,43 +2628,57 @@ var vendoredPackages = [
     ios: { podspec: "NitroMmkv.podspec" }
   },
   {
-    // The base64 module quick-crypto and its Buffer ask for (`libraryName` QuickBase64 is the `react { }` block of its build.gradle).
+    // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
     name: "react-native-quick-base64",
-    version: "2.2.2",
-    android: { packageImportPath: "import com.reactnativequickbase64.QuickBase64Package;", packageInstance: "new QuickBase64Package()" },
+    version: "3.0.3",
+    android: {
+      packageImportPath: null,
+      packageInstance: null,
+      cmakeListsPath: "android/generated/jni/CMakeLists.txt",
+      cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
+      isPureCxxDependency: true
+    },
     ios: { podspec: "react-native-quick-base64.podspec" }
   },
   {
     // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
     name: "react-native-quick-crypto",
-    version: "1.1.3",
+    version: "1.1.11",
     android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
     ios: { podspec: "QuickCrypto.podspec" }
   },
   {
     // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
     name: "hermes-intl",
-    version: "0.1.2",
+    version: "0.5.0",
     android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
     ios: { podspec: "HermesIntl.podspec" }
   },
   {
     name: "react-native-gesture-handler",
-    version: "3.3.0",
-    // The one component descriptor and the CMake file its `react-native.config.js` names (`RNGestureHandlerDetector`: the shadow node of `shared/shadowNodes`, and `android/CMakeLists.txt`
-    // builds it with the codegen's); the button and the root view are the codegen's alone and need no registration. `libraryName` is `codegenConfig.name`.
-    android: { packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;", packageInstance: "new RNGestureHandlerPackage()", componentDescriptors: ["RNGestureHandlerDetectorComponentDescriptor"], cmakeListsPath: "android/CMakeLists.txt" },
+    version: "3.5.1",
+    // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
+    android: {
+      packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
+      packageInstance: "new RNGestureHandlerPackage()",
+      componentDescriptors: [
+        "RNGestureHandlerButtonComponentDescriptor",
+        "RNGestureHandlerDetectorComponentDescriptor",
+        "RNGestureHandlerRootViewComponentDescriptor"
+      ],
+      cmakeListsPath: "android/CMakeLists.txt"
+    },
     ios: { podspec: "RNGestureHandler.podspec" }
   },
   {
     name: "react-native-worklets",
-    version: "0.13.0",
+    version: "0.14.1",
     android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
     ios: { podspec: "RNWorklets.podspec" }
   },
   {
     name: "react-native-reanimated",
-    version: "4.7.1",
+    version: "4.8.1",
     // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
     android: {
       packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
@@ -2674,7 +2690,7 @@ var vendoredPackages = [
   },
   {
     name: "react-native-svg",
-    version: "15.16.0",
+    version: "15.16.2",
     // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
     android: {
       packageImportPath: "import com.horcrux.svg.SvgPackage;",

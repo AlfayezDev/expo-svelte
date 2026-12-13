@@ -1,6 +1,6 @@
 # react-native-view-shot
 
-- **Current**: 6.1.1
+- **Current**: 6.4.0
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/gre/react-native-view-shot
 - **Copy**: `vendor/react-native-view-shot/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

@@ -2,19 +2,21 @@
 
 import { Fragment } from 'react';
 import { checkStyleOverwriting, maybeBuild } from "../animationBuilder.js";
-import { IS_JEST, logger } from "../common/index.js";
-import { LayoutAnimationType } from "../commonTypes.js";
+import { IS_ANDROID, IS_IOS, IS_JEST, logger } from "../common/index.js";
+import { LayoutAnimationType, ReduceMotion } from "../commonTypes.js";
 import { SkipEnteringContext } from "../component/LayoutAnimationConfig.js";
 import ReanimatedAnimatedComponent from '../css/component/AnimatedComponent';
 import { getStaticFeatureFlag } from "../featureFlags/index.js";
+import { isSharedValue } from "../isSharedValue.js";
 import { SharedTransition } from "../layoutReanimation/SharedTransition.js";
-import { PropsRegistryGarbageCollector } from "../PropsRegistryGarbageCollector.js";
+import { PropsRegistryGarbageCollector } from '../PropsRegistryGarbageCollector';
+import { ReducedMotionManager } from '../ReducedMotion';
 import { updateLayoutAnimations } from '../UpdateLayoutAnimations';
 import { InlinePropManager } from "./InlinePropManager.js";
 import jsPropsUpdater from './JSPropsUpdater';
 import { NativeEventsManager } from "./NativeEventsManager.js";
 import { PropsFilter } from "./PropsFilter.js";
-import { filterStyles, flattenArray } from "./utils.js";
+import { filterStyles, flattenArray, normalizeTextProp } from "./utils.js";
 import { jsx as _jsx } from "react/jsx-runtime";
 let id = 0;
 const FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS = getStaticFeatureFlag('FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS') && !getStaticFeatureFlag('USE_ANIMATION_BACKEND');
@@ -34,7 +36,7 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
   _PropsFilter = new PropsFilter();
   static contextType = SkipEnteringContext;
   reanimatedID = id++;
-  constructor(ChildComponent, props, displayName, options) {
+  constructor(ChildComponent, props, displayName, options, context) {
     super(ChildComponent, props);
     this._options = options;
     this._displayName = displayName;
@@ -49,12 +51,13 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
         value: {}
       };
     }
-    this._configureSharedTransition(true);
-    const entering = this.props.entering;
-    const skipEntering = this.context?.current;
-    if (!skipEntering) {
-      this._configureLayoutAnimation(LayoutAnimationType.ENTERING, entering);
+    if (this.props.nativeID == null) {
+      this._configureSharedTransition(true);
     }
+    if (__DEV__ && this.props.entering && this.props.nativeID != null) {
+      logger.warn(`${displayName}: The entering animation does not run on a component with its own \`nativeID\`.`);
+    }
+    this._configureEnteringAnimation(context);
   }
   componentDidMount() {
     super.componentDidMount();
@@ -72,11 +75,16 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
     if (this._options?.jsProps?.length) {
       jsPropsUpdater.registerComponent(this, this._options.jsProps);
     }
+    if (IS_IOS && !this._isFirstRender) {
+      this._configureEnteringAnimation();
+    }
     this._configureLayoutAnimation(LayoutAnimationType.LAYOUT, this.props.layout);
     this._configureLayoutAnimation(LayoutAnimationType.EXITING, this.props.exiting);
     this._isFirstRender = false;
+    this._syncReducedMotionListener();
   }
   componentWillUnmount() {
+    ReducedMotionManager.listeners.delete(this._onReducedMotionChange);
     super.componentWillUnmount();
     this._NativeEventsManager?.detachEvents();
     this._detachStyles();
@@ -91,55 +99,68 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
       jsPropsUpdater.unregisterComponent(this);
     }
   }
-  _syncStylePropsBackToReact(settledUpdates) {
+  _syncStylePropsBackToReact(props, style) {
     if (!FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS) {
       return;
     }
-    // Settled updates arrive as one bag with no style-vs-props origin, so
-    // partition them by the keys of attached animated props — only values
-    // from `useAnimatedProps` or shared values passed as inline top-level
-    // props may be passed as top-level props, all the other ones are
-    // style-only.
-    const animatedPropsKeys = new Set([...this._animatedProps.flatMap(animatedProp => Object.keys(animatedProp.initial?.value ?? {})), ...Object.keys(this._InlinePropManager._inlineTopLevelProps)]);
-    if (animatedPropsKeys.size === 0) {
-      this.setState(state => ({
-        settledStyle: {
-          ...state.settledStyle,
-          ...settledUpdates
-        }
-      }));
-      return;
-    }
-    this.setState(state => {
-      const settledProps = {
-        ...state.settledProps
-      };
-      const settledStyle = {
-        ...state.settledStyle
-      };
-      for (const key in settledUpdates) {
-        if (animatedPropsKeys.has(key)) {
-          settledProps[key] = settledUpdates[key];
-        } else {
-          settledStyle[key] = settledUpdates[key];
-        }
+    this.setState(state => ({
+      settledProps: {
+        ...state.settledProps,
+        ...props
+      },
+      settledStyle: {
+        ...state.settledStyle,
+        ...style
       }
-      return {
-        settledProps,
-        settledStyle
-      };
-    });
+    }));
     // TODO(future): revert changes when animated styles are detached
   }
-  _detachStyles() {
-    const viewTag = this.getComponentViewTag();
-    if (viewTag !== -1) {
-      for (const style of this._animatedStyles) {
-        style.viewDescriptors.remove(viewTag);
+  _detachHostBindings(previousViewInfo) {
+    const viewTag = previousViewInfo.viewTag;
+    this._detachStyles(viewTag);
+    this._InlinePropManager.detachInlineProps();
+
+    // Nested components share a tag and the collector keeps the first one,
+    // so only release the entry when it is ours.
+    if (FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS && PropsRegistryGarbageCollector.viewsMap.get(viewTag) === this) {
+      PropsRegistryGarbageCollector.unregisterView(viewTag);
+    }
+    if (this._options?.jsProps?.length) {
+      jsPropsUpdater.unregisterComponent(this);
+    }
+  }
+  _attachHostBindings() {
+    this._NativeEventsManager?.updateEvents();
+
+    // Configs registered so far, including this update's from the snapshot,
+    // went to the previous tag.
+    this._configureLayoutAnimation(LayoutAnimationType.LAYOUT, this.props.layout);
+    this._configureLayoutAnimation(LayoutAnimationType.EXITING, this.props.exiting);
+    this._sharedTransition = undefined;
+    this._configureSharedTransition();
+    if (FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS) {
+      const viewTag = this.getComponentViewTag();
+      if (viewTag !== -1) {
+        PropsRegistryGarbageCollector.registerView(viewTag, this);
       }
-      for (const animatedProp of this._animatedProps) {
-        animatedProp?.viewDescriptors?.remove(viewTag);
-      }
+    }
+    if (this._options?.jsProps?.length) {
+      jsPropsUpdater.registerComponent(this, this._options.jsProps);
+    }
+    this._updateAnimatedStylesAndProps();
+    this._InlinePropManager.attachInlineProps(this, this._getViewInfo());
+  }
+  _detachStyles(viewTag = this.getComponentViewTag()) {
+    if (viewTag === -1) {
+      return;
+    }
+    // A style change in the same update has already moved the attached
+    // styles to the previous lists, so detach from both.
+    for (const style of [...this._prevAnimatedStyles, ...this._animatedStyles]) {
+      style.viewDescriptors.remove(viewTag);
+    }
+    for (const animatedProp of [...this._prevAnimatedProps, ...this._animatedProps]) {
+      animatedProp?.viewDescriptors?.remove(viewTag);
     }
   }
   setNativeProps(props) {
@@ -201,19 +222,12 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
     this._handleAnimatedStylesUpdate(this._prevAnimatedStyles, this._animatedStyles, this.jestAnimatedStyle);
     this._handleAnimatedStylesUpdate(this._prevAnimatedProps, this._animatedProps, this.jestAnimatedProps);
   }
-  componentDidUpdate(prevProps) {
-    // The ref callback clears the cached view info when the host view is
-    // replaced; the snapshot then registered this update's configs for the old
-    // tag.
-    if (this._viewInfo === undefined) {
-      this._configureLayoutAnimation(LayoutAnimationType.LAYOUT, this.props.layout);
-      this._configureLayoutAnimation(LayoutAnimationType.EXITING, this.props.exiting);
-      this._sharedTransition = undefined;
-      this._configureSharedTransition();
-    }
-    this._NativeEventsManager?.updateEvents(prevProps);
+  componentDidUpdate() {
+    this._refreshComponentRef();
+    this._NativeEventsManager?.updateEvents();
     this._updateAnimatedStylesAndProps();
     this._InlinePropManager.attachInlineProps(this, this._getViewInfo());
+    this._syncReducedMotionListener();
   }
   _updateStyles(props) {
     const filteredStyles = filterStyles(flattenArray(props.style ?? []));
@@ -242,6 +256,14 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
       this._cssStyle = filteredStyles.cssStyle ?? {};
     }
   }
+
+  // Native moves the entering config to the view when it inserts a view with
+  // the Reanimated native ID, so a view with its own `nativeID` never gets it.
+  _configureEnteringAnimation(context = this.context) {
+    if (!context?.current && this.props.nativeID == null) {
+      this._configureLayoutAnimation(LayoutAnimationType.ENTERING, this.props.entering);
+    }
+  }
   _configureLayoutAnimation(type, currentConfig, previousConfig) {
     if (currentConfig === previousConfig) {
       return;
@@ -252,23 +274,47 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
     }
     updateLayoutAnimations(type === LayoutAnimationType.ENTERING ? this.reanimatedID : this.getComponentViewTag(), type, currentConfig && maybeBuild(currentConfig));
   }
+  _onReducedMotionChange = () => this._configureSharedTransition();
+  _syncReducedMotionListener() {
+    if (getStaticFeatureFlag('ENABLE_SHARED_ELEMENT_TRANSITIONS') && this.props.sharedTransitionTag) {
+      if (!ReducedMotionManager.listeners.has(this._onReducedMotionChange)) {
+        ReducedMotionManager.listeners.add(this._onReducedMotionChange);
+        this._configureSharedTransition();
+      }
+    } else {
+      ReducedMotionManager.listeners.delete(this._onReducedMotionChange);
+    }
+  }
   _configureSharedTransition(useNativeId) {
     if (!getStaticFeatureFlag('ENABLE_SHARED_ELEMENT_TRANSITIONS')) {
       return;
     }
-    if (!this.props.sharedTransitionTag) {
+    const sharedTransition = this.props.sharedTransitionTag ? this.props.sharedTransitionStyle ?? (this._defaultSharedTransition ??= new SharedTransition()) : undefined;
+    const reduceMotion = sharedTransition?.getReduceMotion();
+    const sharedTransitionTag = reduceMotion === ReduceMotion.Always || reduceMotion === ReduceMotion.System && ReducedMotionManager.jsValue ? undefined : this.props.sharedTransitionTag;
+    if (!sharedTransitionTag || !sharedTransition) {
+      this._sharedTransition = sharedTransition;
       if (this._sharedTransitionTag) {
-        updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, undefined, undefined, undefined);
+        for (const nativeId of useNativeId ? [true] : [true, false]) {
+          updateLayoutAnimations(nativeId ? this.reanimatedID : this.getComponentViewTag(), nativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, undefined);
+          if (!IS_ANDROID) {
+            updateLayoutAnimations(nativeId ? this.reanimatedID : this.getComponentViewTag(), nativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_PROGRESS_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION_PROGRESS, undefined);
+          }
+        }
         this._sharedTransitionTag = undefined;
       }
       return;
     }
-    this._sharedTransitionTag = this.props.sharedTransitionTag;
-    const sharedTransition = this.props.sharedTransitionStyle ?? this._sharedTransition ?? new SharedTransition();
-    if (this._sharedTransition !== sharedTransition) {
-      updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, maybeBuild(sharedTransition), undefined, this.props.sharedTransitionTag);
-      this._sharedTransition = sharedTransition;
+    if (this._sharedTransition === sharedTransition && this._sharedTransitionTag === sharedTransitionTag && this._sharedTransitionFadeContent === sharedTransition.fadeContentV) {
+      return;
     }
+    updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION, maybeBuild(sharedTransition), undefined, sharedTransitionTag, sharedTransition.buildContentFade?.(), sharedTransition.callbackV, sharedTransition.followsTarget?.());
+    if (!IS_ANDROID) {
+      updateLayoutAnimations(useNativeId ? this.reanimatedID : this.getComponentViewTag(), useNativeId ? LayoutAnimationType.SHARED_ELEMENT_TRANSITION_PROGRESS_NATIVE_ID : LayoutAnimationType.SHARED_ELEMENT_TRANSITION_PROGRESS, sharedTransition.getProgressAnimation(), undefined, undefined);
+    }
+    this._sharedTransition = sharedTransition;
+    this._sharedTransitionTag = sharedTransitionTag;
+    this._sharedTransitionFadeContent = sharedTransition.fadeContentV;
   }
 
   // Android pulls the mounting transaction inside the React commit, so the
@@ -294,8 +340,11 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
         jestAnimatedStyle: this.jestAnimatedStyle,
         jestAnimatedProps: this.jestAnimatedProps
       };
-    } else if (!skipEntering) {
+    } else if (!skipEntering || this._sharedTransitionTag) {
       nativeID = `${this.reanimatedID}`;
+    }
+    if (this.ChildComponent.displayName === 'Text' && isSharedValue(this.props.children)) {
+      filteredProps.children = normalizeTextProp(filteredProps.children);
     }
 
     // TODO: Remove need for this \/\/\/\/.
@@ -309,16 +358,16 @@ export default class AnimatedComponent extends ReanimatedAnimatedComponent {
     }
     if (FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS && this.state.settledStyle) {
       return super.render({
-        nativeID,
         ...filteredProps,
+        nativeID: filteredProps.nativeID ?? nativeID,
         ...this.state.settledProps,
         style: [...flattenArray(filteredProps.style), this.state.settledStyle],
         ...jestProps
       });
     }
     return super.render({
-      nativeID,
       ...filteredProps,
+      nativeID: filteredProps.nativeID ?? nativeID,
       ...jestProps
     });
   }

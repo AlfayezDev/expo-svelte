@@ -96,7 +96,13 @@ describe("lazy Expo module registry", () => {
   });
 
   test("the modules left out are the ones Expo moved to its second module API, which this registry does not hold", () => {
-    for (const [name, className] of [["ExpoApplication", "expo.modules.application.ApplicationModule"], ["ExpoCrypto", "expo.modules.crypto.CryptoModule"]] as const) {
+    for (const [name, className] of [
+      ["ExpoApplication", "expo.modules.application.ApplicationModule"],
+      ["ExpoAsset", "expo.modules.asset.AssetModule"],
+      ["ExpoCrypto", "expo.modules.crypto.CryptoModule"],
+      ["ExpoFontUtils", "expo.modules.font.FontUtilsModule"],
+      ["ExpoKeepAwake", "expo.modules.keepawake.KeepAwakeModule"],
+    ] as const) {
       const source = sourceOf(className);
       expect(source, `${className} sources not found`).toBeDefined();
       expect(source).toContain(`@ExpoModule("${name}")`);

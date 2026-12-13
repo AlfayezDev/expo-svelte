@@ -19,6 +19,7 @@ export default class HoverGestureHandler extends GestureHandler {
   onPointerMoveOver(event) {
     GestureHandlerOrchestrator.instance.recordHandlerIfNotPresent(this);
     this.tracker.addToTracker(event);
+    this.pointerType = event.pointerType;
     this.stylusData = event.stylusData;
     super.onPointerMoveOver(event);
     if (this.state === State.UNDETERMINED) {
@@ -34,7 +35,14 @@ export default class HoverGestureHandler extends GestureHandler {
   }
   onPointerMove(event) {
     this.tracker.track(event);
+    this.pointerType = event.pointerType;
     this.stylusData = event.stylusData;
+
+    // `pointerenter` may fire before listeners are attached
+    if (this.state === State.UNDETERMINED) {
+      this.onPointerMoveOver(event);
+      return;
+    }
     super.onPointerMove(event);
   }
 }

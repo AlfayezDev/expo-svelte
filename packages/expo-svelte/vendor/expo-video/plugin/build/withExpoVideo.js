@@ -28,8 +28,6 @@ const withExpoVideo = (config, { supportsBackgroundPlayback, supportsPictureInPi
                 ...currentBackgroundModes,
                 'audio'
             ];
-        } else if (!shouldEnableBackgroundAudio) {
-            config.modResults.UIBackgroundModes = currentBackgroundModes.filter((mode)=>mode !== 'audio');
         }
         return config;
     });

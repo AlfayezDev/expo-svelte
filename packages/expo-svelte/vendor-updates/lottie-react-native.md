@@ -1,6 +1,6 @@
 # lottie-react-native
 
-- **Current**: 7.5.0
+- **Current**: 7.5.2
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/lottie-react-native/lottie-react-native
 - **Copy**: `vendor/lottie-react-native/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

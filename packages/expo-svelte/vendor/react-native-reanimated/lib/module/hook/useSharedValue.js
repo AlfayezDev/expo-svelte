@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { cancelAnimation } from "../animation/index.js";
-import { makeMutable } from "../core.js";
+import { makeMutable } from '../core';
 
 /**
  * Lets you define [shared

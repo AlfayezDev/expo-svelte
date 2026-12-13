@@ -62,8 +62,8 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
   allowBuilds:
     esbuild: true              # a dependency of the package; pnpm 12 stops with ERR_PNPM_IGNORED_BUILDS until its install script is allowed
   overrides:
-    expo-modules-core: 58.1.0 # expo asks for ~58.1.0, so a fresh install takes the newest 58.1.x, which the patch below is not for
-    "@react-native/metro-config": 0.88.1 # the tools around react-native ask for it by a range or for any version: it stays at React Native's version
+    expo-modules-core: 59.0.1 # expo asks for ~59.0.1, so a fresh install takes the newest 59.0.x, which the patch below is not for
+    "@react-native/metro-config": 0.89.0 # the tools around react-native ask for it by a range or for any version: it stays at React Native's version
   ```
 
   Without the first override a fresh install takes a newer 58.1.x and pnpm stops with `ERR_PNPM_UNUSED_PATCH`; `expo-svelte doctor` reports a different version of `expo-modules-core` with this fix. The second is React Native's version (the one in `dependencies`): without it the install may take another `@react-native/metro-config` than React Native's own.
@@ -412,8 +412,8 @@ The library works only with two third-party packages patched, and pnpm applies a
 
 | Package | Needed | What the patch changes |
 |---|---|---|
-| `@sveltejs/kit` 3.4.0 | if installed (an optional peer: remote functions, the web target) | SvelteKit's route manifest and its `+page`/`+layout` warnings leave `+mobile.svelte` files in a route directory alone |
-| `expo-modules-core` 58.1.0 | always (comes with `expo`; pin it with `overrides`, "Install in an app") | Android: Expo modules register lazily and the common ones are prewarmed on a thread of their own; the native view adapter loads React Native's component registry on its first view |
+| `@sveltejs/kit` 3.5.2 | if installed (an optional peer: remote functions, the web target) | SvelteKit's route manifest and its `+page`/`+layout` warnings leave `+mobile.svelte` files in a route directory alone |
+| `expo-modules-core` 59.0.1 | always (comes with `expo`; pin it with `overrides`, "Install in an app") | Android: Expo modules register lazily and the common ones are prewarmed on a thread of their own; the native view adapter loads React Native's component registry on its first view |
 
 Coalescing is React Native's event queue replacing an unread event of one name with the next from the same view while JavaScript is busy ([Native views from other libraries](#native-views-from-other-libraries)); the patches that make the events of lottie-react-native, react-native-maps, react-native-pdf and react-native-video non-coalescable are in the package's copies of those libraries, not here. The example app's `react-native-live-direction` patch is not here: it fixes `I18nManager` for the libraries of the smoke app and nothing of this package uses it.
 
@@ -428,8 +428,8 @@ cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
 ```yaml
 # pnpm-workspace.yaml, next to the allowBuilds and overrides of "Install in an app" (or "pnpm": { "patchedDependencies": { … } } in package.json)
 patchedDependencies:
-  "@sveltejs/kit@3.4.0": patches/expo-svelte/@sveltejs__kit@3.4.0.patch
-  expo-modules-core@58.1.0: patches/expo-svelte/expo-modules-core@58.1.0.patch
+  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch
+  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch
 ```
 
 ```sh
@@ -438,7 +438,7 @@ pnpm install --no-frozen-lockfile    # the declaration changes the lockfile; com
 
 - **Copy the files; do not point `patchedDependencies` at `node_modules/expo-svelte/patches/…`.** pnpm reads the patch files before it fetches anything, so on a clean install (CI, a fresh clone) that path does not exist yet and the install stops with "Failed to read patch file".
 - **Declare only the packages the app has.** pnpm refuses a patch whose package is not in the install (`ERR_PNPM_UNUSED_PATCH`), unless `allowUnusedPatches: true` is set. (`@sveltejs/kit` is the one an app may leave out.) An app that had declared the patches of the view libraries (`lottie-react-native`, `react-native-maps`, `react-native-pdf`, `react-native-video`) removes those entries: the libraries are the package's now.
-- **Versions are exact.** A patch is for one version; `pnpm add @sveltejs/kit@3.4.0`, not `^3`. The peer ranges in this package's `package.json` say which. `expo-modules-core` is not the app's own dependency: pin it with the `overrides` entry of "Install in an app", or pnpm resolves `expo`'s `~58.1.0` to a newer one and stops with `ERR_PNPM_UNUSED_PATCH`.
+- **Versions are exact.** A patch is for one version; `pnpm add @sveltejs/kit@3.5.2`, not `^3`. The peer ranges in this package's `package.json` say which. `expo-modules-core` is not the app's own dependency: pin it with the `overrides` entry of "Install in an app", or pnpm resolves `expo`'s `~59.0.1` to a newer one and stops with `ERR_PNPM_UNUSED_PATCH`.
 - **Copy again after every upgrade of this package**, then `pnpm install`: a patch changes with the library's code that depends on it, and an older copy applies cleanly but leaves the old behaviour. The doctor compares the installed files with the patch files of the installed library, so it tells the two apart.
 - Most of the patches change native code (Kotlin, Java, Objective-C++, C++): rebuild the native app after installing or changing them.
 
@@ -460,12 +460,12 @@ environment
 
 svelte
   FAIL  svelte 5.56.7 has no custom renderers: it has no ./renderer export (/home/me/app/node_modules/svelte)
-        fix: install svelte 5.59.1 from the registry: `pnpm exec expo-svelte init` does it (docs/10-getting-started/20-creating-a-project.md), or by hand, README "Install in an app"
+        fix: install svelte 5.61.0 from the registry: `pnpm exec expo-svelte init` does it (docs/10-getting-started/20-creating-a-project.md), or by hand, README "Install in an app"
 
 peer dependencies
-  pass  react-native 0.88.1 satisfies 0.88.1
-  FAIL  react 19.2.6 does not satisfy 19.3.0
-        fix: pnpm add react@19.3.0
+  pass  react-native 0.89.0 satisfies 0.89.0
+  FAIL  react 19.2.6 does not satisfy 19.3.1
+        fix: pnpm add react@19.3.1
 
 vendored packages
   pass  react-native-mmkv 4.3.2 comes with expo-svelte (vendor/react-native-mmkv); the app does not list it
@@ -474,10 +474,10 @@ vendored packages
   pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and Metro stubs them
 
 patches
-  pass  expo-modules-core@58.1.0 applied: Expo modules register lazily and the common ones are prewarmed (Android start)
-  FAIL  @sveltejs/kit@3.4.0 is not applied: SvelteKit leaves the `+mobile.svelte` files of a route directory alone
+  pass  expo-modules-core@59.0.1 applied: Expo modules register lazily and the common ones are prewarmed (Android start)
+  FAIL  @sveltejs/kit@3.5.2 is not applied: SvelteKit leaves the `+mobile.svelte` files of a route directory alone
         src/core/sync/create_manifest_data/index.js: does not skip the +mobile files of a route directory
-        fix: copy node_modules/expo-svelte/patches/@sveltejs__kit@3.4.0.patch into your repository (patches/expo-svelte/), declare "@sveltejs/kit@3.4.0: patches/expo-svelte/@sveltejs__kit@3.4.0.patch" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")
+        fix: copy node_modules/expo-svelte/patches/@sveltejs__kit@3.5.2.patch into your repository (patches/expo-svelte/), declare "@sveltejs/kit@3.5.2: patches/expo-svelte/@sveltejs__kit@3.5.2.patch" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")
 
 build integration
   pass  expo-svelte 0.4.0-rc.14 is a dependency of the app

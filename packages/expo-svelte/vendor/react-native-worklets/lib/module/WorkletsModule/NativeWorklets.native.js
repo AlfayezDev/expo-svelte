@@ -32,13 +32,8 @@ class NativeWorklets {
       throw new Error(`[Worklets] Native part of Worklets doesn't seem to be initialized.
 See https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting#native-part-of-worklets-doesnt-seem-to-be-initialized for more details.`);
     }
-    if (__DEV__) {
-      if (bundleModeEnabled) {
-        console.log('[Worklets] Bundle mode initialization: Downloaded the bundle for Worklet Runtimes.');
-      }
-      if (onRNRuntime) {
-        checkCppVersion();
-      }
+    if (__DEV__ && onRNRuntime) {
+      checkCppVersion();
     }
     this.#workletsModuleProxy = globalThis.__workletsModuleProxy;
     this.#serializableNull = this.#workletsModuleProxy.createSerializableNull();
@@ -103,6 +98,12 @@ See https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting
   createSerializableWorklet(worklet, shouldPersistRemote) {
     return this.#workletsModuleProxy.createSerializableWorklet(worklet, shouldPersistRemote);
   }
+  makeWeakSerializableRef(serializable) {
+    return this.#workletsModuleProxy.makeWeakSerializableRef(serializable);
+  }
+  derefWeakSerializableRef(marker) {
+    return this.#workletsModuleProxy.derefWeakSerializableRef(marker);
+  }
   createCustomSerializable(data, typeId) {
     return this.#workletsModuleProxy.createCustomSerializable(data, typeId);
   }
@@ -112,8 +113,11 @@ See https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting
   createShareable(hostRuntimeId, initial, initSynchronously, decorateHost, decorateRef) {
     return this.#workletsModuleProxy.createShareable(hostRuntimeId, initial, initSynchronously, decorateHost, decorateRef);
   }
-  scheduleOnRN(fun, args) {
-    this.#workletsModuleProxy.scheduleOnRN(fun, args);
+  scheduleOnRN(fun, args, scheduleStack) {
+    this.#workletsModuleProxy.scheduleOnRN(fun, args, scheduleStack);
+  }
+  runOnRNSync(fun, args, scheduleStack) {
+    return this.#workletsModuleProxy.runOnRNSync(fun, args, scheduleStack);
   }
   scheduleOnUI(serializableArrayOfWorklets, serializableArrayOfArguments, scheduleStacks) {
     return this.#workletsModuleProxy.scheduleOnUI(serializableArrayOfWorklets, serializableArrayOfArguments, scheduleStacks);
@@ -121,14 +125,17 @@ See https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting
   runOnUISync(worklet, scheduleStack) {
     return this.#workletsModuleProxy.runOnUISync(worklet, scheduleStack);
   }
-  createWorkletRuntime(name, initializer, useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking) {
-    return this.#workletsModuleProxy.createWorkletRuntime(name, initializer, useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking);
+  createWorkletRuntime(name, initializer, useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking, abortable) {
+    return this.#workletsModuleProxy.createWorkletRuntime(name, initializer, useDefaultQueue, customQueue, enableEventLoop, enableLocking, enableNetworking, abortable);
   }
-  scheduleOnRuntime(workletRuntime, serializableWorklet, scheduleStack) {
-    return this.#workletsModuleProxy.scheduleOnRuntime(workletRuntime, serializableWorklet, scheduleStack);
+  scheduleOnRuntime(workletRuntime, serializableWorklet, scheduleStack, resolve, reject) {
+    return this.#workletsModuleProxy.scheduleOnRuntime(workletRuntime, serializableWorklet, scheduleStack, resolve, reject);
   }
-  scheduleOnRuntimeWithId(runtimeId, worklet, scheduleStack) {
-    return this.#workletsModuleProxy.scheduleOnRuntimeWithId(runtimeId, worklet, scheduleStack);
+  scheduleOnRuntimeWithId(runtimeId, worklet, scheduleStack, resolve, reject) {
+    return this.#workletsModuleProxy.scheduleOnRuntimeWithId(runtimeId, worklet, scheduleStack, resolve, reject);
+  }
+  abortWorkletRuntime(runtimeId) {
+    return this.#workletsModuleProxy.abortWorkletRuntime(runtimeId);
   }
   runOnRuntimeSync(workletRuntime, worklet, scheduleStack) {
     return this.#workletsModuleProxy.runOnRuntimeSync(workletRuntime, worklet, scheduleStack);
@@ -169,6 +176,9 @@ See https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting
   setDynamicFeatureFlag(name, value) {
     this.#workletsModuleProxy.setDynamicFeatureFlag(name, value);
   }
+  isRuntimeAlive(runtimeId) {
+    return this.#workletsModuleProxy.isRuntimeAlive(runtimeId);
+  }
   getCurrentThreadId() {
     return this.#workletsModuleProxy.getCurrentThreadId();
   }
@@ -196,7 +206,7 @@ function installUnpackers(workletsModuleProxy) {
     }
     workletsModuleProxy.loadUnpackersWithBytecode(value.bytecode, synchronizable.bytecode, customSerializable.bytecode, shareableHost.bytecode, shareableGuest.bytecode, remoteFunction.bytecode);
   } else {
-    workletsModuleProxy.loadUnpackersWithCode(value.code, value.location ?? '', value.sourceMap ?? '', synchronizable.code, synchronizable.location ?? '', synchronizable.sourceMap ?? '', customSerializable.code, customSerializable.location ?? '', customSerializable.sourceMap ?? '', shareableHost.code, shareableHost.location ?? '', shareableHost.sourceMap ?? '', shareableGuest.code, shareableGuest.location ?? '', shareableGuest.sourceMap ?? '', remoteFunction.code, remoteFunction.location ?? '', remoteFunction.sourceMap ?? '');
+    workletsModuleProxy.loadUnpackersWithCode(value.code, value.location ?? '', value.sourceMap ?? '', synchronizable.code, synchronizable.location ?? '', synchronizable.sourceMap ?? '', customSerializable.code, customSerializable.location ?? '', customSerializable.sourceMap ?? '', shareableHost.code, shareableHost.location ?? '', shareableHost.sourceMap ?? '', shareableGuest.code, shareableGuest.location ?? '', shareableGuest.sourceMap ?? '', remoteFunction.code, remoteFunction.location ?? '', remoteFunction.sourceMap ?? '', __DEV__);
   }
 }
 //# sourceMappingURL=NativeWorklets.native.js.map

@@ -1,12 +1,11 @@
 /* eslint-disable @typescript-eslint/no-shadow */
 'use strict';
 
-import { createSerializable, serializableMappingCache } from 'react-native-worklets';
 import { clampRGBA, convertToRGBA, isColor, rgbaArrayToRGBAColor, toGammaSpace, toLinearSpace } from "../Colors.js";
 import { logger } from "../common/index.js";
 import { ReduceMotion } from "../commonTypes.js";
 import { ReducedMotionManager } from '../ReducedMotion';
-import { addMatrices, decomposeMatrixIntoMatricesAndAngles, flatten, getRotationMatrix, isAffineMatrixFlat, multiplyMatrices, scaleMatrix, subtractMatrices } from "./transformationMatrix/matrixUtils.js";
+import { interpolateMatrix, prepareMatrixInterpolation, isAffineMatrixFlat } from "./transformationMatrix/matrixUtils.js";
 
 /**
  * This variable has to be an object, because it can't be changed for the
@@ -16,11 +15,6 @@ import { addMatrices, decomposeMatrixIntoMatricesAndAngles, flatten, getRotation
 export const IN_STYLE_UPDATER = {
   current: false
 };
-const IN_STYLE_UPDATER_UI = createSerializable({
-  current: false
-});
-// is-tree-shakable-suppress
-serializableMappingCache.set(IN_STYLE_UPDATER, IN_STYLE_UPDATER_UI);
 const LAYOUT_ANIMATION_SUPPORTED_PROPS = {
   originX: true,
   originY: true,
@@ -31,7 +25,15 @@ const LAYOUT_ANIMATION_SUPPORTED_PROPS = {
   globalOriginY: true,
   opacity: true,
   transform: true,
-  backgroundColor: true
+  backgroundColor: true,
+  contentOpacity: true,
+  sharedTransitionGeometryProgress: true,
+  sharedTransitionClipProgress: true,
+  clipOriginX: true,
+  clipOriginY: true,
+  clipWidth: true,
+  clipHeight: true,
+  clipBorderRadius: true
 };
 export function isValidLayoutAnimationProp(prop) {
   'worklet';
@@ -99,16 +101,6 @@ export function getReduceMotionForAnimation(config) {
     return undefined;
   }
   return getReduceMotionFromConfig(config);
-}
-function applyProgressToMatrix(progress, a, b) {
-  'worklet';
-
-  return addMatrices(a, scaleMatrix(subtractMatrices(b, a), progress));
-}
-function applyProgressToNumber(progress, a, b) {
-  'worklet';
-
-  return a + progress * (b - a);
 }
 export function decorateAnimation(animation) {
   'worklet';
@@ -214,8 +206,7 @@ export function decorateAnimation(animation) {
   };
   const transformationMatrixOnStart = (animation, value, timestamp, previousAnimation) => {
     const toValue = animation.toValue;
-    animation.startMatrices = decomposeMatrixIntoMatricesAndAngles(value);
-    animation.stopMatrices = decomposeMatrixIntoMatricesAndAngles(toValue);
+    animation.matrixInterpolation = prepareMatrixInterpolation(value, toValue);
 
     // We create an animation copy to animate single value between 0 and 100
     // We set limits from 0 to 100 (instead of 0-1) to make spring look good
@@ -233,20 +224,7 @@ export function decorateAnimation(animation) {
     // We really need to assign this value to result, instead of passing it directly - otherwise once "finished" is false, onFrame won't be called
     finished = finished && result;
     const progress = animation[0].current / 100;
-    const transforms = ['translationMatrix', 'scaleMatrix', 'skewMatrix'];
-    const mappedTransforms = [];
-    transforms.forEach((key, _) => mappedTransforms.push(applyProgressToMatrix(progress, animation.startMatrices[key], animation.stopMatrices[key])));
-    const [currentTranslation, currentScale, skewMatrix] = mappedTransforms;
-    const rotations = ['x', 'y', 'z'];
-    const mappedRotations = [];
-    rotations.forEach((key, _) => {
-      const angle = applyProgressToNumber(progress, animation.startMatrices['r' + key], animation.stopMatrices['r' + key]);
-      mappedRotations.push(getRotationMatrix(angle, key));
-    });
-    const [rotationMatrixX, rotationMatrixY, rotationMatrixZ] = mappedRotations;
-    const rotationMatrix = multiplyMatrices(rotationMatrixX, multiplyMatrices(rotationMatrixY, rotationMatrixZ));
-    const updated = flatten(multiplyMatrices(multiplyMatrices(currentScale, multiplyMatrices(skewMatrix, rotationMatrix)), currentTranslation));
-    animation.current = updated;
+    animation.current = interpolateMatrix(progress, animation.matrixInterpolation);
     return finished;
   };
   const arrayOnStart = (animation, value, timestamp, previousAnimation) => {

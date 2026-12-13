@@ -1,4 +1,8 @@
 import { Buffer } from '@craftzdog/react-native-buffer';
+declare global {
+    var base64ToArrayBuffer: (s: string, removeLinebreaks?: boolean) => ArrayBuffer;
+    var base64FromArrayBuffer: (b: ArrayBuffer, urlSafe?: boolean) => string;
+}
 import * as argon2Module from './argon2';
 import * as keys from './keys';
 import * as blake3 from './blake3';
@@ -90,7 +94,8 @@ declare const QuickCrypto: {
     validateJwkStructure(jwk: utils.JWK, extractable: boolean, keyUsages: utils.KeyUsage[], expectedUse: "sig" | "enc"): void;
     hasAnyNotIn(set: string[], checks: string[]): boolean;
     validateMaxBufferLength: (data: utils.BinaryLike | utils.BufferLike, name: string) => void;
-    getUsagesUnion: (usageSet: utils.KeyUsage[], ...usages: utils.KeyUsage[]) => utils.KeyUsage[];
+    getUsagesUnion: (usageSet: utils.KeyUsage[], // @ts-expect-error subtle isn't fully implemented and Cryptokey is missing
+    ...usages: utils.KeyUsage[]) => utils.KeyUsage[];
     validateKeyOps: (keyOps: utils.KeyUsage[] | undefined, usagesSet: utils.KeyUsage[]) => void;
     setDefaultEncoding(encoding: utils.Encoding): void;
     getDefaultEncoding(): utils.Encoding;
@@ -134,6 +139,10 @@ declare const QuickCrypto: {
     pbkdf2DeriveBits(algorithm: utils.SubtleAlgorithm, baseKey: keys.CryptoKey, length: number): Promise<ArrayBuffer>;
     hkdf(digest: string, key: utils.BinaryLike, salt: utils.BinaryLike, info: utils.BinaryLike, keylen: number, callback: hkdf.HkdfCallback): void;
     hkdfSync(digest: string, key: utils.BinaryLike, salt: utils.BinaryLike, info: utils.BinaryLike, keylen: number): Buffer;
+    hkdfExtractSync(digest: string, ikm: utils.BinaryLike, salt?: utils.BinaryLike): Buffer;
+    hkdfExtract(digest: string, ikm: utils.BinaryLike, salt: utils.BinaryLike, callback: hkdf.HkdfCallback): void;
+    hkdfExpandSync(digest: string, prk: utils.BinaryLike, info: utils.BinaryLike, keylen: number): Buffer;
+    hkdfExpand(digest: string, prk: utils.BinaryLike, info: utils.BinaryLike, keylen: number, callback: hkdf.HkdfCallback): void;
     hkdfDeriveBits(algorithm: hkdf.HkdfAlgorithm, baseKey: keys.CryptoKey, length: number): ArrayBuffer;
     createHmac: typeof import("./hmac").createHmac;
     createHash: typeof import("./hash").createHash;
@@ -168,6 +177,11 @@ declare const QuickCrypto: {
         createBlake3: typeof blake3.createBlake3;
         blake3: typeof blake3.blake3;
     };
+    createPrivateKeyAsync(input: {
+        key: ArrayBuffer;
+        format: "raw-private" | "raw-seed";
+        asymmetricKeyType: utils.SlhDsaKeyPairType;
+    }): Promise<keys.PrivateKeyObject>;
     createSecretKey: typeof keys.createSecretKey;
     createPublicKey: typeof keys.createPublicKey;
     createPrivateKey: typeof keys.createPrivateKey;

@@ -1,10 +1,6 @@
 import type { PressableAndroidRippleConfig as RNPressableAndroidRippleConfig } from 'react-native';
 import type { ButtonEvent, ButtonProps } from '../../../components/GestureHandlerButton';
-import type { NativeHandlerData } from '../../hooks/gestures/native/NativeTypes';
-import type { GestureEndEvent, GestureEvent } from '../../types';
 import type { BaseButtonProps, RawButtonProps } from '../GestureButtonsProps';
-export type CallbackEventType = GestureEvent<NativeHandlerData>;
-export type EndCallbackEventType = GestureEndEvent<NativeHandlerData>;
 type PressableAndroidRippleConfig = {
     [K in keyof RNPressableAndroidRippleConfig]?: Exclude<RNPressableAndroidRippleConfig[K], null>;
 };
@@ -86,6 +82,12 @@ export type TouchableProps = Omit<ButtonProps, RippleProps | InteractionProps | 
      * On web this prop doesn't have any effect and behaves as if `true` was set.
      */
     cancelOnLeave?: boolean | undefined;
+    /**
+     * Set to `false` to hold `onPressOut` for a press the platform deferred (e.g. inside a scrolling
+     * container) until the press-in animation has finished, so a quick tap still shows its feedback.
+     * `onPress` is not delayed and may precede `onPressOut` on such taps. By default set to true.
+     */
+    immediatePressOut?: boolean | undefined;
 };
 export {};
 //# sourceMappingURL=TouchableProps.d.ts.map

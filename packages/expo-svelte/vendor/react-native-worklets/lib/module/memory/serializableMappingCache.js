@@ -6,6 +6,9 @@ export const serializableMappingCache = {
   },
   get(_key) {
     return null;
+  },
+  delete(_key) {
+    return false;
   }
 };
 //# sourceMappingURL=serializableMappingCache.js.map

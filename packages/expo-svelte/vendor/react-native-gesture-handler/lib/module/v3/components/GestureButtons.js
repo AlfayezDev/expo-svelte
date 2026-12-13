@@ -5,6 +5,7 @@ import { Animated, Platform, StyleSheet } from 'react-native';
 import GestureHandlerButton from '../../components/GestureHandlerButton';
 import { getTVProps } from '../../components/utils';
 import createNativeWrapper from '../createNativeWrapper';
+import { registerNativeWrappers } from '../nativeWrapperGuard';
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 const RawButtonInner = createNativeWrapper(GestureHandlerButton, {
   shouldCancelWhenOutside: false,
@@ -156,5 +157,11 @@ export const BorderlessButton = props => {
     children: children
   });
 };
+registerNativeWrappers({
+  RawButton,
+  BaseButton,
+  RectButton,
+  BorderlessButton
+});
 export { default as PureNativeButton } from '../../components/GestureHandlerButton';
 //# sourceMappingURL=GestureButtons.js.map

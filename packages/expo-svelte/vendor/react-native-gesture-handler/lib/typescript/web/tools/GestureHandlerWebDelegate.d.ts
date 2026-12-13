@@ -30,6 +30,9 @@ export declare class GestureHandlerWebDelegate implements GestureHandlerDelegate
     private enableContextMenu;
     private setUserSelect;
     private setTouchAction;
+    private findStyleOwner;
+    private findOtherEnabledHandlerOnView;
+    private findOtherHandlerOnView;
     private setContextMenu;
     onEnabledChange(): void;
     onBegin(): void;

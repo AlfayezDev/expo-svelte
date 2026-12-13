@@ -1,8 +1,9 @@
 'use strict';
 
 import { useState } from 'react';
-import { createSerializable, createShareable, scheduleOnUI, serializableMappingCache, UIRuntimeId } from 'react-native-worklets';
+import { createShareable, hasSerializableMapping, scheduleOnUI, setSerializableMapping, UIRuntimeId } from 'react-native-worklets';
 import { getShadowNodeWrapperFromRef } from '../fabricUtils';
+import { ReanimatedModule } from '../ReanimatedModule';
 import { useAnimatedRefBase } from "./useAnimatedRefCommon.js";
 
 /**
@@ -16,14 +17,18 @@ export function useAnimatedRef() {
   const [sharedWrapper] = useState(() => createShareable(UIRuntimeId, null));
   const resultRef = useAnimatedRefBase(ref => {
     const currentWrapper = getShadowNodeWrapperFromRef(ref);
+    const uiWrapper = ReanimatedModule.createDetachedShadowNodeWrapper(currentWrapper);
     scheduleOnUI(() => {
-      sharedWrapper.value = currentWrapper;
+      sharedWrapper.value = uiWrapper;
     });
     return currentWrapper;
+  }, () => {
+    scheduleOnUI(() => {
+      sharedWrapper.value = null;
+    });
   });
-  if (!serializableMappingCache.get(resultRef)) {
-    const animatedRefSerializable = createSerializable(sharedWrapper);
-    serializableMappingCache.set(resultRef, animatedRefSerializable);
+  if (!hasSerializableMapping(resultRef)) {
+    setSerializableMapping(resultRef, sharedWrapper);
   }
   return resultRef;
 }

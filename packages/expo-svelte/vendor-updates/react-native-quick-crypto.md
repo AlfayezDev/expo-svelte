@@ -1,6 +1,6 @@
 # react-native-quick-crypto
 
-- **Current**: 1.1.3
+- **Current**: 1.1.11
 - **Linked**: every app
 - **Upstream**: https://github.com/margelo/react-native-quick-crypto
 - **Copy**: `vendor/react-native-quick-crypto/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

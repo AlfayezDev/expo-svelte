@@ -30,10 +30,10 @@ export class WorkletEventHandler {
     this.eventNames = newEvents;
     this.setupWebListeners();
   }
-  registerForEvents(_viewTag, _fallbackEventName) {
+  registerForEvents(_viewTag, _propName) {
     // noop
   }
-  unregisterFromEvents(_viewTag) {
+  unregisterFromEvents(_viewTag, _propName) {
     // noop
   }
 }

@@ -1,4 +1,5 @@
-import type { HostComponent } from 'react-native';
-declare const _default: HostComponent<any>;
-export default _default;
+import type { ViewProps } from 'react-native';
+export default function REASharedTransitionBoundary({ children, }: ViewProps & {
+    isActive: boolean;
+}): import("react").ReactNode;
 //# sourceMappingURL=SharedTransitionBoundaryProvider.d.ts.map

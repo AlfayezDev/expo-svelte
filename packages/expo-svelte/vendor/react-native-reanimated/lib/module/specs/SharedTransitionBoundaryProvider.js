@@ -1,8 +1,10 @@
 'use strict';
 
-// This is a workaround for Next.js, which resolves the non-native file
-// during SSR — `codegenNativeComponent` cannot be called there, so we
-// export a dummy host component instead.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export default {};
+// Web has no Shared Element Transitions. Also, Next.js SSR cannot call
+// `codegenNativeComponent`, so web must not import the native component.
+export default function REASharedTransitionBoundary({
+  children
+}) {
+  return children;
+}
 //# sourceMappingURL=SharedTransitionBoundaryProvider.js.map

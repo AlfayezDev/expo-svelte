@@ -5,6 +5,7 @@ export default class CSSAnimationsManager implements ICSSAnimationsManager {
     private readonly svgElementTag;
     private attachedAnimations;
     private unmountCleanupCalled;
+    private cleanupTimeout;
     private readonly callbackListeners;
     constructor(element: ReanimatedHTMLElement, svgElementTag?: string);
     update(animationProperties: ExistingCSSAnimationProperties | null, callbacks?: CSSAnimationCallbacks | null): void;

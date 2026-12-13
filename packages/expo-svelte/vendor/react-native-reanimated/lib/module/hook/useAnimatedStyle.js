@@ -1,12 +1,12 @@
 'use strict';
 
 import { useEffect, useRef } from 'react';
-import { isWorkletFunction, makeShareable } from 'react-native-worklets';
 import { initialUpdaterRun } from "../animation/index.js";
 import { IS_JEST } from "../common/index.js";
-import { startMapper, stopMapper } from "../core.js";
+import { startMapper, stopMapper } from '../core';
 import { updateProps } from "../updateProps/index.js";
 import { makeViewDescriptorsSet } from "../ViewDescriptorsSet.js";
+import { isWorkletFunction } from '../workletFunctions';
 import { buildWorkletsHash, checkSharedValueUsage, createAnimatedStyleHandle, prepareAnimation, runAnimations, styleUpdater } from "./useAnimatedStyleCommon.js";
 import { useSharedValue } from "./useSharedValue.js";
 import { isAnimated, shallowEqual, validateAnimatedStyles } from "./utils.js";
@@ -154,12 +154,12 @@ For more, see the docs: \`https://docs.swmansion.com/react-native-reanimated/doc
         value: initialStyle,
         updater
       },
-      remoteState: makeShareable({
+      remoteState: {
         last: initialStyle,
         animations: {},
         isAnimationCancelled: false,
         isAnimationRunning: false
-      }),
+      },
       viewDescriptors: makeViewDescriptorsSet(),
       styleUpdaterContainer: {
         current: undefined

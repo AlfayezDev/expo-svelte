@@ -5,7 +5,7 @@ export declare class WorkletEventHandler<Event extends object> implements IWorkl
     worklet: (event: ReanimatedEvent<Event>) => void;
     constructor(worklet: (event: ReanimatedEvent<Event>) => void, eventNames: string[]);
     updateEventHandler(newWorklet: (event: ReanimatedEvent<Event>) => void, newEvents: string[]): void;
-    registerForEvents(viewTag: number, fallbackEventName?: string): void;
-    unregisterFromEvents(viewTag: number): void;
+    registerForEvents(viewTag: number, propName?: string): void;
+    unregisterFromEvents(viewTag: number, propName?: string): void;
 }
 //# sourceMappingURL=WorkletEventHandler.native.d.ts.map

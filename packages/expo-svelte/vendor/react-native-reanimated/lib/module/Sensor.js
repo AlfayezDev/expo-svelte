@@ -3,25 +3,29 @@
 import { SensorType } from "./commonTypes.js";
 import { makeMutable } from './mutables';
 import { ReanimatedModule } from './ReanimatedModule';
-function initSensorData(sensorType) {
-  if (sensorType === SensorType.ROTATION) {
-    return makeMutable({
-      qw: 0,
-      qx: 0,
-      qy: 0,
-      qz: 0,
-      yaw: 0,
-      pitch: 0,
-      roll: 0,
-      interfaceOrientation: 0
-    });
-  } else {
-    return makeMutable({
-      x: 0,
-      y: 0,
-      z: 0,
-      interfaceOrientation: 0
-    });
+function createInitialSensorValue(sensorType) {
+  switch (sensorType) {
+    case SensorType.ACCELEROMETER:
+    case SensorType.GYROSCOPE:
+    case SensorType.GRAVITY:
+    case SensorType.MAGNETIC_FIELD:
+      return {
+        x: 0,
+        y: 0,
+        z: 0,
+        interfaceOrientation: 0
+      };
+    case SensorType.ROTATION:
+      return {
+        qw: 0,
+        qx: 0,
+        qy: 0,
+        qz: 0,
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        interfaceOrientation: 0
+      };
   }
 }
 export default class Sensor {
@@ -30,7 +34,7 @@ export default class Sensor {
   constructor(sensorType, config) {
     this.sensorType = sensorType;
     this.config = config;
-    this.data = initSensorData(sensorType);
+    this.data = makeMutable(createInitialSensorValue(sensorType));
   }
   register(eventHandler) {
     const config = this.config;

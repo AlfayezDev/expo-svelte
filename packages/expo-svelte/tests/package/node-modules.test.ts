@@ -372,7 +372,7 @@ describe("an app that builds for native only: no @sveltejs/kit, no vite", () => 
     expect(skipped?.message).toContain("@sveltejs/kit");
     expect(skipped?.message).toMatch(/\bvite\b/);
     expect(report.checks.filter((check) => check.status === "fail" && /@sveltejs\/kit|\bvite\b/.test(check.message))).toEqual([]);
-    expect(report.checks.find((check) => check.message.includes("@sveltejs/kit@3.4.0: @sveltejs/kit is not installed (optional)"))?.status).toBe("skip");
+    expect(report.checks.find((check) => check.message.includes("@sveltejs/kit@3.5.2: @sveltejs/kit is not installed (optional)"))?.status).toBe("skip");
   });
 
   test("Metro bundles a minimal app for Android: the page, the library's own .svelte.ts modules from node_modules, hermes-intl, and nothing of SvelteKit or Vite", () => {

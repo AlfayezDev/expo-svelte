@@ -18,7 +18,8 @@ const tempFilePath = (() => {
 
 describe("what the library's iOS module answers, which the wrapper passes on untouched", () => {
   test("a tmpfile result is the plain path React Native made, not a URI; releaseCapture deletes only a file directly inside tmp/ReactNative", () => {
-    expect(viewShot).toContain("NSString *path = RCTTempFilePath(format, &error);");
+    expect(viewShot).toContain("NSString *path = RCTTempFilePath(extension, error);");
+    expect(viewShot).toContain("NSString *path = [RNViewShot tempFilePathWithExtension:format fileName:fileName error:&error];");
     expect(viewShot).toContain("res = path;");
     // No scheme anywhere in the module: a `file://` prefix would be a different string from the one `releaseCapture` compares.
     expect(viewShot).not.toContain("file://");

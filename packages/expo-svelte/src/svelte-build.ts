@@ -3,11 +3,11 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 /**
- * The Svelte this library compiles with: the registry's `svelte` 5.59.1. Custom renderers came with Svelte 5.59.0, so a release before it has no `./renderer` export
+ * The Svelte this library compiles with: the registry's `svelte` 5.61.0. Custom renderers came with Svelte 5.59.0, so a release before it has no `./renderer` export
  * (`svelte/renderer`, which `expo-svelte/renderer` imports and the compiler's `customRenderer` option names) and cannot compile for this library.
  */
 export const requiredSvelte = {
-  version: "5.59.1",
+  version: "5.61.0",
   /** The first release with custom renderers. */
   firstWithRenderer: "5.59.0",
 } as const;

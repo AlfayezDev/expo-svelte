@@ -1,10 +1,48 @@
 {
     "name": "react-native-blob-util",
-    "version": "0.24.9",
-    "description": "A module provides upload, download, and files access API. Supports file stream read/write for process large files.",
+    "version": "1.2.0",
+    "description": "File system access, downloads and uploads for React Native on Android, iOS and Windows: read and write files, download to and upload from files with progress, pause, resume and background downloads, streams, multipart, MediaStore and custom CA certificates.",
     "main": "index",
+    "files": [
+        "index.js",
+        "index.d.ts",
+        "index.web.js",
+        "android.js",
+        "background.js",
+        "ios.js",
+        "fetch.js",
+        "fs.js",
+        "media.js",
+        "mediacollection.js",
+        "open.js",
+        "types.js",
+        "app.plugin.js",
+        "class/",
+        "utils/",
+        "codegenSpecs/",
+        "plugin/",
+        "react-native-blob-util.podspec",
+        "Package.swift",
+        "ios/*.swift",
+        "ios/PrivacyInfo.xcprivacy",
+        "ios/ReactNativeBlobUtil/",
+        "ios/ReactNativeBlobUtilObjC/",
+        "android/build.gradle",
+        "android/gradle.properties",
+        "android/src/main/",
+        "windows/",
+        "NuGet.config",
+        "Migration.md",
+        "docs/",
+        "llms.txt"
+    ],
     "scripts": {
-        "test": "echo \"Error: no test specified\" && exit 1",
+        "lint": "eslint \"*.js\" class utils",
+        "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/unit/harness/register.mjs --test \"tests/unit/*.test.js\"",
+        "prepublishOnly": "node --test tests/unit/package.test.js",
+        "test:android": "node tests/native/run-android-unit-tests.js",
+        "test:ios": "node tests/native/run-ios-unit-tests.js",
+        "e2e:certs": "node tests/e2e/certs/generate.js",
         "e2e:server": "node tests/e2e/server.js",
         "e2e:android": "node tests/e2e/run-all.js --platforms android",
         "e2e:ios": "node tests/e2e/run-all.js --platforms ios",
@@ -13,25 +51,41 @@
         "e2e:all": "node tests/e2e/run-all.js"
     },
     "dependencies": {
-        "base-64": "0.1.0",
-        "glob": "13.0.1"
+        "base-64": "1.0.0"
     },
     "keywords": [
         "react-native",
-        "fetch",
-        "blob",
+        "file-system",
+        "filesystem",
         "fs",
-        "upload",
         "file",
+        "files",
         "download",
-        "filestream",
-        "image header",
+        "upload",
+        "fetch",
+        "http",
+        "blob",
+        "stream",
+        "base64",
+        "multipart",
+        "progress",
+        "resumable-download",
+        "background-download",
         "android",
         "ios",
-        "file system"
+        "windows",
+        "expo",
+        "expo-plugin",
+        "turbomodule",
+        "new-architecture",
+        "downloadmanager",
+        "mediastore",
+        "ssl-pinning",
+        "file-picker"
     ],
     "repository": {
-        "url": "https://github.com/RonRadtke/react-native-blob-util"
+        "type": "git",
+        "url": "git+https://github.com/RonRadtke/react-native-blob-util.git"
     },
     "author": {
         "name": "RonRadtke",
@@ -48,22 +102,24 @@
         "wkh237 <xeiyan@gmail.com>"
     ],
     "devDependencies": {
-        "@typescript-eslint/eslint-plugin": "^8.46.4",
-        "@typescript-eslint/parser": "^8.46.4",
-        "appium-uiautomator2-driver": "^7.0.0",
+        "@react-native/babel-preset": "^0.84.1",
+        "@react-native/eslint-config": "^0.84.1",
+        "@typescript-eslint/eslint-plugin": "^8.61.1",
+        "@typescript-eslint/parser": "^8.61.1",
         "eslint": "^8.57.1",
         "eslint-plugin-ft-flow": "^3.0.11",
         "eslint-plugin-import": "^2.32.0",
         "eslint-plugin-react": "^7.37.5",
         "eslint-plugin-react-native": "^5.0.0",
-        "react": "19.0.0",
-        "react-native": "0.78.2",
-        "react-native-windows": "0.78.2",
-        "webdriverio": "^8.41.0"
+        "prettier": "^3.9.6",
+        "react": "19.2.3",
+        "react-native": "0.84.1",
+        "react-native-windows": "0.84.0",
+        "webdriverio": "^9.30.0"
     },
     "peerDependencies": {
         "react": "*",
-        "react-native": "*"
+        "react-native": ">=0.84.0"
     },
     "codegenConfig": {
         "name": "ReactNativeBlobUtilSpec",
@@ -74,6 +130,9 @@
             "outputDirectory": "windows/ReactNativeBlobUtil/codegen",
             "separateDataTypes": true
         }
+    },
+    "swiftpmConfig": {
+        "name": "ReactNativeBlobUtil"
     },
     "react-native-windows": {
         "init-windows": {

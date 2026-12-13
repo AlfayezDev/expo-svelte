@@ -1,0 +1,161 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "host.exp.exponent",
+    "module": "expo.modules.video",
+    "version": "59.0.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.4.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "expo.modules.video-59.0.0.aar",
+          "url": "expo.modules.video-59.0.0.aar",
+          "size": 657649,
+          "sha512": "1ab729d3367dca9673d0079ebf338d89b13a063e1d8dbe99519a6b8672723dae43e5353963b2acda28cf6fbaf6799f68dece35ee522fe3358ef23e6d1794306e",
+          "sha256": "e50fa132decc3cce5371ee8569a07c378dfcd9e29fc0ec4921c1b6f9742a7571",
+          "sha1": "686383dae91992419cbad6cf2c84876323dda6e3",
+          "md5": "e065291bd4e9f7c86da2995ccfeaa825"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib-jdk7",
+          "version": {
+            "requires": "2.3.21"
+          }
+        },
+        {
+          "group": "org.jetbrains",
+          "module": "annotations",
+          "version": {
+            "requires": "23.0.0"
+          }
+        },
+        {
+          "group": "com.facebook.react",
+          "module": "react-android"
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-session",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer-dash",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer-hls",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-ui",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-datasource-okhttp",
+          "version": {
+            "requires": "1.9.1"
+          }
+        },
+        {
+          "group": "androidx.fragment",
+          "module": "fragment",
+          "version": {
+            "requires": "1.8.9"
+          }
+        },
+        {
+          "group": "androidx.fragment",
+          "module": "fragment-ktx",
+          "version": {
+            "requires": "1.8.9"
+          }
+        },
+        {
+          "group": "io.github.expo.pika",
+          "module": "pika-api",
+          "version": {
+            "requires": "1.1.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "expo.modules.video-59.0.0.aar",
+          "url": "expo.modules.video-59.0.0.aar",
+          "size": 657649,
+          "sha512": "1ab729d3367dca9673d0079ebf338d89b13a063e1d8dbe99519a6b8672723dae43e5353963b2acda28cf6fbaf6799f68dece35ee522fe3358ef23e6d1794306e",
+          "sha256": "e50fa132decc3cce5371ee8569a07c378dfcd9e29fc0ec4921c1b6f9742a7571",
+          "sha1": "686383dae91992419cbad6cf2c84876323dda6e3",
+          "md5": "e065291bd4e9f7c86da2995ccfeaa825"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "expo.modules.video-59.0.0-sources.jar",
+          "url": "expo.modules.video-59.0.0-sources.jar",
+          "size": 84191,
+          "sha512": "d5f76e7cb66c2dc5ab4d419d1014bf68ffd70282eac5a9e1352af5622c0c2b60c7bf951226a961b5d68f29367c80c4aa20fdb8b0b4b9ee072d04bc9d43860bee",
+          "sha256": "746ef81edd48faf5236a98b630be7e819a5dc8b64672d283e1c72ac880f48eef",
+          "sha1": "608658939ea7e14a9d8437584eb490fca1b2ea51",
+          "md5": "7c6c555eabdc818a4ec12b377327851f"
+        }
+      ]
+    }
+  ]
+}

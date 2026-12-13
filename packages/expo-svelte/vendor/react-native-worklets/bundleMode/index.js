@@ -1,7 +1,7 @@
+const fs = require('fs');
 const path = require('path');
 
 const workletsPackageParentDir = path.resolve(__dirname, '../..');
-const reactNativeShimPath = path.join(__dirname, 'shims', 'reactNativeShim.js');
 const prepareBundleModePolyfillPath = path.join(
   __dirname,
   'polyfills',
@@ -32,12 +32,6 @@ function bundleModeResolveRequest(
     const fullModuleName = path.join(workletsPackageParentDir, moduleName);
     return { type: 'sourceFile', filePath: fullModuleName };
   }
-  if (
-    moduleName === 'react-native' &&
-    context.originModulePath !== reactNativeShimPath
-  ) {
-    return { type: 'sourceFile', filePath: reactNativeShimPath };
-  }
   return (userConfigResolveRequest || context.resolveRequest)(
     context,
     moduleName,
@@ -45,11 +39,40 @@ function bundleModeResolveRequest(
   );
 }
 
+const workletSourceMapCommentRegex = /^\/\/# workletSourceMap=(\S+)$/m;
+const generatedWorkletsDir = path.resolve(__dirname, '..', '.worklets');
+
+function bundleModeCustomizeFrame(/** @type {any} */ frame) {
+  if (!frame.file) {
+    return undefined;
+  }
+  const file = path.resolve(frame.file);
+  // `frame.file` comes from the /symbolicate request, so without this check it could read an arbitrary file.
+  if (path.dirname(file) !== generatedWorkletsDir || !file.endsWith('.js')) {
+    return undefined;
+  }
+  try {
+    const match = fs
+      .readFileSync(file, 'utf8')
+      .match(workletSourceMapCommentRegex);
+    if (!match) {
+      return undefined;
+    }
+    const map = JSON.parse(Buffer.from(match[1], 'base64').toString('utf8'));
+    return map.sources?.[0] ? { file: map.sources[0] } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Use in React Native Community projects. */
 const bundleModeMetroConfig = {
   serializer: {
     createModuleIdFactory: bundleModeCreateModuleIdFactory,
     polyfillModuleNames: [prepareBundleModePolyfillPath],
+  },
+  symbolicator: {
+    customizeFrame: bundleModeCustomizeFrame,
   },
   resolver: {
     resolveRequest: (
@@ -60,12 +83,6 @@ const bundleModeMetroConfig = {
       if (moduleName.startsWith(workletsDirPath)) {
         const fullModuleName = path.join(workletsPackageParentDir, moduleName);
         return { type: 'sourceFile', filePath: fullModuleName };
-      }
-      if (
-        moduleName === 'react-native' &&
-        context.originModulePath !== reactNativeShimPath
-      ) {
-        return { type: 'sourceFile', filePath: reactNativeShimPath };
       }
       return context.resolveRequest(context, moduleName, platform);
     },
@@ -81,6 +98,15 @@ function getBundleModeMetroConfig(/** @type {any} */ config) {
     prepareBundleModePolyfillPath,
   ];
 
+  const currentCustomizeFrame = config.symbolicator?.customizeFrame;
+  config.symbolicator = {
+    ...config.symbolicator,
+    customizeFrame: async (/** @type {any} */ frame) => ({
+      ...(await currentCustomizeFrame?.(frame)),
+      ...bundleModeCustomizeFrame(frame),
+    }),
+  };
+
   const currentResolveRequest = config?.resolver?.resolveRequest;
   config.resolver.resolveRequest = (
     /** @type {any} */ context,
@@ -93,20 +119,6 @@ function getBundleModeMetroConfig(/** @type {any} */ config) {
       platform,
       currentResolveRequest
     );
-
-  const currentGetTransformOptions = config?.transformer?.getTransformOptions;
-  config.transformer.getTransformOptions = async (...args) => {
-    const options = currentGetTransformOptions
-      ? await currentGetTransformOptions(...args)
-      : {};
-    return {
-      ...options,
-      transform: {
-        ...options.transform,
-        inlineRequires: true,
-      },
-    };
-  };
 
   return config;
 }

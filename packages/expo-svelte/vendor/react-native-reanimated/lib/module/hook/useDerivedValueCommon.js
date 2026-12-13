@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { initialUpdaterRun } from "../animation/index.js";
-import { makeMutable, startMapper, stopMapper } from "../core.js";
+import { makeMutable, startMapper, stopMapper } from '../core';
 export function useDerivedValueBase(updater, dependencies, inputs) {
   const initRef = useRef(null);
 

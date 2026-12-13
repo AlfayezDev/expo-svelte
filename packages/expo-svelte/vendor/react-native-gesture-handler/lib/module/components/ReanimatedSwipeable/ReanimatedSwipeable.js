@@ -103,6 +103,10 @@ const Swipeable = props => {
   const rightWidth = useSharedValue(0);
   const showLeftProgress = useSharedValue(0);
   const showRightProgress = useSharedValue(0);
+
+  // Row state at the start of the animation whose end events are not yet
+  // dispatched, or `null` when there is none.
+  const pendingEndFromState = useSharedValue(null);
   const updateAnimatedEvent = useCallback(() => {
     'worklet';
 
@@ -134,7 +138,7 @@ const Swipeable = props => {
       scheduleOnRN(onSwipeableClose, fromValue > 0 ? SwipeDirection.LEFT : SwipeDirection.RIGHT);
     }
   }, [onSwipeableClose, onSwipeableOpen]);
-  const animateRow = useCallback((toValue, velocityX = 0) => {
+  const animateRow = useCallback((toValue, velocityX = 0, silent = false) => {
     'worklet';
 
     const translationSpringConfig = {
@@ -156,18 +160,26 @@ const Swipeable = props => {
       velocity: velocityX && interpolate(velocityX, [-usedWidth, usedWidth], [-1, 1])
     };
     const frozenRowState = rowState.value;
+
+    // A silent animation dispatches only the end events of an earlier
+    // animation that it interrupted.
+    const endFromState = silent ? pendingEndFromState.value : frozenRowState;
+    pendingEndFromState.value = endFromState;
     appliedTranslation.value = withSpring(toValue, translationSpringConfig, isFinished => {
-      if (isFinished) {
-        dispatchEndEvents(frozenRowState, toValue);
+      if (isFinished && endFromState !== null) {
+        pendingEndFromState.value = null;
+        dispatchEndEvents(endFromState, toValue);
       }
     });
     const progressTarget = toValue === 0 ? 0 : 1 * Math.sign(toValue);
     showLeftProgress.value = withSpring(Math.max(progressTarget, 0), progressSpringConfig);
     showRightProgress.value = withSpring(Math.max(-progressTarget, 0), progressSpringConfig);
-    dispatchImmediateEvents(frozenRowState, toValue);
+    if (!silent) {
+      dispatchImmediateEvents(frozenRowState, toValue);
+    }
     rowState.value = Math.sign(toValue);
     shouldEnableTap.value = rowState.value !== 0;
-  }, [rowState, animationOptions, appliedTranslation, showLeftProgress, leftWidth, showRightProgress, rightWidth, dispatchImmediateEvents, dispatchEndEvents]);
+  }, [rowState, animationOptions, appliedTranslation, showLeftProgress, leftWidth, showRightProgress, rightWidth, dispatchImmediateEvents, dispatchEndEvents, pendingEndFromState]);
   const leftLayoutRef = useAnimatedRef();
   const leftWrapperLayoutRef = useAnimatedRef();
   const rightLayoutRef = useAnimatedRef();
@@ -225,8 +237,9 @@ const Swipeable = props => {
       showLeftProgress.value = 0;
       appliedTranslation.value = 0;
       rowState.value = 0;
+      pendingEndFromState.value = null;
     }
-  }), [animateRow, updateElementWidths, leftWidth, rightWidth, userDrag, showLeftProgress, appliedTranslation, rowState]);
+  }), [animateRow, updateElementWidths, leftWidth, rightWidth, userDrag, showLeftProgress, appliedTranslation, rowState, pendingEndFromState]);
   const onRowLayout = useCallback(({
     nativeEvent
   }) => {
@@ -268,6 +281,12 @@ const Swipeable = props => {
   const handleRelease = useCallback(event => {
     'worklet';
 
+    if (event.canceled) {
+      // Restore the row to where it rested before the gesture.
+      const restingValue = rowState.value === 1 ? leftWidth.value : rowState.value === -1 ? -rightWidth.value : 0;
+      animateRow(restingValue, 0, true);
+      return;
+    }
     const {
       velocityX
     } = event;

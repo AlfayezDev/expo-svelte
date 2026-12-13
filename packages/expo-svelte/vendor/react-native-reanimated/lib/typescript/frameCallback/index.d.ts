@@ -1,2 +1,2 @@
-export type { FrameInfo } from './FrameCallbackRegistryUI';
+export type { FrameInfo } from './commonTypes';
 //# sourceMappingURL=index.d.ts.map

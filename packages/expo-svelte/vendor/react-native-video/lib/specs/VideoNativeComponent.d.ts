@@ -162,6 +162,7 @@ export type OnProgressData = Readonly<{
     currentTime: Float;
     playableDuration: Float;
     seekableDuration: Float;
+    currentPlaybackTime?: Double;
 }>;
 export type OnBandwidthUpdateData = Readonly<{
     bitrate: Int32;
@@ -314,7 +315,6 @@ export interface VideoNativeProps extends ViewProps {
     restoreUserInterfaceForPIPStopCompletionHandler?: boolean;
     debug?: DebugConfig;
     showNotificationControls?: WithDefault<boolean, false>;
-    currentPlaybackTime?: Double;
     disableDisconnectError?: boolean;
     focusable?: boolean;
     hideShutterView?: boolean;

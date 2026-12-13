@@ -246,6 +246,10 @@ export function remoteResolution(specifier: string, origin: string): string | un
     case "#app/state/client": return shim("state.ts");
     case "$app/env": return shim("env.ts");
   }
-  if (specifier.startsWith(".") && resolve(dirname(origin), specifier) === join(kit, "src/runtime/client/client.js")) return shim("client.ts");
+  if (specifier.startsWith(".")) {
+    const target = resolve(dirname(origin), specifier);
+    if (target === join(kit, "src/runtime/client/client.js")) return shim("client.ts");
+    if (target === join(kit, "src/runtime/client/fetcher.js")) return shim("fetcher.ts");
+  }
   return undefined;
 }

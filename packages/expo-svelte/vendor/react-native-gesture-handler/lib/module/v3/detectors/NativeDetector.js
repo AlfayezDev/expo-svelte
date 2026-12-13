@@ -2,8 +2,10 @@
 
 import React, { useMemo } from 'react';
 import { Platform } from 'react-native';
+import { getModuleId } from '../../moduleId';
 import { useJSResponderHandler } from '../hooks/useJSResponderHandler';
 import { isComposedGesture } from '../hooks/utils/relationUtils';
+import { warnIfNativeGestureWrapsNativeWrapper } from '../nativeWrapperGuard';
 import { AnimatedNativeDetector, nativeDetectorStyles } from './common';
 import HostGestureDetector from './HostGestureDetector';
 import { ReanimatedNativeDetector } from './ReanimatedNativeDetector';
@@ -23,6 +25,7 @@ export function NativeDetector({
   } = useJSResponderHandler(gesture);
   const NativeDetectorComponent = gesture.config.dispatchesAnimatedEvents ? AnimatedNativeDetector : gesture.config.shouldUseReanimatedDetector ? ReanimatedNativeDetector : HostGestureDetector;
   ensureNativeDetectorComponent(NativeDetectorComponent);
+  warnIfNativeGestureWrapsNativeWrapper(gesture, children);
   useGestureRelationsUpdater(gesture);
   const handlerTags = useMemo(() => {
     return isComposedGesture(gesture) ? gesture.handlerTags : [gesture.handlerTag];
@@ -48,8 +51,11 @@ export function NativeDetector({
   } : {
     onGestureHandlerReanimatedEvent: reanimatedEventHandler
   };
-  return /*#__PURE__*/_jsx(NativeDetectorComponent, {
-    onStartShouldSetResponder: handleStartShouldSetResponder,
+  return /*#__PURE__*/_jsx(NativeDetectorComponent
+  // Capture phase: a bubble-phase handler returning `false` makes
+  // testing-library treat presses on the children as declined (#4689)
+  , {
+    onStartShouldSetResponderCapture: handleStartShouldSetResponder,
     touchAction: touchAction,
     userSelect: userSelect,
     enableContextMenu: enableContextMenu,
@@ -75,7 +81,7 @@ export function NativeDetector({
     // @ts-ignore This is a type mismatch between RNGH types and RN Codegen types
     ,
     onGestureHandlerAnimatedEvent: gesture.detectorCallbacks.animatedEventHandler,
-    moduleId: globalThis._RNGH_MODULE_ID,
+    moduleId: getModuleId(),
     handlerTags: handlerTags,
     style: nativeDetectorStyles.detector,
     children: children

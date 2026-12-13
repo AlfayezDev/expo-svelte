@@ -7,10 +7,4 @@ export declare enum Platform {
     WEB = "web",
     UNKNOWN = "unknown"
 }
-declare global {
-    interface Navigator {
-        userAgent: string;
-        vendor: string;
-    }
-}
 //# sourceMappingURL=JSReanimated.d.ts.map

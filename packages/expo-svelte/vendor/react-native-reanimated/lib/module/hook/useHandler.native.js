@@ -1,7 +1,7 @@
 'use strict';
 
 import { useEffect, useRef } from 'react';
-import { makeShareable } from 'react-native-worklets';
+import { isWorkletFunction, makeShareable } from 'react-native-worklets';
 import { logger } from "../common/index.js";
 import { areWorkletHandlersEqual, ensureWorkletHandlers } from "./useHandlerCommon.js";
 /**
@@ -29,7 +29,7 @@ export function useHandler(handlers, _dependencies) {
   }
   const state = stateRef.current;
   if (__DEV__) {
-    ensureWorkletHandlers(handlers);
+    ensureWorkletHandlers(handlers, isWorkletFunction);
   }
   const doDependenciesDiffer = !areWorkletHandlersEqual(handlers, state.prevHandlers);
 

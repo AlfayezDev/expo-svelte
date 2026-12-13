@@ -5,7 +5,8 @@ import { assignRef, preferHostInstance } from '../../../hostInstance';
 import { tagMessage } from '../../../utils';
 export const Wrap = ({
   ref,
-  children
+  children,
+  onStartShouldSetResponderCapture
 }) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let child;
@@ -37,9 +38,20 @@ export const Wrap = ({
       }
     };
   }, [childRef, ref]);
+  const childOnStartShouldSetResponderCapture =
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+  child.props.onStartShouldSetResponderCapture;
+
+  // Marks in the capture phase: RN Text replaces its own press handling with
+  // any passed `onStartShouldSetResponder`, which would kill its `onPress`.
+  const handleStartShouldSetResponderCapture = useCallback(event => {
+    onStartShouldSetResponderCapture?.(event);
+    return childOnStartShouldSetResponderCapture?.(event) ?? false;
+  }, [onStartShouldSetResponderCapture, childOnStartShouldSetResponderCapture]);
   return /*#__PURE__*/React.cloneElement(child, {
     collapsable: false,
-    ref: attachRef
+    ref: attachRef,
+    onStartShouldSetResponderCapture: handleStartShouldSetResponderCapture
   },
   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
   child.props.children);

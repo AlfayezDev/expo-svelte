@@ -66,9 +66,10 @@ describe("the entries the library adds are the ones Expo's autolinking prints fo
       const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name: string; version: string };
       expect([manifest.name, manifest.version]).toEqual([vendored.name, vendored.version]);
       if (vendored.optional?.kind === "expo") continue;
-      const android = vendoredDependency(vendored, "android")?.platforms.android as { sourceDir: string };
+      const android = vendoredDependency(vendored, "android")?.platforms.android as { sourceDir: string; isPureCxxDependency?: boolean };
       const ios = vendoredDependency(vendored, "ios")?.platforms.ios as { podspecPath: string; version: string } | undefined;
-      expect(["build.gradle", "build.gradle.kts"].some((file) => existsSync(join(android.sourceDir, file))), vendored.name).toBe(true);
+      if (android.isPureCxxDependency) expect(existsSync(join(android.sourceDir, "CMakeLists.txt")), vendored.name).toBe(true);
+      else expect(["build.gradle", "build.gradle.kts"].some((file) => existsSync(join(android.sourceDir, file))), vendored.name).toBe(true);
       if (ios === undefined) {
         expect([vendored.name, readdirSync(root).filter((file) => file.endsWith(".podspec"))]).toEqual([vendored.name, []]);
         continue;
@@ -85,9 +86,10 @@ describe("the entries the library adds are the ones Expo's autolinking prints fo
     expect(modules.map((vendored) => vendored.name)).toEqual(["expo-blur", "expo-conic-gradient", "expo-image", "expo-linear-gradient", "expo-video"]);
     for (const vendored of modules) {
       expect([vendored.name, vendored.android, vendored.ios]).toEqual([vendored.name, undefined, undefined]);
-      const config = JSON.parse(readFileSync(join(vendoredRoot(vendored.name), "expo-module.config.json"), "utf8")) as { android: { modules: string[] }; apple: { modules: string[] } };
+      const config = JSON.parse(readFileSync(join(vendoredRoot(vendored.name), "expo-module.config.json"), "utf8")) as { android: { modules: string[] }; apple?: { modules: string[] } };
       for (const classifier of config.android.modules) expect(existsSync(join(vendoredRoot(vendored.name), "android/src/main/java", `${classifier.replaceAll(".", "/")}.kt`)), classifier).toBe(true);
-      expect(config.apple.modules).toHaveLength(1);
+      // Expo 59 modules migrated to API 2.0 (`expo-blur`) auto-discover their Swift module via `@ExpoModule` instead of listing `apple.modules`.
+      if (config.apple) expect(config.apple.modules).toHaveLength(1);
     }
   });
 
@@ -95,7 +97,11 @@ describe("the entries the library adds are the ones Expo's autolinking prints fo
     for (const vendored of vendoredPackages.filter((candidate) => candidate.optional?.kind !== "expo")) {
       const android = vendored.android;
       if (!android) throw new Error(`${vendored.name} has no Android entry`);
-      const fqcn = /^import\s+([\w.]+);$/.exec(android.packageImportPath)?.[1];
+      if (android.isPureCxxDependency) {
+        expect([vendored.name, android.packageImportPath, android.packageInstance]).toEqual([vendored.name, null, null]);
+        continue;
+      }
+      const fqcn = /^import\s+([\w.]+);$/.exec(android.packageImportPath ?? "")?.[1];
       expect(fqcn, vendored.name).toBeDefined();
       const path = `${fqcn?.replaceAll(".", "/")}`;
       const source = ["java", "kt"].map((extension) => join(vendoredRoot(vendored.name), "android/src/main/java", `${path}.${extension}`)).find(existsSync);
@@ -120,10 +126,10 @@ describe("the entries the library adds are the ones Expo's autolinking prints fo
       }
       if (android?.cmakeListsPath !== undefined) expect(existsSync(join(vendoredRoot(vendored.name), android.cmakeListsPath)), `${vendored.name}: ${android.cmakeListsPath}`).toBe(true);
     }
-    // Gesture handler 3 lists one component in its own config: the detector (`RNGestureHandlerDetector`); its button and root view are the codegen's alone.
+    // Gesture handler 3.5+ lists all three components in its own config (`Button`, `Detector`, `RootView`).
     const handler = vendoredPackages.find((vendored) => vendored.name === "react-native-gesture-handler");
     const codegen = JSON.parse(readFileSync(join(vendoredRoot("react-native-gesture-handler"), "package.json"), "utf8")) as { codegenConfig: { name: string } };
-    expect([handler?.android?.componentDescriptors, codegen.codegenConfig.name]).toEqual([["RNGestureHandlerDetectorComponentDescriptor"], "rngesturehandler_codegen"]);
+    expect([handler?.android?.componentDescriptors, codegen.codegenConfig.name]).toEqual([["RNGestureHandlerButtonComponentDescriptor", "RNGestureHandlerDetectorComponentDescriptor", "RNGestureHandlerRootViewComponentDescriptor"], "rngesturehandler_codegen"]);
   });
 
   test("the list is what vendor/ holds, and what the library no longer asks an app to install", () => {
@@ -200,8 +206,8 @@ describe("linkVendored", () => {
 
   test("the refusal is said the same way by the plugin, the doctor and the command: the library includes it, remove it from the app's dependencies", () => {
     expect(collisionMessage(["react-native-mmkv"])).toStartWith("expo-svelte includes react-native-mmkv 4.3.2; remove it from the app's dependencies (package.json)");
-    expect(collisionMessage(["react-native-nitro-modules", "react-native-mmkv"])).toContain("includes react-native-nitro-modules 0.35.10 and react-native-mmkv 4.3.2; remove them from");
-    expect(collisionMessage(["react-native-reanimated"])).toStartWith("expo-svelte includes react-native-reanimated 4.7.1; remove it from the app's dependencies (package.json) and any `patchedDependencies` entry for it (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again.");
+    expect(collisionMessage(["react-native-nitro-modules", "react-native-mmkv"])).toContain("includes react-native-nitro-modules 0.37.2 and react-native-mmkv 4.3.2; remove them from");
+    expect(collisionMessage(["react-native-reanimated"])).toStartWith("expo-svelte includes react-native-reanimated 4.8.1; remove it from the app's dependencies (package.json) and any `patchedDependencies` entry for it (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again.");
   });
 
   test("the refusal says what becomes of a library that asks for the package as a peer: the copy serves it, under the same name, so nothing replaces what is removed", () => {
@@ -238,7 +244,7 @@ describe("what the app lists", () => {
 
   test("the config plugin's check stops the prebuild with the message, for an app that lists one, and lets another through", () => {
     expect(() => assertNoVendoredOriginals(app({ "react-native-mmkv": "4.3.2" }))).toThrow(collisionMessage(["react-native-mmkv"]));
-    expect(() => assertNoVendoredOriginals(app({ "react-native-nitro-modules": "0.35.10", "react-native-mmkv": "4.3.2" }))).toThrow("includes react-native-nitro-modules 0.35.10 and react-native-mmkv 4.3.2");
+    expect(() => assertNoVendoredOriginals(app({ "react-native-nitro-modules": "0.37.2", "react-native-mmkv": "4.3.2" }))).toThrow("includes react-native-nitro-modules 0.37.2 and react-native-mmkv 4.3.2");
     expect(() => assertNoVendoredOriginals(app({ "react-native-get-random-values": "2.0.0", "react-native-mmkv-storage": "1.0.0" }))).not.toThrow();
   });
 });

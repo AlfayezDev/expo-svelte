@@ -1,6 +1,6 @@
 # react-native-nitro-modules
 
-- **Current**: 0.35.10
+- **Current**: 0.37.2
 - **Linked**: every app
 - **Upstream**: https://github.com/mrousavy/nitro
 - **Copy**: `vendor/react-native-nitro-modules/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)
@@ -21,7 +21,7 @@ Only with the group: the newest runtime that the newest mmkv and quick-crypto re
 
 ## Local changes
 
-- `vendor-patches/react-native-nitro-modules/0001-the-install-overload-of-react-native-0.87.patch` (iOS): React Native 0.87 and later call only `installJSIBindingsWithRuntime:callInvoker:`, and 0.35.10 has only the one-argument overload, so Nitro never installed (MMKV and quick-crypto failed at their first use). The patch adds the two-argument overload as Nitro 0.37 has it. Drop it with the update to a Nitro that has it (0.37 or later), which also needs MMKV and quick-crypto versions generated for that Nitro.
+None (0.37.2 ships the two-argument `installJSIBindingsWithRuntime:callInvoker:` overload natively and exposes all `cpp/core/*` include directories in CMake).
 
 ## What the library relies on
 

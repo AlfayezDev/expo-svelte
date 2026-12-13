@@ -1,11 +1,11 @@
-# expo-image 58.0.18 (vendored)
+# expo-image 59.0.0 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts expo-image@58.0.18 --exclude prebuilds` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts expo-image@59.0.0 --exclude prebuilds` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `expo-image` 58.0.18 on npm, repository https://github.com/expo/expo
-- Tarball: `npm pack expo-image@58.0.18`, 50668684 bytes, 665 files
-- Integrity (npm's `dist.integrity`): `sha512-bWbFD8eBbZywr1WssV6KtcglRlpD5WpzVj+oA3hfjX1MJBN43IeB7A6EQAGXE0eGBVG93Mf2dRBmCRJ/e/Hw6g==`
-- sha256: `b33e448d8018b4ee14aaf56a7d13040aaf4f7dce70f00e1b449199ab542e1104`
+- Upstream: `expo-image` 59.0.0 on npm, repository https://github.com/expo/expo
+- Tarball: `npm pack expo-image@59.0.0`, 26524058 bytes, 810 files
+- Integrity (npm's `dist.integrity`): `sha512-q9G4n0yO7HXTTqQ/JxFs2BPBXnX2M1vOB21mKuaBVWqbmlLbfoXtQqTNBpQsdCoaIH9nOAn+4PuZ3G77ppKODw==`
+- sha256: `82194262757daef4762c04cd1b7837ae16cd66162b9012adc48c186d9dbdb51f`
 - License: `LICENSE` from the tarball, sha256 `fb3ca4a837f5779e83cef89b78253a8949cfb9429c340309f62d0465ec6610b4`
 
 ## Left out

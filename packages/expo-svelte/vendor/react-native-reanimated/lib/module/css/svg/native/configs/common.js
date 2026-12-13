@@ -1,8 +1,8 @@
 'use strict';
 
-import { convertStringToNumber, processColorSVG, processPercentage, processStrokeDashArray } from "../processors/index.js";
+import { convertStringToNumber, processColorOrPlatformColorSVG, processPercentage, processStrokeDashArray } from "../processors/index.js";
 const colorAttributes = {
-  process: processColorSVG
+  process: processColorOrPlatformColorSVG
 };
 const colorProps = {
   color: colorAttributes
@@ -59,6 +59,8 @@ const clipProps = {
   clipRule: true,
   clipPath: true // TODO - maybe preprocess this?
 };
+
+/* eslint-disable @typescript-eslint/no-deprecated */
 const transformProps = {
   translate: true,
   // TODO - add preprocessor (NumberArray) and split to translateX and translateY
@@ -81,6 +83,8 @@ const transformProps = {
   y: true,
   transform: true // TODO - add preprocessor
 };
+/* eslint-enable @typescript-eslint/no-deprecated */
+
 const responderProps = {
   pointerEvents: true
 };

@@ -7,5 +7,5 @@ const VECTOR_EFFECT_CSS_VALUES = {
   'non-scaling-stroke': 'non-scaling-stroke',
   inherit: 'inherit'
 };
-export const processVectorEffect = value => VECTOR_EFFECT_CSS_VALUES[value] ?? value;
+export const processVectorEffect = value => Object.prototype.hasOwnProperty.call(VECTOR_EFFECT_CSS_VALUES, value) ? VECTOR_EFFECT_CSS_VALUES[value] : value;
 //# sourceMappingURL=vectorEffect.js.map

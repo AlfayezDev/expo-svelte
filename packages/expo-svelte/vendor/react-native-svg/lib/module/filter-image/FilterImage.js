@@ -16,7 +16,7 @@ export const FilterImage = props => {
   const {
     filter: stylesFilter,
     ...styles
-  } = StyleSheet.flatten(style ?? {});
+  } = StyleSheet.flatten(style) ?? {};
   const extractedFilters = [...filters, ...extractFiltersCss(stylesFilter)];
   const filterId = React.useMemo(() => `RNSVG-${getRandomNumber()}`, []);
   if (!source) return null;

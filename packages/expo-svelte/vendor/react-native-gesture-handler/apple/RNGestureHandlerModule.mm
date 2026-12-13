@@ -9,6 +9,7 @@
 
 #import <React/RCTBridge+Private.h>
 #import <React/RCTBridge.h>
+#import <React/RCTSurfacePresenterStub.h>
 #import <React/RCTUtils.h>
 #import <ReactCommon/CallInvoker.h>
 #import <ReactCommon/RCTTurboModule.h>
@@ -28,7 +29,7 @@ using namespace gesturehandler;
 using namespace facebook;
 using namespace react;
 
-@interface RNGestureHandlerModule () <RCTTurboModule, RCTTurboModuleWithJSIBindings>
+@interface RNGestureHandlerModule () <RCTTurboModule, RCTTurboModuleWithJSIBindings, RCTSurfacePresenterObserver>
 
 @end
 
@@ -39,6 +40,7 @@ typedef void (^GestureHandlerOperation)(RNGestureHandlerManager *manager);
   NSMutableArray<GestureHandlerOperation> *_operations;
 
   jsi::Runtime *_rnRuntime;
+  id<RCTSurfacePresenterStub> _surfacePresenter;
   int _moduleId;
   bool _uiRuntimeDecorated;
 }
@@ -66,8 +68,15 @@ RCT_EXPORT_MODULE()
   return YES;
 }
 
+- (void)setSurfacePresenter:(id<RCTSurfacePresenterStub>)surfacePresenter
+{
+  _surfacePresenter = surfacePresenter;
+}
+
 - (void)invalidate
 {
+  [_surfacePresenter removeObserver:self];
+
   RNGestureHandlerManager *handlerManager = [RNGestureHandlerModule handlerManagerForModuleId:_moduleId];
 
   // Clear observations before the entry is nulled - the async drop below keeps the registry
@@ -98,7 +107,7 @@ RCT_EXPORT_MODULE()
   _rnRuntime = &rnRuntime;
   __weak RNGestureHandlerModule *weakSelf = self;
 
-  RNGHRuntimeDecorator::installRNRuntimeBindings(rnRuntime, _moduleId, [weakSelf](int handlerTag, int state) {
+  RNGHRuntimeDecorator::installRNRuntimeBindings(rnRuntime, [weakSelf](int handlerTag, int state) {
     RNGestureHandlerModule *strongSelf = weakSelf;
     if (strongSelf != nil) {
       [strongSelf setGestureState:state forHandler:handlerTag];
@@ -113,6 +122,12 @@ RCT_EXPORT_MODULE()
   _managers[_moduleId] = [[RNGestureHandlerManager alloc] initWithModuleRegistry:self.moduleRegistry
                                                                     viewRegistry:_viewRegistry_DEPRECATED];
   _operations = [NSMutableArray new];
+  [_surfacePresenter addObserver:self];
+}
+
+- (void)didMountComponentsWithRootTag:(NSInteger)rootTag
+{
+  [[RNGestureHandlerModule handlerManagerForModuleId:_moduleId] reattachHandlersIfNeeded];
 }
 
 - (bool)tryInstallUIRuntimeBindings
@@ -195,9 +210,11 @@ RCT_EXPORT_MODULE()
     }];
   }
 
-  [self.viewRegistry_DEPRECATED addUIBlock:^(RCTViewRegistry *viewRegistry) {
-    [manager reattachHandlersIfNeeded];
-  }];
+  if (_surfacePresenter == nil) {
+    [self.viewRegistry_DEPRECATED addUIBlock:^(RCTViewRegistry *viewRegistry) {
+      [manager reattachHandlersIfNeeded];
+    }];
+  }
 }
 
 - (nonnull NSNumber *)installUIRuntimeBindings
@@ -207,6 +224,11 @@ RCT_EXPORT_MODULE()
   }
 
   return _uiRuntimeDecorated ? @1 : @0;
+}
+
+- (nonnull NSNumber *)getModuleId
+{
+  return @(_moduleId);
 }
 
 - (void)setGestureState:(int)state forHandler:(int)handlerTag
@@ -240,12 +262,18 @@ RCT_EXPORT_MODULE()
     } else if (state == 3) { // CANCELLED
       handler.recognizer.state = RNGHGestureRecognizerStateCancelled;
     } else if (state == 4) { // ACTIVE
-      // We don't allow activation of gestures which haven't received any touches
-      if (handler.lastState == RNGestureHandlerStateUndetermined) {
+      if (handler.lastState == RNGestureHandlerStateUndetermined && handler.pointerTracker.trackedPointersCount > 0) {
+        [handler handleGesture:handler.recognizer inState:RNGestureHandlerStateBegan fromManualStateChange:YES];
+      }
+
+      if (handler.lastState != RNGestureHandlerStateBegan) {
         return;
       }
+
       [handler stopActivationBlocker];
       handler.recognizer.state = RNGHGestureRecognizerStateBegan;
+      // Don't wait for the next touch move to report ACTIVE.
+      [handler handleGesture:handler.recognizer inState:RNGestureHandlerStateActive fromManualStateChange:YES];
     } else if (state == 5) { // ENDED
       handler.recognizer.state = RNGHGestureRecognizerStateEnded;
     }

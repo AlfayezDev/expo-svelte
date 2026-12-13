@@ -41,6 +41,11 @@ export const ERROR_MESSAGES = {
 
     return `Invalid size ${JSON.stringify(size)} in radial gradient.`;
   },
+  invalidRadialPosition(position) {
+    'worklet';
+
+    return `Invalid position ${JSON.stringify(position)} in radial gradient.`;
+  },
   invalidTransitionHint(position) {
     'worklet';
 
@@ -132,7 +137,27 @@ const processDirection = direction => {
 const isValidPosition = position => {
   'worklet';
 
-  return typeof position === 'number' || isPercentage(position);
+  return Number.isFinite(position) || isPercentage(position);
+};
+const isValidRadialSize = size => {
+  'worklet';
+
+  return isValidPosition(size) && parseFloat(String(size)) >= 0;
+};
+const processRadialPosition = position => {
+  'worklet';
+
+  if (position == null) {
+    return {
+      ...DEFAULT_RADIAL_POSITION
+    };
+  }
+  for (const value of Object.values(position)) {
+    if (!isValidPosition(value)) {
+      throw new Error(`[Reanimated] ${ERROR_MESSAGES.invalidRadialPosition(position)}`);
+    }
+  }
+  return position;
 };
 const processColorStops = (colorStops, context) => {
   'worklet';
@@ -194,7 +219,7 @@ const processRadialSize = size => {
   if (typeof size === 'string' && RADIAL_SIZE_KEYWORDS.includes(size)) {
     return size;
   }
-  if (typeof size === 'object' && size.x != null && size.y != null) {
+  if (typeof size === 'object' && isValidRadialSize(size.x) && isValidRadialSize(size.y)) {
     return {
       x: size.x,
       y: size.y
@@ -569,9 +594,7 @@ export const processBackgroundImage = (value, context) => {
         type: 'radial-gradient',
         shape: processRadialShape(backgroundImage.shape),
         size: processRadialSize(backgroundImage.size),
-        position: backgroundImage.position ?? {
-          ...DEFAULT_RADIAL_POSITION
-        },
+        position: processRadialPosition(backgroundImage.position),
         colorStops: processColorStops(backgroundImage.colorStops, context)
       });
     }

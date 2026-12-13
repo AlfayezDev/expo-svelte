@@ -17,7 +17,7 @@ const layoutEvent = "topSvgLayout";
 
 export const svgKinds: Record<string, Kind> = {
   RNSVGSvgView: { plain: `bbWidth bbHeight ${viewBoxProps} pointerEvents`, colors: "color" },
-  RNSVGSvgViewAndroid: { plain: `bbWidth bbHeight ${viewBoxProps} pointerEvents`, colors: "color" },
+  RNSVGSvgViewAndroid: { plain: `bbWidth bbHeight ${viewBoxProps} hasTVPreferredFocus pointerEvents`, colors: "color" },
   RNSVGGroup: { plain: `${shape} ${groupProps}`, colors: "color", events: layoutEvent },
   RNSVGPath: { plain: `${shape} d`, colors: "color", events: layoutEvent },
   RNSVGRect: { plain: `${shape} x y height width rx ry`, colors: "color", events: layoutEvent },

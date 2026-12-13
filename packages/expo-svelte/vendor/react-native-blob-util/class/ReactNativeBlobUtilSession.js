@@ -1,9 +1,9 @@
+// @flow
 // Copyright 2016 wkh237@github. All rights reserved.
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
-import ReactNativeBlobUtil from '../codegenSpecs/NativeBlobUtils';
-
+import {requireNativeModule} from '../utils/nativeModule';
 let sessions = {};
 
 export default class ReactNativeBlobUtilSession {
@@ -52,16 +52,9 @@ export default class ReactNativeBlobUtilSession {
     return sessions[this.name];
   }
 
-  dispose():Promise {
-    return new Promise((resolve, reject) => {
-      ReactNativeBlobUtil.removeSession(sessions[this.name], (err) => {
-        if (err)
-          reject(new Error(err));
-        else {
-          delete sessions[this.name];
-          resolve();
-        }
-      });
+  dispose(): Promise<void> {
+    return requireNativeModule().removeSession(sessions[this.name] || []).then(() => {
+      delete sessions[this.name];
     });
   }
 

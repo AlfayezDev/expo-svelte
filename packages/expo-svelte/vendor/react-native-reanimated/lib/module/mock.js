@@ -1,13 +1,61 @@
 'use strict';
 
+import { createElement, useState } from 'react';
 import { Animated as AnimatedRN, Image as ImageRN, processColor as processColorRN, Text as TextRN, View as ViewRN } from 'react-native';
-import { advanceAnimationByFrame, advanceAnimationByTime, contrastColor, convertToRGBA, css as cssStyleSheet, cubicBezier, DynamicColorIOS, Extrapolation, GentleSpringConfig, GentleSpringConfigWithDuration, getAnimatedStyle, getUseOfValueInStyleWarning, InterfaceOrientation, IOSReferenceFrame, isColor, isSharedValue as isSharedValueReal, isWorkletFunction, KeyboardState, linear, PlatformColor, Reanimated3DefaultSpringConfig, Reanimated3DefaultSpringConfigWithDuration, ReanimatedLogLevel, reanimatedVersion, ReduceMotion, ScreenTransition as ScreenTransitionPresets, SensorType, setUpTests, SnappySpringConfig, SnappySpringConfigWithDuration, steps, WigglySpringConfig, WigglySpringConfigWithDuration, withReanimatedTimer } from "./index.js";
+import { advanceAnimationByFrame, advanceAnimationByTime, contrastColor, convertToRGBA, css as cssStyleSheet, cubicBezier, DynamicColorIOS, Extrapolation, GentleSpringConfig, GentleSpringConfigWithDuration, getAnimatedStyle, getUseOfValueInStyleWarning, InterfaceOrientation, IOSReferenceFrame, isColor, isSharedValue as isSharedValueReal, isWorkletFunction, KeyboardState, linear, PlatformColor, Reanimated3DefaultSpringConfig, Reanimated3DefaultSpringConfigWithDuration, ReanimatedLogLevel, reanimatedVersion, ReduceMotion, ScreenTransition as ScreenTransitionPresets, SensorType, setUpTests, SharedTransitionType, SnappySpringConfig, SnappySpringConfigWithDuration, steps, WigglySpringConfig, WigglySpringConfigWithDuration, withReanimatedTimer } from "./index.js";
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const NOOP = () => {};
 const NOOP_FACTORY = () => NOOP;
 const ID = t => t;
 const IMMEDIATE_CALLBACK_INVOCATION = callback => callback();
+function useMockScrollOffset(_animatedRef, providedOffset) {
+  return useState(() => providedOffset ?? createMockSharedValue(0))[0];
+}
+function createMockSharedValue(init) {
+  const value = {
+    value: init
+  };
+  return new Proxy(value, {
+    get(target, prop) {
+      if (prop === '_isReanimatedSharedValue') {
+        return true;
+      }
+      if (prop === 'value') {
+        return target.value;
+      }
+      if (prop === 'get') {
+        return () => target.value;
+      }
+      if (prop === 'set') {
+        return newValue => {
+          if (typeof newValue === 'function') {
+            target.value = newValue(target.value);
+          } else {
+            target.value = newValue;
+          }
+        };
+      }
+      if (prop === 'modify') {
+        return modifier => {
+          if (modifier !== undefined) {
+            target.value = modifier(target.value);
+          }
+        };
+      }
+      if (prop === 'addListener' || prop === 'removeListener') {
+        return NOOP;
+      }
+    },
+    set(target, prop, newValue) {
+      if (prop === 'value') {
+        target.value = newValue;
+        return true;
+      }
+      return false;
+    }
+  });
+}
 const hook = {
   useAnimatedKeyboard: () => ({
     height: 0,
@@ -49,7 +97,11 @@ const hook = {
     const result = processor();
     return {
       value: result,
-      get: () => result
+      get: () => result,
+      modify: NOOP,
+      addListener: NOOP,
+      removeListener: NOOP,
+      _isReanimatedSharedValue: true
     };
   },
   useEvent: (_handler, _eventNames, _rebuild) => NOOP,
@@ -64,49 +116,10 @@ const hook = {
     useWeb: false
   }),
   useReducedMotion: () => false,
-  useScrollOffset: () => ({
-    value: 0
-  }),
-  useScrollViewOffset: () => ({
-    value: 0
-  }),
-  useSharedValue: init => {
-    const value = {
-      value: init
-    };
-    return new Proxy(value, {
-      get(target, prop) {
-        if (prop === '_isReanimatedSharedValue') {
-          return true;
-        }
-        if (prop === 'value') {
-          return target.value;
-        }
-        if (prop === 'get') {
-          return () => target.value;
-        }
-        if (prop === 'set') {
-          return newValue => {
-            if (typeof newValue === 'function') {
-              target.value = newValue(target.value);
-            } else {
-              target.value = newValue;
-            }
-          };
-        }
-      },
-      set(target, prop, newValue) {
-        if (prop === 'value') {
-          target.value = newValue;
-          return true;
-        }
-        return false;
-      }
-    });
-  },
-  useTimestamp: () => ({
-    value: 0
-  })
+  useScrollOffset: useMockScrollOffset,
+  useScrollViewOffset: useMockScrollOffset,
+  useSharedValue: init => useState(() => createMockSharedValue(typeof init === 'function' ? init() : init))[0],
+  useTimestamp: () => useState(() => createMockSharedValue(0))[0]
 };
 const animation = {
   cancelAnimation: NOOP,
@@ -231,6 +244,9 @@ class BaseAnimationMock {
   withInitialValues() {
     return this;
   }
+  withTargetValues() {
+    return this;
+  }
   easing(_) {
     return this;
   }
@@ -277,6 +293,32 @@ class BaseAnimationMock {
     return this;
   }
 }
+class SharedTransitionMock extends BaseAnimationMock {
+  fadeContent() {
+    return this;
+  }
+  custom() {
+    return this;
+  }
+  progressAnimation() {
+    return this;
+  }
+  defaultTransitionType() {
+    return this;
+  }
+}
+const SharedTransition = withStaticModifiers(SharedTransitionMock);
+function withStaticModifiers(BuilderClass) {
+  const statics = BuilderClass;
+  for (let prototype = BuilderClass.prototype; prototype !== Object.prototype; prototype = Object.getPrototypeOf(prototype)) {
+    for (const name of Object.getOwnPropertyNames(prototype)) {
+      if (name !== 'constructor' && !(name in BuilderClass)) {
+        statics[name] = (...args) => new BuilderClass()[name](...args);
+      }
+    }
+  }
+  return BuilderClass;
+}
 class NativeEventsManagerMock {
   attachEvents = NOOP;
   detachEvents = NOOP;
@@ -295,7 +337,7 @@ const core = {
   isConfigured: () => false,
   isReanimated3: () => false,
   isWorkletFunction,
-  makeMutable: ID,
+  makeMutable: createMockSharedValue,
   makeShareableCloneRecursive: ID,
   NativeEventsManager: NativeEventsManagerMock,
   ReanimatedLogLevel,
@@ -365,7 +407,8 @@ const layoutReanimation = {
   RotateOutUpLeft: new BaseAnimationMock(),
   RotateOutUpRight: new BaseAnimationMock(),
   SequencedTransition: new BaseAnimationMock(),
-  SharedTransition: new BaseAnimationMock(),
+  SharedTransition,
+  SharedTransitionType,
   SlideInDown: new BaseAnimationMock(),
   SlideInLeft: new BaseAnimationMock(),
   SlideInRight: new BaseAnimationMock(),
@@ -439,6 +482,13 @@ const screenTransition = {
   ScreenTransition: ScreenTransitionPresets,
   startScreenTransition: NOOP
 };
+const AnimatedText = ({
+  children,
+  ...props
+}) => {
+  const content = Array.isArray(children) ? children : [children];
+  return /*#__PURE__*/createElement(TextRN, props, ...content.map(child => isSharedValueReal(child) ? child.value : child));
+};
 const Animated = {
   addWhitelistedNativeProps: NOOP,
   addWhitelistedUIProps: NOOP,
@@ -450,7 +500,7 @@ const Animated = {
   interpolate: NOOP,
   interpolateColor: NOOP,
   ScrollView: AnimatedRN.ScrollView,
-  Text: TextRN,
+  Text: AnimatedText,
   View: ViewRN
 };
 const Reanimated = {

@@ -86,6 +86,25 @@ export declare function executeOnUIRuntimeSync<Args extends unknown[], ReturnVal
  */
 export declare function scheduleOnRN<Args extends unknown[], ReturnValue>(fun: ((...args: Args) => ReturnValue) | RemoteFunction | WorkletFunction<Args, ReturnValue>, ...args: Args): void;
 /**
+ * Lets you run a function synchronously on the [RN
+ * Runtime](https://docs.swmansion.com/react-native-worklets/docs/fundamentals/runtimeKinds#rn-runtime)
+ * from any runtime and get its return value.
+ *
+ * - This function cannot be called from the [UI
+ *   Runtime](https://docs.swmansion.com/react-native-worklets/docs/fundamentals/runtimeKinds#ui-runtime)
+ *   or a [Worker
+ *   Runtime](https://docs.swmansion.com/react-native-worklets/docs/fundamentals/runtimeKinds#worker-runtime),
+ *   unless the [Bundle
+ *   Mode](https://docs.swmansion.com/react-native-worklets/docs/bundleMode/) is
+ *   enabled.
+ *
+ * @param fun - A function you want to run on the RN Runtime.
+ * @param args - Arguments to pass to the function.
+ * @returns The return value of the function passed as the first argument.
+ * @see https://docs.swmansion.com/react-native-worklets/docs/unreleased/threading/runOnRNSync/
+ */
+export declare function runOnRNSync<Args extends unknown[], ReturnValue>(fun: ((...args: Args) => ReturnValue) | RemoteFunction | WorkletFunction<Args, ReturnValue>, ...args: Args): ReturnValue;
+/**
  * Lets you asynchronously run
  * non-[workletized](https://docs.swmansion.com/react-native-worklets/docs/fundamentals/glossary#to-workletize)
  * functions that couldn't otherwise run on the [UI

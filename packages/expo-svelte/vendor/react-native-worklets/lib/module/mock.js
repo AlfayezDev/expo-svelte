@@ -21,8 +21,26 @@ globalThis._getAnimationTimestamp = () => performance.now();
 // @ts-ignore TypeScript uses Node definition for rAF, setTimeout, etc which returns a Timeout object rather than a number
 globalThis.requestAnimationFrame = mockedRequestAnimationFrame;
 const WorkletAPI = {
+  abortWorkletRuntime: NOOP,
   callMicrotasks: NOOP,
   createSerializable: ID,
+  createSerializableArray: ID,
+  createSerializableArrayBuffer: ID,
+  createSerializableArrayBufferView: ID,
+  createSerializableBigInt: ID,
+  createSerializableBoolean: ID,
+  createSerializableError: ID,
+  createSerializableHostObject: ID,
+  createSerializableMap: ID,
+  createSerializableNull: ID,
+  createSerializableNumber: ID,
+  createSerializableObject: ID,
+  createSerializableRegExp: ID,
+  createSerializableRemoteFunction: ID,
+  createSerializableSet: ID,
+  createSerializableString: ID,
+  createSerializableUndefined: ID,
+  createSerializableWorklet: ID,
   createShareable(_hostRuntimeId, initial) {
     let value = initial;
     const set = next => {
@@ -63,9 +81,11 @@ const WorkletAPI = {
   getCurrentThreadId: () => '0',
   getDynamicFeatureFlag: () => false,
   getRuntimeKind: () => RuntimeKind.ReactNative,
+  getSerializableMapping: NOOP,
   getStaticFeatureFlag: () => false,
   getUIRuntimeHolder: () => UI_RUNTIME_HOLDER,
   getUISchedulerHolder: () => UI_SCHEDULER_HOLDER,
+  hasSerializableMapping: () => false,
   isBundleModeEnabled: () => false,
   isRNRuntime: () => true,
   isSerializableRef: ID,
@@ -81,9 +101,11 @@ const WorkletAPI = {
   makeShareableCloneOnUIRecursive: ID,
   makeShareableCloneRecursive: ID,
   registerCustomSerializable: NOOP,
+  removeSerializableMapping: NOOP,
   runOnJS(fun) {
     return (...args) => queueMicrotask(args.length ? () => fun(...args) : fun);
   },
+  runOnRNSync: IMMEDIATE_CALLBACK_INVOCATION,
   runOnRuntime: ID,
   runOnRuntimeAsync(_workletRuntime, worklet, ...args) {
     return WorkletAPI.runOnUIAsync(worklet, ...args);
@@ -135,6 +157,7 @@ const WorkletAPI = {
   },
   serializableMappingCache: new Map(),
   setDynamicFeatureFlag: NOOP,
+  setSerializableMapping: NOOP,
   shareableMappingCache: new Map(),
   toggleSlowAnimationsOnUIRuntime: () => false,
   UIRuntimeId: RuntimeKind.UI,

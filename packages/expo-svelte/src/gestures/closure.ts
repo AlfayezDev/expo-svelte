@@ -5,7 +5,7 @@
 export function closureEntries(callback: { __closure?: unknown; __initData?: { code?: string } }): [string, unknown][] {
   const closure = callback.__closure;
   if (Array.isArray(closure)) {
-    const names = /const\s*\[([^\]]*)\]\s*=\s*this\.__closure/.exec(callback.__initData?.code ?? "")?.[1]?.split(",").map((name) => name.trim()) ?? [];
+    const names = /(?:const|let)\s*\[([^\]]*)\]\s*=\s*this\.__closure/.exec(callback.__initData?.code ?? "")?.[1]?.split(",").map((name) => name.trim()) ?? [];
     return closure.map((value, index) => [names[index] || `#${index}`, value]);
   }
   return typeof closure === "object" && closure !== null ? Object.entries(closure) : [];

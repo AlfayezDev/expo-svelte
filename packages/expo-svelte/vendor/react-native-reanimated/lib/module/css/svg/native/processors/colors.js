@@ -1,6 +1,6 @@
 'use strict';
 
-import { processColorNumber } from "../../../../common/index.js";
+import { processColor, processColorNumber } from "../../../../common/index.js";
 export const ERROR_MESSAGES = {
   invalidColor: color => `Invalid color value: ${JSON.stringify(color)}`
 };
@@ -21,5 +21,11 @@ export const processColorSVG = value => {
     return 'currentColor';
   }
   throw new Error(`[Reanimated] ${ERROR_MESSAGES.invalidColor(value)}`);
+};
+export const processColorOrPlatformColorSVG = (value, context) => {
+  if (typeof value === 'object' && value !== null) {
+    return processColor(value);
+  }
+  return processColorSVG(value, context);
 };
 //# sourceMappingURL=colors.js.map

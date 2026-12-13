@@ -2,12 +2,10 @@
 
 A blazing fast, native Base64 implementation for React Native using C++ and JSI.
 
-This library is ~16x faster than [base64-js](https://github.com/beatgammit/base64-js) on an iPhone 15 Pro Max simulator.
+This library is ~30x faster than [base64-js](https://github.com/beatgammit/base64-js).
 Try the benchmarks in the [example](./example) app.
 
-| iPhone                                            | Android                                             |
-| ------------------------------------------------- | --------------------------------------------------- |
-| ![iPhone](./docs/iphone-15-pro-max-simulator.png) | ![Android](./docs/android-pixel-6-pro-emulator.png) |
+![benchmark](./docs/benchmark.png)
 
 ---
 
@@ -18,11 +16,6 @@ Try the benchmarks in the [example](./example) app.
 - 🧩 Drop-in replacement for `base64-js` with matching API
 - 🔒 No additional native setup or linking required
 
-> ℹ️ **Heads-up**:
-> Starting with recent versions of **Hermes**, `btoa` and `atob` are **natively available in the JS runtime**.
-> You likely don't need to use the versions provided by this library anymore unless you're running on an older engine or want consistent behavior across platforms.
-> These methods will remain in the package for compatibility but are considered **deprecated**.
-
 ---
 
 ## Installation
@@ -30,6 +23,14 @@ Try the benchmarks in the [example](./example) app.
 ```bash
 npm install react-native-quick-base64
 ```
+
+> [!IMPORTANT]
+> **Requires the New Architecture.** Version `3.0.0`+ is a pure C++ TurboModule and only registers when the app runs with React Native's New Architecture enabled:
+>
+> - Bare React Native: `newArchEnabled=true` (default on RN 0.76+; forced on 0.85+).
+> - Expo: SDK 54+ (New Architecture is default), or SDK 53 with New Architecture explicitly enabled.
+>
+> On the Old Architecture you'll get `TurboModuleRegistry.getEnforcing(...): 'QuickBase64' could not be found`. Enable the New Architecture and rebuild (`cd android && ./gradlew clean`), or pin `react-native-quick-base64@2.2.2` to stay on the Old Architecture.
 
 ---
 
@@ -50,10 +51,10 @@ import { fromByteArray, toByteArray } from 'react-native-quick-base64'
 ### Usage
 
 ```tsx
-import { btoa, atob } from 'react-native-quick-base64'
+import { fromByteArray, toByteArray } from 'react-native-quick-base64'
 
-const base64 = btoa('foo')
-const decoded = atob(base64)
+const base64 = fromByteArray(new TextEncoder().encode('foo'))
+const decoded = new TextDecoder().decode(toByteArray(base64))
 ```
 
 ---
@@ -76,35 +77,15 @@ If `removeLinebreaks` is `true`, all `\n` characters are removed first.
 Converts a byte array into a base64 string.
 If `urlSafe` is `true`, the output uses a URL-safe base64 charset.
 
-### `btoa(data: string): string` ⚠️ Deprecated
-
-Encodes a string into base64 format.
-
-> **Avoid using this unless you're on an older JS engine.**
-> Use `fromByteArray(new TextEncoder().encode(...))` instead for better encoding control.
-
-### `atob(b64: string): string` ⚠️ Deprecated
-
-Decodes a base64 string into a UTF-8 string.
-
-> **Avoid using this unless you're on an older JS engine.**
-> Use `TextDecoder + toByteArray()` for more robust decoding.
-
-### `shim()`
-
-Adds global `btoa` and `atob` functions
-
-```ts
-import { shim } from 'react-native-quick-base64'
-
-shim()
-
-btoa('foo') // available globally
-```
-
 ### `trimBase64Padding(str: string): string`
 
 Removes trailing `=` or `.` padding from base64 or base64url-encoded strings.
+
+> [!NOTE]
+> **Breaking change** (#53):
+> The `btoa`, `atob`, and `shim()` polyfills have been **removed**.
+> Recent versions of **Hermes** provide `btoa` and `atob` natively in the JS runtime, so the polyfills are no longer needed.
+> If you need string ⇄ base64 conversion, use `TextEncoder` / `TextDecoder` together with `fromByteArray` / `toByteArray` (see Usage below).
 
 ---
 

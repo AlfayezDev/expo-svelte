@@ -4,13 +4,13 @@ Object.defineProperty(exports, "__esModule", {
   value: true
 });
 exports.installWorkletsSupport = installWorkletsSupport;
-var _NitroModules = require("../NitroModules");
+var _NativeNitroModules = require("../turbomodule/NativeNitroModules");
 function installWorkletsSupport() {
   try {
     const {
       registerCustomSerializable
     } = require('react-native-worklets');
-    const boxedNitroProxy = _NitroModules.NitroModules.box(_NitroModules.NitroModules);
+    const boxedNitroProxy = _NativeNitroModules.NitroModules.box(_NativeNitroModules.NitroModules);
     registerCustomSerializable({
       name: 'nitro.HybridObject',
       determine(value) {

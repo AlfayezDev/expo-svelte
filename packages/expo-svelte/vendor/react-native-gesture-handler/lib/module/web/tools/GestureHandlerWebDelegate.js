@@ -5,8 +5,10 @@ import { MouseButton } from '../../handlers/gestureHandlerCommon';
 import { State } from '../../State';
 import { tagMessage } from '../../utils';
 import { SingleGestureName } from '../../v3/types';
-import { firstNonContentsView, getEffectiveBoundingRect, hasDisplayContents, isPointerInBounds, isRNSVGElement } from '../utils';
+import { DEFAULT_TOUCH_ACTION, DEFAULT_USER_SELECT } from '../constants';
+import { getEffectiveBoundingRect, hasDisplayContents, isPointerInBounds, isRNSVGElement, viewportToLocal } from '../utils';
 import KeyboardEventManager from './KeyboardEventManager';
+import NodeManager from './NodeManager';
 import PointerEventManager from './PointerEventManager';
 import ScrollEventManager from './ScrollEventManager';
 import WheelEventManager from './WheelEventManager';
@@ -26,15 +28,24 @@ export class GestureHandlerWebDelegate {
     }
     this.gestureHandler = handler;
     this.view = handler.usesNativeOrVirtualDetector() && !isRNSVGElement(viewRef) ? viewRef : findNodeHandle(viewRef);
-    this.defaultViewStyles = {
+
+    // A handler already on this view may have overwritten the styles, so take
+    // the original snapshot from it instead of reading the view.
+    const alreadyAttachedHandler = this.findOtherHandlerOnView(handler => handler.attached);
+    this.defaultViewStyles = alreadyAttachedHandler ? {
+      ...alreadyAttachedHandler.delegate.defaultViewStyles
+    } : {
       userSelect: this.view.style.userSelect,
       touchAction: this.view.style.touchAction
     };
     const shouldSendHoverEvents = handler.name === SingleGestureName.Hover;
+    const shouldSendWheelEvents = handler.name === SingleGestureName.Pan;
     this.eventManagers.push(new PointerEventManager(this.view, shouldSendHoverEvents));
     this.eventManagers.push(new KeyboardEventManager(this.view));
-    this.eventManagers.push(new WheelEventManager(this.view));
     this.eventManagers.push(new ScrollEventManager(this.view));
+    if (shouldSendWheelEvents) {
+      this.eventManagers.push(new WheelEventManager(this.view));
+    }
     this.eventManagers.forEach(manager => this.gestureHandler.attachEventManager(manager));
     this.isInitialized = true;
     this.updateDOM();
@@ -55,6 +66,13 @@ export class GestureHandlerWebDelegate {
   }
   restoreDefaultViewStyles() {
     this.ensureView(this.view);
+
+    // Another enabled handler on this view still needs its styles.
+    const enabledHandler = this.findOtherEnabledHandlerOnView();
+    if (enabledHandler) {
+      enabledHandler.delegate.updateDOM();
+      return;
+    }
     this.setViewStyle('userSelect', this.defaultViewStyles.userSelect);
     this.setViewStyle('webkitUserSelect', this.defaultViewStyles.userSelect);
     this.setViewStyle('touchAction', this.defaultViewStyles.touchAction);
@@ -96,33 +114,10 @@ export class GestureHandlerWebDelegate {
     if (!this.view) {
       throw new Error(tagMessage('Cannot convert coords on a null view'));
     }
-    const localView = this.gestureHandler.usesNativeOrVirtualDetector() ? firstNonContentsView(this.view) : this.view;
-    const rect = getEffectiveBoundingRect(localView);
-    const transform = getComputedStyle(localView).transform;
-    const matrix = transform && transform !== 'none' ? new DOMMatrix(transform) : new DOMMatrix();
-
-    // Zero out translation — it's already reflected in the bounding rect
-    // center, so we only need to invert the rotation+scale part.
-    matrix.e = 0;
-    matrix.f = 0;
-    const inverse = matrix.inverse();
-
-    // Offset from the visual center of the bounding rect
-    const rectCenterX = rect.left + rect.width / 2;
-    const rectCenterY = rect.top + rect.height / 2;
-    const dx = absoluteX - rectCenterX;
-    const dy = absoluteY - rectCenterY;
-
-    // Apply inverse rotation+scale to get local-space offset from center
-    const localOffset = inverse.transformPoint(new DOMPoint(dx, dy));
-
-    // Add back the local center (untransformed dimensions)
-    const localCenterX = localView.offsetWidth / 2;
-    const localCenterY = localView.offsetHeight / 2;
-    return {
-      x: localCenterX + localOffset.x,
-      y: localCenterY + localOffset.y
-    };
+    return viewportToLocal(this.view, {
+      x: absoluteX,
+      y: absoluteY
+    });
   }
   reset() {
     this.eventManagers.forEach(manager => manager.resetManager());
@@ -167,35 +162,52 @@ export class GestureHandlerWebDelegate {
       this.areContextMenuListenersAdded = false;
     }
   }
-  disableContextMenu(e) {
+
+  // Arrow functions, so that each delegate registers its own listener. With a
+  // shared prototype method, handlers on the same view would add one listener
+  // between them, and the first to remove it would remove it for all.
+  disableContextMenu = e => {
     e.preventDefault();
-  }
-  enableContextMenu(e) {
+  };
+  enableContextMenu = e => {
     e.stopPropagation();
-  }
+  };
   setUserSelect() {
-    const userSelect = this.gestureHandler.userSelect;
+    const styleOwner = this.findStyleOwner();
     this.ensureView(this.view);
-    const value = this.gestureHandler.enabled ? userSelect ?? 'none' : this.defaultViewStyles.userSelect;
+    const value = styleOwner ? styleOwner.userSelect ?? DEFAULT_USER_SELECT : this.defaultViewStyles.userSelect;
     this.setViewStyle('userSelect', value);
     this.setViewStyle('webkitUserSelect', value);
   }
   setTouchAction() {
-    const touchAction = this.gestureHandler.touchAction;
+    const styleOwner = this.findStyleOwner();
     this.ensureView(this.view);
-    const value = this.gestureHandler.enabled ? touchAction ?? 'none' : this.defaultViewStyles.touchAction;
+    const value = styleOwner ? styleOwner.touchAction ?? DEFAULT_TOUCH_ACTION : this.defaultViewStyles.touchAction;
     this.setViewStyle('touchAction', value);
     this.setViewStyle('WebkitTouchCallout', value);
   }
+
+  // The handler whose styles the view shows. Handlers sharing a view all write
+  // its styles, so a disabled handler defers to an enabled one and restores
+  // the defaults only when none is left.
+  findStyleOwner() {
+    return this.gestureHandler.enabled ? this.gestureHandler : this.findOtherEnabledHandlerOnView();
+  }
+  findOtherEnabledHandlerOnView() {
+    return this.findOtherHandlerOnView(handler => handler.attached && !!handler.enabled);
+  }
+  findOtherHandlerOnView(predicate) {
+    // The registry holds the concrete handler classes, which NodeManager also
+    // exposes as the interface.
+    return Object.values(NodeManager.nodes).find(handler => handler !== this.gestureHandler && handler.delegate.view === this.view && predicate(handler)) ?? null;
+  }
   setContextMenu() {
-    if (!this.gestureHandler.enabled) {
-      this.removeContextMenuListeners();
-      return;
+    // Enabling and disabling the context menu use different listeners, so
+    // drop the current one before attaching the right one.
+    this.removeContextMenuListeners();
+    if (this.gestureHandler.enabled) {
+      this.addContextMenuListeners();
     }
-    if (!this.wasContextMenuEnabled) {
-      this.removeContextMenuListeners();
-    }
-    this.addContextMenuListeners();
   }
   onEnabledChange() {
     if (!this.isInitialized) {

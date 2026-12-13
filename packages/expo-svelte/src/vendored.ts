@@ -42,13 +42,15 @@ export type VendoredPackage = {
    * CMake module (paths relative to the package).
    */
   android?: {
-    packageImportPath: string;
-    packageInstance: string;
+    packageImportPath: string | null;
+    packageInstance: string | null;
     /** The codegen library's name when the package's own `react-native.config.js` says it and it is not what `codegenConfig.name` or the `react { }` block of `android/build.gradle` have (react-native-animateable-text: `JBAnimatedText`, not the gradle's `JBAnimatedTextCodegen`). It wins over both. */
     libraryName?: string;
     componentDescriptors?: readonly string[];
     cmakeListsPath?: string;
     cxxModule?: { cmakeListsModuleName: string; cmakeListsPath: string; headerName: string };
+    /** True when the package has no Gradle/Java module and links purely through its C++ CMakeLists.txt (`react-native-quick-base64` 3.x). */
+    isPureCxxDependency?: boolean;
   };
   /** The podspec at the package's root (its file name), which autolinking gives to CocoaPods. */
   ios?: { podspec: string };
@@ -65,7 +67,7 @@ export const vendoredPackages: readonly VendoredPackage[] = [
   ...optionalLibraries,
   {
     name: "react-native-nitro-modules",
-    version: "0.35.10",
+    version: "0.37.2",
     android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
     ios: { podspec: "NitroModules.podspec" },
   },
@@ -76,43 +78,57 @@ export const vendoredPackages: readonly VendoredPackage[] = [
     ios: { podspec: "NitroMmkv.podspec" },
   },
   {
-    // The base64 module quick-crypto and its Buffer ask for (`libraryName` QuickBase64 is the `react { }` block of its build.gradle).
+    // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
     name: "react-native-quick-base64",
-    version: "2.2.2",
-    android: { packageImportPath: "import com.reactnativequickbase64.QuickBase64Package;", packageInstance: "new QuickBase64Package()" },
+    version: "3.0.3",
+    android: {
+      packageImportPath: null,
+      packageInstance: null,
+      cmakeListsPath: "android/generated/jni/CMakeLists.txt",
+      cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
+      isPureCxxDependency: true,
+    },
     ios: { podspec: "react-native-quick-base64.podspec" },
   },
   {
     // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
     name: "react-native-quick-crypto",
-    version: "1.1.3",
+    version: "1.1.11",
     android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
     ios: { podspec: "QuickCrypto.podspec" },
   },
   {
     // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
     name: "hermes-intl",
-    version: "0.1.2",
+    version: "0.5.0",
     android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
     ios: { podspec: "HermesIntl.podspec" },
   },
   {
     name: "react-native-gesture-handler",
-    version: "3.3.0",
-    // The one component descriptor and the CMake file its `react-native.config.js` names (`RNGestureHandlerDetector`: the shadow node of `shared/shadowNodes`, and `android/CMakeLists.txt`
-    // builds it with the codegen's); the button and the root view are the codegen's alone and need no registration. `libraryName` is `codegenConfig.name`.
-    android: { packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;", packageInstance: "new RNGestureHandlerPackage()", componentDescriptors: ["RNGestureHandlerDetectorComponentDescriptor"], cmakeListsPath: "android/CMakeLists.txt" },
+    version: "3.5.1",
+    // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
+    android: {
+      packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
+      packageInstance: "new RNGestureHandlerPackage()",
+      componentDescriptors: [
+        "RNGestureHandlerButtonComponentDescriptor",
+        "RNGestureHandlerDetectorComponentDescriptor",
+        "RNGestureHandlerRootViewComponentDescriptor",
+      ],
+      cmakeListsPath: "android/CMakeLists.txt",
+    },
     ios: { podspec: "RNGestureHandler.podspec" },
   },
   {
     name: "react-native-worklets",
-    version: "0.13.0",
+    version: "0.14.1",
     android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
     ios: { podspec: "RNWorklets.podspec" },
   },
   {
     name: "react-native-reanimated",
-    version: "4.7.1",
+    version: "4.8.1",
     // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
     android: {
       packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
@@ -124,7 +140,7 @@ export const vendoredPackages: readonly VendoredPackage[] = [
   },
   {
     name: "react-native-svg",
-    version: "15.16.0",
+    version: "15.16.2",
     // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
     android: {
       packageImportPath: "import com.horcrux.svg.SvgPackage;",
@@ -258,7 +274,7 @@ export function vendoredDependency(vendored: VendoredPackage, platform: LinkPlat
           cxxModuleCMakeListsModuleName: cxx?.cmakeListsModuleName ?? null,
           cxxModuleCMakeListsPath: cxx ? join(directory, cxx.cmakeListsPath) : null,
           cxxModuleHeaderName: cxx?.headerName ?? null,
-          isPureCxxDependency: false,
+          isPureCxxDependency: android.isPureCxxDependency ?? false,
         },
       },
     };

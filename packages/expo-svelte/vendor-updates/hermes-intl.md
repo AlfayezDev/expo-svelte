@@ -1,6 +1,6 @@
 # hermes-intl
 
-- **Current**: 0.1.2
+- **Current**: 0.5.0
 - **Linked**: every app
 - **Upstream**: https://github.com/magrinj/hermes-intl
 - **Copy**: `vendor/hermes-intl/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

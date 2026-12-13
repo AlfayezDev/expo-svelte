@@ -1,86 +1,44 @@
 "use strict";
 
-import { use, useCallback, useEffect, useRef, useState } from 'react';
-import { Worklets } from '../../handlers/gestures/reanimatedWrapper';
+import { use, useCallback } from 'react';
 import { JSResponderContext, updateResponderEventValue } from '../scrollViewInterop';
 import { SingleGestureName } from '../types';
-import { isComposedGesture, isGestureEnabled } from './utils';
-import { getEnabledSharedValues, SHARED_VALUE_OFFSET } from './utils/reanimatedUtils';
-
-// adding 0.5 to not call Math.random and to make sure that listener ID is not an integer to avoid conflicts
-let nextJSResponderContextListenerId = SHARED_VALUE_OFFSET + 0.5;
-function isSupportedGesture(gesture) {
+import { isComposedGesture, maybeUnpackValue } from './utils';
+const ignoreResponderEvent = () => false;
+function isSupportedGesture(gesture, countNativeAsHandled) {
   if (isComposedGesture(gesture)) {
-    return gesture.gestures.some(isSupportedGesture);
+    return gesture.gestures.some(child => isSupportedGesture(child, countNativeAsHandled));
+  }
+  if (maybeUnpackValue(gesture.config.enabled) === false) {
+    return false;
   }
   switch (gesture.type) {
     case SingleGestureName.Tap:
     case SingleGestureName.LongPress:
     case SingleGestureName.Fling:
-    case SingleGestureName.Native:
     case SingleGestureName.Hover:
       return true;
+    case SingleGestureName.Native:
+      return countNativeAsHandled && gesture.config.countNativeAsHandled !== false;
     default:
       return false;
   }
 }
-export function useJSResponderHandler(gesture) {
+export function useJSResponderHandler(gesture,
+// Whether a tap on a Native gesture counts as handled. Scrollers and other
+// non-tap-targets turn it off so touching them doesn't keep the keyboard open.
+countNativeAsHandled = true) {
   const jsResponderContext = use(JSResponderContext);
-  const [enabledSharedValueRevision, setEnabledSharedValueRevision] = useState(0);
-  const listenerIdRef = useRef(null);
-  if (listenerIdRef.current === null) {
-    listenerIdRef.current = nextJSResponderContextListenerId++;
-  }
-  useEffect(() => {
-    const enabledSharedValues = getEnabledSharedValues(gesture);
-    if (Worklets === undefined || enabledSharedValues.length === 0) {
-      return;
-    }
-    const listenerId = listenerIdRef.current;
-    if (listenerId === null) {
-      return;
-    }
-    const {
-      scheduleOnUI,
-      scheduleOnRN
-    } = Worklets;
-    const notifyEnabledChanged = () => {
-      setEnabledSharedValueRevision(revision => revision + 1);
-    };
-    const attachListeners = (sharedValues, id, notify) => {
-      'worklet';
 
-      const listener = () => {
-        scheduleOnRN(notify);
-      };
-      for (const sharedValue of sharedValues) {
-        sharedValue.addListener(id, listener);
-      }
-    };
-    const detachListeners = (sharedValues, id) => {
-      'worklet';
-
-      for (const sharedValue of sharedValues) {
-        sharedValue.removeListener(id);
-      }
-    };
-    scheduleOnUI(attachListeners, enabledSharedValues, listenerId, notifyEnabledChanged);
-    return () => {
-      scheduleOnUI(detachListeners, enabledSharedValues, listenerId);
-    };
-  }, [gesture]);
-  const shouldHandleJSResponderEvent = useCallback(() => {
-    void enabledSharedValueRevision;
-    return isGestureEnabled(gesture) && isSupportedGesture(gesture);
-  }, [enabledSharedValueRevision, gesture]);
+  // `enabled` is read when the touch starts, so a SharedValue is always current
   const handleStartShouldSetResponder = useCallback(() => {
-    if (shouldHandleJSResponderEvent()) {
+    if (gesture !== undefined && isSupportedGesture(gesture, countNativeAsHandled)) {
       updateResponderEventValue(jsResponderContext, true);
     }
     return false;
-  }, [jsResponderContext, shouldHandleJSResponderEvent]);
+  }, [jsResponderContext, gesture, countNativeAsHandled]);
   return {
-    handleStartShouldSetResponder: jsResponderContext == null ? () => false : handleStartShouldSetResponder
+    handleStartShouldSetResponder: jsResponderContext == null ? ignoreResponderEvent : handleStartShouldSetResponder
   };
 }
 //# sourceMappingURL=useJSResponderHandler.js.map

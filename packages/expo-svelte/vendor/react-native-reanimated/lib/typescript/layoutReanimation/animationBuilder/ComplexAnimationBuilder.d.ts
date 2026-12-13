@@ -18,7 +18,7 @@ export declare class AnimationConfigBuilder extends BaseAnimationBuilder {
     dampingRatioV?: number;
     massV?: number;
     stiffnessV?: number;
-    overshootClampingV?: number;
+    overshootClampingV?: boolean;
     energyThresholdV?: number;
     static createInstance: <T extends typeof BaseAnimationBuilder>(this: T) => InstanceType<T>;
     /**
@@ -96,8 +96,8 @@ export declare class AnimationConfigBuilder extends BaseAnimationBuilder {
      * @param overshootClamping - Whether a spring can bounce over the final
      *   position.
      */
-    static overshootClamping<T extends AnimationConfigBuilderClass>(this: T, overshootClamping: number): InstanceType<T>;
-    overshootClamping(overshootClamping: number): this;
+    static overshootClamping<T extends AnimationConfigBuilderClass>(this: T, overshootClamping: boolean): InstanceType<T>;
+    overshootClamping(overshootClamping: boolean): this;
     /**
      * @deprecated Use {@link energyThreshold} instead. This method currently does
      *   nothing and will be removed in the upcoming major version.

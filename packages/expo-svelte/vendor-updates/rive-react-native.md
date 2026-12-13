@@ -1,6 +1,6 @@
 # rive-react-native
 
-- **Current**: 9.7.1
+- **Current**: 9.8.6
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/rive-app/rive-react-native
 - **Copy**: `vendor/rive-react-native/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

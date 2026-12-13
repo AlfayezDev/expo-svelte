@@ -1,6 +1,7 @@
 'use strict';
 
 import { IS_JEST } from './platformChecker';
+import { mockedRequestAnimationFrame } from "./runLoop/uiRuntime/mockedRequestAnimationFrame.js";
 export function scheduleOnUI(worklet, ...args) {
   enqueueUI(worklet, args);
 }
@@ -20,6 +21,9 @@ export function runOnJS(fun) {
 }
 export function scheduleOnRN(fun, ...args) {
   queueMicrotask(args.length ? () => fun(...args) : fun);
+}
+export function runOnRNSync(fun, ...args) {
+  return fun(...args);
 }
 export function runOnUIAsync(worklet, ...args) {
   return new Promise((resolve, reject) => {
@@ -57,6 +61,17 @@ function flushUIQueue() {
       }
     }
   });
+}
+
+// is-tree-shakable-suppress
+if (!globalThis.requestAnimationFrame) {
+  /**
+   * Server-side rendering evaluates web code in environments without
+   * `requestAnimationFrame`, such as Node.js. Work scheduled there, for example
+   * at module scope, falls back to a timer instead of throwing from a
+   * microtask.
+   */
+  globalThis.requestAnimationFrame = mockedRequestAnimationFrame;
 }
 function drainUIQueue(queue) {
   while (queue.length > offset) {

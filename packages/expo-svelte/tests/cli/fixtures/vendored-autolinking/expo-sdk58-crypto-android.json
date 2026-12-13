@@ -24,16 +24,16 @@
     "platforms": {
       "android": {
         "sourceDir": "$PACKAGE/android",
-        "packageImportPath": "import com.reactnativequickbase64.QuickBase64Package;",
-        "packageInstance": "new QuickBase64Package()",
+        "packageImportPath": null,
+        "packageInstance": null,
         "buildTypes": [],
-        "libraryName": "QuickBase64",
+        "libraryName": "QuickBase64Spec",
         "componentDescriptors": [],
-        "cmakeListsPath": "$PACKAGE/android/build/generated/source/codegen/jni/CMakeLists.txt",
-        "cxxModuleCMakeListsModuleName": null,
-        "cxxModuleCMakeListsPath": null,
-        "cxxModuleHeaderName": null,
-        "isPureCxxDependency": false
+        "cmakeListsPath": "$PACKAGE/android/generated/jni/CMakeLists.txt",
+        "cxxModuleCMakeListsModuleName": "react-native-quick-base64",
+        "cxxModuleCMakeListsPath": "$PACKAGE/android/CMakeLists.txt",
+        "cxxModuleHeaderName": "QuickBase64Impl",
+        "isPureCxxDependency": true
       }
     }
   },

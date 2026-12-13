@@ -2,6 +2,8 @@
 
 export function setupRequestAnimationFrame() {
   'worklet';
+  const UNREPORTABLE_ERROR_MESSAGE =
+    '[Worklets] A requestAnimationFrame callback threw a value that cannot be reported.';
 
   let queuedCallbacks: ((timestamp: number) => void)[] = [];
   let queuedCallbacksBegin = 0;
@@ -13,6 +15,9 @@ export function setupRequestAnimationFrame() {
 
   let queuedFinalizers: (() => void)[] = [];
 
+  let frameRequested = false;
+  let isFlushing = false;
+
   function executeQueue(timestamp: number) {
     flushedCallbacks = queuedCallbacks;
     queuedCallbacks = [];
@@ -21,32 +26,97 @@ export function setupRequestAnimationFrame() {
     flushedCallbacksEnd = queuedCallbacksEnd;
     queuedCallbacksBegin = queuedCallbacksEnd;
 
+    const errors: unknown[] = [];
     if (flushedCallbacks.length > 0) {
       for (const callback of flushedCallbacks) {
-        callback(timestamp);
-        globalThis.__drainMicrotasks();
+        try {
+          callback(timestamp);
+        } catch (error) {
+          errors.push(error);
+        }
+        drainMicrotasks(errors);
       }
     } else {
-      globalThis.__drainMicrotasks();
+      drainMicrotasks(errors);
     }
-
     flushedCallbacksBegin = flushedCallbacksEnd;
+    flushedCallbacks = [];
 
     const finalizers = queuedFinalizers;
     queuedFinalizers = [];
-    for (const finalizer of finalizers) {
-      finalizer();
+    let finalizerIndex = 0;
+    try {
+      for (; finalizerIndex < finalizers.length; finalizerIndex++) {
+        finalizers[finalizerIndex]();
+      }
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      if (finalizerIndex < finalizers.length) {
+        queuedFinalizers = finalizers
+          .slice(finalizerIndex + 1)
+          .concat(queuedFinalizers);
+      }
+    }
+    drainMicrotasks(errors);
+
+    throwErrors(errors);
+  }
+
+  function drainMicrotasks(errors: unknown[]) {
+    for (;;) {
+      try {
+        globalThis.__drainMicrotasks();
+        return;
+      } catch (error) {
+        errors.push(error);
+      }
     }
   }
 
-  // expo-svelte patch: a native frame is requested only while something waits for one. The upstream loop re-requests the
-  // next frame from every `nativeFlushQueue`, forever, so once the UI runtime exists the main thread runs a Choreographer
-  // callback, a JNI call and a Hermes call on every frame (0.3 to 0.45 ms on a Galaxy A16 at 90 Hz) with an empty queue.
-  let frameRequested = false;
-  function requestFrame() {
-    if (!frameRequested) {
-      frameRequested = true;
-      globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+  function throwErrors(errors: unknown[]) {
+    if (errors.length === 0) {
+      return;
+    }
+    for (let i = 1; i < errors.length; i++) {
+      reportError(errors[i]);
+    }
+    throw errors[0];
+  }
+
+  function reportError(error: unknown) {
+    try {
+      const { message, stack, name } = describeError(error);
+      globalThis.__workletsModuleProxy.reportFatalErrorOnJS(
+        message,
+        stack,
+        name
+      );
+    } catch {
+      globalThis.__workletsModuleProxy.reportFatalErrorOnJS(
+        UNREPORTABLE_ERROR_MESSAGE,
+        '',
+        'Error'
+      );
+    }
+  }
+
+  function describeError(error: unknown) {
+    if (error instanceof Error) {
+      return {
+        message: typeof error.message === 'string' ? error.message : '',
+        stack: typeof error.stack === 'string' ? error.stack : '',
+        name: typeof error.name === 'string' ? error.name : 'Error',
+      };
+    }
+    return { message: describeThrownValue(error), stack: '', name: 'Error' };
+  }
+
+  function describeThrownValue(value: unknown): string {
+    try {
+      return String(value);
+    } catch {
+      return Object.prototype.toString.call(value);
     }
   }
 
@@ -71,32 +141,36 @@ export function setupRequestAnimationFrame() {
     }
   }
 
-  function nativeFlushQueue(timestamp: number) {
-    frameRequested = false;
-    flushQueue(timestamp);
-
-    /* Schedule next frame only if a callback or finalizer was queued during this one */
-    if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
-      requestFrame();
-    }
+  function requestAnimationFrameFinalizer(callback: () => void) {
+    queuedFinalizers.push(callback);
+    requestFrame();
   }
 
-  function flushQueue(timestamp: number) {
+  function requestFrame() {
+    if (frameRequested || isFlushing) {
+      return;
+    }
+    frameRequested = true;
+    globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+  }
+
+  function nativeFlushQueue(timestamp: number) {
+    frameRequested = false;
+    isFlushing = true;
     globalThis.__frameTimestamp = timestamp;
-    executeQueue(timestamp);
-    globalThis.__frameTimestamp = undefined;
+    try {
+      executeQueue(timestamp);
+    } finally {
+      globalThis.__frameTimestamp = undefined;
+      isFlushing = false;
+      if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
+        requestFrame();
+      }
+    }
   }
 
   globalThis.requestAnimationFrame = requestAnimationFrame;
   globalThis.cancelAnimationFrame =
     cancelAnimationFrame as typeof globalThis.cancelAnimationFrame;
-  globalThis.requestAnimationFrameFinalizer = (callback: () => void) => {
-    queuedFinalizers.push(callback);
-    requestFrame();
-  };
-
-  // TODO: Remove it after support for Reanimated 4.3 is dropped.
-  globalThis.__flushAnimationFrame = (eventTimestamp: number) => {
-    flushQueue(eventTimestamp);
-  };
+  globalThis.requestAnimationFrameFinalizer = requestAnimationFrameFinalizer;
 }

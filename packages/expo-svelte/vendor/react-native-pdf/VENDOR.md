@@ -1,11 +1,11 @@
-# react-native-pdf 7.0.3 (vendored)
+# react-native-pdf 7.0.5 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-pdf@7.0.3 --exclude android/.gradle --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-pdf@7.0.5 --exclude android/.gradle --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `react-native-pdf` 7.0.3 on npm, repository https://github.com/wonday/react-native-pdf
-- Tarball: `npm pack react-native-pdf@7.0.3`, 95355 bytes, 63 files
-- Integrity (npm's `dist.integrity`): `sha512-zDtF6CGXPAfGptQZqX7LQK3CVQrIGsD+rYuBnMK0sVmd8mrq7ciwmWXINT+d92emMtZ7+PLnx1IQZIdsh0fphA==`
-- sha256: `1281cb8b102b7875cb3408c8c27966b20d7443a6856a9ce2c50b1d7578f73804`
+- Upstream: `react-native-pdf` 7.0.5 on npm, repository https://github.com/wonday/react-native-pdf
+- Tarball: `npm pack react-native-pdf@7.0.5`, 99793 bytes, 82 files
+- Integrity (npm's `dist.integrity`): `sha512-Dho2k2TKmplmd7XGgfW+rMAInaw6Pf6g88BSYPX423b/fCzLB5K/h+YaoW+YRUhtWO/cJ4EEnz5uD3RwwigDPQ==`
+- sha256: `e18520391dd7acb645f9fc189529938564c73990a9912dbdd37bab3d2510edc3`
 - License: `LICENSE` from the tarball, sha256 `f1d53dc2a77870c9890a727009cbcf1f7c886a3932cfbf090304b9e7f2a6b000`
 
 ## Left out

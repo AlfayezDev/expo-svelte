@@ -50,6 +50,15 @@ describe("`crypto` and `node:crypto` are react-native-quick-crypto", () => {
     expect(resolveFrom(stubbed, library, "crypto")).toBe(stub);
     expect(resolveFrom(stubbed, library, "node:crypto")).toBe(stub);
   });
+
+  test("a package-level react-native/browser alias (like @craftzdog/react-native-buffer mapping base64-js -> react-native-quick-base64) redirects to the vendored copy", () => {
+    const bufferOrigin = join(root, "node_modules/@craftzdog/react-native-buffer/index.js");
+    const aliasResolver: RealResolver = (_context, moduleName) =>
+      moduleName === "base64-js"
+        ? { type: "sourceFile", filePath: join(root, "node_modules/.pnpm/react-native-quick-base64@3.0.3/node_modules/react-native-quick-base64/lib/module/index.js") }
+        : { type: "sourceFile", filePath: `/real/${moduleName}` };
+    expect(resolveWith(config, bufferOrigin, "base64-js", aliasResolver)).toBe(join(vendored("react-native-quick-base64"), "lib/module/index.js"));
+  });
 });
 
 describe("the React Native shim of the packages `crypto` and `localStorage` are made of", () => {
@@ -98,7 +107,7 @@ describe("the React Native shim of the packages `crypto` and `localStorage` are 
     // Not empty: this reads the packages' sources, and a layout change that made it read none would pass for nothing.
     expect(imported["react-native-nitro-modules"]).toContain("TurboModuleRegistry");
     expect(imported["react-native-mmkv"]).toContain("Platform");
-    expect(imported["react-native-quick-base64"]).toEqual(["NativeModules"]);
+    expect(imported["react-native-quick-base64"]).toEqual(["TurboModuleRegistry"]);
     for (const [name, names] of Object.entries(imported)) for (const item of names) expect(exported.has(item), `${name} imports ${item} from react-native, which the shim does not export`).toBe(true);
   });
 });

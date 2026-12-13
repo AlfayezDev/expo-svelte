@@ -1,4 +1,2 @@
-export declare const createReactDOMStyle: (style: any) => any;
-export declare const createTransformValue: (transform: any) => any;
-export declare const createTextShadowValue: (style: any) => void | string;
+export declare const createReactDOMStyle: (style: Record<string, unknown>, writingDirection?: "ltr" | "rtl") => Record<string, unknown>;
 //# sourceMappingURL=webUtils.d.ts.map

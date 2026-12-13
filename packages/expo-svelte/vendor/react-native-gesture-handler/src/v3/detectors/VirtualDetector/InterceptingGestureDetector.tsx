@@ -6,8 +6,11 @@ import type {
   UserSelect,
 } from '../../../handlers/gestureHandlerCommon';
 import { Reanimated } from '../../../handlers/gestures/reanimatedWrapper';
+import { getModuleId } from '../../../moduleId';
 import { tagMessage } from '../../../utils';
+import { useJSResponderHandler } from '../../hooks/useJSResponderHandler';
 import { isComposedGesture } from '../../hooks/utils/relationUtils';
+import { warnIfNativeGestureWrapsNativeWrapper } from '../../nativeWrapperGuard';
 import type {
   DetectorCallbacks,
   GestureHandlerEventWithHandlerData,
@@ -54,6 +57,12 @@ export function InterceptingGestureDetector<
   TExtendedHandlerData
 >) {
   useEnsureGestureHandlerRootView();
+  // A Native gesture here belongs to the container hosting virtual children
+  // (a scroller, a pager), not to a tap target
+  const { handleStartShouldSetResponder } = useJSResponderHandler(
+    gesture,
+    false
+  );
 
   const [virtualChildren, setVirtualChildren] = useState<Set<VirtualChild>>(
     () => new Set()
@@ -226,6 +235,7 @@ export function InterceptingGestureDetector<
     Reanimated?.useComposedEventHandler(reanimatedEvents);
 
   ensureNativeDetectorComponent(NativeDetectorComponent);
+  warnIfNativeGestureWrapsNativeWrapper(gesture, children);
 
   useGestureRelationsUpdater(gesture);
 
@@ -298,9 +308,12 @@ export function InterceptingGestureDetector<
             : undefined
         }
         handlerTags={handlerTags}
+        // Capture phase: a bubble-phase handler returning `false` makes
+        // testing-library treat presses on the children as declined (#4689)
+        onStartShouldSetResponderCapture={handleStartShouldSetResponder}
         style={nativeDetectorStyles.detector}
         virtualChildren={strippedVirtualChildren}
-        moduleId={globalThis._RNGH_MODULE_ID}>
+        moduleId={getModuleId()}>
         {children}
       </NativeDetectorComponent>
     </InterceptingDetectorContext>

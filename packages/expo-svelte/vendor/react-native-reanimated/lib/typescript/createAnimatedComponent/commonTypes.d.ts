@@ -10,11 +10,12 @@ export interface AnimatedProps extends Record<string, unknown> {
     initial?: SharedValue<StyleProps>;
     styleUpdaterContainer?: StyleUpdaterContainer;
 }
+export type AnimatableDOMElement = HTMLElement | SVGElement;
 export interface ViewInfo {
     viewTag: number | AnimatedComponentRef | HTMLElement | null;
     shadowNodeWrapper: ShadowNodeWrapper | null;
     reactViewName?: string;
-    DOMElement?: HTMLElement | null;
+    DOMElement?: AnimatableDOMElement | null;
 }
 export interface IInlinePropManager {
     attachInlineProps(animatedComponent: React.Component<unknown, unknown>, viewInfo: ViewInfo): void;
@@ -37,7 +38,7 @@ export interface IJSPropsUpdater {
 export interface INativeEventsManager {
     attachEvents(): void;
     detachEvents(): void;
-    updateEvents(prevProps: AnimatedComponentProps<InitialComponentProps>): void;
+    updateEvents(prevProps?: AnimatedComponentProps<InitialComponentProps>): void;
 }
 export type LayoutAnimationStaticContext = {
     presetName: string;
@@ -66,6 +67,11 @@ export interface IAnimatedComponentInternalBase {
     _componentRef: AnimatedComponentRef | HTMLElement | null;
     _viewInfo?: ViewInfo;
     /**
+     * Re-resolves `getAnimatableRef()` of the wrapped component so event
+     * registration follows the host instance it currently points at.
+     */
+    _refreshComponentRef: () => void;
+    /**
      * Resolves the tag of the host view backing this component. Used for Layout
      * Animations, Animated Styles and event registration.
      */
@@ -90,7 +96,7 @@ export interface IAnimatedComponentInternal extends IAnimatedComponentInternalBa
     _NativeEventsManager?: INativeEventsManager;
     context: React.ContextType<typeof SkipEnteringContext>;
     setNativeProps: (props: StyleProps) => void;
-    _syncStylePropsBackToReact: (props: StyleProps) => void;
+    _syncStylePropsBackToReact: (props: StyleProps, style: StyleProps) => void;
 }
 export type NestedArray<T> = T | NestedArray<T>[];
 export type AnyComponent = React.ComponentType<any>;

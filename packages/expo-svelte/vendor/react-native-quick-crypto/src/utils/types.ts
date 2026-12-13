@@ -271,6 +271,12 @@ export type SubtleAlgorithm = {
   saltLength?: number;
   public?: CryptoKey;
   info?: BufferLike;
+  // Ed448 / ML-DSA signature context
+  context?: BufferLike;
+  // AEAD / AES-CBC / AES-CTR parameters surfaced here so callers (e.g.
+  // Subtle.supports) can pass a single union without per-algorithm casts.
+  iv?: BufferLike;
+  counter?: BufferLike;
   // Argon2 parameters
   nonce?: BufferLike;
   parallelism?: number;
@@ -467,6 +473,7 @@ export type KeyPairKey =
   | string
   | KeyObject
   | KeyObjectHandle
+  | JWK
   | CryptoKey
   | undefined;
 
@@ -551,6 +558,18 @@ export type CipherOFBType = 'aes-128-ofb' | 'aes-192-ofb' | 'aes-256-ofb';
 
 export type KeyObjectHandle = KeyObjectHandleType;
 
+// Raw JSI factory methods: brand checks and callback attachment precede admission.
+export interface SlhDsaPrivateKeyFactoryHandle extends KeyObjectHandleType {
+  importSlhDsaRawPrivateKey(
+    variant: string,
+    key: ArrayBuffer,
+  ): Promise<KeyObjectHandle>;
+  importSlhDsaRawSeed(
+    variant: string,
+    key: ArrayBuffer,
+  ): Promise<KeyObjectHandle>;
+}
+
 export type RawDiffieHellmanKeyInput = {
   key: ArrayBuffer | ArrayBufferView | string;
   format: 'raw-public' | 'raw-private' | 'raw-seed';
@@ -595,6 +614,7 @@ export type Operation =
   | 'decapsulateBits'
   | 'encapsulateKey'
   | 'decapsulateKey'
+  | 'digest'
   | 'get key length';
 
 export interface KeyPairOptions {

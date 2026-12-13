@@ -1,6 +1,6 @@
 'use strict';
 
-import { createSerializable, createWorkletRuntime as createWorkletRuntimeFromWorklets, executeOnUIRuntimeSync as executeOnUIRuntimeSyncFromWorklets, isWorkletFunction as isWorkletFunctionFromWorklets, runOnJS as runOnJSFromWorklets, runOnRuntime as runOnRuntimeFromWorklets, runOnUI as runOnUIFromWorklets } from 'react-native-worklets';
+import { logger } from "./common/index.js";
 
 /**
  * @deprecated Please use [`createSerializable` from
@@ -11,14 +11,16 @@ import { createSerializable, createWorkletRuntime as createWorkletRuntimeFromWor
  *   guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/migration-from-3.x/)
  *   for more details.
  */
-export const makeShareableCloneRecursive = createSerializable;
+export const makeShareableCloneRecursive = value => value;
 
 /**
  * @deprecated Please import [`createWorkletRuntime` directly from
  *   `react-native-worklets`](https://docs.swmansion.com/react-native-worklets/docs/threading/createWorkletRuntime/)
  *   instead of `react-native-reanimated`.
  */
-export const createWorkletRuntime = createWorkletRuntimeFromWorklets;
+export const createWorkletRuntime = () => {
+  throw new Error('[Reanimated] `createWorkletRuntime` is not supported on web.');
+};
 
 /**
  * @deprecated Please use [`runOnUISync` from
@@ -29,7 +31,9 @@ export const createWorkletRuntime = createWorkletRuntimeFromWorklets;
  *   guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/migration-from-3.x/)
  *   for more details.
  */
-export const executeOnUIRuntimeSync = executeOnUIRuntimeSyncFromWorklets;
+export const executeOnUIRuntimeSync = () => {
+  throw new Error('[Reanimated] `executeOnUIRuntimeSync` is not supported on web.');
+};
 
 /**
  * @deprecated Please use [`scheduleOnRN` from
@@ -40,7 +44,7 @@ export const executeOnUIRuntimeSync = executeOnUIRuntimeSyncFromWorklets;
  *   guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/migration-from-3.x/)
  *   for more details.
  */
-export const runOnJS = runOnJSFromWorklets;
+export const runOnJS = fun => (...args) => queueMicrotask(() => fun(...args));
 
 /**
  * @deprecated Please use [`scheduleOnUI` from
@@ -51,7 +55,12 @@ export const runOnJS = runOnJSFromWorklets;
  *   guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/migration-from-3.x/)
  *   for more details.
  */
-export const runOnUI = runOnUIFromWorklets;
+export const runOnUI = worklet => (...args) => {
+  uiJobs.push(() => worklet(...args));
+  if (uiJobs.length === 1) {
+    queueMicrotask(flushUIJobs);
+  }
+};
 
 /**
  * @deprecated Please use [`scheduleOnRuntime` from
@@ -62,7 +71,9 @@ export const runOnUI = runOnUIFromWorklets;
  *   guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/migration-from-3.x/)
  *   for more details.
  */
-export const runOnRuntime = runOnRuntimeFromWorklets;
+export const runOnRuntime = () => {
+  throw new Error('[Reanimated] `runOnRuntime` is not supported on web.');
+};
 
 /**
  * @deprecated Please import `WorkletRuntime` directly from
@@ -74,5 +85,22 @@ export const runOnRuntime = runOnRuntimeFromWorklets;
  *   `react-native-worklets`](https://docs.swmansion.com/react-native-worklets/docs/utility/isWorkletFunction/)
  *   instead of `react-native-reanimated`.
  */
-export const isWorkletFunction = isWorkletFunctionFromWorklets;
+export const isWorkletFunction = value => typeof value === 'function' && !!value.__workletHash;
+let uiJobs = [];
+function flushUIJobs() {
+  const jobs = uiJobs;
+  uiJobs = [];
+  requestAnimationFrame(() => {
+    for (const job of jobs) {
+      runUIJob(job);
+    }
+  });
+}
+function runUIJob(job) {
+  try {
+    job();
+  } catch (error) {
+    logger.error(error instanceof Error ? error.stack ?? error.message : String(error));
+  }
+}
 //# sourceMappingURL=workletFunctions.js.map

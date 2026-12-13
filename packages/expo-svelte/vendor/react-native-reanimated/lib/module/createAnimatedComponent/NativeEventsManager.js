@@ -8,28 +8,35 @@ export class NativeEventsManager {
   #managedComponent;
   #componentOptions;
   #eventViewTag = -1;
+  #registeredProps;
   constructor(component, options) {
     this.#managedComponent = component;
+    this.#registeredProps = component.props;
     this.#componentOptions = options;
     this.#eventViewTag = this.getEventViewTag();
   }
   attachEvents() {
-    executeForEachEventHandler(this.#managedComponent.props, (key, handler) => {
+    this.#registeredProps = this.#managedComponent.props;
+    if (this.#eventViewTag === -1) {
+      return;
+    }
+    executeForEachEventHandler(this.#registeredProps, (key, handler) => {
       handler.registerForEvents(this.#eventViewTag, key);
     });
   }
   detachEvents() {
-    executeForEachEventHandler(this.#managedComponent.props, (_key, handler) => {
-      handler.unregisterFromEvents(this.#eventViewTag);
+    executeForEachEventHandler(this.#registeredProps, (key, handler) => {
+      handler.unregisterFromEvents(this.#eventViewTag, key);
     });
   }
-  updateEvents(prevProps) {
+  updateEvents(prevProps = this.#registeredProps) {
+    this.#registeredProps = this.#managedComponent.props;
     const computedEventTag = this.getEventViewTag(true);
     // If the event view tag changes, we need to completely re-mount all events
     if (this.#eventViewTag !== computedEventTag) {
       // Remove all bindings from previous props that ran on the old viewTag
-      executeForEachEventHandler(prevProps, (_key, handler) => {
-        handler.unregisterFromEvents(this.#eventViewTag);
+      executeForEachEventHandler(prevProps, (key, handler) => {
+        handler.unregisterFromEvents(this.#eventViewTag, key);
       });
       // We don't need to unregister from current (new) props, because their events weren't registered yet
       // Replace the view tag
@@ -38,21 +45,17 @@ export class NativeEventsManager {
       this.attachEvents();
       return;
     }
+    if (this.#eventViewTag === -1) {
+      return;
+    }
     executeForEachEventHandler(prevProps, (key, prevHandler) => {
-      const newProp = this.#managedComponent.props[key];
-      if (!newProp) {
-        // Prop got deleted
-        prevHandler.unregisterFromEvents(this.#eventViewTag);
-      } else if (isWorkletEventHandler(newProp) && newProp.workletEventHandler !== prevHandler) {
-        // Prop got changed
-        prevHandler.unregisterFromEvents(this.#eventViewTag);
-        newProp.workletEventHandler.registerForEvents(this.#eventViewTag);
+      if (workletEventHandlerOf(this.#registeredProps[key]) !== prevHandler) {
+        prevHandler.unregisterFromEvents(this.#eventViewTag, key);
       }
     });
-    executeForEachEventHandler(this.#managedComponent.props, (key, handler) => {
-      if (!prevProps[key]) {
-        // Prop got added
-        handler.registerForEvents(this.#eventViewTag);
+    executeForEachEventHandler(this.#registeredProps, (key, handler) => {
+      if (workletEventHandlerOf(prevProps[key]) !== handler) {
+        handler.registerForEvents(this.#eventViewTag, key);
       }
     });
   }
@@ -94,9 +97,6 @@ export class NativeEventsManager {
     return findHostInstance(this.#managedComponent)?.__nativeTag ?? findNodeHandle(componentAnimatedRef) ?? -1;
   }
 }
-function isWorkletEventHandler(prop) {
-  return has('workletEventHandler', prop) && prop.workletEventHandler instanceof WorkletEventHandler;
-}
 function executeForEachEventHandler(props, callback) {
   for (const key in props) {
     const prop = props[key];
@@ -104,5 +104,11 @@ function executeForEachEventHandler(props, callback) {
       callback(key, prop.workletEventHandler);
     }
   }
+}
+function workletEventHandlerOf(prop) {
+  return isWorkletEventHandler(prop) ? prop.workletEventHandler : undefined;
+}
+function isWorkletEventHandler(prop) {
+  return has('workletEventHandler', prop) && prop.workletEventHandler instanceof WorkletEventHandler;
 }
 //# sourceMappingURL=NativeEventsManager.js.map

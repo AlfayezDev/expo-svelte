@@ -13,12 +13,16 @@ const require = createRequire(import.meta.url);
 const svelte = dirname(require.resolve("svelte/package.json"));
 
 test("every named reference of Svelte's copy of the spec's table decodes to its character, with and without the semicolon as HTML allows", async () => {
-  const { default: svelteEntities } = (await import(pathToFileURL(resolve(svelte, "src/compiler/phases/1-parse/utils/entities.js")).href)) as { default: Record<string, number> };
+  const { default: svelteEntities } = (await import(pathToFileURL(resolve(svelte, "src/compiler/phases/1-parse/utils/entities.js")).href)) as { default: Record<string, number | number[]> };
   const names = Object.keys(svelteEntities);
   expect(names.length).toBe(2231);
   expect(NAMED.split(",").length + LEGACY.split(" ").length).toBe(names.length);
-  for (const name of names) expect(decodeEntities(`&${name}`).codePointAt(0), name).toBe(svelteEntities[name]);
-  // A name of two code points has both (Svelte's copy keeps the first).
+  for (const name of names) {
+    const entry = svelteEntities[name]!;
+    const expected = String.fromCodePoint(...(Array.isArray(entry) ? entry : [entry]));
+    expect(decodeEntities(`&${name}`), name).toBe(expected);
+  }
+  // A name of two code points has both.
   expect(decodeEntities("&NotEqualTilde;")).toBe("\u2242\u0338");
   expect(decodeEntities("&fjlig;")).toBe("fj");
 });

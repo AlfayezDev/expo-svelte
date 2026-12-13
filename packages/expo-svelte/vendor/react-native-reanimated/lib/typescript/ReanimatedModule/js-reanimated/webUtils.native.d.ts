@@ -1,4 +1,2 @@
-export declare let createReactDOMStyle: (style: any) => any;
-export declare let createTransformValue: (transform: any) => any;
-export declare let createTextShadowValue: (style: any) => void | string;
+export declare let createReactDOMStyle: ((style: Record<string, unknown>, writingDirection?: 'ltr' | 'rtl') => Record<string, unknown>) | undefined;
 //# sourceMappingURL=webUtils.native.d.ts.map

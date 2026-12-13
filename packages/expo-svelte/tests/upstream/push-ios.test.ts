@@ -17,12 +17,12 @@ const expoFactory = read("expo/ios/Expo/ExpoReactNativeFactory.swift");
 const expoRootViewFactory = read("expo/ios/ExpoObjC/AppDelegates/EXReactRootViewFactory.mm");
 const expoAppDelegate = read("expo/ios/Expo/ExpoAppDelegate.swift");
 const expoSceneDelegate = read("expo/ios/Expo/ExpoAppSceneDelegate.swift");
-const subscriberManager = read("expo-modules-core/ios/AppDelegates/ExpoAppDelegateSubscriberManager.swift");
-const subscriberProtocol = read("expo-modules-core/ios/AppDelegates/ExpoAppDelegateSubscriber.swift");
-const module = read("expo-modules-core/ios/Core/Modules/Module.swift");
-const promise = read("expo-modules-core/ios/Core/Promise.swift");
-const observing = read("expo-modules-core/ios/Core/Events/EventObservingDefinition.swift");
-const observingFactories = read("expo-modules-core/ios/Api/Factories/ObjectFactories.swift");
+const subscriberManager = read("expo-modules-core/ios/ExpoModulesCore/AppDelegates/ExpoAppDelegateSubscriberManager.swift");
+const subscriberProtocol = read("expo-modules-core/ios/ExpoModulesCore/AppDelegates/ExpoAppDelegateSubscriber.swift");
+const module = read("expo-modules-core/ios/ExpoModulesCore/Core/Modules/Module.swift");
+const promise = read("expo-modules-core/ios/ExpoModulesCore/Core/Promise.swift");
+const observing = read("expo-modules-core/ios/ExpoModulesCore/Core/Events/EventObservingDefinition.swift");
+const observingFactories = read("expo-modules-core/ios/ExpoModulesCore/Api/Factories/ObjectFactories.swift");
 const emitter = read("expo-modules-core/common/cpp/EventEmitter.cpp");
 
 describe("a launch in the background can start the React host without a screen, and a later start makes the screen on that host (rule 2)", () => {
@@ -56,7 +56,7 @@ describe("a launch in the background can start the React host without a screen, 
   });
 
   test("Expo's root view factory is the one the host starts on: its bundle URL (the update the library's handler chose) is the host's provider, and a view made later reuses the host", () => {
-    expect(expoRootViewFactory).toContain("return [((id<EXReactDelegateProtocol>)self.reactDelegate) bundleURL] ?: [super bundleURL];");
+    expect(expoRootViewFactory).toContain("return [((id<EXReactDelegateProtocol>)strongSelf.reactDelegate) bundleURL] ?: strongSelf.fallbackBundleURLBlock();");
     expect(rootViewFactory).toContain("[reactHost setBundleURLProvider:^NSURL *() {\n    return [weakSelf bundleURL];\n  }];");
     expect(expoFactory).toContain("rootView = factory.superView(");
   });
@@ -111,7 +111,8 @@ describe("the module's DSL is what the Swift uses", () => {
     expect(observingFactories).toContain("public func OnStartObserving(_ event: String? = nil, @_implicitSelfCapture _ closure: @escaping () -> Void) -> EventObservingDefinition {");
     expect(observingFactories).toContain("public func OnStopObserving(_ event: String? = nil, @_implicitSelfCapture _ closure: @escaping () -> Void) -> EventObservingDefinition {");
     // The definition with an event name runs for the first listener of that name.
-    expect(observing).toContain("if definition.event == event || (observingEvents == 1 && definition.event == nil) {");
+    expect(observing).toContain("call(.startObserving, event: event, includingObserversOfAllEvents: observingEvents == 1, appContext: appContext)");
+    expect(observing).toContain("&& (definition.event == event || (includingObserversOfAllEvents && definition.event == nil))");
     expect(emitter).toMatch(/state->listeners\.add\(runtime, eventName, listener\);\n\n {4}if \(state->listeners\.listenersCount\(eventName\) == 1\) \{[\s\S]*?callObservingFunction\(runtime, emitter, "startObserving", eventName\);/);
   });
 });

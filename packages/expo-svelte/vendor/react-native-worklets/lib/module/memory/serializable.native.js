@@ -8,7 +8,8 @@ import { getRuntimeKind, RuntimeKind } from "../runtimeKind.js";
 import { isWorkletFunction } from "../workletFunction.js";
 import { WorkletsModule } from '../WorkletsModule/NativeWorklets';
 import { isSynchronizable } from "./isSynchronizable.js";
-import { serializableMappingCache, serializableMappingFlag } from './serializableMappingCache';
+import { RemoteFunctionBearingEntry, remoteFunctionBearingFlag } from './remoteFunctionBearingEntry';
+import { serializableMappingCache, serializableMappingEntries, serializableMappingFlag } from './serializableMappingCache';
 const MAGIC_KEY = 'REANIMATED_MAGIC_KEY';
 function isHostObject(value) {
   'worklet';
@@ -39,13 +40,90 @@ function isTurboModuleLike(object) {
   const proto = Object.getPrototypeOf(object);
   return proto !== null && isHostObject(proto);
 }
-function getFromCache(value) {
-  const cached = serializableMappingCache.get(value);
+
+/**
+ * How many times `createSerializable` has returned a clone that holds a JS
+ * function: a remote function, new or cached, or a cache hit whose entry is
+ * tagged as one (`remoteFunctionBearingFlag` or a
+ * `RemoteFunctionBearingEntry`). A container holds a JS function exactly when
+ * this changed while its children were cloned, so a subtree without one costs a
+ * read before and a comparison after, and nothing per child. It only grows,
+ * apart from the resets around the user's `determine` and `pack`, so a throw
+ * caught in the middle of a traversal cannot hide a function seen before it.
+ */
+let functionsSeen = 0;
+function markRemoteFunctionBearing(clone) {
+  serializableMappingEntries.set(clone, remoteFunctionBearingFlag);
+}
+function markIfRemoteFunctionBearing(clone, holdsFunction) {
+  if (holdsFunction) {
+    markRemoteFunctionBearing(clone);
+  }
+  return clone;
+}
+
+/**
+ * Caches `value -> clone`. A clone that holds a JS function and is not
+ * persisted is cached through a non-owning marker, so the cache never keeps it
+ * alive on its own. While something else owns the clone, a cache hit returns
+ * the same native serializable (and so the same copy on the other runtime),
+ * through the clone itself while it is alive. Once it was released, `value` is
+ * serialized again.
+ */
+function cacheClone(value, clone, holdsFunction, shouldPersistRemote) {
+  if (holdsFunction) {
+    serializableMappingEntries.set(value, RemoteFunctionBearingEntry.forClone(clone, shouldPersistRemote));
+    markRemoteFunctionBearing(clone);
+    return;
+  }
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+}
+
+/**
+ * Returns the clone cached for `value`, or `undefined` when there is none or it
+ * was released. Counts a hit on a clone that holds a JS function in
+ * `functionsSeen` unless `countHit` is false. A hit on any other clone costs no
+ * lookup beyond the entry.
+ */
+function getFromCache(value, countHit = true) {
+  const cached = serializableMappingEntries.get(value);
+  if (cached === undefined) {
+    return undefined;
+  }
   if (cached === serializableMappingFlag) {
     // This means that `value` was already a clone and we should return it as is.
     return value;
   }
+  const tag = cached.__serializableRef;
+  if (tag === true) {
+    // A serializable stored as is holds no JS function, because one that does
+    // is stored in a `RemoteFunctionBearingEntry`.
+    return cached;
+  }
+  if (tag === false) {
+    const clone = cached.deref(markRemoteFunctionBearing);
+    if (clone !== undefined && countHit) {
+      functionsSeen++;
+    }
+    return clone;
+  }
+  if (cached === remoteFunctionBearingFlag) {
+    if (countHit) {
+      functionsSeen++;
+    }
+    return value;
+  }
   return cached;
+}
+
+/**
+ * The serializable cached for `value`, or `undefined` when there is none or it
+ * was released. Unlike a raw cache read, it never returns the non-owning marker
+ * or `WeakRef` that stands in for a clone holding a JS function.
+ */
+export function getCachedSerializable(value) {
+  return getFromCache(value, false);
 }
 const VALID_ARRAY_VIEWS_NAMES = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array', 'DataView'];
 const DETECT_CYCLIC_OBJECT_DEPTH_THRESHOLD = 30;
@@ -90,15 +168,7 @@ export function createSerializable(value, shouldPersistRemote = false, depth = 0
   }
   const cached = getFromCache(value);
   if (cached !== undefined) {
-    if (globalThis.WeakRef && cached instanceof WeakRef) {
-      // WeakRef is installed on runtimes only with Hermes microtaskQueue enabled.
-      const deref = cached.deref();
-      if (deref !== undefined) {
-        return deref;
-      }
-    } else {
-      return cached;
-    }
+    return cached;
   }
   if (Array.isArray(value)) {
     return cloneArray(value, shouldPersistRemote, depth);
@@ -111,6 +181,7 @@ export function createSerializable(value, shouldPersistRemote = false, depth = 0
     }
     if (value.__remoteFunction) {
       // Remote functions are already serialized.
+      functionsSeen++;
       return value;
     }
     if (!isWorkletFunction(value)) {
@@ -151,12 +222,16 @@ export function createSerializable(value, shouldPersistRemote = false, depth = 0
     // typed array (e.g. Int32Array, Uint8ClampedArray) or DataView
     return cloneArrayBufferView(value);
   }
+  const seen = functionsSeen;
   for (let i = 0; i < customSerializationRegistry.length; i++) {
     const {
       determine,
       pack
     } = customSerializationRegistry[i];
-    if (determine(value)) {
+    const matches = determine(value);
+    // `determine` is user code. Whatever it serializes is not part of `value`.
+    functionsSeen = seen;
+    if (matches) {
       return cloneCustom(value, pack, i);
     }
   }
@@ -174,6 +249,120 @@ if (isBundleModeEnabled()) {
     imported: 'createSerializable',
     source: require.resolveWeak('react-native-worklets')
   };
+}
+export function createSerializableArray(value) {
+  if (__DEV__ && !Array.isArray(value)) {
+    throw new Error('[Worklets] `createSerializableArray` expects an array.');
+  }
+  return getFromCache(value) ?? cloneArray(value, false, 0);
+}
+export function createSerializableObject(value) {
+  if (__DEV__ && (typeof value !== 'object' || value === null || !isPlainJSObject(value) || isSynchronizable(value) || isWorkletFunction(value))) {
+    throw new Error('[Worklets] `createSerializableObject` expects a plain object.');
+  }
+  return getFromCache(value) ?? clonePlainJSObject(value, false, 0);
+}
+export function createSerializableMap(value) {
+  if (__DEV__ && !(value instanceof Map)) {
+    throw new Error('[Worklets] `createSerializableMap` expects a Map.');
+  }
+  return getFromCache(value) ?? cloneMap(value);
+}
+export function createSerializableSet(value) {
+  if (__DEV__ && !(value instanceof Set)) {
+    throw new Error('[Worklets] `createSerializableSet` expects a Set.');
+  }
+  return getFromCache(value) ?? cloneSet(value);
+}
+export function createSerializableError(value) {
+  if (__DEV__ && !(value instanceof Error)) {
+    throw new Error('[Worklets] `createSerializableError` expects an Error.');
+  }
+  return getFromCache(value) ?? cloneError(value);
+}
+export function createSerializableRegExp(value) {
+  if (__DEV__ && !(value instanceof RegExp)) {
+    throw new Error('[Worklets] `createSerializableRegExp` expects a RegExp.');
+  }
+  return getFromCache(value) ?? cloneRegExp(value);
+}
+export function createSerializableArrayBuffer(value) {
+  if (__DEV__ && !(value instanceof ArrayBuffer)) {
+    throw new Error('[Worklets] `createSerializableArrayBuffer` expects an ArrayBuffer.');
+  }
+  return getFromCache(value) ?? cloneArrayBuffer(value);
+}
+export function createSerializableArrayBufferView(value) {
+  if (__DEV__ && !ArrayBuffer.isView(value)) {
+    throw new Error('[Worklets] `createSerializableArrayBufferView` expects a typed array or a DataView.');
+  }
+  return getFromCache(value) ?? cloneArrayBufferView(value);
+}
+export function createSerializableHostObject(value) {
+  if (__DEV__ && (typeof value !== 'object' || value === null || !isHostObject(value))) {
+    throw new Error('[Worklets] `createSerializableHostObject` expects a host object.');
+  }
+  return getFromCache(value) ?? cloneHostObject(value);
+}
+export function createSerializableString(value) {
+  if (__DEV__ && typeof value !== 'string') {
+    throw new Error('[Worklets] `createSerializableString` expects a string.');
+  }
+  const clone = cloneString(value);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableNumber(value) {
+  if (__DEV__ && typeof value !== 'number') {
+    throw new Error('[Worklets] `createSerializableNumber` expects a number.');
+  }
+  const clone = cloneNumber(value);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableBoolean(value) {
+  if (__DEV__ && typeof value !== 'boolean') {
+    throw new Error('[Worklets] `createSerializableBoolean` expects a boolean.');
+  }
+  const clone = cloneBoolean(value);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableBigInt(value) {
+  if (__DEV__ && typeof value !== 'bigint') {
+    throw new Error('[Worklets] `createSerializableBigInt` expects a bigint.');
+  }
+  const clone = cloneBigInt(value);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableNull(value) {
+  if (__DEV__ && value !== null) {
+    throw new Error('[Worklets] `createSerializableNull` expects null.');
+  }
+  const clone = cloneNull();
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableUndefined(value) {
+  if (__DEV__ && value !== undefined) {
+    throw new Error('[Worklets] `createSerializableUndefined` expects undefined.');
+  }
+  const clone = cloneUndefined();
+  serializableMappingEntries.set(clone, serializableMappingFlag);
+  return clone;
+}
+export function createSerializableWorklet(value) {
+  if (__DEV__ && !isWorkletFunction(value)) {
+    throw new Error('[Worklets] `createSerializableWorklet` expects a worklet.');
+  }
+  return getFromCache(value) ?? cloneWorklet(value, false, 0);
+}
+export function createSerializableRemoteFunction(value) {
+  if (__DEV__ && (typeof value !== 'function' || isWorkletFunction(value))) {
+    throw new Error('[Worklets] `createSerializableRemoteFunction` expects a function that is not a worklet.');
+  }
+  return getFromCache(value) ?? cloneNonWorkletFunction(value);
 }
 if (!globalThis.__customSerializationRegistry) {
   globalThis.__customSerializationRegistry = [];
@@ -279,20 +468,21 @@ function cloneObjectProperties(value, shouldPersistRemote, depth) {
   return clonedProps;
 }
 function cloneArray(value, shouldPersistRemote, depth) {
+  const seen = functionsSeen;
   const clonedElements = value.map((element, index) => __DEV__ ? withPathSegment(`[${index}]`, () => createSerializable(element, shouldPersistRemote, depth + 1)) : createSerializable(element, shouldPersistRemote, depth + 1));
   const clone = WorkletsModule.createSerializableArray(clonedElements, shouldPersistRemote);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  cacheClone(value, clone, functionsSeen !== seen, shouldPersistRemote);
   freezeObjectInDev(value);
   return clone;
 }
 function cloneNonWorkletFunction(fun) {
   const clone = WorkletsModule.createSerializableNonWorkletFunction(fun, __DEV__ ? fun.name : undefined);
+  functionsSeen++;
   if (globalThis.WeakRef) {
     // WeakRef is installed on runtimes only with Hermes microtaskQueue enabled.
-    serializableMappingCache.set(fun, new WeakRef(clone));
+    serializableMappingEntries.set(fun, RemoteFunctionBearingEntry.forRemoteFunction(clone));
   }
-  serializableMappingCache.set(clone);
+  markRemoteFunctionBearing(clone);
   freezeObjectInDev(fun);
   return clone;
 }
@@ -301,8 +491,8 @@ function cloneHostObject(value) {
   // then recreate new host object wrapping the same instance on the UI thread.
   // there is no point of iterating over keys as we do for regular objects.
   const clone = WorkletsModule.createSerializableHostObject(value);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneWorklet(value, shouldPersistRemote, depth) {
@@ -313,7 +503,12 @@ function cloneWorklet(value, shouldPersistRemote, depth) {
     See \`https://docs.swmansion.com/react-native-worklets/docs/guides/troubleshooting#mismatch-between-javascript-code-version-and-worklets-babel-plugin-version\` for more details.
     Offending code was: \`${getWorkletCode(value)}\``);
     }
-    registerWorkletStackDetails(value.__workletHash, value.__stackDetails);
+    // `__stackDetails` is deleted below, so a worklet cloned again after its
+    // cached clone was released has none. Keep what the first clone registered.
+    const stackDetails = value.__stackDetails;
+    if (stackDetails) {
+      registerWorkletStackDetails(value.__workletHash, stackDetails);
+    }
   }
   if (value.__stackDetails) {
     // `Error` type of value cannot be copied to the UI thread, so we
@@ -323,6 +518,7 @@ function cloneWorklet(value, shouldPersistRemote, depth) {
     delete value.__stackDetails;
   }
   const buildClone = () => {
+    const seen = functionsSeen;
     const clonedProps = cloneObjectProperties(value, shouldPersistRemote, depth);
     // to save on transferring static __initData field of worklet structure
     // we request serializable value to persist its UI counterpart. This means
@@ -334,8 +530,7 @@ function cloneWorklet(value, shouldPersistRemote, depth) {
     // TODO: Check after refactor if we can remove shouldPersistRemote parameter (imho it's redundant here since worklets are always persistent)
     // retain all worklets
     true);
-    serializableMappingCache.set(value, clone);
-    serializableMappingCache.set(clone);
+    cacheClone(value, clone, functionsSeen !== seen, shouldPersistRemote);
     freezeObjectInDev(value);
     return clone;
   };
@@ -348,21 +543,23 @@ function cloneWorklet(value, shouldPersistRemote, depth) {
  */
 function cloneTurboModuleLike(value, shouldPersistRemote, depth) {
   const proto = Object.getPrototypeOf(value);
+  const seen = functionsSeen;
   const clonedProps = cloneObjectProperties(value, shouldPersistRemote, depth);
   const clone = WorkletsModule.createSerializableTurboModuleLike(clonedProps, proto);
-  return clone;
+  return markIfRemoteFunctionBearing(clone, functionsSeen !== seen);
 }
 function clonePlainJSObject(value, shouldPersistRemote, depth) {
+  const seen = functionsSeen;
   const clonedProps = cloneObjectProperties(value, shouldPersistRemote, depth);
   const clone = WorkletsModule.createSerializableObject(clonedProps, shouldPersistRemote, value);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  cacheClone(value, clone, functionsSeen !== seen, shouldPersistRemote);
   freezeObjectInDev(value);
   return clone;
 }
 function cloneMap(value) {
   const clonedKeys = [];
   const clonedValues = [];
+  const seen = functionsSeen;
   let index = 0;
   for (const [key, element] of value.entries()) {
     if (__DEV__) {
@@ -375,13 +572,13 @@ function cloneMap(value) {
     }
   }
   const clone = WorkletsModule.createSerializableMap(clonedKeys, clonedValues);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  cacheClone(value, clone, functionsSeen !== seen, false);
   freezeObjectInDev(value);
   return clone;
 }
 function cloneSet(value) {
   const clonedElements = [];
+  const seen = functionsSeen;
   let index = 0;
   for (const element of value) {
     if (__DEV__) {
@@ -392,14 +589,14 @@ function cloneSet(value) {
     }
   }
   const clone = WorkletsModule.createSerializableSet(clonedElements);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  cacheClone(value, clone, functionsSeen !== seen, false);
   freezeObjectInDev(value);
   return clone;
 }
 function cloneRegExp(value) {
   const clone = WorkletsModule.createSerializableRegExp(value.source, value.flags);
-  serializableMappingCache.set(value, clone);
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneError(value) {
@@ -409,13 +606,14 @@ function cloneError(value) {
     stack
   } = value;
   const clone = WorkletsModule.createSerializableError(name, message, stack);
-  serializableMappingCache.set(value, clone);
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneArrayBuffer(arrayBuffer) {
   const clone = WorkletsModule.createSerializableArrayBuffer(arrayBuffer);
-  serializableMappingCache.set(arrayBuffer, clone);
-  serializableMappingCache.set(clone);
+  serializableMappingEntries.set(arrayBuffer, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneArrayBufferView(value) {
@@ -425,11 +623,12 @@ function cloneArrayBufferView(value) {
   }
   const length = typeName === 'DataView' ? value.byteLength : value.length;
   const clone = WorkletsModule.createSerializableArrayBufferView(typeName, value.buffer, value.byteOffset, length);
-  serializableMappingCache.set(value, clone);
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneSynchronizable(value) {
-  serializableMappingCache.set(value);
+  serializableMappingEntries.set(value, serializableMappingFlag);
   return value;
 }
 function cloneImport(value) {
@@ -438,14 +637,17 @@ function cloneImport(value) {
     imported
   } = value.__bundleData;
   const clone = WorkletsModule.createSerializableImport(source, imported);
-  serializableMappingCache.set(value, clone);
-  serializableMappingCache.set(clone);
+  serializableMappingEntries.set(value, clone);
+  serializableMappingEntries.set(clone, serializableMappingFlag);
   return clone;
 }
 function cloneCustom(data, pack, typeId) {
+  const seen = functionsSeen;
   const packedData = pack(data);
+  // `pack` is user code. Whatever it serializes is not part of `data`.
+  functionsSeen = seen;
   const serialized = __DEV__ ? withPathSegment('.pack()', () => createSerializable(packedData)) : createSerializable(packedData);
-  return WorkletsModule.createCustomSerializable(serialized, typeId);
+  return markIfRemoteFunctionBearing(WorkletsModule.createCustomSerializable(serialized, typeId), functionsSeen !== seen);
 }
 const WORKLET_CODE_THRESHOLD = 255;
 function getWorkletCode(value) {

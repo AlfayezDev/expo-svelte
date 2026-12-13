@@ -28,7 +28,7 @@ export default abstract class GestureHandler implements IGestureHandler {
     private mouseButton?;
     private needsPointerData;
     private _tracker;
-    private _enableContextMenu;
+    private _enableContextMenu?;
     private _activeCursor?;
     private _touchAction?;
     private _userSelect?;
@@ -114,6 +114,7 @@ export default abstract class GestureHandler implements IGestureHandler {
     protected set shouldCancelWhenOutside(value: boolean);
     get enabled(): boolean | null;
     get pointerType(): PointerType;
+    protected set pointerType(value: PointerType);
     get active(): boolean;
     protected set active(value: boolean);
     get awaiting(): boolean;
@@ -126,8 +127,9 @@ export default abstract class GestureHandler implements IGestureHandler {
     protected set activationIndex(value: number);
     get shouldResetProgress(): boolean;
     protected set shouldResetProgress(value: boolean);
-    get enableContextMenu(): boolean;
-    protected set enableContextMenu(value: boolean);
+    protected get defaultEnableContextMenu(): boolean | undefined;
+    get enableContextMenu(): boolean | undefined;
+    protected set enableContextMenu(value: boolean | undefined);
     get activeCursor(): ActiveCursor | undefined;
     get touchAction(): TouchAction | undefined;
     get userSelect(): UserSelect | undefined;

@@ -1,6 +1,8 @@
 // Spec shell for the Intl constructors Hermes lacks; data comes from `native.*`. Intrinsics are
 // captured up front so built-ins patched later cannot change behaviour (test262 "tainting").
 module.exports = function (native, global) {
+  // Also a worklet, under react-native-worklets' Babel plugin (src/index.js installOnWorkletRuntime).
+  'worklet';
   'use strict';
 
   var Intl = global.Intl;
@@ -27,13 +29,16 @@ module.exports = function (native, global) {
   var iteratorSym = Symbol.iterator;
   var toObject = Object;
   var trim = Function.prototype.call.bind(String.prototype.trim);
+  var isWellFormed = String.prototype.isWellFormed;
+  function wellFormed(s) {
+    return isWellFormed !== undefined && call(isWellFormed, s); // without it, the slow but exact path
+  }
   var DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
   var execDecimal = RegExp.prototype.exec.bind(DECIMAL);
   var call = Function.prototype.call.bind(Function.prototype.call);
   var charCodeAt = Function.prototype.call.bind(String.prototype.charCodeAt);
   var stringIndexOf = Function.prototype.call.bind(String.prototype.indexOf);
   var slice = Function.prototype.call.bind(String.prototype.slice);
-  var split = Function.prototype.call.bind(String.prototype.split);
   var toLowerCase = Function.prototype.call.bind(String.prototype.toLowerCase);
   var join = Function.prototype.call.bind(Array.prototype.join);
   var arraySlice = Function.prototype.call.bind(Array.prototype.slice);
@@ -47,17 +52,55 @@ module.exports = function (native, global) {
   var isRegion = tester(/^([a-z]{2}|[0-9]{3})$/i);
   var isVariant = tester(/^([a-z0-9]{5,8}|[0-9][a-z0-9]{3})$/i);
 
-  var canonicalize = native.canonicalize;
-  var lookup = native.lookup;
+  var MapCtor = Map;
+  var mapGet = Function.prototype.call.bind(Map.prototype.get);
+  var mapSet = Function.prototype.call.bind(Map.prototype.set);
+  var mapClear = Function.prototype.call.bind(Map.prototype.clear);
+  var NONE = {};
+
+  // A small cache, emptied when full: a JSI call costs about 20 times a Map read.
+  function newCache() {
+    return { map: new MapCtor(), size: 0 };
+  }
+  function cacheGet(c, key) {
+    return mapGet(c.map, key);
+  }
+  function cachePut(c, key, value) {
+    if (c.size === 64) {
+      mapClear(c.map);
+      c.size = 0;
+    }
+    mapSet(c.map, key, value);
+    c.size++;
+    return value;
+  }
+
+  // A native function of one string, deterministic.
+  function memo(fn) {
+    var c = newCache();
+    return function (key) {
+      if (typeof key !== 'string' || key.length > 128) return fn(key);
+      var v = cacheGet(c, key);
+      if (v === undefined) {
+        v = fn(key);
+        cachePut(c, key, v === undefined ? NONE : v);
+        return v;
+      }
+      return v === NONE ? undefined : v;
+    };
+  }
+
+  var canonicalize = memo(native.canonicalize);
+  var lookup = memo(native.lookup);
   var defaultLocale = native.defaultLocale;
   var prNew = native.prNew;
   var prSelect = native.prSelect;
   var prSelectRange = native.prSelectRange;
   var prCategories = native.prCategories;
   var numberingSystemSupported = native.numberingSystemSupported;
-  var localeNumberingSystem = native.localeNumberingSystem;
-  var localeMaximize = native.localeMaximize;
-  var localeMinimize = native.localeMinimize;
+  var localeNumberingSystem = memo(native.localeNumberingSystem);
+  var localeMaximize = memo(native.localeMaximize);
+  var localeMinimize = memo(native.localeMinimize);
   var localeDirection = native.localeDirection;
   var localeWeekInfo = native.localeWeekInfo;
   var regionTimeZones = native.regionTimeZones;
@@ -68,7 +111,13 @@ module.exports = function (native, global) {
   var INCREMENTS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
   var STYLES = ['long', 'short', 'narrow'];
   // Part kinds, shared with rust/src/parts.rs.
-  var PART_TYPES = ['literal', 'integer', 'group', 'decimal', 'fraction', 'element'];
+  var PART_TYPES = ['literal', 'integer', 'group', 'decimal', 'fraction', 'element', 'minusSign', 'unit', 'plusSign',
+    'percentSign', 'currency', 'compact', 'exponentSeparator', 'exponentMinusSign', 'exponentInteger', 'nan', 'infinity',
+    'approximatelySign'];
+  // formatRangeToParts sources, in bits 5 and 6 of a part's kind.
+  var PART_SOURCES = [undefined, 'startRange', 'endRange', 'shared'];
+  // A part's unit for DurationFormat, in bits 7 and up of its kind.
+  var PART_UNITS = ['year', 'month', 'week', 'day', 'hour', 'minute', 'second', 'millisecond', 'microsecond', 'nanosecond'];
 
   // Declared up front: Intl.Locale objects are accepted wherever a locale list is.
   var localeSlots = new WeakMap();
@@ -115,6 +164,18 @@ module.exports = function (native, global) {
     dataProp(list, list.length, v);
   }
 
+  // String.prototype.split looks up Symbol.split even for a string separator.
+  function split(s, sep) {
+    var out = [];
+    var from = 0;
+    for (var at = stringIndexOf(s, sep); at >= 0; at = stringIndexOf(s, sep, from)) {
+      append(out, slice(s, from, at));
+      from = at + sep.length;
+    }
+    append(out, slice(s, from));
+    return out;
+  }
+
   function isObject(v) {
     return (typeof v === 'object' && v !== null) || typeof v === 'function';
   }
@@ -154,6 +215,9 @@ module.exports = function (native, global) {
     if (s === '') return 0;
     var m = execDecimal(s);
     if (m !== null && (m[2] !== '' || (m[3] !== undefined && m[3] !== ''))) {
+      // ToIntlMathematicalValue saturates strings outside Number's range.
+      var rounded = +s;
+      if (rounded === 0 || !isFinite_(rounded)) return rounded;
       return (m[1] === '-' ? '-' : '') + (m[2] || '0') + (m[3] ? '.' + m[3] : '') + (m[4] ? 'e' + m[4] : '');
     }
     return +s; // Infinity, 0x…, 0b…, 0o…, or NaN
@@ -177,7 +241,7 @@ module.exports = function (native, global) {
     if (v === undefined) return fallback;
     v = +v; // throws for Symbol and BigInt, as ToNumber does
     if (!isFinite_(v) || v < min || v > max) throw new RangeError('Value out of range');
-    return floor(v);
+    return floor(v) + 0; // -0 → +0
   }
 
   function getNumberOption(options, key, min, max, fallback) {
@@ -187,6 +251,11 @@ module.exports = function (native, global) {
   function canonicalizeLocaleList(locales) {
     var seen = [];
     if (locales === undefined) return seen;
+    if (typeof locales === 'string') {
+      var one = canonicalize(locales);
+      if (one === undefined) throw new RangeError('Incorrect locale information provided');
+      return [one];
+    }
     var O;
     if (typeof locales === 'string' || localeTagOf(locales) !== undefined) {
       O = [locales];
@@ -214,6 +283,7 @@ module.exports = function (native, global) {
 
   // The "-u-…" sequence of a canonical tag, or '' (UnicodeExtensionComponents input).
   function unicodeExtension(tag) {
+    if (stringIndexOf(tag, '-u-') < 0) return '';
     var subtags = split(tag, '-');
     for (var i = 1; i < subtags.length; i++) {
       if (subtags[i] === 'x') return '';
@@ -310,9 +380,12 @@ module.exports = function (native, global) {
       var kind = num(2 + 2 * i);
       var length = num(2 + 2 * n + 2 * i);
       var value = slice(packed, offset, offset + length);
-      append(result, unit !== undefined && kind !== 0
-        ? { type: PART_TYPES[kind], value: value, unit: unit }
-        : { type: PART_TYPES[kind], value: value });
+      var type = PART_TYPES[kind & 31];
+      var source = PART_SOURCES[(kind >> 5) & 3];
+      var u = kind >> 7 ? PART_UNITS[(kind >> 7) - 1] : kind !== 0 ? unit : undefined;
+      append(result, source !== undefined ? { type: type, value: value, source: source }
+        : u !== undefined ? { type: type, value: value, unit: u }
+        : { type: type, value: value });
       offset += length;
     }
     return result;
@@ -347,8 +420,8 @@ module.exports = function (native, global) {
     };
   }
 
-  function installConstructor(name, ctor, methods, statics) {
-    if (Intl[name] !== undefined) return;
+  function installConstructor(name, ctor, methods, statics, replace) {
+    if (Intl[name] !== undefined && !replace) return;
     var proto = ctor.prototype;
     for (var k in methods) hidden(proto, k, methods[k], true);
     defineProperty(proto, Symbol.toStringTag, { value: 'Intl.' + name, configurable: true });
@@ -451,6 +524,7 @@ module.exports = function (native, global) {
   }
 
   var pluralSlots = new WeakMap();
+  var pluralHandles = newCache();
   var getPluralSlots = WeakMap.prototype.get.bind(pluralSlots);
   var setPluralSlots = WeakMap.prototype.set.bind(pluralSlots);
 
@@ -469,23 +543,28 @@ module.exports = function (native, global) {
     var compactDisplay = getOption(options, 'compactDisplay', ['short', 'long'], 'short');
     if (s.notation === 'compact') s.compactDisplay = compactDisplay;
     setDigitOptions(s, options, 0, 3, s.notation);
-    s.handle = prNew(
-      s.locale,
-      s.type === 'ordinal',
-      indexOf(NOTATIONS, s.notation),
-      compactDisplay === 'long',
-      s.minimumFractionDigits === undefined ? 0 : s.minimumFractionDigits,
-      s.maximumFractionDigits === undefined ? 3 : s.maximumFractionDigits,
-      s.minimumSignificantDigits === undefined ? 1 : s.minimumSignificantDigits,
-      s.maximumSignificantDigits === undefined ? 21 : s.maximumSignificantDigits,
-      s.roundingType,
-      s.roundingIncrement,
-      indexOf(ROUNDING_MODES, s.roundingMode),
-      s.trailingZeroDisplay === 'stripIfInteger'
-    );
-    var mask = prCategories(s.handle);
-    s.pluralCategories = [];
-    for (var c = 0; c < 6; c++) if (mask & (1 << c)) append(s.pluralCategories, CATEGORIES[c]);
+    var ordinal = s.type === 'ordinal';
+    var notation = indexOf(NOTATIONS, s.notation);
+    var longCompact = compactDisplay === 'long';
+    var mnfd = s.minimumFractionDigits === undefined ? 0 : s.minimumFractionDigits;
+    var mxfd = s.maximumFractionDigits === undefined ? 3 : s.maximumFractionDigits;
+    var mnsd = s.minimumSignificantDigits === undefined ? 1 : s.minimumSignificantDigits;
+    var mxsd = s.maximumSignificantDigits === undefined ? 21 : s.maximumSignificantDigits;
+    var mode = indexOf(ROUNDING_MODES, s.roundingMode);
+    var strip = s.trailingZeroDisplay === 'stripIfInteger';
+    var key = s.locale + ' ' + ordinal + ' ' + notation + ' ' + longCompact + ' ' + mnfd + ' ' + mxfd + ' ' + mnsd +
+      ' ' + mxsd + ' ' + s.roundingType + ' ' + s.roundingIncrement + ' ' + mode + ' ' + strip;
+    var shared = cacheGet(pluralHandles, key);
+    if (shared === undefined) {
+      var handle = prNew(s.locale, ordinal, notation, longCompact, mnfd, mxfd, mnsd, mxsd, s.roundingType,
+        s.roundingIncrement, mode, strip);
+      var mask = prCategories(handle);
+      var categories = [];
+      for (var c = 0; c < 6; c++) if (mask & (1 << c)) append(categories, CATEGORIES[c]);
+      shared = cachePut(pluralHandles, key, { handle: handle, categories: categories });
+    }
+    s.handle = shared.handle;
+    s.pluralCategories = shared.categories;
     setPluralSlots(self, s);
   }
 
@@ -537,6 +616,7 @@ module.exports = function (native, global) {
   installConstructor('PluralRules', PluralRules, pluralMethods, { supportedLocalesOf: supportedLocalesOf });
 
   var rtfNew = native.rtfNew;
+  var rtfHandles = newCache();
   var rtfFormat = native.rtfFormat;
   var RTF_UNITS = ['second', 'minute', 'hour', 'day', 'week', 'month', 'quarter', 'year'];
   var rtfSlots = new WeakMap();
@@ -557,7 +637,9 @@ module.exports = function (native, global) {
     s.style = getOption(options, 'style', STYLES, 'long');
     s.numeric = getOption(options, 'numeric', ['always', 'auto'], 'always');
     s.numberingSystem = r.nu;
-    s.handle = rtfNew(r.dataLocale, indexOf(STYLES, s.style), s.numeric === 'auto');
+    var key = r.dataLocale + ' ' + s.style + ' ' + s.numeric;
+    s.handle = cacheGet(rtfHandles, key) ||
+      cachePut(rtfHandles, key, rtfNew(r.dataLocale, indexOf(STYLES, s.style), s.numeric === 'auto'));
     setRtfSlots(self, s);
   }
 
@@ -594,6 +676,7 @@ module.exports = function (native, global) {
   installConstructor('RelativeTimeFormat', RelativeTimeFormat, rtfMethods, { supportedLocalesOf: supportedLocalesOf });
 
   var lfNew = native.lfNew;
+  var lfHandles = newCache();
   var lfFormat = native.lfFormat;
   var LIST_TYPES = ['conjunction', 'disjunction', 'unit'];
   var lfSlots = new WeakMap();
@@ -610,7 +693,9 @@ module.exports = function (native, global) {
     s.locale = resolveLocale(requested).locale;
     s.type = getOption(options, 'type', LIST_TYPES, 'conjunction');
     s.style = getOption(options, 'style', STYLES, 'long');
-    s.handle = lfNew(s.locale, indexOf(LIST_TYPES, s.type), indexOf(STYLES, s.style));
+    var key = s.locale + ' ' + s.type + ' ' + s.style;
+    s.handle = cacheGet(lfHandles, key) ||
+      cachePut(lfHandles, key, lfNew(s.locale, indexOf(LIST_TYPES, s.type), indexOf(STYLES, s.style)));
     setLfSlots(self, s);
   }
 
@@ -619,18 +704,33 @@ module.exports = function (native, global) {
   var arrayIteratorPrototype = getPrototypeOf([][iteratorSym]());
   var arrayIteratorNext = arrayIteratorPrototype.next;
 
-  // StringListFromIterable. An array with untouched iteration is read directly: native reads it
-  // again, so only getter-defined elements could tell. for-of closes the iterator on throw.
+  // IteratorClose after a throw: the iterator's own error, if any, is dropped.
+  function closeArrayIterator(array) {
+    var it = call(arrayValues, array);
+    try {
+      var ret = it['return'];
+      if (ret !== undefined && ret !== null) call(ret, it);
+    } catch (e) {}
+  }
+
+  // StringListFromIterable. An array with untouched iteration is read by index, skipping the
+  // iterator, but copied: native must get the strings checked here, not a getter's next value.
+  // for-of closes the iterator on throw.
   function stringList(iterable) {
     if (iterable === undefined) return [];
+    var list = [];
     if (isArray(iterable) && iterable[iteratorSym] === arrayValues && arrayIteratorPrototype.next === arrayIteratorNext) {
       for (var i = 0; i < iterable.length; i++) {
         var item = iterable[i];
-        if (typeof item !== 'string') throw new TypeError('Iterable yielded ' + item + ' which is not a string');
+        if (typeof item !== 'string') {
+          var error = new TypeError('Iterable yielded ' + item + ' which is not a string');
+          closeArrayIterator(iterable);
+          throw error;
+        }
+        append(list, item);
       }
-      return iterable;
+      return list;
     }
-    var list = [];
     for (var v of iterable) {
       if (typeof v !== 'string') throw new TypeError('Iterable yielded ' + v + ' which is not a string');
       append(list, v);
@@ -638,14 +738,27 @@ module.exports = function (native, global) {
     return list;
   }
 
+  // Native gets the strings as UTF-8, where a lone surrogate turns into U+FFFD: put the elements back.
+  function listParts(s, list) {
+    var parts = unpackParts(lfFormat(s.handle, list, true));
+    for (var i = 0, k = 0; i < parts.length; i++) if (parts[i].type === 'element') parts[i].value = list[k++];
+    return parts;
+  }
+
   var lfMethods = {
     format(list) {
       var s = lfOf(this, 'format');
-      return lfFormat(s.handle, stringList(list), false);
+      var l = stringList(list);
+      var i = 0;
+      while (i < l.length && wellFormed(l[i])) i++;
+      if (i === l.length) return lfFormat(s.handle, l, false);
+      var parts = listParts(s, l);
+      var out = '';
+      for (var i = 0; i < parts.length; i++) out += parts[i].value;
+      return out;
     },
     formatToParts(list) {
-      var s = lfOf(this, 'formatToParts');
-      return unpackParts(lfFormat(s.handle, stringList(list), true));
+      return listParts(lfOf(this, 'formatToParts'), stringList(list));
     },
     resolvedOptions() {
       var s = lfOf(this, 'resolvedOptions');
@@ -654,8 +767,565 @@ module.exports = function (native, global) {
   };
   installConstructor('ListFormat', ListFormat, lfMethods, { supportedLocalesOf: supportedLocalesOf });
 
+  // Hermes on iOS lacks formatToParts; Android has it but lacks the range methods.
+  var HermesNumberFormat = Intl.NumberFormat;
+  var hermesNumberPrototype = typeof HermesNumberFormat === 'function' ? HermesNumberFormat.prototype : undefined;
+  var ownNumberFormat = typeof native.nfNew === 'function' &&
+    (hermesNumberPrototype === undefined || typeof hermesNumberPrototype.formatToParts !== 'function' ||
+      typeof hermesNumberPrototype.formatRange !== 'function' || typeof hermesNumberPrototype.formatRangeToParts !== 'function');
+  var nfNew = native.nfNew;
+  var nfFormat = native.nfFormat;
+  var nfFormatRange = native.nfFormatRange;
+  var currencyDigits = native.currencyDigits;
+  var NF_STYLES = ['decimal', 'percent', 'currency', 'unit'];
+  var CURRENCY_DISPLAYS = ['code', 'symbol', 'narrowSymbol', 'name'];
+  var GROUPINGS = ['auto', 'always', 'min2', false];
+  var SIGN_DISPLAYS = ['auto', 'never', 'always', 'exceptZero', 'negative'];
+  var SANCTIONED_UNITS = ['acre', 'bit', 'byte', 'celsius', 'centimeter', 'day', 'degree', 'fahrenheit', 'fluid-ounce',
+    'foot', 'gallon', 'gigabit', 'gigabyte', 'gram', 'hectare', 'hour', 'inch', 'kilobit', 'kilobyte', 'kilogram',
+    'kilometer', 'liter', 'megabit', 'megabyte', 'meter', 'microsecond', 'mile', 'mile-scandinavian', 'milliliter',
+    'millimeter', 'millisecond', 'minute', 'month', 'nanosecond', 'ounce', 'percent', 'petabyte', 'pound', 'second',
+    'stone', 'terabit', 'terabyte', 'week', 'yard', 'year'];
+  // IsWellFormedCurrencyCode, without a RegExp: NumberFormat must leave RegExp.$_ untouched.
+  function isCurrencyCode(c) {
+    if (c.length !== 3) return false;
+    for (var i = 0; i < 3; i++) {
+      var u = charCodeAt(c, i) | 0x20;
+      if (u < 0x61 || u > 0x7a) return false;
+    }
+    return true;
+  }
+  var nfSlots = new WeakMap();
+  var getNfSlots = WeakMap.prototype.get.bind(nfSlots);
+  var setNfSlots = WeakMap.prototype.set.bind(nfSlots);
+  var nfOf = slotsOf(getNfSlots, 'NumberFormat');
+  // %Intl%.[[FallbackSymbol]], for the legacy constructor mode (ECMA-402 4.3 Note 1).
+  var fallbackSymbol = Symbol('IntlLegacyConstructedSymbol');
+
+  // IsWellFormedUnitIdentifier.
+  function isWellFormedUnit(unit) {
+    if (indexOf(SANCTIONED_UNITS, unit) >= 0) return true;
+    var i = stringIndexOf(unit, '-per-');
+    return i >= 0 && indexOf(SANCTIONED_UNITS, slice(unit, 0, i)) >= 0 && indexOf(SANCTIONED_UNITS, slice(unit, i + 5)) >= 0;
+  }
+
+  // GetBooleanOrStringNumberFormatOption.
+  function booleanOrStringOption(options, key, values, fallback) {
+    var v = options[key];
+    if (v === undefined) return fallback;
+    if (v === true) return true;
+    if (!v) return false;
+    v = toString(v);
+    if (indexOf(values, v) < 0) throw new RangeError('Value ' + v + ' out of range for ' + key);
+    return v;
+  }
+
+  // InitializeNumberFormat.
+  function initNumberFormat(locales, options) {
+    var requested = canonicalizeLocaleList(locales);
+    options = coerceOptionsToObject(options);
+    getOption(options, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
+    var nu = getOptionAny(options, 'numberingSystem');
+    if (nu !== undefined && !isType(nu)) throw new RangeError('Invalid numberingSystem: ' + nu);
+    var r = resolveLocale(requested, true, nu);
+    var s = create(null);
+    s.locale = r.locale;
+    s.numberingSystem = r.nu;
+    // SetNumberFormatUnitOptions.
+    s.style = getOption(options, 'style', NF_STYLES, 'decimal');
+    var currency = getOptionAny(options, 'currency');
+    if (currency === undefined) {
+      if (s.style === 'currency') throw new TypeError('Currency code is required with currency style.');
+    } else if (!isCurrencyCode(currency)) {
+      throw new RangeError('Invalid currency code: ' + currency);
+    }
+    var currencyDisplay = getOption(options, 'currencyDisplay', CURRENCY_DISPLAYS, 'symbol');
+    var currencySign = getOption(options, 'currencySign', ['standard', 'accounting'], 'standard');
+    var unit = getOptionAny(options, 'unit');
+    if (unit === undefined) {
+      if (s.style === 'unit') throw new TypeError('Unit is required with unit style.');
+    } else if (!isWellFormedUnit(unit)) {
+      throw new RangeError('Invalid unit argument: ' + unit);
+    }
+    var unitDisplay = getOption(options, 'unitDisplay', ['short', 'narrow', 'long'], 'short');
+    if (s.style === 'currency') {
+      s.currency = toUpperCase(currency);
+      s.currencyDisplay = currencyDisplay;
+      s.currencySign = currencySign;
+    }
+    if (s.style === 'unit') {
+      s.unit = unit;
+      s.unitDisplay = unitDisplay;
+    }
+    s.notation = getOption(options, 'notation', NOTATIONS, 'standard');
+    var mnfdDefault = 0;
+    var mxfdDefault = s.style === 'percent' ? 0 : 3;
+    if (s.style === 'currency' && s.notation === 'standard') mnfdDefault = mxfdDefault = currencyDigits(s.currency);
+    setDigitOptions(s, options, mnfdDefault, mxfdDefault, s.notation);
+    var compactDisplay = getOption(options, 'compactDisplay', ['short', 'long'], 'short');
+    var defaultUseGrouping = 'auto';
+    if (s.notation === 'compact') {
+      s.compactDisplay = compactDisplay;
+      defaultUseGrouping = 'min2';
+    }
+    var useGrouping = booleanOrStringOption(options, 'useGrouping', ['min2', 'auto', 'always', 'true', 'false'], defaultUseGrouping);
+    if (useGrouping === 'true' || useGrouping === 'false') useGrouping = defaultUseGrouping;
+    if (useGrouping === true) useGrouping = 'always';
+    s.useGrouping = useGrouping;
+    s.signDisplay = getOption(options, 'signDisplay', SIGN_DISPLAYS, 'auto');
+    s.handle = nfNew(
+      r.dataLocale,
+      false,
+      indexOf(NOTATIONS, s.notation),
+      // CLDR has compact currency patterns only in short form: ICU uses them unless the name is spelled.
+      compactDisplay === 'long' && (s.style !== 'currency' || currencyDisplay === 'name'),
+      s.minimumFractionDigits === undefined ? 0 : s.minimumFractionDigits,
+      s.maximumFractionDigits === undefined ? 3 : s.maximumFractionDigits,
+      s.minimumSignificantDigits === undefined ? 1 : s.minimumSignificantDigits,
+      s.maximumSignificantDigits === undefined ? 21 : s.maximumSignificantDigits,
+      s.roundingType,
+      s.roundingIncrement,
+      indexOf(ROUNDING_MODES, s.roundingMode),
+      s.trailingZeroDisplay === 'stripIfInteger',
+      indexOf(NF_STYLES, s.style),
+      s.currency === undefined ? '' : s.currency,
+      indexOf(CURRENCY_DISPLAYS, currencyDisplay),
+      currencySign === 'accounting',
+      s.unit === undefined ? '' : s.unit,
+      indexOf(['long', 'short', 'narrow'], unitDisplay),
+      indexOf(GROUPINGS, useGrouping),
+      indexOf(SIGN_DISPLAYS, s.signDisplay),
+      s.minimumIntegerDigits
+    );
+    return s;
+  }
+
+  // OrdinaryHasInstance(%Intl.NumberFormat%, o).
+  function isNumberFormatInstance(o) {
+    for (var p = getPrototypeOf(o); p !== null; p = getPrototypeOf(p)) {
+      if (p === NumberFormat.prototype) return true;
+    }
+    return false;
+  }
+
+  function NumberFormat() {
+    var self = this;
+    if (new.target === undefined) self = create(NumberFormat.prototype);
+    else construct(self, new.target, NumberFormat, 'NumberFormat');
+    setNfSlots(self, initNumberFormat(arguments[0], arguments[1]));
+    // ChainNumberFormat: Intl.NumberFormat.call(o) on an o inheriting from the prototype.
+    if (new.target === undefined && isObject(this) && isNumberFormatInstance(this)) {
+      defineProperty(this, fallbackSymbol, { value: self });
+      return this;
+    }
+    return self;
+  }
+
+  // UnwrapNumberFormat.
+  function unwrapNumberFormat(nf, method) {
+    if (isObject(nf) && getNfSlots(nf) === undefined && isNumberFormatInstance(nf)) nf = nf[fallbackSymbol];
+    return nfOf(nf, method);
+  }
+
+  function nfRange(nf, method, start, end, packed) {
+    var s = nfOf(nf, method);
+    if (start === undefined || end === undefined) throw new TypeError('start and end are required');
+    var x = toIntlMV(start);
+    var y = toIntlMV(end);
+    if (x !== x || y !== y) throw new RangeError('start and end must not be NaN');
+    var out = nfFormatRange(s.handle, x, y, packed);
+    return packed ? unpackParts(out) : out;
+  }
+
+  var nfMethods = {
+    formatToParts(value) {
+      var s = nfOf(this, 'formatToParts');
+      return unpackParts(nfFormat(s.handle, toIntlMV(value), true));
+    },
+    formatRange(start, end) {
+      return nfRange(this, 'formatRange', start, end, false);
+    },
+    formatRangeToParts(start, end) {
+      return nfRange(this, 'formatRangeToParts', start, end, true);
+    },
+    resolvedOptions() {
+      var s = unwrapNumberFormat(this, 'resolvedOptions');
+      // Literal in the spec's key order; keys whose slot is unset are removed (order is kept).
+      var o = {
+        locale: s.locale,
+        numberingSystem: s.numberingSystem,
+        style: s.style,
+        currency: s.currency,
+        currencyDisplay: s.currencyDisplay,
+        currencySign: s.currencySign,
+        unit: s.unit,
+        unitDisplay: s.unitDisplay,
+        minimumIntegerDigits: s.minimumIntegerDigits,
+        minimumFractionDigits: s.minimumFractionDigits,
+        maximumFractionDigits: s.maximumFractionDigits,
+        minimumSignificantDigits: s.minimumSignificantDigits,
+        maximumSignificantDigits: s.maximumSignificantDigits,
+        useGrouping: s.useGrouping,
+        notation: s.notation,
+        compactDisplay: s.compactDisplay,
+        signDisplay: s.signDisplay,
+        roundingIncrement: s.roundingIncrement,
+        roundingMode: s.roundingMode,
+        roundingPriority: s.roundingPriority,
+        trailingZeroDisplay: s.trailingZeroDisplay,
+      };
+      var keys = ['currency', 'currencyDisplay', 'currencySign', 'unit', 'unitDisplay', 'minimumFractionDigits',
+        'maximumFractionDigits', 'minimumSignificantDigits', 'maximumSignificantDigits', 'compactDisplay'];
+      for (var i = 0; i < keys.length; i++) if (o[keys[i]] === undefined) delete o[keys[i]];
+      return o;
+    },
+  };
+
+  if (ownNumberFormat) {
+    installConstructor('NumberFormat', NumberFormat, nfMethods, { supportedLocalesOf: supportedLocalesOf }, true);
+    // A getter returning a bound function, made once per instance. A method, renamed: Hermes gives
+    // getter syntax functions a prototype property.
+    var formatGetter = {
+      format() {
+        var s = unwrapNumberFormat(this, 'format');
+        if (s.boundFormat === undefined) {
+          s.boundFormat = [(value) => nfFormat(s.handle, toIntlMV(value), false)][0];
+        }
+        return s.boundFormat;
+      },
+    }.format;
+    defineProperty(formatGetter, 'name', { value: 'get format' });
+    defineProperty(NumberFormat.prototype, 'format', { get: formatGetter, enumerable: false, configurable: true });
+    // Without arguments, nothing is read from the caller: one formatter serves every call.
+    var defaultHandle;
+    var toLocaleStringFormat = function (locales, options) {
+      if (locales !== undefined || options !== undefined) return initNumberFormat(locales, options).handle;
+      return defaultHandle || (defaultHandle = initNumberFormat(undefined, undefined).handle);
+    };
+    var numberValueOf = Number.prototype.valueOf;
+    hidden(Number.prototype, 'toLocaleString', {
+      toLocaleString() {
+        var x = call(numberValueOf, this);
+        return nfFormat(toLocaleStringFormat(arguments[0], arguments[1]), x, false);
+      },
+    }.toLocaleString, true);
+    if (typeof BigInt === 'function') {
+      var bigintValueOf = BigInt.prototype.valueOf;
+      hidden(BigInt.prototype, 'toLocaleString', {
+        toLocaleString() {
+          var x = call(bigintValueOf, this);
+          return nfFormat(toLocaleStringFormat(arguments[0], arguments[1]), '' + x, false);
+        },
+      }.toLocaleString, true);
+    }
+  }
+  var segNew = native.segNew;
+  var segBreaks = native.segBreaks;
+  var GRANULARITIES = ['grapheme', 'word', 'sentence'];
+  var segmenterSlots = new WeakMap();
+  var segmenterOf = slotsOf(WeakMap.prototype.get.bind(segmenterSlots), 'Segmenter');
+  var setSegmenterSlots = WeakMap.prototype.set.bind(segmenterSlots);
+  var segmentsSlots = new WeakMap();
+  var getSegmentsSlots = WeakMap.prototype.get.bind(segmentsSlots);
+  var setSegmentsSlots = WeakMap.prototype.set.bind(segmentsSlots);
+  var segmentIteratorSlots = new WeakMap();
+  var getSegmentIteratorSlots = WeakMap.prototype.get.bind(segmentIteratorSlots);
+  var setSegmentIteratorSlots = WeakMap.prototype.set.bind(segmentIteratorSlots);
+
+  function Segmenter() {
+    var self = this;
+    construct(self, new.target, Segmenter, 'Segmenter');
+    var requested = canonicalizeLocaleList(arguments[0]);
+    var options = getOptionsObject(arguments[1]);
+    getOption(options, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
+    var s = create(null);
+    s.locale = resolveLocale(requested).locale;
+    s.granularity = getOption(options, 'granularity', GRANULARITIES, 'grapheme');
+    s.handle = segNew(s.locale, indexOf(GRANULARITIES, s.granularity));
+    setSegmenterSlots(self, s);
+  }
+
+  var Uint32Array_ = Uint32Array;
+  var typedArrayLength = getOwnPropertyDescriptor(getPrototypeOf(Uint32Array.prototype), 'length').get;
+
+  // The end of each segment, with the word-like flag at bit 30 (rust/src/segmenter.rs), for the
+  // whole string on first use.
+  function segmentEnds(seg) {
+    if (seg.ends === undefined) {
+      seg.ends = new Uint32Array_(segBreaks(seg.segmenter.handle, seg.string));
+      seg.count = call(typedArrayLength, seg.ends);
+    }
+    return seg.ends;
+  }
+
+  // CreateSegmentDataObject for segment i, which starts at `start`.
+  function segmentData(seg, i, start) {
+    var e = segmentEnds(seg)[i];
+    var segment = slice(seg.string, start, e & 0x3fffffff);
+    if (seg.segmenter.granularity !== 'word') return { segment: segment, index: start, input: seg.string };
+    return { segment: segment, index: start, input: seg.string, isWordLike: e >= 0x40000000 };
+  }
+
+  var segmentsOf = slotsOf(getSegmentsSlots, 'Segmenter.Segments');
+  var SegmentsPrototype = create(ObjectPrototype);
+  var IteratorPrototype = getPrototypeOf(arrayIteratorPrototype);
+  var SegmentIteratorPrototype = create(IteratorPrototype);
+  var segmentsMethods = {
+    containing(index) {
+      var seg = segmentsOf(this, 'containing');
+      var n = +index;
+      n = n !== n ? 0 : trunc(n);
+      if (n < 0 || n >= seg.string.length) return undefined;
+      // The first segment that ends after n.
+      var ends = segmentEnds(seg);
+      var lo = 0;
+      var hi = seg.count;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((ends[mid] & 0x3fffffff) > n) hi = mid;
+        else lo = mid + 1;
+      }
+      return segmentData(seg, lo, lo === 0 ? 0 : ends[lo - 1] & 0x3fffffff);
+    },
+    [iteratorSym]() {
+      var seg = segmentsOf(this, '[Symbol.iterator]');
+      var it = create(SegmentIteratorPrototype);
+      setSegmentIteratorSlots(it, { segments: seg, index: 0, start: 0 });
+      return it;
+    },
+  };
+  hidden(SegmentsPrototype, 'containing', segmentsMethods.containing, true);
+  // Hermes leaves computed method names empty.
+  defineProperty(segmentsMethods[iteratorSym], 'name', { value: '[Symbol.iterator]' });
+  hidden(SegmentsPrototype, iteratorSym, segmentsMethods[iteratorSym], true);
+  var segmentIteratorMethods = {
+    next() {
+      var it = getSegmentIteratorSlots(this);
+      if (it === undefined) throw new TypeError('%SegmentIterator%.prototype.next called on incompatible receiver');
+      var seg = it.segments;
+      var ends = segmentEnds(seg);
+      if (it.index >= seg.count) return { value: undefined, done: true };
+      var data = segmentData(seg, it.index, it.start);
+      it.start = ends[it.index++] & 0x3fffffff;
+      return { value: data, done: false };
+    },
+  };
+  hidden(SegmentIteratorPrototype, 'next', segmentIteratorMethods.next, true);
+  defineProperty(SegmentIteratorPrototype, Symbol.toStringTag, { value: 'Segmenter String Iterator', configurable: true });
+
+  var segmenterMethods = {
+    segment(string) {
+      var s = segmenterOf(this, 'segment');
+      var segments = create(SegmentsPrototype);
+      setSegmentsSlots(segments, { segmenter: s, string: toString(string), ends: undefined, count: 0 });
+      return segments;
+    },
+    resolvedOptions() {
+      var s = segmenterOf(this, 'resolvedOptions');
+      return { locale: s.locale, granularity: s.granularity };
+    },
+  };
+  installConstructor('Segmenter', Segmenter, segmenterMethods, { supportedLocalesOf: supportedLocalesOf });
+  var dnNew = native.dnNew;
+  var dnName = native.dnOf;
+  var DN_TYPES = ['language', 'region', 'script', 'currency', 'calendar', 'dateTimeField'];
+  var DATE_TIME_FIELDS = ['era', 'year', 'quarter', 'month', 'weekOfYear', 'weekday', 'day', 'dayPeriod', 'hour', 'minute', 'second', 'timeZoneName'];
+  var dnSlots = new WeakMap();
+  var dnOf = slotsOf(WeakMap.prototype.get.bind(dnSlots), 'DisplayNames');
+  var setDnSlots = WeakMap.prototype.set.bind(dnSlots);
+  // unicode_language_id in BCP 47 syntax: no "root", no leading script.
+  var isLanguageId = tester(/^([a-z]{2,3}|[a-z]{5,8})(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*$/i);
+  var isCurrency = tester(/^[a-z]{3}$/i);
+
+  function DisplayNames(locales, options) {
+    var self = this;
+    construct(self, new.target, DisplayNames, 'DisplayNames');
+    var requested = canonicalizeLocaleList(locales);
+    options = getOptionsObject(options);
+    getOption(options, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
+    var s = create(null);
+    s.locale = resolveLocale(requested).locale;
+    s.style = getOption(options, 'style', STYLES, 'long');
+    s.type = getOption(options, 'type', DN_TYPES, undefined);
+    if (s.type === undefined) throw new TypeError('Intl.DisplayNames requires a type');
+    s.fallback = getOption(options, 'fallback', ['code', 'none'], 'code');
+    var languageDisplay = getOption(options, 'languageDisplay', ['dialect', 'standard'], 'dialect');
+    if (s.type === 'language') s.languageDisplay = languageDisplay;
+    s.handle = dnNew(s.locale, indexOf(DN_TYPES, s.type), indexOf(STYLES, s.style), languageDisplay === 'dialect');
+    setDnSlots(self, s);
+  }
+
+  // CanonicalCodeForDisplayNames.
+  function canonicalCode(type, code) {
+    var c;
+    if (type === 'language') {
+      if (isLanguageId(code)) c = canonicalize(code);
+    } else if (type === 'region') {
+      if (isRegion(code)) c = toUpperCase(code);
+    } else if (type === 'script') {
+      if (isScript(code)) c = toUpperCase(slice(code, 0, 1)) + toLowerCase(slice(code, 1));
+    } else if (type === 'calendar') {
+      if (isType(code)) c = toLowerCase(code);
+    } else if (type === 'dateTimeField') {
+      if (indexOf(DATE_TIME_FIELDS, code) >= 0) c = code;
+    } else if (isCurrency(code)) {
+      c = toUpperCase(code);
+    }
+    if (c === undefined) throw new RangeError('Invalid code for Intl.DisplayNames: ' + code);
+    return c;
+  }
+
+  var dnMethods = {
+    of(code) {
+      var s = dnOf(this, 'of');
+      code = canonicalCode(s.type, toString(code));
+      var name = dnName(s.handle, code);
+      if (name !== undefined) return name;
+      return s.fallback === 'code' ? code : undefined;
+    },
+    resolvedOptions() {
+      var s = dnOf(this, 'resolvedOptions');
+      var o = { locale: s.locale, style: s.style, type: s.type, fallback: s.fallback, languageDisplay: s.languageDisplay };
+      if (s.languageDisplay === undefined) delete o.languageDisplay;
+      return o;
+    },
+  };
+  installConstructor('DisplayNames', DisplayNames, dnMethods, { supportedLocalesOf: supportedLocalesOf });
+
+  var dfNew = native.dfNew;
+  var dfFormat = native.dfFormat;
+  var dfValid = native.dfValid;
+  var dfTwoDigitHours = native.dfTwoDigitHours;
+  var DURATION_UNITS = ['years', 'months', 'weeks', 'days', 'hours', 'minutes', 'seconds', 'milliseconds', 'microseconds', 'nanoseconds'];
+  // Shared with rust/src/duration.rs.
+  var DURATION_STYLES = ['long', 'short', 'narrow', 'numeric', '2-digit', 'fractional'];
+  var BASE_STYLES = ['long', 'short', 'narrow', 'digital'];
+  var dfSlots = new WeakMap();
+  var dfOf = slotsOf(WeakMap.prototype.get.bind(dfSlots), 'DurationFormat');
+  var setDfSlots = WeakMap.prototype.set.bind(dfSlots);
+
+  // GetDurationUnitOptions for unit i of DURATION_UNITS: [style, display].
+  function durationUnitOptions(i, options, baseStyle, prevStyle, twoDigitHours) {
+    var unit = DURATION_UNITS[i];
+    var values = i < 4 ? STYLES : i < 7 ? ['long', 'short', 'narrow', 'numeric', '2-digit'] : ['long', 'short', 'narrow', 'numeric'];
+    var style = getOption(options, unit, values, undefined);
+    var displayDefault = 'always';
+    if (style === undefined) {
+      if (baseStyle === 'digital') {
+        style = i < 4 ? 'short' : 'numeric';
+        if (i < 4 || i > 6) displayDefault = 'auto';
+      } else if (prevStyle === 'fractional' || prevStyle === 'numeric' || prevStyle === '2-digit') {
+        style = 'numeric';
+        if (i !== 5 && i !== 6) displayDefault = 'auto';
+      } else {
+        style = baseStyle;
+        displayDefault = 'auto';
+      }
+    }
+    if (style === 'numeric' && i > 6) {
+      style = 'fractional';
+      displayDefault = 'auto';
+    }
+    var display = getOption(options, unit + 'Display', ['auto', 'always'], displayDefault);
+    if (display === 'always' && style === 'fractional') throw new RangeError(unit + ' cannot be shown always as a fraction');
+    if (prevStyle === 'fractional' && style !== 'fractional') throw new RangeError(unit + ' must be fractional');
+    if (prevStyle === 'numeric' || prevStyle === '2-digit') {
+      if (style !== 'fractional' && style !== 'numeric' && style !== '2-digit') throw new RangeError(unit + ' must be numeric');
+      if (i === 5 || i === 6) style = '2-digit';
+    }
+    // [[TwoDigitHours]] is about the numeric style; the spec's step applies it to every style.
+    if (i === 4 && twoDigitHours && style === 'numeric') style = '2-digit';
+    return [style, display];
+  }
+
+  function DurationFormat() {
+    var self = this;
+    construct(self, new.target, DurationFormat, 'DurationFormat');
+    var requested = canonicalizeLocaleList(arguments[0]);
+    var options = getOptionsObject(arguments[1]);
+    getOption(options, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
+    var nu = getOptionAny(options, 'numberingSystem');
+    if (nu !== undefined && !isType(nu)) throw new RangeError('Invalid numberingSystem: ' + nu);
+    var r = resolveLocale(requested, true, nu);
+    var s = create(null);
+    s.locale = r.locale;
+    s.numberingSystem = r.nu;
+    s.style = getOption(options, 'style', BASE_STYLES, 'short');
+    s.styles = [];
+    s.displays = [];
+    var twoDigitHours = dfTwoDigitHours(r.dataLocale);
+    var prevStyle = '';
+    var packedStyles = 0;
+    var always = 0;
+    for (var i = 0; i < 10; i++) {
+      var u = durationUnitOptions(i, options, s.style, prevStyle, twoDigitHours);
+      append(s.styles, u[0]);
+      append(s.displays, u[1]);
+      if (i >= 4 && i <= 8) prevStyle = u[0];
+      packedStyles |= indexOf(DURATION_STYLES, u[0]) << (3 * i);
+      if (u[1] === 'always') always |= 1 << i;
+    }
+    s.fractionalDigits = getNumberOption(options, 'fractionalDigits', 0, 9, undefined);
+    var fd = s.fractionalDigits === undefined ? -1 : s.fractionalDigits;
+    s.handle = dfNew(r.dataLocale, indexOf(BASE_STYLES, s.style), packedStyles, always, fd);
+    setDfSlots(self, s);
+  }
+
+  // ToDurationRecord reads the fields in alphabetical order; ORDER maps them to DURATION_UNITS.
+  var DURATION_FIELDS = ['days', 'hours', 'microseconds', 'milliseconds', 'minutes', 'months', 'nanoseconds', 'seconds', 'weeks', 'years'];
+  var DURATION_ORDER = [3, 4, 8, 7, 5, 1, 9, 6, 2, 0];
+
+  function toDurationRecord(input) {
+    if (!isObject(input)) {
+      if (typeof input === 'string') throw new RangeError('Duration strings are not supported');
+      throw new TypeError('Duration must be an object');
+    }
+    var d = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    var any = false;
+    for (var k = 0; k < 10; k++) {
+      var v = input[DURATION_FIELDS[k]];
+      if (v !== undefined) {
+        any = true;
+        v = +v; // ToIntegerIfIntegral: throws for Symbol and BigInt
+        if (!isFinite_(v) || trunc(v) !== v) throw new RangeError(DURATION_FIELDS[k] + ' must be an integer');
+        d[DURATION_ORDER[k]] = v;
+      }
+    }
+    if (!any) throw new TypeError('Duration must have at least one unit');
+    if (!dfValid(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9])) throw new RangeError('Invalid duration');
+    return d;
+  }
+
+  function dfCall(df, method, duration, packed) {
+    var s = dfOf(df, method);
+    var d = toDurationRecord(duration);
+    return dfFormat(s.handle, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], packed);
+  }
+
+  var dfMethods = {
+    format(duration) {
+      return dfCall(this, 'format', duration, false);
+    },
+    formatToParts(duration) {
+      return unpackParts(dfCall(this, 'formatToParts', duration, true));
+    },
+    resolvedOptions() {
+      var s = dfOf(this, 'resolvedOptions');
+      var o = { locale: s.locale, numberingSystem: s.numberingSystem, style: s.style };
+      for (var i = 0; i < 10; i++) {
+        dataProp(o, DURATION_UNITS[i], s.styles[i] === 'fractional' ? 'numeric' : s.styles[i]);
+        dataProp(o, DURATION_UNITS[i] + 'Display', s.displays[i]);
+      }
+      if (s.fractionalDigits !== undefined) dataProp(o, 'fractionalDigits', s.fractionalDigits);
+      return o;
+    },
+  };
+  installConstructor('DurationFormat', DurationFormat, dfMethods, { supportedLocalesOf: supportedLocalesOf });
+
+
   var setLocaleSlots = WeakMap.prototype.set.bind(localeSlots);
   var localeOf = slotsOf(getLocaleSlots, 'Locale');
+  var localeRecords = newCache();
   var LOCALE_KEYS = ['ca', 'co', 'fw', 'hc', 'kf', 'kn', 'nu'];
   var WEEKDAYS = { 0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat', 7: 'sun' };
   var WEEKDAY_NUMBERS = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
@@ -767,15 +1437,21 @@ module.exports = function (native, global) {
     options = coerceOptionsToObject(options);
     var canonical = canonicalize(tag);
     if (canonical === undefined) throw new RangeError('Incorrect locale information provided');
-    var s = create(null);
     // Fast path, same result: no options means no option reads and no keywords to merge, and
     // UpdateLanguageId and MakeLocaleRecord return a canonical tag without -u- unchanged.
+    // Its record only fills in values derived from the tag, so instances share it.
     if (arguments[1] === undefined && unicodeExtension(canonical) === '') {
-      s.locale = canonical;
-      s.numeric = false;
-      setLocaleSlots(self, s);
+      var shared = cacheGet(localeRecords, canonical);
+      if (shared === undefined) {
+        shared = create(null);
+        shared.locale = canonical;
+        shared.numeric = false;
+        cachePut(localeRecords, canonical, shared);
+      }
+      setLocaleSlots(self, shared);
       return;
     }
+    var s = create(null);
     tag = updateLanguageId(canonical, options);
     var opt = create(null);
     opt.ca = getOptionAny(options, 'calendar');
@@ -1008,11 +1684,14 @@ module.exports = function (native, global) {
         return canonicalizeLocaleList(locales);
       },
     }.getCanonicalLocales, true);
-    acceptLocaleConstructor('NumberFormat');
+    // Our NumberFormat takes Locale objects already.
+    if (!ownNumberFormat) {
+      acceptLocaleConstructor('NumberFormat');
+      acceptLocale(Number.prototype, 'toLocaleString', 0);
+      if (typeof BigInt === 'function') acceptLocale(BigInt.prototype, 'toLocaleString', 0);
+    }
     acceptLocaleConstructor('DateTimeFormat');
     acceptLocaleConstructor('Collator');
-    acceptLocale(Number.prototype, 'toLocaleString', 0);
-    if (typeof BigInt === 'function') acceptLocale(BigInt.prototype, 'toLocaleString', 0);
     acceptLocale(Date.prototype, 'toLocaleString', 0);
     acceptLocale(Date.prototype, 'toLocaleDateString', 0);
     acceptLocale(Date.prototype, 'toLocaleTimeString', 0);
@@ -1027,4 +1706,83 @@ module.exports = function (native, global) {
     }
   }
   installConstructor('Locale', Locale, localeMethods, {});
+
+  // Values Hermes's own constructors take are probed on first use: they differ between platforms.
+  function probe(Ctor, candidates, accepts) {
+    var out = [];
+    for (var i = 0; i < candidates.length; i++) {
+      var ok = typeof Ctor !== 'function';
+      try {
+        ok = ok || accepts(Ctor, candidates[i]);
+      } catch (e) {}
+      if (ok) append(out, candidates[i]);
+    }
+    return join(out, ' ');
+  }
+
+  function resolvesTo(Ctor, locale, key, value) {
+    var options = create(null);
+    options[key] = value;
+    return call(Ctor.prototype.resolvedOptions, new Ctor(locale, options))[key] === value;
+  }
+
+  var DateTimeFormat = Intl.DateTimeFormat;
+  var NumberFormat = Intl.NumberFormat;
+  var Collator = Intl.Collator;
+  var valueLists = create(null);
+  // CLDR collations a Collator may take (not "standard" nor "search"), each with a locale that has it.
+  var COLLATION_LOCALES = {
+    big5han: 'zh', compat: 'ar', dict: 'si', direct: 'hi', ducet: 'en', emoji: 'en', eor: 'en', gb2312: 'zh',
+    phonebk: 'de', phonetic: 'ln', pinyin: 'zh', reformed: 'sv', searchjl: 'ko', stroke: 'zh', trad: 'es',
+    unihan: 'zh', zhuyin: 'zh',
+  };
+  var valueGetters = create(null);
+  valueGetters.calendar = function () {
+    var ids = 'buddhist chinese coptic dangi ethioaa ethiopic gregory hebrew indian islamic islamic-civil ' +
+      'islamic-rgsa islamic-tbla islamic-umalqura iso8601 japanese persian roc';
+    return probe(DateTimeFormat, split(ids, ' '), function (C, c) { return resolvesTo(C, 'en', 'calendar', c); });
+  };
+  valueGetters.collation = function () {
+    return probe(Collator, getOwnPropertyNames(COLLATION_LOCALES), function (C, c) {
+      return resolvesTo(C, COLLATION_LOCALES[c], 'collation', c);
+    });
+  };
+  // ISO 4217 codes in current use (CLDR); Hermes's NumberFormat takes any well-formed code.
+  valueGetters.currency = function () {
+    return 'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD ' +
+      'CAD CDF CHF CLP CNY COP CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP ' +
+      'GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD ' +
+      'KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO ' +
+      'NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL ' +
+      'SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST ' +
+      'XAF XCD XCG XDR XOF XPF XSU YER ZAR ZMW ZWG ZWL';
+  };
+  valueGetters.numberingSystem = native.numberingSystems;
+  valueGetters.timeZone = native.timeZones;
+  valueGetters.unit = function () {
+    var units = 'acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon gigabit gigabyte ' +
+      'gram hectare hour inch kilobit kilobyte kilogram kilometer liter megabit megabyte meter microsecond mile ' +
+      'mile-scandinavian milliliter millimeter millisecond minute month nanosecond ounce percent petabyte pound ' +
+      'second stone terabit terabyte week yard year';
+    return probe(NumberFormat, split(units, ' '), function (C, u) {
+      var options = create(null);
+      options.style = 'unit';
+      options.unit = u;
+      new C('en', options);
+      return true;
+    });
+  };
+
+  if (Intl.supportedValuesOf === undefined) {
+    hidden(Intl, 'supportedValuesOf', {
+      supportedValuesOf(key) {
+        key = toString(key);
+        var get = valueGetters[key];
+        if (get === undefined) throw new RangeError('Invalid key: ' + key);
+        var list = valueLists[key];
+        if (list === undefined) list = valueLists[key] = get();
+        return list === '' ? [] : split(list, ' ');
+      },
+    }.supportedValuesOf, true);
+  }
 };

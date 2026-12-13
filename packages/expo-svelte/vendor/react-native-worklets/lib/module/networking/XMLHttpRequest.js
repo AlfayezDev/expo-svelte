@@ -181,8 +181,13 @@ export class XMLHttpRequest extends EventTargetLite {
     }
     this.sent = true;
     if (!isSupportedRequestUrl(this.url)) {
+      const token = ++this.requestToken;
       this.__dispatch('loadstart');
-      setTimeout(() => this.handleRequestError('network', `Only http and https URLs are supported, got '${this.url}'.`));
+      setTimeout(() => {
+        if (token === this.requestToken) {
+          this.handleRequestError('network', `Only http and https URLs are supported, got '${this.url}'.`);
+        }
+      });
       return;
     }
     const {
@@ -382,6 +387,7 @@ export class XMLHttpRequest extends EventTargetLite {
     this.responseJsonValue = undefined;
   }
   terminate() {
+    this.requestToken++;
     if (this.requestId === null) {
       return this.sent;
     }

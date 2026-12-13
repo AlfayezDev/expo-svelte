@@ -1,61 +1,24 @@
-// Copyright 2016 wkh237@github. All rights reserved.
-// Use of this source code is governed by a MIT-style license that can be
-// found in the LICENSE file.
+// @flow
+// The names from before 1.0. Each warns once and forwards to open.* or fs.*.
+// They keep their old scope: iOS only, ENOTSUP elsewhere.
+import {Platform} from 'react-native';
+import fs from './fs';
+import open from './open';
+import {deprecatedAlias} from './utils/deprecate';
+import {platformOnly} from './utils/platform';
 
-import { Platform } from "react-native";
-import ReactNativeBlobUtil from "./codegenSpecs/NativeBlobUtils";
-
-/**
- * Displays an options menu using UIDocumentInteractionController.presentOptionsMenu
- * @param  {string} path Path of the file to be open.
- * @param  {string} scheme URI scheme that needs to support, optional
- * @return {Promise}
- */
-function presentOptionsMenu(path: string, scheme: string) {
-  if (Platform.OS === "ios")
-    return ReactNativeBlobUtil.presentOptionsMenu("file://" + path, scheme);
-  else return Promise.reject("ReactNativeBlobUtil.openDocument only supports IOS.");
-}
-
-/**
- * Displays a menu for opening the document using UIDocumentInteractionController.presentOpenInMenu
- * @param  {string} path Path of the file to be open.
- * @param  {string} scheme URI scheme that needs to support, optional
- * @return {Promise}
- */
-function presentOpenInMenu(path: string, scheme: string) {
-  if (Platform.OS === "ios")
-    return ReactNativeBlobUtil.presentOpenInMenu("file://" + path, scheme);
-  else return Promise.reject("ReactNativeBlobUtil.openDocument only supports IOS.");
-}
-
-/**
- * Displays a full-screen preview of the target document using UIDocumentInteractionController.presentPreview
- * @param  {string} path Path of the file to be open.
- * @param  {string} scheme URI scheme that needs to support, optional
- * @return {Promise}
- */
-function presentPreview(path: string, scheme: string) {
-  if (Platform.OS === "ios")
-    return ReactNativeBlobUtil.presentPreview("file://" + path, scheme);
-  else return Promise.reject("ReactNativeBlobUtil.previewDocument only supports IOS.");
-}
-
-/**
- * Set excludeFromBackupKey to a URL to prevent the resource to be backuped to
- * iCloud.
- * @param  {string} url URL of the resource, only file URL is supported
- * @return {Promise}
- */
-function excludeFromBackupKey(path: string) {
-  return ReactNativeBlobUtil.excludeFromBackupKey("file://" + path);
-}
+const old = (name, target, fn) => platformOnly('ios', `ReactNativeBlobUtil.ios.${name}`, deprecatedAlias(`ios.${name}`, target, fn));
+const withScheme = (target) => (path: string, scheme: ?string) => target(path, {scheme});
 
 export default {
-  presentPreview,
-  openDocument: presentPreview, // legacy alias
-  presentOptionsMenu,
-  previewDocument: presentOptionsMenu, // legacy alias
-  presentOpenInMenu,
-  excludeFromBackupKey
+    presentPreview: old('presentPreview', 'open.file', withScheme(open.file)),
+    presentOpenInMenu: old('presentOpenInMenu', 'open.chooser', withScheme(open.chooser)),
+    presentOptionsMenu: old('presentOptionsMenu', 'open.optionsMenu', withScheme(open.optionsMenu)),
+    openDocument: old('openDocument', 'open.optionsMenu', withScheme(open.optionsMenu)),
+    previewDocument: old('previewDocument', 'open.file', withScheme(open.file)),
+    excludeFromBackupKey: old('excludeFromBackupKey', 'fs.excludeFromBackup', fs.excludeFromBackup),
+    pathForAppGroup: old('pathForAppGroup', 'fs.appGroupDir', fs.appGroupDir),
+    syncPathAppGroup: (groupName: string) => Platform.OS === 'ios'
+        ? deprecatedAlias('ios.syncPathAppGroup', 'fs.appGroupDirSync', fs.appGroupDirSync)(groupName)
+        : '',
 };

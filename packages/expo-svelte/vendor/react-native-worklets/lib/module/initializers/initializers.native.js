@@ -1,5 +1,6 @@
 'use strict';
 
+import { installLazyBundleLoader, installLazyBundleRegistrar, makeLazyBundleRegistrar } from '../bundleMode/lazyBundles';
 import { silenceHMRWarnings } from '../bundleMode/metroOverrides';
 import { registerReportFatalRemoteError } from '../debug/errors';
 import { bundleValueUnpacker } from '../memory/bundleUnpacker';
@@ -148,6 +149,7 @@ function initializeRNRuntime() {
     }
   }
   registerReportFatalRemoteError();
+  setupSerializer();
 }
 
 /** A function that should be run only on Worklet runtimes. */
@@ -157,6 +159,9 @@ function initializeWorkletRuntime() {
       silenceHMRWarnings();
     }
     installNetworking();
+    if (__DEV__) {
+      installLazyBundleLoader();
+    }
   }
 }
 
@@ -169,6 +174,7 @@ function installRNBindingsOnUIRuntime() {
     throw new Error('[Worklets] Worklets are trying to initialize the UI runtime without a valid WorkletsModule');
   }
   const runtimeBoundCapturableConsole = globalThis._WORKLETS_BUNDLE_MODE_ENABLED && !__DEV__ ? null : getMemorySafeCapturableConsole();
+  const lazyBundleRegistrar = makeLazyBundleRegistrar();
   runOnUISync(() => {
     'worklet';
 
@@ -176,6 +182,7 @@ function installRNBindingsOnUIRuntime() {
       setupConsole(runtimeBoundCapturableConsole);
     } else if (__DEV__) {
       setupConsoleForwarding(runtimeBoundCapturableConsole);
+      installLazyBundleRegistrar(lazyBundleRegistrar);
     }
     setupQueueMicrotask();
     setupRequestAnimationFrame();

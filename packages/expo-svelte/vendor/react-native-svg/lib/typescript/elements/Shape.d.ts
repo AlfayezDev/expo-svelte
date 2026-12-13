@@ -1,5 +1,5 @@
 import { Component } from 'react';
-import type { ColorValue, NativeMethods } from 'react-native';
+import type { ColorValue, HostInstance } from 'react-native';
 import type { ColumnMajorTransformMatrix, TransformProps } from '../lib/extract/types';
 export interface SVGBoundingBoxOptions {
     fill?: boolean;
@@ -63,10 +63,10 @@ export declare const ownerSVGElement: {
 };
 export default class Shape<P> extends Component<P> {
     [x: string]: unknown;
-    root: (Shape<P> & NativeMethods) | null;
+    root: (Shape<P> & HostInstance) | null;
     constructor(props: Readonly<P> | P);
-    refMethod: (instance: (Shape<P> & NativeMethods) | null) => void;
-    getNativeScrollRef(): (Shape<P> & NativeMethods) | null;
+    refMethod: (instance: (Shape<P> & HostInstance) | null) => void;
+    getNativeScrollRef(): (Shape<P> & HostInstance) | null;
     setNativeProps: (props: P & {
         matrix?: ColumnMajorTransformMatrix;
         fill?: ColorValue;

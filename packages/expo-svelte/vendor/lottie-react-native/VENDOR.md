@@ -1,12 +1,12 @@
-# lottie-react-native 7.5.0 (vendored)
+# lottie-react-native 7.5.2 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts lottie-react-native@7.5.0 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts lottie-react-native@7.5.2 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `lottie-react-native` 7.5.0 on npm, repository https://github.com/lottie-react-native/lottie-react-native
-- Tarball: `npm pack lottie-react-native@7.5.0`, 63378 bytes, 99 files
-- Integrity (npm's `dist.integrity`): `sha512-pT9JdskrRpsdBWGUTdPIQfdY+AoJHvp9F392kfNW4ucjoTfa7Y46iv0wQ/AXmzVN+4SzXjwtXeQM/nMKNd2+jg==`
-- sha256: `bd29f1d90e581f8fe5c49b39c1993121baf5e3e22897d7051c7bc22d76089d20`
-- License: `LICENSE` from https://raw.githubusercontent.com/lottie-react-native/lottie-react-native/2d60a7b0b6782d1f606991654880b993566dba6d/LICENSE, sha256 `b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1`
+- Upstream: `lottie-react-native` 7.5.2 on npm, repository https://github.com/lottie-react-native/lottie-react-native
+- Tarball: `npm pack lottie-react-native@7.5.2`, 63411 bytes, 99 files
+- Integrity (npm's `dist.integrity`): `sha512-PE6SJLCX/6uPci9iCjhQ2UqJ7HbmM1XU+zTJRSWXAot+u8E0H2RBrDgx98kHRWAqM7YBhncpimHdZmdGROoT8A==`
+- sha256: `0cfdbcafeb1e42c13eca6a0ebe3f4e4b4b6dbe1542d632e607b7e05601217609`
+- License: `LICENSE` from https://raw.githubusercontent.com/lottie-react-native/lottie-react-native/5288b64e8e62c56cab066029664c607ba6482c5e/LICENSE, sha256 `b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1`
 
 ## Left out
 

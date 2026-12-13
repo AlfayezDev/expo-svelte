@@ -5,7 +5,8 @@ import React from 'react';
 import { StyleSheet, processColor } from 'react-native';
 import ExpoImage from './ExpoImage';
 import ImageModule from './ImageModule';
-import { resolveContentFit, resolveContentPosition, resolveTransition } from './utils';
+import { resolveContentFit, resolveContentPosition, resolveDefaultSize, resolveTransition } from './utils';
+import { captureDevToolsRequestId } from './utils/captureDevToolsRequestId';
 import { resolveSource, resolveSources } from './utils/resolveSources';
 /**
  * Normalizes the `sfEffect` prop to always be an array of `SFSymbolEffectObject`.
@@ -224,7 +225,11 @@ export class Image extends React.PureComponent {
             ...options,
             tintColor: processColor(options.tintColor)
         } : options;
-        return await ImageModule.loadAsync(resolvedSource, resolvedOptions);
+        const devToolsRequestId = resolvedSource?.devToolsRequestId ?? captureDevToolsRequestId(resolvedSource?.uri);
+        return await ImageModule.loadAsync(devToolsRequestId ? {
+            ...resolvedSource,
+            devToolsRequestId
+        } : resolvedSource, resolvedOptions);
     }
     render() {
         const { style, source, placeholder, contentFit, contentPosition, transition, fadeDuration, resizeMode: resizeModeProp, defaultSource, loadingIndicatorSource, sfEffect, ...restProps } = this.props;
@@ -242,11 +247,18 @@ export class Image extends React.PureComponent {
         // Resolve sources
         const resolvedSource = resolveSources(source);
         const isSFSymbol = Array.isArray(resolvedSource) && resolvedSource.some((s)=>s?.uri?.startsWith('sf:/'));
-        // For SF Symbols, fontSize sets both the symbol point size and container dimensions
-        const resolvedStyle = isSFSymbol && fontSizeStyle ? {
+        // For SF Symbols, fontSize sets both the symbol point size and container dimensions.
+        // Any other image defaults to the size declared by its source, like React Native's `<Image>`.
+        const symbolSizeStyle = fontSizeStyle ? {
             width: fontSizeStyle,
-            height: fontSizeStyle,
-            ...restStyle
+            height: fontSizeStyle
+        } : null;
+        const defaultSizeStyle = isSFSymbol ? symbolSizeStyle : resolveDefaultSize(resolvedSource, restStyle);
+        // `StyleSheet.flatten` keeps keys with an `undefined` value, so a spread would let them win.
+        const resolvedStyle = defaultSizeStyle ? {
+            ...restStyle,
+            width: restStyle.width ?? defaultSizeStyle.width,
+            height: restStyle.height ?? defaultSizeStyle.height
         } : restStyle;
         return /*#__PURE__*/ _jsx(ExpoImage, {
             ...restProps,

@@ -1,6 +1,5 @@
 'use strict';
 
-import { logger } from "../debug/logger.js";
 export function bundleValueUnpacker(objectToUnpack) {
   const workletHash = objectToUnpack.__workletHash;
   if (workletHash !== undefined) {
@@ -10,17 +9,24 @@ export function bundleValueUnpacker(objectToUnpack) {
   }
 }
 function getWorklet(workletHash, closureVariables) {
-  let worklet;
   if (__DEV__) {
     try {
-      worklet = getWorkletFromMetroRequire(workletHash, closureVariables);
+      return getWorkletFromMetroRequire(workletHash, closureVariables);
     } catch (e) {
-      logger.error(`Unable to resolve worklet with hash ${workletHash}. Try reloading the app. Original error: ${e.message}`);
+      return () => {
+        throw new Error(`[Worklets] Unable to resolve worklet with hash ${workletHash}. Try reloading the app. Original error: ${describeThrownValue(e)}`);
+      };
     }
   } else {
-    worklet = getWorkletFromMetroRequire(workletHash, closureVariables);
+    return getWorkletFromMetroRequire(workletHash, closureVariables);
   }
-  return worklet;
+}
+function describeThrownValue(value) {
+  try {
+    return String(value instanceof Error ? value.message : value);
+  } catch {
+    return 'a value that cannot be converted to a string';
+  }
 }
 const metroRequire = globalThis.__r;
 function getWorkletFromMetroRequire(workletHash, closureVariables) {

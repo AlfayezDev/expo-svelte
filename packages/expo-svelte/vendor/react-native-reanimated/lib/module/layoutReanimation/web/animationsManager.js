@@ -48,14 +48,28 @@ function chooseAction(animationType, animationConfig, element, transitionData) {
       break;
   }
 }
-function tryGetAnimationConfig(props, animationType) {
+
+// Browsers report the current transform only as a matrix, so only opacity continues.
+function getInterruptedAnimationValues(element) {
+  if (typeof CSSAnimation === 'undefined') {
+    return undefined;
+  }
+  const runningAnimation = element.getAnimations().find(animation => animation instanceof CSSAnimation && animation.animationName === element.style.animationName && animation.playState === 'running');
+  const animatesOpacity = runningAnimation?.effect?.getKeyframes().some(keyframe => 'opacity' in keyframe);
+  if (!animatesOpacity) {
+    return undefined;
+  }
+  return {
+    opacity: Number(getComputedStyle(element).opacity)
+  };
+}
+function tryGetAnimationConfig(props, animationType, interruptedAnimationValues) {
   const config = chooseConfig(animationType, props);
   if (!config) {
     return null;
   }
   const isLayoutTransition = animationType === LayoutAnimationType.LAYOUT;
   const isCustomKeyframe = config instanceof Keyframe;
-  const hasInitialValues = config.initialValues !== undefined;
   let animationName;
   if (isCustomKeyframe) {
     animationName = createCustomKeyFrameAnimation(config.definitions, animationType);
@@ -64,8 +78,15 @@ function tryGetAnimationConfig(props, animationType) {
   } else {
     animationName = config.constructor.presetName;
   }
+  const presetName = animationName;
+  const startsFromCurrentValues = interruptedAnimationValues !== undefined && animationName in Animations;
+  const initialValues = startsFromCurrentValues ? {
+    ...config.initialValues,
+    ...interruptedAnimationValues
+  } : config.initialValues;
+  const hasInitialValues = initialValues !== undefined;
   if (hasInitialValues) {
-    animationName = createAnimationWithInitialValues(animationName, config.initialValues, animationType);
+    animationName = createAnimationWithInitialValues(animationName, initialValues, animationType);
   }
   const shouldFail = checkUndefinedAnimationFail(animationName, isLayoutTransition || isCustomKeyframe || hasInitialValues);
   if (shouldFail) {
@@ -77,11 +98,13 @@ function tryGetAnimationConfig(props, animationType) {
       logger.warn(`Neither '100' nor 'to' was specified in Keyframe definition. This may result in wrong final position of your component. One possible solution is to duplicate last timestamp in definition as '100' (or 'to')`);
     }
   }
-  const animationConfig = getProcessedConfig(animationName, animationType, config);
-  return animationConfig;
+  return {
+    ...getProcessedConfig(animationName, animationType, config, presetName),
+    startsFromCurrentValues
+  };
 }
 export function startWebLayoutAnimation(props, element, animationType, transitionData) {
-  const animationConfig = tryGetAnimationConfig(props, animationType);
+  const animationConfig = tryGetAnimationConfig(props, animationType, animationType === LayoutAnimationType.EXITING ? getInterruptedAnimationValues(element) : undefined);
   maybeModifyStyleForKeyframe(element, props.entering);
   if (animationConfig?.animationName in Animations) {
     maybeReportOverwrittenProperties(Animations[animationConfig?.animationName].style, element.style);

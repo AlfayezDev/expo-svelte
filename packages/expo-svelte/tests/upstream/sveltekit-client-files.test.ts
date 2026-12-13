@@ -43,7 +43,7 @@ describe("SvelteKit's client files", () => {
           if (!specifier?.startsWith(".")) return;
           let next = resolve(dirname(file), specifier);
           if (!existsSync(next) && existsSync(`${next}.js`)) next += ".js";
-          if (next !== join(kit, "src/runtime/client/client.js")) visit(next);
+          if (next !== join(kit, "src/runtime/client/client.js") && next !== join(kit, "src/runtime/client/fetcher.js")) visit(next);
         },
       });
     };

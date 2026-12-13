@@ -272,7 +272,7 @@ const library = (platform: Platform) => loadLibrary<Library>({
   define: { __DEV__: "true" },
   stubs: [
     ["view-shot-calls", "export const calls = [];"],
-    ["react-native", `export const View = () => null; export const Platform = { OS: ${JSON.stringify(platform)} }; export const findNodeHandle = (view) => view?.tag;`],
+    ["react-native", `export const View = () => null; export const Platform = { OS: ${JSON.stringify(platform)} }; export const PixelRatio = { get: () => 2 }; export const processColor = (c) => c; export const findNodeHandle = (view) => view?.tag;`],
     [/\/RNViewShot$/, "import { calls } from 'view-shot-calls'; export default { captureRef: (tag, options) => { calls.push({ tag, options }); return Promise.resolve('uri'); } };"],
   ],
 });

@@ -1,8 +1,8 @@
 'use strict';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { InterfaceOrientation, IOSReferenceFrame, SensorType } from "../commonTypes.js";
-import { initializeSensor, registerSensor, unregisterSensor } from "../core.js";
+import { initializeSensor, isSensorAvailable, registerSensor, unregisterSensor } from '../core';
 
 // euler angles are in order ZXY, z = yaw, x = pitch, y = roll
 // https://github.com/mrdoob/three.js/blob/dev/src/math/Quaternion.js#L237
@@ -66,6 +66,24 @@ function adjustVectorToInterfaceOrientation(data) {
   }
   return data;
 }
+function adjustDataToInterfaceOrientation(sensorType, data) {
+  'worklet';
+
+  switch (sensorType) {
+    case SensorType.ACCELEROMETER:
+    case SensorType.GYROSCOPE:
+    case SensorType.GRAVITY:
+    case SensorType.MAGNETIC_FIELD:
+      return adjustVectorToInterfaceOrientation(data);
+    case SensorType.ROTATION:
+      return adjustRotationToInterfaceOrientation(data);
+  }
+}
+const NOOP = () => {
+  // NOOP
+};
+const subscribeToSensorAvailability = () => NOOP;
+const getServerSensorAvailability = () => false;
 
 /**
  * Lets you create animations based on data from the device's sensors.
@@ -78,69 +96,55 @@ function adjustVectorToInterfaceOrientation(data) {
  *   and a function to unregister the sensor
  * @see https://docs.swmansion.com/react-native-reanimated/docs/device/useAnimatedSensor
  */
-
 export function useAnimatedSensor(sensorType, userConfig) {
-  const userConfigRef = useRef(userConfig);
-  const hasConfigChanged = userConfigRef.current?.adjustToInterfaceOrientation !== userConfig?.adjustToInterfaceOrientation || userConfigRef.current?.interval !== userConfig?.interval || userConfigRef.current?.iosReferenceFrame !== userConfig?.iosReferenceFrame;
-  if (hasConfigChanged) {
-    userConfigRef.current = {
-      ...userConfig
-    };
-  }
+  const {
+    interval = 'auto',
+    adjustToInterfaceOrientation = true,
+    iosReferenceFrame = IOSReferenceFrame.Auto
+  } = userConfig ?? {};
   const config = useMemo(() => ({
-    interval: 'auto',
-    adjustToInterfaceOrientation: true,
-    iosReferenceFrame: IOSReferenceFrame.Auto,
-    ...userConfigRef.current
-  }),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [userConfigRef.current]);
-  const ref = useRef({
-    sensor: initializeSensor(sensorType, config),
-    unregister: () => {
-      // NOOP
-    },
-    isAvailable: false,
-    config
+    interval,
+    adjustToInterfaceOrientation,
+    iosReferenceFrame
+  }), [interval, adjustToInterfaceOrientation, iosReferenceFrame]);
+  const getSensorAvailability = useCallback(() => isSensorAvailable(sensorType), [sensorType]);
+  const isAvailable = useSyncExternalStore(subscribeToSensorAvailability, getSensorAvailability, getServerSensorAvailability);
+  const sensor = useMemo(() => initializeSensor(sensorType, config), [sensorType, config]);
+  const registrationRef = useRef({
+    sensorType,
+    config,
+    unregister: NOOP
   });
   useEffect(() => {
-    ref.current = {
-      sensor: initializeSensor(sensorType, config),
-      unregister: () => {
-        // NOOP
-      },
-      isAvailable: false,
-      config
-    };
-    const sensorData = ref.current.sensor;
-    const adjustToInterfaceOrientation = ref.current.config.adjustToInterfaceOrientation;
     const id = registerSensor(sensorType, config, data => {
       'worklet';
 
-      if (adjustToInterfaceOrientation) {
-        if (sensorType === SensorType.ROTATION) {
-          data = adjustRotationToInterfaceOrientation(data);
-        } else {
-          data = adjustVectorToInterfaceOrientation(data);
-        }
-      }
-      sensorData.value = data;
+      sensor.value = adjustToInterfaceOrientation ? adjustDataToInterfaceOrientation(sensorType, data) : data;
     });
-    if (id !== -1) {
-      // if sensor is available
-      ref.current.unregister = () => unregisterSensor(id);
-      ref.current.isAvailable = true;
-    } else {
-      // if sensor is unavailable
-      ref.current.unregister = () => {
-        // NOOP
-      };
-      ref.current.isAvailable = false;
-    }
-    return () => {
-      ref.current.unregister();
+    let isRegistered = id !== -1;
+    const unregister = () => {
+      if (isRegistered) {
+        isRegistered = false;
+        unregisterSensor(id);
+      }
     };
-  }, [sensorType, config]);
-  return ref.current;
+    registrationRef.current = {
+      sensorType,
+      config,
+      unregister
+    };
+    return unregister;
+  }, [sensorType, config, sensor, adjustToInterfaceOrientation]);
+  return useMemo(() => ({
+    sensor,
+    isAvailable,
+    config,
+    unregister: () => {
+      const registration = registrationRef.current;
+      if (registration.sensorType === sensorType && registration.config === config) {
+        registration.unregister();
+      }
+    }
+  }), [sensorType, sensor, isAvailable, config]);
 }
 //# sourceMappingURL=useAnimatedSensor.js.map

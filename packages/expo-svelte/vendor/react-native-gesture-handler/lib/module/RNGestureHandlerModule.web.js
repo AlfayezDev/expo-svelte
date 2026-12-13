@@ -45,6 +45,9 @@ export default {
     NodeManager.getHandler(handlerTag).setGestureConfig(newConfig);
   },
   updateGestureHandlerConfig(handlerTag, newConfig) {
+    if (!NodeManager.hasHandler(handlerTag)) {
+      return;
+    }
     NodeManager.getHandler(handlerTag).updateGestureConfig(newConfig);
   },
   getGestureHandlerNode(handlerTag) {
@@ -68,6 +71,9 @@ export default {
   installUIRuntimeBindings() {
     // No-op on web
     return true;
+  },
+  getModuleId() {
+    return -1;
   }
 };
 //# sourceMappingURL=RNGestureHandlerModule.web.js.map

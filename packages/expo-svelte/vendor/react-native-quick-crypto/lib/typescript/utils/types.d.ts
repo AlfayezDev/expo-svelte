@@ -110,6 +110,9 @@ export type SubtleAlgorithm = {
     saltLength?: number;
     public?: CryptoKey;
     info?: BufferLike;
+    context?: BufferLike;
+    iv?: BufferLike;
+    counter?: BufferLike;
     nonce?: BufferLike;
     parallelism?: number;
     tagLength?: number;
@@ -239,7 +242,7 @@ export type GenerateKeyPairOptions = {
     hash?: string;
     mgf1Hash?: string;
 };
-export type KeyPairKey = ArrayBuffer | Buffer | CraftzdogBuffer | string | KeyObject | KeyObjectHandle | CryptoKey | undefined;
+export type KeyPairKey = ArrayBuffer | Buffer | CraftzdogBuffer | string | KeyObject | KeyObjectHandle | JWK | CryptoKey | undefined;
 export type GenerateKeyPairReturn = [
     error?: Error,
     privateKey?: KeyPairKey,
@@ -281,6 +284,10 @@ export type CipherECBType = 'aes-128-ecb' | 'aes-192-ecb' | 'aes-256-ecb';
 export type CipherGCMType = 'aes-128-gcm' | 'aes-192-gcm' | 'aes-256-gcm';
 export type CipherOFBType = 'aes-128-ofb' | 'aes-192-ofb' | 'aes-256-ofb';
 export type KeyObjectHandle = KeyObjectHandleType;
+export interface SlhDsaPrivateKeyFactoryHandle extends KeyObjectHandleType {
+    importSlhDsaRawPrivateKey(variant: string, key: ArrayBuffer): Promise<KeyObjectHandle>;
+    importSlhDsaRawSeed(variant: string, key: ArrayBuffer): Promise<KeyObjectHandle>;
+}
 export type RawDiffieHellmanKeyInput = {
     key: ArrayBuffer | ArrayBufferView | string;
     format: 'raw-public' | 'raw-private' | 'raw-seed';
@@ -294,7 +301,7 @@ export type DiffieHellmanOptions = {
 export type DiffieHellmanCallback = (err: Error | null, secret?: CraftzdogBuffer) => CraftzdogBuffer | void;
 export type Hex = string | Uint8Array;
 export type ImportFormat = 'raw' | 'raw-public' | 'raw-secret' | 'raw-seed' | 'pkcs8' | 'spki' | 'jwk';
-export type Operation = 'encrypt' | 'decrypt' | 'sign' | 'verify' | 'generateKey' | 'importKey' | 'exportKey' | 'deriveBits' | 'wrapKey' | 'unwrapKey' | 'encapsulateBits' | 'decapsulateBits' | 'encapsulateKey' | 'decapsulateKey' | 'get key length';
+export type Operation = 'encrypt' | 'decrypt' | 'sign' | 'verify' | 'generateKey' | 'importKey' | 'exportKey' | 'deriveBits' | 'wrapKey' | 'unwrapKey' | 'encapsulateBits' | 'decapsulateBits' | 'encapsulateKey' | 'decapsulateKey' | 'digest' | 'get key length';
 export interface KeyPairOptions {
     namedCurve: string;
     publicKeyEncoding?: {

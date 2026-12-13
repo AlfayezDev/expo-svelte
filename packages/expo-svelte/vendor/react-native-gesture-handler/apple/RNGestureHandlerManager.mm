@@ -62,6 +62,7 @@ static BOOL RNGHViewHasSurfaceTouchHandler(RNGHUIView *view)
   NSHashTable<RNRootViewGestureRecognizer *> *_rootViewGestureRecognizers;
   NSMutableDictionary<NSNumber *, NSNumber *> *_attachRetryCounter;
   NSMutableSet *_droppedHandlers;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_viewTagsOfBoundHandlers;
   RCTModuleRegistry *_moduleRegistry;
   RCTViewRegistry *_viewRegistry;
   id<RCTEventDispatcherProtocol> _eventDispatcher;
@@ -99,6 +100,7 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
   _rootViewGestureRecognizers = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory];
   _attachRetryCounter = [[NSMutableDictionary alloc] init];
   _droppedHandlers = [NSMutableSet set];
+  _viewTagsOfBoundHandlers = [NSMutableDictionary new];
 }
 
 - (void)createGestureHandler:(NSString *)handlerName tag:(NSNumber *)handlerTag config:(NSDictionary *)config
@@ -208,6 +210,7 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
   if (view == nil || view.superview == nil) {
     return;
   }
+  RNGHUIView *taggedView = view;
 
   // I think it should be moved to RNNativeViewHandler, but that would require
   // additional logic for setting contentView.reactTag, this works for now
@@ -229,6 +232,8 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
                            // returned as event.target
 
   [_registry attachHandlerWithTag:handlerTag toView:view withActionType:actionType withHostDetector:hostDetector];
+  handler.taggedView = taggedView;
+  _viewTagsOfBoundHandlers[handlerTag] = viewTag;
   [self registerViewWithGestureRecognizerAttachedIfNeeded:view];
 }
 
@@ -238,6 +243,7 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
                        withHostDetector:(nullable RNGHUIView *)hostDetector
 {
   [_registry attachHandlerWithTag:handlerTag toView:view withActionType:actionType withHostDetector:hostDetector];
+  [_viewTagsOfBoundHandlers removeObjectForKey:handlerTag];
   [self registerViewWithGestureRecognizerAttachedIfNeeded:view];
 }
 
@@ -263,11 +269,13 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
 {
   [_registry dropHandlerWithTag:handlerTag];
   [_droppedHandlers addObject:handlerTag];
+  [_viewTagsOfBoundHandlers removeObjectForKey:handlerTag];
 }
 
 - (void)dropAllGestureHandlers
 {
   [_registry dropAllHandlers];
+  [_viewTagsOfBoundHandlers removeAllObjects];
 }
 
 - (id)handlerWithTag:(NSNumber *)handlerTag
@@ -277,23 +285,32 @@ static __weak RNGestureHandlerManager *RNGHCurrentManager;
 
 - (void)reattachHandlersIfNeeded
 {
-  // Re-bind handlers to their current native views. On Fabric, when a parent view has
-  // display:none and siblings change, the native UIView backing a component may be recycled
-  // and replaced. maybeBindHandler is a no-op if the view is nil or unchanged. This is only
-  // needed for handlers using the old api.
-  NSDictionary *handlers = _registry.handlers;
-
-  @synchronized(handlers) {
-    for (RNGestureHandler *handler in handlers.objectEnumerator) {
-      if (handler.viewTag == nil || [handler usesNativeOrVirtualDetector]) {
-        continue;
-      }
-
-      [self maybeBindHandler:handler.tag
-               toViewWithTag:handler.viewTag
-              withActionType:handler.actionType
-            withHostDetector:nil];
+  // Handlers using the old api or virtual detectors are bound to views by tag. On Fabric, the view
+  // of an unmounted component (e.g. under display:none) goes to the recycle pool and may be reused
+  // by another component, so detach from it and bind again once a view for the tag is mounted.
+  for (NSNumber *handlerTag in _viewTagsOfBoundHandlers.allKeys) {
+    NSNumber *viewTag = _viewTagsOfBoundHandlers[handlerTag];
+    RNGestureHandler *handler = [_registry handlerWithTag:handlerTag];
+    RNGHUIView *hostDetector = handler.hostDetectorView;
+    if ([handler usesNativeOrVirtualDetector] && hostDetector == nil) {
+      // The detector has detached the handler.
+      [_viewTagsOfBoundHandlers removeObjectForKey:handlerTag];
+      continue;
     }
+
+    if ([_viewRegistry viewForReactTag:viewTag] == handler.taggedView) {
+      continue;
+    }
+
+    // Some handlers (e.g. hover on macOS) don't call super in unbindFromView.
+    [handler unbindFromView];
+    handler.taggedView = nil;
+    // Keep the detector, so it can still detach the handler while it has no view.
+    handler.hostDetectorView = hostDetector;
+    [self maybeBindHandler:handlerTag
+             toViewWithTag:viewTag
+            withActionType:handler.actionType
+          withHostDetector:hostDetector];
   }
 }
 

@@ -1,36 +1,25 @@
-import type {ReactNativeBlobUtilNative, filedescriptor} from "./types";
-import ReactNativeBlobUtil from "./codegenSpecs/NativeBlobUtils";
+// @flow
+// The names from before 1.0. Each warns once and forwards to media.*, keeping
+// exactly what it resolved before (writeToMediaFile resolved native's "Success").
+import media from './media';
+import {deprecatedAlias} from './utils/deprecate';
+import {requireNativeModule} from './utils/nativeModule';
+import {platformOnly} from './utils/platform';
 
-function createMediafile(fd: filedescriptor, mediatype: string): Promise {
-    if ((!'parentFolder' in fd)) fd['parentFolder'] = '';
-    return ReactNativeBlobUtil.createMediaFile(fd, mediatype);
-}
-
-function writeToMediafile(uri: string, path: string) {
-    return ReactNativeBlobUtil.writeToMediaFile(uri, path, false);
-}
-
-function writeToMediafileWithTransform(uri: string, path: string) {
-    return ReactNativeBlobUtil.writeToMediaFile(uri, path, true);
-}
-
-function copyToInternal(contenturi: string, destpath: string) {
-    return ReactNativeBlobUtil.copyToInternal(contenturi, destpath);
-}
-
-function getBlob(contenturi: string, encoding: string) {
-    return ReactNativeBlobUtil.getBlob(contenturi, encoding);
-}
-
-function copyToMediaStore(fd: filedescriptor, mediatype: string, path: string) {
-    return ReactNativeBlobUtil.copyToMediaStore(fd, mediatype, path);
-}
+const alias = (name, target, fn) => deprecatedAlias(`MediaCollection.${name}`, `media.${target}`, fn);
+const writeRaw = (name, transform) => platformOnly('android', `ReactNativeBlobUtil.MediaCollection.${name}`,
+    (uri: string, path: string) => requireNativeModule().writeToMediaFile(uri, path, transform));
 
 export default {
-    createMediafile,
-    writeToMediafile,
-    writeToMediafileWithTransform,
-    copyToInternal,
-    getBlob,
-    copyToMediaStore
+    createMediaFile: alias('createMediaFile', 'createFile', media.createFile),
+    createMediafile: alias('createMediafile', 'createFile', media.createFile),
+    writeToMediaFile: alias('writeToMediaFile', 'write', writeRaw('writeToMediaFile', false)),
+    writeToMediafile: alias('writeToMediafile', 'write', writeRaw('writeToMediafile', false)),
+    writeToMediaFileWithTransform: alias('writeToMediaFileWithTransform', 'write(uri, path, {transform: true})', writeRaw('writeToMediaFileWithTransform', true)),
+    writeToMediafileWithTransform: alias('writeToMediafileWithTransform', 'write(uri, path, {transform: true})', writeRaw('writeToMediafileWithTransform', true)),
+    // Keeps resolving what native resolves, as it did; media.copyToInternal resolves undefined.
+    copyToInternal: alias('copyToInternal', 'copyToInternal', platformOnly('android', 'ReactNativeBlobUtil.MediaCollection.copyToInternal',
+        (uri: string, dest: string) => requireNativeModule().copyToInternal(uri, dest, {}))),
+    getBlob: alias('getBlob', 'read', media.read),
+    copyToMediaStore: alias('copyToMediaStore', 'copyToMediaStore', media.copyToMediaStore),
 };

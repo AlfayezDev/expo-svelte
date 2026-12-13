@@ -2,6 +2,7 @@
 
 import { RuntimeKind } from 'react-native-worklets';
 import { IS_JEST, logger, processColorsInProps } from "../common/index.js";
+import { requestSettledPropsSync } from '../PropsRegistryGarbageCollector';
 /**
  * Lets you imperatively update component properties. You should always reach
  * for
@@ -25,11 +26,18 @@ function setNativePropsNative(animatedRef, updates) {
     return;
   }
   const shadowNodeWrapper = animatedRef.value;
+  // The ref is null before it attaches and after its view unmounts.
+  if (!shadowNodeWrapper) {
+    logger.warn('Tried to call setNativeProps() with an animated ref that is not attached to a view.');
+    return;
+  }
   processColorsInProps(updates);
   global._updateProps([{
     shadowNodeWrapper,
-    updates
+    updates,
+    isAnimatedProps: false
   }]);
+  requestSettledPropsSync();
 }
 function setNativePropsJest() {
   logger.warn('setNativeProps() is not supported with Jest.');

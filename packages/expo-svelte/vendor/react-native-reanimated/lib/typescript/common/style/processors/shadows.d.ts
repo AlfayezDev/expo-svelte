@@ -8,5 +8,5 @@ export type ProcessedBoxShadowValue = {
     spreadDistance?: number;
     inset?: boolean;
 };
-export declare const processBoxShadow: ValueProcessor<ReadonlyArray<BoxShadowValue> | string, ProcessedBoxShadowValue[] | undefined>;
+export declare const processBoxShadow: ValueProcessor<ReadonlyArray<BoxShadowValue> | string, ProcessedBoxShadowValue[]>;
 //# sourceMappingURL=shadows.d.ts.map

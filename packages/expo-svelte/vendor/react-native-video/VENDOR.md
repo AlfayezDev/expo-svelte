@@ -1,12 +1,12 @@
-# react-native-video 6.19.3 (vendored)
+# react-native-video 6.20.0 (vendored)
 
-Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-video@6.19.3 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
+Third-party code, copied into this package (VENDORING.md). Nothing here is edited by hand: `node scripts/vendor.ts react-native-video@6.20.0 --exclude windows` (in packages/expo-svelte) writes this directory again, byte for byte.
 
-- Upstream: `react-native-video` 6.19.3 on npm, repository https://github.com/TheWidlarzGroup/react-native-video
-- Tarball: `npm pack react-native-video@6.19.3`, 193431 bytes, 268 files
-- Integrity (npm's `dist.integrity`): `sha512-hI0YhEH6NdkfbFfMoZTZizEmLIm13rLlMf6KyWlGSe0+6If7/gvhapR2j/BMKBEwmlAIZjU4A6ax4Qn7yssjLQ==`
-- sha256: `d827ce422ab2493242077bcd030667c254f970f9e39164d14668bc63de36dbb5`
-- License: `LICENSE` from the tarball, sha256 `ea8d477b1b8e22629223736e7247350495b1549cb3acf061483aabd010a94ea8`
+- Upstream: `react-native-video` 6.20.0 on npm, repository https://github.com/TheWidlarzGroup/react-native-video
+- Tarball: `npm pack react-native-video@6.20.0`, 196868 bytes, 269 files
+- Integrity (npm's `dist.integrity`): `sha512-jzZM8j6swpHx+17xgBf7L3mBQt2+DEoZ4rRA3q00r7FL7GIdKoLDUtYAAJm+Rygdffyne4rW/NChd4jzCYHiBg==`
+- sha256: `8a5c13a562b2d23c6738858b4060097099f6bc424b84e94cb66bd06d67c526c6`
+- License: `LICENSE` from the tarball, sha256 `d32bc4a155c8853b3d2d168a9278ed17b96f3c4ef5dd37f548a2304d12c2b1ae`
 
 ## Left out
 

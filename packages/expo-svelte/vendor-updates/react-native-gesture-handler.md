@@ -1,6 +1,6 @@
 # react-native-gesture-handler
 
-- **Current**: 3.3.0
+- **Current**: 3.5.1
 - **Linked**: every app
 - **Upstream**: https://github.com/software-mansion/react-native-gesture-handler
 - **Copy**: `vendor/react-native-gesture-handler/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

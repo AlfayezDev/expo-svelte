@@ -1,5 +1,6 @@
 import type { LayoutAnimationFunction, LayoutAnimationType } from './commonTypes';
 import type { ReanimatedKeyframe } from './layoutReanimation/animationBuilder/Keyframe';
+import type { ProgressSharedTransitionAnimation, SharedTransitionContentFade } from './layoutReanimation/SharedTransition';
 /**
  * Lets you update the current configuration of the layout animation or shared
  * element transition for a given component. Configurations are batched and
@@ -16,5 +17,5 @@ import type { ReanimatedKeyframe } from './layoutReanimation/animationBuilder/Ke
  *   those that were updated later). This is used to retain the correct ordering
  *   of shared elements. Defaults to `false`.
  */
-export declare const updateLayoutAnimations: (viewTag: number, type: LayoutAnimationType, config?: ReanimatedKeyframe | LayoutAnimationFunction, isUnmounting?: boolean, sharedTransitionTag?: string) => void;
+export declare const updateLayoutAnimations: (viewTag: number, type: LayoutAnimationType, config?: ReanimatedKeyframe | LayoutAnimationFunction | ProgressSharedTransitionAnimation, isUnmounting?: boolean, sharedTransitionTag?: string, sharedTransitionContentFade?: SharedTransitionContentFade, sharedTransitionCallback?: (finished: boolean) => void, sharedTransitionFollowsTarget?: boolean) => void;
 //# sourceMappingURL=UpdateLayoutAnimations.d.ts.map

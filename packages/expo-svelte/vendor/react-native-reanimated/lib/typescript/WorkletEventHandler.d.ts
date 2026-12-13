@@ -8,8 +8,8 @@ export declare class WorkletEventHandler<Event extends object> implements IWorkl
     constructor(worklet: (event: ReanimatedEvent<Event>) => void, eventNames?: string[]);
     setupWebListeners(): void;
     updateEventHandler(newWorklet: (event: ReanimatedEvent<Event>) => void, newEvents: string[]): void;
-    registerForEvents(_viewTag: number, _fallbackEventName?: string): void;
-    unregisterFromEvents(_viewTag: number): void;
+    registerForEvents(_viewTag: number, _propName?: string): void;
+    unregisterFromEvents(_viewTag: number, _propName?: string): void;
 }
 export {};
 //# sourceMappingURL=WorkletEventHandler.d.ts.map

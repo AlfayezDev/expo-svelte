@@ -23,7 +23,7 @@ export default class GestureHandlerOrchestrator {
     private makeActive;
     private addAwaitingHandler;
     private dropIdleHandlers;
-    recordHandlerIfNotPresent(handler: IGestureHandler): void;
+    recordHandlerIfNotPresent(handler: IGestureHandler, pointerId?: number): void;
     private shouldHandlerWaitForOther;
     private canRunSimultaneously;
     private shouldHandlerBeCancelledBy;

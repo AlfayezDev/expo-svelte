@@ -1,6 +1,6 @@
 # react-native-svg
 
-- **Current**: 15.16.0
+- **Current**: 15.16.2
 - **Linked**: every app
 - **Upstream**: https://github.com/react-native-community/react-native-svg
 - **Copy**: `vendor/react-native-svg/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

@@ -20,12 +20,6 @@ export default class LongPressGestureHandler extends GestureHandler {
     super(delegate);
     this.name = SingleGestureName.LongPress;
   }
-  init(ref, propsRef, actionType, hostDetector = null) {
-    if (this.enableContextMenu === undefined) {
-      this.enableContextMenu = false;
-    }
-    super.init(ref, propsRef, actionType, hostDetector);
-  }
   transformNativeEvent() {
     return {
       ...super.transformNativeEvent(),
@@ -135,6 +129,12 @@ export default class LongPressGestureHandler extends GestureHandler {
     } else {
       this.fail();
     }
+  }
+
+  // A long press opens the context menu on touch devices, so block it unless
+  // `enableContextMenu` is set.
+  get defaultEnableContextMenu() {
+    return false;
   }
 }
 //# sourceMappingURL=LongPressGestureHandler.js.map

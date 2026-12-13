@@ -5,15 +5,10 @@
 #include "SignUtils.hpp"
 
 #include <cstring>
+#include <ncrypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
-
-#if OPENSSL_VERSION_NUMBER >= 0x30500000L
-#define RNQC_HAS_ML_DSA 1
-#else
-#define RNQC_HAS_ML_DSA 0
-#endif
 
 namespace margelo::nitro::crypto {
 
@@ -54,6 +49,7 @@ void HybridSignHandle::init(const std::string& algorithm) {
 }
 
 void HybridSignHandle::update(const std::shared_ptr<ArrayBuffer>& data) {
+  ncrypto::ClearErrorOnReturn clearErrorOnReturn;
   if (!md_ctx) {
     throw std::runtime_error("Sign not initialized");
   }
@@ -73,37 +69,6 @@ void HybridSignHandle::update(const std::shared_ptr<ArrayBuffer>& data) {
   }
 }
 
-// Check if key type requires one-shot signing (Ed25519, Ed448, ML-DSA, SLH-DSA)
-static bool isOneShotVariant(EVP_PKEY* pkey) {
-  int type = EVP_PKEY_id(pkey);
-#if RNQC_HAS_ML_DSA
-  switch (type) {
-    case EVP_PKEY_ED25519:
-    case EVP_PKEY_ED448:
-    case EVP_PKEY_ML_DSA_44:
-    case EVP_PKEY_ML_DSA_65:
-    case EVP_PKEY_ML_DSA_87:
-    case EVP_PKEY_SLH_DSA_SHA2_128S:
-    case EVP_PKEY_SLH_DSA_SHA2_128F:
-    case EVP_PKEY_SLH_DSA_SHA2_192S:
-    case EVP_PKEY_SLH_DSA_SHA2_192F:
-    case EVP_PKEY_SLH_DSA_SHA2_256S:
-    case EVP_PKEY_SLH_DSA_SHA2_256F:
-    case EVP_PKEY_SLH_DSA_SHAKE_128S:
-    case EVP_PKEY_SLH_DSA_SHAKE_128F:
-    case EVP_PKEY_SLH_DSA_SHAKE_192S:
-    case EVP_PKEY_SLH_DSA_SHAKE_192F:
-    case EVP_PKEY_SLH_DSA_SHAKE_256S:
-    case EVP_PKEY_SLH_DSA_SHAKE_256F:
-      return true;
-    default:
-      return false;
-  }
-#else
-  return type == EVP_PKEY_ED25519 || type == EVP_PKEY_ED448;
-#endif
-}
-
 // RAII owners for short-lived OpenSSL handles used in this method. EVP_MD_CTX
 // transitively owns its EVP_PKEY_CTX after a successful EVP_DigestSignInit, so
 // we deliberately rely on EVP_MD_CTX_free to clean both up; the standalone
@@ -112,29 +77,31 @@ static bool isOneShotVariant(EVP_PKEY* pkey) {
 using EvpMdCtxPtr = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
 using EvpPkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
 
-std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<HybridKeyObjectHandleSpec>& keyHandle,
-                                                    std::optional<double> padding, std::optional<double> saltLength,
-                                                    std::optional<double> dsaEncoding) {
-  if (!md_ctx) {
-    throw std::runtime_error("Sign not initialized");
-  }
+struct SignJob {
+  KeyObjectData key;
+  const EVP_MD* md;
+  std::vector<uint8_t> data;
+  std::optional<double> padding;
+  std::optional<double> saltLength;
+  std::optional<double> dsaEncoding;
+  std::vector<uint8_t> context;
+};
 
-  auto keyHandleImpl = std::static_pointer_cast<HybridKeyObjectHandle>(keyHandle);
-  EVP_PKEY* pkey = keyHandleImpl->getKeyObjectData().GetAsymmetricKey().get();
-
+static std::shared_ptr<ArrayBuffer> signData(EVP_PKEY* pkey, const EVP_MD* md, EVP_MD_CTX* md_ctx, const std::vector<uint8_t>& data_buffer,
+                                             std::optional<double> padding, std::optional<double> saltLength,
+                                             std::optional<double> dsaEncoding, const std::vector<uint8_t>& context) {
+  ncrypto::ClearErrorOnReturn clearErrorOnReturn;
   if (!pkey) {
     throw std::runtime_error("Invalid private key for signing");
+  }
+  if (context.size() > kMaxSignatureContextLength) {
+    throw std::runtime_error("context string must be at most 255 bytes");
   }
 
   size_t sig_len = 0;
   std::unique_ptr<uint8_t[]> sig_buf;
 
-  int pkey_type = EVP_PKEY_id(pkey);
-  bool is_one_shot = isOneShotVariant(pkey);
-
-  // Ed25519/Ed448/ML-DSA require one-shot signing with EVP_DigestSign
-  // Also use one-shot path if no digest was specified (md == nullptr)
-  if (is_one_shot || md == nullptr) {
+  if (useOneShot(pkey, md)) {
     EvpMdCtxPtr sign_ctx{EVP_MD_CTX_new(), EVP_MD_CTX_free};
     if (!sign_ctx) {
       throw std::runtime_error("Failed to create signing context");
@@ -146,10 +113,7 @@ std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<Hybrid
     // mirrors ncrypto's EVPMDCtxPointer::signInit (Node.js deps/ncrypto/ncrypto.cc
     // and ~/dev/ncrypto/src/ncrypto.cpp), which works for RSA, ECDSA, Ed25519,
     // Ed448 and ML-DSA without any algorithm-name pre-creation.
-    EVP_PKEY_CTX* pkey_ctx_raw = nullptr;
-    if (EVP_DigestSignInit(sign_ctx.get(), &pkey_ctx_raw, nullptr, nullptr, pkey) <= 0) {
-      throw std::runtime_error("Failed to initialize one-shot signing");
-    }
+    initDigestSignVerify(sign_ctx.get(), pkey, true, context);
 
     // Get the accumulated data from the digest context
     // For Ed25519/Ed448, we need to pass the original data, not a digest
@@ -171,6 +135,9 @@ std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<Hybrid
     }
   } else {
     // Standard signing flow for RSA/ECDSA
+    if (!context.empty()) {
+      throw std::runtime_error("Context parameter is unsupported");
+    }
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int digest_len = 0;
 
@@ -184,10 +151,7 @@ std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<Hybrid
     }
 
     if (EVP_PKEY_sign_init(pkey_ctx.get()) <= 0) {
-      char err_buf[512];
-      snprintf(err_buf, sizeof(err_buf), "Failed to initialize signing for key type %d (expected one-shot: %s, RNQC_HAS_ML_DSA=%d)",
-               pkey_type, is_one_shot ? "true" : "false", RNQC_HAS_ML_DSA);
-      throw std::runtime_error(std::string(err_buf) + ": " + getOpenSSLError());
+      throw std::runtime_error("Failed to initialize signing: " + getOpenSSLError());
     }
 
     if (padding.has_value()) {
@@ -236,6 +200,40 @@ std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<Hybrid
 
   uint8_t* raw_ptr = sig_buf.get();
   return std::make_shared<NativeArrayBuffer>(sig_buf.release(), sig_len, [raw_ptr]() { delete[] raw_ptr; });
+}
+
+std::shared_ptr<ArrayBuffer> HybridSignHandle::sign(const std::shared_ptr<HybridKeyObjectHandleSpec>& keyHandle,
+                                                    std::optional<double> padding, std::optional<double> saltLength,
+                                                    std::optional<double> dsaEncoding,
+                                                    const std::optional<std::shared_ptr<ArrayBuffer>>& context) {
+  if (!md_ctx) {
+    throw std::runtime_error("Sign not initialized");
+  }
+
+  auto keyHandleImpl = std::static_pointer_cast<HybridKeyObjectHandle>(keyHandle);
+  EVP_PKEY* pkey = keyHandleImpl->getKeyObjectData().GetAsymmetricKey().get();
+  return signData(pkey, md, md_ctx, data_buffer, padding, saltLength, dsaEncoding, contextBytes(context));
+}
+
+std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>>
+HybridSignHandle::signOneShot(const std::string& algorithm, const std::shared_ptr<ArrayBuffer>& data,
+                              const std::shared_ptr<HybridKeyObjectHandleSpec>& keyHandle, std::optional<double> padding,
+                              std::optional<double> saltLength, std::optional<double> dsaEncoding,
+                              const std::optional<std::shared_ptr<ArrayBuffer>>& context) {
+  auto job = std::make_shared<const SignJob>(SignJob{
+      .key = std::static_pointer_cast<HybridKeyObjectHandle>(keyHandle)->getKeyObjectData().addRef(),
+      .md = algorithm.empty() ? nullptr : getDigestByName(algorithm),
+      .data = std::vector<uint8_t>(data->data(), data->data() + data->size()),
+      .padding = padding,
+      .saltLength = saltLength,
+      .dsaEncoding = dsaEncoding,
+      .context = contextBytes(context),
+  });
+  return Promise<std::shared_ptr<ArrayBuffer>>::async([job]() {
+    const auto md_ctx = digestContextFor(job->md, job->data);
+    return signData(job->key.GetAsymmetricKey().get(), job->md, md_ctx.get(), job->data, job->padding, job->saltLength, job->dsaEncoding,
+                    job->context);
+  });
 }
 
 } // namespace margelo::nitro::crypto

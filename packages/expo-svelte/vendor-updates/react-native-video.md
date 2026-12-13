@@ -1,6 +1,6 @@
 # react-native-video
 
-- **Current**: 6.19.3
+- **Current**: 6.20.0
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/TheWidlarzGroup/react-native-video
 - **Copy**: `vendor/react-native-video/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

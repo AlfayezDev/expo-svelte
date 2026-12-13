@@ -1,6 +1,6 @@
 # @react-native-community/datetimepicker
 
-- **Current**: 9.2.1
+- **Current**: 9.3.1
 - **Linked**: when the app turns it on (`libraries`)
 - **Upstream**: https://github.com/react-native-datetimepicker/datetimepicker
 - **Copy**: `vendor/@react-native-community/datetimepicker/` (its `VENDOR.md` has the tarball's integrity, what was left out and the patches)

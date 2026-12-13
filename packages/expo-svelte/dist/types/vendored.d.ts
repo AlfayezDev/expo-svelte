@@ -26,8 +26,8 @@ export type VendoredPackage = {
      * CMake module (paths relative to the package).
      */
     android?: {
-        packageImportPath: string;
-        packageInstance: string;
+        packageImportPath: string | null;
+        packageInstance: string | null;
         /** The codegen library's name when the package's own `react-native.config.js` says it and it is not what `codegenConfig.name` or the `react { }` block of `android/build.gradle` have (react-native-animateable-text: `JBAnimatedText`, not the gradle's `JBAnimatedTextCodegen`). It wins over both. */
         libraryName?: string;
         componentDescriptors?: readonly string[];
@@ -37,6 +37,8 @@ export type VendoredPackage = {
             cmakeListsPath: string;
             headerName: string;
         };
+        /** True when the package has no Gradle/Java module and links purely through its C++ CMakeLists.txt (`react-native-quick-base64` 3.x). */
+        isPureCxxDependency?: boolean;
     };
     /** The podspec at the package's root (its file name), which autolinking gives to CocoaPods. */
     ios?: {

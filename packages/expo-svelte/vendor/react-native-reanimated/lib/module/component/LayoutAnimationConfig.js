@@ -1,7 +1,7 @@
 'use strict';
 
 import { Children, cloneElement, Component, createContext, Fragment, isValidElement, useEffect, useRef } from 'react';
-import { setShouldAnimateExitingForTag } from "../core.js";
+import { setShouldAnimateExitingForTag } from '../core';
 import { getViewTagFromInstance } from "../createAnimatedComponent/getViewInfo.js";
 import { findNodeHandle } from '../platformFunctions/findNodeHandle';
 import { mergeRefs } from "../reactUtils.js";

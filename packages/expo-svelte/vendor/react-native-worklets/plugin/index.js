@@ -376,7 +376,8 @@ var require_layoutAnimationAutoworkletization = __commonJS({
     ]);
     var LayoutAnimations = /* @__PURE__ */ new Set([
       ...EntryExitAnimations,
-      ...LayoutTransitions
+      ...LayoutTransitions,
+      "SharedTransition"
     ]);
     var BaseAnimationsChainableMethods = /* @__PURE__ */ new Set([
       "build",
@@ -385,12 +386,15 @@ var require_layoutAnimationAutoworkletization = __commonJS({
       "getDuration",
       "randomDelay",
       "getDelay",
-      "getDelayFunction"
+      "getDelayFunction",
+      "reduceMotion",
+      "withCallback"
     ]);
     var ComplexAnimationsChainableMethods = /* @__PURE__ */ new Set([
       "easing",
       "rotate",
       "springify",
+      "dampingRatio",
       "damping",
       "mass",
       "stiffness",
@@ -399,6 +403,7 @@ var require_layoutAnimationAutoworkletization = __commonJS({
       "restDisplacementThreshold",
       "restSpeedThreshold",
       "withInitialValues",
+      "withTargetValues",
       "getAnimationAndConfig"
     ]);
     var DefaultTransitionChainableMethods = /* @__PURE__ */ new Set([
@@ -410,12 +415,23 @@ var require_layoutAnimationAutoworkletization = __commonJS({
       "exiting",
       "reverse"
     ]);
+    var SharedTransitionChainableMethods = /* @__PURE__ */ new Set([
+      "fadeContent",
+      "custom",
+      "progressAnimation",
+      "defaultTransitionType"
+    ]);
     var LayoutAnimationsChainableMethods = /* @__PURE__ */ new Set([
       ...BaseAnimationsChainableMethods,
       ...ComplexAnimationsChainableMethods,
-      ...DefaultTransitionChainableMethods
+      ...DefaultTransitionChainableMethods,
+      ...SharedTransitionChainableMethods
     ]);
-    var LayoutAnimationsCallbacks = /* @__PURE__ */ new Set(["withCallback"]);
+    var LayoutAnimationsCallbacks = /* @__PURE__ */ new Set([
+      "withCallback",
+      "custom",
+      "progressAnimation"
+    ]);
     function isLayoutAnimationCallback(path) {
       return (0, types_12.isCallExpression)(path.parent) && (0, types_12.isExpression)(path.parent.callee) && isLayoutAnimationCallbackMethod(path.parent.callee);
     }
@@ -476,7 +492,10 @@ var require_autoworkletization = __commonJS({
       "runOnRuntimeAsync",
       "scheduleOnRuntime",
       "runOnRuntimeSyncWithId",
-      "scheduleOnRuntimeWithId"
+      "runOnRuntimeAsyncWithId",
+      "scheduleOnRuntimeWithId",
+      // runtime creation
+      "createWorkletRuntime"
     ]);
     var reanimatedFunctionArgsToWorkletize = new Map([
       ["useFrameCallback", [0]],
@@ -500,9 +519,24 @@ var require_autoworkletization = __commonJS({
       ["runOnRuntimeAsync", [1]],
       ["scheduleOnRuntime", [1]],
       ["runOnRuntimeSyncWithId", [1]],
+      ["runOnRuntimeAsyncWithId", [1]],
       ["scheduleOnRuntimeWithId", [1]],
+      ["createWorkletRuntime", [1]],
       ...Array.from(gestureHandlerAutoworkletization_1.gestureHandlerObjectHooks).map((name) => [name, [0]]),
       ...Array.from(gestureHandlerAutoworkletization_1.gestureHandlerBuilderMethods).map((name) => [name, [0]])
+    ]);
+    var configPropertiesToWorkletize = /* @__PURE__ */ new Map([
+      ["createWorkletRuntime", { argIndex: 0, keys: ["initializer"] }],
+      [
+        "createShareable",
+        { argIndex: 2, keys: ["hostDecorator", "guestDecorator"] }
+      ],
+      [
+        "registerCustomSerializable",
+        { argIndex: 0, keys: ["determine", "pack", "unpack"] }
+      ],
+      ["withTiming", { argIndex: 1, keys: ["easing"] }],
+      ["useHandler", { argIndex: 0, keys: null }]
     ]);
     function addDirectivesToKnownCallback(path) {
       if ((0, gestureHandlerAutoworkletization_1.isGestureHandlerEventCallback)(path) || (0, layoutAnimationAutoworkletization_1.isLayoutAnimationCallback)(path)) {
@@ -524,6 +558,32 @@ var require_autoworkletization = __commonJS({
       } else if (!(0, types_12.isV8IntrinsicIdentifier)(callee) && (0, gestureHandlerAutoworkletization_1.isGestureObjectEventCallbackMethod)(callee)) {
         const args = path.get("arguments");
         addDirectivesToArgs(args, state, true, true);
+      }
+      const configProperties = configPropertiesToWorkletize.get(name);
+      if (configProperties) {
+        addDirectivesToConfigProperties(path.get("arguments")[configProperties.argIndex], configProperties.keys, state);
+      }
+    }
+    function addDirectivesToConfigProperties(config, keys, state) {
+      if (!(config === null || config === void 0 ? void 0 : config.isObjectExpression())) {
+        return;
+      }
+      for (const property of config.get("properties")) {
+        if (!(property.isObjectMethod() || property.isObjectProperty()) || property.node.computed) {
+          continue;
+        }
+        const key = property.node.key;
+        const keyName = (0, types_12.isIdentifier)(key) ? key.name : (0, types_12.isStringLiteral)(key) ? key.value : void 0;
+        if (keyName === void 0 || keys && !keys.includes(keyName)) {
+          continue;
+        }
+        if (property.isObjectMethod()) {
+          if (property.node.kind === "method") {
+            (0, directives_12.addWorkletDirectivesToPath)(property);
+          }
+        } else if (property.isObjectProperty()) {
+          (0, findWorklet_1.forEachWorkletizableFunction)(property.get("value"), state, true, false, directives_12.addWorkletDirectivesToPath);
+        }
       }
     }
     function addDirectivesToArgs(args, state, acceptWorkletizableFunction, acceptObject) {
@@ -662,7 +722,7 @@ var require_class = __commonJS({
     var directives_12 = require_directives();
     var transform_1 = require_transform();
     var types_2 = require_types();
-    var utils_1 = require_utils();
+    var utils_12 = require_utils();
     var classWorkletMarker = "__workletClass";
     function processIfWorkletClass(classPath, state) {
       if (!isWorkletizableClass(classPath, state) || state.opts.bundleMode) {
@@ -682,7 +742,7 @@ var require_class = __commonJS({
       polyfilledClassAst.program.body.push((0, types_12.returnStatement)((0, types_12.identifier)(className)));
       const factoryFactory = (0, types_12.functionExpression)(null, [], (0, types_12.blockStatement)([...polyfilledClassAst.program.body]));
       const factoryCall = (0, types_12.callExpression)(factoryFactory, []);
-      (0, utils_1.replaceWithFactoryCall)(classPath, className, factoryCall);
+      (0, utils_12.replaceWithFactoryCall)(classPath, className, factoryCall);
     }
     function getPolyfilledAst(classNode, state) {
       var _a;
@@ -963,6 +1023,113 @@ var require_file = __commonJS({
   }
 });
 
+// lib/imports.js
+var require_imports = __commonJS({
+  "lib/imports.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.COMMON_FOLDER_NAMES = void 0;
+    exports2.updateRelativeRequires = updateRelativeRequires;
+    exports2.isImport = isImport;
+    exports2.isImportRelative = isImportRelative;
+    exports2.canForwardModuleImport = canForwardModuleImport;
+    exports2.canForwardRelativeImport = canForwardRelativeImport;
+    exports2.createImportPathLiteral = createImportPathLiteral;
+    exports2.warnAboutDangerousRelativePaths = warnAboutDangerousRelativePaths;
+    exports2.isDangerousRelativePath = isDangerousRelativePath;
+    var core_1 = require("@babel/core");
+    var types_12 = require("@babel/types");
+    var path_1 = require("path");
+    var types_2 = require_types();
+    function updateRelativeRequires(node, state) {
+      (0, core_1.traverse)(node, {
+        noScope: true,
+        CallExpression(nodePath) {
+          const specifier = nodePath.get("arguments")[0];
+          if (!(specifier === null || specifier === void 0 ? void 0 : specifier.isStringLiteral()) || !specifier.node.value.startsWith(".")) {
+            return;
+          }
+          const callee = nodePath.get("callee");
+          if (callee.isImport() || callee.isIdentifier({ name: "require" })) {
+            specifier.replaceWith(createImportPathLiteral(specifier.node.value, state));
+          }
+        }
+      });
+    }
+    function isImport(binding) {
+      return binding.kind === "module" && binding.constant && (binding.path.isImportSpecifier() || binding.path.isImportDefaultSpecifier()) && binding.path.parentPath.isImportDeclaration();
+    }
+    function isImportRelative(imported) {
+      return imported.path.parentPath.node.source.value.startsWith(".");
+    }
+    function canForwardModuleImport(moduleName, forwardableModuleNames) {
+      return forwardableModuleNames.includes(moduleName);
+    }
+    function canForwardRelativeImport(modulePath, relativePaths) {
+      return !!modulePath && relativePaths.some((relativePath) => matchesFilenameSegment(modulePath, relativePath));
+    }
+    function matchesFilenameSegment(filename, allowedPath) {
+      const pkgSegments = allowedPath.split(path_1.posix.sep);
+      let fileSegments = filename.split(path_1.sep);
+      const lastNodeModules = fileSegments.lastIndexOf("node_modules");
+      if (lastNodeModules !== -1) {
+        fileSegments = fileSegments.slice(lastNodeModules + 1);
+      }
+      for (let i = 0; i <= fileSegments.length - pkgSegments.length; i++) {
+        if (pkgSegments.every((segment, segmentIndex) => fileSegments[i + segmentIndex] === segment)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    function createImportPathLiteral(originalPath, state) {
+      const generatedWorkletsDirPath = (0, path_1.resolve)((0, path_1.dirname)(require.resolve("react-native-worklets/package.json")), types_2.generatedWorkletsDir);
+      const resolved = (0, path_1.resolve)((0, path_1.dirname)(state.file.opts.filename), originalPath);
+      const relativePath = (0, path_1.relative)(generatedWorkletsDirPath, resolved);
+      return (0, types_12.stringLiteral)(path_1.sep === "/" ? relativePath : relativePath.split(path_1.sep).join("/"));
+    }
+    exports2.COMMON_FOLDER_NAMES = /* @__PURE__ */ new Set([
+      "app",
+      "build",
+      "cjs",
+      "common",
+      "commonjs",
+      "components",
+      "core",
+      "dist",
+      "esm",
+      "helpers",
+      "lib",
+      "module",
+      "modules",
+      "shared",
+      "source",
+      "src",
+      "utils"
+    ]);
+    var warnedDangerousPaths = /* @__PURE__ */ new Set();
+    function warnAboutDangerousRelativePaths(relativePaths, silenced) {
+      if (silenced || !relativePaths) {
+        return;
+      }
+      for (const relativePath of relativePaths) {
+        if (typeof relativePath !== "string" || warnedDangerousPaths.has(relativePath) || !isDangerousRelativePath(relativePath)) {
+          continue;
+        }
+        warnedDangerousPaths.add(relativePath);
+        console.warn(getDangerousRelativePathWarning(relativePath));
+      }
+    }
+    function isDangerousRelativePath(relativePath) {
+      const segments = relativePath.split(path_1.posix.sep);
+      return relativePath.length > 0 && segments.every((segment) => exports2.COMMON_FOLDER_NAMES.has(segment));
+    }
+    function getDangerousRelativePathWarning(relativePath) {
+      return `[Worklets] \`importForwarding.relativePaths\` contains '${relativePath}', which has only common folder names. It can also match folders inside packages in node_modules, for example 'node_modules/<package>/${relativePath}', and the relative imports inside their worklets get forwarded too, which can crash the app. Use a path that only your code has. Set the \`silenceDangerousPathsWarning\` plugin option to \`true\` to hide this warning. See https://docs.swmansion.com/react-native-worklets/docs/worklets-plugin/plugin-options/#importforwardingrelativepaths`;
+    }
+  }
+});
+
 // lib/globals.js
 var require_globals = __commonJS({
   "lib/globals.js"(exports2) {
@@ -978,6 +1145,7 @@ var require_globals = __commonJS({
     exports2.addCustomGlobals = addCustomGlobals;
     var assert_1 = require("assert");
     var path_1 = __importDefault(require("path"));
+    var imports_1 = require_imports();
     var types_12 = require_types();
     var notCapturedIdentifiers = [
       // Based on https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects
@@ -1116,6 +1284,9 @@ var require_globals = __commonJS({
         addCustomGlobals(state);
       }
       const userImportForwarding = state.opts.importForwarding;
+      if (state.opts.bundleMode) {
+        (0, imports_1.warnAboutDangerousRelativePaths)(userImportForwarding === null || userImportForwarding === void 0 ? void 0 : userImportForwarding.relativePaths, state.opts.silenceDangerousPathsWarning);
+      }
       (0, assert_1.strict)(state.importForwarding === void 0, "state.importForwarding should be undefined at this point");
       state.importForwarding = {
         relativePaths: [
@@ -1159,7 +1330,7 @@ var require_inlineStylesWarning = __commonJS({
     exports2.processInlineStylesWarning = processInlineStylesWarning;
     var types_12 = require("@babel/types");
     var assert_1 = require("assert");
-    var utils_1 = require_utils();
+    var utils_12 = require_utils();
     function generateInlineStylesWarning(path) {
       return (0, types_12.callExpression)((0, types_12.arrowFunctionExpression)([], (0, types_12.blockStatement)([
         (0, types_12.expressionStatement)((0, types_12.callExpression)((0, types_12.memberExpression)((0, types_12.identifier)("console"), (0, types_12.identifier)("warn")), [
@@ -1202,7 +1373,7 @@ var require_inlineStylesWarning = __commonJS({
       }
     }
     function processInlineStylesWarning(path, state) {
-      if ((0, utils_1.isRelease)(state)) {
+      if ((0, utils_12.isRelease)(state)) {
         return;
       }
       if (state.opts.disableInlineStylesWarning) {
@@ -1250,66 +1421,68 @@ var require_webOptimization = __commonJS({
   }
 });
 
-// lib/imports.js
-var require_imports = __commonJS({
-  "lib/imports.js"(exports2) {
+// lib/workletFileSourceMap.js
+var require_workletFileSourceMap = __commonJS({
+  "lib/workletFileSourceMap.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.updateRelativeRequires = updateRelativeRequires;
-    exports2.isImport = isImport;
-    exports2.isImportRelative = isImportRelative;
-    exports2.canForwardModuleImport = canForwardModuleImport;
-    exports2.canForwardRelativeImport = canForwardRelativeImport;
-    exports2.createImportPathLiteral = createImportPathLiteral;
+    exports2.appendWorkletSourceMap = appendWorkletSourceMap;
+    exports2.restoreWorkletFileLocations = restoreWorkletFileLocations;
     var core_1 = require("@babel/core");
-    var types_12 = require("@babel/types");
-    var path_1 = require("path");
-    var types_2 = require_types();
-    function updateRelativeRequires(node, state) {
-      (0, core_1.traverse)(node, {
-        noScope: true,
-        CallExpression(nodePath) {
-          var _a;
-          if (nodePath.get("callee").isIdentifier({ name: "require" }) && ((_a = nodePath.get("arguments")[0]) === null || _a === void 0 ? void 0 : _a.isStringLiteral())) {
-            const requiredModule = nodePath.get("arguments")[0];
-            if (requiredModule.node.value.startsWith(".") && canForwardRelativeImport(state.file.opts.filename || "", state.importForwarding.relativePaths)) {
-              requiredModule.replaceWith(createImportPathLiteral(requiredModule.node.value, state));
-            }
+    var trace_mapping_1 = require("@jridgewell/trace-mapping");
+    var SOURCE_MAP_COMMENT_PREFIX = "# workletSourceMap=";
+    var ORIGIN_COMMENT_PREFIX = " __workletOrigin:";
+    var restoredFiles = /* @__PURE__ */ new WeakSet();
+    function appendWorkletSourceMap(code, map) {
+      const encoded = Buffer.from(JSON.stringify(map)).toString("base64");
+      return `${code}
+//${SOURCE_MAP_COMMENT_PREFIX}${encoded}
+`;
+    }
+    function restoreWorkletFileLocations(file) {
+      var _a, _b, _c;
+      if (restoredFiles.has(file)) {
+        return;
+      }
+      restoredFiles.add(file);
+      const comments = (_a = file.ast.comments) !== null && _a !== void 0 ? _a : [];
+      const sourceMapComment = comments.find((comment) => comment.value.startsWith(SOURCE_MAP_COMMENT_PREFIX));
+      if (!sourceMapComment) {
+        return;
+      }
+      const map = new trace_mapping_1.TraceMap(Buffer.from(sourceMapComment.value.slice(SOURCE_MAP_COMMENT_PREFIX.length), "base64").toString("utf8"));
+      const lineOffset = ((_b = comments[0]) === null || _b === void 0 ? void 0 : _b.value.startsWith(ORIGIN_COMMENT_PREFIX)) && ((_c = comments[0].loc) === null || _c === void 0 ? void 0 : _c.start.line) === 1 ? 1 : 0;
+      const toOriginal = (position) => {
+        const needle = {
+          line: position.line - lineOffset,
+          column: position.column
+        };
+        const lower = (0, trace_mapping_1.originalPositionFor)(map, Object.assign(Object.assign({}, needle), { bias: trace_mapping_1.GREATEST_LOWER_BOUND }));
+        const original = lower.line !== null ? lower : (0, trace_mapping_1.originalPositionFor)(map, Object.assign(Object.assign({}, needle), { bias: trace_mapping_1.LEAST_UPPER_BOUND }));
+        if (original.line === null) {
+          return null;
+        }
+        return {
+          position: { line: original.line, column: original.column, index: 0 },
+          source: original.source
+        };
+      };
+      let lastStart = null;
+      (0, core_1.traverse)(file.ast, {
+        enter(path) {
+          var _a2, _b2, _c2, _d;
+          const { loc } = path.node;
+          if (!loc || path.isProgram()) {
+            return;
           }
+          const start = (_a2 = toOriginal(loc.start)) !== null && _a2 !== void 0 ? _a2 : lastStart;
+          if (!start) {
+            return;
+          }
+          lastStart = start;
+          path.node.loc = Object.assign(Object.assign({}, loc), { filename: (_b2 = start.source) !== null && _b2 !== void 0 ? _b2 : loc.filename, start: start.position, end: (_d = (_c2 = toOriginal(loc.end)) === null || _c2 === void 0 ? void 0 : _c2.position) !== null && _d !== void 0 ? _d : start.position });
         }
       });
-    }
-    function isImport(binding) {
-      return binding.kind === "module" && binding.constant && (binding.path.isImportSpecifier() || binding.path.isImportDefaultSpecifier()) && binding.path.parentPath.isImportDeclaration();
-    }
-    function isImportRelative(imported) {
-      return imported.path.parentPath.node.source.value.startsWith(".");
-    }
-    function canForwardModuleImport(moduleName, forwardableModuleNames) {
-      return forwardableModuleNames.some((forwardableModuleName) => moduleName === forwardableModuleName || moduleName.startsWith(forwardableModuleName + "/"));
-    }
-    function canForwardRelativeImport(modulePath, relativePaths) {
-      return !!modulePath && relativePaths.some((relativePath) => matchesFilenameSegment(modulePath, relativePath));
-    }
-    function matchesFilenameSegment(filename, allowedPath) {
-      const pkgSegments = allowedPath.split(path_1.posix.sep);
-      let fileSegments = filename.split(path_1.sep);
-      const lastNodeModules = fileSegments.lastIndexOf("node_modules");
-      if (lastNodeModules !== -1) {
-        fileSegments = fileSegments.slice(lastNodeModules + 1);
-      }
-      for (let i = 0; i <= fileSegments.length - pkgSegments.length; i++) {
-        if (pkgSegments.every((segment, segmentIndex) => fileSegments[i + segmentIndex] === segment)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    function createImportPathLiteral(originalPath, state) {
-      const generatedWorkletsDirPath = (0, path_1.resolve)((0, path_1.dirname)(require.resolve("react-native-worklets/package.json")), types_2.generatedWorkletsDir);
-      const resolved = (0, path_1.resolve)((0, path_1.dirname)(state.file.opts.filename), originalPath);
-      const relativePath = (0, path_1.relative)(generatedWorkletsDirPath, resolved);
-      return (0, types_12.stringLiteral)(path_1.sep === "/" ? relativePath : relativePath.split(path_1.sep).join("/"));
     }
   }
 });
@@ -1413,6 +1586,7 @@ var require_generate = __commonJS({
     var path_1 = require("path");
     var imports_1 = require_imports();
     var types_2 = require_types();
+    var workletFileSourceMap_12 = require_workletFileSourceMap();
     function generateWorkletFile(moduleBindingsToImport, relativeBindingsToImport, factory, workletHash, state) {
       var _a, _b;
       const libraryImports = Array.from(moduleBindingsToImport).filter((binding) => (binding.path.isImportSpecifier() || binding.path.isImportDefaultSpecifier()) && binding.path.parentPath.isImportDeclaration()).map((binding) => (0, types_12.importDeclaration)([(0, types_12.cloneNode)(binding.path.node, true)], (0, types_12.stringLiteral)(binding.path.parentPath.node.source.value)));
@@ -1426,20 +1600,54 @@ var require_generate = __commonJS({
         ...imports,
         ...factory.params.length === 0 ? [...statements, (0, types_12.exportDefaultDeclaration)(returnedWorklet.argument)] : [(0, types_12.exportDefaultDeclaration)(factory)]
       ]);
-      const transformedProg = (_a = (0, core_1.transformFromAstSync)(newProg, void 0, {
+      const transformed = (0, core_1.transformFromAstSync)(newProg, void 0, {
         filename: state.file.opts.filename,
         presets: [resolvePresetTypescript()],
         plugins: [stripJsxDevAttributesPlugin],
         ast: false,
         babelrc: false,
         configFile: false,
-        comments: false
-      })) === null || _a === void 0 ? void 0 : _a.code;
+        comments: false,
+        sourceMaps: !state.opts.disableSourceMaps,
+        sourceFileName: (_a = state.file.opts.filename) !== null && _a !== void 0 ? _a : void 0
+      });
+      const transformedProg = transformed === null || transformed === void 0 ? void 0 : transformed.code;
       (0, assert_1.default)(transformedProg, "[Worklets] `transformedProg` is undefined.");
       const dedicatedFilePath = (0, path_1.resolve)(filesDirPath, `${workletHash}.js`);
+      const withSourceMap = (transformed === null || transformed === void 0 ? void 0 : transformed.map) ? (0, workletFileSourceMap_12.appendWorkletSourceMap)(transformedProg, transformed.map) : transformedProg;
       const output = process.env.WORKLETS_WRITE_ORIGIN ? `// __workletOrigin: ${(_b = state.file.opts.filename) !== null && _b !== void 0 ? _b : "unknown"}
-${transformedProg}` : transformedProg;
-      (0, fs_1.writeFileSync)(dedicatedFilePath, output);
+${withSourceMap}` : withSourceMap;
+      writeFileAtomically(dedicatedFilePath, output);
+    }
+    function writeFileAtomically(filePath, content) {
+      const tempFilePath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      try {
+        (0, fs_1.writeFileSync)(tempFilePath, content);
+      } catch (error) {
+        (0, fs_1.rm)(tempFilePath, { force: true }, () => {
+        });
+        throw error;
+      }
+      try {
+        (0, fs_1.renameSync)(tempFilePath, filePath);
+      } catch (error) {
+        (0, fs_1.rm)(tempFilePath, { force: true }, () => {
+        });
+        if (!isSameFileAfterFailedReplaceOnWindows(error, filePath, content)) {
+          throw error;
+        }
+      }
+    }
+    function isSameFileAfterFailedReplaceOnWindows(error, filePath, content) {
+      const code = error === null || error === void 0 ? void 0 : error.code;
+      return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY") && fileHasContent(filePath, content);
+    }
+    function fileHasContent(filePath, content) {
+      try {
+        return (0, fs_1.readFileSync)(filePath, "utf8") === content;
+      } catch (_a) {
+        return false;
+      }
     }
     function resolvePresetTypescript() {
       try {
@@ -1629,17 +1837,17 @@ var require_workletStringCode = __commonJS({
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.buildWorkletString = buildWorkletString;
+    exports2.shiftFirstLine = shiftFirstLine;
     var core_1 = require("@babel/core");
     var generator_1 = __importDefault(require("@babel/generator"));
     var types_12 = require("@babel/types");
+    var sourcemap_codec_1 = require("@jridgewell/sourcemap-codec");
     var assert_1 = require("assert");
     var convertSourceMap = __importStar(require("convert-source-map"));
-    var fs = __importStar(require("fs"));
     var transform_1 = require_transform();
     var types_2 = require_types();
-    var utils_1 = require_utils();
+    var utils_12 = require_utils();
     var MOCK_SOURCE_MAP = "mock source map";
-    var querySuffixRE = /[?#].*$/;
     function buildWorkletString(fun, state, closureVariables, workletName, inputMap) {
       var _a;
       restoreRecursiveCalls(fun, workletName);
@@ -1677,15 +1885,12 @@ var require_workletStringCode = __commonJS({
           path.remove();
         }
       });
-      const code = (0, generator_1.default)(workletFunction).code;
       (0, assert_1.strict)(inputMap, "`inputMap` is undefined.");
-      const includeSourceMap = !((0, utils_1.isRelease)(state) || state.opts.disableSourceMaps);
-      if (includeSourceMap) {
-        inputMap.sourcesContent = [];
-        for (const sourceFile of inputMap.sources) {
-          inputMap.sourcesContent.push(fs.readFileSync(sourceFile.replace(querySuffixRE, "")).toString("utf-8"));
-        }
-      }
+      const includeSourceMap = !((0, utils_12.isRelease)(state) || state.opts.disableSourceMaps);
+      const { code, map } = (0, generator_1.default)(workletFunction, {
+        sourceMaps: includeSourceMap,
+        inputSourceMap: inputMap
+      });
       const transformed = (0, transform_1.workletTransformSync)(code, {
         filename: state.file.opts.filename,
         extraPlugins: [
@@ -1695,7 +1900,7 @@ var require_workletStringCode = __commonJS({
         extraPresets: state.opts.extraPresets,
         compact: true,
         sourceMaps: includeSourceMap,
-        inputSourceMap: inputMap,
+        inputSourceMap: map !== null && map !== void 0 ? map : void 0,
         ast: false,
         babelrc: false,
         configFile: false,
@@ -1709,10 +1914,19 @@ var require_workletStringCode = __commonJS({
         } else {
           sourceMap = convertSourceMap.fromObject(transformed.map).toObject();
           delete sourceMap.sourcesContent;
+          sourceMap = shiftFirstLine(sourceMap, 1);
         }
       }
       const wrappedCode = `(${transformed.code})`;
       return [wrappedCode, JSON.stringify(sourceMap)];
+    }
+    function shiftFirstLine(map, columns) {
+      var _a;
+      const lines = (0, sourcemap_codec_1.decode)(map.mappings);
+      for (const segment of (_a = lines[0]) !== null && _a !== void 0 ? _a : []) {
+        segment[0] += columns;
+      }
+      return Object.assign(Object.assign({}, map), { mappings: (0, sourcemap_codec_1.encode)(lines) });
     }
     function restoreRecursiveCalls(file, newName) {
       (0, core_1.traverse)(file, {
@@ -1750,7 +1964,7 @@ var require_workletStringCode = __commonJS({
       }
     }
     function getClosurePlugin(closureVariables) {
-      const closureDeclaration = (0, types_12.variableDeclaration)("const", [
+      const closureDeclaration = (0, types_12.variableDeclaration)("let", [
         (0, types_12.variableDeclarator)((0, types_12.arrayPattern)(closureVariables.map((variable) => (0, types_12.identifier)(variable.name))), (0, types_12.memberExpression)((0, types_12.thisExpression)(), (0, types_12.identifier)("__closure")))
       ]);
       return {
@@ -1784,7 +1998,7 @@ var require_workletFactory = __commonJS({
     var imports_1 = require_imports();
     var transform_1 = require_transform();
     var types_2 = require_types();
-    var utils_1 = require_utils();
+    var utils_12 = require_utils();
     var workletStringCode_1 = require_workletStringCode();
     var REAL_VERSION = require("../package.json").version;
     var MOCK_VERSION = "x.y.z";
@@ -1798,7 +2012,11 @@ var require_workletFactory = __commonJS({
         sourceMaps: true,
         sourceFileName: state.file.opts.filename
       });
-      codeObject.code = "(" + (fun.isObjectMethod() ? "function " : "") + codeObject.code + "\n)";
+      const prefix = "(" + (fun.isObjectMethod() ? "function " : "");
+      codeObject.code = prefix + codeObject.code + "\n)";
+      if (codeObject.map) {
+        codeObject.map = (0, workletStringCode_1.shiftFirstLine)(codeObject.map, prefix.length);
+      }
       const transformed = (0, transform_1.workletTransformSync)(codeObject.code, {
         extraPlugins: [...extraPlugins, ...(_a = state.opts.extraPlugins) !== null && _a !== void 0 ? _a : []],
         extraPresets: state.opts.extraPresets,
@@ -1831,7 +2049,7 @@ var require_workletFactory = __commonJS({
       } else {
         mutatedClosureVariables = closureVariables;
       }
-      let [funString, sourceMapString] = (0, workletStringCode_1.buildWorkletString)(transformed.ast, state, mutatedClosureVariables, workletName, transformed.map);
+      let [funString, sourceMapString] = (0, workletStringCode_1.buildWorkletString)(transformed.ast, state, mutatedClosureVariables, workletName, codeObject.map);
       (0, assert_1.strict)(funString, "`funString` is undefined.");
       const workletHash = hash(funString);
       let lineOffset = 1;
@@ -1846,14 +2064,14 @@ var require_workletFactory = __commonJS({
       (0, assert_1.strict)(pathForStringDefinitions.parentPath, "`pathForStringDefinitions.parentPath` is null.");
       const initDataId = pathForStringDefinitions.parentPath.scope.generateUidIdentifier(`worklet_${workletHash}_init_data`);
       const shouldIncludeInitData = !state.opts.omitNativeOnlyData && !state.opts.bundleMode;
-      const shouldEmitBytecode = !!state.opts.hermesBytecode && (0, utils_1.isRelease)(state) && shouldIncludeInitData;
+      const shouldEmitBytecode = !!state.opts.hermesBytecode && (0, utils_12.isRelease)(state) && shouldIncludeInitData;
       const bytecode = shouldEmitBytecode ? (0, hermesBytecode_1.compileWorkletToHbc)(funString, workletHash, state) : null;
       const initDataObjectExpression = (0, types_12.objectExpression)(bytecode ? [
         (0, types_12.objectProperty)((0, types_12.identifier)("bytecode"), (0, types_12.memberExpression)((0, types_12.newExpression)((0, types_12.identifier)("Uint8Array"), [
           (0, types_12.arrayExpression)(Array.from(bytecode, (byte) => (0, types_12.numericLiteral)(byte)))
         ]), (0, types_12.identifier)("buffer")))
       ] : [(0, types_12.objectProperty)((0, types_12.identifier)("code"), (0, types_12.stringLiteral)(funString))]);
-      const shouldInjectLocation = !(0, utils_1.isRelease)(state);
+      const shouldInjectLocation = !(0, utils_12.isRelease)(state);
       if (shouldInjectLocation) {
         let location = state.file.opts.filename;
         if (state.opts.relativeSourceLocation) {
@@ -1887,14 +2105,14 @@ var require_workletFactory = __commonJS({
         ] : [],
         (0, types_12.expressionStatement)((0, types_12.assignmentExpression)("=", (0, types_12.memberExpression)((0, types_12.identifier)(reactName), (0, types_12.identifier)("__workletHash"), false), (0, types_12.numericLiteral)(workletHash)))
       ];
-      const shouldInjectVersion = !(0, utils_1.isRelease)(state);
+      const shouldInjectVersion = !(0, utils_12.isRelease)(state);
       if (shouldInjectVersion) {
         statements.push((0, types_12.expressionStatement)((0, types_12.assignmentExpression)("=", (0, types_12.memberExpression)((0, types_12.identifier)(reactName), (0, types_12.identifier)("__pluginVersion")), (0, types_12.stringLiteral)(shouldMockVersion() ? MOCK_VERSION : REAL_VERSION))));
       }
       if (shouldIncludeInitData) {
         statements.push((0, types_12.expressionStatement)((0, types_12.assignmentExpression)("=", (0, types_12.memberExpression)((0, types_12.identifier)(reactName), (0, types_12.identifier)("__initData"), false), (0, types_12.cloneNode)(initDataId, true))));
       }
-      if (!(0, utils_1.isRelease)(state) && !state.opts.bundleMode) {
+      if (!(0, utils_12.isRelease)(state) && !state.opts.bundleMode) {
         statements.unshift((0, types_12.variableDeclaration)("const", [
           (0, types_12.variableDeclarator)((0, types_12.identifier)("_e"), (0, types_12.arrayExpression)([
             (0, types_12.newExpression)((0, types_12.memberExpression)((0, types_12.identifier)("global"), (0, types_12.identifier)("Error")), []),
@@ -2055,7 +2273,7 @@ var require_workletSubstitution = __commonJS({
     exports2.substituteObjectMethodWithObjectProperty = substituteObjectMethodWithObjectProperty;
     var types_12 = require("@babel/types");
     var types_2 = require_types();
-    var utils_1 = require_utils();
+    var utils_12 = require_utils();
     var workletFactoryCall_1 = require_workletFactoryCall();
     function processIfWithWorkletDirective(path, state) {
       if (!(0, types_12.isBlockStatement)(path.node.body)) {
@@ -2087,7 +2305,7 @@ var require_workletSubstitution = __commonJS({
         substituteObjectMethodWithObjectProperty(path, workletFactoryCall);
       } else {
         const name = "id" in path.node ? (_a = path.node.id) === null || _a === void 0 ? void 0 : _a.name : void 0;
-        (0, utils_1.replaceWithFactoryCall)(path, name, workletFactoryCall);
+        (0, utils_12.replaceWithFactoryCall)(path, name, workletFactoryCall);
       }
     }
     function substituteObjectMethodWithObjectProperty(path, workletFactoryCall) {
@@ -2109,7 +2327,9 @@ var file_1 = require_file();
 var globals_1 = require_globals();
 var inlineStylesWarning_1 = require_inlineStylesWarning();
 var types_1 = require_types();
+var utils_1 = require_utils();
 var webOptimization_1 = require_webOptimization();
+var workletFileSourceMap_1 = require_workletFileSourceMap();
 var workletSubstitution_1 = require_workletSubstitution();
 module.exports = function WorkletsBabelPlugin() {
   function runWithTaggedExceptions(state, fun) {
@@ -2130,6 +2350,9 @@ module.exports = function WorkletsBabelPlugin() {
     pre() {
       runWithTaggedExceptions(this, () => {
         (0, globals_1.initializeState)(this);
+        if (this.skipFile && !(0, utils_1.isRelease)(this)) {
+          (0, workletFileSourceMap_1.restoreWorkletFileLocations)(this.file);
+        }
         this.file.path.traverse(getAutoworkletizationMicroPlugin(), this);
       });
     },

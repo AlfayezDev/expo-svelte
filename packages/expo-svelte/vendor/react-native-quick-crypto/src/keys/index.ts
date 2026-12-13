@@ -37,6 +37,11 @@ import {
   KeyType,
 } from '../utils';
 import { randomBytes } from '../random';
+import type {
+  SlhDsaKeyPairType,
+  SlhDsaPrivateKeyFactoryHandle,
+} from '../utils';
+import { SLH_DSA_VARIANTS } from '../slhdsa';
 
 interface KeyInputObject {
   key: BinaryLike | KeyObject | CryptoKey | JWK;
@@ -78,12 +83,68 @@ function createPublicKeyFromRaw(input: KeyInputObject): PublicKeyObject {
   return new PublicKeyObject(handle);
 }
 
+/** RNQC extension: imports an SLH-DSA private key off-thread. 'raw-private'
+ * validates a complete key. 'raw-seed' derives the key from its 3n-byte seed.
+ * The native call snapshots the ArrayBuffer before this function returns.
+ */
+export async function createPrivateKeyAsync(input: {
+  key: ArrayBuffer;
+  format: 'raw-private' | 'raw-seed';
+  asymmetricKeyType: SlhDsaKeyPairType;
+}): Promise<PrivateKeyObject> {
+  const seed = input?.format === 'raw-seed';
+  const error = seed
+    ? 'SLH-DSA raw seed import failed'
+    : 'SLH-DSA raw private key validation failed';
+  if (
+    !input ||
+    (input.format !== 'raw-private' && !seed) ||
+    typeof input.asymmetricKeyType !== 'string'
+  ) {
+    throw new Error(error);
+  }
+  const variant = SLH_DSA_VARIANTS.find(
+    v => v.toLowerCase() === input.asymmetricKeyType,
+  );
+  if (!variant) throw new Error(error);
+  const byteLength = Object.getOwnPropertyDescriptor(
+    ArrayBuffer.prototype,
+    'byteLength',
+  )!.get!;
+  try {
+    Reflect.apply(byteLength, input.key, []);
+  } catch {
+    throw new Error(error);
+  }
+  const factory =
+    NitroModules.createHybridObject<SlhDsaPrivateKeyFactoryHandle>(
+      'KeyObjectHandle',
+    );
+  try {
+    const handle = await (seed
+      ? factory.importSlhDsaRawSeed(variant, input.key)
+      : factory.importSlhDsaRawPrivateKey(variant, input.key));
+    try {
+      return new PrivateKeyObject(handle);
+    } catch (err) {
+      handle.dispose();
+      throw err;
+    }
+  } finally {
+    factory.dispose();
+  }
+}
+
 function createPrivateKeyFromRaw(input: KeyInputObject): PrivateKeyObject {
   if (input.format !== 'raw-private' && input.format !== 'raw-seed') {
     throw new Error('Invalid format for createPrivateKey raw import');
   }
   if (typeof input.asymmetricKeyType !== 'string') {
     throw new Error('options.asymmetricKeyType is required for raw key import');
+  }
+  if (input.asymmetricKeyType.toLowerCase().startsWith('slh-dsa-')) {
+    const what = input.format === 'raw-seed' ? 'raw seeds' : 'raw private keys';
+    throw new Error(`SLH-DSA ${what} require createPrivateKeyAsync()`);
   }
   if (input.asymmetricKeyType === 'ec' && !input.namedCurve) {
     throw new Error('options.namedCurve is required for EC raw key import');
@@ -114,6 +175,7 @@ function prepareAsymmetricKey(
   data: ArrayBuffer;
   format?: 'pem' | 'der';
   type?: 'pkcs1' | 'pkcs8' | 'spki' | 'sec1';
+  passphrase?: ArrayBuffer;
 } {
   if (key instanceof KeyObject) {
     if (isPublic) {
@@ -147,7 +209,9 @@ function prepareAsymmetricKey(
 
   if (typeof key === 'object' && 'key' in key) {
     const keyObj = key as KeyInputObject;
-    const { key: data, format, type } = keyObj;
+    const { key: data, format, type, passphrase } = keyObj;
+    const passphraseAB =
+      passphrase !== undefined ? toAB(passphrase) : undefined;
 
     if (data instanceof KeyObject) {
       return prepareAsymmetricKey(data, isPublic);
@@ -167,14 +231,24 @@ function prepareAsymmetricKey(
         (typeof data === 'string' && data.includes('-----BEGIN'))) &&
       typeof data === 'string'
     ) {
-      return { data: toAB(data), format: 'pem', type };
+      return {
+        data: toAB(data),
+        format: 'pem',
+        type,
+        passphrase: passphraseAB,
+      };
     }
 
     // Filter to only 'pem' or 'der' — JWK and raw formats are handled
     // separately via dedicated paths.
     const filteredFormat: 'pem' | 'der' | undefined =
       format === 'pem' || format === 'der' ? format : undefined;
-    return { data: toAB(data), format: filteredFormat, type };
+    return {
+      data: toAB(data),
+      format: filteredFormat,
+      type,
+      passphrase: passphraseAB,
+    };
   }
 
   throw new Error('Invalid key input');
@@ -212,7 +286,7 @@ function createPublicKey(key: KeyInput): PublicKeyObject {
     return new PublicKeyObject(handle);
   }
 
-  const { data, format, type } = prepareAsymmetricKey(key, true);
+  const { data, format, type, passphrase } = prepareAsymmetricKey(key, true);
 
   // Map format string to KFormatType enum
   let kFormat: KFormatType | undefined;
@@ -223,12 +297,15 @@ function createPublicKey(key: KeyInput): PublicKeyObject {
   let kType: KeyEncoding | undefined;
   if (type === 'spki') kType = KeyEncoding.SPKI;
   else if (type === 'pkcs1') kType = KeyEncoding.PKCS1;
+  else if (type === 'pkcs8') kType = KeyEncoding.PKCS8;
+  else if (type === 'sec1') kType = KeyEncoding.SEC1;
 
   return KeyObject.createKeyObject(
     'public',
     data,
     kFormat,
     kType,
+    passphrase,
   ) as PublicKeyObject;
 }
 
@@ -249,7 +326,7 @@ function createPrivateKey(key: KeyInput): PrivateKeyObject {
     return new PrivateKeyObject(handle);
   }
 
-  const { data, format, type } = prepareAsymmetricKey(key, false);
+  const { data, format, type, passphrase } = prepareAsymmetricKey(key, false);
 
   // Map format string to KFormatType enum
   let kFormat: KFormatType | undefined;
@@ -267,6 +344,7 @@ function createPrivateKey(key: KeyInput): PrivateKeyObject {
     data,
     kFormat,
     kType,
+    passphrase,
   ) as PrivateKeyObject;
 }
 

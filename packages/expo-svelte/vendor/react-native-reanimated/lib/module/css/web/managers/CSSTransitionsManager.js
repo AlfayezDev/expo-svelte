@@ -34,7 +34,8 @@ export default class CSSTransitionsManager {
     this.isAttached = true;
   }
   unmountCleanup() {
-    this.callbackListeners.detach();
+    // Browsers dispatch `transitioncancel` after the element leaves the DOM.
+    this.callbackListeners.scheduleDetach();
   }
   detach() {
     if (!this.isAttached) {

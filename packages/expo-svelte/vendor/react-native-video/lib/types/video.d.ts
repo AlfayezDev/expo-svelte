@@ -30,8 +30,12 @@ export type ReactVideoSourceProperties = {
     minLoadRetryCount?: number;
     bufferConfig?: BufferConfig;
 };
-export type ReactVideoSource = Readonly<Omit<ReactVideoSourceProperties, 'uri'> & {
-    uri?: string | NodeRequire;
+/**
+ * Video source accepted by {@linkcode ReactVideoProps.source}.
+ * Metro bundled assets may be passed directly or as the `uri` value.
+ */
+export type ReactVideoSource = ImageRequireSource | Readonly<Omit<ReactVideoSourceProperties, 'uri'> & {
+    uri?: string | NodeRequire | ImageRequireSource;
 }>;
 export type ReactVideoPosterSource = ImageURISource | ImageRequireSource;
 export type ReactVideoPoster = Omit<ImageProps, 'source'> & {
@@ -258,6 +262,7 @@ export interface ReactVideoProps extends ReactVideoEvents, ViewProps {
     /** @deprecated Use source.contentStartTime */
     contentStartTime?: number;
     controls?: boolean;
+    /** @deprecated Read currentPlaybackTime from the onProgress event instead. */
     currentPlaybackTime?: number;
     disableFocus?: boolean;
     disableDisconnectError?: boolean;
