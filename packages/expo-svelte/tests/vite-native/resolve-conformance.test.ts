@@ -160,4 +160,100 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("npm platform-extension edge cases: no-base-file explicit .js, mixed-ext siblings, and package.json react-native/browser object remaps", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "expo-svelte-npm-plat-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "npm-plat-test", type: "module" }));
+      mkdirSync(join(dir, "node_modules"), { recursive: true });
+      const { symlinkSync } = await import("node:fs");
+      symlinkSync(resolve(qaRoot, "../../node_modules/react-native"), join(dir, "node_modules/react-native"));
+      symlinkSync(resolve(qaRoot, "../../node_modules/svelte"), join(dir, "node_modules/svelte"));
+
+      // Case 1: npm package whose `"main": "./build/index.js"` ONLY ships `index.ios.js` & `index.android.js` (no generic `index.js`),
+      // plus an internal explicit `./Widget.js` import where only `Widget.ios.js` / `Widget.android.js` exist.
+      const pkgSplit = join(dir, "node_modules/rn-split-only");
+      mkdirSync(join(pkgSplit, "build"), { recursive: true });
+      writeFileSync(join(pkgSplit, "package.json"), JSON.stringify({ name: "rn-split-only", main: "./build/index.js" }));
+      writeFileSync(join(pkgSplit, "build/index.ios.js"), `export const os = "ios";\n`);
+      writeFileSync(join(pkgSplit, "build/index.android.js"), `export const os = "android";\n`);
+      writeFileSync(join(pkgSplit, "build/Widget.ios.js"), `export const w = "ios-widget";\n`);
+      writeFileSync(join(pkgSplit, "build/Widget.android.js"), `export const w = "android-widget";\n`);
+
+      // Case 2: Mixed-extension sibling (`Mixed.js` exists beside `Mixed.android.ts` & `Mixed.ios.mjs`).
+      const pkgMixed = join(dir, "node_modules/rn-mixed-ext");
+      mkdirSync(pkgMixed, { recursive: true });
+      writeFileSync(join(pkgMixed, "package.json"), JSON.stringify({ name: "rn-mixed-ext", main: "./Mixed.js" }));
+      writeFileSync(join(pkgMixed, "Mixed.js"), `export const m = "base";\n`);
+      writeFileSync(join(pkgMixed, "Mixed.android.ts"), `export const m = "android-ts";\n`);
+      writeFileSync(join(pkgMixed, "Mixed.ios.mjs"), `export const m = "ios-mjs";\n`);
+
+      // Case 3: Package-level `"react-native"` / `"browser"` object field remaps (string file remap + `false` empty shim).
+      const pkgAlias = join(dir, "node_modules/rn-alias-map");
+      mkdirSync(join(pkgAlias, "lib"), { recursive: true });
+      writeFileSync(
+        join(pkgAlias, "package.json"),
+        JSON.stringify({
+          name: "rn-alias-map",
+          main: "./lib/index.js",
+          browser: { "./lib/transport.js": "./lib/transport.browser.js", "net": false },
+          "react-native": { "./lib/transport.js": "./lib/transport.native.js", "stream": false },
+        }),
+      );
+      writeFileSync(join(pkgAlias, "lib/index.js"), `export * from "./transport.js";\n`);
+      writeFileSync(join(pkgAlias, "lib/transport.js"), `export const t = "node";\n`);
+      writeFileSync(join(pkgAlias, "lib/transport.browser.js"), `export const t = "browser";\n`);
+      writeFileSync(join(pkgAlias, "lib/transport.native.js"), `export const t = "rn-native";\n`);
+
+      const appEntry = join(dir, "src/index.ts");
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(appEntry, "export {};\n");
+
+      const androidOpts = resolveNativeOptions({ root: dir, platform: "android", dev: true });
+      const iosOpts = resolveNativeOptions({ root: dir, platform: "ios", dev: true });
+      const androidRes = createNativeResolvePlugin(androidOpts).plugin.resolveId as (
+        this: { resolve(s: string, i?: string): Promise<{ id: string } | null> },
+        s: string,
+        i?: string,
+      ) => Promise<string | { id: string } | null | undefined>;
+      const iosRes = createNativeResolvePlugin(iosOpts).plugin.resolveId as typeof androidRes;
+      const stubCtx = {
+        async resolve(spec: string, imp?: string) {
+          // Simulate Vite/Rolldown resolving base files when they exist, returning null when base is absent.
+          if (spec === "rn-mixed-ext") return { id: join(pkgMixed, "Mixed.js") };
+          if (spec === "./transport.js" && imp === join(pkgAlias, "lib/index.js")) return { id: join(pkgAlias, "lib/transport.js") };
+          return null;
+        },
+      };
+      const unwrap = (r: string | { id: string } | null | undefined) => (typeof r === "string" ? r : r?.id);
+
+      // Case 1: bare package + explicit `.js` subpath with zero generic base file
+      expect(unwrap(await androidRes.call(stubCtx, "rn-split-only", appEntry))).toBe(join(pkgSplit, "build/index.android.js"));
+      expect(unwrap(await iosRes.call(stubCtx, "rn-split-only", appEntry))).toBe(join(pkgSplit, "build/index.ios.js"));
+      expect(unwrap(await androidRes.call(stubCtx, "./Widget.js", join(pkgSplit, "build/index.android.js")))).toBe(
+        join(pkgSplit, "build/Widget.android.js"),
+      );
+      expect(unwrap(await iosRes.call(stubCtx, "./Widget.js", join(pkgSplit, "build/index.ios.js")))).toBe(
+        join(pkgSplit, "build/Widget.ios.js"),
+      );
+
+      // Case 2: mixed-extension platform upgrade (`Mixed.js` -> `Mixed.android.ts` / `Mixed.ios.mjs`) + self-loop prevention
+      expect(unwrap(await androidRes.call(stubCtx, "rn-mixed-ext", appEntry))).toBe(join(pkgMixed, "Mixed.android.ts"));
+      expect(unwrap(await iosRes.call(stubCtx, "rn-mixed-ext", appEntry))).toBe(join(pkgMixed, "Mixed.ios.mjs"));
+      // Importing `Mixed.js` FROM `Mixed.android.ts` must NOT loop back to `Mixed.android.ts`!
+      expect(unwrap(await androidRes.call(stubCtx, "rn-mixed-ext", join(pkgMixed, "Mixed.android.ts")))).toBe(join(pkgMixed, "Mixed.js"));
+
+      // Case 3: `"react-native"` object map beats `"browser"`, and `false` maps to virtual empty module
+      const aliasImporter = join(pkgAlias, "lib/index.js");
+      expect(unwrap(await androidRes.call(stubCtx, "./transport.js", aliasImporter))).toBe(join(pkgAlias, "lib/transport.native.js"));
+      expect(unwrap(await androidRes.call(stubCtx, "stream", aliasImporter))).toBe("\0expo-svelte:empty");
+      expect(unwrap(await androidRes.call(stubCtx, "net", aliasImporter))).toBe("\0expo-svelte:empty");
+      // Self-loop guard: `transport.native.js` importing `./transport.js` must NOT loop back to itself!
+      expect(unwrap(await androidRes.call(stubCtx, "./transport.js", join(pkgAlias, "lib/transport.native.js")))).toBe(
+        join(pkgAlias, "lib/transport.js"),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -38,6 +38,7 @@ export const VIRTUAL_ROUTES = "\0expo-svelte:routes";
 export const VIRTUAL_HOOKS = "\0expo-svelte:hooks";
 export const VIRTUAL_CLASSES = "\0expo-svelte:classes-table";
 export const VIRTUAL_ENV_PUBLIC = "\0expo-svelte:env-public";
+export const VIRTUAL_EMPTY = "\0expo-svelte:empty";
 const VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";
 const VIRTUAL_ASSET_PREFIX = "\0expo-svelte:asset:";
 const VIRTUAL_EXPO_CRYPTO = "\0expo-svelte:expo-crypto";
@@ -50,47 +51,223 @@ const isFile = (p: string): boolean => {
   }
 };
 
-/** Resolves a file path with platform-first extension probing (matching Metro's `resolveFile`). */
-export function resolveWithPlatformExtensions(basePath: string, platform: NativePlatform): string | undefined {
+/** Returns only the platform-specific extensions (`.<platform>.*` then `.native.*`), excluding generic fallbacks. */
+function platformSpecificExtensions(platform: NativePlatform): string[] {
+  const platPrefix = `.${platform}.`;
+  return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
+}
+
+/** Resolves a file path with platform-first extension probing (matching Metro's `resolveFile`), guarding against self-loops when `importer` is passed. */
+export function resolveWithPlatformExtensions(basePath: string, platform: NativePlatform, importer?: string): string | undefined {
   const exts = platformExtensions(platform);
+  const platExts = platformSpecificExtensions(platform);
+  const importerReal = importer ? realOr(importer) : "";
+  const isOk = (candidate: string) => isFile(candidate) && (!importerReal || importerReal !== realOr(candidate));
   const hasExt = extname(basePath) !== "";
   if (hasExt) {
-    // Even with explicit extension (e.g. `Platform.js`), check `Platform.<platform>.js` and `Platform.native.js` first.
+    // Even with explicit extension (e.g. `Platform.js` or TS NodeNext `./Foo.js`), check `.<platform>.*` and `.native.*` first
+    // (same extension first, then mixed-extension siblings like `Foo.android.ts` beside `Foo.js`).
     const ext = extname(basePath);
     const stem = basePath.slice(0, -ext.length);
     if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
-      const platFile = `${stem}.${platform}${ext}`;
-      if (isFile(platFile)) return platFile;
-      const nativeFile = `${stem}.native${ext}`;
-      if (isFile(nativeFile)) return nativeFile;
+      const exactPlat = `${stem}.${platform}${ext}`;
+      if (isOk(exactPlat)) return exactPlat;
+      for (const pExt of platExts) {
+        if (!pExt.startsWith(`.${platform}.`)) continue;
+        const candidate = stem + pExt;
+        if (isOk(candidate)) return candidate;
+      }
+      const exactNative = `${stem}.native${ext}`;
+      if (isOk(exactNative)) return exactNative;
+      for (const pExt of platExts) {
+        if (!pExt.startsWith(".native.")) continue;
+        const candidate = stem + pExt;
+        if (isOk(candidate)) return candidate;
+      }
     }
-    if (isFile(basePath)) return basePath;
+    if (isOk(basePath)) return basePath;
+    // TypeScript ESM (`./Foo.js` targeting `Foo.ts`) fallback when base `.js` does not exist on disk.
+    if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+      for (const gExt of [".ts", ".tsx", ".mts", ".cts", ".jsx"]) {
+        const candidate = stem + gExt;
+        if (isOk(candidate)) return candidate;
+      }
+    }
   }
   for (const ext of exts) {
     const candidate = basePath + ext;
-    if (isFile(candidate)) return candidate;
+    if (isOk(candidate)) return candidate;
   }
   for (const ext of exts) {
     const indexCandidate = join(basePath, `index${ext}`);
-    if (isFile(indexCandidate)) return indexCandidate;
+    if (isOk(indexCandidate)) return indexCandidate;
   }
   return undefined;
 }
 
 /**
  * Upgrades a resolved file (e.g. from `package.json` `exports` pointing at `./Libraries/*.js`) to its
- * `.android.*` / `.ios.*` / `.native.*` sibling when one exists and the importer is not already that sibling.
+ * `.android.*` / `.ios.*` / `.native.*` sibling (same extension or mixed extension like `.android.ts` beside `.js`)
+ * when one exists and the importer is not already that sibling.
  */
 function upgradeToPlatformVariant(filePath: string, importer: string | undefined, platform: NativePlatform): string {
   const ext = extname(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
   const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
-  const platCandidate = `${stem}.${platform}${ext}`;
-  if (isFile(platCandidate) && realOr(importer ?? "") !== realOr(platCandidate)) return platCandidate;
-  const nativeCandidate = `${stem}.native${ext}`;
-  if (isFile(nativeCandidate) && realOr(importer ?? "") !== realOr(nativeCandidate)) return nativeCandidate;
+  const importerReal = importer ? realOr(importer) : "";
+  const isDistinct = (candidate: string) => isFile(candidate) && importerReal !== realOr(candidate);
+
+  const platExts = platformSpecificExtensions(platform);
+  const exactPlat = `${stem}.${platform}${ext}`;
+  if (isDistinct(exactPlat)) return exactPlat;
+  for (const pExt of platExts) {
+    if (!pExt.startsWith(`.${platform}.`)) continue;
+    const candidate = stem + pExt;
+    if (isDistinct(candidate)) return candidate;
+  }
+  const exactNative = `${stem}.native${ext}`;
+  if (isDistinct(exactNative)) return exactNative;
+  for (const pExt of platExts) {
+    if (!pExt.startsWith(".native.")) continue;
+    const candidate = stem + pExt;
+    if (isDistinct(candidate)) return candidate;
+  }
   return filePath;
+}
+
+type PackageAliasEntry = { dir: string; map: Record<string, string | false> };
+
+/**
+ * Resolves `package.json` `"react-native"` / `"browser"` object-map remaps (both `{ "stream": false }`
+ * and `{ "./foo.js": "./foo.native.js" }` or `{ "base64-js": "react-native-quick-base64" }`) for both
+ * Vite dev and Rolldown release builds. Bounded 8-level parent walk with per-directory cache.
+ */
+function lookupPackageAliasField(
+  spec: string,
+  importer: string | undefined,
+  platform: NativePlatform,
+  cache: Map<string, PackageAliasEntry | null>,
+): { kind: "empty" } | { kind: "file"; path: string } | { kind: "specifier"; specifier: string } | undefined {
+  if (!importer || importer.startsWith("\0")) return undefined;
+  let dir = dirname(importer);
+  let entry: PackageAliasEntry | null | undefined;
+  const visited: string[] = [];
+  for (let depth = 0; depth < 8; depth++) {
+    if (cache.has(dir)) {
+      entry = cache.get(dir);
+      break;
+    }
+    visited.push(dir);
+    const manifest = join(dir, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        const pkg = JSON.parse(readFileSync(manifest, "utf8")) as {
+          browser?: unknown;
+          "react-native"?: unknown;
+        };
+        const merged: Record<string, string | false> = {};
+        for (const field of [pkg.browser, pkg["react-native"]]) {
+          if (field && typeof field === "object" && !Array.isArray(field)) {
+            for (const [k, v] of Object.entries(field as Record<string, unknown>)) {
+              if (v === false || typeof v === "string") merged[k] = v;
+            }
+          }
+        }
+        entry = Object.keys(merged).length > 0 ? { dir, map: merged } : null;
+      } catch {
+        entry = null;
+      }
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) { entry = null; break; }
+    dir = parent;
+  }
+  const resolvedEntry = entry ?? null;
+  for (const d of visited) cache.set(d, resolvedEntry);
+  if (!resolvedEntry) return undefined;
+
+  const { dir: pkgDir, map } = resolvedEntry;
+  let mapped: string | false | undefined;
+  if (spec.startsWith("./") || spec.startsWith("../")) {
+    const absTarget = resolve(dirname(importer), spec);
+    const rel = relative(pkgDir, absTarget).replaceAll("\\", "/");
+    if (!rel.startsWith("..")) {
+      const normalized = `./${rel}`;
+      const candidates = [normalized];
+      if (!extname(normalized)) {
+        candidates.push(`${normalized}.js`, `${normalized}.ts`, `${normalized}.cjs`, `${normalized}.mjs`);
+      } else {
+        candidates.push(normalized.slice(0, -extname(normalized).length));
+      }
+      for (const key of candidates) {
+        if (key in map) { mapped = map[key]; break; }
+      }
+    }
+  } else if (spec in map) {
+    mapped = map[spec];
+  }
+
+  if (mapped === undefined) return undefined;
+  if (mapped === false) return { kind: "empty" };
+  if (mapped.startsWith("./") || mapped.startsWith("../")) {
+    const targetFile = resolveWithPlatformExtensions(resolve(pkgDir, mapped), platform);
+    if (!targetFile || realOr(targetFile) === realOr(importer)) return undefined;
+    return { kind: "file", path: targetFile };
+  }
+  return { kind: "specifier", specifier: mapped };
+}
+
+/**
+ * Fallback for bare npm packages whose `main`/`react-native`/`module` or subpath points at a base file
+ * (e.g. `build/index.js` or `pkg/Button.js`) that ONLY ships as `.ios.*` + `.android.*` with no generic base file.
+ */
+function resolvePackageWithPlatformVariants(
+  specifier: string,
+  importer: string | undefined,
+  appPkgAnchor: string,
+  platform: NativePlatform,
+): string | undefined {
+  const parts = specifier.split("/");
+  const pkgName = specifier.startsWith("@") ? (parts.length >= 2 ? `${parts[0]}/${parts[1]}` : "") : (parts[0] ?? "");
+  if (!pkgName) return undefined;
+  const subpath = specifier.slice(pkgName.length).replace(/^\//, "");
+
+  const resolvers: NodeRequire[] = [];
+  if (importer && !importer.startsWith("\0")) {
+    try { resolvers.push(createRequire(importer)); } catch { /* skip */ }
+  }
+  resolvers.push(createRequire(appPkgAnchor));
+
+  let pkgJsonPath: string | undefined;
+  for (const req of resolvers) {
+    try {
+      pkgJsonPath = req.resolve(`${pkgName}/package.json`);
+      break;
+    } catch { /* try next */ }
+  }
+  if (!pkgJsonPath) return undefined;
+  const pkgDir = dirname(pkgJsonPath);
+
+  if (subpath) {
+    return resolveWithPlatformExtensions(join(pkgDir, subpath), platform);
+  }
+  try {
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
+      "react-native"?: unknown;
+      module?: unknown;
+      main?: unknown;
+    };
+    const entries = [pkg["react-native"], pkg.module, pkg.main, "index"].filter(
+      (v): v is string => typeof v === "string" && v.length > 0,
+    );
+    for (const entry of entries) {
+      const hit = resolveWithPlatformExtensions(join(pkgDir, entry), platform);
+      if (hit) return hit;
+    }
+  } catch { /* unreadable package.json */ }
+  return undefined;
 }
 
 function generateVirtualRoutes(options: ResolvedNativeOptions): string {
@@ -235,6 +412,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
 
   const assets = new Map<string, DiscoveredAsset>();
   const stubContents = new Map<string, string>();
+  const pkgAliasCache = new Map<string, PackageAliasEntry | null>();
   let cachedClassesCode: string | undefined;
 
   const registerStub = (name: string, message?: string): string => {
@@ -313,8 +491,17 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
 
       // Node `crypto` / `node:crypto` -> vendored `react-native-quick-crypto`.
       const aliasedCrypto = NODE_CRYPTO.has(source);
-      const moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
+      let moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
       const effectiveImporter = aliasedCrypto ? join(options.root, "package.json") : importer;
+
+      // Apply package-local `"react-native"` / `"browser"` object field remaps (e.g. `{ "stream": false }`,
+      // `{ "./foo.js": "./foo.native.js" }`, `{ "base64-js": "react-native-quick-base64" }`) consistently in dev & release.
+      if (!aliasedCrypto) {
+        const pkgAlias = lookupPackageAliasField(moduleName, effectiveImporter, options.platform, pkgAliasCache);
+        if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
+        if (pkgAlias?.kind === "file") return pkgAlias.path;
+        if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
+      }
 
       // `expo-crypto` compatibility shim when not installed.
       if (moduleName === "expo-crypto" && options.expoCryptoShim) {
@@ -433,7 +620,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       // For bare imports originating from linked `expo-svelte` or sibling monorepo workspace packages outside `options.root`,
       // resolve from `options.root/package.json` first so the bundle keeps one single copy of `react-native`, `expo`, `svelte`, etc.
       const isBare = !moduleName.startsWith(".") && !isAbsolute(moduleName) && !moduleName.startsWith("#") && !moduleName.startsWith("$");
-      let resolved: Awaited<ReturnType<typeof this.resolve>> = null;
+      let resolved: { id: string; external?: boolean | "absolute" | "relative" } | null = null;
       if (isBare) {
         if (!effectiveImporter || effectiveImporter.startsWith("\0")) {
           resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
@@ -449,6 +636,22 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (!resolved) {
         resolved = await this.resolve(moduleName, effectiveImporter, { ...resolveOpts, skipSelf: true });
       }
+      if (!resolved) {
+        // Fallback when an import names an explicit extension (e.g. `./Foo.js`) or npm package `main`
+        // (e.g. `build/index.js`) whose generic base file does NOT exist because only `.ios.*` / `.android.*` ship.
+        if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
+          const base = isAbsolute(moduleName)
+            ? moduleName
+            : effectiveImporter && !effectiveImporter.startsWith("\0")
+              ? resolve(dirname(effectiveImporter), moduleName)
+              : undefined;
+          const platHit = base ? resolveWithPlatformExtensions(base, options.platform, effectiveImporter) : undefined;
+          if (platHit) resolved = { id: platHit, external: false };
+        } else if (isBare) {
+          const pkgPlatHit = resolvePackageWithPlatformVariants(moduleName, effectiveImporter, appPkgAnchor, options.platform);
+          if (pkgPlatHit) resolved = { id: pkgPlatHit, external: false };
+        }
+      }
       if (!resolved || resolved.external) {
         // Vite's `consumer: "server"` marks Node builtin names (`string_decoder`, `events`, `util`) as `external: true`.
         // On Hermes there are no Node builtins: resolve the npm polyfill package (trailing `/` bypasses Node builtins).
@@ -463,7 +666,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
               try {
                 const hit = req.resolve(candidate);
                 if (isAbsolute(hit)) {
-                  resolved = { id: hit, external: false } as Awaited<ReturnType<typeof this.resolve>>;
+                  resolved = { id: hit, external: false };
                   break;
                 }
               } catch { /* try next resolver */ }
@@ -538,6 +741,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     },
 
     async load(id) {
+      if (id === VIRTUAL_EMPTY) return "export default {};\n";
       if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
       if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
       if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);

@@ -10,16 +10,16 @@
  * invalidation list for `fabric/vite-hmr-client.ts`.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { extname, relative, resolve } from "node:path";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync, type Loader } from "esbuild";
 import type { DevEnvironment } from "vite";
 import type { DiscoveredAsset } from "./assets.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
-import { VIRTUAL_CLASSES, VIRTUAL_ENTRY, VIRTUAL_HOOKS, VIRTUAL_ROUTES, type NativeResolverContext } from "./resolve.ts";
+import { VIRTUAL_CLASSES, VIRTUAL_EMPTY, VIRTUAL_ENTRY, VIRTUAL_HOOKS, VIRTUAL_ROUTES, type NativeResolverContext } from "./resolve.ts";
 
-export const VIRTUAL_EMPTY = "\0expo-svelte:empty";
+export { VIRTUAL_EMPTY };
 const VIRTUAL_OPTIONAL_PREFIX = "\0expo-svelte:optional:";
 
 export type CompiledDevModule = {
@@ -264,27 +264,6 @@ export function patchEsbuildCopyPropsForHermes(code: string): string {
   return patched;
 }
 
-/** Checks `package.json` `"browser"` / `"react-native"` object map for `{ [spec]: false }` empty-module shims (e.g. `readable-stream` -> `"stream": false`). */
-function isBrowserDisabledSpecifier(spec: string, importer: string): boolean {
-  if (importer.startsWith("\0") || spec.startsWith(".") || spec.startsWith("/")) return false;
-  let dir = dirname(importer);
-  for (let depth = 0; depth < 8; depth++) {
-    const manifest = join(dir, "package.json");
-    if (existsSync(manifest)) {
-      try {
-        const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { browser?: Record<string, unknown>; "react-native"?: Record<string, unknown> };
-        if (pkg["react-native"] && typeof pkg["react-native"] === "object" && pkg["react-native"][spec] === false) return true;
-        if (pkg.browser && typeof pkg.browser === "object" && pkg.browser[spec] === false) return true;
-      } catch { /* ignore */ }
-      return false;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return false;
-}
-
 export class NativeDevBundler {
   readonly options: ResolvedNativeOptions;
   private readonly env: DevEnvironment;
@@ -320,7 +299,6 @@ export class NativeDevBundler {
   }
 
   private async resolveDep(spec: string, importer: string): Promise<string> {
-    if (isBrowserDisabledSpecifier(spec, importer)) return VIRTUAL_EMPTY;
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
       throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);

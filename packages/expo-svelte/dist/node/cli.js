@@ -3752,27 +3752,50 @@ var init_transform = __esm({
 import { existsSync as existsSync6, readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
 import { dirname as dirname8, extname as extname3, isAbsolute as isAbsolute3, join as join9, relative as relative5, resolve as resolve7, sep as sep6 } from "node:path";
-function resolveWithPlatformExtensions(basePath, platform) {
+function platformSpecificExtensions(platform) {
+  const platPrefix = `.${platform}.`;
+  return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
+}
+function resolveWithPlatformExtensions(basePath, platform, importer) {
   const exts = platformExtensions(platform);
+  const platExts = platformSpecificExtensions(platform);
+  const importerReal = importer ? realOr(importer) : "";
+  const isOk = (candidate) => isFile(candidate) && (!importerReal || importerReal !== realOr(candidate));
   const hasExt = extname3(basePath) !== "";
   if (hasExt) {
     const ext = extname3(basePath);
     const stem = basePath.slice(0, -ext.length);
     if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
-      const platFile = `${stem}.${platform}${ext}`;
-      if (isFile(platFile)) return platFile;
-      const nativeFile = `${stem}.native${ext}`;
-      if (isFile(nativeFile)) return nativeFile;
+      const exactPlat = `${stem}.${platform}${ext}`;
+      if (isOk(exactPlat)) return exactPlat;
+      for (const pExt of platExts) {
+        if (!pExt.startsWith(`.${platform}.`)) continue;
+        const candidate = stem + pExt;
+        if (isOk(candidate)) return candidate;
+      }
+      const exactNative = `${stem}.native${ext}`;
+      if (isOk(exactNative)) return exactNative;
+      for (const pExt of platExts) {
+        if (!pExt.startsWith(".native.")) continue;
+        const candidate = stem + pExt;
+        if (isOk(candidate)) return candidate;
+      }
     }
-    if (isFile(basePath)) return basePath;
+    if (isOk(basePath)) return basePath;
+    if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+      for (const gExt of [".ts", ".tsx", ".mts", ".cts", ".jsx"]) {
+        const candidate = stem + gExt;
+        if (isOk(candidate)) return candidate;
+      }
+    }
   }
   for (const ext of exts) {
     const candidate = basePath + ext;
-    if (isFile(candidate)) return candidate;
+    if (isOk(candidate)) return candidate;
   }
   for (const ext of exts) {
     const indexCandidate = join9(basePath, `index${ext}`);
-    if (isFile(indexCandidate)) return indexCandidate;
+    if (isOk(indexCandidate)) return indexCandidate;
   }
   return void 0;
 }
@@ -3781,11 +3804,134 @@ function upgradeToPlatformVariant(filePath, importer, platform) {
   if (!ext || isAssetPath(filePath)) return filePath;
   const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
-  const platCandidate = `${stem}.${platform}${ext}`;
-  if (isFile(platCandidate) && realOr(importer ?? "") !== realOr(platCandidate)) return platCandidate;
-  const nativeCandidate = `${stem}.native${ext}`;
-  if (isFile(nativeCandidate) && realOr(importer ?? "") !== realOr(nativeCandidate)) return nativeCandidate;
+  const importerReal = importer ? realOr(importer) : "";
+  const isDistinct = (candidate) => isFile(candidate) && importerReal !== realOr(candidate);
+  const platExts = platformSpecificExtensions(platform);
+  const exactPlat = `${stem}.${platform}${ext}`;
+  if (isDistinct(exactPlat)) return exactPlat;
+  for (const pExt of platExts) {
+    if (!pExt.startsWith(`.${platform}.`)) continue;
+    const candidate = stem + pExt;
+    if (isDistinct(candidate)) return candidate;
+  }
+  const exactNative = `${stem}.native${ext}`;
+  if (isDistinct(exactNative)) return exactNative;
+  for (const pExt of platExts) {
+    if (!pExt.startsWith(".native.")) continue;
+    const candidate = stem + pExt;
+    if (isDistinct(candidate)) return candidate;
+  }
   return filePath;
+}
+function lookupPackageAliasField(spec, importer, platform, cache) {
+  if (!importer || importer.startsWith("\0")) return void 0;
+  let dir = dirname8(importer);
+  let entry;
+  const visited = [];
+  for (let depth = 0; depth < 8; depth++) {
+    if (cache.has(dir)) {
+      entry = cache.get(dir);
+      break;
+    }
+    visited.push(dir);
+    const manifest = join9(dir, "package.json");
+    if (existsSync6(manifest)) {
+      try {
+        const pkg = JSON.parse(readFileSync5(manifest, "utf8"));
+        const merged = {};
+        for (const field of [pkg.browser, pkg["react-native"]]) {
+          if (field && typeof field === "object" && !Array.isArray(field)) {
+            for (const [k, v] of Object.entries(field)) {
+              if (v === false || typeof v === "string") merged[k] = v;
+            }
+          }
+        }
+        entry = Object.keys(merged).length > 0 ? { dir, map: merged } : null;
+      } catch {
+        entry = null;
+      }
+      break;
+    }
+    const parent = dirname8(dir);
+    if (parent === dir) {
+      entry = null;
+      break;
+    }
+    dir = parent;
+  }
+  const resolvedEntry = entry ?? null;
+  for (const d of visited) cache.set(d, resolvedEntry);
+  if (!resolvedEntry) return void 0;
+  const { dir: pkgDir, map } = resolvedEntry;
+  let mapped;
+  if (spec.startsWith("./") || spec.startsWith("../")) {
+    const absTarget = resolve7(dirname8(importer), spec);
+    const rel = relative5(pkgDir, absTarget).replaceAll("\\", "/");
+    if (!rel.startsWith("..")) {
+      const normalized = `./${rel}`;
+      const candidates = [normalized];
+      if (!extname3(normalized)) {
+        candidates.push(`${normalized}.js`, `${normalized}.ts`, `${normalized}.cjs`, `${normalized}.mjs`);
+      } else {
+        candidates.push(normalized.slice(0, -extname3(normalized).length));
+      }
+      for (const key of candidates) {
+        if (key in map) {
+          mapped = map[key];
+          break;
+        }
+      }
+    }
+  } else if (spec in map) {
+    mapped = map[spec];
+  }
+  if (mapped === void 0) return void 0;
+  if (mapped === false) return { kind: "empty" };
+  if (mapped.startsWith("./") || mapped.startsWith("../")) {
+    const targetFile = resolveWithPlatformExtensions(resolve7(pkgDir, mapped), platform);
+    if (!targetFile || realOr(targetFile) === realOr(importer)) return void 0;
+    return { kind: "file", path: targetFile };
+  }
+  return { kind: "specifier", specifier: mapped };
+}
+function resolvePackageWithPlatformVariants(specifier, importer, appPkgAnchor, platform) {
+  const parts = specifier.split("/");
+  const pkgName = specifier.startsWith("@") ? parts.length >= 2 ? `${parts[0]}/${parts[1]}` : "" : parts[0] ?? "";
+  if (!pkgName) return void 0;
+  const subpath = specifier.slice(pkgName.length).replace(/^\//, "");
+  const resolvers = [];
+  if (importer && !importer.startsWith("\0")) {
+    try {
+      resolvers.push(createRequire5(importer));
+    } catch {
+    }
+  }
+  resolvers.push(createRequire5(appPkgAnchor));
+  let pkgJsonPath;
+  for (const req of resolvers) {
+    try {
+      pkgJsonPath = req.resolve(`${pkgName}/package.json`);
+      break;
+    } catch {
+    }
+  }
+  if (!pkgJsonPath) return void 0;
+  const pkgDir = dirname8(pkgJsonPath);
+  if (subpath) {
+    return resolveWithPlatformExtensions(join9(pkgDir, subpath), platform);
+  }
+  try {
+    const pkg = JSON.parse(readFileSync5(pkgJsonPath, "utf8"));
+    const entries = [pkg["react-native"], pkg.module, pkg.main, "index"].filter(
+      (v) => typeof v === "string" && v.length > 0
+    );
+    for (const entry of entries) {
+      const hit = resolveWithPlatformExtensions(join9(pkgDir, entry), platform);
+      if (hit) return hit;
+    }
+  } catch {
+  }
+  return void 0;
 }
 function generateVirtualRoutes(options) {
   const routesRoot = resolve7(options.root, "src/routes");
@@ -3933,6 +4079,7 @@ function createNativeResolvePlugin(options) {
   }
   const assets = /* @__PURE__ */ new Map();
   const stubContents = /* @__PURE__ */ new Map();
+  const pkgAliasCache = /* @__PURE__ */ new Map();
   let cachedClassesCode;
   const registerStub = (name, message) => {
     const id = `${VIRTUAL_STUB_PREFIX}${name}`;
@@ -3998,8 +4145,14 @@ function createNativeResolvePlugin(options) {
         throw new Error(`Server-only import in native bundle: ${source}`);
       }
       const aliasedCrypto = NODE_CRYPTO.has(source);
-      const moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
+      let moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
       const effectiveImporter = aliasedCrypto ? join9(options.root, "package.json") : importer;
+      if (!aliasedCrypto) {
+        const pkgAlias = lookupPackageAliasField(moduleName, effectiveImporter, options.platform, pkgAliasCache);
+        if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
+        if (pkgAlias?.kind === "file") return pkgAlias.path;
+        if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
+      }
       if (moduleName === "expo-crypto" && options.expoCryptoShim) {
         return VIRTUAL_EXPO_CRYPTO;
       }
@@ -4096,6 +4249,16 @@ function createNativeResolvePlugin(options) {
       if (!resolved) {
         resolved = await this.resolve(moduleName, effectiveImporter, { ...resolveOpts, skipSelf: true });
       }
+      if (!resolved) {
+        if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute3(moduleName)) {
+          const base = isAbsolute3(moduleName) ? moduleName : effectiveImporter && !effectiveImporter.startsWith("\0") ? resolve7(dirname8(effectiveImporter), moduleName) : void 0;
+          const platHit = base ? resolveWithPlatformExtensions(base, options.platform, effectiveImporter) : void 0;
+          if (platHit) resolved = { id: platHit, external: false };
+        } else if (isBare) {
+          const pkgPlatHit = resolvePackageWithPlatformVariants(moduleName, effectiveImporter, appPkgAnchor, options.platform);
+          if (pkgPlatHit) resolved = { id: pkgPlatHit, external: false };
+        }
+      }
       if (!resolved || resolved.external) {
         if (isBare) {
           const pkgReqFromPkg = createRequire5(join9(packageRoot, "package.json"));
@@ -4165,6 +4328,7 @@ function createNativeResolvePlugin(options) {
       return finalPath === resolved.id ? resolved : finalPath;
     },
     async load(id) {
+      if (id === VIRTUAL_EMPTY) return "export default {};\n";
       if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
       if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
       if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);
@@ -4191,7 +4355,7 @@ function createNativeResolvePlugin(options) {
   };
   return { plugin: plugin2, context };
 }
-var VIRTUAL_ENTRY, VIRTUAL_ROUTES, VIRTUAL_HOOKS, VIRTUAL_CLASSES, VIRTUAL_ENV_PUBLIC, VIRTUAL_STUB_PREFIX, VIRTUAL_ASSET_PREFIX, VIRTUAL_EXPO_CRYPTO, isFile;
+var VIRTUAL_ENTRY, VIRTUAL_ROUTES, VIRTUAL_HOOKS, VIRTUAL_CLASSES, VIRTUAL_ENV_PUBLIC, VIRTUAL_EMPTY, VIRTUAL_STUB_PREFIX, VIRTUAL_ASSET_PREFIX, VIRTUAL_EXPO_CRYPTO, isFile;
 var init_resolve = __esm({
   "src/vite-native/resolve.ts"() {
     "use strict";
@@ -4210,6 +4374,7 @@ var init_resolve = __esm({
     VIRTUAL_HOOKS = "\0expo-svelte:hooks";
     VIRTUAL_CLASSES = "\0expo-svelte:classes-table";
     VIRTUAL_ENV_PUBLIC = "\0expo-svelte:env-public";
+    VIRTUAL_EMPTY = "\0expo-svelte:empty";
     VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";
     VIRTUAL_ASSET_PREFIX = "\0expo-svelte:asset:";
     VIRTUAL_EXPO_CRYPTO = "\0expo-svelte:expo-crypto";
@@ -9647,7 +9812,7 @@ var init_bundle_cli = __esm({
 
 // src/vite-native/dev-bundle.ts
 import { existsSync as existsSync17, readFileSync as readFileSync18 } from "node:fs";
-import { dirname as dirname16, extname as extname4, join as join22, relative as relative9, resolve as resolve17 } from "node:path";
+import { extname as extname4, relative as relative9, resolve as resolve17 } from "node:path";
 import remapping3 from "@jridgewell/remapping";
 import { originalPositionFor as originalPositionFor2, TraceMap as TraceMap2 } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync2 } from "esbuild";
@@ -9843,32 +10008,11 @@ function patchEsbuildCopyPropsForHermes(code) {
   }
   return patched;
 }
-function isBrowserDisabledSpecifier(spec, importer) {
-  if (importer.startsWith("\0") || spec.startsWith(".") || spec.startsWith("/")) return false;
-  let dir = dirname16(importer);
-  for (let depth = 0; depth < 8; depth++) {
-    const manifest = join22(dir, "package.json");
-    if (existsSync17(manifest)) {
-      try {
-        const pkg = JSON.parse(readFileSync18(manifest, "utf8"));
-        if (pkg["react-native"] && typeof pkg["react-native"] === "object" && pkg["react-native"][spec] === false) return true;
-        if (pkg.browser && typeof pkg.browser === "object" && pkg.browser[spec] === false) return true;
-      } catch {
-      }
-      return false;
-    }
-    const parent = dirname16(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return false;
-}
-var VIRTUAL_EMPTY, VIRTUAL_OPTIONAL_PREFIX, ESBUILD_COPY_PROPS_RE, UNSAFE_COPY_PROPS_RE, NativeDevBundler;
+var VIRTUAL_OPTIONAL_PREFIX, ESBUILD_COPY_PROPS_RE, UNSAFE_COPY_PROPS_RE, NativeDevBundler;
 var init_dev_bundle = __esm({
   "src/vite-native/dev-bundle.ts"() {
     "use strict";
     init_resolve();
-    VIRTUAL_EMPTY = "\0expo-svelte:empty";
     VIRTUAL_OPTIONAL_PREFIX = "\0expo-svelte:optional:";
     ESBUILD_COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,240}?get:\s*)\(\)\s*=>\s*\3\[\2\],/g;
     UNSAFE_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,240}?get:\s*\(\)\s*=>/;
@@ -9904,7 +10048,6 @@ var init_dev_bundle = __esm({
         return this.resolveCtx.assets;
       }
       async resolveDep(spec, importer) {
-        if (isBrowserDisabledSpecifier(spec, importer)) return VIRTUAL_EMPTY;
         const resolved = await this.env.pluginContainer.resolveId(spec, importer);
         if (!resolved) {
           throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
@@ -10219,7 +10362,7 @@ __export(dev_server_exports, {
 });
 import { existsSync as existsSync18, readFileSync as readFileSync19 } from "node:fs";
 import { createRequire as createRequire12 } from "node:module";
-import { extname as extname5, join as join23, resolve as resolve18 } from "node:path";
+import { extname as extname5, join as join22, resolve as resolve18 } from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 function requireChain(root2) {
   const roots = [];
@@ -10236,7 +10379,7 @@ function requireChain(root2) {
       return void 0;
     }
   };
-  const appReq = createRequire12(join23(root2, "package.json"));
+  const appReq = createRequire12(join22(root2, "package.json"));
   roots.push(appReq);
   const expoReq = addAnchor(appReq, "expo/package.json");
   if (expoReq) {
@@ -10525,7 +10668,7 @@ ${err.message}`);
   try {
     let loaded;
     try {
-      const viteEntry = createRequire12(join23(root2, "package.json")).resolve("vite");
+      const viteEntry = createRequire12(join22(root2, "package.json")).resolve("vite");
       loaded = await import(pathToFileURL2(viteEntry).href);
     } catch {
       loaded = await import("vite");
