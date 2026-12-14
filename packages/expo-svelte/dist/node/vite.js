@@ -964,9 +964,8 @@ module.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});
 `;
 }
 function androidResourceIdentifier(asset) {
-  const folder = asset.httpServerLocation.replace(/^\/assets\/?/, "");
-  const combined = folder ? `${folder}/${asset.name}` : asset.name;
-  return combined.toLowerCase().replace(/\//g, "_").replace(/([^a-z0-9_])/g, "").replace(/^assets_/, "");
+  const basePath = asset.httpServerLocation.startsWith("/") ? asset.httpServerLocation.slice(1) : asset.httpServerLocation;
+  return `${basePath}/${asset.name}`.toLowerCase().replace(/\//g, "_").replace(/([^a-z0-9_])/g, "").replace(/^(?:assets|assetsunstable_path)_/, "");
 }
 function writeReleaseAssets(assets, destDir, platform) {
   const written = [];
@@ -1031,7 +1030,7 @@ var init_assets = __esm({
       ".lottie",
       ".riv"
     ]);
-    DRAWABLE_EXTENSIONS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".xml"]);
+    DRAWABLE_EXTENSIONS = /* @__PURE__ */ new Set([".gif", ".heic", ".heif", ".jpeg", ".jpg", ".ktx", ".png", ".webp", ".xml"]);
     ANDROID_SCALE_DIRS = {
       0.75: "drawable-ldpi",
       1: "drawable-mdpi",

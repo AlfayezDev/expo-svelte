@@ -18,7 +18,8 @@ export const ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
   ".pdf", ".lottie", ".riv",
 ]);
 
-const DRAWABLE_EXTENSIONS: ReadonlySet<string> = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".xml"]);
+/** Matches `@react-native/asset-utils`'s `drawableFileTypes` 1:1. */
+const DRAWABLE_EXTENSIONS: ReadonlySet<string> = new Set([".gif", ".heic", ".heif", ".jpeg", ".jpg", ".ktx", ".png", ".webp", ".xml"]);
 
 const ANDROID_SCALE_DIRS: Readonly<Record<number, string>> = {
   0.75: "drawable-ldpi",
@@ -188,15 +189,19 @@ export function assetModuleSource(asset: DiscoveredAsset): string {
   return `const AssetRegistry = require("react-native/asset-registry");\nmodule.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});\n`;
 }
 
-/** Formats an Android resource identifier matching React Native's `getAndroidResourceIdentifier`. */
+/**
+ * Formats an Android resource identifier matching `@react-native/asset-utils`'s `getAndroidResourceIdentifier` 1:1.
+ * Strips ONLY the leading `/assets_` server mount prefix — never a project's own `assets/` folder segment.
+ */
 export function androidResourceIdentifier(asset: DiscoveredAsset): string {
-  const folder = asset.httpServerLocation.replace(/^\/assets\/?/, "");
-  const combined = folder ? `${folder}/${asset.name}` : asset.name;
-  return combined
+  const basePath = asset.httpServerLocation.startsWith("/")
+    ? asset.httpServerLocation.slice(1)
+    : asset.httpServerLocation;
+  return `${basePath}/${asset.name}`
     .toLowerCase()
     .replace(/\//g, "_")
     .replace(/([^a-z0-9_])/g, "")
-    .replace(/^assets_/, "");
+    .replace(/^(?:assets|assetsunstable_path)_/, "");
 }
 
 /** Writes all discovered assets to `--assets-dest` matching Metro/RN Android drawable and iOS layouts. */

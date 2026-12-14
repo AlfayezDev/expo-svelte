@@ -3,8 +3,9 @@
 // AssetRegistry.registerAsset(...) ESM generation, and Android drawable-* / iOS asset output layout.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import vm from "node:vm";
 import { transformSync as esbuildTransformSync } from "esbuild";
 import { rolldown } from "rolldown";
@@ -15,6 +16,12 @@ import {
   readImageDimensions,
   writeReleaseAssets,
 } from "../../src/vite-native/assets.ts";
+
+const rnReq = createRequire(resolve(import.meta.dirname, "../../../../node_modules/react-native/package.json"));
+const rnAssetUtils = rnReq("@react-native/asset-utils") as {
+  getAndroidResourceIdentifier: (asset: { httpServerLocation: string; name: string; type: string }) => string;
+  getAndroidResourceFolderName: (asset: { httpServerLocation: string; name: string; type: string }, scale: number) => string;
+};
 
 /** Minimal valid PNG header with exact width & height in IHDR. */
 function fakePng(width: number, height: number): Buffer {
@@ -123,28 +130,41 @@ describe("Vite native assets conformance (AssetRegistry + Android/iOS release tr
     }
   });
 
-  test("writes exact Android drawable-xhdpi/xxhdpi and iOS assets/@2x/@3x release layouts byte-for-byte", () => {
+  test("writes exact Android drawable-xhdpi/xxhdpi and iOS assets/@2x/@3x release layouts matching @react-native/asset-utils 1:1", () => {
     const root = mkdtempSync(join(tmpdir(), "expo-svelte-assets-out-"));
     try {
       const srcDir = join(root, "assets");
-      mkdirSync(srcDir, { recursive: true });
+      const imgDir = join(root, "assets/images");
+      mkdirSync(imgDir, { recursive: true });
       const png2x = fakePng(64, 64);
       const png3x = fakePng(96, 96);
       writeFileSync(join(srcDir, "logo@2x.png"), png2x);
       writeFileSync(join(srcDir, "logo@3x.png"), png3x);
       writeFileSync(join(srcDir, "ding.mp3"), Buffer.from("ID3-test-audio"));
+      writeFileSync(join(imgDir, "splash-mark-dark.png"), png2x);
+      writeFileSync(join(root, "root-mark.png"), png2x);
 
       const logo = discoverAsset(join(srcDir, "logo.png"), root, "android")!;
       const sound = discoverAsset(join(srcDir, "ding.mp3"), root, "android")!;
-      expect(androidResourceIdentifier(logo)).toBe("logo");
+      const splash = discoverAsset(join(imgDir, "splash-mark-dark.png"), root, "android")!;
+      const rootMark = discoverAsset(join(root, "root-mark.png"), root, "android")!;
+
+      // Differential oracle against React Native's real `@react-native/asset-utils` — MUST never double-strip `assets_`!
+      for (const a of [logo, sound, splash, rootMark]) {
+        expect(androidResourceIdentifier(a), a.canonicalPath).toBe(rnAssetUtils.getAndroidResourceIdentifier(a));
+      }
+      expect(androidResourceIdentifier(logo)).toBe("assets_logo");
+      expect(androidResourceIdentifier(splash)).toBe("assets_images_splashmarkdark");
+      expect(androidResourceIdentifier(rootMark)).toBe("rootmark");
 
       const androidDest = join(root, "out-android");
-      writeReleaseAssets([logo, sound], androidDest, "android");
-      expect(existsSync(join(androidDest, "drawable-xhdpi/logo.png"))).toBe(true);
-      expect(existsSync(join(androidDest, "drawable-xxhdpi/logo.png"))).toBe(true);
-      expect(existsSync(join(androidDest, "raw/ding.mp3"))).toBe(true);
-      expect(readFileSync(join(androidDest, "drawable-xhdpi/logo.png"))).toEqual(png2x);
-      expect(readFileSync(join(androidDest, "drawable-xxhdpi/logo.png"))).toEqual(png3x);
+      writeReleaseAssets([logo, sound, splash], androidDest, "android");
+      expect(existsSync(join(androidDest, "drawable-xhdpi/assets_logo.png"))).toBe(true);
+      expect(existsSync(join(androidDest, "drawable-xxhdpi/assets_logo.png"))).toBe(true);
+      expect(existsSync(join(androidDest, "drawable-mdpi/assets_images_splashmarkdark.png"))).toBe(true);
+      expect(existsSync(join(androidDest, "raw/assets_ding.mp3"))).toBe(true);
+      expect(readFileSync(join(androidDest, "drawable-xhdpi/assets_logo.png"))).toEqual(png2x);
+      expect(readFileSync(join(androidDest, "drawable-xxhdpi/assets_logo.png"))).toEqual(png3x);
 
       const iosDest = join(root, "out-ios");
       writeReleaseAssets([logo, sound], iosDest, "ios");
