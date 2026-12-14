@@ -10221,30 +10221,59 @@ import { existsSync as existsSync18, readFileSync as readFileSync19 } from "node
 import { createRequire as createRequire12 } from "node:module";
 import { extname as extname5, join as join23, resolve as resolve18 } from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
-function loadWebSocketServer(root2) {
-  const req = createRequire12(join23(root2, "package.json"));
-  const tryLoad = (r) => {
+function requireChain(root2) {
+  const roots = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addAnchor = (from, pkg) => {
     try {
-      const mod = r("ws");
-      return mod.WebSocketServer;
+      const target = from.resolve(pkg);
+      if (seen.has(target)) return void 0;
+      seen.add(target);
+      const r = createRequire12(target);
+      roots.push(r);
+      return r;
     } catch {
       return void 0;
     }
   };
-  const found = tryLoad(req) ?? tryLoad(createRequire12(import.meta.url));
-  if (!found) throw new Error("expo-svelte: `ws` package is required for Vite native HMR WebSocket server");
-  return found;
+  const appReq = createRequire12(join23(root2, "package.json"));
+  roots.push(appReq);
+  const expoReq = addAnchor(appReq, "expo/package.json");
+  if (expoReq) {
+    const expoCliReq = addAnchor(expoReq, "@expo/cli/package.json");
+    if (expoCliReq) addAnchor(expoCliReq, "@react-native/dev-middleware/package.json");
+  }
+  const rnReq = addAnchor(appReq, "react-native/package.json");
+  if (rnReq) {
+    const cliPluginReq = addAnchor(rnReq, "@react-native/community-cli-plugin/package.json");
+    if (cliPluginReq) addAnchor(cliPluginReq, "@react-native/dev-middleware/package.json");
+  }
+  addAnchor(appReq, "@react-native/dev-middleware/package.json");
+  addAnchor(appReq, "vite/package.json");
+  roots.push(createRequire12(import.meta.url));
+  return roots;
+}
+function loadWebSocketServer(root2) {
+  for (const req of requireChain(root2)) {
+    try {
+      const mod = req("ws");
+      if (mod.WebSocketServer) return mod.WebSocketServer;
+    } catch {
+    }
+  }
+  throw new Error("expo-svelte: `ws` package is required for Vite native HMR WebSocket server");
 }
 function loadDevMiddleware(root2) {
-  const tryLoad = (r) => {
+  for (const req of requireChain(root2)) {
     try {
-      const mod = r("@react-native/dev-middleware");
-      return mod.createDevMiddleware;
+      const mod = req("@react-native/dev-middleware");
+      if (typeof mod.createDevMiddleware === "function") {
+        return mod.createDevMiddleware;
+      }
     } catch {
-      return void 0;
     }
-  };
-  return tryLoad(createRequire12(join23(root2, "package.json"))) ?? tryLoad(createRequire12(import.meta.url));
+  }
+  return void 0;
 }
 async function readBody(req) {
   const chunks = [];
