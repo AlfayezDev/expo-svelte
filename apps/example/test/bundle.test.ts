@@ -2,14 +2,15 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 /**
- * The app's JavaScript, bundled the way React Native's Gradle and Xcode scripts do it: `expo export:embed`, release, not minified (Hermes
- * compiles the result on a build; this test stops before that). It proves that every screen compiles with the Svelte compiler and that
- * every import resolves, on both platforms, without a device. The Metro cache is a directory of its own and is removed afterwards.
+ * The app's JavaScript, bundled the way React Native's Gradle and Xcode scripts do it: `expo-svelte bundle` (Vite 8 / Rolldown),
+ * release, not minified (Hermes compiles the result on a build; this test stops before that). It proves that every screen compiles
+ * with the Svelte compiler and that every import resolves, on both platforms, without a device.
  */
 const app = join(import.meta.dirname, "..");
+const repo = resolve(app, "../..");
 const made: string[] = [];
 afterAll(() => { for (const directory of made) rmSync(directory, { recursive: true, force: true }); });
 
@@ -25,12 +26,13 @@ function bundle(platform: "android" | "ios"): Bundle {
   const env = { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", NODE_ENV: "production", TMPDIR: cache };
   const done = spawnSync(
     "pnpm",
-    ["exec", "expo", "export:embed", "--platform", platform, "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", output, "--sourcemap-output", sourceMap, "--assets-dest", join(directory, "assets")],
+    ["exec", "expo-svelte", "bundle", "--platform", platform, "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", output, "--sourcemap-output", sourceMap, "--assets-dest", join(directory, "assets")],
     { cwd: app, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
   );
-  if (done.status !== 0) throw new Error(`export:embed (${platform}) failed: ${(done.stderr || done.stdout).slice(-800)}`);
+  if (done.status !== 0) throw new Error(`expo-svelte bundle (${platform}) failed: ${(done.stderr || done.stdout).slice(-800)}`);
   const sources = sourcesOfMap(JSON.parse(readFileSync(sourceMap, "utf8")) as RawSourceMap);
-  return { bytes: statSync(output).size, modules: sources.map((source) => source.replace(/^\//, "")), text: readFileSync(output, "utf8") };
+  const normalize = (source: string) => relative(repo, resolve(app, "dist", source)).replaceAll("\\", "/");
+  return { bytes: statSync(output).size, modules: sources.map(normalize), text: readFileSync(output, "utf8") };
 }
 
 /** A source map as Metro writes it: one map with `sources`, or, since Metro 0.87 when a module brings a map of its own, an index map whose `sections` each hold one. */
@@ -87,7 +89,9 @@ for (const platform of ["android", "ios"] as const) {
       // stub that says how to turn it on, a few lines, and not the package.
       const views = ["expo-image", "expo-blur", "expo-linear-gradient", "expo-conic-gradient", "expo-video", "react-native-video", "lottie-react-native", "rive-react-native", "@react-native-community/datetimepicker", "react-native-pdf", "react-native-blob-util", "react-native-webview", "react-native-maps", "react-native-view-shot", "react-native-fast-shadow", "react-native-animateable-text"];
       expect(modules.filter((module) => views.some((name) => module.includes(`node_modules/${name}/`) || module.includes(`packages/expo-svelte/vendor/${name}/`)))).toEqual([]);
-      expect(modules.filter((module) => /\.expo-svelte\/stubs\/app\//.test(module)).map((module) => module.split("/").pop()).sort()).toEqual(["_core.js", "expo-video.js"]);
+      // `expo-video` is stubbed as a Vite virtual module (`\0expo-svelte:stub:expo-video`) so no package source enters the bundle.
+      expect(text).toContain("expo-video");
+      expect(text).toContain("app.json");
       // The worklets of the copies and of the app went through the Worklets Babel plugin: the babel preset adds the copy's (the transformer makes `react-native-worklets/plugin` resolve to it), and the app has no package of that name to add.
       expect(text.match(/__workletHash/g)?.length ?? 0).toBeGreaterThan(50);
       expect(modules.some((module) => /node_modules\/react-native\/index\.js$/.test(module))).toBe(false);

@@ -188,6 +188,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
     stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
     stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
+    liveDirection: input.liveDirection ?? userConfig.liveDirection,
   });
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });

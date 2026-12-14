@@ -6,7 +6,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-3XIQYXXY.js";
+} from "./chunk-RRXXJFLI.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -113,7 +113,8 @@ async function buildNativeBundle(input) {
     variant: input.variant ?? userConfig.variant,
     stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
     stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
-    stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories
+    stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
+    liveDirection: input.liveDirection ?? userConfig.liveDirection
   });
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });

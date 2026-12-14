@@ -28,6 +28,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
 				stubbedPackages: smoke ? [] : smokeOnlyBundlePackages,
 				stubbedFiles: smoke ? [] : [path.join(import.meta.dirname, "src/lib/native/dev/smoke-checks.ts")],
 				stubbedDirectories: product ? [path.join(import.meta.dirname, "src/lib/native/dev"), path.join(import.meta.dirname, "src/routes/__dev")] : [],
+				liveDirection: false,
 				kit: {
 					compilerOptions: { experimental: { async: true } },
 					// Remote functions are the native lab's: on in development, off in a build.

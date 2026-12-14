@@ -11,12 +11,12 @@ import {
   platformExtensions,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-3XIQYXXY.js";
+} from "./chunk-RRXXJFLI.js";
 import "./chunk-SD7CAGLC.js";
 import "./chunk-ERZLU5VE.js";
 import "./chunk-W4VUWICT.js";
 import "./chunk-N23SDFYC.js";
-import "./chunk-NY5D6J6J.js";
+import "./chunk-GO4Z7DS5.js";
 import "./chunk-TE5UCKRZ.js";
 import "./chunk-NWYXVPPQ.js";
 import "./chunk-N4LYWA6A.js";
@@ -698,7 +698,8 @@ async function startNativeDevServer(input = {}) {
       variant: input.variant ?? userConfig.variant,
       stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
       stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
-      stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories
+      stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
+      liveDirection: input.liveDirection ?? userConfig.liveDirection
     });
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);

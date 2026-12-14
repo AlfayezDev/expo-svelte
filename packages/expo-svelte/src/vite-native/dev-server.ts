@@ -191,6 +191,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
       stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
       stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
+      liveDirection: input.liveDirection ?? userConfig.liveDirection,
     });
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);

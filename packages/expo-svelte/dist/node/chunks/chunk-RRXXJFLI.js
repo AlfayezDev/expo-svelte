@@ -19,7 +19,7 @@ import {
   buildTree,
   hooksFile,
   routeFilesSync
-} from "./chunk-NY5D6J6J.js";
+} from "./chunk-GO4Z7DS5.js";
 import {
   buildClasses
 } from "./chunk-TE5UCKRZ.js";
@@ -436,6 +436,7 @@ async function loadUserViteNativeConfig(root, command) {
       let stubbedPackages;
       let stubbedFiles;
       let stubbedDirectories;
+      let liveDirection;
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
         const opts = plugin._expoSvelteOptions;
@@ -447,9 +448,10 @@ async function loadUserViteNativeConfig(root, command) {
           if (opts.stubbedPackages !== void 0) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== void 0) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== void 0) stubbedDirectories = opts.stubbedDirectories;
+          if (opts.liveDirection !== void 0) liveDirection = opts.liveDirection;
         }
       }
-      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, alias, define };
+      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -464,16 +466,18 @@ function readPackageJson(root) {
     return void 0;
   }
 }
-function detectLiveDirectionRoot(root, setting) {
+function detectLiveDirectionRoot(root, setting, stubbedPackages) {
   if (setting === false) return void 0;
   const pkg = readPackageJson(root);
   if (!pkg) return void 0;
+  const stubbed = new Set(stubbedPackages);
   const req = createRequire(join3(root, "package.json"));
   const depNames = [
     ...Object.keys(pkg.dependencies ?? {}),
     ...Object.keys(pkg.devDependencies ?? {})
   ];
   for (const name of depNames) {
+    if (stubbed.has(name)) continue;
     try {
       const pkgDir = dirname2(req.resolve(`${name}/package.json`));
       if (existsSync3(join3(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
@@ -547,6 +551,7 @@ function resolveNativeOptions(options) {
   const pushOff = pushOn !== void 0 && (options.platform === "ios" ? !pushOn.ios : !pushOn.android);
   const libraries = options.libraries !== void 0 ? withRequired(options.libraries) : "unknown" in read ? void 0 : enabledLibraries(read.options)?.enabled;
   const expoCryptoShim = options.expoCrypto === true || options.expoCrypto !== false && !hasInstalledPackage(root, "expo-crypto");
+  const stubbedPackages = options.stubbedPackages ?? [];
   return {
     root,
     platform: options.platform,
@@ -558,11 +563,11 @@ function resolveNativeOptions(options) {
     css: options.css,
     libraries,
     pushOff,
-    stubbedPackages: options.stubbedPackages ?? [],
+    stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
-    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection),
+    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, stubbedPackages),
     expoCryptoShim,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join3(root, ".expo-svelte", "cache"),

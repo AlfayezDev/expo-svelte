@@ -14,6 +14,8 @@ export type ExpoSvelteViteOptions = {
     stubbedFiles?: readonly string[];
     /** Absolute directory paths whose files are replaced with runtime-throwing stubs in native bundles. */
     stubbedDirectories?: readonly string[];
+    /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
+    liveDirection?: boolean | "auto";
     /**
      * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
      * so one `.svelte` file means the same in the browser and on the device.

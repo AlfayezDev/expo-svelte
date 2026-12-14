@@ -6,7 +6,7 @@ import {
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-NY5D6J6J.js";
+} from "./chunks/chunk-GO4Z7DS5.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer

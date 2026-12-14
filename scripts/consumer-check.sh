@@ -179,7 +179,7 @@ st_source_tarball() {
   echo "packed: $tgz ($(stat -c %s "$tgz") bytes, $(tar tzf "$tgz" | wc -l) files)"
   local listing
   listing=$(tar tzf "$tgz")
-  for required in package/package.json package/expo-module.config.json package/README.md package/patches/expo-modules-core@58.1.0.patch package/native/svelte-core/android/build.gradle package/native/svelte-core/android/build.gradle; do
+  for required in package/package.json package/expo-module.config.json package/README.md package/patches/expo-modules-core@59.0.1.patch package/native/svelte-core/android/build.gradle; do
     grep -qx "$required" <<<"$listing" || die "the tarball has no $required"
   done
   grep -q '^package/native/.*/test/' <<<"$listing" && die "the tarball carries a native test directory"
@@ -213,7 +213,7 @@ st_template() {
   [ -s "$mode_dir/patched-dependencies.yaml" ] || die "examples/minimal/pnpm-workspace.yaml has no patchedDependencies block"
   awk 'NR > 1 && NF && !/^ / { exit 1 }' "$mode_dir/patched-dependencies.yaml" || die "patchedDependencies must be the last block of examples/minimal/pnpm-workspace.yaml"
   # Nothing the app is made of reaches into this repository: no relative path out of it, no workspace/link/file specifier, no import of the library by path.
-  if grep -rnE '\.\./|packages/expo-svelte|apps/(example|qa)' "$app/src" "$app/metro.config.cjs" "$app/app.json"; then die "the template points into the repository"; fi
+  if grep -rnE '\.\./|packages/expo-svelte|apps/(example|qa)' "$app/src" "$app/vite.config.ts" "$app/app.json"; then die "the template points into the repository"; fi
   if grep -nE '"(workspace|link|file):' "$app/package.json"; then die "the template's package.json has a workspace:, link: or file: specifier"; fi
   echo "template: $(find "$app" -type f | wc -l) files, $(($(wc -l <"$mode_dir/patched-dependencies.yaml") - 1)) patches to declare"
 }
@@ -298,7 +298,7 @@ st_init() {
   grep -m1 virtualStoreDirMaxLength node_modules/.modules.yaml || echo "(node_modules/.modules.yaml has no virtualStoreDirMaxLength)"
   cap env CI=false pnpm exec expo-svelte init </dev/null
   [ -f .expo-svelte/entry.ts ] || echo "(the entry is written by sync, below)"
-  for file in metro.config.cjs app.json src/routes/+layout.mobile.svelte src/routes/+mobile.svelte src/routes/details/+mobile.svelte patches/expo-svelte; do
+  for file in app.json src/routes/+layout.mobile.svelte src/routes/+mobile.svelte src/routes/details/+mobile.svelte patches/expo-svelte; do
     [ -e "$file" ] || die "init did not write $file"
   done
   grep -q "expoSvelte" vite.config.ts || die "init did not change vite.config.ts"
@@ -346,7 +346,7 @@ st_bundle() {
   cd "$app"
   mkdir -p out "$mode_dir/metro-tmp"
   # NODE_ENV=production and a Metro cache of its own, as qa/test/bundle.test.ts bundles.
-  NODE_ENV=production TMPDIR="$mode_dir/metro-tmp" cap pnpm exec expo export:embed --platform android --dev false --minify false --reset-cache \
+  NODE_ENV=production TMPDIR="$mode_dir/vite-tmp" cap pnpm exec expo-svelte bundle --platform android --dev false --minify false --reset-cache \
     --entry-file .expo-svelte/entry.ts --bundle-output out/index.android.bundle --sourcemap-output out/index.android.bundle.map --assets-dest out/assets
   node - "$app/out/index.android.bundle.map" "$app/out/index.android.bundle" "$repo" <<'JS'
 const fs = require("node:fs");

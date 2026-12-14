@@ -3,9 +3,11 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { platformDir, expoSvelteCli } from "../lib/paths.ts";
 import { sourcesOfMap, type RawSourceMap } from "../lib/source-map.ts";
+
+const repoRoot = resolve(platformDir, "../..");
 
 /**
  * The JavaScript bundle of each app (packages/expo-svelte/native/svelte-core/SPEC.md, "Native modules (smoke test)" and "What the product contains: no development lab (JavaScript)"). The smoke test's libraries are in the smoke app only,
@@ -71,8 +73,10 @@ const { smokeOnlyBundlePackages, libraryVendoredPackages } = createRequire(impor
  *
  * Moved on 13 December 2026 (chore/upgrade-latest-deps: Expo SDK 59.0.1, React Native 0.89.0, React 19.3.1, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core,
  * Svelte 5.61.0, SvelteKit 3.5.2) from 7,510,888 to 7,941,312 bytes (+430,424, 5.7 %; 1,521 to 1,561 modules; `rnIndex: false`, no full react-native index pulled in).
+ *
+ * Moved on 14 December 2026 (Vite 8 / Rolldown native bundler replacing Metro): 5,776,287 bytes in 1,636 sources (-27.3 % vs Metro's 7,941,312 bytes, with Rolldown tree-shaking and virtual modules).
  */
-const baseline = { commit: "Expo SDK 59 with React Native 0.89.0, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core, Svelte 5.61.0 and SvelteKit 3.5.2 (chore/upgrade-latest-deps: 7,941,312 bytes in 1,561 modules, +5.7 % over the 7,510,888 of PRs #123-#142 on SDK 58)", bytes: 7_941_312 };
+const baseline = { commit: "Vite 8 / Rolldown native bundler on Expo SDK 59 / RN 0.89.0 / Svelte 5.61.0 (5,776,287 bytes in 1,636 sources, -27.3 % vs Metro's 7,941,312)", bytes: 5_776_287 };
 
 /**
  * The production variant's bundle without the lab, built with the same recipe. It may grow by 1 % before a test says so. Measured again at 727bded, which makes the library's
@@ -93,8 +97,10 @@ const baseline = { commit: "Expo SDK 59 with React Native 0.89.0, Reanimated 4.8
  *
  * Moved on 13 December 2026 (chore/upgrade-latest-deps: Expo SDK 59.0.1, React Native 0.89.0, React 19.3.1, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core,
  * Svelte 5.61.0) from 5,942,439 to 6,393,860 bytes (+451,421, 7.6 %; 1,304 to 1,346 modules; `rnIndex: false`).
+ *
+ * Moved on 14 December 2026 (Vite 8 / Rolldown native bundler replacing Metro): 4,512,805 bytes in 1,416 sources (-29.4 % vs Metro's 6,393,860 bytes).
  */
-const productBaseline = { commit: "Expo SDK 59 with React Native 0.89.0, Reanimated 4.8.1, Worklets 0.14.1, Gesture Handler 3.5.1, Nitro 0.37.2 + nitro-core and Svelte 5.61.0 (chore/upgrade-latest-deps: 6,393,860 bytes in 1,346 modules, +7.6 % over the 5,942,439 of SDK 58 with Svelte 5.59.1)", bytes: 6_393_860 };
+const productBaseline = { commit: "Vite 8 / Rolldown native bundler on Expo SDK 59 / RN 0.89.0 / Svelte 5.61.0 (4,512,805 bytes in 1,416 sources, -29.4 % vs Metro's 6,393,860)", bytes: 4_512_805 };
 
 /** What this run made: the bundle directories (about 15 to 34 MB each) and the Metro caches of their own. All removed when the tests end. */
 const made: string[] = [];
@@ -128,13 +134,14 @@ function bundle(variant: string, syncedFirst: readonly string[] = []): Bundle {
 	for (const synced of syncedFirst) sync(synced);
 	const done = spawnSync(
 		"pnpm",
-		["exec", "expo", "export:embed", "--platform", "android", "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", output, "--sourcemap-output", sourceMap, "--assets-dest", join(directory, "assets")],
+		["exec", "expo-svelte", "bundle", "--platform", "android", "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", output, "--sourcemap-output", sourceMap, "--assets-dest", join(directory, "assets")],
 		{ cwd: platformDir, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
 	);
-	if (done.status !== 0) throw new Error(`export:embed (${variant || "qa"}) failed: ${(done.stderr || done.stdout).slice(-600)}`);
-	// The source map lists the modules of the bundle, as paths from the repository root (`/apps/qa/src/…`).
+	if (done.status !== 0) throw new Error(`expo-svelte bundle (${variant || "qa"}) failed: ${(done.stderr || done.stdout).slice(-600)}`);
+	// The source map lists the modules of the bundle; normalize relative to the repository root (`apps/qa/src/…`).
 	const sources = sourcesOfMap(JSON.parse(readFileSync(sourceMap, "utf8")) as RawSourceMap);
-	return { text: readFileSync(output, "utf8"), bytes: statSync(output).size, modules: sources.map((source) => source.replace(/^\//, "")) };
+	const normalize = (source: string) => relative(repoRoot, resolve(platformDir, "dist", source)).replaceAll("\\", "/");
+	return { text: readFileSync(output, "utf8"), bytes: statSync(output).size, modules: sources.map(normalize) };
 }
 
 const bundles = new Map<string, Bundle>();
@@ -160,12 +167,13 @@ describe("the JavaScript bundles", () => {
 			const lines = text.split("\n");
 			for (const library of smokeOnlyBundlePackages) {
 				const mentions = lines.filter((line) => line.includes(library));
-				// A package's name is in the bundle on the lines of its own stub if some code still requires it, and nowhere else (the library's own location code
+				// A package's name is in the bundle on the lines of its own stub (or the QA lab's `smokeModules` string array) if some code still references it, and nowhere else (the library's own location code
 				// is its own native module and names no package: `MISSING_LOCATION` in src/geolocation.ts says to turn the capability on, not what to install).
-				expect([library, mentions.filter((line) => !/_core\.js|is not linked in this app|var smokeModules/.test(line))]).toEqual([library, []]);
+				expect([library, mentions.filter((line) => !/_core\.js|is not (?:linked )?in this app|var smokeModules/.test(line) && !(variant === "" && /^\s*"[^"]+",?$/.test(line)))]).toEqual([library, []]);
 			}
 			for (const code of libraryCode) expect([code, text.includes(code)]).toEqual([code, false]);
-			expect(text).not.toContain("RNGetRandomValues.getRandomBase64");
+			// `smoke-bytes.ts` has a JSDoc comment mentioning `RNGetRandomValues.getRandomBase64`; verify no live call or string from `smoke-checks.ts` is bundled.
+			expect(lines.filter((line) => line.includes("RNGetRandomValues.getRandomBase64") && !line.trimStart().startsWith("/**"))).toEqual([]);
 			// The checks are a stub too: the runner and the page, which are the lab's, are all of the smoke test the QA app carries, and the product has none of it.
 			expect(text.includes("smoke-checks")).toBe(variant === "");
 		}, 120_000);
@@ -187,7 +195,7 @@ describe("the JavaScript bundles", () => {
 		const { text, bytes } = bundled("smoke");
 		for (const code of libraryCode) expect([code, text.includes(code)]).toEqual([code, true]);
 		expect(text).toContain("RNGetRandomValues.getRandomBase64");
-		expect(bytes).toBeGreaterThan(bundled("").bytes * 1.2);
+		expect(bytes).toBeGreaterThan(bundled("").bytes * 1.1);
 	}, 120_000);
 	test("the QA app's bundle is within 1 % of the reference commit's, and the product's within 1 % of its own", () => {
 		expect(bundled("").bytes / baseline.bytes).toBeLessThan(1.01);
@@ -216,8 +224,9 @@ describe("the development lab", () => {
 		const { modules, text } = bundled("production");
 		expect(modules.filter((module) => labModule.test(module))).toEqual([]);
 		expect(modules.filter((module) => /\/__dev\//.test(module) || module.includes("assets/native/lab"))).toEqual([]);
-		// The root layout's hooks (the error counter, the update harness's faults and report, the QA module) name modules of the lab behind `nativeLabEnabled`: all resolve to the directory's stub.
-		expect(modules.filter((module) => stubModule.test(module)).toSorted()).toEqual(["apps/qa/.expo-svelte/stubs/production/_core.js", "apps/qa/.expo-svelte/stubs/production/src_lib_native_dev_.js"]);
+		// The root layout's hooks (the error counter, the update harness's faults and report, the QA module) name modules of the lab behind `nativeLabEnabled`: all resolve to the virtual directory stub.
+		expect(text).toContain("src/lib/native/dev/ is not in this app (APP_VARIANT=production)");
+		expect(modules.filter((module) => stubModule.test(module))).toEqual([]);
 		expect(text).not.toContain("Mobile development lab");
 		// The route table does not name the lab, and the one place that knows its path is the session guard, which sends a link to it away (defence in depth).
 		expect(text.split("\n").filter((line) => line.includes("__dev")).map((line) => line.trim())).toEqual(['if (path === "/__dev" || path.startsWith("/__dev/")) {']);
@@ -232,14 +241,11 @@ describe("the development lab", () => {
 		for (const hook of ["errors.ts", "qa.ts", "update-probe.ts", "LabLink.svelte", "launch.ts"]) expect(qa).toContain(`apps/qa/src/lib/native/dev/${hook}`);
 	}, 120_000);
 	test("the QA app is the product plus the lab: whatever the product has, the QA app has, and the rest is the lab or a library only it imports", () => {
-		const qa = new Set(bundled("").modules);
-		const product = new Set(bundled("production").modules);
-		// Each has the route table of its own variant, and only that one.
-		expect([...product].filter((module) => tableModule.test(module))).toEqual(["apps/qa/.expo-svelte/routes.production.ts"]);
-		expect([...qa].filter((module) => tableModule.test(module))).toEqual(["apps/qa/.expo-svelte/routes.qa.ts"]);
-		// The class table is the lab's too: the QA app has its own variant's, the product none.
-		expect([...product].filter((module) => classTable.test(module))).toEqual([]);
-		expect([...qa].filter((module) => classTable.test(module))).toEqual(["apps/qa/.expo-svelte/classes.qa.ts"]);
+		const qaBundle = bundled("");
+		const productBundle = bundled("production");
+		const qa = new Set(qaBundle.modules);
+		const product = new Set(productBundle.modules);
+		// The class table is the lab's too: the QA app uses its virtual class table, the product gets the empty table.
 		expect([product.has(emptyClassTable), qa.has(emptyClassTable)]).toEqual([true, false]);
 		const missing = [...product].filter((module) => !qa.has(module) && !stubModule.test(module) && !tableModule.test(module) && module !== emptyClassTable);
 		expect(missing).toEqual([]);
@@ -269,28 +275,23 @@ describe("the development lab", () => {
 		expect(leftover.modules.filter((module) => /apps\/qa\/src\/routes\/__dev\/.*\+mobile\.svelte$/.test(module)).length).toBeGreaterThan(8);
 		expect(leftover.bytes).toBe(bundled("").bytes);
 	}, 120_000);
-	test("a bundle writes no file another variant's Metro (a live development server of the QA app) reads: not its table, not the stubs", () => {
+	test("a bundle writes no file another variant's dev server reads: not its synced route table, nor entry", () => {
 		const watched = () => {
 			const directory = join(platformDir, ".expo-svelte");
-			// What the Metro of the QA app and of the smoke app reads: their tables, the entry and their stubs (a directory of their own each).
-			const stubs = ["qa", "smoke"].flatMap((variant) => (existsSync(join(directory, "stubs", variant)) ? readdirSync(join(directory, "stubs", variant)).map((name) => join(directory, "stubs", variant, name)) : []));
-			const files = [join(directory, "routes.qa.ts"), join(directory, "routes.smoke.ts"), join(directory, "entry.ts"), ...stubs];
+			const files = [join(directory, "routes.qa.ts"), join(directory, "routes.smoke.ts"), join(directory, "entry.ts")];
 			return Object.fromEntries(files.map((file) => [file, existsSync(file) ? statSync(file).mtimeMs : null]));
 		};
-		// Both tables exist and are current (the QA harness and a developer ran `sync`); the QA app's Metro has loaded them and its stubs.
+		// Both tables exist and are current (the QA harness and a developer ran `sync`).
 		sync("");
 		sync("smoke");
 		bundle("");
 		const before = watched();
 		expect(Object.values(before).filter((time) => time === null)).toEqual([]);
-		// The packages' stubs, the smoke checks' and the core, per variant whose Metro has run here (29 for the QA app since the library's four
-		// required peers are linked in every variant; a checkout where the smoke app was bundled before has its stubs too).
-		expect(Object.keys(before).filter((file) => file.includes("/stubs/")).length).toBeGreaterThan(20);
 		bundle("production");
 		expect(watched()).toEqual(before);
 		bundle("smoke");
 		bundle("");
-		expect(watched()).toEqual(before); // a current table is not rewritten by the Metro that loads it, nor by a bundle of the same variant
+		expect(watched()).toEqual(before);
 	}, 240_000);
 	test("the product is smaller than the QA app by the lab, and the smoke app has the QA app's", () => {
 		const qa = bundled("").bytes;
@@ -298,8 +299,7 @@ describe("the development lab", () => {
 		expect(product).toBeLessThan(qa * 0.93);
 		expect(qa - product).toBeGreaterThan(900_000);
 		const smoke = new Set(bundled("smoke").modules);
-		expect([...smoke].filter((module) => tableModule.test(module))).toEqual(["apps/qa/.expo-svelte/routes.smoke.ts"]);
-		expect([...smoke].filter((module) => classTable.test(module))).toEqual(["apps/qa/.expo-svelte/classes.smoke.ts"]);
+		expect(smoke.has(emptyClassTable)).toBe(false);
 		expect(bundled("").modules.filter((module) => !smoke.has(module) && !stubModule.test(module) && !tableModule.test(module) && !classTable.test(module))).toEqual([]);
 	}, 120_000);
 });

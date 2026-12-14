@@ -64,6 +64,7 @@ export type UserViteNativeConfig = {
   stubbedPackages?: readonly string[];
   stubbedFiles?: readonly string[];
   stubbedDirectories?: readonly string[];
+  liveDirection?: boolean | "auto";
   alias: Record<string, string>;
   define: Record<string, string>;
 };
@@ -176,6 +177,7 @@ export async function loadUserViteNativeConfig(
       let stubbedPackages: readonly string[] | undefined;
       let stubbedFiles: readonly string[] | undefined;
       let stubbedDirectories: readonly string[] | undefined;
+      let liveDirection: boolean | "auto" | undefined;
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
         const opts = plugin._expoSvelteOptions as {
@@ -186,6 +188,7 @@ export async function loadUserViteNativeConfig(
           stubbedPackages?: readonly string[];
           stubbedFiles?: readonly string[];
           stubbedDirectories?: readonly string[];
+          liveDirection?: boolean | "auto";
         } | undefined;
         if (opts && typeof opts === "object") {
           if (opts.css !== undefined) css = opts.css;
@@ -195,10 +198,11 @@ export async function loadUserViteNativeConfig(
           if (opts.stubbedPackages !== undefined) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== undefined) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== undefined) stubbedDirectories = opts.stubbedDirectories;
+          if (opts.liveDirection !== undefined) liveDirection = opts.liveDirection;
         }
       }
 
-      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, alias, define };
+      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -238,10 +242,11 @@ function readPackageJson(root: string): { dependencies?: Record<string, string>;
   }
 }
 
-function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undefined): string | undefined {
+function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undefined, stubbedPackages: readonly string[]): string | undefined {
   if (setting === false) return undefined;
   const pkg = readPackageJson(root);
   if (!pkg) return undefined;
+  const stubbed = new Set(stubbedPackages);
   const req = createRequire(join(root, "package.json"));
   const depNames = [
     ...Object.keys(pkg.dependencies ?? {}),
@@ -249,6 +254,7 @@ function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undef
   ];
   // Discover any installed dependency providing React Native I18nManager/Modal shims without hardcoding third-party package names.
   for (const name of depNames) {
+    if (stubbed.has(name)) continue;
     try {
       const pkgDir = dirname(req.resolve(`${name}/package.json`));
       if (existsSync(join(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
@@ -334,6 +340,8 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
   // Auto-shim `expo-crypto` onto vendored quick-crypto when the app does not install expo-crypto itself.
   const expoCryptoShim = options.expoCrypto === true || (options.expoCrypto !== false && !hasInstalledPackage(root, "expo-crypto"));
 
+  const stubbedPackages = options.stubbedPackages ?? [];
+
   return {
     root,
     platform: options.platform,
@@ -345,11 +353,11 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     css: options.css,
     libraries,
     pushOff,
-    stubbedPackages: options.stubbedPackages ?? [],
+    stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
-    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection),
+    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, stubbedPackages),
     expoCryptoShim,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
