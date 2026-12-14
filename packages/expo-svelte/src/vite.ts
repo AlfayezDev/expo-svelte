@@ -2,13 +2,15 @@
 // `mobile` of `$app/env` (kit/modules.d.ts): an app's type check reaches the declaration through the plugin its `vite.config.ts` imports.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./kit/modules.d.ts" />
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { PluginOption } from "vite";
 import { exportNative, syncNative } from "./build.ts";
 import { withWebAsync, withWebRunes } from "./compile-options.ts";
 import { mobileFlag } from "./web-env.ts";
 import { kitMissingMessage } from "./remote/kit.ts";
 import { assertCustomRenderer } from "./svelte-build.ts";
+import { detectBundler, type BundlerKind } from "./vite-native/detect-bundler.ts";
 
 // `@sveltejs/kit` is an optional peer: the web target needs it, a native-only app does not have it, and without it the `kit` option is not typed.
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- the module may be absent
@@ -32,32 +34,76 @@ async function loadSvelteKit(): Promise<typeof sveltekit> {
  */
 const webExtensions = [".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 
-export function expoSvelte(options: {
+/** True when the app's `vite.config.*` already invokes `sveltekit(...)` directly (peer-plugin style: `[tailwindcss(), sveltekit(), expoSvelte()]`). */
+function viteConfigCallsSvelteKit(cwd: string): boolean {
+  for (const name of ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]) {
+    const file = join(cwd, name);
+    if (!existsSync(file)) continue;
+    try {
+      const code = readFileSync(file, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+      return /\bsveltekit\s*\(/.test(code);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export type ExpoSvelteViteOptions = {
   target?: "web" | "native";
   platform?: "android" | "ios";
+  /** Native bundler backend (`"vite"` or `"metro"`). Defaults to `"vite"` when no `metro.config.*` is present. */
+  bundler?: BundlerKind;
+  /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
+  css?: string;
   /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
   variant?: string;
   /**
    * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
-   * so one `.svelte` file means the same in the browser and on the device. Svelte libraries below `node_modules` keep Svelte's own default (runes inferred per file), and the library's own
-   * components are always runes. `false` is for an app that is migrating legacy components: nothing is forced and Svelte infers the mode of each file. Web target: handed to SvelteKit as
-   * `dynamicCompileOptions` (the app's own `kit.compilerOptions.runes` and `kit.dynamicCompileOptions` still win). Native target: the Metro that runs the export gets it in the environment, and
-   * `withExpoSvelte(config, { runes })` in the app's `metro.config` wins over it.
+   * so one `.svelte` file means the same in the browser and on the device.
    */
   runes?: boolean;
   /**
-   * Experimental: Svelte's async mode (`experimental.async`), for `router.prepare` and for `await` in `$derived`, the markup and the top of a component. Default `false`. Native target: the Metro that
-   * runs the export gets it in the environment (`withExpoSvelte(config, { async })` in the app's `metro.config` wins over it); see `ExpoSvelteMetroOptions.async`. Web target: added to the
-   * compiler options handed to SvelteKit, under the app's own `kit.compilerOptions.experimental` (which wins), so one `.svelte` file compiles the same way on both targets.
+   * Experimental: Svelte's async mode (`experimental.async`), for `router.prepare` and for `await` in `$derived`, the markup and the top of a component. Default `false`.
    */
   async?: boolean;
-  kit?: Parameters<typeof sveltekit>[0];
-} = {}): PluginOption {
-  if (options.target !== "native") return loadSvelteKit().then((kit) => [
-    mobileFlag(),
-    { name: "expo-svelte:web", config: () => ({ optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] }, resolve: { extensions: webExtensions } }) },
-    kit(withWebAsync(withWebRunes(options.kit, options.runes), options.async)),
-  ]);
+  /**
+   * SvelteKit plugin options (wrapper mode), or `false` when `sveltekit()` is already listed as a peer plugin
+   * in `vite.config.ts` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`). Auto-detected when omitted.
+   */
+  kit?: Parameters<typeof sveltekit>[0] | false;
+};
+
+/**
+ * Vite plugin for `expo-svelte`.
+ *
+ * Works cleanly as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
+ * with zero `mode === "native"` branching and zero `metro.config.*`, while remaining 100% backwards-compatible with
+ * `expoSvelte({ kit })` and `expoSvelte({ target: "native", platform })`.
+ */
+export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
+  const webCompatPlugin = {
+    name: "expo-svelte:web",
+    config: () => ({
+      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      resolve: { extensions: webExtensions },
+    }),
+  };
+
+  if (options.target !== "native") {
+    const peerMode = options.kit === false || (options.target === undefined && options.kit === undefined && viteConfigCallsSvelteKit(process.cwd()));
+    if (peerMode) {
+      return [mobileFlag(), webCompatPlugin];
+    }
+    const kitOpts = options.kit === false ? undefined : options.kit;
+    return loadSvelteKit().then((kit) => [
+      mobileFlag(),
+      webCompatPlugin,
+      kit(withWebAsync(withWebRunes(kitOpts, options.runes), options.async)),
+    ]);
+  }
   assertCustomRenderer("The native target of expoSvelte() (expo-svelte/vite)");
   let root = "";
   return {
@@ -66,7 +112,17 @@ export function expoSvelte(options: {
     configResolved(config) { root = config.root; },
     async buildStart() { await syncNative(root, { variant: options.variant }); },
     resolveId(id) { if (id === "virtual:expo-svelte-build") return "\0expo-svelte-build"; },
-    load(id) { if (id === "\0expo-svelte-build") return "export {};"; },
-    async generateBundle() { await exportNative(resolve(root), options.platform ?? "android", { variant: options.variant, runes: options.runes, async: options.async }); },
+    load(id) { if (id === "virtual:expo-svelte-build") return "export {};"; },
+    async generateBundle() {
+      const absRoot = resolve(root);
+      const bundler = options.bundler ?? detectBundler(absRoot);
+      await exportNative(absRoot, options.platform ?? "android", {
+        bundler,
+        css: options.css,
+        variant: options.variant,
+        runes: options.runes,
+        async: options.async,
+      });
+    },
   };
 }

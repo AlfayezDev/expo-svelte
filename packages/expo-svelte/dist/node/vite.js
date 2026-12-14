@@ -1078,11 +1078,46 @@ function hasInstalledPackage(root, name) {
     return false;
   }
 }
-function collectPublicEnv(extra) {
+function parseDotEnvFile(file) {
+  if (!existsSync4(file)) return {};
   const out = {};
+  try {
+    for (const rawLine of readFileSync3(file, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
+        val = val.slice(1, -1);
+      }
+      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
+    }
+  } catch {
+  }
+  return out;
+}
+function collectPublicEnv(root, extra) {
+  const out = {};
+  const isPublic = (key) => key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_");
+  const dirs = [];
+  let cur = root;
+  for (let i = 0; i < 3; i++) {
+    dirs.unshift(cur);
+    const parent = dirname3(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  for (const dir of dirs) {
+    for (const name of [".env", ".env.local"]) {
+      for (const [key, value] of Object.entries(parseDotEnvFile(join5(dir, name)))) {
+        if (isPublic(key)) out[key] = value;
+      }
+    }
+  }
   for (const [key, value] of Object.entries(process.env)) {
-    if (value === void 0) continue;
-    if (key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_")) out[key] = value;
+    if (value !== void 0 && isPublic(key)) out[key] = value;
   }
   if (extra) {
     for (const [key, value] of Object.entries(extra)) out[key] = value;
@@ -1116,7 +1151,7 @@ function resolveNativeOptions(options) {
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
     liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection),
     expoCryptoShim,
-    publicEnv: collectPublicEnv(options.env),
+    publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join5(root, ".expo-svelte", "cache"),
     resetCache: options.resetCache ?? false,
     entryFile: options.entryFile
@@ -3454,8 +3489,11 @@ registerHooks(hooks);
 `;
 }
 function generateVirtualEntry(options) {
-  const prelude = `import { createFabricApp, remountSurfaces } from "expo-svelte/app";
-import ${JSON.stringify(VIRTUAL_HOOKS)};
+  const polyfills = `import "@react-native/js-polyfills/console.js";
+import "@react-native/js-polyfills/error-guard.js";
+`;
+  const prelude = `${polyfills}import { createFabricApp, remountSurfaces } from "expo-svelte/app";
+import "expo-svelte/hooks";
 `;
   const hot = options.dev ? `if (import.meta.hot) import.meta.hot.accept(() => remountSurfaces());
 ` : "";
@@ -3637,6 +3675,17 @@ function createNativeResolvePlugin(options) {
         return sourceFile("fabric/react-native-lite.ts");
       }
       if (moduleName === "esm-env") return sourceFile("environment.ts");
+      if (options.dev && (moduleName === "react-native/Libraries/Utilities/HMRClient" || moduleName === "react-native/Libraries/Utilities/HMRClient.js" || moduleName === "@expo/metro/metro-runtime/modules/HMRClient" || moduleName === "metro-runtime/src/modules/HMRClient")) {
+        return sourceFile("fabric/vite-hmr-client.ts");
+      }
+      if (moduleName.startsWith("@react-native/js-polyfills/")) {
+        const rnReq = createRequire5(join8(reactNativeRoot, "package.json"));
+        try {
+          return rnReq.resolve(moduleName);
+        } catch {
+          return requireFromApp.resolve(moduleName);
+        }
+      }
       if (moduleName === "react-native/asset-registry") {
         const hit = resolveWithPlatformExtensions(join8(reactNativeRoot, "src/asset-registry"), options.platform);
         if (hit) return hit;
@@ -3678,16 +3727,42 @@ function createNativeResolvePlugin(options) {
       }
       const isBare = !moduleName.startsWith(".") && !isAbsolute3(moduleName) && !moduleName.startsWith("#") && !moduleName.startsWith("$");
       let resolved = null;
-      if (isBare && effectiveImporter && !effectiveImporter.startsWith("\0")) {
-        const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
-        const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
-        const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
-        if (outsideApp && !inNodeModules) {
+      if (isBare) {
+        if (!effectiveImporter || effectiveImporter.startsWith("\0")) {
           resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
+        } else {
+          const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
+          const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
+          const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
+          if (outsideApp && !inNodeModules) {
+            resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
+          }
         }
       }
       if (!resolved) {
         resolved = await this.resolve(moduleName, effectiveImporter, { ...resolveOpts, skipSelf: true });
+      }
+      if (!resolved || resolved.external) {
+        if (isBare) {
+          const pkgReqFromPkg = createRequire5(join8(packageRoot, "package.json"));
+          for (const candidate of [`${moduleName}/`, moduleName]) {
+            for (const req of [
+              ...effectiveImporter && !effectiveImporter.startsWith("\0") ? [createRequire5(effectiveImporter)] : [],
+              requireFromApp,
+              pkgReqFromPkg
+            ]) {
+              try {
+                const hit = req.resolve(candidate);
+                if (isAbsolute3(hit)) {
+                  resolved = { id: hit, external: false };
+                  break;
+                }
+              } catch {
+              }
+            }
+            if (resolved && !resolved.external) break;
+          }
+        }
       }
       if (!resolved || resolved.external) return resolved;
       const cleanPath = resolved.id.split("?")[0] ?? resolved.id;
@@ -3720,6 +3795,9 @@ function createNativeResolvePlugin(options) {
       }
       if (finalPath.endsWith("push.svelte.ts") && options.pushOff && realOr(finalPath) === pushClient) {
         return pushAbsent;
+      }
+      if (options.dev && finalPath.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
+        return sourceFile("fabric/vite-hmr-client.ts");
       }
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;
@@ -4900,12 +4978,155 @@ import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync8, mkdirSync as mkdirSync3, readFileSync as readFileSync8, writeFileSync as writeFileSync2 } from "node:fs";
 import { createRequire as createRequire8 } from "node:module";
 import { join as join11 } from "node:path";
-import { transformSync as babelTransformSync } from "@babel/core";
 import { parse as babelParse } from "@babel/parser";
 import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast } from "@babel/types";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
+function needsLoopBlockScoping(code) {
+  if (!LOOP_KEYWORD_RE.test(code) || !LEXICAL_DECL_RE.test(code) || !CLOSURE_RE.test(code)) return false;
+  const len = code.length;
+  const isIdent = (c) => c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 95 || c === 36;
+  const skipWsAndComments = (pos) => {
+    let p = pos;
+    while (p < len) {
+      const c = code.charCodeAt(p);
+      if (c === 32 || c === 9 || c === 10 || c === 13) {
+        p++;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(p + 1) === 47) {
+        p += 2;
+        while (p < len && code.charCodeAt(p) !== 10) p++;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(p + 1) === 42) {
+        p += 2;
+        while (p + 1 < len && !(code.charCodeAt(p) === 42 && code.charCodeAt(p + 1) === 47)) p++;
+        p += 2;
+        continue;
+      }
+      break;
+    }
+    return p;
+  };
+  const skipString = (pos) => {
+    const q = code.charCodeAt(pos);
+    let p = pos + 1;
+    while (p < len) {
+      const c = code.charCodeAt(p);
+      if (c === 92) {
+        p += 2;
+        continue;
+      }
+      if (c === q) return p + 1;
+      p++;
+    }
+    return len;
+  };
+  const skipBalanced = (pos, open, close) => {
+    let p = pos + 1;
+    let depth = 1;
+    while (p < len && depth > 0) {
+      const c = code.charCodeAt(p);
+      if (c === 34 || c === 39 || c === 96) {
+        p = skipString(p);
+        continue;
+      }
+      if (c === 47 && (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42)) {
+        p = skipWsAndComments(p);
+        continue;
+      }
+      if (c === open) depth++;
+      else if (c === close) depth--;
+      p++;
+    }
+    return p;
+  };
+  const scanLoopEnd = (bodyStart) => {
+    const p = skipWsAndComments(bodyStart);
+    if (p >= len) return len;
+    if (code.charCodeAt(p) === 123) return skipBalanced(p, 123, 125);
+    let q = p;
+    let paren = 0;
+    let brace = 0;
+    while (q < len) {
+      const c = code.charCodeAt(q);
+      if (c === 34 || c === 39 || c === 96) {
+        q = skipString(q);
+        continue;
+      }
+      if (c === 47 && (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42)) {
+        q = skipWsAndComments(q);
+        continue;
+      }
+      if (c === 40) paren++;
+      else if (c === 41 && paren > 0) paren--;
+      else if (c === 123) brace++;
+      else if (c === 125) {
+        if (brace > 0) brace--;
+        else return q;
+      } else if (c === 59 && paren === 0 && brace === 0) {
+        return q + 1;
+      }
+      q++;
+    }
+    return len;
+  };
+  let i = 0;
+  while (i < len) {
+    const c = code.charCodeAt(i);
+    if (c === 34 || c === 39 || c === 96) {
+      i = skipString(i);
+      continue;
+    }
+    if (c === 47 && (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42)) {
+      i = skipWsAndComments(i);
+      continue;
+    }
+    const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
+    if (!isIdent(prev) && prev !== 46) {
+      let kwLen = 0;
+      let hasHeader = false;
+      if (c === 102 && code.startsWith("for", i) && !isIdent(code.charCodeAt(i + 3))) {
+        kwLen = 3;
+        hasHeader = true;
+      } else if (c === 119 && code.startsWith("while", i) && !isIdent(code.charCodeAt(i + 5))) {
+        kwLen = 5;
+        hasHeader = true;
+      } else if (c === 100 && code.startsWith("do", i) && !isIdent(code.charCodeAt(i + 2))) {
+        kwLen = 2;
+        hasHeader = false;
+      }
+      if (kwLen > 0) {
+        let p = skipWsAndComments(i + kwLen);
+        if (kwLen === 3 && code.startsWith("await", p) && !isIdent(code.charCodeAt(p + 5))) {
+          p = skipWsAndComments(p + 5);
+        }
+        let bodyStart = p;
+        let headerSlice = "";
+        if (hasHeader) {
+          if (code.charCodeAt(p) !== 40) {
+            i += kwLen;
+            continue;
+          }
+          const headerEnd = skipBalanced(p, 40, 41);
+          headerSlice = code.slice(p, headerEnd);
+          bodyStart = headerEnd;
+        }
+        const bodyEnd = scanLoopEnd(bodyStart);
+        const bodySlice = code.slice(bodyStart, bodyEnd);
+        if ((LEXICAL_DECL_RE.test(headerSlice) || LEXICAL_DECL_RE.test(bodySlice)) && CLOSURE_RE.test(bodySlice)) {
+          return true;
+        }
+        i = i + kwLen;
+        continue;
+      }
+    }
+    i++;
+  }
+  return false;
+}
 function isFlowFile(id, code) {
   const normalized = id.replaceAll("\\", "/");
   if (normalized.endsWith(".ts") || normalized.endsWith(".tsx") || normalized.endsWith(".svelte") || normalized.endsWith(".json")) {
@@ -4950,6 +5171,35 @@ function resolveFlowPlugins(projectRoot) {
   if (flowEnums) plugins.push(flowEnums);
   plugins.push(tryResolve("@babel/plugin-transform-flow-strip-types") ?? require4.resolve("@babel/plugin-transform-flow-strip-types"));
   return plugins;
+}
+function loadBabelTransformSync(projectRoot) {
+  const cached = babelCache.get(projectRoot);
+  if (cached) return cached;
+  const tryLoad = (anchor) => {
+    try {
+      const mod = createRequire8(anchor)("@babel/core");
+      return mod.transformSync;
+    } catch {
+      return void 0;
+    }
+  };
+  const fn = tryLoad(join11(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
+  if (!fn) throw new Error("expo-svelte: `@babel/core` is required for Flow/Worklets/Hermes native transforms");
+  babelCache.set(projectRoot, fn);
+  return fn;
+}
+function runBabelTransform(projectRoot, code, opts) {
+  const transformSync = loadBabelTransformSync(projectRoot);
+  const errCtor = Error;
+  const prevPrepare = errCtor.prepareStackTrace;
+  try {
+    return transformSync(code, opts);
+  } finally {
+    if (errCtor.prepareStackTrace !== prevPrepare) {
+      if (prevPrepare === void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+      else errCtor.prepareStackTrace = prevPrepare;
+    }
+  }
 }
 function sha256Short(...parts) {
   const h = createHash3("sha256");
@@ -5029,20 +5279,43 @@ ${frameOf(source, at.line, at.column)}` : header;
 }
 function createNativeTransformPlugins(options) {
   const flowCacheDir = join11(options.cacheDir, "flow");
+  const codegenCacheDir = join11(options.cacheDir, "codegen");
   const workletsCacheDir = join11(options.cacheDir, "worklets");
-  const asyncGenCacheDir = join11(options.cacheDir, "async-gen");
-  const stats = { flowFiles: 0, flowCacheHits: 0, svelteFiles: 0, workletFiles: 0, workletCacheHits: 0, asyncGenFiles: 0 };
+  const hermesCompatCacheDir = join11(options.cacheDir, "hermes-compat");
+  const stats = {
+    flowFiles: 0,
+    flowCacheHits: 0,
+    svelteFiles: 0,
+    workletFiles: 0,
+    workletCacheHits: 0,
+    asyncGenFiles: 0,
+    blockScopingFiles: 0,
+    blockScopingCacheHits: 0
+  };
   let rendererChecked = false;
   const strippedIds = /* @__PURE__ */ new Set();
   const flowPlugins = resolveFlowPlugins(options.root);
-  const asyncGenPlugin = (() => {
+  const tryResolveBabelPlugin = (name) => {
     const req = createRequire8(join11(options.root, "package.json"));
     try {
-      return req.resolve("@babel/plugin-transform-async-generator-functions");
+      return req.resolve(name);
     } catch {
-      return require4.resolve("@babel/plugin-transform-async-generator-functions");
+      try {
+        return require4.resolve(name);
+      } catch {
+        return void 0;
+      }
     }
-  })();
+  };
+  const resolveBabelPlugin = (name) => {
+    const found = tryResolveBabelPlugin(name);
+    if (!found) throw new Error(`expo-svelte: required Babel plugin ${name} not found`);
+    return found;
+  };
+  const asyncGenPlugin = resolveBabelPlugin("@babel/plugin-transform-async-generator-functions");
+  const blockScopingPlugin = resolveBabelPlugin("@babel/plugin-transform-block-scoping");
+  const rnCodegenPlugin = tryResolveBabelPlugin("@react-native/babel-plugin-codegen");
+  const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
   const stripTsIfNeeded = (id, code) => {
     if (!/\.tsx?$/.test(id) || strippedIds.has(id)) return { code };
     const stripped = esbuildTransformSync(code, {
@@ -5054,6 +5327,42 @@ function createNativeTransformPlugins(options) {
     });
     strippedIds.add(id);
     return { code: stripped.code, map: stripped.map };
+  };
+  const codegenPlugin = {
+    name: "expo-svelte:transform-codegen",
+    enforce: "pre",
+    transform: {
+      filter: {
+        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/, /\.svelte/, /codegenNativeComponent\./] },
+        code: { include: /\bcodegenNativeComponent\b/ }
+      },
+      handler(rawCode, rawId) {
+        if (!rnCodegenPlugin) return null;
+        const id = rawId.split("?")[0] ?? rawId;
+        if (!CODEGEN_CALL_RE.test(rawCode)) return null;
+        const isTs = /\.tsx?$/.test(id);
+        const key = sha256Short("codegen-v1", id, rawCode);
+        const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
+        if (hit) {
+          strippedIds.add(id);
+          return { code: hit.code, map: hit.map, moduleType: "jsx" };
+        }
+        const plugins = isTs ? [rnCodegenPlugin, ...tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : []] : [rnCodegenPlugin, ...flowPlugins];
+        const result = runBabelTransform(options.root, rawCode, {
+          filename: id,
+          babelrc: false,
+          configFile: false,
+          sourceMaps: true,
+          ...isTs ? { parserOpts: { plugins: ["typescript", "jsx"] } } : {},
+          plugins
+        });
+        if (result?.code == null) throw new Error(`expo-svelte: RN codegen returned null output for ${id}`);
+        const entry = { code: result.code, map: result.map ?? null };
+        writeDiskCache(codegenCacheDir, key, entry);
+        strippedIds.add(id);
+        return { code: entry.code, map: entry.map, moduleType: "jsx" };
+      }
+    }
   };
   const flowPlugin = {
     name: "expo-svelte:transform-flow",
@@ -5073,14 +5382,14 @@ function createNativeTransformPlugins(options) {
           stats.flowCacheHits++;
           return { code: hit.code, map: hit.map, moduleType: "jsx" };
         }
-        const result = babelTransformSync(rawCode, {
+        const result = runBabelTransform(options.root, rawCode, {
           filename: id,
           babelrc: false,
           configFile: false,
           sourceMaps: true,
           plugins: flowPlugins
         });
-        if (!result?.code) throw new Error(`expo-svelte: Flow stripping returned empty output for ${id}`);
+        if (result?.code == null) throw new Error(`expo-svelte: Flow stripping returned null output for ${id}`);
         const entry = { code: result.code, map: result.map ?? null };
         writeDiskCache(flowCacheDir, key, entry);
         return { code: entry.code, map: entry.map, moduleType: "jsx" };
@@ -5123,12 +5432,7 @@ function createNativeTransformPlugins(options) {
           const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id) });
           let compiled;
           try {
-            compiled = svelteCompiler().compile(lowering.code, {
-              ...componentOptions(id),
-              dev: options.dev,
-              runes: id.includes("/node_modules/") ? void 0 : options.runes,
-              ...options.async ? { experimental: { async: true } } : {}
-            });
+            compiled = svelteCompiler().compile(lowering.code, componentOptions(id, options.runes, options.async));
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, lowering.original);
           }
@@ -5158,11 +5462,7 @@ function createNativeTransformPlugins(options) {
           }
           let compiled;
           try {
-            compiled = svelteCompiler().compileModule(code, {
-              ...moduleOptions(id),
-              dev: options.dev,
-              ...options.async ? { experimental: { async: true } } : {}
-            });
+            compiled = svelteCompiler().compileModule(code, moduleOptions(id, options.async));
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, (line, column) => {
               if (!typeMap) return { line, column };
@@ -5205,7 +5505,7 @@ function createNativeTransformPlugins(options) {
         const prevNodeEnv = process.env.NODE_ENV;
         process.env.NODE_ENV = options.dev ? "development" : "production";
         try {
-          const result = babelTransformSync(code, {
+          const result = runBabelTransform(options.root, code, {
             filename: id,
             babelrc: false,
             configFile: false,
@@ -5213,7 +5513,7 @@ function createNativeTransformPlugins(options) {
             parserOpts: { plugins: ["jsx", "typescript"] },
             plugins: [[wp.path, { disableInlineStylesWarning: true }]]
           });
-          if (!result?.code) throw new Error(`expo-svelte: Worklets Babel transform returned empty output for ${id}`);
+          if (result?.code == null) throw new Error(`expo-svelte: Worklets Babel transform returned null output for ${id}`);
           const entry = { code: result.code, map: result.map ?? null };
           writeDiskCache(workletsCacheDir, key, entry);
           maps.push(entry.map);
@@ -5225,45 +5525,60 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
-  const asyncGenLoweringPlugin = {
-    name: "expo-svelte:transform-async-gen",
+  const hermesCompatPlugin = {
+    name: "expo-svelte:transform-hermes-compat",
     transform: {
       filter: {
         id: { exclude: [/^\0/, /\.json$/] },
-        code: { include: ASYNC_GENERATOR_RE }
+        code: { include: HERMES_COMPAT_PREFILTER_RE }
       },
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
-        stats.asyncGenFiles++;
+        const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
+        const doBlockScoping = needsLoopBlockScoping(rawCode);
+        if (!doAsyncGen && !doBlockScoping) return null;
         const maps = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
         if (tsStep.map) maps.push(tsStep.map);
         const code = tsStep.code;
-        const key = sha256Short("async-gen-v1", id, code);
-        const hit = readDiskCache(asyncGenCacheDir, key, options.resetCache);
+        if (!code.trim()) return { code, map: composeMaps(maps) };
+        const runAsyncGen = ASYNC_GENERATOR_RE.test(code);
+        const runBlockScoping = needsLoopBlockScoping(code);
+        if (!runAsyncGen && !runBlockScoping) {
+          return maps.length > 0 ? { code, map: composeMaps(maps) } : null;
+        }
+        if (runAsyncGen) stats.asyncGenFiles++;
+        if (runBlockScoping) stats.blockScopingFiles++;
+        const mode = `${runAsyncGen ? "ag" : ""}${runBlockScoping ? "bs" : ""}`;
+        const key = sha256Short("hermes-compat-v1", mode, id, code);
+        const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
         if (hit) {
+          if (runBlockScoping) stats.blockScopingCacheHits++;
           maps.push(hit.map);
           return { code: hit.code, map: composeMaps(maps) };
         }
-        const result = babelTransformSync(code, {
+        const plugins = [];
+        if (runAsyncGen) plugins.push(asyncGenPlugin);
+        if (runBlockScoping) plugins.push(blockScopingPlugin);
+        const result = runBabelTransform(options.root, code, {
           filename: id,
           babelrc: false,
           configFile: false,
           sourceMaps: true,
           parserOpts: { plugins: ["jsx", "typescript"] },
-          plugins: [asyncGenPlugin]
+          plugins
         });
-        if (!result?.code) throw new Error(`expo-svelte: async generator lowering returned empty output for ${id}`);
+        if (result?.code == null) throw new Error(`expo-svelte: Hermes compatibility transform returned null output for ${id}`);
         const entry = { code: result.code, map: result.map ?? null };
-        writeDiskCache(asyncGenCacheDir, key, entry);
+        writeDiskCache(hermesCompatCacheDir, key, entry);
         maps.push(entry.map);
         return { code: entry.code, map: composeMaps(maps) };
       }
     }
   };
-  return { plugins: [flowPlugin, sveltePlugin, workletsPlugin, asyncGenLoweringPlugin], stats };
+  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, workletsPlugin, hermesCompatPlugin], stats };
 }
-var require4, WORKLET_TRIGGER_RE, FLOW_CODE_RE, ASYNC_GENERATOR_RE, SVELTE_OR_SPECIAL_ID_RE, cachedWorkletsPluginPath, cachedWorkletsPluginHash;
+var require4, WORKLET_TRIGGER_RE, FLOW_CODE_RE, CODEGEN_CALL_RE, ASYNC_GENERATOR_RE, LOOP_KEYWORD_RE, LEXICAL_DECL_RE, CLOSURE_RE, HERMES_COMPAT_PREFILTER_RE, SVELTE_OR_SPECIAL_ID_RE, cachedWorkletsPluginPath, cachedWorkletsPluginHash, babelCache;
 var init_transform2 = __esm({
   "src/vite-native/transform.ts"() {
     "use strict";
@@ -5276,8 +5591,14 @@ var init_transform2 = __esm({
     require4 = createRequire8(import.meta.url);
     WORKLET_TRIGGER_RE = /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
     FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+    CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
     ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]/;
+    LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
+    LEXICAL_DECL_RE = /\b(?:let|const)\b/;
+    CLOSURE_RE = /=>|\bfunction\b/;
+    HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]|\b(?:for|while|do)\b/;
     SVELTE_OR_SPECIAL_ID_RE = /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
+    babelCache = /* @__PURE__ */ new Map();
   }
 });
 
@@ -5286,15 +5607,16 @@ var hermes_exports = {};
 __export(hermes_exports, {
   buildNativeBundle: () => buildNativeBundle,
   compileToHermesBytecode: () => compileToHermesBytecode,
-  findHermesc: () => findHermesc
+  findHermesc: () => findHermesc,
+  patchRolldownCopyPropsForHermes: () => patchRolldownCopyPropsForHermes
 });
 import { spawnSync } from "node:child_process";
 import { createHash as createHash4 } from "node:crypto";
 import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync9, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { createRequire as createRequire9 } from "node:module";
 import { dirname as dirname10, join as join12, relative as relative6, resolve as resolve7 } from "node:path";
+import { pathToFileURL } from "node:url";
 import remapping2 from "@jridgewell/remapping";
-import { rolldown } from "rolldown";
 function findHermesc(projectRoot) {
   const req = createRequire9(join12(projectRoot, "package.json"));
   let compilerRoot;
@@ -5344,6 +5666,39 @@ ${res.stderr || res.stdout}`);
   }
   return { hermescMs, hbcBytes: statSync3(params.hbcPath).size };
 }
+function patchRolldownCopyPropsForHermes(code) {
+  if (!code.includes("var __copyProps")) return code;
+  const patched = code.replace(ROLLDOWN_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_ROLLDOWN_COPY_PROPS_RE.test(patched)) {
+    throw new Error("expo-svelte: failed to patch Rolldown __copyProps for Hermes block-scoping safety");
+  }
+  return patched;
+}
+async function loadRolldown(projectRoot) {
+  const tryLoadFrom = async (anchor) => {
+    try {
+      const req = createRequire9(anchor);
+      const entry = req.resolve("rolldown");
+      const mod = await import(pathToFileURL(entry).href);
+      return mod.rolldown;
+    } catch {
+      return void 0;
+    }
+  };
+  const projectPkg = join12(projectRoot, "package.json");
+  const fromProject = await tryLoadFrom(projectPkg);
+  if (fromProject) return fromProject;
+  try {
+    const vitePkg = createRequire9(projectPkg).resolve("vite/package.json");
+    const fromVite = await tryLoadFrom(vitePkg);
+    if (fromVite) return fromVite;
+  } catch {
+  }
+  const fromSelf = await tryLoadFrom(import.meta.url);
+  if (fromSelf) return fromSelf;
+  const direct = await import("rolldown");
+  return direct.rolldown;
+}
 async function buildNativeBundle(input) {
   const tStart = performance.now();
   const options = resolveNativeOptions(input);
@@ -5361,6 +5716,7 @@ async function buildNativeBundle(input) {
   const define = {
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
+    "process.env.EXPO_OS": JSON.stringify(options.platform),
     "global": "globalThis"
   };
   for (const [key, value] of Object.entries(options.publicEnv)) {
@@ -5373,6 +5729,7 @@ async function buildNativeBundle(input) {
   const entryInput = options.entryFile ? resolve7(options.root, options.entryFile) : VIRTUAL_ENTRY;
   const minify = input.minify ?? !options.dev;
   const tBundle0 = performance.now();
+  const rolldown = await loadRolldown(options.root);
   const bundle = await rolldown({
     input: entryInput,
     cwd: options.root,
@@ -5394,7 +5751,14 @@ async function buildNativeBundle(input) {
     plugins: [
       ...input.plugins ?? [],
       resolvePlugin,
-      ...transformPlugins
+      ...transformPlugins,
+      {
+        name: "expo-svelte:hermes-copy-props",
+        renderChunk(code) {
+          const patched = patchRolldownCopyPropsForHermes(code);
+          return patched === code ? null : { code: patched, map: null };
+        }
+      }
     ],
     onwarn(warning, defaultHandler) {
       if (warning.code === "CIRCULAR_DEPENDENCY" || warning.code === "EVAL" || warning.code === "THIS_IS_UNDEFINED" || warning.code === "MODULE_LEVEL_DIRECTIVE") return;
@@ -5521,6 +5885,7 @@ async function buildNativeBundle(input) {
     modules
   };
 }
+var ROLLDOWN_COPY_PROPS_RE, UNSAFE_ROLLDOWN_COPY_PROPS_RE;
 var init_hermes = __esm({
   "src/vite-native/hermes.ts"() {
     "use strict";
@@ -5529,6 +5894,8 @@ var init_hermes = __esm({
     init_options();
     init_resolve();
     init_transform2();
+    ROLLDOWN_COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+    UNSAFE_ROLLDOWN_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
   }
 });
 
@@ -5790,7 +6157,8 @@ var init_build2 = __esm({
 // src/vite.ts
 init_build2();
 init_compile_options();
-import { resolve as resolve9 } from "node:path";
+import { existsSync as existsSync12, readFileSync as readFileSync12 } from "node:fs";
+import { join as join14, resolve as resolve9 } from "node:path";
 
 // src/web-env.ts
 var MODULE = /^\$app\/env(?:ironment)?$|[\\/]@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]app[\\/]env(?:ironment)?(?:[\\/]index\.js)?$/;
@@ -5821,6 +6189,45 @@ export const mobile = false;
 // src/vite.ts
 init_kit();
 init_svelte_build();
+
+// src/vite-native/detect-bundler.ts
+import { existsSync as existsSync11, readFileSync as readFileSync11 } from "node:fs";
+import { join as join13 } from "node:path";
+var METRO_CONFIGS = [
+  "metro.config.ts",
+  "metro.config.mts",
+  "metro.config.cts",
+  "metro.config.js",
+  "metro.config.cjs",
+  "metro.config.mjs"
+];
+var VITE_CONFIGS = [
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs"
+];
+function detectBundler(root, explicit) {
+  const chosen = explicit ?? process.env.EXPO_SVELTE_BUNDLER;
+  if (chosen === "vite" || chosen === "metro") return chosen;
+  if (chosen !== void 0 && chosen !== "") {
+    throw new Error(`expo-svelte: unknown bundler ${JSON.stringify(chosen)}; expected "vite" or "metro"`);
+  }
+  const hasMetro = METRO_CONFIGS.some((f) => existsSync11(join13(root, f)));
+  if (hasMetro) return "metro";
+  for (const f of VITE_CONFIGS) {
+    const file = join13(root, f);
+    if (!existsSync11(file)) continue;
+    try {
+      if (/\bexpoSvelte\b/.test(readFileSync11(file, "utf8"))) return "vite";
+    } catch {
+    }
+  }
+  return "metro";
+}
+
+// src/vite.ts
 async function loadSvelteKit() {
   try {
     return (await import("@sveltejs/kit/vite")).sveltekit;
@@ -5830,12 +6237,39 @@ async function loadSvelteKit() {
   }
 }
 var webExtensions = [".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+function viteConfigCallsSvelteKit(cwd) {
+  for (const name of ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]) {
+    const file = join14(cwd, name);
+    if (!existsSync12(file)) continue;
+    try {
+      const code = readFileSync12(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+      return /\bsveltekit\s*\(/.test(code);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 function expoSvelte(options = {}) {
-  if (options.target !== "native") return loadSvelteKit().then((kit) => [
-    mobileFlag(),
-    { name: "expo-svelte:web", config: () => ({ optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] }, resolve: { extensions: webExtensions } }) },
-    kit(withWebAsync(withWebRunes(options.kit, options.runes), options.async))
-  ]);
+  const webCompatPlugin = {
+    name: "expo-svelte:web",
+    config: () => ({
+      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      resolve: { extensions: webExtensions }
+    })
+  };
+  if (options.target !== "native") {
+    const peerMode = options.kit === false || options.target === void 0 && options.kit === void 0 && viteConfigCallsSvelteKit(process.cwd());
+    if (peerMode) {
+      return [mobileFlag(), webCompatPlugin];
+    }
+    const kitOpts = options.kit === false ? void 0 : options.kit;
+    return loadSvelteKit().then((kit) => [
+      mobileFlag(),
+      webCompatPlugin,
+      kit(withWebAsync(withWebRunes(kitOpts, options.runes), options.async))
+    ]);
+  }
   assertCustomRenderer("The native target of expoSvelte() (expo-svelte/vite)");
   let root = "";
   return {
@@ -5851,10 +6285,18 @@ function expoSvelte(options = {}) {
       if (id === "virtual:expo-svelte-build") return "\0expo-svelte-build";
     },
     load(id) {
-      if (id === "\0expo-svelte-build") return "export {};";
+      if (id === "virtual:expo-svelte-build") return "export {};";
     },
     async generateBundle() {
-      await exportNative(resolve9(root), options.platform ?? "android", { variant: options.variant, runes: options.runes, async: options.async });
+      const absRoot = resolve9(root);
+      const bundler = options.bundler ?? detectBundler(absRoot);
+      await exportNative(absRoot, options.platform ?? "android", {
+        bundler,
+        css: options.css,
+        variant: options.variant,
+        runes: options.runes,
+        async: options.async
+      });
     }
   };
 }

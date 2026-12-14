@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { declaredPatches } from "./declared.ts";
-import { expoPluginFinding, metroFinding, record, type Finding } from "./integration.ts";
+import { expoPluginFinding, metroFinding, record, viteFinding, type Finding } from "./integration.ts";
 import { missingFromPackage } from "./hunks.ts";
 import { patchFiles, patchKey, patchSpecs } from "./patches.ts";
 import { pushChecks } from "./push.ts";
@@ -264,11 +264,15 @@ function patches(context: Context, libraryName: string, optional: ReadonlySet<st
 }
 
 function integration(context: Context, name: string): Check[] {
-  const metro = (finding: Finding): Check => {
-    const file = finding.file ?? "";
-    if (finding.state === "found") return { group: "build integration", status: "pass", message: `${file} uses withExpoSvelte` };
-    if (finding.state === "unclear") return { group: "build integration", status: "unknown", message: `could not tell: ${file} does not mention withExpoSvelte (a config that applies it from a file it imports is fine)`, fix: `module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro")` };
-    return { group: "build integration", status: "fail", message: "no metro.config.js in the app: Expo's default Metro config does not know the library", fix: `create metro.config.js: module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro")` };
+  const bundler = (metro: Finding, vite: Finding): Check => {
+    const metroFile = metro.file ?? "";
+    const viteFile = vite.file ?? "";
+    if (metro.state === "found") return { group: "build integration", status: "pass", message: `${metroFile} uses withExpoSvelte` };
+    if (metro.state === "no-file" && vite.state === "found") {
+      return { group: "build integration", status: "pass", message: `${viteFile} uses expoSvelte (Vite 8 native bundler — no metro.config required)` };
+    }
+    if (metro.state === "unclear") return { group: "build integration", status: "unknown", message: `could not tell: ${metroFile} does not mention withExpoSvelte (a config that applies it from a file it imports is fine)`, fix: `module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro"), or remove ${metroFile} and use expoSvelte() in vite.config.ts` };
+    return { group: "build integration", status: "fail", message: "no metro.config.js in the app: Expo's default Metro config does not know the library", fix: `add expoSvelte() to vite.config.ts (Vite 8 native bundler), or create metro.config.js: module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro")` };
   };
   const plugin = (finding: Finding): Check => {
     const file = finding.file ?? "";
@@ -279,7 +283,7 @@ function integration(context: Context, name: string): Check[] {
     if (finding.state === "absent") return { group: "build integration", status: "fail", message: `${file} does not list the ${name} plugin`, fix: `add "${name}" to plugins in ${file}` };
     return { group: "build integration", status: "fail", message: "no app.json or app.config.* in the app", fix: `create an Expo config with plugins: ["${name}"]` };
   };
-  return [metro(metroFinding(context.appRoot)), plugin(expoPluginFinding(context.appRoot, name))];
+  return [bundler(metroFinding(context.appRoot), viteFinding(context.appRoot)), plugin(expoPluginFinding(context.appRoot, name))];
 }
 
 /** Whether the app builds for Android: its `app.json` does not name `platforms` without it (an Expo config in code is not read: it is taken to). */

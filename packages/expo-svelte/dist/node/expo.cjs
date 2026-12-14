@@ -891,6 +891,7 @@ __export(expo_exports, {
   applyAppDelegate: () => applyAppDelegate,
   applyFeatureFlags: () => applyFeatureFlags,
   applyGradleSodium: () => applyGradleSodium,
+  applyGradleViteBundler: () => applyGradleViteBundler,
   applyHeadlessApplication: () => applyHeadlessApplication,
   applyHeadlessSettings: () => applyHeadlessSettings,
   applyMainActivity: () => applyMainActivity,
@@ -898,6 +899,7 @@ __export(expo_exports, {
   applyPodfileSodium: () => applyPodfileSodium,
   applyPodfileVendoredLinking: () => applyPodfileVendoredLinking,
   applySceneDelegate: () => applySceneDelegate,
+  applyXcodeViteEnv: () => applyXcodeViteEnv,
   assertNoVendoredOriginals: () => assertNoVendoredOriginals,
   baselineProfile: () => baselineProfile,
   default: () => expo_default,
@@ -912,7 +914,7 @@ __export(expo_exports, {
 });
 module.exports = __toCommonJS(expo_exports);
 var import_promises2 = require("node:fs/promises");
-var import_node_path8 = require("node:path");
+var import_node_path9 = require("node:path");
 var import_config_plugins3 = require("expo/config-plugins");
 init_build();
 
@@ -1458,6 +1460,45 @@ function applyUserInterfaceStyle(application, style) {
 
 // src/expo.ts
 init_vendored();
+
+// src/vite-native/detect-bundler.ts
+var import_node_fs6 = require("node:fs");
+var import_node_path8 = require("node:path");
+var METRO_CONFIGS = [
+  "metro.config.ts",
+  "metro.config.mts",
+  "metro.config.cts",
+  "metro.config.js",
+  "metro.config.cjs",
+  "metro.config.mjs"
+];
+var VITE_CONFIGS = [
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs"
+];
+function detectBundler(root, explicit) {
+  const chosen = explicit ?? process.env.EXPO_SVELTE_BUNDLER;
+  if (chosen === "vite" || chosen === "metro") return chosen;
+  if (chosen !== void 0 && chosen !== "") {
+    throw new Error(`expo-svelte: unknown bundler ${JSON.stringify(chosen)}; expected "vite" or "metro"`);
+  }
+  const hasMetro = METRO_CONFIGS.some((f) => (0, import_node_fs6.existsSync)((0, import_node_path8.join)(root, f)));
+  if (hasMetro) return "metro";
+  for (const f of VITE_CONFIGS) {
+    const file = (0, import_node_path8.join)(root, f);
+    if (!(0, import_node_fs6.existsSync)(file)) continue;
+    try {
+      if (/\bexpoSvelte\b/.test((0, import_node_fs6.readFileSync)(file, "utf8"))) return "vite";
+    } catch {
+    }
+  }
+  return "metro";
+}
+
+// src/expo.ts
 var headlessExcludedPackages = [
   "react-native-screens",
   "react-native-safe-area-context",
@@ -1503,6 +1544,10 @@ var sceneUiKitImport = "import UIKit // Svelte native: navigation state restorat
 var sceneImportLines = /^(?:internal )?import \w+ \/\/ Svelte native: navigation state restoration \(generated, do not edit\)\n/gm;
 var gradleBegin = "// Svelte native: headless autolinking excludes (generated, do not edit)";
 var gradleEnd = "// Svelte native: end of headless autolinking excludes";
+var gradleViteBegin = "    // Svelte native: Vite 8 / Rolldown bundler (generated, do not edit)";
+var gradleViteEnd = "    // Svelte native: end of Vite 8 / Rolldown bundler";
+var xcodeViteBegin = "# Svelte native: Vite 8 / Rolldown bundler (generated, do not edit)";
+var xcodeViteEnd = "# Svelte native: end of Vite 8 / Rolldown bundler";
 var libraryPackage = "expo-svelte";
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function recyclingOverrides(option) {
@@ -1947,11 +1992,11 @@ var withExpoSvelte = (config, options) => {
   config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
     const applicationId = config2.android?.package;
     if (!applicationId) throw new Error("Svelte native needs android.package in the Expo config");
-    const directory = (0, import_node_path8.join)(config2.modRequest.platformProjectRoot, "app/src/main/java", ...applicationId.split("."));
-    const file = (0, import_node_path8.join)(directory, `${headlessPackageName}.kt`);
+    const directory = (0, import_node_path9.join)(config2.modRequest.platformProjectRoot, "app/src/main/java", ...applicationId.split("."));
+    const file = (0, import_node_path9.join)(directory, `${headlessPackageName}.kt`);
     await (0, import_promises2.mkdir)(directory, { recursive: true });
     await (0, import_promises2.writeFile)(file, headlessPackageSource(applicationId));
-    await (0, import_promises2.writeFile)((0, import_node_path8.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    await (0, import_promises2.writeFile)((0, import_node_path9.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
     return config2;
   }]);
   config = (0, import_config_plugins3.withAndroidManifest)(config, (config2) => {
@@ -1990,9 +2035,9 @@ var withExpoSvelte = (config, options) => {
     });
   }
   config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
-    const dir = (0, import_node_path8.join)(config2.modRequest.platformProjectRoot, "app", "src", "main");
+    const dir = (0, import_node_path9.join)(config2.modRequest.platformProjectRoot, "app", "src", "main");
     await (0, import_promises2.mkdir)(dir, { recursive: true });
-    await (0, import_promises2.writeFile)((0, import_node_path8.join)(dir, "baseline-prof.txt"), baselineProfile());
+    await (0, import_promises2.writeFile)((0, import_node_path9.join)(dir, "baseline-prof.txt"), baselineProfile());
     return config2;
   }]);
   config = (0, import_config_plugins3.withMainActivity)(config, (config2) => {
@@ -2009,7 +2054,7 @@ var withExpoSvelte = (config, options) => {
     const root = config2.modRequest.platformProjectRoot;
     const folders = (await (0, import_promises2.readdir)(root, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     for (const folder of folders) {
-      const file = (0, import_node_path8.join)(root, folder, "SceneDelegate.swift");
+      const file = (0, import_node_path9.join)(root, folder, "SceneDelegate.swift");
       const contents = await (0, import_promises2.readFile)(file, "utf8").catch(() => void 0);
       if (contents !== void 0) await (0, import_promises2.writeFile)(file, applySceneDelegate(contents));
     }
@@ -2020,8 +2065,20 @@ var withExpoSvelte = (config, options) => {
     config2.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config2.modResults.contents, androidFeatureFlagsFor(options)), onDemandForLibraries(options?.androidOnDemandViewManagers, links.enabled));
     return config2;
   });
+  config = (0, import_config_plugins3.withDangerousMod)(config, ["ios", async (config2) => {
+    const activeBundler = options?.bundler ?? detectBundler(config2.modRequest.projectRoot);
+    const xcodeEnvPath = (0, import_node_path9.join)(config2.modRequest.platformProjectRoot, ".xcode.env.local");
+    const existing = await (0, import_promises2.readFile)(xcodeEnvPath, "utf8").catch(() => void 0);
+    const updated = applyXcodeViteEnv(existing ?? "", activeBundler === "vite");
+    if (updated !== (existing ?? "")) {
+      await (0, import_promises2.writeFile)(xcodeEnvPath, updated);
+    }
+    return config2;
+  }]);
   return (0, import_config_plugins3.withAppBuildGradle)(config, (config2) => {
     if (config2.modResults.language !== "groovy") throw new Error("Svelte native requires Expo's Groovy Android template");
+    const activeBundler = options?.bundler ?? detectBundler(config2.modRequest.projectRoot);
+    config2.modResults.contents = applyGradleViteBundler(config2.modResults.contents, activeBundler === "vite");
     if (!config2.modResults.contents.includes(bundleMarker)) {
       config2.modResults.contents += `
 ${bundleMarker}
@@ -2033,6 +2090,35 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
     return config2;
   });
 };
+function applyGradleViteBundler(contents, enableVite) {
+  const stripped = contents.replace(blockPattern(gradleViteBegin, gradleViteEnd), "");
+  if (!enableVite) return stripped;
+  const anchor = /^[ \t]*react\s*\{[ \t]*$/m.exec(stripped);
+  if (!anchor) return stripped;
+  const block = [
+    gradleViteBegin,
+    `    cliFile = new File(["node", "--print", "require.resolve('${libraryPackage}/dist/node/cli.js')"].execute(null, rootDir).text.trim())`,
+    `    bundleCommand = "bundle"`,
+    gradleViteEnd
+  ].join("\n");
+  const at = anchor.index + anchor[0].length;
+  return `${stripped.slice(0, at)}
+${block}${stripped.slice(at)}`;
+}
+function applyXcodeViteEnv(contents, enableVite) {
+  const stripped = contents.replace(new RegExp(`${escapeRegExp(xcodeViteBegin)}[\\s\\S]*?${escapeRegExp(xcodeViteEnd)}\\n?`), "");
+  if (!enableVite) return stripped;
+  const block = [
+    xcodeViteBegin,
+    `export CLI_PATH="$("$NODE_BINARY" --print "require.resolve('${libraryPackage}/dist/node/cli.js')")"`,
+    `export BUNDLE_COMMAND="bundle"`,
+    xcodeViteEnd,
+    ""
+  ].join("\n");
+  const prefix = stripped.length > 0 && !stripped.endsWith("\n") ? `${stripped}
+` : stripped;
+  return `${prefix}${block}`;
+}
 var expo_default = withExpoSvelte;
 function baselineProfile() {
   return [
@@ -2049,6 +2135,7 @@ function baselineProfile() {
   applyAppDelegate,
   applyFeatureFlags,
   applyGradleSodium,
+  applyGradleViteBundler,
   applyHeadlessApplication,
   applyHeadlessSettings,
   applyMainActivity,
@@ -2056,6 +2143,7 @@ function baselineProfile() {
   applyPodfileSodium,
   applyPodfileVendoredLinking,
   applySceneDelegate,
+  applyXcodeViteEnv,
   assertNoVendoredOriginals,
   baselineProfile,
   defaultAndroidFeatureFlags,

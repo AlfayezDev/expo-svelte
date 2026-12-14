@@ -10,6 +10,7 @@ import { EXTRA_KEY, type RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
 import { collisionMessage, declaredVendored, optionalPackages, vendoredPackage } from "./vendored.ts";
+import { detectBundler, type BundlerKind } from "./vite-native/detect-bundler.ts";
 
 export type ViewRecycling = { view?: boolean; text?: boolean; image?: boolean; scrollView?: boolean };
 export type ExpoSvelteOptions = {
@@ -81,6 +82,11 @@ export type ExpoSvelteOptions = {
    * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
    */
   sodiumEnabled?: boolean;
+  /**
+   * Native JavaScript bundler for release Android Gradle and Xcode builds: `"vite"` (Vite 8 / Rolldown + hermesc via `expo-svelte bundle`)
+   * or `"metro"`. Auto-detects `"vite"` when `metro.config.*` is absent and `vite.config.*` uses `expoSvelte`.
+   */
+  bundler?: BundlerKind;
 };
 
 /**
@@ -139,6 +145,10 @@ const sceneUiKitImport = "import UIKit // Svelte native: navigation state restor
 const sceneImportLines = /^(?:internal )?import \w+ \/\/ Svelte native: navigation state restoration \(generated, do not edit\)\n/gm;
 const gradleBegin = "// Svelte native: headless autolinking excludes (generated, do not edit)";
 const gradleEnd = "// Svelte native: end of headless autolinking excludes";
+const gradleViteBegin = "    // Svelte native: Vite 8 / Rolldown bundler (generated, do not edit)";
+const gradleViteEnd = "    // Svelte native: end of Vite 8 / Rolldown bundler";
+const xcodeViteBegin = "# Svelte native: Vite 8 / Rolldown bundler (generated, do not edit)";
+const xcodeViteEnd = "# Svelte native: end of Vite 8 / Rolldown bundler";
 /** The package `settings.gradle` resolves to find the library's CLI (`android-autolinking`). */
 const libraryPackage = "expo-svelte";
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -787,8 +797,20 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     config.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config.modResults.contents, androidFeatureFlagsFor(options)), onDemandForLibraries(options?.androidOnDemandViewManagers, links.enabled));
     return config;
   });
+  config = withDangerousMod(config, ["ios", async (config) => {
+    const activeBundler = options?.bundler ?? detectBundler(config.modRequest.projectRoot);
+    const xcodeEnvPath = join(config.modRequest.platformProjectRoot, ".xcode.env.local");
+    const existing = await readFile(xcodeEnvPath, "utf8").catch(() => undefined);
+    const updated = applyXcodeViteEnv(existing ?? "", activeBundler === "vite");
+    if (updated !== (existing ?? "")) {
+      await writeFile(xcodeEnvPath, updated);
+    }
+    return config;
+  }]);
   return withAppBuildGradle(config, (config) => {
     if (config.modResults.language !== "groovy") throw new Error("Svelte native requires Expo's Groovy Android template");
+    const activeBundler = options?.bundler ?? detectBundler(config.modRequest.projectRoot);
+    config.modResults.contents = applyGradleViteBundler(config.modResults.contents, activeBundler === "vite");
     if (!config.modResults.contents.includes(bundleMarker)) {
       // React Native's Gradle input list omits Svelte files and workspace packages.
       config.modResults.contents += `\n${bundleMarker}\ntasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {\n    outputs.upToDateWhen { false }\n}\n`;
@@ -796,6 +818,37 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     return config;
   });
 };
+
+/** Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown) or removes the block for Metro. */
+export function applyGradleViteBundler(contents: string, enableVite: boolean): string {
+  const stripped = contents.replace(blockPattern(gradleViteBegin, gradleViteEnd), "");
+  if (!enableVite) return stripped;
+  const anchor = /^[ \t]*react\s*\{[ \t]*$/m.exec(stripped);
+  if (!anchor) return stripped;
+  const block = [
+    gradleViteBegin,
+    `    cliFile = new File(["node", "--print", "require.resolve('${libraryPackage}/dist/node/cli.js')"].execute(null, rootDir).text.trim())`,
+    `    bundleCommand = "bundle"`,
+    gradleViteEnd,
+  ].join("\n");
+  const at = anchor.index + anchor[0].length;
+  return `${stripped.slice(0, at)}\n${block}${stripped.slice(at)}`;
+}
+
+/** Idempotently configures `ios/.xcode.env.local` for Xcode's `react-native-xcode.sh` to invoke `expo-svelte bundle` (Vite 8 / Rolldown). */
+export function applyXcodeViteEnv(contents: string, enableVite: boolean): string {
+  const stripped = contents.replace(new RegExp(`${escapeRegExp(xcodeViteBegin)}[\\s\\S]*?${escapeRegExp(xcodeViteEnd)}\\n?`), "");
+  if (!enableVite) return stripped;
+  const block = [
+    xcodeViteBegin,
+    `export CLI_PATH="$("$NODE_BINARY" --print "require.resolve('${libraryPackage}/dist/node/cli.js')")"`,
+    `export BUNDLE_COMMAND="bundle"`,
+    xcodeViteEnd,
+    "",
+  ].join("\n");
+  const prefix = stripped.length > 0 && !stripped.endsWith("\n") ? `${stripped}\n` : stripped;
+  return `${prefix}${block}`;
+}
 
 export default withExpoSvelte;
 

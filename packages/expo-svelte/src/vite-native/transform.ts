@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { transformSync as babelTransformSync } from "@babel/core";
+import type { TransformOptions as BabelTransformOptions, BabelFileResult } from "@babel/core";
 import { parse as babelParse } from "@babel/parser";
 import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast } from "@babel/types";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
@@ -235,16 +235,37 @@ function resolveFlowPlugins(projectRoot: string): unknown[] {
   return plugins;
 }
 
+type BabelTransformSyncFn = (code: string, opts?: BabelTransformOptions) => BabelFileResult | null;
+const babelCache = new Map<string, BabelTransformSyncFn>();
+
+function loadBabelTransformSync(projectRoot: string): BabelTransformSyncFn {
+  const cached = babelCache.get(projectRoot);
+  if (cached) return cached;
+  const tryLoad = (anchor: string): BabelTransformSyncFn | undefined => {
+    try {
+      const mod = createRequire(anchor)("@babel/core") as { transformSync?: BabelTransformSyncFn };
+      return mod.transformSync;
+    } catch {
+      return undefined;
+    }
+  };
+  const fn = tryLoad(join(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
+  if (!fn) throw new Error("expo-svelte: `@babel/core` is required for Flow/Worklets/Hermes native transforms");
+  babelCache.set(projectRoot, fn);
+  return fn;
+}
+
 /**
  * Runs `@babel/core` `transformSync` while preserving `Error.prepareStackTrace`.
  * `@babel/core` mutates `Error.prepareStackTrace` globally (`stackTraceRewriter`), which breaks
  * `Error.captureStackTrace(nonError)` in Bun/JSC when Vite's `http-proxy-3` initializes later.
  */
-function runBabelTransform(code: string, opts: Parameters<typeof babelTransformSync>[1]): ReturnType<typeof babelTransformSync> {
+function runBabelTransform(projectRoot: string, code: string, opts: BabelTransformOptions): BabelFileResult | null {
+  const transformSync = loadBabelTransformSync(projectRoot);
   const errCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown };
   const prevPrepare = errCtor.prepareStackTrace;
   try {
-    return babelTransformSync(code, opts);
+    return transformSync(code, opts);
   } finally {
     if (errCtor.prepareStackTrace !== prevPrepare) {
       if (prevPrepare === undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
@@ -426,7 +447,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const plugins: unknown[] = isTs
           ? [rnCodegenPlugin, ...(tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : [])]
           : [rnCodegenPlugin, ...flowPlugins];
-        const result = runBabelTransform(rawCode, {
+        const result = runBabelTransform(options.root, rawCode, {
           filename: id,
           babelrc: false,
           configFile: false,
@@ -462,7 +483,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           stats.flowCacheHits++;
           return { code: hit.code, map: hit.map as never, moduleType: "jsx" as const };
         }
-        const result = runBabelTransform(rawCode, {
+        const result = runBabelTransform(options.root, rawCode, {
           filename: id,
           babelrc: false,
           configFile: false,
@@ -596,7 +617,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const prevNodeEnv = process.env.NODE_ENV;
         process.env.NODE_ENV = options.dev ? "development" : "production";
         try {
-          const result = runBabelTransform(code, {
+          const result = runBabelTransform(options.root, code, {
             filename: id,
             babelrc: false,
             configFile: false,
@@ -659,7 +680,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const plugins: string[] = [];
         if (runAsyncGen) plugins.push(asyncGenPlugin);
         if (runBlockScoping) plugins.push(blockScopingPlugin);
-        const result = runBabelTransform(code, {
+        const result = runBabelTransform(options.root, code, {
           filename: id,
           babelrc: false,
           configFile: false,

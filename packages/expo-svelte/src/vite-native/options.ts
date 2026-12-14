@@ -109,11 +109,47 @@ function hasInstalledPackage(root: string, name: string): boolean {
   }
 }
 
-function collectPublicEnv(extra: Record<string, string> | undefined): Record<string, string> {
+function parseDotEnvFile(file: string): Record<string, string> {
+  if (!existsSync(file)) return {};
   const out: Record<string, string> = {};
+  try {
+    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
+    }
+  } catch { /* ignore unreadable .env */ }
+  return out;
+}
+
+function collectPublicEnv(root: string, extra: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const isPublic = (key: string) => key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_");
+  // Load `.env` and `.env.local` from workspace ancestors (up to 2 levels) then `root`, overridden by `process.env` and `extra`.
+  const dirs: string[] = [];
+  let cur = root;
+  for (let i = 0; i < 3; i++) {
+    dirs.unshift(cur);
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  for (const dir of dirs) {
+    for (const name of [".env", ".env.local"]) {
+      for (const [key, value] of Object.entries(parseDotEnvFile(join(dir, name)))) {
+        if (isPublic(key)) out[key] = value;
+      }
+    }
+  }
   for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_")) out[key] = value;
+    if (value !== undefined && isPublic(key)) out[key] = value;
   }
   if (extra) {
     for (const [key, value] of Object.entries(extra)) out[key] = value;
@@ -155,7 +191,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
     liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection),
     expoCryptoShim,
-    publicEnv: collectPublicEnv(options.env),
+    publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
     resetCache: options.resetCache ?? false,
     entryFile: options.entryFile,

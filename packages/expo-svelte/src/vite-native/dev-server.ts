@@ -14,6 +14,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
+import { pathToFileURL } from "node:url";
 import type { Plugin, ViteDevServer } from "vite";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { discoverAsset } from "./assets.ts";
@@ -402,7 +403,14 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
   let createServer: typeof import("vite").createServer;
   try {
-    ({ createServer } = await import("vite"));
+    let loaded: typeof import("vite") | undefined;
+    try {
+      const viteEntry = createRequire(join(root, "package.json")).resolve("vite");
+      loaded = (await import(pathToFileURL(viteEntry).href)) as typeof import("vite");
+    } catch {
+      loaded = await import("vite");
+    }
+    createServer = loaded.createServer;
   } finally {
     if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
   }

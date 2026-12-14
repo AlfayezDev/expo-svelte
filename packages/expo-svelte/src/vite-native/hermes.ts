@@ -10,8 +10,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
-import { rolldown, type Plugin as RolldownPlugin } from "rolldown";
+import type { Plugin as RolldownPlugin } from "rolldown";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { writeReleaseAssets, type DiscoveredAsset } from "./assets.ts";
 import { resolveNativeOptions, type ViteNativeOptions } from "./options.ts";
@@ -142,6 +143,35 @@ export function patchRolldownCopyPropsForHermes(code: string): string {
   return patched;
 }
 
+/**
+ * Loads `rolldown` lazily from the project, from Vite 8's own dependency tree (critical under strict pnpm
+ * where `rolldown` is a dep of `vite` rather than a direct dep of the app), or from `expo-svelte`.
+ */
+async function loadRolldown(projectRoot: string): Promise<typeof import("rolldown").rolldown> {
+  const tryLoadFrom = async (anchor: string): Promise<typeof import("rolldown").rolldown | undefined> => {
+    try {
+      const req = createRequire(anchor);
+      const entry = req.resolve("rolldown");
+      const mod = (await import(pathToFileURL(entry).href)) as { rolldown?: typeof import("rolldown").rolldown };
+      return mod.rolldown;
+    } catch {
+      return undefined;
+    }
+  };
+  const projectPkg = join(projectRoot, "package.json");
+  const fromProject = await tryLoadFrom(projectPkg);
+  if (fromProject) return fromProject;
+  try {
+    const vitePkg = createRequire(projectPkg).resolve("vite/package.json");
+    const fromVite = await tryLoadFrom(vitePkg);
+    if (fromVite) return fromVite;
+  } catch { /* try next */ }
+  const fromSelf = await tryLoadFrom(import.meta.url);
+  if (fromSelf) return fromSelf;
+  const direct = await import("rolldown");
+  return direct.rolldown;
+}
+
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   const options = resolveNativeOptions(input);
@@ -177,6 +207,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const minify = input.minify ?? !options.dev;
 
   const tBundle0 = performance.now();
+  const rolldown = await loadRolldown(options.root);
   const bundle = await rolldown({
     input: entryInput,
     cwd: options.root,

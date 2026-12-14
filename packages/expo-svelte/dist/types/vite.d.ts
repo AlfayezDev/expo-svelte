@@ -1,24 +1,36 @@
 /// <reference path="./kit/modules.d.ts" />
 import type { PluginOption } from "vite";
+import { type BundlerKind } from "./vite-native/detect-bundler.js";
 import type { sveltekit } from "@sveltejs/kit/vite";
-export declare function expoSvelte(options?: {
+export type ExpoSvelteViteOptions = {
     target?: "web" | "native";
     platform?: "android" | "ios";
+    /** Native bundler backend (`"vite"` or `"metro"`). Defaults to `"vite"` when no `metro.config.*` is present. */
+    bundler?: BundlerKind;
+    /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
+    css?: string;
     /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
     variant?: string;
     /**
      * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
-     * so one `.svelte` file means the same in the browser and on the device. Svelte libraries below `node_modules` keep Svelte's own default (runes inferred per file), and the library's own
-     * components are always runes. `false` is for an app that is migrating legacy components: nothing is forced and Svelte infers the mode of each file. Web target: handed to SvelteKit as
-     * `dynamicCompileOptions` (the app's own `kit.compilerOptions.runes` and `kit.dynamicCompileOptions` still win). Native target: the Metro that runs the export gets it in the environment, and
-     * `withExpoSvelte(config, { runes })` in the app's `metro.config` wins over it.
+     * so one `.svelte` file means the same in the browser and on the device.
      */
     runes?: boolean;
     /**
-     * Experimental: Svelte's async mode (`experimental.async`), for `router.prepare` and for `await` in `$derived`, the markup and the top of a component. Default `false`. Native target: the Metro that
-     * runs the export gets it in the environment (`withExpoSvelte(config, { async })` in the app's `metro.config` wins over it); see `ExpoSvelteMetroOptions.async`. Web target: added to the
-     * compiler options handed to SvelteKit, under the app's own `kit.compilerOptions.experimental` (which wins), so one `.svelte` file compiles the same way on both targets.
+     * Experimental: Svelte's async mode (`experimental.async`), for `router.prepare` and for `await` in `$derived`, the markup and the top of a component. Default `false`.
      */
     async?: boolean;
-    kit?: Parameters<typeof sveltekit>[0];
-}): PluginOption;
+    /**
+     * SvelteKit plugin options (wrapper mode), or `false` when `sveltekit()` is already listed as a peer plugin
+     * in `vite.config.ts` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`). Auto-detected when omitted.
+     */
+    kit?: Parameters<typeof sveltekit>[0] | false;
+};
+/**
+ * Vite plugin for `expo-svelte`.
+ *
+ * Works cleanly as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
+ * with zero `mode === "native"` branching and zero `metro.config.*`, while remaining 100% backwards-compatible with
+ * `expoSvelte({ kit })` and `expoSvelte({ target: "native", platform })`.
+ */
+export declare function expoSvelte(options?: ExpoSvelteViteOptions): PluginOption;
