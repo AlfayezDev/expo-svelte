@@ -4,6 +4,14 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.15 - 2026-12-14
+
+### Changed
+
+- **Vite 8 (Rolldown + `hermesc`) native bundler replaces Metro.** `expoSvelte()` works as a peer Vite plugin alongside `tailwindcss()` and `sveltekit()` in `vite.config.ts` with no `metro.config.cjs` or `babel.config.cjs` required. `expo-svelte dev` serves native bundles, dev source maps, and live WebSocket HMR directly from Vite 8, while `expo-svelte bundle` compiles release bundles and Hermes bytecode (`.hbc`) and is wired into Gradle and Xcode release builds by the Expo config plugin. Platform resolution covers `.ios.*` / `.android.*` / `.native.*` files (including exact-case checks on case-insensitive macOS APFS and Windows NTFS filesystems), CJS/ESM interop, Flow/JSX stripping, scaled native assets, and `package.json` `"react-native"` / `"browser"` alias remaps.
+- **Expo SDK 59, React Native 0.89.0, React 19.3.1, Svelte 5.61.0, SvelteKit 3.5.2, and Vite 8.4.2.** Updated peer dependencies, managed patches (`@sveltejs/kit@3.5.2`, `expo-modules-core@59.0.1`), Android `MainActivity`/JNI/`PropsEncoder` integration for RN 0.89, and vendored native packages (`react-native-reanimated` 4.8.1, `react-native-worklets` 0.14.1, `react-native-gesture-handler` 3.5.1, `react-native-svg` 15.16.2, `react-native-nitro-modules` 0.37.2, `react-native-quick-crypto` 1.1.11, `react-native-quick-base64` 3.0.3, `hermes-intl` 0.5.0, and the optional view libraries).
+- **Removed Metro runtime & trimmed package footprint.** Removed the `./metro` and `./transformer` entrypoints, Metro-only watcher/stub helpers, unused runtime dependencies (`@egjs/hammerjs`, `hoist-non-react-statics`, `warn-once`), and `vendor/**/*.map` source maps from the published tarball, and enabled ESM chunk splitting for `dist/node/`.
+
 ## 0.4.0-rc.14 - 2026-11-27
 
 ### Changed
