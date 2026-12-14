@@ -123,6 +123,25 @@ export function compileToHermesBytecode(params: {
   return { hermescMs, hbcBytes: statSync(params.hbcPath).size };
 }
 
+const ROLLDOWN_COPY_PROPS_RE =
+  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+const UNSAFE_ROLLDOWN_COPY_PROPS_RE =
+  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
+
+/**
+ * Patches Rolldown's runtime `__copyProps` helper (including any renamed loop/object identifiers like `key2`)
+ * so Hermes (which does not enable `-Xes6-block-scoping` by default) captures each export key in its own
+ * function environment instead of sharing one `let key` slot.
+ */
+export function patchRolldownCopyPropsForHermes(code: string): string {
+  if (!code.includes("var __copyProps")) return code;
+  const patched = code.replace(ROLLDOWN_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_ROLLDOWN_COPY_PROPS_RE.test(patched)) {
+    throw new Error("expo-svelte: failed to patch Rolldown __copyProps for Hermes block-scoping safety");
+  }
+  return patched;
+}
+
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   const options = resolveNativeOptions(input);
@@ -143,6 +162,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const define: Record<string, string> = {
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
+    "process.env.EXPO_OS": JSON.stringify(options.platform),
     "global": "globalThis",
   };
   for (const [key, value] of Object.entries(options.publicEnv)) {
@@ -179,6 +199,13 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       ...(input.plugins ?? []),
       resolvePlugin as unknown as RolldownPlugin,
       ...(transformPlugins as unknown as RolldownPlugin[]),
+      {
+        name: "expo-svelte:hermes-copy-props",
+        renderChunk(code) {
+          const patched = patchRolldownCopyPropsForHermes(code);
+          return patched === code ? null : { code: patched, map: null };
+        },
+      } as RolldownPlugin,
     ],
     onwarn(warning, defaultHandler) {
       // Suppress expected circular-dependency / eval / directive / empty TS-declaration shims in third-party RN/Expo libs.

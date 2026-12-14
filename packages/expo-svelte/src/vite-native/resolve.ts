@@ -135,7 +135,12 @@ function generateVirtualHooks(options: ResolvedNativeOptions): string {
 }
 
 function generateVirtualEntry(options: ResolvedNativeOptions): string {
-  const prelude = `import { createFabricApp, remountSurfaces } from "expo-svelte/app";\nimport ${JSON.stringify(VIRTUAL_HOOKS)};\n`;
+  // Match Metro's `getPolyfills()` (`@react-native/js-polyfills`): install native console hook and
+  // `globalThis.ErrorUtils` BEFORE `expo-svelte/app` (`init.ts`) runs.
+  const polyfills =
+    `import "@react-native/js-polyfills/console.js";\n`
+    + `import "@react-native/js-polyfills/error-guard.js";\n`;
+  const prelude = `${polyfills}import { createFabricApp, remountSurfaces } from "expo-svelte/app";\nimport "expo-svelte/hooks";\n`;
   const hot = options.dev
     ? `if (import.meta.hot) import.meta.hot.accept(() => remountSurfaces());\n`
     : "";
@@ -352,6 +357,25 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
       if (moduleName === "esm-env") return sourceFile("environment.ts");
 
+      // Under Vite dev, replace RN/Expo Metro HMRClient with our lightweight zero-metro-runtime Vite HMR client.
+      if (
+        options.dev
+        && (moduleName === "react-native/Libraries/Utilities/HMRClient"
+          || moduleName === "react-native/Libraries/Utilities/HMRClient.js"
+          || moduleName === "@expo/metro/metro-runtime/modules/HMRClient"
+          || moduleName === "metro-runtime/src/modules/HMRClient")
+      ) {
+        return sourceFile("fabric/vite-hmr-client.ts");
+      }
+
+      // `@react-native/js-polyfills/*` (console.js, error-guard.js) is a dependency of `react-native`:
+      // resolve from `react-native/package.json` so strict pnpm layouts always find it.
+      if (moduleName.startsWith("@react-native/js-polyfills/")) {
+        const rnReq = createRequire(join(reactNativeRoot, "package.json"));
+        try { return rnReq.resolve(moduleName); }
+        catch { return requireFromApp.resolve(moduleName); }
+      }
+
       // Direct React Native deep paths (`react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`):
       // resolve with platform extensions first AND avoid RN 0.89 private `exports` fallback warnings.
       if (moduleName === "react-native/asset-registry") {
@@ -410,16 +434,43 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       // resolve from `options.root/package.json` first so the bundle keeps one single copy of `react-native`, `expo`, `svelte`, etc.
       const isBare = !moduleName.startsWith(".") && !isAbsolute(moduleName) && !moduleName.startsWith("#") && !moduleName.startsWith("$");
       let resolved: Awaited<ReturnType<typeof this.resolve>> = null;
-      if (isBare && effectiveImporter && !effectiveImporter.startsWith("\0")) {
-        const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
-        const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
-        const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
-        if (outsideApp && !inNodeModules) {
+      if (isBare) {
+        if (!effectiveImporter || effectiveImporter.startsWith("\0")) {
           resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
+        } else {
+          const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
+          const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
+          const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
+          if (outsideApp && !inNodeModules) {
+            resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
+          }
         }
       }
       if (!resolved) {
         resolved = await this.resolve(moduleName, effectiveImporter, { ...resolveOpts, skipSelf: true });
+      }
+      if (!resolved || resolved.external) {
+        // Vite's `consumer: "server"` marks Node builtin names (`string_decoder`, `events`, `util`) as `external: true`.
+        // On Hermes there are no Node builtins: resolve the npm polyfill package (trailing `/` bypasses Node builtins).
+        if (isBare) {
+          const pkgReqFromPkg = createRequire(join(packageRoot, "package.json"));
+          for (const candidate of [`${moduleName}/`, moduleName]) {
+            for (const req of [
+              ...(effectiveImporter && !effectiveImporter.startsWith("\0") ? [createRequire(effectiveImporter)] : []),
+              requireFromApp,
+              pkgReqFromPkg,
+            ]) {
+              try {
+                const hit = req.resolve(candidate);
+                if (isAbsolute(hit)) {
+                  resolved = { id: hit, external: false } as Awaited<ReturnType<typeof this.resolve>>;
+                  break;
+                }
+              } catch { /* try next resolver */ }
+            }
+            if (resolved && !resolved.external) break;
+          }
+        }
       }
       if (!resolved || resolved.external) return resolved;
 
@@ -466,6 +517,9 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
 
       // Renderer stubs, lean imports, and InitializeCore -> init.ts.
+      if (options.dev && finalPath.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
+        return sourceFile("fabric/vite-hmr-client.ts");
+      }
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;
 

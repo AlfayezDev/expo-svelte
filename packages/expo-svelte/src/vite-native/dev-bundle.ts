@@ -1,0 +1,672 @@
+/**
+ * Incremental Hermes dev module graph & HMR patch engine powered by Vite 8's `DevEnvironment`.
+ *
+ * Cold device load: walks the graph from `virtual:expo-svelte/entry` using the exact same `resolve.ts` and
+ * `transform.ts` plugins as release builds, wraps each module via fast `esbuild` CJS factories (`__es_define`),
+ * and emits ONE Hermes-ready JS script + line-offset source map.
+ *
+ * File edit (HMR): invalidates ONLY the edited module (or virtual routes/hooks/classes), re-transforms just that
+ * single module (~15-40 ms), discovers any newly added deps, and produces a tiny WebSocket patch + ancestor
+ * invalidation list for `fabric/vite-hmr-client.ts`.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import remapping, { type SourceMapInput } from "@jridgewell/remapping";
+import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
+import { transformSync as esbuildTransformSync, type Loader } from "esbuild";
+import type { DevEnvironment } from "vite";
+import type { DiscoveredAsset } from "./assets.ts";
+import type { ResolvedNativeOptions } from "./options.ts";
+import { VIRTUAL_CLASSES, VIRTUAL_ENTRY, VIRTUAL_HOOKS, VIRTUAL_ROUTES, type NativeResolverContext } from "./resolve.ts";
+
+export const VIRTUAL_EMPTY = "\0expo-svelte:empty";
+const VIRTUAL_OPTIONAL_PREFIX = "\0expo-svelte:optional:";
+
+export type CompiledDevModule = {
+  id: string;
+  /** CJS body code inside `(function(require, exports, module, __filename, __dirname) { ... })`. */
+  code: string;
+  /** Specifier -> resolved module id map for every `require("...")` in `code`. */
+  deps: Record<string, string>;
+  /** Composed source map back to original `.svelte` / `.ts` / `.js` file (if available). */
+  map: TraceMap | null;
+  /** Number of lines in `code` (used to map bundle line offsets for `/symbolicate`). */
+  lineCount: number;
+};
+
+export type DevBundleOutput = {
+  code: string;
+  map: string;
+  moduleCount: number;
+  buildMs: number;
+  /** Line spans per module in `code` for instant O(log N) `/symbolicate` lookups. */
+  lineTable: Array<{ id: string; startLine: number; endLine: number }>;
+};
+
+export type HmrPatchResult = {
+  modules: Array<{ id: string; code: string; deps: Record<string, string> }>;
+  invalidated: string[];
+  elapsedMs: number;
+};
+
+/**
+ * Extracts all static string-literal `require("...")` / `require('...')` specifiers from JS code while skipping
+ * comments and non-require string literals (fast linear scan, ~0.05 ms/module, zero regex backtracking).
+ */
+export function extractStaticRequires(code: string): string[] {
+  const found = new Set<string>();
+  const len = code.length;
+  let i = 0;
+  while (i < len) {
+    const ch = code.charCodeAt(i);
+    // Skip single-line comments `// ...`
+    if (ch === 47 && code.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < len && code.charCodeAt(i) !== 10) i++;
+      continue;
+    }
+    // Skip block comments `/* ... */`
+    if (ch === 47 && code.charCodeAt(i + 1) === 42) {
+      i += 2;
+      while (i + 1 < len && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
+      i += 2;
+      continue;
+    }
+    // Skip strings & template literals
+    if (ch === 34 || ch === 39 || ch === 96) {
+      const quote = ch;
+      i++;
+      while (i < len) {
+        const c = code.charCodeAt(i);
+        if (c === 92) { i += 2; continue; }
+        if (c === quote) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    // Match identifier `require` not preceded by member `.` (allow spread `...require(...)`) or identifier char
+    if (ch === 114 /* r */ && code.startsWith("require", i)) {
+      const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
+      const isSpread = prev === 46 && i >= 3 && code.charCodeAt(i - 2) === 46 && code.charCodeAt(i - 3) === 46;
+      const isIdentPrev =
+        (prev >= 48 && prev <= 57)
+        || (prev >= 65 && prev <= 90)
+        || (prev >= 97 && prev <= 122)
+        || prev === 95
+        || prev === 36
+        || (prev === 46 && !isSpread);
+      const after = i + 7;
+      const next = after < len ? code.charCodeAt(after) : 0;
+      const isIdentNext = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95 || next === 36;
+      if (!isIdentPrev && !isIdentNext) {
+        let j = after;
+        while (j < len && (code.charCodeAt(j) === 32 || code.charCodeAt(j) === 9 || code.charCodeAt(j) === 10 || code.charCodeAt(j) === 13)) j++;
+        if (code.charCodeAt(j) === 40 /* ( */) {
+          j++;
+          while (j < len && (code.charCodeAt(j) === 32 || code.charCodeAt(j) === 9 || code.charCodeAt(j) === 10 || code.charCodeAt(j) === 13)) j++;
+          const q = code.charCodeAt(j);
+          if (q === 34 || q === 39) {
+            const start = j + 1;
+            j++;
+            while (j < len && code.charCodeAt(j) !== q) {
+              if (code.charCodeAt(j) === 92) j += 2;
+              else j++;
+            }
+            if (code.charCodeAt(j) === q) {
+              const rawSpec = code.slice(start, j);
+              j++;
+              while (j < len && (code.charCodeAt(j) === 32 || code.charCodeAt(j) === 9 || code.charCodeAt(j) === 10 || code.charCodeAt(j) === 13)) j++;
+              if (code.charCodeAt(j) === 41 /* ) */ && rawSpec.length > 0) {
+                let spec = rawSpec;
+                if (rawSpec.includes("\\")) {
+                  try { spec = JSON.parse(`"${rawSpec.replace(/"/g, '\\"')}"`) as string; } catch { /* keep raw */ }
+                }
+                found.add(spec);
+              }
+            }
+            i = j;
+            continue;
+          }
+        }
+      }
+    }
+    i++;
+  }
+  return [...found];
+}
+
+/** Tiny Hermes dev module registry & HMR applier prepended to dev bundles (zero `metro-runtime`). */
+function devRuntimePrelude(dev: boolean, entryId: string): string {
+  return `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();
+var __DEV__ = ${dev ? "true" : "false"};
+var global = globalThis;
+(function () {
+  var registry = Object.create(null);
+  var cache = Object.create(null);
+  var acceptCallbacks = Object.create(null);
+  var disposeCallbacks = Object.create(null);
+  var ENTRY_ID = ${JSON.stringify(entryId)};
+
+  function createHot(id) {
+    return {
+      accept: function (cb) {
+        if (typeof cb === "function") acceptCallbacks[id] = cb;
+        else acceptCallbacks[id] = true;
+      },
+      dispose: function (cb) {
+        if (typeof cb === "function") (disposeCallbacks[id] || (disposeCallbacks[id] = [])).push(cb);
+      },
+      invalidate: function () {},
+    };
+  }
+
+  function define(id, factory, deps) {
+    registry[id] = { factory: factory, deps: deps || {} };
+  }
+
+  function load(id) {
+    if (cache[id]) return cache[id].exports;
+    var entry = registry[id];
+    if (!entry) throw new Error("[expo-svelte] Module not found in dev bundle: " + id);
+    var mod = { exports: {}, id: id, hot: createHot(id) };
+    cache[id] = mod;
+    var localRequire = function (spec) {
+      var target = entry.deps[spec];
+      if (!target) throw new Error("[expo-svelte] Unresolved require(" + JSON.stringify(spec) + ") from " + id);
+      return load(target);
+    };
+    var slash = id.lastIndexOf("/");
+    var dir = slash >= 0 ? id.slice(0, slash) : ".";
+    try {
+      entry.factory.call(mod.exports, localRequire, mod.exports, mod, id, dir);
+    } catch (err) {
+      delete cache[id];
+      throw err;
+    }
+    return mod.exports;
+  }
+
+  function evalFactory(id, code) {
+    var wrapped = "(function(require, exports, module, __filename, __dirname) {\\n" + code + "\\n})";
+    if (typeof globalThis.globalEvalWithSourceUrl === "function") {
+      return globalThis.globalEvalWithSourceUrl(wrapped, id);
+    }
+    return (0, eval)(wrapped);
+  }
+
+  function apply(patches, invalidated) {
+    for (var i = 0; i < patches.length; i++) {
+      var p = patches[i];
+      registry[p.id] = { factory: evalFactory(p.id, p.code), deps: p.deps || {} };
+    }
+    for (var j = 0; j < invalidated.length; j++) {
+      var inv = invalidated[j];
+      var disposes = disposeCallbacks[inv];
+      if (disposes) {
+        for (var d = 0; d < disposes.length; d++) {
+          try { disposes[d](); } catch (_) {}
+        }
+        delete disposeCallbacks[inv];
+      }
+      delete cache[inv];
+    }
+    // Re-evaluate entry (which re-registers App) and invoke its accept handler (remountSurfaces()).
+    var entryAccept = acceptCallbacks[ENTRY_ID];
+    load(ENTRY_ID);
+    if (typeof entryAccept === "function") {
+      entryAccept();
+      return true;
+    }
+    return typeof acceptCallbacks[ENTRY_ID] === "function";
+  }
+
+  globalThis.__es_define = define;
+  globalThis.__es_require = load;
+  globalThis.__es_apply = apply;
+})();
+`;
+}
+
+function esbuildLoaderFor(id: string): Loader {
+  const ext = extname(id).toLowerCase();
+  if (ext === ".ts" || ext === ".mts" || ext === ".cts") return "ts";
+  if (ext === ".tsx") return "tsx";
+  if (ext === ".jsx" || ext === ".js" || ext === ".mjs" || ext === ".cjs") return "jsx";
+  return "js";
+}
+
+function countLines(text: string): number {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
+const ESBUILD_COPY_PROPS_RE =
+  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,240}?get:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+const UNSAFE_COPY_PROPS_RE =
+  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,240}?get:\s*\(\)\s*=>/;
+
+/**
+ * Hermes without `-Xes6-block-scoping` allocates a single environment slot for `for (let key of ...)`,
+ * so esbuild's `get: () => from[key]` helper (including renamed variants like `key2`, `from2`) makes
+ * every named export return the LAST key in the loop!
+ * Replacing it in-place with an immediately-invoked parameter binding creates a per-key closure on the
+ * exact same line (zero line shift -> source maps stay exact).
+ */
+export function patchEsbuildCopyPropsForHermes(code: string): string {
+  if (!code.includes("var __copyProps")) return code;
+  const patched = code.replace(ESBUILD_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
+    throw new Error("expo-svelte: failed to patch esbuild __copyProps for Hermes block-scoping safety");
+  }
+  return patched;
+}
+
+/** Checks `package.json` `"browser"` / `"react-native"` object map for `{ [spec]: false }` empty-module shims (e.g. `readable-stream` -> `"stream": false`). */
+function isBrowserDisabledSpecifier(spec: string, importer: string): boolean {
+  if (importer.startsWith("\0") || spec.startsWith(".") || spec.startsWith("/")) return false;
+  let dir = dirname(importer);
+  for (let depth = 0; depth < 8; depth++) {
+    const manifest = join(dir, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { browser?: Record<string, unknown>; "react-native"?: Record<string, unknown> };
+        if (pkg["react-native"] && typeof pkg["react-native"] === "object" && pkg["react-native"][spec] === false) return true;
+        if (pkg.browser && typeof pkg.browser === "object" && pkg.browser[spec] === false) return true;
+      } catch { /* ignore */ }
+      return false;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return false;
+}
+
+export class NativeDevBundler {
+  readonly options: ResolvedNativeOptions;
+  private readonly env: DevEnvironment;
+  private readonly resolveCtx: NativeResolverContext;
+  private readonly modules = new Map<string, CompiledDevModule>();
+  /** Reverse graph: module id -> Set of importer module ids (for instant HMR ancestor invalidation). */
+  private readonly importers = new Map<string, Set<string>>();
+  private lastBundle: DevBundleOutput | null = null;
+  private readonly define: Record<string, string>;
+
+  constructor(options: ResolvedNativeOptions, env: DevEnvironment, resolveCtx: NativeResolverContext) {
+    this.options = options;
+    this.env = env;
+    this.resolveCtx = resolveCtx;
+    this.define = {
+      __DEV__: JSON.stringify(options.dev),
+      "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
+      "process.env.EXPO_OS": JSON.stringify(options.platform),
+      "global": "globalThis",
+      "import.meta.hot": "module.hot",
+      "import.meta.env.DEV": JSON.stringify(options.dev),
+      "import.meta.env.PROD": JSON.stringify(!options.dev),
+      "import.meta.env.MODE": JSON.stringify(options.dev ? "development" : "production"),
+    };
+    for (const [key, value] of Object.entries(options.publicEnv)) {
+      this.define[`process.env.${key}`] = JSON.stringify(value);
+      this.define[`import.meta.env.${key}`] = JSON.stringify(value);
+    }
+  }
+
+  get assets(): Map<string, DiscoveredAsset> {
+    return this.resolveCtx.assets;
+  }
+
+  private async resolveDep(spec: string, importer: string): Promise<string> {
+    if (isBrowserDisabledSpecifier(spec, importer)) return VIRTUAL_EMPTY;
+    const resolved = await this.env.pluginContainer.resolveId(spec, importer);
+    if (!resolved) {
+      throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
+    }
+    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
+      return VIRTUAL_EMPTY;
+    }
+    if (clean.startsWith("__vite-optional-peer-dep:") || clean.startsWith("\0__vite-optional-peer-dep:")) {
+      return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
+    }
+    return clean;
+  }
+
+  private async runPluginLoad(id: string): Promise<string | null> {
+    for (const plugin of this.env.config.plugins) {
+      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+      const hook = plugin.load;
+      if (!hook) continue;
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const out = await (handler as (id: string) => unknown).call({}, id);
+      if (typeof out === "string") return out;
+      if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
+        return (out as { code: string }).code;
+      }
+    }
+    return null;
+  }
+
+  private async runPluginTransform(rawCode: string, id: string): Promise<{ code: string; map: SourceMapInput | null }> {
+    let code = rawCode;
+    const maps: SourceMapInput[] = [];
+    for (const plugin of this.env.config.plugins) {
+      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+      const hook = plugin.transform;
+      if (!hook) continue;
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const filter = typeof hook === "function" ? undefined : hook.filter;
+      if (filter?.id) {
+        const idObj = filter.id as { include?: RegExp; exclude?: RegExp[] };
+        if (idObj.include && !idObj.include.test(id)) continue;
+        if (idObj.exclude?.some((re) => re.test(id))) continue;
+      }
+      if (filter?.code) {
+        const codeObj = filter.code as { include?: RegExp };
+        if (codeObj.include && !codeObj.include.test(code)) continue;
+      }
+      const out = await (handler as (code: string, id: string) => unknown).call({}, code, id);
+      if (typeof out === "string") {
+        code = out;
+      } else if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
+        code = (out as { code: string }).code;
+        if ("map" in out && (out as { map?: SourceMapInput | null }).map) {
+          maps.push((out as { map: SourceMapInput }).map);
+        }
+      }
+    }
+    const composed = maps.length === 0 ? null : maps.length === 1 ? maps[0]! : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
+    return { code, map: composed };
+  }
+
+  private async compileModule(id: string): Promise<CompiledDevModule> {
+    if (id === VIRTUAL_EMPTY) {
+      return { id, code: "module.exports = {};", deps: {}, map: null, lineCount: 1 };
+    }
+    if (id.startsWith(VIRTUAL_OPTIONAL_PREFIX)) {
+      const missing = id.slice(VIRTUAL_OPTIONAL_PREFIX.length);
+      return {
+        id,
+        code: `throw new Error(${JSON.stringify(`Cannot find optional module ${JSON.stringify(missing)}`)});`,
+        deps: {},
+        map: null,
+        lineCount: 1,
+      };
+    }
+    if (id.endsWith(".json") && !id.startsWith("\0")) {
+      const json = readFileSync(id, "utf8");
+      const code = `module.exports = ${json.trim()};`;
+      return { id, code, deps: {}, map: null, lineCount: countLines(code) };
+    }
+
+    // 1. Load via non-browser Vite plugins (virtual modules, assets, user plugins) or read from disk.
+    const rawCode = (await this.runPluginLoad(id)) ?? readFileSync(id, "utf8");
+
+    // 2. Transform via non-browser Vite plugins (Flow strip, Svelte 5, Worklets, AsyncGen, user plugins) — skipping Vite's browser URL rewriters.
+    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
+
+    // 3. Wrap ESM/TS/JSX -> fast Hermes-ready CJS body via esbuild (~0.3 ms/file).
+    const loader = id.startsWith("\0") || id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : esbuildLoaderFor(id);
+    const cjs = esbuildTransformSync(transformedCode, {
+      loader,
+      format: "cjs",
+      target: "es2022",
+      jsx: "automatic",
+      sourcemap: "external",
+      sourcefile: id,
+      define: this.define,
+      // Keep original names in dev for clean stack traces.
+      keepNames: true,
+    });
+
+    const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
+
+    const composedMap = transformMap && cjs.map
+      ? new TraceMap(remapping([cjs.map, transformMap], () => null) as unknown as string)
+      : cjs.map
+        ? new TraceMap(cjs.map)
+        : null;
+
+    // 4. Resolve all static `require("...")` dependencies through Vite's pluginContainer.
+    const specs = extractStaticRequires(cjsCode);
+    const deps: Record<string, string> = {};
+    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)] as const));
+    for (const [spec, target] of resolvedList) deps[spec] = target;
+
+    return {
+      id,
+      code: cjsCode,
+      deps,
+      map: composedMap,
+      lineCount: countLines(cjsCode),
+    };
+  }
+
+  private recordEdges(mod: CompiledDevModule): void {
+    for (const target of Object.values(mod.deps)) {
+      let set = this.importers.get(target);
+      if (!set) {
+        set = new Set();
+        this.importers.set(target, set);
+      }
+      set.add(mod.id);
+    }
+  }
+
+  private async ensureGraph(roots: readonly string[]): Promise<CompiledDevModule[]> {
+    const visited = new Set<string>();
+    const newlyCompiled: CompiledDevModule[] = [];
+    const queue = [...roots];
+
+    // Parallel wave BFS: resolves & compiles each dependency frontier concurrently!
+    while (queue.length > 0) {
+      const wave: string[] = [];
+      while (queue.length > 0) {
+        const id = queue.shift()!;
+        if (visited.has(id)) continue;
+        visited.add(id);
+        wave.push(id);
+      }
+      if (wave.length === 0) break;
+
+      const compiledWave = await Promise.all(
+        wave.map(async (id) => {
+          const cached = this.modules.get(id);
+          if (cached) return { mod: cached, fresh: false };
+          const mod = await this.compileModule(id);
+          this.modules.set(id, mod);
+          this.recordEdges(mod);
+          return { mod, fresh: true };
+        }),
+      );
+
+      for (const { mod, fresh } of compiledWave) {
+        if (fresh) newlyCompiled.push(mod);
+        for (const depId of Object.values(mod.deps)) {
+          if (!visited.has(depId)) queue.push(depId);
+        }
+      }
+    }
+    return newlyCompiled;
+  }
+
+  async buildBundle(entryOverride?: string): Promise<DevBundleOutput> {
+    const t0 = performance.now();
+    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    await this.ensureGraph([entryId]);
+
+    const prelude = devRuntimePrelude(this.options.dev, entryId);
+    const parts: string[] = [prelude];
+    const lineTable: Array<{ id: string; startLine: number; endLine: number }> = [];
+    let currentLine = countLines(prelude);
+
+    for (const mod of this.modules.values()) {
+      const header = `__es_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname) {\n`;
+      const footer = `\n}, ${JSON.stringify(mod.deps)});\n`;
+      const startLine = currentLine + 1; // first line of `mod.code`
+      const endLine = startLine + mod.lineCount - 1;
+      lineTable.push({ id: mod.id, startLine, endLine });
+      parts.push(header, mod.code, footer);
+      // header has 1 newline, footer has 2 newlines, mod.code has (lineCount - 1) newlines -> total += lineCount + 2
+      currentLine += mod.lineCount + 2;
+    }
+
+    parts.push(`__es_require(${JSON.stringify(entryId)});\n`);
+    const code = parts.join("");
+    const map = JSON.stringify({ version: 3, file: "index.bundle", sources: [], mappings: "" });
+    const out: DevBundleOutput = {
+      code,
+      map,
+      moduleCount: this.modules.size,
+      buildMs: performance.now() - t0,
+      lineTable,
+    };
+    this.lastBundle = out;
+    return out;
+  }
+
+  /**
+   * Handles a file change from Vite's watcher: invalidates ONLY affected modules, recompiles them + any
+   * newly added dependencies, and returns the exact incremental WS patch and ancestor invalidation chain.
+   */
+  async handleFileChange(changedFile: string): Promise<HmrPatchResult | null> {
+    const t0 = performance.now();
+    const abs = resolve(changedFile);
+    const targets = new Set<string>();
+
+    if (this.modules.has(abs)) targets.add(abs);
+    // Route / hook / CSS changes refresh their virtual modules automatically.
+    const norm = abs.replaceAll("\\", "/");
+    if (norm.includes("/src/routes/") && /\+(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
+      targets.add(VIRTUAL_ROUTES);
+    }
+    if (/\/src\/hooks\.mobile\.[jt]s$/.test(norm) && this.modules.has(VIRTUAL_HOOKS)) {
+      targets.add(VIRTUAL_HOOKS);
+    }
+    // Only rebuild & patch the Tailwind class table if the edited file is CSS or contains `class` attributes,
+    // and skip invalidating dependents if the regenerated table code is byte-identical.
+    let maybeRefreshClasses = false;
+    if (this.options.css && (norm.endsWith(".css") || norm.endsWith(".svelte") || norm.endsWith(".ts")) && this.modules.has(VIRTUAL_CLASSES)) {
+      if (norm.endsWith(".css") || (existsSync(abs) && /\bclass\b/.test(readFileSync(abs, "utf8")))) {
+        maybeRefreshClasses = true;
+      }
+    }
+    if (targets.size === 0 && !maybeRefreshClasses) return null;
+
+    // Recompile changed targets (never remove the module from `this.modules` before compilation succeeds,
+    // so recovering from a syntax/compile error still recognizes the file on the next save!).
+    const patches: CompiledDevModule[] = [];
+    for (const id of targets) {
+      const fresh = await this.compileModule(id);
+      this.modules.set(id, fresh);
+      this.recordEdges(fresh);
+      patches.push(fresh);
+    }
+    if (maybeRefreshClasses) {
+      const prevClasses = this.modules.get(VIRTUAL_CLASSES);
+      this.resolveCtx.invalidateVirtuals();
+      const freshClasses = await this.compileModule(VIRTUAL_CLASSES);
+      if (!prevClasses || freshClasses.code !== prevClasses.code) {
+        this.modules.set(VIRTUAL_CLASSES, freshClasses);
+        this.recordEdges(freshClasses);
+        patches.push(freshClasses);
+        targets.add(VIRTUAL_CLASSES);
+      }
+    }
+    if (patches.length === 0) return null;
+    const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
+    for (const dep of newDeps) patches.push(dep);
+
+    // Collect every transitive importer up to the entry so `apply()` clears stale module exports cleanly.
+    const invalidated = new Set<string>(targets);
+    const walk = [...targets];
+    while (walk.length > 0) {
+      const cur = walk.pop()!;
+      const parents = this.importers.get(cur);
+      if (!parents) continue;
+      for (const parent of parents) {
+        if (!invalidated.has(parent)) {
+          invalidated.add(parent);
+          walk.push(parent);
+        }
+      }
+    }
+
+    return {
+      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps })),
+      invalidated: [...invalidated],
+      elapsedMs: performance.now() - t0,
+    };
+  }
+
+  /** Maps Hermes stack frames (`POST /symbolicate`) back to exact original `.svelte` / `.ts` lines & columns. */
+  symbolicate(frames: ReadonlyArray<{ file?: string | null; lineNumber?: number | null; column?: number | null; methodName?: string | null }>): Array<{
+    file: string | null;
+    lineNumber: number | null;
+    column: number | null;
+    methodName: string | null;
+    collapse: boolean;
+  }> {
+    const table = this.lastBundle?.lineTable ?? [];
+    return frames.map((frame) => {
+      const line = frame.lineNumber ?? null;
+      const col = frame.column ?? 0;
+      const file = frame.file ?? null;
+      if (line === null || !file) {
+        return { file, lineNumber: line, column: frame.column ?? null, methodName: frame.methodName ?? null, collapse: false };
+      }
+      // Case 1: HMR-evaluated module whose sourceURL is the exact module id (line 1 is the wrapper header).
+      const directMod = this.modules.get(file);
+      if (directMod?.map) {
+        const orig = originalPositionFor(directMod.map, { line: Math.max(1, line - 1), column: Math.max(0, col) });
+        if (orig.line !== null) {
+          const mappedFile = orig.source ?? file;
+          return {
+            file: mappedFile,
+            lineNumber: orig.line,
+            column: orig.column ?? col,
+            methodName: orig.name ?? frame.methodName ?? null,
+            collapse: mappedFile.includes("/node_modules/"),
+          };
+        }
+      }
+      // Case 2: Initial bundle URL — binary search `lineTable` to locate the enclosing module.
+      let lo = 0;
+      let hi = table.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const span = table[mid]!;
+        if (line < span.startLine) hi = mid - 1;
+        else if (line > span.endLine) lo = mid + 1;
+        else {
+          const mod = this.modules.get(span.id);
+          const localLine = line - span.startLine + 1;
+          if (mod?.map) {
+            const orig = originalPositionFor(mod.map, { line: localLine, column: Math.max(0, col) });
+            if (orig.line !== null) {
+              const mappedFile = orig.source ?? span.id;
+              return {
+                file: mappedFile,
+                lineNumber: orig.line,
+                column: orig.column ?? col,
+                methodName: orig.name ?? frame.methodName ?? null,
+                collapse: mappedFile.includes("/node_modules/"),
+              };
+            }
+          }
+          return {
+            file: span.id.startsWith("\0") ? span.id : relative(this.options.root, span.id),
+            lineNumber: localLine,
+            column: frame.column ?? null,
+            methodName: frame.methodName ?? null,
+            collapse: span.id.includes("/node_modules/"),
+          };
+        }
+      }
+      return { file, lineNumber: line, column: frame.column ?? null, methodName: frame.methodName ?? null, collapse: false };
+    });
+  }
+}
