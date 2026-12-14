@@ -310,13 +310,49 @@ export function runExpo(root: string, args: string[], extraEnv: Record<string, s
 }
 
 export type ExportOptions = SyncOptions & {
-  /** The app's `runes` setting for the Metro that runs the export (see `ExpoSvelteMetroOptions.runes`); the app's own `withExpoSvelte(config, { runes })` wins over it. */
+  /** Bundler backend: `"metro"` (default during Phase 0-1) or `"vite"` (Vite 8 / Rolldown + hermesc). */
+  bundler?: "metro" | "vite";
+  /** Emit `report.json` with per-module byte breakdown (Vite bundler). */
+  report?: boolean;
+  /** Keep intermediate `.js` beside `.hbc` (Vite bundler). */
+  keepJs?: boolean;
+  /** Disable transform caches (Vite bundler). */
+  resetCache?: boolean;
+  /** App CSS entry file for Tailwind 4 class table (Vite bundler). */
+  css?: string;
+  /** The app's `runes` setting for the bundler; default `true`. */
   runes?: boolean;
-  /** The app's `async` setting for the Metro that runs the export (see `ExpoSvelteMetroOptions.async`); the app's own `withExpoSvelte(config, { async })` wins over it. */
+  /** The app's `async` setting for the bundler; default `false`. */
   async?: boolean;
 };
 
 export async function exportNative(root: string, platform: "android" | "ios", options: ExportOptions = {}): Promise<void> {
+  if (options.bundler === "vite") {
+    const { buildNativeBundle } = await import("./vite-native/hermes.ts");
+    const result = await buildNativeBundle({
+      root,
+      platform,
+      dev: false,
+      variant: options.variant,
+      lab: options.lab,
+      runes: options.runes,
+      async: options.async,
+      css: options.css,
+      report: options.report,
+      keepJs: options.keepJs,
+      resetCache: options.resetCache,
+    });
+    const jsMB = (result.jsBytes / 1_048_576).toFixed(2);
+    const hbcMB = (result.hbcBytes / 1_048_576).toFixed(2);
+    console.log(
+      `expo-svelte build (${platform} · vite/rolldown + hermesc)\n`
+      + `  bundle:  ${result.bundlePath} (${hbcMB} MB hbc · ${jsMB} MB js · ${result.moduleCount} modules)\n`
+      + `  assets:  ${result.assetsDir} (${result.assetCount} files)\n`
+      + `  timing:  ${Math.round(result.totalMs)}ms (bundle ${Math.round(result.bundleMs)}ms · hermesc ${Math.round(result.hermescMs)}ms)`
+      + (result.reportPath ? `\n  report:  ${result.reportPath}` : ""),
+    );
+    return;
+  }
   await syncNative(root, options);
   const output = resolve(root, ".expo-svelte/dist", platform);
   await mkdir(output, { recursive: true });

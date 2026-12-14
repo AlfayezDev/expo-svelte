@@ -78,7 +78,18 @@ if (command === "build") {
   const platformIndex = args.indexOf("--platform");
   const platform = platformIndex < 0 ? "android" : args[platformIndex + 1];
   if (platform !== "ios" && platform !== "android") throw new Error("Choose --platform android or ios");
-  await exportNative(root, platform);
+  const bundlerIndex = args.indexOf("--bundler");
+  const bundler = bundlerIndex < 0 ? "metro" : args[bundlerIndex + 1];
+  if (bundler !== "metro" && bundler !== "vite") throw new Error("Choose --bundler metro or vite");
+  const cssIndex = args.indexOf("--css");
+  const css = cssIndex < 0 ? undefined : args[cssIndex + 1];
+  await exportNative(root, platform, {
+    bundler,
+    css,
+    report: args.includes("--report"),
+    keepJs: args.includes("--keep-js"),
+    resetCache: args.includes("--reset-cache"),
+  });
 } else if (command === "android" || command === "ios") {
   const child = runExpo(root, [`run:${command}`, ...args]);
   process.once("SIGINT", () => child.kill("SIGINT"));

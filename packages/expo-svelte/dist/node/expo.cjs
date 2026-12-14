@@ -7,6 +7,14 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
@@ -29,66 +37,36 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// src/expo.ts
-var expo_exports = {};
-__export(expo_exports, {
-  androidFeatureFlagsFor: () => androidFeatureFlagsFor,
-  applyAppDelegate: () => applyAppDelegate,
-  applyFeatureFlags: () => applyFeatureFlags,
-  applyGradleSodium: () => applyGradleSodium,
-  applyHeadlessApplication: () => applyHeadlessApplication,
-  applyHeadlessSettings: () => applyHeadlessSettings,
-  applyMainActivity: () => applyMainActivity,
-  applyPodfileAutolinkingExclude: () => applyPodfileAutolinkingExclude,
-  applyPodfileSodium: () => applyPodfileSodium,
-  applyPodfileVendoredLinking: () => applyPodfileVendoredLinking,
-  applySceneDelegate: () => applySceneDelegate,
-  assertNoVendoredOriginals: () => assertNoVendoredOriginals,
-  baselineProfile: () => baselineProfile,
-  default: () => expo_default,
-  defaultAndroidFeatureFlags: () => defaultAndroidFeatureFlags,
-  headlessDroppedTurboModules: () => headlessDroppedTurboModules,
-  headlessExcludedPackages: () => headlessExcludedPackages,
-  headlessPackageSource: () => headlessPackageSource,
-  leaveOutOfAutoPlugins: () => leaveOutOfAutoPlugins,
-  onDemandForLibraries: () => onDemandForLibraries,
-  onDemandPackageSource: () => onDemandPackageSource,
-  withLibraries: () => withLibraries
-});
-module.exports = __toCommonJS(expo_exports);
-var import_promises2 = require("node:fs/promises");
-var import_node_path8 = require("node:path");
-var import_config_plugins3 = require("expo/config-plugins");
-
-// src/build.ts
-var import_node_fs2 = require("node:fs");
-var import_node_module = require("node:module");
-var import_node_path3 = require("node:path");
-
-// src/compile-options.ts
-var import_node_path2 = require("node:path");
-
 // src/package-root.ts
-var import_node_fs = require("node:fs");
-var import_node_path = require("node:path");
 function findPackageRoot(from) {
   for (let directory = from; ; directory = (0, import_node_path.dirname)(directory)) {
     if ((0, import_node_fs.existsSync)((0, import_node_path.join)(directory, "package.json"))) return directory;
     if ((0, import_node_path.dirname)(directory) === directory) throw new Error(`No package.json above ${from}: the package's files moved`);
   }
 }
-var packageRoot = findPackageRoot(__dirname);
-var sourceDirectory = (0, import_node_path.join)(packageRoot, "src");
+var import_node_fs, import_node_path, packageRoot, sourceDirectory;
+var init_package_root = __esm({
+  "src/package-root.ts"() {
+    "use strict";
+    import_node_fs = require("node:fs");
+    import_node_path = require("node:path");
+    packageRoot = findPackageRoot(__dirname);
+    sourceDirectory = (0, import_node_path.join)(packageRoot, "src");
+  }
+});
 
 // src/compile-options.ts
-var ownSources = sourceDirectory + import_node_path2.sep;
+var import_node_path2, ownSources;
+var init_compile_options = __esm({
+  "src/compile-options.ts"() {
+    "use strict";
+    import_node_path2 = require("node:path");
+    init_package_root();
+    ownSources = sourceDirectory + import_node_path2.sep;
+  }
+});
 
 // src/route-tree.ts
-var PAGE = "+mobile.svelte";
-var LAYOUT = "+layout.mobile.svelte";
-var isGroup = (segment) => segment.startsWith("(");
-var pathOf = (directory) => `/${directory.filter((segment) => !isGroup(segment)).join("/")}`;
-var staticSegments = (path) => path.split("/").filter((part) => part !== "" && !part.startsWith("[")).length;
 function buildTree(files) {
   const pages = /* @__PURE__ */ new Map();
   const layouts = /* @__PURE__ */ new Map();
@@ -216,16 +194,38 @@ function buildTree(files) {
   }
   return root;
 }
+var PAGE, LAYOUT, isGroup, pathOf, staticSegments;
+var init_route_tree = __esm({
+  "src/route-tree.ts"() {
+    "use strict";
+    PAGE = "+mobile.svelte";
+    LAYOUT = "+layout.mobile.svelte";
+    isGroup = (segment) => segment.startsWith("(");
+    pathOf = (directory) => `/${directory.filter((segment) => !isGroup(segment)).join("/")}`;
+    staticSegments = (path) => path.split("/").filter((part) => part !== "" && !part.startsWith("[")).length;
+  }
+});
 
 // src/variant.ts
-var DEFAULT_VARIANT = "app";
-var variantName = (env = process.env) => env.APP_VARIANT || DEFAULT_VARIANT;
-var labIncludedFor = (variant) => variant !== "production";
-var routesTableFile = (variant) => `routes.${variant.replace(/[^A-Za-z0-9_-]/g, "_")}.ts`;
+var DEFAULT_VARIANT, variantName, labIncludedFor, routesTableFile;
+var init_variant = __esm({
+  "src/variant.ts"() {
+    "use strict";
+    DEFAULT_VARIANT = "app";
+    variantName = (env = process.env) => env.APP_VARIANT || DEFAULT_VARIANT;
+    labIncludedFor = (variant) => variant !== "production";
+    routesTableFile = (variant) => `routes.${variant.replace(/[^A-Za-z0-9_-]/g, "_")}.ts`;
+  }
+});
+
+// src/watch-tree.ts
+var init_watch_tree = __esm({
+  "src/watch-tree.ts"() {
+    "use strict";
+  }
+});
 
 // src/build.ts
-var require2 = (0, import_node_module.createRequire)(__importMetaUrl);
-var posix = (path) => path.split(import_node_path3.sep).join("/");
 function exportedLiteral(ast, file, name, values) {
   for (const statement of ast.module?.content.body ?? []) {
     if (statement.type !== "ExportNamedDeclaration") continue;
@@ -246,10 +246,6 @@ function exportedInInstance(ast, name) {
     return declarations.some((declaration) => declaration.id.type === "Identifier" && declaration.id.name === name) || statement.specifiers.some((specifier) => specifier.exported.type === "Identifier" && specifier.exported.name === name);
   });
 }
-var PRESENTATIONS = ["push", "modal", "transparentModal", "sheet", "formSheet"];
-var NAVIGATORS = ["stack", "tabs"];
-var labIncluded = (env = process.env) => labIncludedFor(variantName(env));
-var LAB_DIRECTORY = "__dev";
 function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   const paths = [];
   function walk(directory) {
@@ -331,7 +327,6 @@ export const lab = ${lab};
 export const tree: StackNode = ${nodeOf(tree, "").trimStart()};
 `;
 }
-var FORMER_NAMES = ["@alfayez/svelte-native"];
 function staleEntry(source) {
   if (!/^import ['"]\.\/hooks['"];$/m.test(source)) return true;
   const manifest = JSON.parse((0, import_node_fs2.readFileSync)((0, import_node_path3.resolve)(packageRoot, "package.json"), "utf8"));
@@ -396,23 +391,38 @@ ${hot}`;
 async function syncNative(root, options = {}) {
   syncRoutes(root, options);
 }
-
-// src/capabilities.ts
-var import_node_fs3 = require("node:fs");
-var import_promises = require("node:fs/promises");
-var import_node_path4 = require("node:path");
-var import_config_plugins = __toESM(require("expo/config-plugins"), 1);
+var import_node_fs2, import_node_module, import_node_path3, require2, posix, PRESENTATIONS, NAVIGATORS, labIncluded, LAB_DIRECTORY, FORMER_NAMES;
+var init_build = __esm({
+  "src/build.ts"() {
+    "use strict";
+    import_node_fs2 = require("node:fs");
+    import_node_module = require("node:module");
+    import_node_path3 = require("node:path");
+    init_compile_options();
+    init_package_root();
+    init_route_tree();
+    init_variant();
+    init_watch_tree();
+    require2 = (0, import_node_module.createRequire)(__importMetaUrl);
+    posix = (path) => path.split(import_node_path3.sep).join("/");
+    PRESENTATIONS = ["push", "modal", "transparentModal", "sheet", "formSheet"];
+    NAVIGATORS = ["stack", "tabs"];
+    labIncluded = (env = process.env) => labIncludedFor(variantName(env));
+    LAB_DIRECTORY = "__dev";
+    FORMER_NAMES = ["@alfayez/svelte-native"];
+  }
+});
 
 // src/push/common.ts
-var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord;
+var init_common = __esm({
+  "src/push/common.ts"() {
+    "use strict";
+    isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
 
 // src/push/config.ts
-var otherPushLibraries = ["expo-notifications", "@react-native-firebase/messaging"];
-var apsEnvironmentEntitlement = "aps-environment";
-var remoteNotificationMode = "remote-notification";
-var pemKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
-var serviceAccountJson = /"type"\s*:\s*"service_account"|"private_key"\s*:/;
-var privateKeyName = /^private[_-]?key$/i;
 function findPushSecret(value, where) {
   if (typeof value === "string") {
     if (serviceAccountJson.test(value)) return { where, what: "a service account key" };
@@ -438,12 +448,6 @@ function googleServicesPackages(parsed) {
     return typeof name === "string" ? [name] : [];
   });
 }
-var pushSecretMessage = ({ where, what }) => `${where} is ${what}: a key that can send to every user must never be in the app or its build. Keep it in the server's environment (the FCM service account, the APNs .p8 with its key id and team id) and give the app identifiers only.`;
-var Refusal = class extends Error {
-};
-var refuse = (message) => {
-  throw new Refusal(message);
-};
 function section(value, where, example) {
   if (!isRecord(value)) return refuse(`${where} takes an object: ${example}`);
   return value;
@@ -505,9 +509,419 @@ function checkPushConfig(push) {
     throw error;
   }
 }
-var pushIsOn = (push) => push !== void 0 && push !== null && push !== false;
+var otherPushLibraries, apsEnvironmentEntitlement, remoteNotificationMode, pemKey, serviceAccountJson, privateKeyName, pushSecretMessage, Refusal, refuse, pushIsOn;
+var init_config = __esm({
+  "src/push/config.ts"() {
+    "use strict";
+    init_common();
+    otherPushLibraries = ["expo-notifications", "@react-native-firebase/messaging"];
+    apsEnvironmentEntitlement = "aps-environment";
+    remoteNotificationMode = "remote-notification";
+    pemKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+    serviceAccountJson = /"type"\s*:\s*"service_account"|"private_key"\s*:/;
+    privateKeyName = /^private[_-]?key$/i;
+    pushSecretMessage = ({ where, what }) => `${where} is ${what}: a key that can send to every user must never be in the app or its build. Keep it in the server's environment (the FCM service account, the APNs .p8 with its key id and team id) and give the app identifiers only.`;
+    Refusal = class extends Error {
+    };
+    refuse = (message) => {
+      throw new Refusal(message);
+    };
+    pushIsOn = (push) => push !== void 0 && push !== null && push !== false;
+  }
+});
+
+// src/optional-libraries.ts
+var react, expo, optionalLibraries;
+var init_optional_libraries = __esm({
+  "src/optional-libraries.ts"() {
+    "use strict";
+    react = "react-native";
+    expo = "expo";
+    optionalLibraries = [
+      // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
+      { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
+      { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
+      { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
+      { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
+      { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
+      // React Native packages: an entry of the autolinking config for each platform.
+      {
+        name: "@react-native-community/datetimepicker",
+        version: "9.3.1",
+        android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
+        ios: { podspec: "RNDateTimePicker.podspec" },
+        optional: { kind: react, plugin: "app.plugin.js" }
+      },
+      {
+        name: "lottie-react-native",
+        version: "7.5.2",
+        android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
+        ios: { podspec: "lottie-react-native.podspec" },
+        optional: { kind: react }
+      },
+      {
+        name: "react-native-animateable-text",
+        version: "0.19.3",
+        android: {
+          packageImportPath: "import com.reactnativereanimatedtext.ReanimatedTextPackage;",
+          packageInstance: "new ReanimatedTextPackage()",
+          libraryName: "JBAnimatedText",
+          componentDescriptors: ["CParagraphComponentDescriptor"],
+          cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
+        },
+        ios: { podspec: "react-native-animateable-text.podspec" },
+        optional: { kind: react }
+      },
+      {
+        name: "react-native-blob-util",
+        version: "1.2.0",
+        android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
+        ios: { podspec: "react-native-blob-util.podspec" },
+        optional: { kind: react }
+      },
+      {
+        // No iOS code: `ShadowedView` is React Native's own `View` there (the layer's shadow), so the library has no podspec.
+        name: "react-native-fast-shadow",
+        version: "0.1.1",
+        android: { packageImportPath: "import com.reactnativefastshadow.FastShadowPackage;", packageInstance: "new FastShadowPackage()" },
+        optional: { kind: react }
+      },
+      {
+        name: "react-native-maps",
+        version: "1.29.11",
+        android: {
+          packageImportPath: "import com.rnmaps.maps.MapsPackage;",
+          packageInstance: "new MapsPackage()",
+          componentDescriptors: [
+            "RNMapsCalloutComponentDescriptor",
+            "RNMapsCircleComponentDescriptor",
+            "RNMapsGoogleMapViewComponentDescriptor",
+            "RNMapsGoogleMarkerComponentDescriptor",
+            "RNMapsGooglePolygonComponentDescriptor",
+            "RNMapsMapViewComponentDescriptor",
+            "RNMapsMarkerComponentDescriptor",
+            "RNMapsOverlayComponentDescriptor",
+            "RNMapsPolygonComponentDescriptor",
+            "RNMapsPolylineComponentDescriptor",
+            "RNMapsUrlTileComponentDescriptor",
+            "RNMapsWMSTileComponentDescriptor"
+          ],
+          cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
+        },
+        ios: { podspec: "react-native-maps.podspec" },
+        optional: { kind: react, plugin: "app.plugin.js" }
+      },
+      {
+        // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
+        name: "react-native-pdf",
+        version: "7.0.5",
+        android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
+        ios: { podspec: "react-native-pdf.podspec" },
+        optional: { kind: react, requires: ["react-native-blob-util"] }
+      },
+      {
+        name: "react-native-video",
+        version: "6.20.0",
+        android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
+        ios: { podspec: "react-native-video.podspec" },
+        optional: { kind: react, plugin: "app.plugin.js" }
+      },
+      {
+        name: "react-native-view-shot",
+        version: "6.4.0",
+        android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
+        ios: { podspec: "react-native-view-shot.podspec" },
+        optional: { kind: react }
+      },
+      {
+        name: "react-native-webview",
+        version: "14.0.1",
+        android: { packageImportPath: "import com.reactnativecommunity.webview.RNCWebViewPackage;", packageInstance: "new RNCWebViewPackage()", componentDescriptors: ["RNCWebViewComponentDescriptor"] },
+        ios: { podspec: "react-native-webview.podspec" },
+        optional: { kind: react }
+      },
+      {
+        name: "rive-react-native",
+        version: "9.8.6",
+        android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
+        ios: { podspec: "rive-react-native.podspec" },
+        optional: { kind: react }
+      }
+    ];
+  }
+});
+
+// src/vendored.ts
+function declaredVendored(appRoot) {
+  const manifest = readJson((0, import_node_path5.join)(appRoot, "package.json"));
+  if (!manifest) return [];
+  const declared = /* @__PURE__ */ new Set();
+  for (const group of ["dependencies", "devDependencies", "optionalDependencies"]) {
+    const entries = manifest[group];
+    if (typeof entries === "object" && entries !== null) for (const name of Object.keys(entries)) declared.add(name);
+  }
+  return vendoredNames.filter((name) => declared.has(name));
+}
+function collisionMessage(names, library = "expo-svelte") {
+  const list = names.map((name) => `${name} ${vendoredPackage(name)?.version ?? ""}`.trim());
+  const them = names.length === 1 ? "it" : "them";
+  const optional = names.filter((name) => vendoredPackage(name)?.optional !== void 0);
+  const turnOn = optional.length === 0 ? "" : ` ${optional.length === 1 ? "It is" : "They are"} optional: turn ${optional.length === 1 ? "it" : "them"} on with \`libraries: { ${optional.map((name) => `"${name}": true`).join(", ")} }\` in the ${library} plugin's options (its own plugin options go there instead of in \`plugins\`).`;
+  return `${library} includes ${list.join(" and ")}; remove ${them} from the app's dependencies (package.json) and any \`patchedDependencies\` entry for ${them} (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again. The library links its own copy; a second one would be linked beside it. A library of the app that asks for ${them} as a peer dependency is served by the copy (Metro resolves the name to it; the Gradle project and the pod keep the name), so nothing needs to take ${them === "it" ? "its" : "their"} place.${turnOn}`;
+}
+function withRequired(names) {
+  const all = /* @__PURE__ */ new Set();
+  const add = (name) => {
+    if (all.has(name)) return;
+    all.add(name);
+    for (const required of vendoredPackage(name)?.optional?.requires ?? []) add(required);
+  };
+  for (const name of names) add(name);
+  return [...all];
+}
+var import_node_fs4, import_node_path5, vendoredPackages, vendoredNames, optionalPackages, alwaysLinkedPackages, vendoredPackage, vendorDirectory, vendoredRoot, readJson;
+var init_vendored = __esm({
+  "src/vendored.ts"() {
+    "use strict";
+    import_node_fs4 = require("node:fs");
+    import_node_path5 = require("node:path");
+    init_optional_libraries();
+    init_package_root();
+    vendoredPackages = [
+      // The optional view libraries (`optional-libraries.ts`).
+      ...optionalLibraries,
+      {
+        name: "react-native-nitro-modules",
+        version: "0.37.2",
+        android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
+        ios: { podspec: "NitroModules.podspec" }
+      },
+      {
+        name: "react-native-mmkv",
+        version: "4.3.2",
+        android: { packageImportPath: "import com.margelo.nitro.mmkv.NitroMmkvPackage;", packageInstance: "new NitroMmkvPackage()" },
+        ios: { podspec: "NitroMmkv.podspec" }
+      },
+      {
+        // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
+        name: "react-native-quick-base64",
+        version: "3.0.3",
+        android: {
+          packageImportPath: null,
+          packageInstance: null,
+          cmakeListsPath: "android/generated/jni/CMakeLists.txt",
+          cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
+          isPureCxxDependency: true
+        },
+        ios: { podspec: "react-native-quick-base64.podspec" }
+      },
+      {
+        // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
+        name: "react-native-quick-crypto",
+        version: "1.1.11",
+        android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
+        ios: { podspec: "QuickCrypto.podspec" }
+      },
+      {
+        // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
+        name: "hermes-intl",
+        version: "0.5.0",
+        android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
+        ios: { podspec: "HermesIntl.podspec" }
+      },
+      {
+        name: "react-native-gesture-handler",
+        version: "3.5.1",
+        // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
+        android: {
+          packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
+          packageInstance: "new RNGestureHandlerPackage()",
+          componentDescriptors: [
+            "RNGestureHandlerButtonComponentDescriptor",
+            "RNGestureHandlerDetectorComponentDescriptor",
+            "RNGestureHandlerRootViewComponentDescriptor"
+          ],
+          cmakeListsPath: "android/CMakeLists.txt"
+        },
+        ios: { podspec: "RNGestureHandler.podspec" }
+      },
+      {
+        name: "react-native-worklets",
+        version: "0.14.1",
+        android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
+        ios: { podspec: "RNWorklets.podspec" }
+      },
+      {
+        name: "react-native-reanimated",
+        version: "4.8.1",
+        // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
+        android: {
+          packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
+          packageInstance: "new ReanimatedPackage()",
+          componentDescriptors: ["REASharedTransitionBoundaryComponentDescriptor"],
+          cmakeListsPath: "Common/NativeView/CMakeLists.txt"
+        },
+        ios: { podspec: "RNReanimated.podspec" }
+      },
+      {
+        name: "react-native-svg",
+        version: "15.16.2",
+        // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
+        android: {
+          packageImportPath: "import com.horcrux.svg.SvgPackage;",
+          packageInstance: "new SvgPackage()",
+          componentDescriptors: [
+            "RNSVGCircleComponentDescriptor",
+            "RNSVGClipPathComponentDescriptor",
+            "RNSVGDefsComponentDescriptor",
+            "RNSVGFeBlendComponentDescriptor",
+            "RNSVGFeColorMatrixComponentDescriptor",
+            "RNSVGFeCompositeComponentDescriptor",
+            "RNSVGFeFloodComponentDescriptor",
+            "RNSVGFeGaussianBlurComponentDescriptor",
+            "RNSVGFeMergeComponentDescriptor",
+            "RNSVGFeOffsetComponentDescriptor",
+            "RNSVGFilterComponentDescriptor",
+            "RNSVGEllipseComponentDescriptor",
+            "RNSVGForeignObjectComponentDescriptor",
+            "RNSVGGroupComponentDescriptor",
+            "RNSVGImageComponentDescriptor",
+            "RNSVGLinearGradientComponentDescriptor",
+            "RNSVGLineComponentDescriptor",
+            "RNSVGMarkerComponentDescriptor",
+            "RNSVGMaskComponentDescriptor",
+            "RNSVGPathComponentDescriptor",
+            "RNSVGPatternComponentDescriptor",
+            "RNSVGRadialGradientComponentDescriptor",
+            "RNSVGRectComponentDescriptor",
+            "RNSVGSvgViewAndroidComponentDescriptor",
+            "RNSVGSymbolComponentDescriptor",
+            "RNSVGTextComponentDescriptor",
+            "RNSVGTextPathComponentDescriptor",
+            "RNSVGTSpanComponentDescriptor",
+            "RNSVGUseComponentDescriptor"
+          ],
+          cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
+        },
+        ios: { podspec: "RNSVG.podspec" }
+      }
+    ];
+    vendoredNames = vendoredPackages.map((vendored) => vendored.name);
+    optionalPackages = vendoredPackages.filter((vendored) => vendored.optional !== void 0);
+    alwaysLinkedPackages = vendoredPackages.filter((vendored) => vendored.optional === void 0);
+    vendoredPackage = (name) => vendoredPackages.find((vendored) => vendored.name === name);
+    vendorDirectory = (root = packageRoot) => (0, import_node_path5.join)(root, "vendor");
+    vendoredRoot = (name, root = packageRoot) => (0, import_node_path5.join)(vendorDirectory(root), name);
+    readJson = (file) => {
+      try {
+        const parsed = JSON.parse((0, import_node_fs4.readFileSync)(file, "utf8"));
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : void 0;
+      } catch {
+        return void 0;
+      }
+    };
+  }
+});
+
+// src/libraries.ts
+function checkLibraries(option) {
+  if (option === void 0 || option === null) return { listed: /* @__PURE__ */ new Map(), enabled: [] };
+  if (!isObject(option)) throw new LibrariesConfigError('`libraries` takes an object of library names: `libraries: { "react-native-maps": true }`');
+  const listed = /* @__PURE__ */ new Map();
+  for (const [name, value] of Object.entries(option)) {
+    const vendored = vendoredPackage(name);
+    if (vendored?.optional === void 0) {
+      const always = vendored !== void 0 ? ` ${name} is in every app: there is nothing to turn on.` : "";
+      throw new LibrariesConfigError(`\`libraries\` names "${name}", which is not one of the optional libraries expo-svelte carries.${always} The libraries: ${libraryNames.join(", ")}.`);
+    }
+    if (value === false) continue;
+    if (value === true) {
+      listed.set(name, void 0);
+      continue;
+    }
+    if (!isObject(value)) throw new LibrariesConfigError(`libraries["${name}"] is \`true\`, \`false\` or the options of ${name}'s config plugin (an object), not ${JSON.stringify(value) ?? String(value)}`);
+    if (vendored.optional.plugin === void 0 && Object.keys(value).length > 0) {
+      throw new LibrariesConfigError(`libraries["${name}"] has options (${Object.keys(value).join(", ")}), and ${name} has no config plugin to give them to: write \`libraries: { "${name}": true }\``);
+    }
+    listed.set(name, value);
+  }
+  const wanted = withRequired(listed.keys());
+  return { listed, enabled: libraryNames.filter((name) => wanted.includes(name)) };
+}
+function libraryLinks(enabled) {
+  const on = new Set(withRequired(enabled));
+  const ordered = libraryNames.filter((name) => on.has(name));
+  return {
+    enabled: ordered,
+    reactNative: ordered.filter((name) => kindOf(name) === "react-native"),
+    expo: ordered.filter((name) => kindOf(name) === "expo"),
+    expoOff: libraryNames.filter((name) => kindOf(name) === "expo" && !on.has(name))
+  };
+}
+function libraryPlugin(vendored, root) {
+  const file = vendored.optional?.plugin;
+  if (file === void 0) return void 0;
+  const path = (0, import_node_path6.join)(vendoredRoot(vendored.name, root), file);
+  const loaded = (0, import_node_module2.createRequire)(__importMetaUrl)(path);
+  const plugin = typeof loaded === "function" ? loaded : loaded?.default;
+  if (typeof plugin !== "function") throw new LibrariesConfigError(`${path} is the config plugin of ${vendored.name} and exports no function`);
+  return plugin;
+}
+var import_node_module2, import_node_path6, LibrariesConfigError, libraryNames, isObject, kindOf;
+var init_libraries = __esm({
+  "src/libraries.ts"() {
+    "use strict";
+    import_node_module2 = require("node:module");
+    import_node_path6 = require("node:path");
+    init_config();
+    init_vendored();
+    LibrariesConfigError = class extends Error {
+      name = "LibrariesConfigError";
+    };
+    libraryNames = optionalPackages.map((vendored) => vendored.name);
+    isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    kindOf = (name) => vendoredPackage(name)?.optional?.kind ?? "react-native";
+  }
+});
+
+// src/expo.ts
+var expo_exports = {};
+__export(expo_exports, {
+  androidFeatureFlagsFor: () => androidFeatureFlagsFor,
+  applyAppDelegate: () => applyAppDelegate,
+  applyFeatureFlags: () => applyFeatureFlags,
+  applyGradleSodium: () => applyGradleSodium,
+  applyHeadlessApplication: () => applyHeadlessApplication,
+  applyHeadlessSettings: () => applyHeadlessSettings,
+  applyMainActivity: () => applyMainActivity,
+  applyPodfileAutolinkingExclude: () => applyPodfileAutolinkingExclude,
+  applyPodfileSodium: () => applyPodfileSodium,
+  applyPodfileVendoredLinking: () => applyPodfileVendoredLinking,
+  applySceneDelegate: () => applySceneDelegate,
+  assertNoVendoredOriginals: () => assertNoVendoredOriginals,
+  baselineProfile: () => baselineProfile,
+  default: () => expo_default,
+  defaultAndroidFeatureFlags: () => defaultAndroidFeatureFlags,
+  headlessDroppedTurboModules: () => headlessDroppedTurboModules,
+  headlessExcludedPackages: () => headlessExcludedPackages,
+  headlessPackageSource: () => headlessPackageSource,
+  leaveOutOfAutoPlugins: () => leaveOutOfAutoPlugins,
+  onDemandForLibraries: () => onDemandForLibraries,
+  onDemandPackageSource: () => onDemandPackageSource,
+  withLibraries: () => withLibraries
+});
+module.exports = __toCommonJS(expo_exports);
+var import_promises2 = require("node:fs/promises");
+var import_node_path8 = require("node:path");
+var import_config_plugins3 = require("expo/config-plugins");
+init_build();
 
 // src/capabilities.ts
+var import_node_fs3 = require("node:fs");
+var import_promises = require("node:fs/promises");
+var import_node_path4 = require("node:path");
+var import_config_plugins = __toESM(require("expo/config-plugins"), 1);
+init_config();
 var { AndroidConfig: expoAndroid } = import_config_plugins.default;
 var CapabilityConfigError = class extends Error {
   name = "CapabilityConfigError";
@@ -942,341 +1356,8 @@ function withPush(config, push, context) {
   return settings.android ? withPushAndroid(config, settings.android, context.projectRoot) : withoutPushAndroid(config, context);
 }
 
-// src/libraries.ts
-var import_node_module2 = require("node:module");
-var import_node_path6 = require("node:path");
-
-// src/vendored.ts
-var import_node_fs4 = require("node:fs");
-var import_node_path5 = require("node:path");
-
-// src/optional-libraries.ts
-var react = "react-native";
-var expo = "expo";
-var optionalLibraries = [
-  // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
-  { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
-  { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
-  { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
-  { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
-  { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
-  // React Native packages: an entry of the autolinking config for each platform.
-  {
-    name: "@react-native-community/datetimepicker",
-    version: "9.3.1",
-    android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
-    ios: { podspec: "RNDateTimePicker.podspec" },
-    optional: { kind: react, plugin: "app.plugin.js" }
-  },
-  {
-    name: "lottie-react-native",
-    version: "7.5.2",
-    android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
-    ios: { podspec: "lottie-react-native.podspec" },
-    optional: { kind: react }
-  },
-  {
-    name: "react-native-animateable-text",
-    version: "0.19.3",
-    android: {
-      packageImportPath: "import com.reactnativereanimatedtext.ReanimatedTextPackage;",
-      packageInstance: "new ReanimatedTextPackage()",
-      libraryName: "JBAnimatedText",
-      componentDescriptors: ["CParagraphComponentDescriptor"],
-      cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
-    },
-    ios: { podspec: "react-native-animateable-text.podspec" },
-    optional: { kind: react }
-  },
-  {
-    name: "react-native-blob-util",
-    version: "1.2.0",
-    android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
-    ios: { podspec: "react-native-blob-util.podspec" },
-    optional: { kind: react }
-  },
-  {
-    // No iOS code: `ShadowedView` is React Native's own `View` there (the layer's shadow), so the library has no podspec.
-    name: "react-native-fast-shadow",
-    version: "0.1.1",
-    android: { packageImportPath: "import com.reactnativefastshadow.FastShadowPackage;", packageInstance: "new FastShadowPackage()" },
-    optional: { kind: react }
-  },
-  {
-    name: "react-native-maps",
-    version: "1.29.11",
-    android: {
-      packageImportPath: "import com.rnmaps.maps.MapsPackage;",
-      packageInstance: "new MapsPackage()",
-      componentDescriptors: [
-        "RNMapsCalloutComponentDescriptor",
-        "RNMapsCircleComponentDescriptor",
-        "RNMapsGoogleMapViewComponentDescriptor",
-        "RNMapsGoogleMarkerComponentDescriptor",
-        "RNMapsGooglePolygonComponentDescriptor",
-        "RNMapsMapViewComponentDescriptor",
-        "RNMapsMarkerComponentDescriptor",
-        "RNMapsOverlayComponentDescriptor",
-        "RNMapsPolygonComponentDescriptor",
-        "RNMapsPolylineComponentDescriptor",
-        "RNMapsUrlTileComponentDescriptor",
-        "RNMapsWMSTileComponentDescriptor"
-      ],
-      cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
-    },
-    ios: { podspec: "react-native-maps.podspec" },
-    optional: { kind: react, plugin: "app.plugin.js" }
-  },
-  {
-    // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
-    name: "react-native-pdf",
-    version: "7.0.5",
-    android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
-    ios: { podspec: "react-native-pdf.podspec" },
-    optional: { kind: react, requires: ["react-native-blob-util"] }
-  },
-  {
-    name: "react-native-video",
-    version: "6.20.0",
-    android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
-    ios: { podspec: "react-native-video.podspec" },
-    optional: { kind: react, plugin: "app.plugin.js" }
-  },
-  {
-    name: "react-native-view-shot",
-    version: "6.4.0",
-    android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
-    ios: { podspec: "react-native-view-shot.podspec" },
-    optional: { kind: react }
-  },
-  {
-    name: "react-native-webview",
-    version: "14.0.1",
-    android: { packageImportPath: "import com.reactnativecommunity.webview.RNCWebViewPackage;", packageInstance: "new RNCWebViewPackage()", componentDescriptors: ["RNCWebViewComponentDescriptor"] },
-    ios: { podspec: "react-native-webview.podspec" },
-    optional: { kind: react }
-  },
-  {
-    name: "rive-react-native",
-    version: "9.8.6",
-    android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
-    ios: { podspec: "rive-react-native.podspec" },
-    optional: { kind: react }
-  }
-];
-
-// src/vendored.ts
-var vendoredPackages = [
-  // The optional view libraries (`optional-libraries.ts`).
-  ...optionalLibraries,
-  {
-    name: "react-native-nitro-modules",
-    version: "0.37.2",
-    android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
-    ios: { podspec: "NitroModules.podspec" }
-  },
-  {
-    name: "react-native-mmkv",
-    version: "4.3.2",
-    android: { packageImportPath: "import com.margelo.nitro.mmkv.NitroMmkvPackage;", packageInstance: "new NitroMmkvPackage()" },
-    ios: { podspec: "NitroMmkv.podspec" }
-  },
-  {
-    // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
-    name: "react-native-quick-base64",
-    version: "3.0.3",
-    android: {
-      packageImportPath: null,
-      packageInstance: null,
-      cmakeListsPath: "android/generated/jni/CMakeLists.txt",
-      cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
-      isPureCxxDependency: true
-    },
-    ios: { podspec: "react-native-quick-base64.podspec" }
-  },
-  {
-    // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
-    name: "react-native-quick-crypto",
-    version: "1.1.11",
-    android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
-    ios: { podspec: "QuickCrypto.podspec" }
-  },
-  {
-    // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
-    name: "hermes-intl",
-    version: "0.5.0",
-    android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
-    ios: { podspec: "HermesIntl.podspec" }
-  },
-  {
-    name: "react-native-gesture-handler",
-    version: "3.5.1",
-    // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
-    android: {
-      packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
-      packageInstance: "new RNGestureHandlerPackage()",
-      componentDescriptors: [
-        "RNGestureHandlerButtonComponentDescriptor",
-        "RNGestureHandlerDetectorComponentDescriptor",
-        "RNGestureHandlerRootViewComponentDescriptor"
-      ],
-      cmakeListsPath: "android/CMakeLists.txt"
-    },
-    ios: { podspec: "RNGestureHandler.podspec" }
-  },
-  {
-    name: "react-native-worklets",
-    version: "0.14.1",
-    android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
-    ios: { podspec: "RNWorklets.podspec" }
-  },
-  {
-    name: "react-native-reanimated",
-    version: "4.8.1",
-    // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
-    android: {
-      packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
-      packageInstance: "new ReanimatedPackage()",
-      componentDescriptors: ["REASharedTransitionBoundaryComponentDescriptor"],
-      cmakeListsPath: "Common/NativeView/CMakeLists.txt"
-    },
-    ios: { podspec: "RNReanimated.podspec" }
-  },
-  {
-    name: "react-native-svg",
-    version: "15.16.2",
-    // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
-    android: {
-      packageImportPath: "import com.horcrux.svg.SvgPackage;",
-      packageInstance: "new SvgPackage()",
-      componentDescriptors: [
-        "RNSVGCircleComponentDescriptor",
-        "RNSVGClipPathComponentDescriptor",
-        "RNSVGDefsComponentDescriptor",
-        "RNSVGFeBlendComponentDescriptor",
-        "RNSVGFeColorMatrixComponentDescriptor",
-        "RNSVGFeCompositeComponentDescriptor",
-        "RNSVGFeFloodComponentDescriptor",
-        "RNSVGFeGaussianBlurComponentDescriptor",
-        "RNSVGFeMergeComponentDescriptor",
-        "RNSVGFeOffsetComponentDescriptor",
-        "RNSVGFilterComponentDescriptor",
-        "RNSVGEllipseComponentDescriptor",
-        "RNSVGForeignObjectComponentDescriptor",
-        "RNSVGGroupComponentDescriptor",
-        "RNSVGImageComponentDescriptor",
-        "RNSVGLinearGradientComponentDescriptor",
-        "RNSVGLineComponentDescriptor",
-        "RNSVGMarkerComponentDescriptor",
-        "RNSVGMaskComponentDescriptor",
-        "RNSVGPathComponentDescriptor",
-        "RNSVGPatternComponentDescriptor",
-        "RNSVGRadialGradientComponentDescriptor",
-        "RNSVGRectComponentDescriptor",
-        "RNSVGSvgViewAndroidComponentDescriptor",
-        "RNSVGSymbolComponentDescriptor",
-        "RNSVGTextComponentDescriptor",
-        "RNSVGTextPathComponentDescriptor",
-        "RNSVGTSpanComponentDescriptor",
-        "RNSVGUseComponentDescriptor"
-      ],
-      cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
-    },
-    ios: { podspec: "RNSVG.podspec" }
-  }
-];
-var vendoredNames = vendoredPackages.map((vendored) => vendored.name);
-var optionalPackages = vendoredPackages.filter((vendored) => vendored.optional !== void 0);
-var alwaysLinkedPackages = vendoredPackages.filter((vendored) => vendored.optional === void 0);
-var vendoredPackage = (name) => vendoredPackages.find((vendored) => vendored.name === name);
-var vendorDirectory = (root = packageRoot) => (0, import_node_path5.join)(root, "vendor");
-var vendoredRoot = (name, root = packageRoot) => (0, import_node_path5.join)(vendorDirectory(root), name);
-var readJson = (file) => {
-  try {
-    const parsed = JSON.parse((0, import_node_fs4.readFileSync)(file, "utf8"));
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-};
-function declaredVendored(appRoot) {
-  const manifest = readJson((0, import_node_path5.join)(appRoot, "package.json"));
-  if (!manifest) return [];
-  const declared = /* @__PURE__ */ new Set();
-  for (const group of ["dependencies", "devDependencies", "optionalDependencies"]) {
-    const entries = manifest[group];
-    if (typeof entries === "object" && entries !== null) for (const name of Object.keys(entries)) declared.add(name);
-  }
-  return vendoredNames.filter((name) => declared.has(name));
-}
-function collisionMessage(names, library = "expo-svelte") {
-  const list = names.map((name) => `${name} ${vendoredPackage(name)?.version ?? ""}`.trim());
-  const them = names.length === 1 ? "it" : "them";
-  const optional = names.filter((name) => vendoredPackage(name)?.optional !== void 0);
-  const turnOn = optional.length === 0 ? "" : ` ${optional.length === 1 ? "It is" : "They are"} optional: turn ${optional.length === 1 ? "it" : "them"} on with \`libraries: { ${optional.map((name) => `"${name}": true`).join(", ")} }\` in the ${library} plugin's options (its own plugin options go there instead of in \`plugins\`).`;
-  return `${library} includes ${list.join(" and ")}; remove ${them} from the app's dependencies (package.json) and any \`patchedDependencies\` entry for ${them} (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again. The library links its own copy; a second one would be linked beside it. A library of the app that asks for ${them} as a peer dependency is served by the copy (Metro resolves the name to it; the Gradle project and the pod keep the name), so nothing needs to take ${them === "it" ? "its" : "their"} place.${turnOn}`;
-}
-function withRequired(names) {
-  const all = /* @__PURE__ */ new Set();
-  const add = (name) => {
-    if (all.has(name)) return;
-    all.add(name);
-    for (const required of vendoredPackage(name)?.optional?.requires ?? []) add(required);
-  };
-  for (const name of names) add(name);
-  return [...all];
-}
-
-// src/libraries.ts
-var LibrariesConfigError = class extends Error {
-  name = "LibrariesConfigError";
-};
-var libraryNames = optionalPackages.map((vendored) => vendored.name);
-var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function checkLibraries(option) {
-  if (option === void 0 || option === null) return { listed: /* @__PURE__ */ new Map(), enabled: [] };
-  if (!isObject(option)) throw new LibrariesConfigError('`libraries` takes an object of library names: `libraries: { "react-native-maps": true }`');
-  const listed = /* @__PURE__ */ new Map();
-  for (const [name, value] of Object.entries(option)) {
-    const vendored = vendoredPackage(name);
-    if (vendored?.optional === void 0) {
-      const always = vendored !== void 0 ? ` ${name} is in every app: there is nothing to turn on.` : "";
-      throw new LibrariesConfigError(`\`libraries\` names "${name}", which is not one of the optional libraries expo-svelte carries.${always} The libraries: ${libraryNames.join(", ")}.`);
-    }
-    if (value === false) continue;
-    if (value === true) {
-      listed.set(name, void 0);
-      continue;
-    }
-    if (!isObject(value)) throw new LibrariesConfigError(`libraries["${name}"] is \`true\`, \`false\` or the options of ${name}'s config plugin (an object), not ${JSON.stringify(value) ?? String(value)}`);
-    if (vendored.optional.plugin === void 0 && Object.keys(value).length > 0) {
-      throw new LibrariesConfigError(`libraries["${name}"] has options (${Object.keys(value).join(", ")}), and ${name} has no config plugin to give them to: write \`libraries: { "${name}": true }\``);
-    }
-    listed.set(name, value);
-  }
-  const wanted = withRequired(listed.keys());
-  return { listed, enabled: libraryNames.filter((name) => wanted.includes(name)) };
-}
-var kindOf = (name) => vendoredPackage(name)?.optional?.kind ?? "react-native";
-function libraryLinks(enabled) {
-  const on = new Set(withRequired(enabled));
-  const ordered = libraryNames.filter((name) => on.has(name));
-  return {
-    enabled: ordered,
-    reactNative: ordered.filter((name) => kindOf(name) === "react-native"),
-    expo: ordered.filter((name) => kindOf(name) === "expo"),
-    expoOff: libraryNames.filter((name) => kindOf(name) === "expo" && !on.has(name))
-  };
-}
-function libraryPlugin(vendored, root) {
-  const file = vendored.optional?.plugin;
-  if (file === void 0) return void 0;
-  const path = (0, import_node_path6.join)(vendoredRoot(vendored.name, root), file);
-  const loaded = (0, import_node_module2.createRequire)(__importMetaUrl)(path);
-  const plugin = typeof loaded === "function" ? loaded : loaded?.default;
-  if (typeof plugin !== "function") throw new LibrariesConfigError(`${path} is the config plugin of ${vendored.name} and exports no function`);
-  return plugin;
-}
+// src/expo.ts
+init_libraries();
 
 // src/remote/host.ts
 var RemoteConfigError = class extends Error {
@@ -1376,6 +1457,7 @@ function applyUserInterfaceStyle(application, style) {
 }
 
 // src/expo.ts
+init_vendored();
 var headlessExcludedPackages = [
   "react-native-screens",
   "react-native-safe-area-context",

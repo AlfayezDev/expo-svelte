@@ -10,72 +10,44 @@ import { kitResolution } from "./kit/modules.ts";
 import { packageRoot, sourceFile } from "./package-root.ts";
 import { remoteResolution } from "./remote/transform.ts";
 import { assertCustomRenderer } from "./svelte-build.ts";
-import { appPluginOptions, enableMessage, enabledLibraries, libraryNames, pushPlatformsOf } from "./libraries.ts";
-import { vendoredFileAs, vendoredImport, vendoredRoot, withRequired } from "./vendored.ts";
+import { appPluginOptions, enabledLibraries, libraryNames, pushPlatformsOf } from "./libraries.ts";
+import {
+  INITIALIZE_CORE,
+  LEAN_IMPORTS,
+  LITE_ORIGINS,
+  NODE_CRYPTO,
+  QUICK_CRYPTO,
+  RENDERER_STUBS,
+  isInPackage,
+  isLiteOrigin,
+  isServerOnlyFile,
+  isServerOnlySpecifier,
+  libraryStubSource,
+  realOr,
+  redirectVendoredNodeModule,
+  rewriteResolvedFile,
+  stubCoreSource,
+  stubSource,
+} from "./native-resolution.ts";
+import { vendoredImport, vendoredRoot, withRequired } from "./vendored.ts";
 import { classesTableFile, labIncludedFor, routesTableFile, variantName } from "./variant.ts";
+
+export {
+  INITIALIZE_CORE,
+  LEAN_IMPORTS,
+  LITE_ORIGINS,
+  NODE_CRYPTO,
+  QUICK_CRYPTO,
+  RENDERER_STUBS,
+  isInPackage,
+  isLiteOrigin,
+  libraryStubSource,
+  stubCoreSource,
+  stubSource,
+};
 
 const require = createRequire(import.meta.url);
 const nativeSvelte = dirname(require.resolve("svelte/package.json"));
-
-/**
- * The libraries whose `react-native` import gets the lite shim: a module of a package that only needs the few names it takes from React Native (`TurboModuleRegistry`, `Platform`, ...)
- * and not the whole index. The origin is a file below the package in `node_modules` (the pattern), or in the library's own `vendor/` under that package's name (`isLiteOrigin`):
- * a vendored package gets the shim exactly when its name is in this list.
- */
-export const LITE_ORIGINS = /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:hermes-intl|expo|expo-modules-core|expo-file-system|react-native-reanimated|react-native-worklets|react-native-is-edge-to-edge|expo-secure-store|expo-image-picker|expo-localization|expo-crypto|expo-constants|expo-font|expo-asset|expo-splash-screen|expo-status-bar|expo-system-ui|expo-keep-awake|expo-application|react-native-nitro-modules|react-native-mmkv|react-native-quick-crypto|react-native-quick-base64|react-native-svg)[\\/]/;
-
-/**
- * The names under which Node's `crypto` is imported. A library written for Node (`jose`, an AWS or a Stripe client, ...) imports one of them; on the device they resolve to
- * react-native-quick-crypto, which implements Node's API (`createHash`, `createHmac`, `randomBytes`, ciphers, key pairs, `subtle`, ...) over OpenSSL, and which the library carries
- * (`vendor/react-native-quick-crypto`: the name is resolved to the copy like every vendored package's). `crypto` the global is the web's (`polyfills.ts`), and is made of the same library.
- */
-export const NODE_CRYPTO: ReadonlySet<string> = new Set(["crypto", "node:crypto"]);
-export const QUICK_CRYPTO = "react-native-quick-crypto";
-
-const NODE_MODULES_SEGMENT = "/node_modules/";
-/**
- * A vendored package reached through `node_modules` instead of `vendor/` — e.g. via a dependency's `"react-native"` browser-field alias
- * (`@craftzdog/react-native-buffer` mapping `"base64-js"` to `"react-native-quick-base64"`), which Metro applies inside `resolveRequest`
- * after the request-level `vendoredImport` check.
- */
-function vendoredFromNodeModules(filePath: string): ReturnType<typeof vendoredImport> {
-  const normalized = filePath.replaceAll("\\", "/");
-  const idx = normalized.lastIndexOf(NODE_MODULES_SEGMENT);
-  if (idx === -1) return undefined;
-  return vendoredImport(normalized.slice(idx + NODE_MODULES_SEGMENT.length));
-}
-
-/** Whether a file is one `react-native` is shimmed for (`LITE_ORIGINS`): a package of `node_modules`, or one of the library's vendored packages standing in for it. */
-export function isLiteOrigin(path: string): boolean {
-  if (LITE_ORIGINS.test(path)) return true;
-  const vendored = vendoredFileAs(path);
-  return vendored !== undefined && LITE_ORIGINS.test(`/node_modules/${vendored}`);
-}
-
-export const INITIALIZE_CORE = /react-native[\\/]Libraries[\\/]Core[\\/]InitializeCore\.js$/;
-
-/**
- * React Native modules that reach the React renderer (118 KB, plus React and the public-instance/DOM classes), keyed by
- * file suffix. Their only Fabric-entry users are view-config registration and command helpers, which need none of it.
- * `AppRegistry` (with `AppRegistryImpl`, which imports `renderApplication`) is the library's own: a library that imports it from
- * `react-native` (expo-task-manager registers a headless task with it) gets the registry native code calls (`fabric/app-registry.ts`).
- */
-export const RENDERER_STUBS: Record<string, string> = {
-  "react-native/Libraries/ReactNative/RendererProxy.js": "./fabric/renderer-stub.ts",
-  "react-native/Libraries/Renderer/shims/ReactFabric.js": "./fabric/react-fabric-stub.ts",
-  "react-native/Libraries/Renderer/shims/createReactNativeComponentClass.js": "./fabric/component-class-stub.ts",
-  "react-native/Libraries/ReactNative/AppRegistry.js": "./fabric/app-registry.ts",
-  "react-native/Libraries/ReactNative/AppRegistryImpl.js": "./fabric/app-registry.ts",
-};
-
-/**
- * Files of a library the package carries that take one name from the whole of `react-native`, which puts React Native's index (its components, `Animated`, the virtualized lists:
- * about 1.2 MB of source) into every app that turns the library on. Each is resolved, by file suffix, to a module that imports that one name from its own file.
- * expo-video 58's `resolveAssetSource.js` reads `Image.resolveAssetSource`; expo-video 57 imported `react-native/Libraries/Image/resolveAssetSource`, as its replacement does.
- */
-export const LEAN_IMPORTS: Record<string, string> = {
-  "expo-video/build/resolveAssetSource.js": "./fabric/expo-video-asset-source.ts",
-};
 
 export type ExpoSvelteMetroOptions = {
   /**
@@ -147,40 +119,6 @@ export function closeWatchers(): void {
   watchers.clear();
 }
 
-/** The code every stub shares: a module that throws `<name> is not in this app (APP_VARIANT=…)` on anything but `__esModule`, a call or a construction. */
-export const stubCoreSource = `// Generated by expo-svelte/metro: what stands in for a package this app does not link.
-"use strict";
-module.exports = (name, variant, message) => {
-  const fail = () => { throw new Error(message || name + " is not in this app (APP_VARIANT=" + variant + ")"); };
-  // A bound function: callable and constructible, and without the non-configurable prototype property that ownKeys below would have to report.
-  return new Proxy(function () {}.bind(null), {
-    get: (_target, key) => (key === "__esModule" ? false : typeof key === "symbol" ? undefined : fail()),
-    apply: fail,
-    construct: fail,
-    has: () => false,
-    ownKeys: () => [],
-    getOwnPropertyDescriptor: () => undefined,
-  });
-};
-`;
-
-/** The stub of one package: a line that asks the shared core for it, so thirty-odd stubs cost the bundle a few bytes each. */
-export function stubSource(name: string, variant: string): string {
-  return `// Generated by expo-svelte/metro: ${name} is not linked in this app.
-module.exports = require("./_core.js")(${JSON.stringify(name)}, ${JSON.stringify(variant)});
-`;
-}
-
-/** The stub of an optional library the app did not turn on: the same module, with the message that says how to turn it on (`enableMessage`). */
-export function libraryStubSource(name: string): string {
-  return `// Generated by expo-svelte/metro: ${name} is an optional library this app did not turn on (libraries).
-module.exports = require("./_core.js")(${JSON.stringify(name)}, "", ${JSON.stringify(enableMessage(name))});
-`;
-}
-
-/** Whether [moduleName] is [name] or a path inside it. */
-export const isInPackage = (moduleName: string, name: string): boolean => moduleName === name || moduleName.startsWith(`${name}/`);
-
 /**
  * Whether Metro has to start from empty caches because the installed library is not the one the project's last Metro used. Updating the library
  * (a new tag of the git dependency) moves it to another directory of `node_modules/.pnpm`, and Metro's file map cache kept resolving
@@ -202,15 +140,6 @@ export function libraryChanged(projectRoot: string, library: string = realpathSy
   writeFileSync(record, `${library}\n`);
   return true;
 }
-
-/** A path with its links resolved, or the path itself when it does not exist. */
-const realOr = (path: string): string => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-};
 
 /**
  * The platforms `capabilities.push` names in the app's config (`appPluginOptions`). `undefined` when the options are not known or its push settings are malformed (the prebuild refuses
@@ -337,7 +266,7 @@ export function withExpoSvelte(config: ConfigT, options: ExpoSvelteMetroOptions 
     const remote = remoteResolution(moduleName, context.originModulePath);
     if (remote !== undefined) return { type: "sourceFile", filePath: remote };
     // A `*.remote.ts` module is replaced by client stubs before its imports are read (the transformer), so `$app/server` is only reached by code that is not one.
-    if (moduleName.startsWith("$env/") && moduleName.includes("private") || moduleName === "$app/server" || moduleName === "$app/env/private") {
+    if (isServerOnlySpecifier(moduleName)) {
       throw new Error(`Server-only import in native bundle: ${moduleName}`);
     }
     // SvelteKit's `$app/*` modules on the device (`kit/modules.ts`).
@@ -367,18 +296,16 @@ export function withExpoSvelte(config: ConfigT, options: ExpoSvelteMetroOptions 
     if (result.type === "sourceFile") {
       // Package-level browser / "react-native" rewrites happen inside Metro's resolver after `vendoredImport(moduleName)`,
       // so redirect any resolved `node_modules/<vendored>` file to `vendor/` (or its stub if disabled/stubbed).
-      const redirected = vendoredName === undefined ? vendoredFromNodeModules(result.filePath) : undefined;
+      const redirected = vendoredName === undefined ? redirectVendoredNodeModule(result.filePath) : undefined;
       if (redirected !== undefined) {
-        const pkgStub = stubs.get(redirected.vendored.name);
+        const pkgStub = stubs.get(redirected.name);
         if (pkgStub !== undefined) return { type: "sourceFile", filePath: pkgStub };
-        const redirectedStub = libraryStubs.get(redirected.vendored.name);
+        const redirectedStub = libraryStubs.get(redirected.name);
         if (redirectedStub !== undefined) return { type: "sourceFile", filePath: redirectedStub };
-        const candidate = join(vendoredRoot(redirected.vendored.name), redirected.subpath);
-        if (existsSync(candidate)) {
-          result = { type: "sourceFile", filePath: candidate };
+        if (redirected.exactFile !== undefined) {
+          result = { type: "sourceFile", filePath: redirected.exactFile };
         } else {
-          const rootTarget = vendoredRoot(redirected.vendored.name);
-          result = resolveRequest ? resolveRequest(context, rootTarget, platform) : context.resolveRequest(context, rootTarget, platform);
+          result = resolveRequest ? resolveRequest(context, redirected.rootDir, platform) : context.resolveRequest(context, redirected.rootDir, platform);
         }
       }
     }
@@ -386,14 +313,10 @@ export function withExpoSvelte(config: ConfigT, options: ExpoSvelteMetroOptions 
       const stubbedFile = stubForFile(result.filePath);
       if (stubbedFile !== null) return { type: "sourceFile", filePath: stubbedFile };
       if (result.filePath.endsWith("push.svelte.ts") && pushOff(platform) && realOr(result.filePath) === pushClient) return { type: "sourceFile", filePath: pushAbsent };
-      const stub = Object.entries(RENDERER_STUBS).find(([suffix]) => result.filePath.endsWith(suffix)) ?? Object.entries(LEAN_IMPORTS).find(([suffix]) => result.filePath.endsWith(suffix));
-      if (stub) return { type: "sourceFile", filePath: sourceFile(stub[1]) };
-      // `init.ts` is the Fabric entry's InitializeCore. `expo/src/winter` (run before main) imports InitializeCore for the
-      // XHR globals it patches, so it gets `init.ts`, which then runs first; React Native's own would also put its
-      // AppRegistry on `RN$AppRegistry` over the Fabric host's.
-      if (INITIALIZE_CORE.test(result.filePath)) return { type: "sourceFile", filePath: sourceFile("init.ts") };
+      const rewritten = rewriteResolvedFile(result.filePath);
+      if (rewritten !== undefined) return { type: "sourceFile", filePath: rewritten };
     }
-    if (result.type === "sourceFile" && (/\.server\.[cm]?[jt]s$/.test(result.filePath) || result.filePath.includes("/src/lib/server/"))) {
+    if (result.type === "sourceFile" && isServerOnlyFile(result.filePath)) {
       throw new Error(`Server-only file in native bundle: ${result.filePath}`);
     }
     return result;
