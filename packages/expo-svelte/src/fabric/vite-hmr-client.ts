@@ -40,7 +40,7 @@ type DevRuntimeGlobals = {
 let socket: ReturnType<NonNullable<DevRuntimeGlobals["WebSocket"]>["prototype"]["constructor"]> | null = null;
 let enabled = true;
 let connected = false;
-let pendingUpdates: Array<{ modules: PatchModule[]; invalidated: string[] }> = [];
+const pendingUpdates: Array<{ modules: PatchModule[]; invalidated: string[] }> = [];
 const pendingLogs: Array<[LogLevel, ReadonlyArray<unknown>]> = [];
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let socketUrl: string | null = null;
@@ -159,7 +159,7 @@ const ViteHMRClient = {
     enabled = false;
   },
 
-  registerBundle(_requestUrl: string): void {
+  registerBundle(): void {
     // Single Vite entry graph already tracks all modules for this platform.
   },
 

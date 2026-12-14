@@ -430,7 +430,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     options.libraries !== undefined ? libraryNames.filter((name) => !options.libraries!.includes(name)) : [],
   );
 
-  // `react-native-live-direction` redirects (`I18nManager` and `Modal`) mirroring `react-native-live-direction/metro.js`.
+  // Optional live-direction shims (`I18nManager` and `Modal`) discovered from app dependencies.
   const liveDirectionRedirects = new Map<string, string>();
   if (options.liveDirectionRoot) {
     const shims = join(options.liveDirectionRoot, "src", "shims");
@@ -789,7 +789,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;
 
-      // `react-native-live-direction` shims (I18nManager / Modal), skipped when importer is inside live-direction itself.
+      // Live-direction shims (I18nManager / Modal), skipped when importer is inside the shim package itself.
       const liveRedirect = liveDirectionRedirects.get(realOr(finalPath));
       if (liveRedirect && (!options.liveDirectionRoot || !effectiveImporter?.startsWith(options.liveDirectionRoot))) {
         return liveRedirect;

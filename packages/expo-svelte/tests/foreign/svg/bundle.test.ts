@@ -158,9 +158,9 @@ test("the library is imported only by deep path into src/lib, and only from svg-
 });
 
 test("Metro gives the library's own sources the lite shim, which exports what its extractors import", async () => {
-  // `LITE_ORIGINS` (`metro.ts`) lists the packages whose `react-native` import is the lite shim; the library's `src/lib` imports `processColor` and `PanResponder`.
-  const metro = readFileSync(resolve(import.meta.dirname, "../../../src/metro.ts"), "utf8");
-  expect(/const LITE_ORIGINS = [^\n]*\|react-native-svg\)/.test(metro)).toBe(true);
+  // `LITE_ORIGINS` (`native-resolution.ts`, shared by Metro and Vite) lists the packages whose `react-native` import is the lite shim; the library's `src/lib` imports `processColor` and `PanResponder`.
+  const resolution = readFileSync(resolve(import.meta.dirname, "../../../src/native-resolution.ts"), "utf8");
+  expect(/export const LITE_ORIGINS =\s*[^\n]*\|react-native-svg\)/.test(resolution)).toBe(true);
   const imported = new Set<string>();
   for (const file of ["extractFill", "extractBrush", "extractResponder"]) {
     const text = readFileSync(resolve(library, `src/lib/extract/${file}.ts`), "utf8");

@@ -2,7 +2,7 @@
  * Shared configuration resolution for the Vite 8 / Rolldown native bundler (`expo-svelte/vite`).
  *
  * Every option defaults to idiomatic Svelte + Vite auto-detection (app.config.ts plugins/libraries/push,
- * react-native-live-direction, svelte.config.js compiler options, env vars) so apps never need Metro config.
+ * live direction shims, svelte.config.js compiler options, env vars) so apps never need Metro config.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -40,7 +40,7 @@ export type ViteNativeOptions = {
   stubbedDirectories?: readonly string[];
   /** Custom root component path relative to `root` (overrides `+layout.mobile.svelte`, mirrors `EXPO_SVELTE_ROOT`). */
   customRoot?: string;
-  /** Enable `react-native-live-direction` I18nManager/Modal redirects (`"auto"` checks package.json/app.config). */
+  /** Enable installed I18nManager/Modal live-direction shims (`"auto"` scans `package.json` deps for `src/shims/I18nManager.js`). */
   liveDirection?: boolean | "auto";
   /** Alias `expo-crypto` onto vendored `react-native-quick-crypto` when `expo-crypto` is not installed (default `true`). */
   expoCrypto?: boolean;
@@ -80,6 +80,39 @@ async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<s
 }
 
 /**
+ * Runs an async Vite operation (`import("vite")`, `loadConfigFromFile`, `createServer`) with a Bun/JSC
+ * compatibility guard on `Error.captureStackTrace`: once `@babel/core` installs `Error.prepareStackTrace`,
+ * Bun's `Error.captureStackTrace(nonErrorTarget, ctor)` throws `First argument must be an Error object`
+ * inside Vite's bundled `http-proxy-3` (`CustomError`), even after deleting `Error.prepareStackTrace`.
+ */
+export async function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise<T> {
+  const errCtor = Error as ErrorConstructor & {
+    prepareStackTrace?: unknown;
+    captureStackTrace?: (targetObject: object, constructorOpt?: unknown) => void;
+  };
+  const prevPrepare = errCtor.prepareStackTrace;
+  const origCapture = errCtor.captureStackTrace;
+  if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+  if (typeof origCapture === "function") {
+    errCtor.captureStackTrace = function safeCaptureStackTrace(targetObject: object, constructorOpt?: unknown) {
+      try {
+        origCapture.call(this, targetObject, constructorOpt);
+      } catch {
+        if (targetObject && typeof targetObject === "object") {
+          (targetObject as { stack?: string }).stack = new Error().stack;
+        }
+      }
+    };
+  }
+  try {
+    return await fn();
+  } finally {
+    if (typeof origCapture === "function") errCtor.captureStackTrace = origCapture;
+    if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
+  }
+}
+
+/**
  * Reads `expoSvelte({ css, runes, async, variant })`, `resolve.alias`, and `define` from the project's
  * `vite.config.*` using Vite's own config loader so native dev/build/bundle stay 1:1 with `vite.config.ts`.
  */
@@ -91,70 +124,67 @@ export async function loadUserViteNativeConfig(
   const absRoot = resolve(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
 
-  const errCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown };
-  const prevPrepare = errCtor.prepareStackTrace;
-  if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
   try {
-    let loadConfigFromFile: typeof import("vite").loadConfigFromFile | undefined;
-    try {
-      const viteEntry = createRequire(join(absRoot, "package.json")).resolve("vite");
-      const loaded = (await import(pathToFileURL(viteEntry).href)) as { loadConfigFromFile?: typeof import("vite").loadConfigFromFile };
-      loadConfigFromFile = loaded.loadConfigFromFile;
-    } catch {
-      const loaded = await import("vite");
-      loadConfigFromFile = loaded.loadConfigFromFile;
-    }
-    if (!loadConfigFromFile) return empty;
-    const result = await loadConfigFromFile(
-      { command, mode: command === "serve" ? "development" : "production" },
-      undefined,
-      absRoot,
-      "silent",
-    );
-    const config = result?.config;
-    if (!config) return empty;
+    return await withViteSafeErrorCapture(async () => {
+      let loadConfigFromFile: typeof import("vite").loadConfigFromFile | undefined;
+      try {
+        const viteEntry = createRequire(join(absRoot, "package.json")).resolve("vite");
+        const loaded = (await import(pathToFileURL(viteEntry).href)) as { loadConfigFromFile?: typeof import("vite").loadConfigFromFile };
+        loadConfigFromFile = loaded.loadConfigFromFile;
+      } catch {
+        const loaded = await import("vite");
+        loadConfigFromFile = loaded.loadConfigFromFile;
+      }
+      if (!loadConfigFromFile) return empty;
+      const result = await loadConfigFromFile(
+        { command, mode: command === "serve" ? "development" : "production" },
+        undefined,
+        absRoot,
+        "silent",
+      );
+      const config = result?.config;
+      if (!config) return empty;
 
-    const alias: Record<string, string> = {};
-    const rawAlias = config.resolve?.alias;
-    if (Array.isArray(rawAlias)) {
-      for (const entry of rawAlias) {
-        if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-          alias[entry.find] = entry.replacement;
+      const alias: Record<string, string> = {};
+      const rawAlias = config.resolve?.alias;
+      if (Array.isArray(rawAlias)) {
+        for (const entry of rawAlias) {
+          if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+            alias[entry.find] = entry.replacement;
+          }
+        }
+      } else if (rawAlias && typeof rawAlias === "object") {
+        for (const [k, v] of Object.entries(rawAlias)) {
+          if (typeof v === "string") alias[k] = v;
         }
       }
-    } else if (rawAlias && typeof rawAlias === "object") {
-      for (const [k, v] of Object.entries(rawAlias)) {
-        if (typeof v === "string") alias[k] = v;
-      }
-    }
 
-    const define: Record<string, string> = {};
-    if (config.define && typeof config.define === "object") {
-      for (const [k, v] of Object.entries(config.define)) {
-        define[k] = typeof v === "string" ? v : JSON.stringify(v);
+      const define: Record<string, string> = {};
+      if (config.define && typeof config.define === "object") {
+        for (const [k, v] of Object.entries(config.define)) {
+          if (v !== undefined) define[k] = typeof v === "string" ? v : JSON.stringify(v);
+        }
       }
-    }
 
-    let css: string | undefined;
-    let runes: boolean | undefined;
-    let asyncMode: boolean | undefined;
-    let variant: string | undefined;
-    const plugins = await flattenPlugins(config.plugins);
-    for (const plugin of plugins) {
-      const opts = plugin._expoSvelteOptions as { css?: string; runes?: boolean; async?: boolean; variant?: string } | undefined;
-      if (opts && typeof opts === "object") {
-        if (opts.css !== undefined) css = opts.css;
-        if (opts.runes !== undefined) runes = opts.runes;
-        if (opts.async !== undefined) asyncMode = opts.async;
-        if (opts.variant !== undefined) variant = opts.variant;
+      let css: string | undefined;
+      let runes: boolean | undefined;
+      let asyncMode: boolean | undefined;
+      let variant: string | undefined;
+      const plugins = await flattenPlugins(config.plugins);
+      for (const plugin of plugins) {
+        const opts = plugin._expoSvelteOptions as { css?: string; runes?: boolean; async?: boolean; variant?: string } | undefined;
+        if (opts && typeof opts === "object") {
+          if (opts.css !== undefined) css = opts.css;
+          if (opts.runes !== undefined) runes = opts.runes;
+          if (opts.async !== undefined) asyncMode = opts.async;
+          if (opts.variant !== undefined) variant = opts.variant;
+        }
       }
-    }
 
-    return { css, runes, async: asyncMode, variant, alias, define };
+      return { css, runes, async: asyncMode, variant, alias, define };
+    });
   } catch {
     return empty;
-  } finally {
-    if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
   }
 }
 
@@ -194,14 +224,22 @@ function readPackageJson(root: string): { dependencies?: Record<string, string>;
 function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undefined): string | undefined {
   if (setting === false) return undefined;
   const pkg = readPackageJson(root);
-  const declared = Boolean(pkg?.dependencies?.["react-native-live-direction"] || pkg?.devDependencies?.["react-native-live-direction"]);
-  if (setting !== true && !declared) return undefined;
-  try {
-    const req = createRequire(join(root, "package.json"));
-    return dirname(req.resolve("react-native-live-direction/package.json"));
-  } catch {
-    return undefined;
+  if (!pkg) return undefined;
+  const req = createRequire(join(root, "package.json"));
+  const depNames = [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.devDependencies ?? {}),
+  ];
+  // Discover any installed dependency providing React Native I18nManager/Modal shims without hardcoding third-party package names.
+  for (const name of depNames) {
+    try {
+      const pkgDir = dirname(req.resolve(`${name}/package.json`));
+      if (existsSync(join(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
+    } catch {
+      // Unresolvable or non-exports package.json — skip.
+    }
   }
+  return undefined;
 }
 
 function hasInstalledPackage(root: string, name: string): boolean {

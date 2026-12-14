@@ -684,7 +684,7 @@ describe.skipIf(!node)("the process", () => {
     expect(help.out).toContain("  push       `push send` sends one push message to one device with the server's credentials");
     expect(help.out).toContain("`doctor --server` checks the push server's credentials");
     const unknown = await spawn(["nope"], {}, project.directory);
-    expect(unknown.err).toContain("Unknown command: nope. Use init, dev, android, ios, build, sync, css, doctor or push.");
+    expect(unknown.err).toContain("Unknown command: nope. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.");
     expect(line(help.out, "push")).toContain("push --help");
   });
 });

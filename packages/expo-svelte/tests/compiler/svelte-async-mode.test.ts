@@ -54,11 +54,11 @@ test("the Metro transformer compiles components and modules without Svelte's asy
 
 test("the Vite plugin forwards the SvelteKit options, where the web build turns async mode on, to the web target only", () => {
   const vite = read("packages/expo-svelte/src/vite.ts");
-  expect(vite.match(/options\.kit/g)?.length).toBe(1);
-  // `kit(withWebRunes(options.kit, …))` (SvelteKit's `sveltekit`, loaded when the web target asks for it, with the options the app gave it, the runes default and the app's `async` setting added) follows the early return for the native target.
-  expect(vite.indexOf('if (options.target !== "native") return loadSvelteKit()')).toBeGreaterThan(-1);
-  const forwarded = vite.indexOf("kit(withWebAsync(withWebRunes(options.kit, options.runes), options.async))");
-  expect(forwarded).toBeGreaterThan(-1);
+  // `kit(withWebAsync(withWebRunes(kitOpts, …), …))` (SvelteKit's `sveltekit`, loaded when the web target runs in wrapper mode) stays inside the `options.target !== "native"` branch before `let root`.
+  const webBranch = vite.indexOf('if (options.target !== "native")');
+  expect(webBranch).toBeGreaterThan(-1);
+  const forwarded = vite.indexOf("kit(withWebAsync(withWebRunes(kitOpts, options.runes), options.async))");
+  expect(forwarded).toBeGreaterThan(webBranch);
   expect(forwarded).toBeLessThan(vite.indexOf("let root"));
   // The app asks for async mode in the SvelteKit options and nowhere else.
   const config = read("apps/qa/vite.config.ts");

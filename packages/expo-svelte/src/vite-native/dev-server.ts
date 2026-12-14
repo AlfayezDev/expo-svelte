@@ -19,7 +19,7 @@ import type { Plugin, ViteDevServer } from "vite";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { discoverAsset } from "./assets.ts";
 import { NativeDevBundler } from "./dev-bundle.ts";
-import { loadUserViteNativeConfig, resolveNativeOptions, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { loadUserViteNativeConfig, resolveNativeOptions, withViteSafeErrorCapture, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
 import { createNativeTransformPlugins } from "./transform.ts";
 
@@ -436,13 +436,9 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
     },
   };
 
-  // Clear any global `Error.prepareStackTrace` left behind by `@babel/core` across BOTH `import("vite")`
-  // AND `createServer(...)` (Vite's lazy CJS `http-proxy-3` initializes `createErrorType` inside `createServer`).
-  const errCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown };
-  const prevPrepare = errCtor.prepareStackTrace;
-  if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
-  let server: ViteDevServer;
-  try {
+  // Guard `Error.captureStackTrace` / `Error.prepareStackTrace` across BOTH `import("vite")` and `createServer(...)`
+  // (Vite's lazy CJS `http-proxy-3` initializes `CustomError` inside `createServer` and trips Bun after `@babel/core`).
+  const server: ViteDevServer = await withViteSafeErrorCapture(async () => {
     let loaded: typeof import("vite") | undefined;
     try {
       const viteEntry = createRequire(join(root, "package.json")).resolve("vite");
@@ -450,7 +446,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
     } catch {
       loaded = await import("vite");
     }
-    server = await loaded.createServer({
+    return loaded.createServer({
       root,
       configFile: false,
       logLevel: "warn",
@@ -466,9 +462,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       environments: environments as never,
       plugins: [...allPlugins, devProtocolPlugin],
     });
-  } finally {
-    if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
-  }
+  });
 
   await server.listen();
   const address = server.httpServer?.address();

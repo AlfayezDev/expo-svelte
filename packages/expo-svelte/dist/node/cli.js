@@ -1315,70 +1315,90 @@ async function flattenPlugins(input, depth = 0) {
   if (typeof awaited === "object") return [awaited];
   return [];
 }
+async function withViteSafeErrorCapture(fn) {
+  const errCtor = Error;
+  const prevPrepare = errCtor.prepareStackTrace;
+  const origCapture = errCtor.captureStackTrace;
+  if (prevPrepare !== void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+  if (typeof origCapture === "function") {
+    errCtor.captureStackTrace = function safeCaptureStackTrace(targetObject, constructorOpt) {
+      try {
+        origCapture.call(this, targetObject, constructorOpt);
+      } catch {
+        if (targetObject && typeof targetObject === "object") {
+          targetObject.stack = new Error().stack;
+        }
+      }
+    };
+  }
+  try {
+    return await fn();
+  } finally {
+    if (typeof origCapture === "function") errCtor.captureStackTrace = origCapture;
+    if (prevPrepare !== void 0) errCtor.prepareStackTrace = prevPrepare;
+  }
+}
 async function loadUserViteNativeConfig(root2, command2) {
   const empty = { alias: {}, define: {} };
   const absRoot = resolve4(root2);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync4(join6(absRoot, file)))) return empty;
-  const errCtor = Error;
-  const prevPrepare = errCtor.prepareStackTrace;
-  if (prevPrepare !== void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
   try {
-    let loadConfigFromFile;
-    try {
-      const viteEntry = createRequire2(join6(absRoot, "package.json")).resolve("vite");
-      const loaded = await import(pathToFileURL(viteEntry).href);
-      loadConfigFromFile = loaded.loadConfigFromFile;
-    } catch {
-      const loaded = await import("vite");
-      loadConfigFromFile = loaded.loadConfigFromFile;
-    }
-    if (!loadConfigFromFile) return empty;
-    const result = await loadConfigFromFile(
-      { command: command2, mode: command2 === "serve" ? "development" : "production" },
-      void 0,
-      absRoot,
-      "silent"
-    );
-    const config = result?.config;
-    if (!config) return empty;
-    const alias = {};
-    const rawAlias = config.resolve?.alias;
-    if (Array.isArray(rawAlias)) {
-      for (const entry of rawAlias) {
-        if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-          alias[entry.find] = entry.replacement;
+    return await withViteSafeErrorCapture(async () => {
+      let loadConfigFromFile;
+      try {
+        const viteEntry = createRequire2(join6(absRoot, "package.json")).resolve("vite");
+        const loaded = await import(pathToFileURL(viteEntry).href);
+        loadConfigFromFile = loaded.loadConfigFromFile;
+      } catch {
+        const loaded = await import("vite");
+        loadConfigFromFile = loaded.loadConfigFromFile;
+      }
+      if (!loadConfigFromFile) return empty;
+      const result = await loadConfigFromFile(
+        { command: command2, mode: command2 === "serve" ? "development" : "production" },
+        void 0,
+        absRoot,
+        "silent"
+      );
+      const config = result?.config;
+      if (!config) return empty;
+      const alias = {};
+      const rawAlias = config.resolve?.alias;
+      if (Array.isArray(rawAlias)) {
+        for (const entry of rawAlias) {
+          if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+            alias[entry.find] = entry.replacement;
+          }
+        }
+      } else if (rawAlias && typeof rawAlias === "object") {
+        for (const [k, v] of Object.entries(rawAlias)) {
+          if (typeof v === "string") alias[k] = v;
         }
       }
-    } else if (rawAlias && typeof rawAlias === "object") {
-      for (const [k, v] of Object.entries(rawAlias)) {
-        if (typeof v === "string") alias[k] = v;
+      const define = {};
+      if (config.define && typeof config.define === "object") {
+        for (const [k, v] of Object.entries(config.define)) {
+          if (v !== void 0) define[k] = typeof v === "string" ? v : JSON.stringify(v);
+        }
       }
-    }
-    const define = {};
-    if (config.define && typeof config.define === "object") {
-      for (const [k, v] of Object.entries(config.define)) {
-        define[k] = typeof v === "string" ? v : JSON.stringify(v);
+      let css;
+      let runes;
+      let asyncMode;
+      let variant;
+      const plugins = await flattenPlugins(config.plugins);
+      for (const plugin2 of plugins) {
+        const opts = plugin2._expoSvelteOptions;
+        if (opts && typeof opts === "object") {
+          if (opts.css !== void 0) css = opts.css;
+          if (opts.runes !== void 0) runes = opts.runes;
+          if (opts.async !== void 0) asyncMode = opts.async;
+          if (opts.variant !== void 0) variant = opts.variant;
+        }
       }
-    }
-    let css;
-    let runes;
-    let asyncMode;
-    let variant;
-    const plugins = await flattenPlugins(config.plugins);
-    for (const plugin2 of plugins) {
-      const opts = plugin2._expoSvelteOptions;
-      if (opts && typeof opts === "object") {
-        if (opts.css !== void 0) css = opts.css;
-        if (opts.runes !== void 0) runes = opts.runes;
-        if (opts.async !== void 0) asyncMode = opts.async;
-        if (opts.variant !== void 0) variant = opts.variant;
-      }
-    }
-    return { css, runes, async: asyncMode, variant, alias, define };
+      return { css, runes, async: asyncMode, variant, alias, define };
+    });
   } catch {
     return empty;
-  } finally {
-    if (prevPrepare !== void 0) errCtor.prepareStackTrace = prevPrepare;
   }
 }
 function readPackageJson(root2) {
@@ -1393,14 +1413,20 @@ function readPackageJson(root2) {
 function detectLiveDirectionRoot(root2, setting) {
   if (setting === false) return void 0;
   const pkg = readPackageJson(root2);
-  const declared = Boolean(pkg?.dependencies?.["react-native-live-direction"] || pkg?.devDependencies?.["react-native-live-direction"]);
-  if (setting !== true && !declared) return void 0;
-  try {
-    const req = createRequire2(join6(root2, "package.json"));
-    return dirname4(req.resolve("react-native-live-direction/package.json"));
-  } catch {
-    return void 0;
+  if (!pkg) return void 0;
+  const req = createRequire2(join6(root2, "package.json"));
+  const depNames = [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.devDependencies ?? {})
+  ];
+  for (const name of depNames) {
+    try {
+      const pkgDir = dirname4(req.resolve(`${name}/package.json`));
+      if (existsSync4(join6(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
+    } catch {
+    }
   }
+  return void 0;
 }
 function hasInstalledPackage(root2, name) {
   try {
@@ -6233,11 +6259,11 @@ var init_transform2 = __esm({
     FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
     FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
     CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
-    ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]/;
+    ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
     LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
     LEXICAL_DECL_RE = /\b(?:let|const)\b/;
     CLOSURE_RE = /=>|\bfunction\b/;
-    HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]|\b(?:for|while|do)\b/;
+    HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\b(?:for|while|do)\b/;
     SVELTE_OR_SPECIAL_ID_RE = /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
     babelCache = /* @__PURE__ */ new Map();
   }
@@ -10837,11 +10863,7 @@ ${err.message}`);
       });
     }
   };
-  const errCtor = Error;
-  const prevPrepare = errCtor.prepareStackTrace;
-  if (prevPrepare !== void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
-  let server;
-  try {
+  const server = await withViteSafeErrorCapture(async () => {
     let loaded;
     try {
       const viteEntry = createRequire12(join22(root2, "package.json")).resolve("vite");
@@ -10849,7 +10871,7 @@ ${err.message}`);
     } catch {
       loaded = await import("vite");
     }
-    server = await loaded.createServer({
+    return loaded.createServer({
       root: root2,
       configFile: false,
       logLevel: "warn",
@@ -10865,9 +10887,7 @@ ${err.message}`);
       environments,
       plugins: [...allPlugins, devProtocolPlugin]
     });
-  } finally {
-    if (prevPrepare !== void 0) errCtor.prepareStackTrace = prevPrepare;
-  }
+  });
   await server.listen();
   const address = server.httpServer?.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
