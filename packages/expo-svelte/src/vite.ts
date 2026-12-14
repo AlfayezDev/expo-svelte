@@ -2,9 +2,9 @@
 // `mobile` of `$app/env` (kit/modules.d.ts): an app's type check reaches the declaration through the plugin its `vite.config.ts` imports.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./kit/modules.d.ts" />
-import { existsSync, readFileSync } from "node:fs";
+import fs, { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { PluginOption } from "vite";
+import type { PluginOption, ResolvedConfig } from "vite";
 import { exportNative, syncNative } from "./build.ts";
 import { withWebAsync, withWebRunes } from "./compile-options.ts";
 import { mobileFlag } from "./web-env.ts";
@@ -88,15 +88,97 @@ export type ExpoSvelteViteOptions = {
  * with zero `mode === "native"` branching and zero `metro.config.*`, while remaining 100% backwards-compatible with
  * `expoSvelte({ kit })` and `expoSvelte({ target: "native", platform })`.
  */
+const KIT_MOBILE_ROUTE_FILE = /^\+(?:mobile\.|(?:layout|error)\.mobile\.)/;
+let kitReaddirFilterInstalled = false;
+const wrappedWarningPreprocessors = new WeakSet<object>();
+
+const readdirEntryName = (entry: unknown): string | undefined =>
+  typeof entry === "string"
+    ? entry
+    : entry !== null && typeof entry === "object" && "name" in entry && typeof (entry as { name: unknown }).name === "string"
+      ? (entry as { name: string }).name
+      : undefined;
+
+/**
+ * Lets unpatched `@sveltejs/kit` ignore `+mobile.svelte`, `+layout.mobile.svelte`, and `+error.mobile.svelte`
+ * inside `src/routes/` during both `svelte-kit sync` and `vite dev`/`build`.
+ *
+ * Fast path: returns untouched unless the directory actually contains a mobile `+` route file; only then
+ * checks the call stack for SvelteKit's `create_manifest_data` so `expo-svelte` and user code still see all files.
+ */
+export function installKitMobileRouteFilter(): void {
+  if (kitReaddirFilterInstalled) return;
+  kitReaddirFilterInstalled = true;
+  const original = fs.readdirSync;
+  const filtered = function readdirSyncForKit(this: unknown, ...args: Parameters<typeof fs.readdirSync>) {
+    const result = original.apply(this, args);
+    if (!Array.isArray(result)) return result;
+    let hasMobilePlus = false;
+    for (const entry of result) {
+      const name = readdirEntryName(entry);
+      if (name !== undefined && KIT_MOBILE_ROUTE_FILE.test(name)) {
+        hasMobilePlus = true;
+        break;
+      }
+    }
+    if (!hasMobilePlus) return result;
+    const stack = new Error().stack ?? "";
+    if (!stack.includes("create_manifest_data")) return result;
+    return result.filter((entry) => {
+      const name = readdirEntryName(entry);
+      return name === undefined || !KIT_MOBILE_ROUTE_FILE.test(name);
+    });
+  } as typeof fs.readdirSync;
+  fs.readdirSync = filtered;
+}
+
+type WarningPreprocessor = {
+  name?: string;
+  script?: (args: { content: string; filename?: string }) => unknown;
+  markup?: (args: { content: string; filename?: string }) => unknown;
+};
+
+/** Skips SvelteKit's `sveltekit:warnings` preprocessor on `*.mobile.svelte` files without patching `@sveltejs/kit`. */
+export function patchSvelteKitWarningPreprocessor(plugins: ResolvedConfig["plugins"]): void {
+  const vps = plugins.find((plugin) => plugin.name === "vite-plugin-svelte:config") as
+    | { api?: { options?: { preprocess?: WarningPreprocessor | WarningPreprocessor[] } } }
+    | undefined;
+  const raw = vps?.api?.options?.preprocess;
+  if (!raw) return;
+  const list = Array.isArray(raw) ? raw : [raw];
+  for (const pre of list) {
+    if (!pre || typeof pre !== "object" || pre.name !== "sveltekit:warnings" || wrappedWarningPreprocessors.has(pre)) continue;
+    wrappedWarningPreprocessors.add(pre);
+    if (typeof pre.script === "function") {
+      const origScript = pre.script;
+      pre.script = (args) => {
+        if (!args?.filename || args.filename.endsWith(".mobile.svelte")) return undefined;
+        return origScript(args);
+      };
+    }
+    if (typeof pre.markup === "function") {
+      const origMarkup = pre.markup;
+      pre.markup = (args) => {
+        if (!args?.filename || args.filename.endsWith(".mobile.svelte")) return undefined;
+        return origMarkup(args);
+      };
+    }
+  }
+}
+
 export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
+  installKitMobileRouteFilter();
   const webCompatPlugin = {
     name: "expo-svelte:web",
     /** Exposed so `expo-svelte dev`/`build`/`bundle` read `expoSvelte({ css, runes, async, variant })` directly from `vite.config.*`. */
     _expoSvelteOptions: options,
     config: () => ({
-      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
       resolve: { extensions: webExtensions },
     }),
+    configResolved(config: ResolvedConfig) {
+      patchSvelteKitWarningPreprocessor(config.plugins);
+    },
   };
 
   if (options.target !== "native") {

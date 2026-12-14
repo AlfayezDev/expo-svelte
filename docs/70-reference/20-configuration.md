@@ -54,7 +54,6 @@ overrides:
   expo-modules-core: 59.0.1
   "@react-native/metro-config": 0.89.0
 patchedDependencies:
-  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch
   expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch
 
 virtualStoreDirMaxLength: 60
@@ -71,8 +70,9 @@ Expo Svelte depends on small changes to a few packages. The ones you install shi
 
 | Package | Needed | What the patch changes |
 | --- | --- | --- |
-| `@sveltejs/kit` 3.5.2 | when SvelteKit is installed | SvelteKit leaves `+mobile.svelte` files alone |
 | `expo-modules-core` 59.0.1 | always | Android: Expo modules start faster |
+
+SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor automatically (and `mobile.svelte` / `layout.mobile.svelte` are also supported natively).
 
 pnpm applies a patch only from your own project, and reads the files before it installs anything, so `init` copies them from the library into `patches/expo-svelte/` and lists the ones for packages you have. Don't point `patchedDependencies` into `node_modules`: a fresh install would fail before the files exist.
 

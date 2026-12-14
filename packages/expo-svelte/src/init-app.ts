@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { patchFiles, patchKey, type PatchFile } from "./doctor/patches.ts";
-import { compareVersions, parseVersion } from "./doctor/semver.ts";
+import { packageRoot } from "./package-root.ts";
+import { isMobileLayoutFile, isMobilePageFile } from "./route-tree.ts";
 import { requiredSvelte } from "./svelte-build.ts";
 import { collisionMessage, vendoredNames } from "./vendored.ts";
 
@@ -122,32 +123,17 @@ export function appNames(packageName: string | undefined, options: InitOptions =
 
 type Manifest = Record<string, unknown> & { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; scripts?: Record<string, string> };
 
-/** The version of an installed package, or undefined. */
-function installedVersion(root: string, name: string): string | undefined {
-  const text = read(join(root, "node_modules", name, "package.json"));
-  if (text === undefined) return undefined;
-  try {
-    return (JSON.parse(text) as { version?: string }).version;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The version a spec names exactly (`3.1.1`; `^3.0.0` is not one), or undefined. */
-const exactVersion = (spec: string | undefined): string | undefined => (spec !== undefined && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) ? spec : undefined);
-
-/** The newest version a patch exists for (a prerelease is older than its release). */
-function newestKitVersion(kitPatches: readonly PatchFile[]): string | undefined {
-  const parsed = kitPatches.flatMap((patch) => {
-    const version = parseVersion(patch.version);
-    return version ? [{ patch, version }] : [];
-  });
-  return parsed.sort((a, b) => compareVersions(a.version, b.version)).at(-1)?.patch.version;
+/** The exact `@sveltejs/kit` version declared in this package's `peerDependencies` (reviewed for `expo-svelte/remote`). */
+function requiredKitVersion(): string | undefined {
+  const manifest = read(join(packageRoot, "package.json"));
+  if (manifest === undefined) return undefined;
+  const spec = (JSON.parse(manifest) as { peerDependencies?: Record<string, string> }).peerDependencies?.["@sveltejs/kit"];
+  return spec !== undefined && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) ? spec : undefined;
 }
 
 type PackagePlan = { text: string; summary: string[]; warnings: string[]; kitVersion: string | undefined; hasKit: boolean; changed: boolean; name: string | undefined };
 
-function planPackageJson(root: string, original: string, patches: readonly PatchFile[], options: InitOptions): PackagePlan {
+function planPackageJson(original: string, options: InitOptions): PackagePlan {
   const manifest = JSON.parse(original) as Manifest;
   const summary: string[] = [];
   const warnings: string[] = [];
@@ -179,15 +165,11 @@ function planPackageJson(root: string, original: string, patches: readonly Patch
     summary.push(`svelte ${requiredSvelte.version} (exact: the version the library compiles with)`);
   }
 
-  // SvelteKit: kept, at the exact version that has a patch (the installed one when it does, else the newest that does).
+  // SvelteKit: kept at the exact peer version the library's remote runtime was reviewed against (no patch required — expoSvelte() filters mobile routes at runtime).
   const hasKit = has("@sveltejs/kit");
-  const kitPatches = patches.filter((patch) => patch.package === "@sveltejs/kit");
-  let kitVersion: string | undefined;
-  if (hasKit) {
-    const installed = installedVersion(root, "@sveltejs/kit");
-    const wanted = exactVersion(dependencies["@sveltejs/kit"] ?? devDependencies["@sveltejs/kit"]);
-    kitVersion = [installed, wanted].find((version) => version !== undefined && kitPatches.some((patch) => patch.version === version)) ?? newestKitVersion(kitPatches);
-    if (kitVersion !== undefined && setDependency("@sveltejs/kit", kitVersion, "devDependencies")) summary.push(`@sveltejs/kit ${kitVersion} (exact: the library patches that version)`);
+  const kitVersion = hasKit ? requiredKitVersion() : undefined;
+  if (hasKit && kitVersion !== undefined && setDependency("@sveltejs/kit", kitVersion, "devDependencies")) {
+    summary.push(`@sveltejs/kit ${kitVersion} (exact: the version the library's remote runtime was reviewed against)`);
   }
 
   // The packages the app needs next to the library, at the versions it was exercised on.
@@ -493,7 +475,10 @@ function starterTheme(root: string, manifest: Manifest): { path: string; exists:
 /** The `.mobile.svelte` route files of a project. */
 function mobileRoutes(routes: string): string[] {
   if (!existsSync(routes)) return [];
-  return (readdirSync(routes, { recursive: true, encoding: "utf8" }) as string[]).filter((file) => /(^|[\\/])\+(?:mobile|layout\.mobile)\.svelte$/.test(file));
+  return (readdirSync(routes, { recursive: true, encoding: "utf8" }) as string[]).filter((file) => {
+    const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+    return isMobilePageFile(name) || isMobileLayoutFile(name);
+  });
 }
 
 // ---- the plan ----------------------------------------------------------------------------------------------------------------------------
@@ -513,7 +498,7 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   const patches = patchFiles();
   let pkg: PackagePlan;
   try {
-    pkg = planPackageJson(root, manifestText, patches, options);
+    pkg = planPackageJson(manifestText, options);
   } catch (error) {
     plan.problems.push(`package.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     return plan;
@@ -525,12 +510,8 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   const names = appNames(pkg.name, options);
   const manifest = JSON.parse(manifestText) as Manifest;
 
-  // The patches this app needs: the always-needed one, and SvelteKit's (the version the app is pinned to).
-  const needed: PatchFile[] = [];
-  for (const patch of patches) {
-    if (alwaysPatched.includes(patch.package)) needed.push(patch);
-    else if (patch.package === "@sveltejs/kit" && pkg.hasKit && patch.version === pkg.kitVersion) needed.push(patch);
-  }
+  // The patches this app needs (`expo-modules-core`; SvelteKit no longer needs a patch because `expoSvelte()` filters mobile routes at runtime).
+  const needed: PatchFile[] = patches.filter((patch) => alwaysPatched.includes(patch.package));
 
   // pnpm-workspace.yaml: allowBuilds, overrides, patchedDependencies.
   const workspacePath = join(root, "pnpm-workspace.yaml");
@@ -561,7 +542,12 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   if (workspaceText !== undefined) {
     for (const key of patchedKeys(workspaceText)) {
       const at = key.lastIndexOf("@");
-      const same = needed.find((patch) => patch.package === key.slice(0, at) && patch.version !== key.slice(at + 1));
+      const pkgName = key.slice(0, at);
+      if (pkgName === "@sveltejs/kit") {
+        plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, which is no longer needed (expoSvelte() filters mobile routes at runtime): you can remove that entry and patches/expo-svelte/@sveltejs__kit@*.patch.`);
+        continue;
+      }
+      const same = needed.find((patch) => patch.package === pkgName && patch.version !== key.slice(at + 1));
       if (same) plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, and the library's is for ${same.version}: remove the entry, or pnpm stops with ERR_PNPM_UNUSED_PATCH.`);
     }
   }
@@ -613,8 +599,11 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   // The first routes: the root layout if there is none, a home screen and a second one when the app has no native screen yet.
   const routes = join(root, "src/routes");
   const existing = mobileRoutes(routes);
-  const createLayout = !existing.some((file) => file === "+layout.mobile.svelte");
-  const createScreens = !existing.some((file) => /\+mobile\.svelte$/.test(file) && !/layout\.mobile/.test(file));
+  const createLayout = !existing.some((file) => isMobileLayoutFile(file));
+  const createScreens = !existing.some((file) => {
+    const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+    return isMobilePageFile(name);
+  });
   // The starter's routes share a theme that follows the system's light or dark mode.
   const theme = starterTheme(root, manifest);
   if ((createLayout || createScreens) && !theme.exists) plan.changes.push({ path: theme.path, action: "create", summary: "light and dark colours for the native screens", text: themeModule });

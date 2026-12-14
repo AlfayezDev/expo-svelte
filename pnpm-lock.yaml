@@ -140,7 +140,6 @@ overrides:
   source-map-js@1.2.1: 1.2.2
 
 patchedDependencies:
-  '@sveltejs/kit@3.5.2': 9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1
   expo-modules-core@59.0.1: a208d2ab973e2b7b6433ba49edefad1307ae86e3a93f10c4717676be65428adf
   react-native-live-direction@0.1.1: e4d935feac7822fbeb120340e6e0f6127d6f51529ac8c797e4d39c3f56cb2354
   svelte@5.61.0: 50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad
@@ -187,10 +186,10 @@ importers:
         version: 1.30.0(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))
       '@sveltejs/adapter-static':
         specifier: 4.0.0
-        version: 4.0.0(@sveltejs/kit@3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))
+        version: 4.0.0(@sveltejs/kit@3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))
       '@sveltejs/kit':
         specifier: 3.5.2
-        version: 3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        version: 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.3
         version: 7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
@@ -235,7 +234,7 @@ importers:
     dependencies:
       '@sveltejs/kit':
         specifier: 3.5.2
-        version: 3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        version: 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       expo:
         specifier: ~59.0.1
         version: 59.0.1(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@59.0.0)(react-native-worklets@0.14.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)(typescript@6.0.3)
@@ -453,7 +452,7 @@ importers:
         version: 0.3.31
       '@sveltejs/kit':
         specifier: 3.5.2
-        version: 3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        version: 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.3
         version: 7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
@@ -616,7 +615,7 @@ importers:
         version: 0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
       '@sveltejs/kit':
         specifier: 3.5.2
-        version: 3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        version: 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       '@types/node':
         specifier: ^26.1.1
         version: 26.6.6
@@ -7392,11 +7391,11 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@sveltejs/adapter-static@4.0.0(@sveltejs/kit@3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))':
+  '@sveltejs/adapter-static@4.0.0(@sveltejs/kit@3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))':
     dependencies:
-      '@sveltejs/kit': 3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+      '@sveltejs/kit': 3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
 
-  '@sveltejs/kit@3.5.2(patch_hash=9328d1d7046557e509ec0d1d61b3ab5c530dee34e82bf741155300ef00476cd1)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))':
+  '@sveltejs/kit@3.5.2(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)))(svelte@5.61.0(patch_hash=50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad)(@typescript-eslint/types@8.67.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@rolldown/pluginutils': 1.1.1

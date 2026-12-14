@@ -25,9 +25,8 @@ import "./chunk-W4VUWICT.js";
 import {
   patchFiles,
   patchKey,
-  patchSpecs,
-  satisfies
-} from "./chunk-YVZWR7JU.js";
+  patchSpecs
+} from "./chunk-4HROWIQ4.js";
 import {
   collisionMessage,
   declaredVendored,
@@ -483,6 +482,92 @@ var nodeAdvice = {
   repository: "install Node 25.0.0 or newer (the repository pins 25.0.0) and put it on the PATH",
   app: "install Node 24 LTS (24.3 or newer; Node 22.17 or newer and Node 26 or newer work too) and put it on the PATH. Node 25 is not supported: React Native 0.88 and its tools exclude it, and pnpm stops with ERR_PNPM_UNSUPPORTED_ENGINE (docs/60-appendix/20-troubleshooting.md)"
 };
+
+// src/doctor/semver.ts
+var VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+function parseVersion(text3) {
+  const match = VERSION.exec(text3.trim());
+  if (!match) return void 0;
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] ? match[4].split(".") : [] };
+}
+function compareIdentifiers(a, b) {
+  const numericA = /^\d+$/.test(a);
+  const numericB = /^\d+$/.test(b);
+  if (numericA && numericB) return Math.sign(Number(a) - Number(b));
+  if (numericA) return -1;
+  if (numericB) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function compareVersions(a, b) {
+  for (const key of ["major", "minor", "patch"]) {
+    if (a[key] !== b[key]) return Math.sign(a[key] - b[key]);
+  }
+  if (a.prerelease.length === 0 || b.prerelease.length === 0) return Math.sign(b.prerelease.length - a.prerelease.length);
+  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index++) {
+    const left = a.prerelease[index];
+    const right = b.prerelease[index];
+    if (left === void 0) return -1;
+    if (right === void 0) return 1;
+    const order = compareIdentifiers(left, right);
+    if (order !== 0) return order;
+  }
+  return 0;
+}
+var PARTIAL = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+function comparatorsOf(token) {
+  const operator = /^(\^|~|>=|<=|>|<|=)?\s*(.*)$/.exec(token);
+  const match = PARTIAL.exec(operator?.[2] ?? "");
+  if (!match) return void 0;
+  const wildcard = (part) => part === void 0 || /^[xX*]$/.test(part);
+  const [, major, minor, patch, prerelease] = match;
+  const make = (a, b, c, pre = "") => ({ major: a, minor: b, patch: c, prerelease: pre ? pre.split(".") : [] });
+  const lowest = make(wildcard(major) ? 0 : Number(major), wildcard(minor) ? 0 : Number(minor), wildcard(patch) ? 0 : Number(patch), prerelease);
+  const lowestOfNext = () => {
+    if (wildcard(major)) return void 0;
+    if (wildcard(minor)) return make(Number(major) + 1, 0, 0, "0");
+    if (wildcard(patch)) return make(Number(major), Number(minor) + 1, 0, "0");
+    return void 0;
+  };
+  const op = operator?.[1] ?? "";
+  const partial = wildcard(major) || wildcard(minor) || wildcard(patch);
+  if (op === "^") {
+    const upper = lowest.major > 0 || wildcard(minor) ? make(lowest.major + 1, 0, 0, "0") : lowest.minor > 0 || wildcard(patch) ? make(0, lowest.minor + 1, 0, "0") : make(0, 0, lowest.patch + 1, "0");
+    return [{ operator: ">=", version: lowest }, { operator: "<", version: upper }];
+  }
+  if (op === "~") {
+    const upper = wildcard(minor) ? make(lowest.major + 1, 0, 0, "0") : make(lowest.major, lowest.minor + 1, 0, "0");
+    return [{ operator: ">=", version: lowest }, { operator: "<", version: upper }];
+  }
+  if (op === "" || op === "=") {
+    if (!partial) return [{ operator: "=", version: lowest }];
+    const upper = lowestOfNext();
+    return upper ? [{ operator: ">=", version: lowest }, { operator: "<", version: upper }] : [];
+  }
+  if (partial) {
+    if (op === ">") return [{ operator: ">=", version: lowestOfNext() ?? lowest }];
+    if (op === "<=") return lowestOfNext() ? [{ operator: "<", version: lowestOfNext() }] : [];
+  }
+  return [{ operator: op, version: lowest }];
+}
+function holds(version, { operator, version: bound }) {
+  const order = compareVersions(version, bound);
+  return operator === "=" ? order === 0 : operator === ">=" ? order >= 0 : operator === ">" ? order > 0 : operator === "<=" ? order <= 0 : order < 0;
+}
+function satisfies(version, range) {
+  const installed = parseVersion(version);
+  if (!installed) return void 0;
+  let readable = false;
+  for (const alternative of range.split("||")) {
+    const tokens = alternative.trim().replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/).filter(Boolean);
+    const sets = tokens.map(comparatorsOf);
+    if (tokens.length === 0 || sets.some((set) => set === void 0)) return void 0;
+    readable = true;
+    const comparators = sets.flat();
+    const allowsPrerelease = installed.prerelease.length === 0 || comparators.some(({ version: bound }) => bound.prerelease.length > 0 && bound.major === installed.major && bound.minor === installed.minor && bound.patch === installed.patch);
+    if (allowsPrerelease && comparators.every((comparator) => holds(installed, comparator))) return true;
+  }
+  return readable ? false : void 0;
+}
 
 // src/doctor/checks.ts
 var text2 = (value) => typeof value === "string" ? value : void 0;

@@ -1,9 +1,7 @@
 import {
-  compareVersions,
-  parseVersion,
   patchFiles,
   patchKey
-} from "./chunk-YVZWR7JU.js";
+} from "./chunk-4HROWIQ4.js";
 import {
   collisionMessage,
   vendoredNames
@@ -11,7 +9,13 @@ import {
 import {
   requiredSvelte
 } from "./chunk-G2WOYHQL.js";
-import "./chunk-VV3FTVYI.js";
+import {
+  isMobileLayoutFile,
+  isMobilePageFile
+} from "./chunk-RAGXMI4K.js";
+import {
+  packageRoot
+} from "./chunk-VV3FTVYI.js";
 
 // src/init-app.ts
 import { spawnSync } from "node:child_process";
@@ -58,24 +62,13 @@ function appNames(packageName, options = {}) {
   const title = options.name ?? (/^[A-Za-z0-9 ._-]+$/.test(bare) ? bare : slug);
   return { title, slug, androidPackage: options.androidPackage ?? `dev.example.${id}`, iosBundleId: options.iosBundleId ?? `dev.example.${id}` };
 }
-function installedVersion(root, name) {
-  const text = read(join(root, "node_modules", name, "package.json"));
-  if (text === void 0) return void 0;
-  try {
-    return JSON.parse(text).version;
-  } catch {
-    return void 0;
-  }
+function requiredKitVersion() {
+  const manifest = read(join(packageRoot, "package.json"));
+  if (manifest === void 0) return void 0;
+  const spec = JSON.parse(manifest).peerDependencies?.["@sveltejs/kit"];
+  return spec !== void 0 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) ? spec : void 0;
 }
-var exactVersion = (spec) => spec !== void 0 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) ? spec : void 0;
-function newestKitVersion(kitPatches) {
-  const parsed = kitPatches.flatMap((patch) => {
-    const version = parseVersion(patch.version);
-    return version ? [{ patch, version }] : [];
-  });
-  return parsed.sort((a, b) => compareVersions(a.version, b.version)).at(-1)?.patch.version;
-}
-function planPackageJson(root, original, patches, options) {
+function planPackageJson(original, options) {
   const manifest = JSON.parse(original);
   const summary = [];
   const warnings = [];
@@ -103,13 +96,9 @@ function planPackageJson(root, original, patches, options) {
     summary.push(`svelte ${requiredSvelte.version} (exact: the version the library compiles with)`);
   }
   const hasKit = has("@sveltejs/kit");
-  const kitPatches = patches.filter((patch) => patch.package === "@sveltejs/kit");
-  let kitVersion;
-  if (hasKit) {
-    const installed = installedVersion(root, "@sveltejs/kit");
-    const wanted = exactVersion(dependencies["@sveltejs/kit"] ?? devDependencies["@sveltejs/kit"]);
-    kitVersion = [installed, wanted].find((version) => version !== void 0 && kitPatches.some((patch) => patch.version === version)) ?? newestKitVersion(kitPatches);
-    if (kitVersion !== void 0 && setDependency("@sveltejs/kit", kitVersion, "devDependencies")) summary.push(`@sveltejs/kit ${kitVersion} (exact: the library patches that version)`);
+  const kitVersion = hasKit ? requiredKitVersion() : void 0;
+  if (hasKit && kitVersion !== void 0 && setDependency("@sveltejs/kit", kitVersion, "devDependencies")) {
+    summary.push(`@sveltejs/kit ${kitVersion} (exact: the version the library's remote runtime was reviewed against)`);
   }
   let changedPeers = 0;
   for (const [name, version] of Object.entries(appDependencies)) if (setDependency(name, version, "dependencies")) changedPeers++;
@@ -375,7 +364,10 @@ function starterTheme(root, manifest) {
 }
 function mobileRoutes(routes) {
   if (!existsSync(routes)) return [];
-  return readdirSync(routes, { recursive: true, encoding: "utf8" }).filter((file) => /(^|[\\/])\+(?:mobile|layout\.mobile)\.svelte$/.test(file));
+  return readdirSync(routes, { recursive: true, encoding: "utf8" }).filter((file) => {
+    const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+    return isMobilePageFile(name) || isMobileLayoutFile(name);
+  });
 }
 function planInit(root, options = {}) {
   const plan = { root, changes: [], warnings: [], problems: [] };
@@ -392,7 +384,7 @@ function planInit(root, options = {}) {
   const patches = patchFiles();
   let pkg;
   try {
-    pkg = planPackageJson(root, manifestText, patches, options);
+    pkg = planPackageJson(manifestText, options);
   } catch (error) {
     plan.problems.push(`package.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     return plan;
@@ -402,11 +394,7 @@ function planInit(root, options = {}) {
   plan.changes.push(pkg.changed ? { path: "package.json", action: "edit", summary: pkg.summary.join(", "), text: pkg.text } : { path: "package.json", action: "keep", summary: "has everything" });
   const names = appNames(pkg.name, options);
   const manifest = JSON.parse(manifestText);
-  const needed = [];
-  for (const patch of patches) {
-    if (alwaysPatched.includes(patch.package)) needed.push(patch);
-    else if (patch.package === "@sveltejs/kit" && pkg.hasKit && patch.version === pkg.kitVersion) needed.push(patch);
-  }
+  const needed = patches.filter((patch) => alwaysPatched.includes(patch.package));
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
   const overrides = {};
@@ -430,7 +418,12 @@ ${merged.manual.map((line) => `  ${line}`).join("\n")}`
   if (workspaceText !== void 0) {
     for (const key of patchedKeys(workspaceText)) {
       const at = key.lastIndexOf("@");
-      const same = needed.find((patch) => patch.package === key.slice(0, at) && patch.version !== key.slice(at + 1));
+      const pkgName = key.slice(0, at);
+      if (pkgName === "@sveltejs/kit") {
+        plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, which is no longer needed (expoSvelte() filters mobile routes at runtime): you can remove that entry and patches/expo-svelte/@sveltejs__kit@*.patch.`);
+        continue;
+      }
+      const same = needed.find((patch) => patch.package === pkgName && patch.version !== key.slice(at + 1));
       if (same) plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, and the library's is for ${same.version}: remove the entry, or pnpm stops with ERR_PNPM_UNUSED_PATCH.`);
     }
   }
@@ -471,8 +464,11 @@ ${merged.manual.map((line) => `  ${line}`).join("\n")}`
   }
   const routes = join(root, "src/routes");
   const existing = mobileRoutes(routes);
-  const createLayout = !existing.some((file) => file === "+layout.mobile.svelte");
-  const createScreens = !existing.some((file) => /\+mobile\.svelte$/.test(file) && !/layout\.mobile/.test(file));
+  const createLayout = !existing.some((file) => isMobileLayoutFile(file));
+  const createScreens = !existing.some((file) => {
+    const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+    return isMobilePageFile(name);
+  });
   const theme = starterTheme(root, manifest);
   if ((createLayout || createScreens) && !theme.exists) plan.changes.push({ path: theme.path, action: "create", summary: "light and dark colours for the native screens", text: themeModule });
   if (createLayout) plan.changes.push({ path: "src/routes/+layout.mobile.svelte", action: "create", summary: "the app shell", text: layoutRoute(theme.from("src/routes")) });

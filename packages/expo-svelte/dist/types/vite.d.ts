@@ -1,5 +1,5 @@
 /// <reference path="./kit/modules.d.ts" />
-import type { PluginOption } from "vite";
+import type { PluginOption, ResolvedConfig } from "vite";
 import type { sveltekit } from "@sveltejs/kit/vite";
 export type ExpoSvelteViteOptions = {
     target?: "web" | "native";
@@ -32,10 +32,13 @@ export type ExpoSvelteViteOptions = {
     kit?: Parameters<typeof sveltekit>[0] | false;
 };
 /**
- * Vite plugin for `expo-svelte`.
+ * Lets unpatched `@sveltejs/kit` ignore `+mobile.svelte`, `+layout.mobile.svelte`, and `+error.mobile.svelte`
+ * inside `src/routes/` during both `svelte-kit sync` and `vite dev`/`build`.
  *
- * Works cleanly as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
- * with zero `mode === "native"` branching and zero `metro.config.*`, while remaining 100% backwards-compatible with
- * `expoSvelte({ kit })` and `expoSvelte({ target: "native", platform })`.
+ * Fast path: returns untouched unless the directory actually contains a mobile `+` route file; only then
+ * checks the call stack for SvelteKit's `create_manifest_data` so `expo-svelte` and user code still see all files.
  */
+export declare function installKitMobileRouteFilter(): void;
+/** Skips SvelteKit's `sveltekit:warnings` preprocessor on `*.mobile.svelte` files without patching `@sveltejs/kit`. */
+export declare function patchSvelteKitWarningPreprocessor(plugins: ResolvedConfig["plugins"]): void;
 export declare function expoSvelte(options?: ExpoSvelteViteOptions): PluginOption;

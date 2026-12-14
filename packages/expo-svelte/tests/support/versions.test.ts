@@ -10,8 +10,8 @@ test("the versions are the package's own: its version, its peer ranges, and the 
   expect(peerRange("expo")).toBe(manifest.peerDependencies.expo);
   expect(peerVersion("expo")).toBe(manifest.peerDependencies.expo.replace(/^[~^]/, ""));
   expect(peerVersion("react-native")).toBe(manifest.peerDependencies["react-native"]);
+  expect(peerVersion("@sveltejs/kit")).toBe(manifest.peerDependencies["@sveltejs/kit"]);
   expect(patchVersion("expo-modules-core")).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(patchVersion("@sveltejs/kit")).toBe(manifest.peerDependencies["@sveltejs/kit"]);
 });
 
 test("a name the package does not know is an error, not a guess", () => {

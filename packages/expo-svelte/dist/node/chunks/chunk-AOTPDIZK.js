@@ -16,10 +16,10 @@ import {
   moduleOptions
 } from "./chunk-N23SDFYC.js";
 import {
-  buildTree,
+  findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-GO4Z7DS5.js";
+} from "./chunk-HTE2RGW3.js";
 import {
   buildClasses
 } from "./chunk-TE5UCKRZ.js";
@@ -37,6 +37,9 @@ import {
   assertCustomRenderer,
   requiredSvelte
 } from "./chunk-G2WOYHQL.js";
+import {
+  buildTree
+} from "./chunk-RAGXMI4K.js";
 import {
   packageRoot,
   sourceDirectory,
@@ -1067,7 +1070,8 @@ import "expo-svelte/hooks";
 createFabricApp(App, {});
 ${hot}`;
   }
-  const layout = resolve4(options.root, "src/routes/+layout.mobile.svelte");
+  const routesRoot = resolve4(options.root, "src/routes");
+  const layout = resolve4(routesRoot, findRootLayoutFile(routesRoot));
   return `${prelude}import App from ${JSON.stringify(layout)};
 import { tree } from "expo-svelte/routes";
 createFabricApp(App, { tree });

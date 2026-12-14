@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { relative, resolve, sep } from "node:path";
 import type { AST, parse as parseSvelte } from "svelte/compiler";
 import { packageRoot } from "./package-root.ts";
-import { buildTree, type PageRoute, type RouteFile, type RouteNode, type StackNode } from "./route-tree.ts";
+import { buildTree, isMobileLayoutFile, isMobilePageFile, type PageRoute, type RouteFile, type RouteNode, type StackNode } from "./route-tree.ts";
 import { labIncludedFor, routesTableFile, variantName } from "./variant.ts";
 
 const require = createRequire(import.meta.url);
@@ -54,10 +54,20 @@ export type RouteFilesOptions = {
   lab?: boolean;
 };
 
+/** Finds the root mobile layout filename under `routesRoot` (`+layout.mobile.svelte` or `layout.mobile.svelte`), failing loud if both exist. */
+export function findRootLayoutFile(routesRoot: string): string {
+  const hasPlus = existsSync(resolve(routesRoot, "+layout.mobile.svelte"));
+  const hasBare = existsSync(resolve(routesRoot, "layout.mobile.svelte"));
+  if (hasPlus && hasBare) {
+    throw new Error("src/routes has both +layout.mobile.svelte and layout.mobile.svelte; keep only one root mobile layout file");
+  }
+  return hasBare ? "layout.mobile.svelte" : "+layout.mobile.svelte";
+}
+
 /**
- * The route files under `src/routes` (`+mobile.svelte` pages and `+layout.mobile.svelte` layouts) with the literals they export, in a stable order.
- * Without the lab, a file in a `__dev` directory is not read at all, a page that exports `lab = true` is left out, and a layout that does takes
- * its whole directory with it.
+ * The route files under `src/routes` (`+mobile.svelte`/`mobile.svelte` pages and `+layout.mobile.svelte`/`layout.mobile.svelte` layouts)
+ * with the literals they export, in a stable order. Without the lab, a file in a `__dev` directory is not read at all, a page that
+ * exports `lab = true` is left out, and a layout that does takes its whole directory with it.
  */
 export function routeFilesSync(routesRoot: string, { lab = labIncluded() }: RouteFilesOptions = {}): RouteFile[] {
   const paths: string[] = [];
@@ -76,14 +86,16 @@ export function routeFilesSync(routesRoot: string, { lab = labIncluded() }: Rout
   const labDirectories: string[] = [];
   for (const path of paths.sort((a, b) => a.localeCompare(b))) {
     const name = path.slice(path.lastIndexOf("/") + 1);
-    if (name !== "+mobile.svelte" && name !== "+layout.mobile.svelte") continue;
+    const isPage = isMobilePageFile(name);
+    const isLayout = isMobileLayoutFile(name);
+    if (!isPage && !isLayout) continue;
     const ast = parse(readFileSync(resolve(routesRoot, path), "utf8"), { modern: true, filename: path });
     // Read in every variant, so a marker the product's sync could not read fails the lab builds' as well.
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true] as const) === true;
-    if (labOnly && path === name && name === "+layout.mobile.svelte") throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
+    if (labOnly && path === name && isLayout) throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
     const marked = labOnly && !lab;
-    if (name === "+mobile.svelte") {
+    if (isPage) {
       if (marked) continue;
       const presentation = exportedLiteral(ast, path, "presentation", PRESENTATIONS);
       files.push({ path, exports: presentation ? { presentation } : {} });
@@ -233,9 +245,10 @@ export function syncRoutes(root: string, options: SyncOptions = {}): void {
   // here, which re-registers the app, and the handler remounts the running surfaces.
   const hot = "declare const module: { hot?: { accept(callback?: () => void): void } };\nif (__DEV__) module.hot?.accept(() => remountSurfaces());\n";
   // `./routes` is not a file: the Metro integration resolves it to the bundling variant's table.
+  const rootLayout = findRootLayoutFile(routesRoot);
   const entry = customRoot
     ? `${prelude}import App from ${JSON.stringify(posix(relative(output, resolve(root, customRoot))))};\ncreateFabricApp(App, {});\n${hot}`
-    : `${prelude}import App from '../src/routes/+layout.mobile.svelte';\nimport { tree } from './routes';\ncreateFabricApp(App, { tree });\n${hot}`;
+    : `${prelude}import App from '../src/routes/${rootLayout}';\nimport { tree } from './routes';\ncreateFabricApp(App, { tree });\n${hot}`;
   const files: [string, string][] = [[routesTableFile(variant), manifest], ["hooks.ts", hooksModule(root)]];
   const entryPath = resolve(output, "entry.ts");
   if (options.entry !== "keep" || customRoot !== undefined || !existsSync(entryPath) || staleEntry(readFileSync(entryPath, "utf8"))) files.push(["entry.ts", entry]);

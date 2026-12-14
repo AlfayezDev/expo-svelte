@@ -14,7 +14,7 @@ import { collisionMessage, vendoredNames } from "../../src/vendored.ts";
 // TypeScript, no add-ons and pnpm), and that running it again changes nothing.
 /** The versions init pins that follow the package: the patched expo-modules-core and SvelteKit (`patches/`), and the React Native init writes. */
 const coreVersion = patchVersion("expo-modules-core");
-const kitVersion = patchVersion("@sveltejs/kit");
+const kitVersion = peerVersion("@sveltejs/kit");
 const reactNativeVersion = appDependencies["react-native"] as string;
 const { project, run } = initProjects();
 
@@ -51,9 +51,8 @@ describe("init in a fresh sv project", () => {
     // The packages the library itself carries (vendor/, VENDORING.md) are installed by init no more than by the app, and an app that lists one is refused: `crypto` (react-native-quick-crypto and the base64 module it asks for),
     // `Intl` (hermes-intl), `localStorage` (MMKV, on the Nitro runtime they share), the animation, the gestures and the SVG components (Reanimated, Worklets, gesture handler, svg) and the optional view libraries.
     for (const name of vendoredNames) expect([name, manifest.dependencies[name], appDependencies[name]]).toEqual([name, undefined, undefined]);
-    // The SvelteKit sv installed is pinned to a version the library has a patch for, exactly.
-    const kitVersions = patchFiles().filter((patch) => patch.package === "@sveltejs/kit").map((patch) => patch.version);
-    expect(kitVersions).toContain(manifest.devDependencies["@sveltejs/kit"]);
+    // The SvelteKit sv installed is pinned to the library's reviewed exact peer version (no SvelteKit patch needed).
+    expect(manifest.devDependencies["@sveltejs/kit"]).toBe(kitVersion);
     // The web scripts are the project's; the native ones are new and do not clash with them or with pnpm's own commands.
     expect(manifest.scripts.dev).toBe("vite dev");
     expect(manifest.scripts.build).toBe("vite build");
@@ -75,11 +74,10 @@ describe("init in a fresh sv project", () => {
     // Both packages that come with another one by a range: the patched expo-modules-core, and the Metro config package, pinned to the React Native version init writes.
     expect(yaml).toContain(`overrides:\n  expo-modules-core: ${coreVersion}\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
     const declared = [...yaml.matchAll(/^ {2}"?([^\s":]+(?:@[^\s":]+)*)"?: (patches\/expo-svelte\/\S+)$/gm)].map((match) => match[2] as string);
-    expect(declared).toHaveLength(2);
+    expect(declared).toHaveLength(1);
     for (const path of declared) expect(existsSync(join(root, path)), path).toBe(true);
-    // The library's one always-needed patch (`expo-modules-core`) and SvelteKit's, and none of the optional view libraries' and none of the packages the library carries (their patches are applied to its copies).
-    // Svelte's compiler is not among them: the transformer makes it accept the transition directives.
-    expect(declared.map((path) => path.replace("patches/expo-svelte/", "").replace(/@[^@]+\.patch$/, "")).sort()).toEqual(["@sveltejs__kit", "expo-modules-core"].sort());
+    // Only expo-modules-core needs an app patch; SvelteKit is handled at runtime by expoSvelte() and Svelte by svelte-compiler.ts.
+    expect(declared.map((path) => path.replace("patches/expo-svelte/", "").replace(/@[^@]+\.patch$/, ""))).toEqual(["expo-modules-core"]);
     expect(yaml).not.toContain("lottie-react-native");
     // Each patch file is the library's own, byte for byte.
     for (const patch of patchFiles().filter((entry) => declared.some((path) => path.endsWith(entry.file)))) {
@@ -283,23 +281,15 @@ describe("init in a project that already has things", () => {
     expect(result.out).not.toMatch(/Replace /);
   });
 
-  test("a different version of SvelteKit that has no patch is pinned to the newest one that has; an installed one that has a patch is kept", () => {
-    const kitPatches = patchFiles().filter((patch) => patch.package === "@sveltejs/kit");
+  test("SvelteKit is pinned to the reviewed peer version with no SvelteKit patch, and warns if a legacy SvelteKit patch is still declared", () => {
     const root = project((dir) => {
       mkdirSync(join(dir, "node_modules/@sveltejs/kit"), { recursive: true });
       writeFileSync(join(dir, "node_modules/@sveltejs/kit/package.json"), JSON.stringify({ name: "@sveltejs/kit", version: "9.9.9" }));
+      writeFileSync(join(dir, "pnpm-workspace.yaml"), `patchedDependencies:\n  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch\n`);
     });
-    run(root);
-    expect(kitPatches.map((patch) => patch.version)).toContain(readJson(root, "package.json").devDependencies["@sveltejs/kit"]);
-    for (const patch of kitPatches) {
-      const kept = project((dir) => {
-        mkdirSync(join(dir, "node_modules/@sveltejs/kit"), { recursive: true });
-        writeFileSync(join(dir, "node_modules/@sveltejs/kit/package.json"), JSON.stringify({ name: "@sveltejs/kit", version: patch.version }));
-      });
-      run(kept);
-      expect(readJson(kept, "package.json").devDependencies["@sveltejs/kit"]).toBe(patch.version);
-      expect(readFileSync(join(kept, "pnpm-workspace.yaml"), "utf8")).toContain(`@sveltejs/kit@${patch.version}`);
-    }
+    const result = run(root);
+    expect(readJson(root, "package.json").devDependencies["@sveltejs/kit"]).toBe(kitVersion);
+    expect(result.out).toContain("no longer needed");
   });
 
   test("the view libraries the package carries have no patch for the app to declare: they are patched in the library's own copies (vendor-patches/)", () => {

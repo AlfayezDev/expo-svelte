@@ -160,32 +160,25 @@ describe("a patch that is not applied", () => {
   });
 
   test("one that the app does not declare is told how to declare it", () => {
-    const { checks } = check({ unpatched: ["@sveltejs/kit"], declared: false });
-    const failure = find(checks, `@sveltejs/kit@${patchVersion("@sveltejs/kit")} is not applied`);
-    expect(failure?.fix).toContain(`declare "@sveltejs/kit@${patchVersion("@sveltejs/kit")}: patches/expo-svelte/@sveltejs__kit@${patchVersion("@sveltejs/kit")}.patch" under patchedDependencies`);
+    const { checks } = check({ unpatched: ["expo-modules-core"], declared: false });
+    const failure = find(checks, `expo-modules-core@${patchVersion("expo-modules-core")} is not applied`);
+    expect(failure?.fix).toContain(`declare "expo-modules-core@${patchVersion("expo-modules-core")}: patches/expo-svelte/expo-modules-core@${patchVersion("expo-modules-core")}.patch" under patchedDependencies`);
   });
 
   test("a patch declared at a file that is not there is told so", () => {
-    const { checks } = check({ unpatched: ["@sveltejs/kit"], files: { [`patches/expo-svelte/@sveltejs__kit@${patchVersion("@sveltejs/kit")}.patch`]: null } });
-    expect(find(checks, `@sveltejs/kit@${patchVersion("@sveltejs/kit")} is not applied`)?.fix).toContain("which does not exist");
+    const { checks } = check({ unpatched: ["expo-modules-core"], files: { [`patches/expo-svelte/expo-modules-core@${patchVersion("expo-modules-core")}.patch`]: null } });
+    expect(find(checks, `expo-modules-core@${patchVersion("expo-modules-core")} is not applied`)?.fix).toContain("which does not exist");
   });
 
   test("a package patched with an older copy of the patch is not applied as this version of the library has it", () => {
-    // The kit shape is all there (the manifest skips the +mobile files and the warnings preprocessors do too), but a warning preprocessor's line is the older one: a hunk of the library's patch is not in the file.
     const { root } = check();
-    const file = join(root, "node_modules/@sveltejs/kit/src/exports/vite/index.js");
-    writeFileSync(file, readFileSync(file, "utf8").replace("if (!filename || filename.endsWith('.mobile.svelte')) return;\n\n\t\tconst basename = path.basename(filename);\n\t\tif (basename.startsWith('+page.')", "if (!filename || filename.endsWith('.mobile.svelte')) return; // older\n\n\t\tconst basename = path.basename(filename);\n\t\tif (basename.startsWith('+page.')"));
+    const file = join(root, "node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/runtime/MainRuntime.kt");
+    writeFileSync(file, readFileSync(file, "utf8").replace("internal val coreModule by lazy {", "internal val coreModule by lazy { // older"));
     const again = runChecks({ appRoot: root, packageRoot: join(repository, "packages/expo-svelte"), ...tools });
-    const failure = find(again, `@sveltejs/kit@${patchVersion("@sveltejs/kit")} is patched, but not with this version of the library's patch`);
+    const failure = find(again, `expo-modules-core@${patchVersion("expo-modules-core")} is patched, but not with this version of the library's patch`);
     expect(failure?.status).toBe("fail");
-    expect(failure?.details?.[0]).toContain("src/exports/vite/index.js: hunk");
+    expect(failure?.details?.[0]).toContain("MainRuntime.kt: hunk");
     expect(failed(again)).toHaveLength(1);
-  });
-
-  test("a patch for another version of the package cannot apply", () => {
-    const { checks } = check({ versions: { "@sveltejs/kit": "3.1.2" } });
-    expect(find(checks, `@sveltejs/kit 3.1.2 is installed, the patch is for exactly ${patchVersion("@sveltejs/kit")}`)?.status).toBe("fail");
-    expect(find(checks, `@sveltejs/kit 3.1.2 does not satisfy ${patchVersion("@sveltejs/kit")}`)?.status).toBe("fail");
   });
 
   test("a package that comes with expo is pinned by an override, not added as a dependency", () => {
@@ -195,14 +188,11 @@ describe("a patch that is not applied", () => {
     expect(failure?.fix).toContain(`\`overrides:\` with \`expo-modules-core: ${patchVersion("expo-modules-core")}\` in pnpm-workspace.yaml`);
     expect(failure?.fix).toContain("ERR_PNPM_UNUSED_PATCH");
     expect(failed(checks)).toHaveLength(1);
-    // A package the app depends on itself is added the usual way.
-    expect(find(check({ versions: { "@sveltejs/kit": "3.1.2" } }).checks, `@sveltejs/kit 3.1.2 is installed, the patch is for exactly ${patchVersion("@sveltejs/kit")}`)?.fix).toBe(`pnpm add @sveltejs/kit@${patchVersion("@sveltejs/kit")}`);
   });
 
-  test("a package the app does not use needs no patch; one it must have is a failure when it is missing", () => {
+  test("optional SvelteKit needs no patch; required expo-modules-core fails when missing", () => {
     const optional = check({ without: ["@sveltejs/kit"] }).checks;
     expect(failed(optional)).toEqual([]);
-    expect(find(optional, `@sveltejs/kit@${patchVersion("@sveltejs/kit")}: @sveltejs/kit is not installed (optional)`)?.status).toBe("skip");
     expect(find(optional, "optional peer dependencies not installed, nothing to check:")?.message).toContain("@sveltejs/kit");
     const required = check({ without: ["expo-modules-core"] }).checks;
     expect(failed(required).map((entry) => entry.message)).toEqual([`expo-modules-core@${patchVersion("expo-modules-core")}: expo-modules-core is not installed`]);
@@ -375,12 +365,10 @@ describe("SvelteKit and Vite are optional", () => {
     expect(failed(checks)).toEqual([]);
     expect(find(checks, "optional peer dependencies not installed, nothing to check:")?.message).toContain("@sveltejs/kit, ");
     expect(find(checks, "optional peer dependencies not installed, nothing to check:")?.message).toContain("vite");
-    expect(find(checks, `@sveltejs/kit@${peerVersion("@sveltejs/kit")}: @sveltejs/kit is not installed (optional), nothing to patch`)?.status).toBe("skip");
   });
 
-  test("an app that has SvelteKit must have the version and the patch", () => {
+  test("an app that has SvelteKit must have the reviewed peer version (no SvelteKit patch needed)", () => {
     expect(find(check({ versions: { "@sveltejs/kit": "3.1.2" } }).checks, `@sveltejs/kit 3.1.2 does not satisfy ${peerVersion("@sveltejs/kit")}`)?.status).toBe("fail");
-    expect(failed(check({ unpatched: ["@sveltejs/kit"] }).checks).map((entry) => entry.message)).toEqual([expect.stringContaining(`@sveltejs/kit@${peerVersion("@sveltejs/kit")} is not applied`)]);
   });
 });
 
@@ -617,12 +605,12 @@ describe("what is declared", () => {
   });
 
   test("pnpm.patchedDependencies of the app's package.json counts too", () => {
-    const key = `@sveltejs/kit@${patchVersion("@sveltejs/kit")}`;
+    const key = `expo-modules-core@${patchVersion("expo-modules-core")}`;
     const { checks } = check({
-      unpatched: ["@sveltejs/kit"], declared: false,
-      files: { "package.json": JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*" }, pnpm: { patchedDependencies: { [key]: "patches/kit.patch" } } }), "patches/kit.patch": "" },
+      unpatched: ["expo-modules-core"], declared: false,
+      files: { "package.json": JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*" }, pnpm: { patchedDependencies: { [key]: "patches/core.patch" } } }), "patches/core.patch": "" },
     });
-    expect(find(checks, `${key} is not applied`)?.fix).toContain(`package.json declares ${key} (patches/kit.patch)`);
+    expect(find(checks, `${key} is not applied`)?.fix).toContain(`package.json declares ${key} (patches/core.patch)`);
   });
 });
 
@@ -657,20 +645,20 @@ describe("the report and the exit status", () => {
     const text = out.text();
     expect(text).toContain(`expo-svelte doctor: ${root}`);
     for (const group of ["environment", "svelte", "peer dependencies", "patches", "build integration"]) expect(text).toContain(`\n${group}\n`);
-    expect(text).toContain(`  pass  @sveltejs/kit@${patchVersion("@sveltejs/kit")} applied: SvelteKit leaves the \`+mobile.svelte\` files of a route directory alone`);
+    expect(text).toContain(`  pass  expo-modules-core@${patchVersion("expo-modules-core")} applied: Expo modules register lazily and the common ones are prewarmed (Android start)`);
     // The one skip is the libraries the app's config turns on: a fake app has no Expo to read the config with.
     expect(text).toMatch(/\d+ passed, 0 failed, 0 could not tell, 1 skipped\n$/);
     expect(text).not.toContain("\u001b[");
   });
 
   test("a failure exits 1, with its details and fix under it", () => {
-    const root = makeFakeApp({ unpatched: ["@sveltejs/kit"], versions: { react: "19.0.0" } });
+    const root = makeFakeApp({ unpatched: ["expo-modules-core"], versions: { react: "19.0.0" } });
     apps.push(root);
     const out = output();
     expect(runDoctor(root, [], out, { ...tools })).toBe(1);
     const text = out.text();
     expect(text).toMatch(/ {2}FAIL {2}react 19\.0\.0 does not satisfy 19\.3\.1\n {8}fix: pnpm add react@19\.3\.1\n/);
-    expect(text).toMatch(/ {2}FAIL {2}@sveltejs\/kit@3\.5\.2 is not applied: .*\n {8}src\/core\/sync\/create_manifest_data\/index\.js: does not skip the \+mobile files of a route directory\n(?: {8}.*\n)* {8}fix: /);
+    expect(text).toMatch(/ {2}FAIL {2}expo-modules-core@59\.0\.1 is not applied: .*\n(?: {8}.*\n)* {8}fix: /);
     expect(text).toMatch(/2 failed/);
   });
 
@@ -680,11 +668,11 @@ describe("the report and the exit status", () => {
     const out = output();
     expect(runDoctor(root, [], out, { ...tools })).toBe(0);
     expect(out.text()).toContain("  ????  could not tell: vite.config.ts");
-    expect(out.text()).toContain(`  skip  @sveltejs/kit@${patchVersion("@sveltejs/kit")}: @sveltejs/kit is not installed (optional)`);
+    expect(out.text()).toContain("optional peer dependencies not installed, nothing to check:");
   });
 
   test("--json prints the checks and whether they all hold", () => {
-    const root = makeFakeApp({ unpatched: ["@sveltejs/kit"] });
+    const root = makeFakeApp({ unpatched: ["expo-modules-core"] });
     apps.push(root);
     const out = output();
     expect(runDoctor(root, ["--json"], out, { ...tools })).toBe(1);

@@ -57,7 +57,11 @@ export type RouteNode = StackNode | TabsNode;
 export type RouteFile = { path: string; exports: { presentation?: Presentation; navigator?: "stack" | "tabs" } };
 
 const PAGE = "+mobile.svelte";
-const LAYOUT = "+layout.mobile.svelte";
+export const isMobilePageFile = (name: string): boolean => name === PAGE || name === "mobile.svelte";
+export const isMobileLayoutFile = (name: string): boolean => name === "+layout.mobile.svelte" || name === "layout.mobile.svelte";
+export const isMobileRouteFile = (name: string): boolean =>
+  isMobilePageFile(name) || isMobileLayoutFile(name) || name === "+error.mobile.svelte" || name === "error.mobile.svelte";
+
 const isGroup = (segment: string) => segment.startsWith("(");
 const pathOf = (directory: readonly string[]) => `/${directory.filter((segment) => !isGroup(segment)).join("/")}`;
 /** Routes sort by how many fixed segments their path has: `/a/b` before `/a/[id]` before `/[x]`. */
@@ -70,10 +74,17 @@ export function buildTree(files: readonly RouteFile[]): StackNode {
   const layouts = new Map<string, Source>();
   files.forEach((file, index) => {
     const directory = file.path.split("/");
-    const name = directory.pop();
+    const name = directory.pop() ?? "";
     const source = { path: file.path, directory, key: directory.join("/"), index, exports: file.exports };
-    if (name === PAGE) pages.set(source.key, source);
-    else if (name === LAYOUT) layouts.set(source.key, source);
+    if (isMobilePageFile(name)) {
+      const existing = pages.get(source.key);
+      if (existing) throw new Error(`${file.path}: conflicts with ${existing.path} in the same route directory; keep only one mobile page file`);
+      pages.set(source.key, source);
+    } else if (isMobileLayoutFile(name)) {
+      const existing = layouts.get(source.key);
+      if (existing) throw new Error(`${file.path}: conflicts with ${existing.path} in the same route directory; keep only one mobile layout file`);
+      layouts.set(source.key, source);
+    }
   });
   const everyDirectory = [...pages.values(), ...layouts.values()];
   const prefixes = (directory: readonly string[]) => Array.from({ length: directory.length + 1 }, (_, length) => directory.slice(0, length).join("/"));

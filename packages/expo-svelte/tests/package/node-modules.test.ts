@@ -228,7 +228,6 @@ describe("an app that builds for native only: no @sveltejs/kit, no vite", () => 
     const skipped = report.checks.find((check) => check.message.startsWith("optional peer dependencies not installed"));
     expect(skipped?.message).toContain("@sveltejs/kit");
     expect(report.checks.filter((check) => check.status === "fail" && /@sveltejs\/kit/.test(check.message))).toEqual([]);
-    expect(report.checks.find((check) => check.message.includes("@sveltejs/kit@3.5.2: @sveltejs/kit is not installed (optional)"))?.status).toBe("skip");
   });
 
   test("svelte-check passes on an app that declares nothing of the library's: the package is in node_modules, its source is checked with the app's, and a mistake is still reported", () => {

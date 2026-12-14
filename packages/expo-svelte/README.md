@@ -406,11 +406,10 @@ On the iPhone the dev server must be reachable from it: run it on the Mac and us
 
 ## Apply the patches
 
-The library works only with two third-party packages patched, and pnpm applies a patch only from the app's own workspace, so an app copies the patch files in and declares them. They are in `patches/` of this package, named `<package>@<version>.patch`, and each is for exactly that version of the package it names (the peers below are pinned to the same versions). The packages the library carries itself (gesture handler, Reanimated, worklets, the view libraries) are patched in their copies when the library is written (`vendor-patches/`, [VENDORING.md](VENDORING.md)): an app declares nothing for them, and `expo-svelte doctor` looks at the copies.
+The library works with only one third-party pnpm patch (`expo-modules-core`), and pnpm applies a patch only from the app's own workspace, so an app copies the patch file in and declares it. It lives in `patches/` of this package, named `<package>@<version>.patch`, for exactly that version. SvelteKit no longer requires a pnpm patch: `expoSvelte()` filters `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (and apps may also use non-`+` `mobile.svelte` / `layout.mobile.svelte` filenames). The packages the library carries itself (gesture handler, Reanimated, worklets, the view libraries) are patched in their copies when the library is written (`vendor-patches/`, [VENDORING.md](VENDORING.md)): an app declares nothing for them, and `expo-svelte doctor` looks at the copies.
 
 | Package | Needed | What the patch changes |
 |---|---|---|
-| `@sveltejs/kit` 3.5.2 | if installed (an optional peer: remote functions, the web target) | SvelteKit's route manifest and its `+page`/`+layout` warnings leave `+mobile.svelte` files in a route directory alone |
 | `expo-modules-core` 59.0.1 | always (comes with `expo`; pin it with `overrides`, "Install in an app") | Android: Expo modules register lazily and the common ones are prewarmed on a thread of their own; the native view adapter loads React Native's component registry on its first view |
 
 Coalescing is React Native's event queue replacing an unread event of one name with the next from the same view while JavaScript is busy ([Native views from other libraries](#native-views-from-other-libraries)); the patches that make the events of lottie-react-native, react-native-maps, react-native-pdf and react-native-video non-coalescable are in the package's copies of those libraries, not here. The example app's `react-native-live-direction` patch is not here: it fixes `I18nManager` for the libraries of the smoke app and nothing of this package uses it.
@@ -426,7 +425,6 @@ cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
 ```yaml
 # pnpm-workspace.yaml, next to the allowBuilds and overrides of "Install in an app" (or "pnpm": { "patchedDependencies": { … } } in package.json)
 patchedDependencies:
-  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch
   expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch
 ```
 

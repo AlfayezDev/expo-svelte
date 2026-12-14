@@ -63,6 +63,9 @@ export type RouteFile = {
         navigator?: "stack" | "tabs";
     };
 };
+export declare const isMobilePageFile: (name: string) => boolean;
+export declare const isMobileLayoutFile: (name: string) => boolean;
+export declare const isMobileRouteFile: (name: string) => boolean;
 export declare function buildTree(files: readonly RouteFile[]): StackNode;
 /**
  * The parameters of `pathname` (as a URL has it, percent-encoded or not) against a route path (`[id]`, `[[id]]`, `[...rest]`), or `null` when it

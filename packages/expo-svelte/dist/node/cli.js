@@ -3,10 +3,11 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-GO4Z7DS5.js";
+} from "./chunks/chunk-HTE2RGW3.js";
 import {
   variantName
 } from "./chunks/chunk-N4LYWA6A.js";
+import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 
 // src/cli.ts
@@ -30,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-ZQBGJOOU.js");
+  const { runInit } = await import("./chunks/init-app-QEQWWSMC.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {
@@ -38,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-SOY72I6I.js");
+  const { runDoctor } = await import("./chunks/doctor-EC6R4VD5.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -75,7 +76,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-F7XBTD3A.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-U2GRFZYJ.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 await syncNative(root);
@@ -114,7 +115,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-ES2IXFF2.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-7SLFSRRF.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -151,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-ES2IXFF2.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-7SLFSRRF.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

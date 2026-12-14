@@ -6,15 +6,16 @@ import {
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-GO4Z7DS5.js";
+} from "./chunks/chunk-HTE2RGW3.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer
 } from "./chunks/chunk-G2WOYHQL.js";
+import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 
 // src/vite.ts
-import { existsSync, readFileSync } from "node:fs";
+import fs, { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // src/web-env.ts
@@ -66,15 +67,72 @@ function viteConfigCallsSvelteKit(cwd) {
   }
   return false;
 }
+var KIT_MOBILE_ROUTE_FILE = /^\+(?:mobile\.|(?:layout|error)\.mobile\.)/;
+var kitReaddirFilterInstalled = false;
+var wrappedWarningPreprocessors = /* @__PURE__ */ new WeakSet();
+var readdirEntryName = (entry) => typeof entry === "string" ? entry : entry !== null && typeof entry === "object" && "name" in entry && typeof entry.name === "string" ? entry.name : void 0;
+function installKitMobileRouteFilter() {
+  if (kitReaddirFilterInstalled) return;
+  kitReaddirFilterInstalled = true;
+  const original = fs.readdirSync;
+  const filtered = function readdirSyncForKit(...args) {
+    const result = original.apply(this, args);
+    if (!Array.isArray(result)) return result;
+    let hasMobilePlus = false;
+    for (const entry of result) {
+      const name = readdirEntryName(entry);
+      if (name !== void 0 && KIT_MOBILE_ROUTE_FILE.test(name)) {
+        hasMobilePlus = true;
+        break;
+      }
+    }
+    if (!hasMobilePlus) return result;
+    const stack = new Error().stack ?? "";
+    if (!stack.includes("create_manifest_data")) return result;
+    return result.filter((entry) => {
+      const name = readdirEntryName(entry);
+      return name === void 0 || !KIT_MOBILE_ROUTE_FILE.test(name);
+    });
+  };
+  fs.readdirSync = filtered;
+}
+function patchSvelteKitWarningPreprocessor(plugins) {
+  const vps = plugins.find((plugin) => plugin.name === "vite-plugin-svelte:config");
+  const raw = vps?.api?.options?.preprocess;
+  if (!raw) return;
+  const list = Array.isArray(raw) ? raw : [raw];
+  for (const pre of list) {
+    if (!pre || typeof pre !== "object" || pre.name !== "sveltekit:warnings" || wrappedWarningPreprocessors.has(pre)) continue;
+    wrappedWarningPreprocessors.add(pre);
+    if (typeof pre.script === "function") {
+      const origScript = pre.script;
+      pre.script = (args) => {
+        if (!args?.filename || args.filename.endsWith(".mobile.svelte")) return void 0;
+        return origScript(args);
+      };
+    }
+    if (typeof pre.markup === "function") {
+      const origMarkup = pre.markup;
+      pre.markup = (args) => {
+        if (!args?.filename || args.filename.endsWith(".mobile.svelte")) return void 0;
+        return origMarkup(args);
+      };
+    }
+  }
+}
 function expoSvelte(options = {}) {
+  installKitMobileRouteFilter();
   const webCompatPlugin = {
     name: "expo-svelte:web",
     /** Exposed so `expo-svelte dev`/`build`/`bundle` read `expoSvelte({ css, runes, async, variant })` directly from `vite.config.*`. */
     _expoSvelteOptions: options,
     config: () => ({
-      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
       resolve: { extensions: webExtensions }
-    })
+    }),
+    configResolved(config) {
+      patchSvelteKitWarningPreprocessor(config.plugins);
+    }
   };
   if (options.target !== "native") {
     const peerMode = options.kit === false || options.target === void 0 && options.kit === void 0 && viteConfigCallsSvelteKit(process.cwd());
@@ -117,5 +175,7 @@ function expoSvelte(options = {}) {
   };
 }
 export {
-  expoSvelte
+  expoSvelte,
+  installKitMobileRouteFilter,
+  patchSvelteKitWarningPreprocessor
 };

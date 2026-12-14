@@ -11,5 +11,4 @@ overrides:
 # The library's patches, copied from node_modules/expo-svelte/patches/ into patches/expo-svelte/ (README, "Apply the patches").
 # Only the libraries this app installs; the view libraries' patches (lottie, maps, pdf, video) are declared when the app installs them.
 patchedDependencies:
-  "@sveltejs/kit@3.5.2": patches/expo-svelte/@sveltejs__kit@3.5.2.patch
   expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch

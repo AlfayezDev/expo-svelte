@@ -61,10 +61,17 @@ function buildTree(files) {
   const layouts = /* @__PURE__ */ new Map();
   files.forEach((file, index) => {
     const directory = file.path.split("/");
-    const name = directory.pop();
+    const name = directory.pop() ?? "";
     const source = { path: file.path, directory, key: directory.join("/"), index, exports: file.exports };
-    if (name === PAGE) pages.set(source.key, source);
-    else if (name === LAYOUT) layouts.set(source.key, source);
+    if (isMobilePageFile(name)) {
+      const existing = pages.get(source.key);
+      if (existing) throw new Error(`${file.path}: conflicts with ${existing.path} in the same route directory; keep only one mobile page file`);
+      pages.set(source.key, source);
+    } else if (isMobileLayoutFile(name)) {
+      const existing = layouts.get(source.key);
+      if (existing) throw new Error(`${file.path}: conflicts with ${existing.path} in the same route directory; keep only one mobile layout file`);
+      layouts.set(source.key, source);
+    }
   });
   const everyDirectory = [...pages.values(), ...layouts.values()];
   const prefixes = (directory) => Array.from({ length: directory.length + 1 }, (_, length) => directory.slice(0, length).join("/"));
@@ -183,12 +190,13 @@ function buildTree(files) {
   }
   return root;
 }
-var PAGE, LAYOUT, isGroup, pathOf, staticSegments;
+var PAGE, isMobilePageFile, isMobileLayoutFile, isGroup, pathOf, staticSegments;
 var init_route_tree = __esm({
   "src/route-tree.ts"() {
     "use strict";
     PAGE = "+mobile.svelte";
-    LAYOUT = "+layout.mobile.svelte";
+    isMobilePageFile = (name) => name === PAGE || name === "mobile.svelte";
+    isMobileLayoutFile = (name) => name === "+layout.mobile.svelte" || name === "layout.mobile.svelte";
     isGroup = (segment) => segment.startsWith("(");
     pathOf = (directory) => `/${directory.filter((segment) => !isGroup(segment)).join("/")}`;
     staticSegments = (path) => path.split("/").filter((part) => part !== "" && !part.startsWith("[")).length;
@@ -228,6 +236,14 @@ function exportedInInstance(ast, name) {
     return declarations.some((declaration) => declaration.id.type === "Identifier" && declaration.id.name === name) || statement.specifiers.some((specifier) => specifier.exported.type === "Identifier" && specifier.exported.name === name);
   });
 }
+function findRootLayoutFile(routesRoot) {
+  const hasPlus = (0, import_node_fs2.existsSync)((0, import_node_path2.resolve)(routesRoot, "+layout.mobile.svelte"));
+  const hasBare = (0, import_node_fs2.existsSync)((0, import_node_path2.resolve)(routesRoot, "layout.mobile.svelte"));
+  if (hasPlus && hasBare) {
+    throw new Error("src/routes has both +layout.mobile.svelte and layout.mobile.svelte; keep only one root mobile layout file");
+  }
+  return hasBare ? "layout.mobile.svelte" : "+layout.mobile.svelte";
+}
 function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   const paths = [];
   function walk(directory) {
@@ -244,13 +260,15 @@ function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   const labDirectories = [];
   for (const path of paths.sort((a, b) => a.localeCompare(b))) {
     const name = path.slice(path.lastIndexOf("/") + 1);
-    if (name !== "+mobile.svelte" && name !== "+layout.mobile.svelte") continue;
+    const isPage = isMobilePageFile(name);
+    const isLayout = isMobileLayoutFile(name);
+    if (!isPage && !isLayout) continue;
     const ast = parse((0, import_node_fs2.readFileSync)((0, import_node_path2.resolve)(routesRoot, path), "utf8"), { modern: true, filename: path });
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true]) === true;
-    if (labOnly && path === name && name === "+layout.mobile.svelte") throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
+    if (labOnly && path === name && isLayout) throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
     const marked = labOnly && !lab;
-    if (name === "+mobile.svelte") {
+    if (isPage) {
       if (marked) continue;
       const presentation = exportedLiteral(ast, path, "presentation", PRESENTATIONS);
       files.push({ path, exports: presentation ? { presentation } : {} });
@@ -358,9 +376,10 @@ function syncRoutes(root, options = {}) {
   const customRoot = process.env.EXPO_SVELTE_ROOT;
   const prelude = "import { createFabricApp, remountSurfaces } from 'expo-svelte/app';\nimport './hooks';\n";
   const hot = "declare const module: { hot?: { accept(callback?: () => void): void } };\nif (__DEV__) module.hot?.accept(() => remountSurfaces());\n";
+  const rootLayout = findRootLayoutFile(routesRoot);
   const entry = customRoot ? `${prelude}import App from ${JSON.stringify(posix((0, import_node_path2.relative)(output, (0, import_node_path2.resolve)(root, customRoot))))};
 createFabricApp(App, {});
-${hot}` : `${prelude}import App from '../src/routes/+layout.mobile.svelte';
+${hot}` : `${prelude}import App from '../src/routes/${rootLayout}';
 import { tree } from './routes';
 createFabricApp(App, { tree });
 ${hot}`;

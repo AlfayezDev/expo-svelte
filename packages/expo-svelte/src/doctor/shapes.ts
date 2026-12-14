@@ -25,16 +25,6 @@ function inFile(read: Reader, path: string, checks: readonly Check[], raw = fals
 }
 
 const has = (needle: string) => (code: string) => code.includes(needle);
-const count = (needle: string, atLeast: number) => (code: string) => code.split(needle).length - 1 >= atLeast;
-
-// ---- @sveltejs/kit: the route manifest and the warning preprocessors leave `+mobile.svelte` files alone ----
-
-export function kitProblems(read: Reader): string[] {
-  return [
-    ...inFile(read, "src/core/sync/create_manifest_data/index.js", [["does not skip the +mobile files of a route directory", has("(?:mobile\\.|(?:layout|error)\\.mobile\\.)")]], true),
-    ...inFile(read, "src/exports/vite/index.js", [["the `+page`/`+layout` warnings still look at .mobile.svelte files", count("filename.endsWith('.mobile.svelte')", 2)]], true),
-  ];
-}
 
 // ---- react-native-pdf, react-native-video, lottie-react-native, react-native-maps: Android events that must not coalesce ----
 

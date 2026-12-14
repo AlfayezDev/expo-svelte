@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
 import { buildTree, type PageRoute, type RouteNode } from "../route-tree.ts";
-import { hooksFile, routeFilesSync } from "../build.ts";
+import { findRootLayoutFile, hooksFile, routeFilesSync } from "../build.ts";
 import { buildClasses } from "../css/build.ts";
 import { kitResolution } from "../kit/modules.ts";
 import { enableMessage, libraryNames } from "../libraries.ts";
@@ -357,7 +357,8 @@ function generateVirtualEntry(options: ResolvedNativeOptions): string {
     const rootComp = resolve(options.root, options.customRoot);
     return `${prelude}import App from ${JSON.stringify(rootComp)};\ncreateFabricApp(App, {});\n${hot}`;
   }
-  const layout = resolve(options.root, "src/routes/+layout.mobile.svelte");
+  const routesRoot = resolve(options.root, "src/routes");
+  const layout = resolve(routesRoot, findRootLayoutFile(routesRoot));
   return `${prelude}import App from ${JSON.stringify(layout)};\nimport { tree } from "expo-svelte/routes";\ncreateFabricApp(App, { tree });\n${hot}`;
 }
 

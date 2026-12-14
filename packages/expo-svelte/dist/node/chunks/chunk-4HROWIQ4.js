@@ -14,16 +14,9 @@ function inFile(read, path, checks, raw = false) {
   const text = read.read(path);
   if (text === void 0) return [`${path} is not in the package`];
   const code = raw ? text : stripComments(text);
-  return checks.filter(([, holds2]) => !holds2(code)).map(([problem]) => `${path}: ${problem}`);
+  return checks.filter(([, holds]) => !holds(code)).map(([problem]) => `${path}: ${problem}`);
 }
 var has = (needle) => (code) => code.includes(needle);
-var count = (needle, atLeast) => (code) => code.split(needle).length - 1 >= atLeast;
-function kitProblems(read) {
-  return [
-    ...inFile(read, "src/core/sync/create_manifest_data/index.js", [["does not skip the +mobile files of a route directory", has("(?:mobile\\.|(?:layout|error)\\.mobile\\.)")]], true),
-    ...inFile(read, "src/exports/vite/index.js", [["the `+page`/`+layout` warnings still look at .mobile.svelte files", count("filename.endsWith('.mobile.svelte')", 2)]], true)
-  ];
-}
 function pdfProblems(read) {
   return [
     ...inFile(read, "android/src/main/java/org/wonday/pdf/events/TopChangeEvent.java", [["canCoalesce() is not overridden to return false", neverCoalesces]]),
@@ -157,7 +150,6 @@ function riveProblems(read) {
 // src/doctor/patches.ts
 var patchesDirectory = resolve(packageRoot, "patches");
 var patchSpecs = [
-  { package: "@sveltejs/kit", does: "SvelteKit leaves the `+mobile.svelte` files of a route directory alone", inspect: kitProblems },
   { package: "expo-modules-core", via: "expo", does: "Expo modules register lazily and the common ones are prewarmed (Android start)", inspect: expoModulesCoreProblems },
   { package: "lottie-react-native", vendored: true, does: "Lottie's events are delivered one by one (Android) and a load or failure before the emitter exists is kept (iOS)", inspect: lottieProblems },
   { package: "react-native-gesture-handler", vendored: true, does: "the root gesture recognizer can be registered for the screens the library presents, and the podspec finds the Worklets copy beside it (iOS)", inspect: rnghProblems },
@@ -177,97 +169,8 @@ function patchFiles(directory = patchesDirectory) {
 }
 var patchKey = (patch) => `${patch.package}@${patch.version}`;
 
-// src/doctor/semver.ts
-var VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-function parseVersion(text) {
-  const match = VERSION.exec(text.trim());
-  if (!match) return void 0;
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] ? match[4].split(".") : [] };
-}
-function compareIdentifiers(a, b) {
-  const numericA = /^\d+$/.test(a);
-  const numericB = /^\d+$/.test(b);
-  if (numericA && numericB) return Math.sign(Number(a) - Number(b));
-  if (numericA) return -1;
-  if (numericB) return 1;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-function compareVersions(a, b) {
-  for (const key of ["major", "minor", "patch"]) {
-    if (a[key] !== b[key]) return Math.sign(a[key] - b[key]);
-  }
-  if (a.prerelease.length === 0 || b.prerelease.length === 0) return Math.sign(b.prerelease.length - a.prerelease.length);
-  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index++) {
-    const left = a.prerelease[index];
-    const right = b.prerelease[index];
-    if (left === void 0) return -1;
-    if (right === void 0) return 1;
-    const order = compareIdentifiers(left, right);
-    if (order !== 0) return order;
-  }
-  return 0;
-}
-var PARTIAL = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-function comparatorsOf(token) {
-  const operator = /^(\^|~|>=|<=|>|<|=)?\s*(.*)$/.exec(token);
-  const match = PARTIAL.exec(operator?.[2] ?? "");
-  if (!match) return void 0;
-  const wildcard = (part) => part === void 0 || /^[xX*]$/.test(part);
-  const [, major, minor, patch, prerelease] = match;
-  const make = (a, b, c, pre = "") => ({ major: a, minor: b, patch: c, prerelease: pre ? pre.split(".") : [] });
-  const lowest = make(wildcard(major) ? 0 : Number(major), wildcard(minor) ? 0 : Number(minor), wildcard(patch) ? 0 : Number(patch), prerelease);
-  const lowestOfNext = () => {
-    if (wildcard(major)) return void 0;
-    if (wildcard(minor)) return make(Number(major) + 1, 0, 0, "0");
-    if (wildcard(patch)) return make(Number(major), Number(minor) + 1, 0, "0");
-    return void 0;
-  };
-  const op = operator?.[1] ?? "";
-  const partial = wildcard(major) || wildcard(minor) || wildcard(patch);
-  if (op === "^") {
-    const upper = lowest.major > 0 || wildcard(minor) ? make(lowest.major + 1, 0, 0, "0") : lowest.minor > 0 || wildcard(patch) ? make(0, lowest.minor + 1, 0, "0") : make(0, 0, lowest.patch + 1, "0");
-    return [{ operator: ">=", version: lowest }, { operator: "<", version: upper }];
-  }
-  if (op === "~") {
-    const upper = wildcard(minor) ? make(lowest.major + 1, 0, 0, "0") : make(lowest.major, lowest.minor + 1, 0, "0");
-    return [{ operator: ">=", version: lowest }, { operator: "<", version: upper }];
-  }
-  if (op === "" || op === "=") {
-    if (!partial) return [{ operator: "=", version: lowest }];
-    const upper = lowestOfNext();
-    return upper ? [{ operator: ">=", version: lowest }, { operator: "<", version: upper }] : [];
-  }
-  if (partial) {
-    if (op === ">") return [{ operator: ">=", version: lowestOfNext() ?? lowest }];
-    if (op === "<=") return lowestOfNext() ? [{ operator: "<", version: lowestOfNext() }] : [];
-  }
-  return [{ operator: op, version: lowest }];
-}
-function holds(version, { operator, version: bound }) {
-  const order = compareVersions(version, bound);
-  return operator === "=" ? order === 0 : operator === ">=" ? order >= 0 : operator === ">" ? order > 0 : operator === "<=" ? order <= 0 : order < 0;
-}
-function satisfies(version, range) {
-  const installed = parseVersion(version);
-  if (!installed) return void 0;
-  let readable = false;
-  for (const alternative of range.split("||")) {
-    const tokens = alternative.trim().replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/).filter(Boolean);
-    const sets = tokens.map(comparatorsOf);
-    if (tokens.length === 0 || sets.some((set) => set === void 0)) return void 0;
-    readable = true;
-    const comparators = sets.flat();
-    const allowsPrerelease = installed.prerelease.length === 0 || comparators.some(({ version: bound }) => bound.prerelease.length > 0 && bound.major === installed.major && bound.minor === installed.minor && bound.patch === installed.patch);
-    if (allowsPrerelease && comparators.every((comparator) => holds(installed, comparator))) return true;
-  }
-  return readable ? false : void 0;
-}
-
 export {
   patchSpecs,
   patchFiles,
-  patchKey,
-  parseVersion,
-  compareVersions,
-  satisfies
+  patchKey
 };

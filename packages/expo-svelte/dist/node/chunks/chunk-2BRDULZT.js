@@ -6,7 +6,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-RRXXJFLI.js";
+} from "./chunk-AOTPDIZK.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";
