@@ -1004,9 +1004,6 @@ function isServerOnlyFile(filePath) {
 }
 function platformExtensions(platform) {
   return [
-    `.${platform}.svelte`,
-    ".native.svelte",
-    ".svelte",
     `.${platform}.ts`,
     `.${platform}.tsx`,
     `.${platform}.mts`,
@@ -1014,6 +1011,7 @@ function platformExtensions(platform) {
     `.${platform}.jsx`,
     `.${platform}.mjs`,
     `.${platform}.cjs`,
+    `.${platform}.svelte`,
     ".native.ts",
     ".native.tsx",
     ".native.mts",
@@ -1021,6 +1019,7 @@ function platformExtensions(platform) {
     ".native.jsx",
     ".native.mjs",
     ".native.cjs",
+    ".native.svelte",
     ".ts",
     ".tsx",
     ".mts",
@@ -1028,6 +1027,7 @@ function platformExtensions(platform) {
     ".jsx",
     ".mjs",
     ".cjs",
+    ".svelte",
     ".json"
   ];
 }
@@ -1089,7 +1089,7 @@ var init_native_resolution = __esm({
     isInPackage = (moduleName, name) => moduleName === name || moduleName.startsWith(`${name}/`);
     realOr = (path) => {
       try {
-        return realpathSync3(path);
+        return typeof realpathSync3.native === "function" ? realpathSync3.native(path) : realpathSync3(path);
       } catch {
         return path;
       }
@@ -3828,18 +3828,33 @@ var init_transform = __esm({
 });
 
 // src/vite-native/resolve.ts
-import { existsSync as existsSync6, readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync6, readdirSync as readdirSync4, readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
-import { dirname as dirname8, extname as extname3, isAbsolute as isAbsolute3, join as join9, relative as relative5, resolve as resolve7, sep as sep6 } from "node:path";
+import { basename as basename2, dirname as dirname8, extname as extname3, isAbsolute as isAbsolute3, join as join9, relative as relative5, resolve as resolve7, sep as sep6 } from "node:path";
+function isFileExactCase(filePath, dirCache) {
+  if (!isFile(filePath)) return false;
+  const dir = dirname8(filePath);
+  const name = basename2(filePath);
+  let entries = dirCache?.get(dir);
+  if (entries === void 0) {
+    try {
+      entries = new Set(readdirSync4(dir));
+    } catch {
+      entries = null;
+    }
+    dirCache?.set(dir, entries);
+  }
+  return entries ? entries.has(name) : true;
+}
 function platformSpecificExtensions(platform) {
   const platPrefix = `.${platform}.`;
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
-function resolveWithPlatformExtensions(basePath, platform, importer) {
+function resolveWithPlatformExtensions(basePath, platform, importer, dirCache) {
   const exts = platformExtensions(platform);
   const platExts = platformSpecificExtensions(platform);
   const importerReal = importer ? realOr(importer) : "";
-  const isOk = (candidate) => isFile(candidate) && (!importerReal || importerReal !== realOr(candidate));
+  const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
   const hasExt = extname3(basePath) !== "";
   if (hasExt) {
     const ext = extname3(basePath);
@@ -3878,13 +3893,13 @@ function resolveWithPlatformExtensions(basePath, platform, importer) {
   }
   return void 0;
 }
-function upgradeToPlatformVariant(filePath, importer, platform) {
+function upgradeToPlatformVariant(filePath, importer, platform, dirCache) {
   const ext = extname3(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
   const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
   const importerReal = importer ? realOr(importer) : "";
-  const isDistinct = (candidate) => isFile(candidate) && importerReal !== realOr(candidate);
+  const isDistinct = (candidate) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
   const platExts = platformSpecificExtensions(platform);
   const exactPlat = `${stem}.${platform}${ext}`;
   if (isDistinct(exactPlat)) return exactPlat;
@@ -4203,10 +4218,12 @@ function createNativeResolvePlugin(options) {
     };
     return pick(entry);
   };
+  const dirEntriesCache = /* @__PURE__ */ new Map();
   const context = {
     assets,
     invalidateVirtuals() {
       cachedClassesCode = void 0;
+      dirEntriesCache.clear();
     }
   };
   const plugin2 = {
@@ -4374,8 +4391,14 @@ function createNativeResolvePlugin(options) {
         }
       }
       if (!resolved || resolved.external) return resolved;
-      const cleanPath = resolved.id.split("?")[0] ?? resolved.id;
+      let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
       if (cleanPath.startsWith("\0")) return resolved;
+      if (!isFileExactCase(cleanPath, dirEntriesCache)) {
+        const ext = extname3(cleanPath);
+        const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
+        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache);
+        cleanPath = exactHit ?? realOr(cleanPath);
+      }
       if (isAssetPath(cleanPath)) {
         const discovered = discoverAsset(cleanPath, options.root, options.platform);
         if (discovered) {
@@ -4383,7 +4406,7 @@ function createNativeResolvePlugin(options) {
           return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
         }
       }
-      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform);
+      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache);
       if (vendored2 === void 0) {
         const redirected = redirectVendoredNodeModule(finalPath);
         if (redirected !== void 0) {
@@ -5525,7 +5548,7 @@ var init_svelte_build = __esm({
 // src/svelte-compiler.ts
 import * as nodeModule from "node:module";
 import { readFileSync as readFileSync7, realpathSync as realpathSync4 } from "node:fs";
-import { basename as basename2, dirname as dirname10, join as join11 } from "node:path";
+import { basename as basename3, dirname as dirname10, join as join11 } from "node:path";
 import { fileURLToPath } from "node:url";
 function svelteCompiler() {
   if (compiler) return compiler;
@@ -5569,7 +5592,7 @@ function acceptDirectivesIn(root2) {
       }
       if (!needed.includes(path)) return result;
       const text3 = typeof result.source === "string" ? result.source : Buffer.from(result.source).toString("utf8");
-      return { ...result, source: acceptDirectives(basename2(path), text3) };
+      return { ...result, source: acceptDirectives(basename3(path), text3) };
     }
   });
   hookedFor = root2;
@@ -6532,7 +6555,7 @@ var init_hermes = __esm({
 
 // src/build.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync10, mkdirSync as mkdirSync5, readFileSync as readFileSync10, readdirSync as readdirSync4, rmSync, watch as watch3, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync5, readFileSync as readFileSync10, readdirSync as readdirSync5, rmSync, watch as watch3, writeFileSync as writeFileSync4 } from "node:fs";
 import { createRequire as createRequire10 } from "node:module";
 import { mkdir } from "node:fs/promises";
 import { relative as relative7, resolve as resolve9, sep as sep7 } from "node:path";
@@ -6559,7 +6582,7 @@ function exportedInInstance(ast, name) {
 function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   const paths = [];
   function walk2(directory) {
-    for (const item of readdirSync4(directory, { withFileTypes: true })) {
+    for (const item of readdirSync5(directory, { withFileTypes: true })) {
       const path = resolve9(directory, item.name);
       if (item.isDirectory()) {
         if (lab || item.name !== LAB_DIRECTORY) walk2(path);
@@ -6943,10 +6966,10 @@ var init_shapes = __esm({
 });
 
 // src/doctor/patches.ts
-import { readdirSync as readdirSync5 } from "node:fs";
+import { readdirSync as readdirSync6 } from "node:fs";
 import { resolve as resolve10 } from "node:path";
 function patchFiles(directory = patchesDirectory) {
-  return readdirSync5(directory).filter((file) => file.endsWith(".patch")).sort().map((file) => {
+  return readdirSync6(directory).filter((file) => file.endsWith(".patch")).sort().map((file) => {
     const stem = file.slice(0, -".patch".length);
     const at = stem.lastIndexOf("@");
     if (at <= 0) throw new Error(`${file}: a patch is named <package>@<version>.patch`);
@@ -7083,7 +7106,7 @@ __export(init_app_exports, {
   virtualStoreDirMaxLength: () => virtualStoreDirMaxLength
 });
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync11, mkdirSync as mkdirSync6, readFileSync as readFileSync11, readdirSync as readdirSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync6, readFileSync as readFileSync11, readdirSync as readdirSync7, writeFileSync as writeFileSync5 } from "node:fs";
 import { createRequire as createRequire11 } from "node:module";
 import { dirname as dirname12, join as join14, relative as relative8 } from "node:path";
 function indentOf(text3) {
@@ -7330,7 +7353,7 @@ function starterTheme(root2, manifest) {
 }
 function mobileRoutes(routes) {
   if (!existsSync11(routes)) return [];
-  return readdirSync6(routes, { recursive: true, encoding: "utf8" }).filter((file) => /(^|[\\/])\+(?:mobile|layout\.mobile)\.svelte$/.test(file));
+  return readdirSync7(routes, { recursive: true, encoding: "utf8" }).filter((file) => /(^|[\\/])\+(?:mobile|layout\.mobile)\.svelte$/.test(file));
 }
 function planInit(root2, options = {}) {
   const plan = { root: root2, changes: [], warnings: [], problems: [] };
@@ -7792,8 +7815,8 @@ pnpm install and \`expo-svelte doctor\`. Running it again changes nothing. A fil
 });
 
 // src/doctor/resolve.ts
-import { existsSync as existsSync12, readdirSync as readdirSync7, readFileSync as readFileSync12, realpathSync as realpathSync5 } from "node:fs";
-import { basename as basename3, dirname as dirname13, join as join15, resolve as resolve11 } from "node:path";
+import { existsSync as existsSync12, readdirSync as readdirSync8, readFileSync as readFileSync12, realpathSync as realpathSync5 } from "node:fs";
+import { basename as basename4, dirname as dirname13, join as join15, resolve as resolve11 } from "node:path";
 function readerFor(directory) {
   return {
     read(path) {
@@ -7805,7 +7828,7 @@ function readerFor(directory) {
     },
     list(path) {
       try {
-        return readdirSync7(join15(directory, path));
+        return readdirSync8(join15(directory, path));
       } catch {
         return [];
       }
@@ -7822,7 +7845,7 @@ function readJson2(file) {
 }
 function findPackage(name, from) {
   for (let directory = resolve11(from); ; directory = dirname13(directory)) {
-    const candidate = join15(basename3(directory) === "node_modules" ? directory : join15(directory, "node_modules"), name);
+    const candidate = join15(basename4(directory) === "node_modules" ? directory : join15(directory, "node_modules"), name);
     const json = readJson2(join15(candidate, "package.json"));
     if (json && typeof json.version === "string") return { name, version: json.version, directory: realpathSync5(candidate), json };
     if (dirname13(directory) === directory) return void 0;
@@ -9232,7 +9255,7 @@ __export(doctor_exports, {
 });
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync15, realpathSync as realpathSync7 } from "node:fs";
-import { basename as basename4, dirname as dirname15, join as join20, resolve as resolve14 } from "node:path";
+import { basename as basename5, dirname as dirname15, join as join20, resolve as resolve14 } from "node:path";
 function formatReport(checks, { color = false, appRoot = "", title = "expo-svelte doctor" } = {}) {
   const paint = (status) => color ? `\x1B[${COLORS[status]}m${WORDS[status]}\x1B[0m` : WORDS[status];
   const lines2 = [`${title}${appRoot ? `: ${appRoot}` : ""}`];
@@ -9265,7 +9288,7 @@ function workspaceRoot(directory) {
 }
 function isRepositoryApp(appRoot, packageRoot2) {
   const packages = dirname15(packageRoot2);
-  if (basename4(packages) !== "packages") return false;
+  if (basename5(packages) !== "packages") return false;
   try {
     const root2 = workspaceRoot(realpathSync7(appRoot));
     return root2 !== void 0 && root2 === realpathSync7(dirname15(packages));

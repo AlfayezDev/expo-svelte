@@ -4,9 +4,9 @@
  * Consumes `native-resolution.ts` (shared single-source-of-truth with `metro.ts`) so resolution stays 1:1 with Metro
  * while fixing Metro's CJS/ESM dual-package split, RN 0.89 private exports warnings, and manual `metro.config` shims.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
 import { buildTree, type PageRoute, type RouteNode } from "../route-tree.ts";
 import { hooksFile, routeFilesSync } from "../build.ts";
@@ -52,18 +52,44 @@ const isFile = (p: string): boolean => {
   }
 };
 
+/**
+ * Verifies a candidate path is a file whose basename matches the exact on-disk filename case.
+ * Prevents macOS APFS / Windows NTFS case-insensitive `stat()` from resolving `./text` (meant for `text.ts`)
+ * onto a capitalized sibling `Text.svelte` component.
+ */
+function isFileExactCase(filePath: string, dirCache?: Map<string, Set<string> | null>): boolean {
+  if (!isFile(filePath)) return false;
+  const dir = dirname(filePath);
+  const name = basename(filePath);
+  let entries = dirCache?.get(dir);
+  if (entries === undefined) {
+    try {
+      entries = new Set(readdirSync(dir));
+    } catch {
+      entries = null;
+    }
+    dirCache?.set(dir, entries);
+  }
+  return entries ? entries.has(name) : true;
+}
+
 /** Returns only the platform-specific extensions (`.<platform>.*` then `.native.*`), excluding generic fallbacks. */
 function platformSpecificExtensions(platform: NativePlatform): string[] {
   const platPrefix = `.${platform}.`;
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
 
-/** Resolves a file path with platform-first extension probing (matching Metro's `resolveFile`), guarding against self-loops when `importer` is passed. */
-export function resolveWithPlatformExtensions(basePath: string, platform: NativePlatform, importer?: string): string | undefined {
+/** Resolves a file path with platform-first exact-case extension probing (matching Metro's `resolveFile`), guarding against self-loops when `importer` is passed. */
+export function resolveWithPlatformExtensions(
+  basePath: string,
+  platform: NativePlatform,
+  importer?: string,
+  dirCache?: Map<string, Set<string> | null>,
+): string | undefined {
   const exts = platformExtensions(platform);
   const platExts = platformSpecificExtensions(platform);
   const importerReal = importer ? realOr(importer) : "";
-  const isOk = (candidate: string) => isFile(candidate) && (!importerReal || importerReal !== realOr(candidate));
+  const isOk = (candidate: string) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
   const hasExt = extname(basePath) !== "";
   if (hasExt) {
     // Even with explicit extension (e.g. `Platform.js` or TS NodeNext `./Foo.js`), check `.<platform>.*` and `.native.*` first
@@ -111,13 +137,18 @@ export function resolveWithPlatformExtensions(basePath: string, platform: Native
  * `.android.*` / `.ios.*` / `.native.*` sibling (same extension or mixed extension like `.android.ts` beside `.js`)
  * when one exists and the importer is not already that sibling.
  */
-function upgradeToPlatformVariant(filePath: string, importer: string | undefined, platform: NativePlatform): string {
+function upgradeToPlatformVariant(
+  filePath: string,
+  importer: string | undefined,
+  platform: NativePlatform,
+  dirCache?: Map<string, Set<string> | null>,
+): string {
   const ext = extname(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
   const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
   const importerReal = importer ? realOr(importer) : "";
-  const isDistinct = (candidate: string) => isFile(candidate) && importerReal !== realOr(candidate);
+  const isDistinct = (candidate: string) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
 
   const platExts = platformSpecificExtensions(platform);
   const exactPlat = `${stem}.${platform}${ext}`;
@@ -464,10 +495,12 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     return pick(entry);
   };
 
+  const dirEntriesCache = new Map<string, Set<string> | null>();
   const context: NativeResolverContext = {
     assets,
     invalidateVirtuals() {
       cachedClassesCode = undefined;
+      dirEntriesCache.clear();
     },
   };
 
@@ -697,8 +730,18 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
       if (!resolved || resolved.external) return resolved;
 
-      const cleanPath = resolved.id.split("?")[0] ?? resolved.id;
+      let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
       if (cleanPath.startsWith("\0")) return resolved;
+
+      // Guard against macOS APFS / Windows NTFS case-insensitive hijacking (e.g. `./text` matching `Text.svelte`
+      // instead of `text.ts`): if `oxc_resolver`/Vite matched a file whose basename case differs from disk,
+      // re-resolve its stem with strict exact-case matching before proceeding.
+      if (!isFileExactCase(cleanPath, dirEntriesCache)) {
+        const ext = extname(cleanPath);
+        const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
+        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache);
+        cleanPath = exactHit ?? realOr(cleanPath);
+      }
 
       // Asset reached via package export or alias (e.g. `expo-image` / workspace asset import).
       if (isAssetPath(cleanPath)) {
@@ -710,7 +753,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
 
       // Upgrade to `.android.*` / `.ios.*` / `.native.*` sibling when package.json `exports` pointed at base `.js`.
-      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform);
+      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache);
 
       // Redirect any `node_modules/<vendored>` reached via browser/react-native field rewrites back to `vendor/`.
       if (vendored === undefined) {

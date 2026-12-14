@@ -3303,7 +3303,7 @@ var init_native_resolution = __esm({
     isInPackage = (moduleName, name) => moduleName === name || moduleName.startsWith(`${name}/`);
     realOr = (path) => {
       try {
-        return (0, import_node_fs7.realpathSync)(path);
+        return typeof import_node_fs7.realpathSync.native === "function" ? import_node_fs7.realpathSync.native(path) : (0, import_node_fs7.realpathSync)(path);
       } catch {
         return path;
       }

@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { platformExtensions } from "../../src/native-resolution.ts";
 import { resolveNativeOptions } from "../../src/vite-native/options.ts";
 import { createNativeResolvePlugin, resolveWithPlatformExtensions, VIRTUAL_ENV_PUBLIC, VIRTUAL_ROUTES } from "../../src/vite-native/resolve.ts";
 import { sourceFile } from "../../src/package-root.ts";
@@ -252,6 +253,25 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
       expect(unwrap(await androidRes.call(stubCtx, "./transport.js", join(pkgAlias, "lib/transport.native.js")))).toBe(
         join(pkgAlias, "lib/transport.js"),
       );
+
+      // Case 4 (macOS APFS / Windows NTFS case-insensitive guard):
+      // `Text.svelte` importing extensionless `./text` with sibling `text.ts` must resolve `text.ts`
+      // even if an underlying case-insensitive resolver (`oxc_resolver` on APFS) mistakenly returns `text.svelte`.
+      const uiDir = join(dir, "src/ui");
+      mkdirSync(uiDir, { recursive: true });
+      writeFileSync(join(uiDir, "Text.svelte"), `<script>import { textStyle } from "./text";</script>\n`);
+      writeFileSync(join(uiDir, "text.ts"), `export const textStyle = () => ({});\n`);
+      const apfsStubCtx = {
+        async resolve(spec: string) {
+          if (spec === "./text") return { id: join(uiDir, "text.svelte") }; // simulated APFS wrong-case hit!
+          return null;
+        },
+      };
+      expect(unwrap(await iosRes.call(apfsStubCtx, "./text", join(uiDir, "Text.svelte")))).toBe(join(uiDir, "text.ts"));
+      // Also verify `.ts` precedes `.svelte` in `platformExtensions` (1:1 with Metro & SvelteKit).
+      const iosExts = platformExtensions("ios");
+      expect(iosExts.indexOf(".ts")).toBeLessThan(iosExts.indexOf(".svelte"));
+      expect(iosExts.indexOf(".ios.ts")).toBeLessThan(iosExts.indexOf(".ios.svelte"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

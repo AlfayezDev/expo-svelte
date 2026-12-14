@@ -77,21 +77,22 @@ export function isServerOnlyFile(filePath: string): boolean {
   return /\.server\.[cm]?[jt]s$/.test(normalized) || normalized.includes("/src/lib/server/");
 }
 
-/** A path with symlinks resolved, or the path itself when it does not exist. */
+/** A path with symlinks and true on-disk filename case resolved (critical on case-insensitive macOS APFS / Windows NTFS). */
 export const realOr = (path: string): string => {
   try {
-    return realpathSync(path);
+    return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
   } catch {
     return path;
   }
 };
 
-/** Platform-first file extension order for React Native + Svelte native resolution. */
+/**
+ * Platform-first file extension order for React Native + Svelte native resolution.
+ * Keeps `.ts`/`.tsx`/`.js`/`.jsx` ahead of `.svelte` (matching Metro & SvelteKit) so extensionless
+ * `./text` imports resolve to `text.ts` rather than hijacking a sibling `Text.svelte` on case-insensitive macOS APFS.
+ */
 export function platformExtensions(platform: NativePlatform): readonly string[] {
   return [
-    `.${platform}.svelte`,
-    ".native.svelte",
-    ".svelte",
     `.${platform}.ts`,
     `.${platform}.tsx`,
     `.${platform}.mts`,
@@ -99,6 +100,7 @@ export function platformExtensions(platform: NativePlatform): readonly string[] 
     `.${platform}.jsx`,
     `.${platform}.mjs`,
     `.${platform}.cjs`,
+    `.${platform}.svelte`,
     ".native.ts",
     ".native.tsx",
     ".native.mts",
@@ -106,6 +108,7 @@ export function platformExtensions(platform: NativePlatform): readonly string[] 
     ".native.jsx",
     ".native.mjs",
     ".native.cjs",
+    ".native.svelte",
     ".ts",
     ".tsx",
     ".mts",
@@ -113,6 +116,7 @@ export function platformExtensions(platform: NativePlatform): readonly string[] 
     ".jsx",
     ".mjs",
     ".cjs",
+    ".svelte",
     ".json",
   ];
 }
