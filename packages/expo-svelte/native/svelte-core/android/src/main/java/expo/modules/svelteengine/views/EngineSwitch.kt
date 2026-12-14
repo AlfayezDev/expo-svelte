@@ -6,6 +6,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
+import android.view.MotionEvent
 import android.view.View
 import android.widget.CompoundButton
 import android.widget.Switch
@@ -90,6 +91,8 @@ class EngineSwitch(context: Context) : Switch(context), EngineNode {
       bg.setColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_pressed)), intArrayOf(color)))
     }
   }
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1 && super.dispatchTouchEvent(ev)
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     // Switch sizes its track from its own measure pass: run it, at the frame Yoga chose.

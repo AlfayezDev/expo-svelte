@@ -744,3 +744,21 @@ test("rows of one size are described once: the same object across a grow, a scro
   expect(described("r2").style).not.toBe(r2.style);
   expect((described("r2").style as Record<string, number>).top).toBe(120); // 1 + 2 rows above it now
 });
+
+test("recycle mode with windowSize < poolSize reuses freed row nodes directly without walking-hole unmount/mount churn", async () => {
+  // Variable heights: rows 0..11 are tiny (40dp) so initial window fits 14 rows while deeper 100dp rows
+  // only fit 13 rows, and stepping by 50dp oscillates windowSize between 12 and 13 across row boundaries.
+  const t = await setup({ count: 60, rowHeight: null, heightOf: (_item: unknown, i: number) => (i < 12 ? 40 : 100), recycle: true });
+  const rowNodes = () => nodes(t.root).filter((n) => String(n.getSnapshot().props["data-id"] ?? "").startsWith("r"));
+  await t.scrollTo(0, 1200);
+  const steadyNodes = new Set(rowNodes());
+  expect(steadyNodes.size).toBeGreaterThan(0);
+  // Step by 50dp (half-row boundaries) through 10 rows: every already-mounted slot stays warm on a valid
+  // adjacent index with zero unmount/create churn even as visible row count oscillates N <-> N+1.
+  for (let y = 1250; y <= 2200; y += 50) {
+    await t.scrollTo(0, y);
+    for (const node of rowNodes()) {
+      expect(steadyNodes.has(node)).toBe(true);
+    }
+  }
+});

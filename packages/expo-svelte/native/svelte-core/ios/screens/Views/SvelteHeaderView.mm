@@ -86,6 +86,14 @@ static BOOL SvelteHasNativeSubtitle(void) {
   [[RCTComponentViewFactory currentComponentViewFactory] registerComponentViewClass:self];
 }
 
+- (instancetype)initWithFrame:(CGRect)frame {
+  if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
+  }
+  return self;
+}
+
 - (const svelte::HeaderSpec &)spec {
   return _spec;
 }
@@ -355,6 +363,14 @@ static BOOL SvelteHasNativeSubtitle(void) {
 
 + (void)load {
   [[RCTComponentViewFactory currentComponentViewFactory] registerComponentViewClass:self];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
+  }
+  return self;
 }
 
 - (const svelte::SlotSpec &)spec {

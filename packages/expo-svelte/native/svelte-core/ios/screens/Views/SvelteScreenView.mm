@@ -125,6 +125,8 @@ static std::string WithoutActivityState(const std::string &nativeId) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
     _controller = [[SvelteScreenController alloc] initWithScreenView:self];
   }
   return self;

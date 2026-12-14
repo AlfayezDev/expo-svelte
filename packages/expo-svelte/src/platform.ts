@@ -98,3 +98,7 @@ export const Vibration: typeof ReactNative.Vibration = lazyModule(() => (require
 /** The system's alert dialog: `Alert.alert(title, message, buttons)` (and `prompt` on iOS). */
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- required on first use
 export const Alert: typeof ReactNative.Alert = lazyModule(() => (require("react-native/Libraries/Alert/Alert") as { default: typeof ReactNative.Alert }).default);
+
+/** Accessibility announcements and screen-reader queries (`isScreenReaderEnabled`, `announceForAccessibilityWithOptions`, `addEventListener`). */
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- required on first use
+export const AccessibilityInfo: typeof ReactNative.AccessibilityInfo = lazyModule(() => (require("react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo") as { default: typeof ReactNative.AccessibilityInfo }).default);

@@ -24,7 +24,19 @@ extern const char SvelteToolbarComponentName[];
 extern const char SvelteToolbarItemComponentName[];
 extern const char SvelteToolbarCenterComponentName[];
 
-class SvelteStackShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteStackComponentName> {
+/// Distinct `ViewProps` subclass so RN 0.89's debug assertion in `RCTViewComponentView`
+/// (`typeid(*_props) != typeid(const ViewProps)`) holds for every Svelte component view.
+struct SvelteViewProps final : public facebook::react::ViewProps {
+  SvelteViewProps() = default;
+  SvelteViewProps(
+      const facebook::react::PropsParserContext &context,
+      const SvelteViewProps &sourceProps,
+      const facebook::react::RawProps &rawProps)
+      : facebook::react::ViewProps(context, sourceProps, rawProps) {}
+};
+
+class SvelteStackShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteStackComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
@@ -38,44 +50,51 @@ struct SvelteScreenState {
 class SvelteScreenShadowNode final
     : public facebook::react::ConcreteViewShadowNode<
           SvelteScreenComponentName,
-          facebook::react::ViewProps,
+          SvelteViewProps,
           facebook::react::ViewEventEmitter,
           SvelteScreenState> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteHeaderShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteHeaderComponentName> {
+class SvelteHeaderShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteHeaderComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteHeaderSlotShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteHeaderSlotComponentName> {
+class SvelteHeaderSlotShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteHeaderSlotComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteTabsShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteTabsComponentName> {
+class SvelteTabsShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteTabsComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteTabShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteTabComponentName> {
+class SvelteTabShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteTabComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteToolbarShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteToolbarComponentName> {
+class SvelteToolbarShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteToolbarComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteToolbarItemShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteToolbarItemComponentName> {
+class SvelteToolbarItemShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteToolbarItemComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };
 
-class SvelteToolbarCenterShadowNode final : public facebook::react::ConcreteViewShadowNode<SvelteToolbarCenterComponentName> {
+class SvelteToolbarCenterShadowNode final
+    : public facebook::react::ConcreteViewShadowNode<SvelteToolbarCenterComponentName, SvelteViewProps> {
  public:
   using ConcreteViewShadowNode::ConcreteViewShadowNode;
 };

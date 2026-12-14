@@ -3034,6 +3034,33 @@ function compiling(compile, source, locate) {
     throw metroError(error, source, locate);
   }
 }
+function remapPosition(position, maps) {
+  if (position.line < 1 || position.column < 0) return;
+  for (const map of maps) {
+    const original = (0, import_trace_mapping.originalPositionFor)(map, position);
+    if (original.line === null || original.column === null) break;
+    position.line = original.line;
+    position.column = original.column;
+  }
+}
+function remapImportDeclarationLocs(locs, maps) {
+  if (!locs || locs.size === 0) return;
+  const remapped = /* @__PURE__ */ new Set();
+  for (const key of locs) {
+    const match = /^(-?\d+),(-?\d+):(-?\d+),(-?\d+)$/.exec(key);
+    if (!match) {
+      remapped.add(key);
+      continue;
+    }
+    const start = { line: Number(match[1]), column: Number(match[2]) };
+    const end = { line: Number(match[3]), column: Number(match[4]) };
+    remapPosition(start, maps);
+    remapPosition(end, maps);
+    remapped.add(`${start.line},${start.column}:${end.line},${end.column}`);
+  }
+  locs.clear();
+  for (const key of remapped) locs.add(key);
+}
 function transform(input) {
   const { filename } = input;
   const src = sourceOf(input);
@@ -3070,17 +3097,18 @@ function transform(input) {
   }
   if (compiledBySvelte) assertWorkletsReadNoState(filename, code, runes);
   const output = upstream.transform({ ...input, src: code });
-  if (maps.length && output.ast) (0, import_types.traverseFast)(output.ast, (node) => {
-    if (!node.loc) return;
-    for (const position of [node.loc.start, node.loc.end]) {
-      for (const map of maps) {
-        const original = (0, import_trace_mapping.originalPositionFor)(map, position);
-        if (original.line === null || original.column === null) break;
-        position.line = original.line;
-        position.column = original.column;
+  if (maps.length && output.ast) {
+    const seen = /* @__PURE__ */ new WeakSet();
+    (0, import_types.traverseFast)(output.ast, (node) => {
+      if (!node.loc) return;
+      for (const position of [node.loc.start, node.loc.end]) {
+        if (seen.has(position)) continue;
+        seen.add(position);
+        remapPosition(position, maps);
       }
-    }
-  });
+    });
+    remapImportDeclarationLocs(output.metadata?.metro?.unstable_importDeclarationLocs, maps);
+  }
   return output;
 }
 function getCacheKey(options) {

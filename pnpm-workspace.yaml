@@ -15,8 +15,11 @@ minimumReleaseAgeExclude:
   - expo-modules-jsi@59.0.1
   - expo-modules-autolinking@59.0.1
   - babel-preset-expo@59.0.1
-  - "@expo/*"
-  - "expo-*"
+  - '@expo/*'
+  - expo-*
+  - '@sveltejs/load-config@0.2.4'
+  - svelte-check@4.8.0
+  - svelte2tsx@0.7.65
 peerDependencyRules:
   allowedVersions:
     "@sveltejs/kit": 3.5.2

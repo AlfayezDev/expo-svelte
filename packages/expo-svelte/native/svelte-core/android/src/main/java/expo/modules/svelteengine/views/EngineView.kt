@@ -237,6 +237,14 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     Frames.layoutChildren(this)
   }
 
+  // `pointerEvents`: none excludes this view and its entire subtree from Android's native touch dispatch (matching HitTest
+  // and ReactViewGroup — otherwise a hidden `pointerEvents="none"` overlay above another screen/tab swallows native EditText
+  // and ScrollView touches in `EngineRoot -> super.dispatchTouchEvent`). box-only intercepts before children and consumes;
+  // box-none lets children handle touches and returns false on itself.
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1 && super.dispatchTouchEvent(ev)
+
+  override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = node.pointer == 3
+
   // Like React Native's ReactViewGroup, a touch that lands on a view is consumed so that a scroll ancestor takes the
   // gesture over through onInterceptTouchEvent (and EngineRoot sends cancel). pointerEvents none / box-none views are
   // never touch targets themselves.

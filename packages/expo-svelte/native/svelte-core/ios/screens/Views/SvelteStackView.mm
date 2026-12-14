@@ -43,6 +43,8 @@ using namespace facebook::react;
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
     _screens = [NSMutableArray new];
     _desired = @[];
     _presented = [NSMutableArray new];

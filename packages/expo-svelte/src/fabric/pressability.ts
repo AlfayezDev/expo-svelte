@@ -166,8 +166,9 @@ export class Pressability {
     if (isPressInSignal(prev) && signal === "LONG_PRESS_DETECTED") this.config.onLongPress?.(event);
     const prevActive = isActiveSignal(prev);
     const nextActive = isActiveSignal(next);
+    const immediate = signal === "RESPONDER_TERMINATED" || signal === "LEAVE_PRESS_RECT";
     if (!prevActive && nextActive) this.activate(event);
-    else if (prevActive && !nextActive) this.deactivate(event);
+    else if (prevActive && !nextActive) this.deactivate(event, immediate);
     if (isPressInSignal(prev) && signal === "RESPONDER_RELEASE") {
       if (!nextActive && !prevActive) { this.activate(event); this.deactivate(event); }
       const { onLongPress, onPress } = this.config;
@@ -181,6 +182,7 @@ export class Pressability {
   }
 
   private activate(event: PressEvent): void {
+    this.cancelPressOut();
     const { pageX, pageY } = touchOf(event);
     this.activatePosition = { pageX, pageY };
     this.activateTime = Date.now();
@@ -188,13 +190,13 @@ export class Pressability {
     this.config.onPressIn?.(event);
   }
 
-  private deactivate(event: PressEvent): void {
+  private deactivate(event: PressEvent, immediate = false): void {
     const { onPressOut, onPressChange } = this.config;
     if (onPressOut || onPressChange) {
       const minPressDuration = normalizeDelay(this.config.minPressDuration, 0, DEFAULT_MIN_PRESS_DURATION);
       const pressDuration = Date.now() - (this.activateTime ?? 0);
-      const delay = Math.max(minPressDuration - pressDuration, normalizeDelay(this.config.delayPressOut));
-      const finish = () => { onPressOut?.(event); onPressChange?.(false); };
+      const delay = immediate ? 0 : Math.max(minPressDuration - pressDuration, normalizeDelay(this.config.delayPressOut));
+      const finish = () => { this.pressOutTimeout = null; onPressOut?.(event); onPressChange?.(false); };
       if (delay > 0) this.pressOutTimeout = setTimeout(finish, delay);
       else finish();
     }

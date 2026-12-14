@@ -95,18 +95,21 @@ test("the svg entry bundles no React, and of the library only the extractors of 
 test("React Native is reached by deep paths only: the lite shim's modules and the converters the host already uses", async () => {
   const { externals } = await bundleSvgEntry();
   // `expo-constants` is read (lazily) for the libraries the build has, when a foreign component is made (`fabric/foreign-libraries.ts`).
-  expect(externals.filter((path) => !path.startsWith("react-native/Libraries/") && path !== "expo-constants"), "imports that are not React Native deep paths").toEqual([]);
+  expect(externals.filter((path) => !path.startsWith("react-native/Libraries/") && !path.startsWith("react-native/src/private/") && path !== "expo-constants"), "imports that are not React Native deep paths").toEqual([]);
   expect(externals).toEqual([
     "expo-constants",
     // What the lite shim imports (`react-native-lite.ts`): seven modules it evaluates at once and those it requires on first use. Its `View`, `Text` and
     // `findNodeHandle` are placeholders, so no component of React Native is among them; `PanResponder` is the one export the library's `extractResponder` needs.
     "react-native/Libraries/AppState/AppState",
     "react-native/Libraries/BatchedBridge/NativeModules",
+    "react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo",
     "react-native/Libraries/EventEmitter/NativeEventEmitter",
     // The gesture host's JS receiver (`deviceEventEmitter` in `deps-rn.ts`): required with the first gesture, never at boot, and no component.
     "react-native/Libraries/EventEmitter/RCTDeviceEventEmitter",
     "react-native/Libraries/Interaction/PanResponder",
     "react-native/Libraries/Components/StatusBar/StatusBar",
+    "react-native/Libraries/LogBox/LogBox",
+    "react-native/Libraries/NativeComponent/NativeComponentRegistry",
     "react-native/Libraries/Network/RCTNetworking",
     "react-native/Libraries/ReactNative/HeadlessJsTaskError",
     "react-native/Libraries/ReactNative/I18nManager",
@@ -115,11 +118,13 @@ test("React Native is reached by deep paths only: the lite shim's modules and th
     "react-native/Libraries/StyleSheet/processColor",
     "react-native/Libraries/TurboModule/TurboModuleRegistry",
     "react-native/Libraries/Utilities/Appearance",
+    "react-native/Libraries/Utilities/DevSettings",
     "react-native/Libraries/Utilities/Dimensions",
     "react-native/Libraries/Utilities/PixelRatio",
     "react-native/Libraries/Utilities/Platform",
     "react-native/Libraries/Utilities/codegenNativeComponent",
     "react-native/Libraries/Utilities/useColorScheme",
+    "react-native/src/private/assets/AssetRegistry",
     // The host's own: the converters of its static view configs, asset resolution and the registry for a name it does not list.
     "react-native/Libraries/Image/resolveAssetSource",
     "react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload",

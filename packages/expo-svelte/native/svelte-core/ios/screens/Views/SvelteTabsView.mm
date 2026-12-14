@@ -70,6 +70,8 @@ using namespace facebook::react;
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
     _controller = [UIViewController new];
     // Nothing of the tab is in the placeholder's view: the pane lives in the tabs view (see `pane`).
     _controller.view.userInteractionEnabled = NO;
@@ -311,6 +313,8 @@ static BOOL SvelteSameString(NSString *_Nullable a, NSString *_Nullable b) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
     _tabs = [NSMutableArray new];
     _appliedSelected = -1;
     _appliedCount = -1;

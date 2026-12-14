@@ -170,6 +170,44 @@ function compiling<T>(compile: () => T, source: string, locate: Locate): T {
   }
 }
 
+type SourcePosition = { line: number; column: number };
+
+function remapPosition(position: SourcePosition, maps: readonly TraceMap[]): void {
+  if (position.line < 1 || position.column < 0) return;
+  for (const map of maps) {
+    const original = originalPositionFor(map, position);
+    if (original.line === null || original.column === null) break;
+    position.line = original.line;
+    position.column = original.column;
+  }
+}
+
+/**
+ * Keeps Metro's `unstable_importDeclarationLocs` aligned with the remapped AST `loc`s: Metro's `importLocationsPlugin` records
+ * `ImportDeclaration` / `ExportDeclaration` positions before Babel lowers them to `require()`, and `collectDependencies` later matches
+ * `locToKey(node.loc)` against that set to compute `isESMImport` for `package.json` `exports`. Without remapping the set alongside the AST,
+ * shifted imports in `.svelte`, `.svelte.ts`, and `.ts` files look like CommonJS `require()` (`"require"` → `.cjs`) while unmapped files get
+ * `"import"` (`.mjs`), splitting dual-package singletons such as context keys.
+ */
+function remapImportDeclarationLocs(locs: Set<string> | null | undefined, maps: readonly TraceMap[]): void {
+  if (!locs || locs.size === 0) return;
+  const remapped = new Set<string>();
+  for (const key of locs) {
+    const match = /^(-?\d+),(-?\d+):(-?\d+),(-?\d+)$/.exec(key);
+    if (!match) {
+      remapped.add(key);
+      continue;
+    }
+    const start: SourcePosition = { line: Number(match[1]), column: Number(match[2]) };
+    const end: SourcePosition = { line: Number(match[3]), column: Number(match[4]) };
+    remapPosition(start, maps);
+    remapPosition(end, maps);
+    remapped.add(`${start.line},${start.column}:${end.line},${end.column}`);
+  }
+  locs.clear();
+  for (const key of remapped) locs.add(key);
+}
+
 export function transform(input: TransformInput) {
   const { filename } = input;
   const src = sourceOf(input);
@@ -213,17 +251,19 @@ export function transform(input: TransformInput) {
   if (compiledBySvelte) assertWorkletsReadNoState(filename, code, runes);
   // Worklets reads this real filename when generating its source maps.
   const output = upstream.transform({ ...input, src: code });
-  if (maps.length && output.ast) traverseFast(output.ast, (node) => {
-    if (!node.loc) return;
-    for (const position of [node.loc.start, node.loc.end]) {
-      for (const map of maps) {
-        const original = originalPositionFor(map, position);
-        if (original.line === null || original.column === null) break;
-        position.line = original.line;
-        position.column = original.column;
+  if (maps.length && output.ast) {
+    // Babel transforms can reuse a `Position` object across sibling nodes; visit each once so shared locs are not double-remapped.
+    const seen = new WeakSet<object>();
+    traverseFast(output.ast, (node) => {
+      if (!node.loc) return;
+      for (const position of [node.loc.start, node.loc.end]) {
+        if (seen.has(position)) continue;
+        seen.add(position);
+        remapPosition(position, maps);
       }
-    }
-  });
+    });
+    remapImportDeclarationLocs(output.metadata?.metro?.unstable_importDeclarationLocs, maps);
+  }
   return output;
 }
 

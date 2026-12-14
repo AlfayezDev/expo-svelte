@@ -553,13 +553,14 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    if (node.pointer == 1) return false
     bridge.onDispatch(ev)
     return super.dispatchTouchEvent(ev)
   }
 
   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-    if (!bridge.scrollEnabled) return false
     if (!bridge.canChildrenBeTouchTarget) return true
+    if (!bridge.scrollEnabled) return false
     val r = super.onInterceptTouchEvent(ev)
     if (r) bridge.onIntercepted()
     return r
@@ -672,13 +673,14 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    if (node.pointer == 1) return false
     bridge.onDispatch(ev)
     return super.dispatchTouchEvent(ev)
   }
 
   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-    if (!bridge.scrollEnabled) return false
     if (!bridge.canChildrenBeTouchTarget) return true
+    if (!bridge.scrollEnabled) return false
     val r = super.onInterceptTouchEvent(ev)
     if (r) bridge.onIntercepted()
     return r

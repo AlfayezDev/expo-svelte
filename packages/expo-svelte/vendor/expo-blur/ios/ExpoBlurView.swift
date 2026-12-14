@@ -10,7 +10,7 @@ public struct BlurViewProps {
 }
 
 @ExpoView<BlurViewProps>
-public final class ExpoBlurView: ExpoNativeView {
+internal final class ExpoBlurView: ExpoNativeView {
   private let blurEffectView = BlurEffectView()
 
   public override init(frame: CGRect) {

@@ -164,11 +164,13 @@ export type HostHandle = {
    * its kind comes first (`components/svg/registry.ts`). Read when asked, from the tree as it is then.
    */
   position(): number[];
-  /** `scrollTo`, `scrollToEnd`, `focus`, `blur` and `setNativeProps` keep React Native's instance signatures. */
+  /** `scrollTo`, `scrollToEnd`, `focus`, `blur`, `isFocused`, `setSelection` and `setNativeProps` keep React Native's instance signatures. */
   scrollTo(options?: { x?: number; y?: number; animated?: boolean } | number, deprecatedY?: number, deprecatedAnimated?: boolean): void;
   scrollToEnd(options?: { animated?: boolean }): void;
   focus(): void;
   blur(): void;
+  isFocused(): boolean;
+  setSelection(start: number, end: number): void;
   setNativeProps(props: Record<string, unknown>): void;
 };
 type Handler = (event: { nativeEvent: object; currentTarget?: unknown; target?: unknown }) => void;
@@ -187,6 +189,8 @@ type State = {
   ref: unknown;
   /** Text inputs: the `eventCount` of the last native change, echoed back as `mostRecentEventCount` (React Native's controlled-text protocol). */
   eventCount: number;
+  /** Text inputs: whether this native input currently holds focus (updated by native focus/blur events). */
+  focused: boolean;
   /** A foreign view or a node inside one: React Native's own mounting owns its view, so commands and props go through React Native, not the engine. */
   foreign: boolean;
   /** Whether the node's view config declares a prop as an attribute of the view (the animation layer leaves those to the view: `fabric/animation.ts`, `AnimationTarget.declares`). */
@@ -399,7 +403,7 @@ function allocateTag(): number {
 function state(node: NativeNode, viewName: string): State {
   let current = stateOf(node);
   if (!current) {
-    current = { tag: allocateTag(), viewName, node: null, props: {}, handlers: {}, propsDirty: true, childrenDirty: true, content: null, ref: undefined, eventCount: 0, foreign: false, lone: false, animated: false };
+    current = { tag: allocateTag(), viewName, node: null, props: {}, handlers: {}, propsDirty: true, childrenDirty: true, content: null, ref: undefined, eventCount: 0, focused: false, foreign: false, lone: false, animated: false };
     node.hostState = current;
   }
   return current;
@@ -500,6 +504,8 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     scrollToEnd(options?: { animated?: boolean }) { this.dispatchCommand("scrollToEnd", [options?.animated !== false]); },
     focus() { this.dispatchCommand("focus"); },
     blur() { this.dispatchCommand("blur"); },
+    isFocused() { return !current.dead && current.focused; },
+    setSelection(start: number, end: number) { this.dispatchCommand("setTextAndSelection", [current.eventCount, null, start, end]); },
     setNativeProps(props: Record<string, unknown>) {
       later(() => {
         if (!current.foreign && engineInstalled && engineModule?.setNativeProps) engineModule.setNativeProps(current.tag, engineNativeProps(props, android() ? "android" : "ios"));
@@ -1322,7 +1328,7 @@ function eventNamesOf(viewName: string): ReadonlyMap<string, string> {
   return viewName === "RCTRawText" ? noEvents : viewConfig(viewName).events;
 }
 
-const pressHandlerNames = ["onPress", "onPressIn", "onPressOut", "onLongPress", "onPressChange"];
+const pressHandlerNames = ["onPress", "onPressIn", "onPressOut", "onPressMove", "onLongPress", "onPressChange"];
 /**
  * The press region of a node. A Text nested in a Text has no frame of its own: Fabric answers `measure` for it with no numbers (its words are laid out in the
  * paragraph, and the Android engine draws them there), which Pressability reads as "no region" and so never sees the finger leave. Its region is the paragraph's
@@ -1356,7 +1362,7 @@ function pressabilityFor(node: NativeNode): ResponderHandlers | undefined {
   press.configure({
     ...(props as PressabilityConfig),
     pressRectOffset: pressRectOffset ?? pressRetentionOffset,
-    onPress: handlers.onPress, onPressIn: handlers.onPressIn, onPressOut: handlers.onPressOut, onLongPress: handlers.onLongPress,
+    onPress: handlers.onPress, onPressIn: handlers.onPressIn, onPressOut: handlers.onPressOut, onPressMove: handlers.onPressMove, onLongPress: handlers.onLongPress,
     onPressChange: handlers.onPressChange as unknown as PressabilityConfig["onPressChange"],
   });
   return press.getEventHandlers();
@@ -1391,6 +1397,10 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
   for (let node = target as NativeNode | null; node; node = node.parent) {
     const own = stateOf(node);
     const name = (own && eventNamesOf(own.viewName).get(topLevelType)) ?? `on${topLevelType.replace(/^top/, "")}`;
+    if (own) {
+      if (name === "onFocus") own.focused = true;
+      else if (name === "onBlur") own.focused = false;
+    }
     const handler = own?.handlers[name];
     // An element lowered from HTML gets the element the handler is on and the one the event came from, as a web event has (a lowered `<form>` finds the input an Enter came from by them: `hostSubmit`).
     if (handler) handler(own?.html ? { nativeEvent, currentTarget: node, target } : { nativeEvent });

@@ -59,6 +59,22 @@ fun main(args: Array<String>) {
   equal("HitTest BOX_NONE", GestureRules.pointerEvents(constant("BOX_NONE")), PointerEvents.BOX_NONE)
   equal("HitTest BOX_ONLY", GestureRules.pointerEvents(constant("BOX_ONLY")), PointerEvents.BOX_ONLY)
 
+  // Android native touch dispatch must exclude `pointerEvents="none"` subtrees and intercept `box-only` on engine views
+  // just like `HitTest` and `ReactViewGroup` do; otherwise an invisible overlay sitting above another tab or screen steals
+  // native EditText / ScrollView touches during `EngineRoot -> super.dispatchTouchEvent`.
+  val viewsDir = File(args[0]).parentFile
+  val engineView = File(viewsDir, "EngineView.kt").readText()
+  val engineScreen = File(viewsDir, "EngineScreen.kt").readText()
+  val engineScroll = File(viewsDir, "EngineScroll.kt").readText()
+  val engineInput = File(viewsDir, "EngineInput.kt").readText()
+  val engineSwitch = File(viewsDir, "EngineSwitch.kt").readText()
+  check("EngineView drops pointerEvents=none in dispatchTouchEvent", engineView.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1"))
+  check("EngineView intercepts pointerEvents=box-only in onInterceptTouchEvent", engineView.contains("override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = node.pointer == 3"))
+  check("EngineScreen drops untouchable screens in dispatchTouchEvent", engineScreen.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = touchable && super.dispatchTouchEvent(ev)"))
+  check("EngineScroll and EngineHScroll drop pointerEvents=none in dispatchTouchEvent", Regex("""if \(node\.pointer == 1\) return false""").findAll(engineScroll).count() == 2)
+  check("EngineInput drops pointerEvents=none in dispatchTouchEvent", engineInput.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1"))
+  check("EngineSwitch drops pointerEvents=none in dispatchTouchEvent", engineSwitch.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1"))
+
   // Ids: a node's view has its tag as its id; what is not a node has none.
   equal("tag 2", GestureRules.viewId(2), 2)
   equal("tag 4096", GestureRules.viewId(4096), 4096)

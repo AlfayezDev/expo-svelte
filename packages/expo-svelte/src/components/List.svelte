@@ -4,6 +4,7 @@
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, ViewStyle, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
   import ScrollView from "./ScrollView.svelte";
   import { Platform } from "../fabric/deps-rn.ts";
+  import type { GestureProps } from "../gestures/types.ts";
 
   type Scroller = { dispatchCommand(name: string, args: unknown[]): void };
   type ViewToken<Item> = { item: Item; key: string | number; index: number; isViewable: boolean };
@@ -22,6 +23,7 @@
     overscan = 4,
     initialNumToRender,
     initialScrollIndex,
+    maintainVisibleContentPosition,
     recycle = false,
     onEndReached,
     onEndReachedThreshold = 0.5,
@@ -34,12 +36,12 @@
     onLayout,
     ref,
     ...rest
-  }: Omit<ScrollViewProps, "children" | "horizontal" | "onScroll" | "onLayout" | "ref"> & {
+  }: Omit<ScrollViewProps, "children" | "horizontal" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & {
     items: readonly T[];
     /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
     rowHeight?: number;
-    /** Size assumed for a row until it has been measured (default 48). */
-    estimatedRowHeight?: number;
+    /** Size assumed for a row until it has been measured (default 48), or a per-item estimator. */
+    estimatedRowHeight?: number | ((item: T, index: number) => number);
     /** Precomputed row sizes; rows are not measured when given. */
     rowHeights?: (item: T, index: number) => number;
     /** Stable identity of a row; defaults to its index. */
@@ -57,6 +59,8 @@
     initialNumToRender?: number;
     /** Row scrolled to when the first layout arrives, below the header; a list with no rows yet scrolls to it when they arrive. */
     initialScrollIndex?: number;
+    /** Keep the currently visible row anchored when older rows are prepended at index 0. */
+    maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
     /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
     recycle?: boolean;
     onEndReached?: () => void;
@@ -95,7 +99,6 @@
   /** `initialScrollIndex` is done with: its jump was sent, or the list had rows at its first layout with none to scroll to, or the app scrolled it itself. Reactive: the window follows the jump until then. */
   let initialSent = $state(false);
   let firedFor = -1;
-  let pool = $state(0);
 
   // Height table: measured sizes by row key, plus a cached prefix-sum array that is rebuilt from the first changed index.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read inside a derived that is invalidated through `version`
@@ -107,10 +110,14 @@
   let lastCount = -1;
   let frame: ReturnType<typeof setTimeout> | undefined;
 
+  function estimatedAt(index: number) {
+    return typeof estimatedRowHeight === "function" ? estimatedRowHeight(items[index], index) : estimatedRowHeight;
+  }
+
   function sizeAt(index: number) {
     if (rowHeight !== undefined) return rowHeight;
     if (rowHeights) return rowHeights(items[index], index);
-    return sizes.get(keyAt(index)) ?? estimatedRowHeight;
+    return sizes.get(keyAt(index)) ?? estimatedAt(index);
   }
 
   const layout = $derived.by(() => {
@@ -160,7 +167,8 @@
   function measure(index: number, key: string | number, size: number) {
     if (!(size >= 0)) return;
     const known = sizes.get(key);
-    if (known === undefined ? Math.abs(size - estimatedRowHeight) < 0.5 : Math.abs(size - known) < 0.5) {
+    const est = known === undefined ? estimatedAt(index) : known;
+    if (Math.abs(size - est) < 0.5) {
       if (known === undefined) sizes.set(key, size);
       return;
     }
@@ -198,7 +206,11 @@
   // Where the window is. Until the jump to `initialScrollIndex` is sent the list is at the top, but the rows that are mounted are the ones around the row it will jump to (with the header's
   // size as it is known by now): the first rows would be mounted at the top and replaced by the ones around the target when it is sent, and a frame at the target would show none.
   const waiting = $derived(initialScrollIndex !== undefined && !initialSent && count > 0);
-  const windowAt = $derived(waiting ? headerSize + layout.offsetOf(Math.max(0, Math.min(count - 1, initialScrollIndex as number))) : scroll);
+  const windowAt = $derived.by(() => {
+    if (!waiting) return scroll;
+    const target = headerSize + layout.offsetOf(Math.max(0, Math.min(count - 1, initialScrollIndex as number)));
+    return viewport > 0 ? Math.min(target, reachable()) : target;
+  });
   const first = $derived.by(() => {
     if (!viewport) return Math.max(0, Math.min(count - 1, start));
     const top = Math.max(0, windowAt - headerSize);
@@ -216,7 +228,7 @@
     visit(rest.style);
     return size;
   });
-  const firstWindow = $derived(initialNumToRender ?? (styleSize ? Math.max(1, Math.ceil(styleSize / (fixed ? (rowHeight as number) : estimatedRowHeight))) : 10));
+  const firstWindow = $derived(initialNumToRender ?? (styleSize ? Math.max(1, Math.ceil(styleSize / (fixed ? (rowHeight as number) : typeof estimatedRowHeight === "number" ? estimatedRowHeight : 48))) : 10));
   const last = $derived.by(() => {
     if (!viewport) return Math.min(count - 1, first + firstWindow - 1);
     const bottom = Math.max(0, windowAt - headerSize) + viewport;
@@ -250,20 +262,76 @@
     return out;
   });
 
-  // Recycle pool: sized for a full window up front for fixed rows, grown to the high-water mark otherwise.
-  const windowSize = $derived(Math.max(0, last - first + 1));
-  const poolSize = $derived(Math.max(pool, fixed && viewport ? Math.min(count, Math.ceil(viewport / (rowHeight as number)) + 1 + 2 * overscan) : 0, windowSize));
-  $effect.pre(() => {
-    if (recycle && windowSize > untrack(() => pool)) pool = windowSize;
+  // Recycle pool: pin slots whose index stays in [first, last], recycle newly-freed slots directly
+  // (oldIdx -> newIdx, zero unmount/mount churn even when windowSize < poolSize), and leave idle (-1)
+  // slots untouched until windowSize actually grows.
+  let prevSlots: number[] = [];
+  const slotMap = $derived.by(() => {
+    if (!recycle) {
+      prevSlots = [];
+      return [] as number[];
+    }
+    const next = prevSlots.slice();
+    if (count === 0 || last < first) {
+      for (let s = 0; s < next.length; s++) next[s] = -1;
+      prevSlots = next;
+      return next;
+    }
+    const winLen = last - first + 1;
+    const covered = new Uint8Array(winLen);
+    const freed: number[] = [];
+    const idle: number[] = [];
+    for (let s = 0; s < next.length; s++) {
+      const idx = next[s];
+      if (idx >= first && idx <= last) {
+        const rel = idx - first;
+        if (!covered[rel]) {
+          covered[rel] = 1;
+        } else {
+          freed.push(s);
+          next[s] = -1;
+        }
+      } else if (idx >= 0) {
+        freed.push(s);
+        next[s] = -1;
+      } else {
+        idle.push(s);
+      }
+    }
+    let fi = 0;
+    let ii = 0;
+    for (let idx = first; idx <= last; idx++) {
+      if (covered[idx - first]) continue;
+      if (fi < freed.length) {
+        next[freed[fi++]] = idx;
+      } else if (ii < idle.length) {
+        next[idle[ii++]] = idx;
+      } else {
+        next.push(idx);
+      }
+    }
+    // Keep already-mounted freed slots warm on adjacent real indices inside [0, count - 1]
+    // instead of tearing them down to -1 when windowSize briefly shrinks by 1 across row boundaries.
+    let tail = last + 1;
+    let head = first - 1;
+    while (fi < freed.length) {
+      if (tail < count) {
+        next[freed[fi++]] = tail++;
+      } else if (head >= 0) {
+        next[freed[fi++]] = head--;
+      } else {
+        break;
+      }
+    }
+    const minPool = fixed && viewport ? Math.min(count, Math.ceil(viewport / (rowHeight as number)) + 1 + 2 * overscan) : 0;
+    while (next.length < minPool) next.push(-1);
+    prevSlots = next;
+    return next;
   });
+  const poolSize = $derived(slotMap.length);
   const slots = $derived(recycle ? Array.from({ length: poolSize }, (_, slot) => slot) : []);
-  // Row index shown by a slot: the one in the window congruent to the slot modulo the pool size, so a scroll step re-targets one slot.
   function indexOfSlot(slot: number) {
-    if (!poolSize) return -1;
-    const base = first - (((first % poolSize) + poolSize) % poolSize);
-    let index = base + slot;
-    if (index < first) index += poolSize;
-    return index <= last ? index : -1;
+    return slotMap[slot] ?? -1;
   }
 
   // Rows that all have one size are placed by index times that size, which needs nothing of the item table: one derived for the list that
@@ -287,16 +355,42 @@
   const spacerStyle = $derived(horizontal ? { width: layout.total } : { height: layout.total });
   const contentStyle = $derived(horizontal ? [{ flexDirection: "row" } as ViewStyle, contentContainerStyle] : contentContainerStyle);
 
+  // Cache per-row and per-slot onLayout prop objects so window/layout ticks don't emit redundant updates.
+  const rowPropsCache = new Map<string | number, { index: number; props: { onLayout: (event: LayoutChangeEvent) => void } }>();
   function rowProps(index: number, key: string | number) {
-    return { onLayout: (event: LayoutChangeEvent) => { const { width, height } = event.nativeEvent.layout; measure(index, key, horizontal ? width : height); } };
+    let entry = rowPropsCache.get(key);
+    if (!entry) {
+      const box = {
+        index,
+        props: {
+          onLayout: (event: LayoutChangeEvent) => {
+            const { width, height } = event.nativeEvent.layout;
+            measure(box.index, key, horizontal ? width : height);
+          },
+        },
+      };
+      rowPropsCache.set(key, box);
+      entry = box;
+    } else {
+      entry.index = index;
+    }
+    return entry.props;
   }
+  const slotPropsCache = new Map<number, { onLayout: (event: LayoutChangeEvent) => void }>();
   function slotProps(slot: number) {
-    return { onLayout: (event: LayoutChangeEvent) => {
-      const index = indexOfSlot(slot);
-      if (index < 0) return;
-      const { width, height } = event.nativeEvent.layout;
-      measure(index, keyAt(index), horizontal ? width : height);
-    } };
+    let cached = slotPropsCache.get(slot);
+    if (!cached) {
+      cached = {
+        onLayout: (event: LayoutChangeEvent) => {
+          const index = indexOfSlot(slot);
+          if (index < 0) return;
+          const { width, height } = event.nativeEvent.layout;
+          measure(index, keyAt(index), horizontal ? width : height);
+        },
+      };
+      slotPropsCache.set(slot, cached);
+    }
+    return cached;
   }
 
   function checkEnd() {
@@ -503,12 +597,45 @@
     untrack(() => { takeOver(); whenReady(() => scrollTo(Math.max(0, offset), animated)); });
   }
 
-  export function scrollToIndex(index: number, animated = true) {
-    untrack(() => { takeOver(); whenReady(() => scrollTo(headerSize + layout.offsetOf(Math.max(0, Math.min(count - 1, index))), animated), true); });
+  let prevFirstKey: string | number | undefined;
+  let prevLength = 0;
+  $effect.pre(() => {
+    const n = items.length;
+    const firstKey = n > 0 ? keyAt(0) : undefined;
+    if (maintainVisibleContentPosition && prevFirstKey !== undefined && n > prevLength && firstKey !== prevFirstKey) {
+      const shiftLimit = Math.min(n, n - prevLength + 2);
+      for (let i = 1; i < shiftLimit; i++) {
+        if (keyAt(i) === prevFirstKey) {
+          const delta = untrack(() => layout.offsetOf(i));
+          if (delta > 0) {
+            const nextScroll = untrack(() => scroll) + delta;
+            scroll = nextScroll;
+            untrack(() => whenReady(() => scrollTo(nextScroll, false)));
+          }
+          break;
+        }
+      }
+    }
+    prevFirstKey = firstKey;
+    prevLength = n;
+  });
+
+  export function scrollToIndex(index: number, animated = true, viewPosition = 0) {
+    untrack(() => {
+      takeOver();
+      whenReady(() => {
+        if (count === 0) return;
+        const clamped = Math.max(0, Math.min(count - 1, index));
+        const itemOffset = headerSize + layout.offsetOf(clamped);
+        const itemSize = sizeAt(clamped);
+        const alignOffset = viewPosition > 0 && viewport > 0 ? Math.max(0, viewport - itemSize) * viewPosition : 0;
+        scrollTo(Math.max(0, itemOffset - alignOffset), animated);
+      }, true);
+    });
   }
 </script>
 
-<ScrollView {...rest} {horizontal} {scrollEventThrottle} contentContainerStyle={contentStyle} onScroll={handleScroll} onLayout={handleLayout} ref={handleRef}>
+<ScrollView {...rest} {horizontal} {scrollEventThrottle} maintainVisibleContentPosition={typeof maintainVisibleContentPosition === "object" ? maintainVisibleContentPosition : undefined} contentContainerStyle={contentStyle} onScroll={handleScroll} onLayout={handleLayout} ref={handleRef}>
   {#if header}<native-view nativeProps={headerProps}>{@render header()}</native-view>{/if}
   <native-view nativeStyle={spacerStyle} nativeProps={initialScrollIndex !== undefined && !initialSent ? spacerProps : undefined}>
     {#if recycle}

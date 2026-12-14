@@ -17,6 +17,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -543,6 +544,8 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     val density = resources.displayMetrics.density
     ViewEvents.inputScroll(node.tag, horiz / density, vert / density, width / density, height / density)
   }
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1 && super.dispatchTouchEvent(ev)
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     super.onMeasure(

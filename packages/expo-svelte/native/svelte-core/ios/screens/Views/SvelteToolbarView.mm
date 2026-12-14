@@ -229,6 +229,14 @@ static CGFloat SvelteRoundToPixel(CGFloat value) {
   CGSize _yogaSize;
 }
 
+- (instancetype)initWithFrame:(CGRect)frame {
+  if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
+  }
+  return self;
+}
+
 - (SvelteBarContainer *)barView {
   if (_barView == nil) _barView = [SvelteBarContainer new];
   return _barView;
@@ -507,6 +515,8 @@ static CGFloat SvelteRoundToPixel(CGFloat value) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const svelte::SvelteViewProps>();
+    _props = defaultProps;
     _children = [NSMutableArray new];
     _spaceBefore = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
     _spaceAfter = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];

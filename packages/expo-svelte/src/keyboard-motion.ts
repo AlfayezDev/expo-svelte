@@ -49,6 +49,13 @@ export function createKeyboardMotion(): KeyboardMotion {
   const density = pixelRatio().get();
   // The subscription is not `useAnimatedKeyboard`'s: the engine gives it its own frames.
   keyboardMotionNext();
+  let edgeToEdge = false;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy so stubbed test harnesses and non-Android targets stay zero-cost
+    edgeToEdge = (require("react-native-is-edge-to-edge") as { isEdgeToEdge?: () => boolean }).isEdgeToEdge?.() === true;
+  } catch {
+    edgeToEdge = false;
+  }
   const listener = reanimated().subscribeForKeyboardEvents((kind: number, px: number) => {
     "worklet";
     // The engine counts in px, the integers the window reports, so no frame is rounded to a dp.
@@ -69,7 +76,7 @@ export function createKeyboardMotion(): KeyboardMotion {
     height.value = dp;
     progress.value = kind === END ? (dp > 0 ? 1 : 0) : opened.value > 0 ? Math.abs(dp / opened.value) : 0;
     if (kind === END) state.value = dp > 0 ? "open" : "closed";
-  }, { isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
+  }, edgeToEdge ? {} : { isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
   onDestroy(() => reanimated().unsubscribeFromKeyboardEvents(listener));
   return { height, progress, state };
 }

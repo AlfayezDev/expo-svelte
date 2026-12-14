@@ -56,7 +56,12 @@ export const View = unsupported;
 export const Text = unsupported;
 export const TextInput = unsupported;
 export const ScrollView = unsupported;
-export const Image = unsupported;
+const ImageComponent = (): null => null;
+Object.defineProperty(ImageComponent, "resolveAssetSource", {
+  enumerable: true,
+  get: () => require("react-native/Libraries/Image/resolveAssetSource").default,
+});
+export const Image = ImageComponent as (() => null) & { resolveAssetSource: unknown };
 export const FlatList = unsupported;
 export const SectionList = unsupported;
 /** Without React there is no component-to-node-handle mapping. */
@@ -83,3 +88,8 @@ export const Appearance = lazyObject<Record<string, unknown>>(() => require("rea
 export const useColorScheme = lazyFunction<() => unknown>(() => require("react-native/Libraries/Utilities/useColorScheme").default);
 export const StatusBar = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/Components/StatusBar/StatusBar").default);
 export const Networking = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/Network/RCTNetworking").default);
+export const NativeComponentRegistry = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/NativeComponent/NativeComponentRegistry"));
+export const AssetRegistry = lazyObject<Record<string, unknown>>(() => require("react-native/src/private/assets/AssetRegistry").AssetRegistry);
+export const DevSettings = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/Utilities/DevSettings").default);
+export const LogBox = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/LogBox/LogBox").default);
+export const AccessibilityInfo = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo").default);

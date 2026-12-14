@@ -50,3 +50,5 @@ export declare const Share: typeof ReactNative.Share;
 export declare const Vibration: typeof ReactNative.Vibration;
 /** The system's alert dialog: `Alert.alert(title, message, buttons)` (and `prompt` on iOS). */
 export declare const Alert: typeof ReactNative.Alert;
+/** Accessibility announcements and screen-reader queries (`isScreenReaderEnabled`, `announceForAccessibilityWithOptions`, `addEventListener`). */
+export declare const AccessibilityInfo: typeof ReactNative.AccessibilityInfo;

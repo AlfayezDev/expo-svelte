@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -56,6 +57,8 @@ open class EngineScreen(context: Context) : EngineView(context) {
 
   /** The same rule for react-native-gesture-handler, which does not ask [HitTest]: a screen that takes no touches is none. */
   override val pointerEvents: PointerEvents get() = GestureRules.pointerEvents(node.pointer, touchable)
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean = touchable && super.dispatchTouchEvent(ev)
   /** `topAppear` was sent and `topDisappear` has not followed ([EngineStack.syncAppearance]). */
   var appeared = false
   /** A screen above holds focus for accessibility services: this one is hidden from them. */

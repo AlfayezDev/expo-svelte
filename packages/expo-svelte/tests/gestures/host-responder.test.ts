@@ -144,12 +144,28 @@ test("leaving and re-entering the press rect before release still presses", asyn
   expect(t.log).toContain("a.press");
 });
 
-test("topTouchCancel terminates the press without onPress", async () => {
+test("topTouchCancel terminates the press immediately without waiting minPressDuration or firing onPress", async () => {
   const t = await setup();
   t.send("a", "topTouchStart");
+  expect(t.app.isPressed()).toBe(true);
   t.send("a", "topTouchCancel");
+  expect(t.app.isPressed()).toBe(false);
+  expect(t.log).toEqual(["a.change true", "a.in", "a.out", "a.change false"]);
   jest.advanceTimersByTime(1000);
   expect(t.log).toEqual(["a.change true", "a.in", "a.out", "a.change false"]);
+});
+
+test("leaving the press rect clears pressed immediately instead of waiting minPressDuration", async () => {
+  const t = await setup();
+  t.send("a", "topTouchStart", 50, 20);
+  expect(t.app.isPressed()).toBe(true);
+  t.send("a", "topTouchMove", 50, 200);
+  expect(t.app.isPressed()).toBe(false);
+  expect(t.log).toEqual(["a.change true", "a.in", "a.out", "a.change false"]);
+  t.send("a", "topTouchMove", 50, 20);
+  expect(t.app.isPressed()).toBe(true);
+  t.send("a", "topTouchEnd", 50, 20);
+  expect(t.log).toContain("a.press");
 });
 
 test("a long press fires onLongPress after delayLongPress and, with onLongPress present, replaces onPress", async () => {
@@ -488,9 +504,9 @@ test("a move on another nested Text asks the Text around both whether it takes t
   t.send("moveA", "topTouchStart", 50, 20);
   expect(t.log).toEqual([]);
   t.send("moveB", "topTouchMove", 60, 20);
-  expect(t.log).toEqual(["movePara.grant"]);
+  expect(t.log).toEqual(["moveA.out", "movePara.grant"]);
   jest.advanceTimersByTime(500);
-  expect(t.log).toEqual(["movePara.grant", "moveA.out"]);
+  expect(t.log).toEqual(["moveA.out", "movePara.grant"]);
   t.send("moveA", "topTouchEnd", 60, 20);
   expect(t.log).not.toContain("moveA.press");
   expect(t.log).not.toContain("moveB.press");

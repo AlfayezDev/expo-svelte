@@ -4,7 +4,7 @@
 // to declare them again. The declarations in `dist/types` (what an installed app reads) name none of these modules, and their copy of this file leaves the
 // reference out (`scripts/build-types.ts`).
 import "svelte/elements";
-import type { ActivityIndicatorProps, ImageProps, Insets, KeyboardAvoidingViewProps, ModalProps, PressableProps, ScrollViewProps, SwitchProps, TextInputProps, TextProps, ViewProps } from "react-native";
+import type { ActivityIndicatorProps, ImageProps, Insets, KeyboardAvoidingViewProps, ModalProps, PressableProps, ScrollViewProps, SwitchProps, TextInputProps, TextProps, ViewProps, ViewStyle } from "react-native";
 import type { BarStyle, Detent, DetentChange, HeaderMetrics, Presentation, ScreenAnimation } from "./fabric/navigation.js";
 import type { GestureProps } from "./gestures/types.js";
 
@@ -29,7 +29,7 @@ export type PressConfig = {
   minPressDuration?: number | null;
 };
 /** The press handlers and options of `View`, which React Native's `View` does not have and this host's does (`<View onPress>`). */
-export type PressHandlers = Pick<PressableProps, "onPress" | "onPressIn" | "onPressOut" | "onLongPress" | "delayLongPress" | "cancelable"> & PressConfig;
+export type PressHandlers = Pick<PressableProps, "onPress" | "onPressIn" | "onPressOut" | "onPressMove" | "onLongPress" | "delayLongPress" | "cancelable"> & PressConfig;
 
 /**
  * A native element takes the React Native props of its primitive directly as attributes.
@@ -43,6 +43,7 @@ type PressHandlerAttributes<Props> = {
   nativeOnPress?: Props extends { onPress?: infer Handler } ? Handler : unknown;
   nativeOnPressIn?: Props extends { onPressIn?: infer Handler } ? Handler : unknown;
   nativeOnPressOut?: Props extends { onPressOut?: infer Handler } ? Handler : unknown;
+  nativeOnPressMove?: Props extends { onPressMove?: infer Handler } ? Handler : unknown;
   nativeOnLongPress?: Props extends { onLongPress?: infer Handler } ? Handler : unknown;
   nativeOnPressChange?: Props extends { onPressChange?: infer Handler } ? Handler : unknown;
 };
@@ -197,7 +198,7 @@ declare module "svelte/elements" {
     "native-view": NativeElementAttributes<ViewProps & PressHandlers>;
     "native-text": NativeElementAttributes<TextProps & PressConfig>;
     "native-input": NativeElementAttributes<TextInputProps>;
-    "native-pressable": NativeElementAttributes<PressableProps & PressConfig>;
+    "native-pressable": NativeElementAttributes<PressableProps & PressConfig & { animatedStyle?: (() => ViewStyle) | ReadonlyArray<() => ViewStyle>; animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>> }>;
     "native-scroll": NativeElementAttributes<ScrollViewProps>;
     "native-image": NativeElementAttributes<ImageProps>;
     "native-switch": NativeElementAttributes<SwitchProps>;

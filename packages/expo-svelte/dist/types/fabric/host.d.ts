@@ -27,7 +27,7 @@ export type HostHandle = {
      * its kind comes first (`components/svg/registry.ts`). Read when asked, from the tree as it is then.
      */
     position(): number[];
-    /** `scrollTo`, `scrollToEnd`, `focus`, `blur` and `setNativeProps` keep React Native's instance signatures. */
+    /** `scrollTo`, `scrollToEnd`, `focus`, `blur`, `isFocused`, `setSelection` and `setNativeProps` keep React Native's instance signatures. */
     scrollTo(options?: {
         x?: number;
         y?: number;
@@ -38,6 +38,8 @@ export type HostHandle = {
     }): void;
     focus(): void;
     blur(): void;
+    isFocused(): boolean;
+    setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
 };
 /** Hands the root router's navigation state to the host, which keeps it for a restart of the process (Android: the Activity's saved instance state; iOS: a file it writes when the app goes to the background). Nothing happens without either module. */

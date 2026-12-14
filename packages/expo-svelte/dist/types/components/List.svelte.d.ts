@@ -1,12 +1,13 @@
 import { type Snippet } from "svelte";
 import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import type { GestureProps } from "../gestures/types.js";
 declare function $$render<T>(): {
-    props: Omit<ScrollViewProps, "children" | "onLayout" | "onScroll" | "horizontal" | "ref"> & {
+    props: Omit<ScrollViewProps, "children" | "onLayout" | "onScroll" | "horizontal" | "maintainVisibleContentPosition" | "ref"> & GestureProps & {
         items: readonly T[];
         /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
         rowHeight?: number;
-        /** Size assumed for a row until it has been measured (default 48). */
-        estimatedRowHeight?: number;
+        /** Size assumed for a row until it has been measured (default 48), or a per-item estimator. */
+        estimatedRowHeight?: number | ((item: T, index: number) => number);
         /** Precomputed row sizes; rows are not measured when given. */
         rowHeights?: (item: T, index: number) => number;
         /** Stable identity of a row; defaults to its index. */
@@ -24,6 +25,8 @@ declare function $$render<T>(): {
         initialNumToRender?: number;
         /** Row scrolled to when the first layout arrives, below the header; a list with no rows yet scrolls to it when they arrive. */
         initialScrollIndex?: number;
+        /** Keep the currently visible row anchored when older rows are prepended at index 0. */
+        maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
         /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
         recycle?: boolean;
         onEndReached?: () => void;
@@ -55,7 +58,7 @@ declare function $$render<T>(): {
     };
     exports: {
         scrollToOffset: (offset: number, animated?: boolean) => void;
-        scrollToIndex: (index: number, animated?: boolean) => void;
+        scrollToIndex: (index: number, animated?: boolean, viewPosition?: number) => void;
     };
     bindings: "";
     slots: {};
@@ -68,7 +71,7 @@ declare class __sveltets_Render<T> {
     bindings(): "";
     exports(): {
         scrollToOffset: (offset: number, animated?: boolean) => void;
-        scrollToIndex: (index: number, animated?: boolean) => void;
+        scrollToIndex: (index: number, animated?: boolean, viewPosition?: number) => void;
     };
 }
 interface $$IsomorphicComponent {
