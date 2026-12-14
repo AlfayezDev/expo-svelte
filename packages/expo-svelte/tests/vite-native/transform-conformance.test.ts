@@ -58,6 +58,21 @@ export function check(m: Mode): boolean { return m === Mode.Visible; }
     expect(out).toContain("function check(m)");
   });
 
+  test("strips Flow syntax from third-party npm .js files even when @flow pragma is omitted, without false-positiving on plain comments", () => {
+    const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, resetCache: true });
+    const { plugins } = createNativeTransformPlugins(opts);
+    const thirdPartyFlow = `import type { StyleProp } from "react-native";\nexport opaque type Token = string;\nexport function tag(x: Token): string { return x; }\n`;
+    const thirdPartyId = join(qaRoot, "node_modules/some-rn-pkg/src/Token.js");
+    expect(isFlowFile(thirdPartyId, thirdPartyFlow)).toBe(true);
+    const out = runPluginChain(plugins, thirdPartyId, thirdPartyFlow);
+    expect(out).not.toContain("opaque type");
+    expect(out).toContain("function tag(x)");
+
+    // Anti-theatre: plain JS with Flow keywords only inside comments must NOT trigger Flow Babel.
+    const plainJs = `// import type Foo from "bar"\nexport const ok = 1;\n`;
+    expect(isFlowFile(thirdPartyId, plainJs)).toBe(false);
+  });
+
   test("lowers ES2018 async generators for Hermes compatibility", () => {
     const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, resetCache: true });
     const { plugins } = createNativeTransformPlugins(opts);

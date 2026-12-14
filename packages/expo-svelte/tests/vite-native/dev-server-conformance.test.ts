@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import vm from "node:vm";
+import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
 import { rolldown } from "rolldown";
 import { extractStaticRequires, patchEsbuildCopyPropsForHermes } from "../../src/vite-native/dev-bundle.ts";
@@ -59,6 +60,12 @@ function createFixtureApp(): string {
   mkdirSync(join(dir, "src"), { recursive: true });
   mkdirSync(join(dir, "assets"), { recursive: true });
   writeFileSync(join(dir, "assets/logo@2x.png"), PNG_1X1);
+  // Both generic 1x and android override exist on disk: dev `/assets/` must honor `.android.png` first!
+  const PNG_ANDROID_DIFF = Buffer.concat([PNG_1X1, Buffer.from("ANDROID")]);
+  writeFileSync(join(dir, "assets/plat-icon.png"), PNG_1X1);
+  writeFileSync(join(dir, "assets/plat-icon.android.png"), PNG_ANDROID_DIFF);
+  writeFileSync(join(dir, "src/note.txt"), "RAW_TEXT_PAYLOAD_OK");
+  writeFileSync(join(dir, "src/cjs-asset-user.cjs"), `const id = require("../assets/logo.png"); module.exports = { id };\n`);
 
   writeFileSync(join(dir, "src/platform-tag.android.ts"), `export const PLATFORM_TAG = "ANDROID_ONLY_MARKER";\n`);
   writeFileSync(join(dir, "src/platform-tag.ios.ts"), `export const PLATFORM_TAG = "IOS_ONLY_MARKER";\n`);
@@ -79,8 +86,10 @@ export const key = "shadow-key-trigger";
   import { PLATFORM_TAG } from "./platform-tag";
   import { firstFn, secondFn } from "./multi-export";
   import logo from "../assets/logo.png";
+  import rawNote from "./note.txt?raw";
+  import cjsAsset from "./cjs-asset-user.cjs";
   export const marker = "GREETING_V1";
-  export const check = () => [PLATFORM_TAG, firstFn(), secondFn(), logo, process.env.EXPO_OS];
+  export const check = () => [PLATFORM_TAG, firstFn(), secondFn(), logo, rawNote, cjsAsset.id, process.env.EXPO_OS];
   export const spreadCheck = () => ({ ...require("./spread-target.ts").spreadPayload });
 </script>
 <div><span>{marker}</span></div>
@@ -227,17 +236,37 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       expect(androidCode).toContain("spread-target.ts");
       expect(androidCode).not.toMatch(/for\s*\(\s*let\s+\w+\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,240}?get:\s*\(\)\s*=>/);
 
-      // 3. Static @2x asset HTTP serving
+      // 3. Static @2x asset HTTP serving + platform override precedence when generic 1x also exists
       const assetRes = await fetch(`${srv.url}/assets/assets/logo.png?platform=android`);
       expect(assetRes.status).toBe(200);
       expect(assetRes.headers.get("content-type")).toBe("image/png");
       const assetBytes = Buffer.from(await assetRes.arrayBuffer());
       expect(assetBytes.equals(PNG_1X1)).toBe(true);
 
-      // 4. POST /symbolicate maps bundle line inside Greeting.svelte back to original Greeting.svelte
+      const platAndroidRes = await fetch(`${srv.url}/assets/assets/plat-icon.png?platform=android`);
+      const platIosRes = await fetch(`${srv.url}/assets/assets/plat-icon.png?platform=ios`);
+      expect(Buffer.from(await platAndroidRes.arrayBuffer()).toString("latin1")).toContain("ANDROID");
+      expect(Buffer.from(await platIosRes.arrayBuffer()).equals(PNG_1X1)).toBe(true);
+
+      // 4. GET /index.bundle.map serves a real ECMA-426 v3 index source map AND POST /symbolicate maps accurately
       const markerIdx = androidCode.indexOf("GREETING_V1");
       expect(markerIdx).toBeGreaterThan(0);
       const markerLine = androidCode.slice(0, markerIdx).split("\n").length;
+      const lineStartIdx = androidCode.lastIndexOf("\n", markerIdx) + 1;
+      const markerCol = markerIdx - lineStartIdx;
+
+      const mapRes = await fetch(`${srv.url}/index.bundle.map?platform=android`);
+      expect(mapRes.status).toBe(200);
+      const mapJson = (await mapRes.json()) as { version: number; sections?: unknown[] };
+      expect(mapJson.version).toBe(3);
+      expect(Array.isArray(mapJson.sections)).toBe(true);
+      expect(mapJson.sections!.length).toBeGreaterThan(5);
+      const indexTrace = new AnyMap(mapJson as never);
+      const mappedFromIndex = originalPositionFor(indexTrace, { line: markerLine, column: markerCol });
+      expect(mappedFromIndex.source).toContain("Greeting.svelte");
+      expect(mappedFromIndex.line).toBeGreaterThanOrEqual(1);
+      expect(mappedFromIndex.line).toBeLessThanOrEqual(15);
+
       const symRes = await fetch(`${srv.url}/symbolicate?platform=android`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -249,12 +278,14 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       const symBody = (await symRes.json()) as { stack: Array<{ file: string; lineNumber: number }> };
       expect(symBody.stack[0]?.file).toContain("Greeting.svelte");
       expect(symBody.stack[0]?.lineNumber).toBeGreaterThanOrEqual(1);
-      expect(symBody.stack[0]?.lineNumber).toBeLessThanOrEqual(12);
+      expect(symBody.stack[0]?.lineNumber).toBeLessThanOrEqual(15);
 
-      // 5. Mock-Fabric VM execution of the Android dev bundle's Greeting module + __es_apply live HMR test
+      // 5. Mock-Fabric VM execution of the Android dev bundle: verify multi-export, spread require, ?raw, and CJS require(asset)
       const greetingId = resolve(root, "src/Greeting.svelte");
       const multiId = resolve(root, "src/multi-export.ts");
       const spreadId = resolve(root, "src/spread-target.ts");
+      const cjsAssetId = resolve(root, "src/cjs-asset-user.cjs");
+      const rawNoteId = `\0expo-svelte:raw:${resolve(root, "src/note.txt")}`;
       const bundler = srv.bundlerFor("android");
       const sandbox: Record<string, unknown> = { console, Object, Array, Map, Set, Symbol, Error, TypeError, Promise, Date, Math, JSON, RegExp, Number, String, Boolean };
       sandbox.globalThis = sandbox;
@@ -268,6 +299,11 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       expect(multiMod.secondFn()).toBe("SECOND_OK");
       const spreadMod = req(spreadId) as { spreadPayload: { alpha: number; beta: number } };
       expect(spreadMod.spreadPayload).toEqual({ alpha: 1, beta: 2 });
+      const rawMod = req(rawNoteId) as { default: string };
+      expect(rawMod.default).toBe("RAW_TEXT_PAYLOAD_OK");
+      const cjsAssetMod = req(cjsAssetId) as { id: unknown };
+      expect(typeof cjsAssetMod.id).toBe("number");
+      expect(cjsAssetMod.id).toBeGreaterThanOrEqual(1);
 
       // 6. Live WebSocket HMR: connected -> update -> compile error -> recovery -> log relay
       const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/__expo_svelte_hmr?platform=android`);

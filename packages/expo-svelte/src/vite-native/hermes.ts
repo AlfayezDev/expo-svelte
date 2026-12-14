@@ -15,7 +15,7 @@ import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin as RolldownPlugin } from "rolldown";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { writeReleaseAssets, type DiscoveredAsset } from "./assets.ts";
-import { resolveNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { loadUserViteNativeConfig, resolveNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, VIRTUAL_ENTRY } from "./resolve.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
 
@@ -174,7 +174,18 @@ async function loadRolldown(projectRoot: string): Promise<typeof import("rolldow
 
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
-  const options = resolveNativeOptions(input);
+  const rootDir = resolve(input.root ?? process.cwd());
+  const userConfig = input.loadViteConfig === false
+    ? { alias: {}, define: {} }
+    : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+  const options = resolveNativeOptions({
+    ...input,
+    root: rootDir,
+    css: input.css ?? userConfig.css,
+    runes: input.runes ?? userConfig.runes,
+    async: input.async ?? userConfig.async,
+    variant: input.variant ?? userConfig.variant,
+  });
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });
 
@@ -190,6 +201,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
 
   const define: Record<string, string> = {
+    ...userConfig.define,
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
     "process.env.EXPO_OS": JSON.stringify(options.platform),
@@ -203,6 +215,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
   define["import.meta.env.MODE"] = JSON.stringify(options.dev ? "development" : "production");
 
+  const mergedAlias = { ...userConfig.alias, ...(input.alias ?? {}) };
   const entryInput = options.entryFile ? resolve(options.root, options.entryFile) : VIRTUAL_ENTRY;
   const minify = input.minify ?? !options.dev;
 
@@ -214,6 +227,8 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     platform: "neutral",
     treeshake: true,
     shimMissingExports: true,
+    // React Native & third-party RN npm packages routinely ship JSX inside `.js` files without `@flow`.
+    moduleTypes: { ".js": "jsx" },
     transform: {
       target: "es2022",
       define,
@@ -224,7 +239,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       mainFields: ["react-native", "browser", "module", "main"],
       aliasFields: [["react-native"], ["browser"]],
       conditionNames: ["react-native", "import", "module", "default"],
-      alias: input.alias,
+      alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : undefined,
     },
     plugins: [
       ...(input.plugins ?? []),

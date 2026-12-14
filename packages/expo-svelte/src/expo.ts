@@ -819,20 +819,62 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   });
 };
 
-/** Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown) or removes the block for Metro. */
+/** Finds the closing `}` matching the `{` at `openIndex` in Groovy/JS source, skipping strings and comments. */
+function findMatchingBrace(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (ch === "/" && text[i + 1] === "/") {
+      const nl = text.indexOf("\n", i);
+      if (nl < 0) return -1;
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) return -1;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      for (i++; i < text.length && text[i] !== ch; i++) if (text[i] === "\\") i++;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown)
+ * or removes the block for Metro. Placed at the end of `react { ... }` so it overrides Expo's default
+ * `cliFile` (`@expo/cli`) and `bundleCommand = "export:embed"`, and resolves via `expo-svelte/package.json`
+ * so Node `exports` maps never reject the CLI path.
+ */
 export function applyGradleViteBundler(contents: string, enableVite: boolean): string {
   const stripped = contents.replace(blockPattern(gradleViteBegin, gradleViteEnd), "");
   if (!enableVite) return stripped;
   const anchor = /^[ \t]*react\s*\{[ \t]*$/m.exec(stripped);
   if (!anchor) return stripped;
+  const openBrace = stripped.indexOf("{", anchor.index);
+  const closeBrace = findMatchingBrace(stripped, openBrace);
   const block = [
     gradleViteBegin,
-    `    cliFile = new File(["node", "--print", "require.resolve('${libraryPackage}/dist/node/cli.js')"].execute(null, rootDir).text.trim())`,
+    `    cliFile = new File(new File(["node", "--print", "require.resolve('${libraryPackage}/package.json')"].execute(null, rootDir).text.trim()).getParentFile(), "dist/node/cli.js")`,
     `    bundleCommand = "bundle"`,
     gradleViteEnd,
   ].join("\n");
-  const at = anchor.index + anchor[0].length;
-  return `${stripped.slice(0, at)}\n${block}${stripped.slice(at)}`;
+  if (closeBrace < 0) {
+    const at = anchor.index + anchor[0].length;
+    return `${stripped.slice(0, at)}\n${block}${stripped.slice(at)}`;
+  }
+  const beforeClose = stripped.slice(0, closeBrace);
+  const sep = beforeClose.endsWith("\n") ? "" : "\n";
+  return `${beforeClose}${sep}${block}\n${stripped.slice(closeBrace)}`;
 }
 
 /** Idempotently configures `ios/.xcode.env.local` for Xcode's `react-native-xcode.sh` to invoke `expo-svelte bundle` (Vite 8 / Rolldown). */
@@ -841,7 +883,7 @@ export function applyXcodeViteEnv(contents: string, enableVite: boolean): string
   if (!enableVite) return stripped;
   const block = [
     xcodeViteBegin,
-    `export CLI_PATH="$("$NODE_BINARY" --print "require.resolve('${libraryPackage}/dist/node/cli.js')")"`,
+    `export CLI_PATH="$("$NODE_BINARY" --print "require('path').join(require('path').dirname(require.resolve('${libraryPackage}/package.json')), 'dist/node/cli.js')")"`,
     `export BUNDLE_COMMAND="bundle"`,
     xcodeViteEnd,
     "",

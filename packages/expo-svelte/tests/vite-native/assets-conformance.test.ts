@@ -5,6 +5,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import vm from "node:vm";
+import { transformSync as esbuildTransformSync } from "esbuild";
+import { rolldown } from "rolldown";
 import {
   androidResourceIdentifier,
   assetModuleSource,
@@ -49,11 +52,72 @@ describe("Vite native assets conformance (AssetRegistry + Android/iOS release tr
       expect(iosAsset!.height).toBe(16); // 32 / 2 generic
       expect(iosAsset!.filesByScale.get(2)).toEndWith("badge@2x.png");
 
-      const esm = assetModuleSource(androidAsset!);
-      expect(esm).toContain('import { registerAsset } from "react-native/asset-registry";');
-      expect(esm).toContain('"__packager_asset":true');
-      expect(esm).toContain('"scales":[2,3]');
-      expect(esm).toContain('"width":26');
+      const cjs = assetModuleSource(androidAsset!);
+      expect(cjs).toContain('require("react-native/asset-registry")');
+      expect(cjs).toContain("module.exports = AssetRegistry.registerAsset(");
+      expect(cjs).toContain('"__packager_asset":true');
+      expect(cjs).toContain('"scales":[2,3]');
+      expect(cjs).toContain('"width":26');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("CJS require('./badge.png') AND ESM import badge from './badge.png' both return numeric asset ID in dev (esbuild) and release (Rolldown)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "expo-svelte-assets-cjs-esm-"));
+    try {
+      mkdirSync(join(root, "assets"), { recursive: true });
+      writeFileSync(join(root, "assets/badge@2x.png"), fakePng(40, 40));
+      const asset = discoverAsset(join(root, "assets/badge.png"), root, "android")!;
+      const modSrc = assetModuleSource(asset);
+
+      // 1. Dev bundler (esbuild CJS): verify BOTH CJS require() and ESM import receive numeric ID `7`.
+      const esmConsumer = esbuildTransformSync(`import badge from "./badge.png"; export const id = badge;`, {
+        format: "cjs",
+        target: "es2022",
+      }).code;
+      const cjsConsumer = `const badge = require("./badge.png"); module.exports = { id: badge };`;
+      const assetCjs = esbuildTransformSync(modSrc, { format: "cjs", target: "es2022" }).code;
+
+      const evalMod = (code: string, reqFn: (s: string) => unknown) => {
+        const m = { exports: {} as unknown };
+        vm.runInNewContext(`(function(require, module, exports){ ${code} })`, {})(reqFn, m, m.exports);
+        return m.exports;
+      };
+      const assetVal = evalMod(assetCjs, (spec) => {
+        if (spec === "react-native/asset-registry") return { registerAsset: () => 7 };
+        throw new Error(spec);
+      });
+      expect(assetVal).toBe(7);
+      const fromCjs = evalMod(cjsConsumer, () => assetVal) as { id: unknown };
+      const fromEsm = evalMod(esmConsumer, () => assetVal) as { id: unknown };
+      expect(fromCjs.id).toBe(7);
+      expect(fromEsm.id).toBe(7);
+
+      // 2. Release bundler (Rolldown IIFE): verify BOTH CJS require() and ESM import receive numeric ID `9`.
+      const bundle = await rolldown({
+        input: "\0entry",
+        plugins: [
+          {
+            name: "asset-cjs-esm-test",
+            resolveId(id) { return id; },
+            load(id) {
+              if (id === "\0entry") {
+                return `import esmBadge from "\0badge";\nconst cjsBadge = require("\0badge");\nglobalThis.__OUT = [esmBadge, cjsBadge];\n`;
+              }
+              if (id === "\0badge") return modSrc;
+              if (id === "react-native/asset-registry") return `export function registerAsset() { return 9; }\n`;
+              return null;
+            },
+          },
+        ],
+      });
+      const { output } = await bundle.generate({ format: "iife", codeSplitting: false });
+      await bundle.close();
+      const ctx: Record<string, unknown> = {};
+      ctx.globalThis = ctx;
+      vm.runInNewContext(output[0]!.code, ctx);
+      expect(ctx.__OUT).toEqual([9, 9]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

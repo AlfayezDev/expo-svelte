@@ -41,6 +41,7 @@ export const VIRTUAL_ENV_PUBLIC = "\0expo-svelte:env-public";
 export const VIRTUAL_EMPTY = "\0expo-svelte:empty";
 const VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";
 const VIRTUAL_ASSET_PREFIX = "\0expo-svelte:asset:";
+const VIRTUAL_RAW_PREFIX = "\0expo-svelte:raw:";
 const VIRTUAL_EXPO_CRYPTO = "\0expo-svelte:expo-crypto";
 
 const isFile = (p: string): boolean => {
@@ -478,6 +479,25 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       // Virtual ids pass straight through.
       if (source.startsWith("\0expo-svelte:")) return source;
       if (source === "virtual:expo-svelte/entry") return VIRTUAL_ENTRY;
+
+      // Vite `?raw` query idiom (`import text from "./foo.txt?raw"`): resolve underlying file and emit UTF-8 string module.
+      const qIdx = source.indexOf("?");
+      if (qIdx >= 0) {
+        const query = source.slice(qIdx + 1);
+        const params = new URLSearchParams(query);
+        if (params.has("raw")) {
+          const bareSource = source.slice(0, qIdx);
+          const candidate = isAbsolute(bareSource)
+            ? bareSource
+            : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../"))
+              ? resolve(dirname(importer), bareSource)
+              : undefined;
+          if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
+          const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
+          const clean = viaResolve?.id.split("?")[0];
+          if (clean && !clean.startsWith("\0") && isFile(clean)) return `${VIRTUAL_RAW_PREFIX}${clean}`;
+        }
+      }
       const fromEntry = importer === VIRTUAL_ENTRY || (importer !== undefined && importer.replaceAll("\\", "/").endsWith("/.expo-svelte/entry.ts"));
       if (source === "expo-svelte/routes" || (source === "./routes" && fromEntry)) return VIRTUAL_ROUTES;
       if (source === "expo-svelte/hooks" || (source === "./hooks" && fromEntry)) return VIRTUAL_HOOKS;
@@ -761,7 +781,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
         const asset = assets.get(canonical);
         if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
-        return assetModuleSource(asset);
+        return { code: assetModuleSource(asset), map: null, moduleType: "js" as const } as never;
+      }
+      if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
+        const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
+        return { code: `export default ${JSON.stringify(readFileSync(filePath, "utf8"))};\n`, map: null, moduleType: "js" as const } as never;
       }
       return null;
     },

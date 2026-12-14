@@ -35,7 +35,10 @@ const require = createRequire(import.meta.url);
 export const WORKLET_TRIGGER_RE =
   /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
 
-const FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+const FLOW_CODE_RE =
+  /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+const FLOW_LINE_DECL_RE =
+  /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 const CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 const ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]/;
 const LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
@@ -184,7 +187,7 @@ export function needsLoopBlockScoping(code: string): boolean {
   return false;
 }
 
-/** Detects Flow-typed React Native JS files that Oxc/Rolldown cannot parse directly. */
+/** Detects Flow-typed JS files (with or without `@flow` pragma) that Oxc/Rolldown cannot parse directly. */
 export function isFlowFile(id: string, code: string): boolean {
   const normalized = id.replaceAll("\\", "/");
   if (normalized.endsWith(".ts") || normalized.endsWith(".tsx") || normalized.endsWith(".svelte") || normalized.endsWith(".json")) {
@@ -195,7 +198,8 @@ export function isFlowFile(id: string, code: string): boolean {
   if (normalized.includes("/node_modules/react-native/") || normalized.includes("/node_modules/@react-native/")) {
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
-  return false;
+  // Third-party RN/Expo npm packages occasionally omit `@flow` in `.js` files that still contain Flow-only declarations.
+  return FLOW_LINE_DECL_RE.test(code);
 }
 
 export function needsWorkletsTransform(code: string): boolean {

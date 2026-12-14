@@ -19,7 +19,7 @@ import type { Plugin, ViteDevServer } from "vite";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { discoverAsset } from "./assets.ts";
 import { NativeDevBundler } from "./dev-bundle.ts";
-import { resolveNativeOptions, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { loadUserViteNativeConfig, resolveNativeOptions, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
 import { createNativeTransformPlugins } from "./transform.ts";
 
@@ -168,13 +168,27 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   const host = input.host ?? true;
   const platforms = input.platforms ?? (["android", "ios"] as const);
 
+  const userConfig = input.loadViteConfig === false
+    ? { alias: {}, define: {} }
+    : await loadUserViteNativeConfig(root, "serve");
+  const hasUserAlias = Object.keys(userConfig.alias).length > 0;
+
   const optsByPlatform = new Map<NativePlatform, ResolvedNativeOptions>();
   const ctxByPlatform = new Map<NativePlatform, NativeResolverContext>();
   const allPlugins: Plugin[] = [];
   const environments: Record<string, object> = {};
 
   for (const platform of platforms) {
-    const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
+    const resolved = resolveNativeOptions({
+      ...input,
+      root,
+      platform,
+      dev: true,
+      css: input.css ?? userConfig.css,
+      runes: input.runes ?? userConfig.runes,
+      async: input.async ?? userConfig.async,
+      variant: input.variant ?? userConfig.variant,
+    });
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
@@ -185,6 +199,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
         extensions: [...platformExtensions(platform)],
         mainFields: ["react-native", "browser", "module", "main"],
         conditions: ["react-native", "import", "module", "default"],
+        ...(hasUserAlias ? { alias: userConfig.alias } : {}),
       },
     };
   }
@@ -205,7 +220,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       const opts = optsByPlatform.get(platform);
       const ctx = ctxByPlatform.get(platform);
       if (!env || !opts || !ctx) throw new Error(`expo-svelte: native platform "${platform}" is not enabled on this dev server`);
-      bundler = new NativeDevBundler(opts, env, ctx);
+      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -365,18 +380,17 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
             .join("/");
           const candidate = resolve(root, relPart);
           let fileToServe: string | undefined;
-          if (existsSync(candidate)) {
+          // Resolve via `discoverAsset` FIRST so `.android`/`.ios` > `.native` > generic overrides win
+          // even when an unprefixed 1x base file also exists on disk.
+          const discovered = discoverAsset(candidate, root, platform);
+          if (discovered) {
+            const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
+            const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
+            fileToServe = discovered.filesByScale.get(wantedScale)
+              ?? discovered.filesByScale.get(discovered.scales[0]!)
+              ?? [...discovered.filesByScale.values()][0];
+          } else if (existsSync(candidate)) {
             fileToServe = candidate;
-          } else {
-            const discovered = discoverAsset(candidate, root, platform);
-            if (discovered) {
-              // Pick requested scale or highest available scale.
-              const scaleMatch = /@(\d+(?:\.\d+)?)x\.[^.]+$/.exec(candidate);
-              const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-              fileToServe = discovered.filesByScale.get(wantedScale)
-                ?? discovered.filesByScale.get(discovered.scales[0]!)
-                ?? [...discovered.filesByScale.values()][0];
-            }
           }
           if (fileToServe && existsSync(fileToServe)) {
             const ext = extname(fileToServe).toLowerCase();
@@ -422,12 +436,12 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
     },
   };
 
-  // Clear any global `Error.prepareStackTrace` left behind by `@babel/core` before Vite's
-  // `http-proxy-3` initializes under Bun/JSC (`Error.captureStackTrace` compatibility).
+  // Clear any global `Error.prepareStackTrace` left behind by `@babel/core` across BOTH `import("vite")`
+  // AND `createServer(...)` (Vite's lazy CJS `http-proxy-3` initializes `createErrorType` inside `createServer`).
   const errCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown };
   const prevPrepare = errCtor.prepareStackTrace;
   if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
-  let createServer: typeof import("vite").createServer;
+  let server: ViteDevServer;
   try {
     let loaded: typeof import("vite") | undefined;
     try {
@@ -436,26 +450,25 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
     } catch {
       loaded = await import("vite");
     }
-    createServer = loaded.createServer;
+    server = await loaded.createServer({
+      root,
+      configFile: false,
+      logLevel: "warn",
+      server: {
+        port,
+        strictPort: true,
+        host,
+        hmr: false,
+        watch: {
+          ignored: ["**/.expo-svelte/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"],
+        },
+      },
+      environments: environments as never,
+      plugins: [...allPlugins, devProtocolPlugin],
+    });
   } finally {
     if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
   }
-  const server = await createServer({
-    root,
-    configFile: false,
-    logLevel: "warn",
-    server: {
-      port,
-      strictPort: true,
-      host,
-      hmr: false,
-      watch: {
-        ignored: ["**/.expo-svelte/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"],
-      },
-    },
-    environments: environments as never,
-    plugins: [...allPlugins, devProtocolPlugin],
-  });
 
   await server.listen();
   const address = server.httpServer?.address();

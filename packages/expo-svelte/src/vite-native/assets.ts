@@ -169,7 +169,11 @@ export function discoverAsset(requestedPath: string, projectRoot: string, platfo
   };
 }
 
-/** Generates the ESM module registering an asset with React Native's `AssetRegistry`. */
+/**
+ * Generates a CommonJS module registering an asset with React Native's `AssetRegistry`.
+ * Emitting `module.exports = ...` guarantees BOTH CJS `require("./icon.png")` (used across third-party
+ * RN/Expo npm packages) and ESM `import icon from "./icon.png"` receive the exact numeric asset ID.
+ */
 export function assetModuleSource(asset: DiscoveredAsset): string {
   const descriptor: Record<string, unknown> = {
     __packager_asset: true,
@@ -181,7 +185,7 @@ export function assetModuleSource(asset: DiscoveredAsset): string {
   };
   if (asset.width !== undefined) descriptor.width = asset.width;
   if (asset.height !== undefined) descriptor.height = asset.height;
-  return `import { registerAsset } from "react-native/asset-registry";\nexport default registerAsset(${JSON.stringify(descriptor)});\n`;
+  return `const AssetRegistry = require("react-native/asset-registry");\nmodule.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});\n`;
 }
 
 /** Formats an Android resource identifier matching React Native's `getAndroidResourceIdentifier`. */

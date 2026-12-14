@@ -1215,8 +1215,8 @@ function assetModuleSource(asset) {
   };
   if (asset.width !== void 0) descriptor.width = asset.width;
   if (asset.height !== void 0) descriptor.height = asset.height;
-  return `import { registerAsset } from "react-native/asset-registry";
-export default registerAsset(${JSON.stringify(descriptor)});
+  return `const AssetRegistry = require("react-native/asset-registry");
+module.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});
 `;
 }
 function androidResourceIdentifier(asset) {
@@ -1304,6 +1304,84 @@ var init_assets = __esm({
 import { existsSync as existsSync4, readFileSync as readFileSync3 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import { dirname as dirname4, join as join6, resolve as resolve4 } from "node:path";
+import { pathToFileURL } from "node:url";
+async function flattenPlugins(input, depth = 0) {
+  if (depth > 4 || input == null) return [];
+  const awaited = await input;
+  if (Array.isArray(awaited)) {
+    const out = [];
+    for (const item of awaited) out.push(...await flattenPlugins(item, depth + 1));
+    return out;
+  }
+  if (typeof awaited === "object") return [awaited];
+  return [];
+}
+async function loadUserViteNativeConfig(root2, command2) {
+  const empty = { alias: {}, define: {} };
+  const absRoot = resolve4(root2);
+  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync4(join6(absRoot, file)))) return empty;
+  const errCtor = Error;
+  const prevPrepare = errCtor.prepareStackTrace;
+  if (prevPrepare !== void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+  try {
+    let loadConfigFromFile;
+    try {
+      const viteEntry = createRequire2(join6(absRoot, "package.json")).resolve("vite");
+      const loaded = await import(pathToFileURL(viteEntry).href);
+      loadConfigFromFile = loaded.loadConfigFromFile;
+    } catch {
+      const loaded = await import("vite");
+      loadConfigFromFile = loaded.loadConfigFromFile;
+    }
+    if (!loadConfigFromFile) return empty;
+    const result = await loadConfigFromFile(
+      { command: command2, mode: command2 === "serve" ? "development" : "production" },
+      void 0,
+      absRoot,
+      "silent"
+    );
+    const config = result?.config;
+    if (!config) return empty;
+    const alias = {};
+    const rawAlias = config.resolve?.alias;
+    if (Array.isArray(rawAlias)) {
+      for (const entry of rawAlias) {
+        if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+          alias[entry.find] = entry.replacement;
+        }
+      }
+    } else if (rawAlias && typeof rawAlias === "object") {
+      for (const [k, v] of Object.entries(rawAlias)) {
+        if (typeof v === "string") alias[k] = v;
+      }
+    }
+    const define = {};
+    if (config.define && typeof config.define === "object") {
+      for (const [k, v] of Object.entries(config.define)) {
+        define[k] = typeof v === "string" ? v : JSON.stringify(v);
+      }
+    }
+    let css;
+    let runes;
+    let asyncMode;
+    let variant;
+    const plugins = await flattenPlugins(config.plugins);
+    for (const plugin2 of plugins) {
+      const opts = plugin2._expoSvelteOptions;
+      if (opts && typeof opts === "object") {
+        if (opts.css !== void 0) css = opts.css;
+        if (opts.runes !== void 0) runes = opts.runes;
+        if (opts.async !== void 0) asyncMode = opts.async;
+        if (opts.variant !== void 0) variant = opts.variant;
+      }
+    }
+    return { css, runes, async: asyncMode, variant, alias, define };
+  } catch {
+    return empty;
+  } finally {
+    if (prevPrepare !== void 0) errCtor.prepareStackTrace = prevPrepare;
+  }
+}
 function readPackageJson(root2) {
   const manifest = join6(root2, "package.json");
   if (!existsSync4(manifest)) return void 0;
@@ -1413,12 +1491,14 @@ function resolveNativeOptions(options) {
     entryFile: options.entryFile
   };
 }
+var USER_VITE_CONFIG_FILES;
 var init_options = __esm({
   "src/vite-native/options.ts"() {
     "use strict";
     init_libraries();
     init_variant();
     init_vendored();
+    USER_VITE_CONFIG_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"];
   }
 });
 
@@ -4136,6 +4216,19 @@ function createNativeResolvePlugin(options) {
     async resolveId(source, importer, resolveOpts) {
       if (source.startsWith("\0expo-svelte:")) return source;
       if (source === "virtual:expo-svelte/entry") return VIRTUAL_ENTRY;
+      const qIdx = source.indexOf("?");
+      if (qIdx >= 0) {
+        const query = source.slice(qIdx + 1);
+        const params = new URLSearchParams(query);
+        if (params.has("raw")) {
+          const bareSource = source.slice(0, qIdx);
+          const candidate = isAbsolute3(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve7(dirname8(importer), bareSource) : void 0;
+          if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
+          const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
+          const clean2 = viaResolve?.id.split("?")[0];
+          if (clean2 && !clean2.startsWith("\0") && isFile(clean2)) return `${VIRTUAL_RAW_PREFIX}${clean2}`;
+        }
+      }
       const fromEntry = importer === VIRTUAL_ENTRY || importer !== void 0 && importer.replaceAll("\\", "/").endsWith("/.expo-svelte/entry.ts");
       if (source === "expo-svelte/routes" || source === "./routes" && fromEntry) return VIRTUAL_ROUTES;
       if (source === "expo-svelte/hooks" || source === "./hooks" && fromEntry) return VIRTUAL_HOOKS;
@@ -4348,14 +4441,19 @@ function createNativeResolvePlugin(options) {
         const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
         const asset = assets.get(canonical);
         if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
-        return assetModuleSource(asset);
+        return { code: assetModuleSource(asset), map: null, moduleType: "js" };
+      }
+      if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
+        const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
+        return { code: `export default ${JSON.stringify(readFileSync5(filePath, "utf8"))};
+`, map: null, moduleType: "js" };
       }
       return null;
     }
   };
   return { plugin: plugin2, context };
 }
-var VIRTUAL_ENTRY, VIRTUAL_ROUTES, VIRTUAL_HOOKS, VIRTUAL_CLASSES, VIRTUAL_ENV_PUBLIC, VIRTUAL_EMPTY, VIRTUAL_STUB_PREFIX, VIRTUAL_ASSET_PREFIX, VIRTUAL_EXPO_CRYPTO, isFile;
+var VIRTUAL_ENTRY, VIRTUAL_ROUTES, VIRTUAL_HOOKS, VIRTUAL_CLASSES, VIRTUAL_ENV_PUBLIC, VIRTUAL_EMPTY, VIRTUAL_STUB_PREFIX, VIRTUAL_ASSET_PREFIX, VIRTUAL_RAW_PREFIX, VIRTUAL_EXPO_CRYPTO, isFile;
 var init_resolve = __esm({
   "src/vite-native/resolve.ts"() {
     "use strict";
@@ -4377,6 +4475,7 @@ var init_resolve = __esm({
     VIRTUAL_EMPTY = "\0expo-svelte:empty";
     VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";
     VIRTUAL_ASSET_PREFIX = "\0expo-svelte:asset:";
+    VIRTUAL_RAW_PREFIX = "\0expo-svelte:raw:";
     VIRTUAL_EXPO_CRYPTO = "\0expo-svelte:expo-crypto";
     isFile = (p) => {
       try {
@@ -5656,7 +5755,7 @@ function isFlowFile(id, code) {
   if (normalized.includes("/node_modules/react-native/") || normalized.includes("/node_modules/@react-native/")) {
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
-  return false;
+  return FLOW_LINE_DECL_RE.test(code);
 }
 function workletsPluginInfo() {
   if (!cachedWorkletsPluginPath || !cachedWorkletsPluginHash) {
@@ -6097,7 +6196,7 @@ function createNativeTransformPlugins(options) {
   };
   return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, workletsPlugin, hermesCompatPlugin], stats };
 }
-var require4, WORKLET_TRIGGER_RE, FLOW_CODE_RE, CODEGEN_CALL_RE, ASYNC_GENERATOR_RE, LOOP_KEYWORD_RE, LEXICAL_DECL_RE, CLOSURE_RE, HERMES_COMPAT_PREFILTER_RE, SVELTE_OR_SPECIAL_ID_RE, cachedWorkletsPluginPath, cachedWorkletsPluginHash, babelCache;
+var require4, WORKLET_TRIGGER_RE, FLOW_CODE_RE, FLOW_LINE_DECL_RE, CODEGEN_CALL_RE, ASYNC_GENERATOR_RE, LOOP_KEYWORD_RE, LEXICAL_DECL_RE, CLOSURE_RE, HERMES_COMPAT_PREFILTER_RE, SVELTE_OR_SPECIAL_ID_RE, cachedWorkletsPluginPath, cachedWorkletsPluginHash, babelCache;
 var init_transform2 = __esm({
   "src/vite-native/transform.ts"() {
     "use strict";
@@ -6109,7 +6208,8 @@ var init_transform2 = __esm({
     init_vendored();
     require4 = createRequire8(import.meta.url);
     WORKLET_TRIGGER_RE = /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
-    FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+    FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+    FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
     CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
     ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$\[]/;
     LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
@@ -6134,7 +6234,7 @@ import { createHash as createHash4 } from "node:crypto";
 import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync9, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { createRequire as createRequire9 } from "node:module";
 import { dirname as dirname11, join as join13, relative as relative6, resolve as resolve8 } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
 import remapping2 from "@jridgewell/remapping";
 function findHermesc(projectRoot) {
   const req = createRequire9(join13(projectRoot, "package.json"));
@@ -6198,7 +6298,7 @@ async function loadRolldown(projectRoot) {
     try {
       const req = createRequire9(anchor);
       const entry = req.resolve("rolldown");
-      const mod = await import(pathToFileURL(entry).href);
+      const mod = await import(pathToFileURL2(entry).href);
       return mod.rolldown;
     } catch {
       return void 0;
@@ -6220,7 +6320,16 @@ async function loadRolldown(projectRoot) {
 }
 async function buildNativeBundle(input) {
   const tStart = performance.now();
-  const options = resolveNativeOptions(input);
+  const rootDir = resolve8(input.root ?? process.cwd());
+  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+  const options = resolveNativeOptions({
+    ...input,
+    root: rootDir,
+    css: input.css ?? userConfig.css,
+    runes: input.runes ?? userConfig.runes,
+    async: input.async ?? userConfig.async,
+    variant: input.variant ?? userConfig.variant
+  });
   const outDir = resolve8(input.outDir ?? join13(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync4(outDir, { recursive: true });
   const useBytecode = input.bytecode ?? !options.dev;
@@ -6233,6 +6342,7 @@ async function buildNativeBundle(input) {
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
   const define = {
+    ...userConfig.define,
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
     "process.env.EXPO_OS": JSON.stringify(options.platform),
@@ -6245,6 +6355,7 @@ async function buildNativeBundle(input) {
   define["import.meta.env.DEV"] = JSON.stringify(options.dev);
   define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
   define["import.meta.env.MODE"] = JSON.stringify(options.dev ? "development" : "production");
+  const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const entryInput = options.entryFile ? resolve8(options.root, options.entryFile) : VIRTUAL_ENTRY;
   const minify = input.minify ?? !options.dev;
   const tBundle0 = performance.now();
@@ -6255,6 +6366,8 @@ async function buildNativeBundle(input) {
     platform: "neutral",
     treeshake: true,
     shimMissingExports: true,
+    // React Native & third-party RN npm packages routinely ship JSX inside `.js` files without `@flow`.
+    moduleTypes: { ".js": "jsx" },
     transform: {
       target: "es2022",
       define,
@@ -6265,7 +6378,7 @@ async function buildNativeBundle(input) {
       mainFields: ["react-native", "browser", "module", "main"],
       aliasFields: [["react-native"], ["browser"]],
       conditionNames: ["react-native", "import", "module", "default"],
-      alias: input.alias
+      alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : void 0
     },
     plugins: [
       ...input.plugins ?? [],
@@ -7180,35 +7293,27 @@ function closing(text3, open) {
 function expoSvelteViteConfig(text3) {
   const quote = quoteOf(text3);
   const importLine = /import\s*\{\s*sveltekit\s*\}\s*from\s*['"]@sveltejs\/kit\/vite['"];?/;
+  const importMatch = importLine.exec(text3);
   const callAt = /\bsveltekit\s*\(/.exec(text3.replace(importLine, (line) => " ".repeat(line.length)));
-  if (!importLine.test(text3) || !callAt || !/\bdefineConfig\s*\(/.test(text3)) return void 0;
-  const unit = /^\t/m.test(text3) ? "	" : "  ";
+  if (!importMatch || !callAt) return void 0;
   const open = callAt.index + callAt[0].length - 1;
   const close = closing(text3, open);
   if (close < 0) return void 0;
-  const args2 = text3.slice(open + 1, close);
   const lineStart = text3.lastIndexOf("\n", callAt.index) + 1;
   const indent = /^\s*/.exec(text3.slice(lineStart, callAt.index))?.[0] ?? "";
-  const target = `target: mode === ${quote}native${quote} ? ${quote}native${quote} : ${quote}web${quote}`;
-  const replacement = args2.trim() === "" ? `expoSvelte({ ${target} })` : `expoSvelte({
-${indent}${unit}${target},
-${indent}${unit}kit: ${args2.trim().replace(/\n(?=[^\n])/g, `
-${unit}`)}
-${indent}})`;
-  let edited = `${text3.slice(0, callAt.index)}${replacement}${text3.slice(close + 1)}`;
-  edited = edited.replace(importLine, `import { expoSvelte } from ${quote}expo-svelte/vite${quote};`);
-  const define = /\bdefineConfig\s*\(/.exec(edited);
-  if (!define) return void 0;
-  const afterDefine = edited.slice(define.index + define[0].length);
-  const defineOpen = define.index + define[0].length - 1;
-  const firstArgument = /^\s*/.exec(afterDefine)?.[0].length ?? 0;
-  if (afterDefine[firstArgument] === "{") {
-    const braceAt = defineOpen + 1 + firstArgument;
-    const braceClose = closing(edited, braceAt);
-    if (braceClose < 0) return void 0;
-    edited = `${edited.slice(0, braceAt)}({ mode }) => (${edited.slice(braceAt, braceClose + 1)})${edited.slice(braceClose + 1)}`;
-  } else if (!/^\s*(?:async\s*)?\(\s*\{[^)]*\bmode\b[^)]*\}\s*\)\s*=>/.test(afterDefine)) {
-    return void 0;
+  const afterClose = text3.slice(close + 1);
+  const trailingComma = /^[ \t]*,/.exec(afterClose);
+  const restAfterComma = trailingComma ? afterClose.slice(trailingComma[0].length) : afterClose;
+  const isMultiline = /^[ \t]*(?:\/\/[^\n]*)?\r?\n/.test(restAfterComma);
+  const insertion = isMultiline ? `,
+${indent}expoSvelte()` : ", expoSvelte()";
+  let edited = trailingComma ? `${text3.slice(0, close + 1)}${insertion}${afterClose.slice(trailingComma[0].length)}` : `${text3.slice(0, close + 1)}${insertion}${afterClose}`;
+  const semi = importMatch[0].endsWith(";") ? ";" : "";
+  const importInsert = `import { expoSvelte } from ${quote}expo-svelte/vite${quote}${semi}`;
+  if (!/\bexpoSvelte\b/.test(text3)) {
+    const insertAt = importMatch.index + importMatch[0].length;
+    edited = `${edited.slice(0, insertAt)}
+${importInsert}${edited.slice(insertAt)}`;
   }
   return edited;
 }
@@ -7296,25 +7401,39 @@ ${merged.manual.map((line) => `  ${line}`).join("\n")}`
     (current === void 0 ? copied : replaced).push(patch.file);
   }
   if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
-  const metroPath = join14(root2, "metro.config.cjs");
-  const metroText = read(metroPath) ?? read(join14(root2, "metro.config.js"));
-  if (metroText === void 0) plan.changes.push({ path: "metro.config.cjs", action: "create", summary: "withExpoSvelte(getDefaultConfig(__dirname))", text: metroConfig });
-  else if (metroText.includes("withExpoSvelte")) plan.changes.push({ path: "metro.config.cjs", action: "keep", summary: "uses withExpoSvelte" });
-  else plan.changes.push({ path: "metro.config.cjs", action: "manual", summary: "exists and does not use withExpoSvelte", instructions: `Wrap the config you export:
+  const useMetro = options.bundler === "metro";
+  const metroName = ["metro.config.cjs", "metro.config.js", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"].find((file) => existsSync11(join14(root2, file)));
+  const metroText = metroName ? read(join14(root2, metroName)) : void 0;
+  if (metroText !== void 0 && metroName !== void 0) {
+    if (metroText.includes("withExpoSvelte")) {
+      plan.changes.push({ path: metroName, action: "keep", summary: "uses withExpoSvelte" });
+    } else {
+      plan.changes.push({
+        path: metroName,
+        action: "manual",
+        summary: "exists and does not use withExpoSvelte",
+        instructions: `Delete ${metroName} to use the Vite 8 native bundler, or wrap the config you export:
   const { withExpoSvelte } = require("expo-svelte/metro");
-  module.exports = withExpoSvelte(<your config>);` });
+  module.exports = withExpoSvelte(<your config>);`
+      });
+    }
+  } else if (useMetro) {
+    plan.changes.push({ path: "metro.config.cjs", action: "create", summary: "withExpoSvelte(getDefaultConfig(__dirname))", text: metroConfig });
+  }
   planAppJson(root2, names, plan);
   const viteName = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"].find((file) => existsSync11(join14(root2, file)));
-  if (pkg.hasKit && viteName === void 0) {
-    plan.changes.push({ path: "vite.config.ts", action: "manual", summary: "none found", instructions: viteInstructions("vite.config.ts") });
-  } else if (viteName !== void 0) {
+  if (viteName !== void 0) {
     const viteText = read(join14(root2, viteName)) ?? "";
     if (viteText.includes("expoSvelte(")) plan.changes.push({ path: viteName, action: "keep", summary: "uses expoSvelte()" });
     else {
       const edited = expoSvelteViteConfig(viteText);
-      if (edited !== void 0 && syntaxOk(edited, viteName)) plan.changes.push({ path: viteName, action: "edit", summary: "expoSvelte() around SvelteKit's plugin, as a function of the mode", text: edited });
+      if (edited !== void 0 && syntaxOk(edited, viteName)) plan.changes.push({ path: viteName, action: "edit", summary: "add expoSvelte() peer plugin alongside sveltekit()", text: edited });
       else plan.changes.push({ path: viteName, action: "manual", summary: "not in a shape init edits safely", instructions: viteInstructions(viteName, quoteOf(viteText)) });
     }
+  } else if (pkg.hasKit) {
+    plan.changes.push({ path: "vite.config.ts", action: "manual", summary: "none found", instructions: viteInstructions("vite.config.ts") });
+  } else if (!useMetro) {
+    plan.changes.push({ path: "vite.config.ts", action: "create", summary: "plugins: [expoSvelte()]", text: minimalNativeViteConfig });
   }
   const routes = join14(root2, "src/routes");
   const existing = mobileRoutes(routes);
@@ -7456,7 +7575,11 @@ function parseInitArguments(args2) {
       if (arg === "--dry-run") options.dryRun = true;
       else if (arg === "--force") options.force = true;
       else if (arg === "--no-install") options.install = false;
-      else if (arg === "--name") options.name = value();
+      else if (arg === "--bundler") {
+        const b = value();
+        if (b !== "vite" && b !== "metro") throw new Error(`--bundler must be "vite" or "metro", got ${JSON.stringify(b)}`);
+        options.bundler = b;
+      } else if (arg === "--name") options.name = value();
       else if (arg === "--android-package") options.androidPackage = value();
       else if (arg === "--ios-bundle-id") options.iosBundleId = value();
       else if (arg === "--help" || arg === "-h") return USAGE;
@@ -7522,7 +7645,7 @@ Next: the first \`pnpm android\` (or \`pnpm ios\`, on a Mac) builds the native a
 First, the ${plural(manual, "change")} listed above for you to make.` : ""}`);
   return manual > 0 ? 1 : 0;
 }
-var appDependencies, alwaysPatched, plugin, pluginNames, removedPluginName, scripts, gitignore, virtualStoreDirMaxLength, installArguments, read, plural, quoteOf, exactVersion, keyOf, viteInstructions, metroConfig, themeModule, layoutRoute, homeRoute, detailsRoute, USAGE, processIo, WORD;
+var appDependencies, alwaysPatched, plugin, pluginNames, removedPluginName, scripts, gitignore, virtualStoreDirMaxLength, installArguments, read, plural, quoteOf, exactVersion, keyOf, viteInstructions, minimalNativeViteConfig, metroConfig, themeModule, layoutRoute, homeRoute, detailsRoute, USAGE, processIo, WORD;
 var init_init_app = __esm({
   "src/init-app.ts"() {
     "use strict";
@@ -7550,13 +7673,18 @@ var init_init_app = __esm({
     exactVersion = (spec) => spec !== void 0 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) ? spec : void 0;
     keyOf = (key) => key.startsWith("@") || key.includes(":") ? `"${key}"` : key;
     viteInstructions = (file, quote = "'") => [
-      `In ${file}: import { expoSvelte } from ${quote}expo-svelte/vite${quote}, make the config a function of the mode, and replace SvelteKit's plugin`,
-      "with the library's, which wraps it and takes what you passed to sveltekit() as `kit`:",
+      `In ${file}: import { expoSvelte } from ${quote}expo-svelte/vite${quote} and add expoSvelte() alongside sveltekit() in plugins:`,
       "",
-      "  export default defineConfig(({ mode }) => ({",
-      "    plugins: [expoSvelte({ target: mode === 'native' ? 'native' : 'web', kit: { /* what you passed to sveltekit() */ } })]",
-      "  }));"
+      "  export default defineConfig({",
+      "    plugins: [sveltekit(), expoSvelte()]",
+      "  });"
     ].join("\n");
+    minimalNativeViteConfig = `import { expoSvelte } from 'expo-svelte/vite';
+
+export default {
+	plugins: [expoSvelte()]
+};
+`;
     metroConfig = `const { getDefaultConfig } = require("expo/metro-config");
 const { withExpoSvelte } = require("expo-svelte/metro");
 
@@ -7646,12 +7774,13 @@ export const theme = {
     USAGE = `Usage: expo-svelte init [options]
 
 Turns a SvelteKit project (npx sv create) into an Expo Svelte app, from the project's directory, after the library is installed in it. It adds the
-dependencies, pnpm's settings and patches, the Metro and Expo config, the Vite plugin and a first native screen, then runs pnpm install and
-\`expo-svelte doctor\`. Running it again changes nothing. A file it cannot change safely is left alone and the change is printed.
+dependencies, pnpm's settings and patches, the Expo config, the Vite plugin (zero Metro config by default) and a first native screen, then runs
+pnpm install and \`expo-svelte doctor\`. Running it again changes nothing. A file it cannot change safely is left alone and the change is printed.
 
   --dry-run               print what it would do and write nothing
   --force                 replace a "main" or an entry the project has, where init would have written another
   --no-install            write the files; do not run pnpm install and the doctor
+  --bundler <vite|metro>  native bundler to scaffold (default: vite)
   --name <name>           the app's display name (default: the package name)
   --android-package <id>  the Android application id (default: dev.example.<package name>)
   --ios-bundle-id <id>    the iOS bundle identifier (default: the same)
@@ -10025,11 +10154,12 @@ var init_dev_bundle = __esm({
       importers = /* @__PURE__ */ new Map();
       lastBundle = null;
       define;
-      constructor(options, env, resolveCtx) {
+      constructor(options, env, resolveCtx, extraDefine = {}) {
         this.options = options;
         this.env = env;
         this.resolveCtx = resolveCtx;
         this.define = {
+          ...extraDefine,
           __DEV__: JSON.stringify(options.dev),
           "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
           "process.env.EXPO_OS": JSON.stringify(options.platform),
@@ -10108,7 +10238,7 @@ var init_dev_bundle = __esm({
       }
       async compileModule(id) {
         if (id === VIRTUAL_EMPTY) {
-          return { id, code: "module.exports = {};", deps: {}, map: null, lineCount: 1 };
+          return { id, code: "module.exports = {};", deps: {}, map: null, rawMap: null, lineCount: 1 };
         }
         if (id.startsWith(VIRTUAL_OPTIONAL_PREFIX)) {
           const missing = id.slice(VIRTUAL_OPTIONAL_PREFIX.length);
@@ -10117,13 +10247,14 @@ var init_dev_bundle = __esm({
             code: `throw new Error(${JSON.stringify(`Cannot find optional module ${JSON.stringify(missing)}`)});`,
             deps: {},
             map: null,
+            rawMap: null,
             lineCount: 1
           };
         }
         if (id.endsWith(".json") && !id.startsWith("\0")) {
           const json = readFileSync18(id, "utf8");
           const code = `module.exports = ${json.trim()};`;
-          return { id, code, deps: {}, map: null, lineCount: countLines(code) };
+          return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
         }
         const rawCode = await this.runPluginLoad(id) ?? readFileSync18(id, "utf8");
         const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
@@ -10140,7 +10271,13 @@ var init_dev_bundle = __esm({
           keepNames: true
         });
         const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
-        const composedMap = transformMap && cjs.map ? new TraceMap2(remapping3([cjs.map, transformMap], () => null)) : cjs.map ? new TraceMap2(cjs.map) : null;
+        let rawMap = null;
+        if (transformMap && cjs.map) {
+          rawMap = remapping3([cjs.map, transformMap], () => null);
+        } else if (cjs.map) {
+          rawMap = JSON.parse(cjs.map);
+        }
+        const composedMap = rawMap ? new TraceMap2(rawMap) : null;
         const specs = extractStaticRequires(cjsCode);
         const deps = {};
         const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)]));
@@ -10150,6 +10287,7 @@ var init_dev_bundle = __esm({
           code: cjsCode,
           deps,
           map: composedMap,
+          rawMap,
           lineCount: countLines(cjsCode)
         };
       }
@@ -10202,6 +10340,7 @@ var init_dev_bundle = __esm({
         const prelude = devRuntimePrelude(this.options.dev, entryId);
         const parts = [prelude];
         const lineTable = [];
+        const sections = [];
         let currentLine = countLines(prelude);
         for (const mod of this.modules.values()) {
           const header = `__es_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname) {
@@ -10212,13 +10351,18 @@ var init_dev_bundle = __esm({
           const startLine = currentLine + 1;
           const endLine = startLine + mod.lineCount - 1;
           lineTable.push({ id: mod.id, startLine, endLine });
+          if (mod.rawMap) {
+            sections.push({ offset: { line: startLine - 1, column: 0 }, map: mod.rawMap });
+          }
           parts.push(header, mod.code, footer);
           currentLine += mod.lineCount + 2;
         }
         parts.push(`__es_require(${JSON.stringify(entryId)});
 `);
+        parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}
+`);
         const code = parts.join("");
-        const map = JSON.stringify({ version: 3, file: "index.bundle", sources: [], mappings: "" });
+        const map = JSON.stringify({ version: 3, file: "index.bundle", sections });
         const out = {
           code,
           map,
@@ -10363,7 +10507,7 @@ __export(dev_server_exports, {
 import { existsSync as existsSync18, readFileSync as readFileSync19 } from "node:fs";
 import { createRequire as createRequire12 } from "node:module";
 import { extname as extname5, join as join22, resolve as resolve18 } from "node:path";
-import { pathToFileURL as pathToFileURL2 } from "node:url";
+import { pathToFileURL as pathToFileURL3 } from "node:url";
 function requireChain(root2) {
   const roots = [];
   const seen = /* @__PURE__ */ new Set();
@@ -10441,12 +10585,23 @@ async function startNativeDevServer(input = {}) {
   const port = input.port ?? 8081;
   const host = input.host ?? true;
   const platforms = input.platforms ?? ["android", "ios"];
+  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root2, "serve");
+  const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
   const allPlugins = [];
   const environments = {};
   for (const platform of platforms) {
-    const resolved = resolveNativeOptions({ ...input, root: root2, platform, dev: true });
+    const resolved = resolveNativeOptions({
+      ...input,
+      root: root2,
+      platform,
+      dev: true,
+      css: input.css ?? userConfig.css,
+      runes: input.runes ?? userConfig.runes,
+      async: input.async ?? userConfig.async,
+      variant: input.variant ?? userConfig.variant
+    });
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
@@ -10456,7 +10611,8 @@ async function startNativeDevServer(input = {}) {
       resolve: {
         extensions: [...platformExtensions(platform)],
         mainFields: ["react-native", "browser", "module", "main"],
-        conditions: ["react-native", "import", "module", "default"]
+        conditions: ["react-native", "import", "module", "default"],
+        ...hasUserAlias ? { alias: userConfig.alias } : {}
       }
     };
   }
@@ -10475,7 +10631,7 @@ async function startNativeDevServer(input = {}) {
       const opts = optsByPlatform.get(platform);
       const ctx = ctxByPlatform.get(platform);
       if (!env || !opts || !ctx) throw new Error(`expo-svelte: native platform "${platform}" is not enabled on this dev server`);
-      bundler = new NativeDevBundler(opts, env, ctx);
+      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -10610,15 +10766,13 @@ ${err.message}`);
           const relPart = decodeURIComponent(pathname.slice("/assets/".length)).split("/").map((seg) => seg === "_" ? ".." : seg).join("/");
           const candidate = resolve18(root2, relPart);
           let fileToServe;
-          if (existsSync18(candidate)) {
+          const discovered = discoverAsset(candidate, root2, platform);
+          if (discovered) {
+            const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
+            const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
+            fileToServe = discovered.filesByScale.get(wantedScale) ?? discovered.filesByScale.get(discovered.scales[0]) ?? [...discovered.filesByScale.values()][0];
+          } else if (existsSync18(candidate)) {
             fileToServe = candidate;
-          } else {
-            const discovered = discoverAsset(candidate, root2, platform);
-            if (discovered) {
-              const scaleMatch = /@(\d+(?:\.\d+)?)x\.[^.]+$/.exec(candidate);
-              const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-              fileToServe = discovered.filesByScale.get(wantedScale) ?? discovered.filesByScale.get(discovered.scales[0]) ?? [...discovered.filesByScale.values()][0];
-            }
           }
           if (fileToServe && existsSync18(fileToServe)) {
             const ext = extname5(fileToServe).toLowerCase();
@@ -10664,35 +10818,34 @@ ${err.message}`);
   const errCtor = Error;
   const prevPrepare = errCtor.prepareStackTrace;
   if (prevPrepare !== void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
-  let createServer;
+  let server;
   try {
     let loaded;
     try {
       const viteEntry = createRequire12(join22(root2, "package.json")).resolve("vite");
-      loaded = await import(pathToFileURL2(viteEntry).href);
+      loaded = await import(pathToFileURL3(viteEntry).href);
     } catch {
       loaded = await import("vite");
     }
-    createServer = loaded.createServer;
+    server = await loaded.createServer({
+      root: root2,
+      configFile: false,
+      logLevel: "warn",
+      server: {
+        port,
+        strictPort: true,
+        host,
+        hmr: false,
+        watch: {
+          ignored: ["**/.expo-svelte/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"]
+        }
+      },
+      environments,
+      plugins: [...allPlugins, devProtocolPlugin]
+    });
   } finally {
     if (prevPrepare !== void 0) errCtor.prepareStackTrace = prevPrepare;
   }
-  const server = await createServer({
-    root: root2,
-    configFile: false,
-    logLevel: "warn",
-    server: {
-      port,
-      strictPort: true,
-      host,
-      hmr: false,
-      watch: {
-        ignored: ["**/.expo-svelte/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"]
-      }
-    },
-    environments,
-    plugins: [...allPlugins, devProtocolPlugin]
-  });
   await server.listen();
   const address = server.httpServer?.address();
   const actualPort = typeof address === "object" && address ? address.port : port;

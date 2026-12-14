@@ -206,7 +206,12 @@ export declare function onDemandForLibraries(onDemand: Record<string, string[]> 
  */
 export declare const withLibraries: ConfigPlugin<Libraries>;
 declare const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined>;
-/** Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown) or removes the block for Metro. */
+/**
+ * Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown)
+ * or removes the block for Metro. Placed at the end of `react { ... }` so it overrides Expo's default
+ * `cliFile` (`@expo/cli`) and `bundleCommand = "export:embed"`, and resolves via `expo-svelte/package.json`
+ * so Node `exports` maps never reject the CLI path.
+ */
 export declare function applyGradleViteBundler(contents: string, enableVite: boolean): string;
 /** Idempotently configures `ios/.xcode.env.local` for Xcode's `react-native-xcode.sh` to invoke `expo-svelte bundle` (Vite 8 / Rolldown). */
 export declare function applyXcodeViteEnv(contents: string, enableVite: boolean): string;

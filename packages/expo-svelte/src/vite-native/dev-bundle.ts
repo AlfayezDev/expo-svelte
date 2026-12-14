@@ -30,6 +30,8 @@ export type CompiledDevModule = {
   deps: Record<string, string>;
   /** Composed source map back to original `.svelte` / `.ts` / `.js` file (if available). */
   map: TraceMap | null;
+  /** Raw Source Map v3 object for O(N) ECMA-426 index source map assembly (`GET /*.map`). */
+  rawMap: Record<string, unknown> | null;
   /** Number of lines in `code` (used to map bundle line offsets for `/symbolicate`). */
   lineCount: number;
 };
@@ -274,11 +276,17 @@ export class NativeDevBundler {
   private lastBundle: DevBundleOutput | null = null;
   private readonly define: Record<string, string>;
 
-  constructor(options: ResolvedNativeOptions, env: DevEnvironment, resolveCtx: NativeResolverContext) {
+  constructor(
+    options: ResolvedNativeOptions,
+    env: DevEnvironment,
+    resolveCtx: NativeResolverContext,
+    extraDefine: Record<string, string> = {},
+  ) {
     this.options = options;
     this.env = env;
     this.resolveCtx = resolveCtx;
     this.define = {
+      ...extraDefine,
       __DEV__: JSON.stringify(options.dev),
       "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
       "process.env.EXPO_OS": JSON.stringify(options.platform),
@@ -362,7 +370,7 @@ export class NativeDevBundler {
 
   private async compileModule(id: string): Promise<CompiledDevModule> {
     if (id === VIRTUAL_EMPTY) {
-      return { id, code: "module.exports = {};", deps: {}, map: null, lineCount: 1 };
+      return { id, code: "module.exports = {};", deps: {}, map: null, rawMap: null, lineCount: 1 };
     }
     if (id.startsWith(VIRTUAL_OPTIONAL_PREFIX)) {
       const missing = id.slice(VIRTUAL_OPTIONAL_PREFIX.length);
@@ -371,13 +379,14 @@ export class NativeDevBundler {
         code: `throw new Error(${JSON.stringify(`Cannot find optional module ${JSON.stringify(missing)}`)});`,
         deps: {},
         map: null,
+        rawMap: null,
         lineCount: 1,
       };
     }
     if (id.endsWith(".json") && !id.startsWith("\0")) {
       const json = readFileSync(id, "utf8");
       const code = `module.exports = ${json.trim()};`;
-      return { id, code, deps: {}, map: null, lineCount: countLines(code) };
+      return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
 
     // 1. Load via non-browser Vite plugins (virtual modules, assets, user plugins) or read from disk.
@@ -402,11 +411,13 @@ export class NativeDevBundler {
 
     const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
 
-    const composedMap = transformMap && cjs.map
-      ? new TraceMap(remapping([cjs.map, transformMap], () => null) as unknown as string)
-      : cjs.map
-        ? new TraceMap(cjs.map)
-        : null;
+    let rawMap: Record<string, unknown> | null = null;
+    if (transformMap && cjs.map) {
+      rawMap = remapping([cjs.map, transformMap], () => null) as unknown as Record<string, unknown>;
+    } else if (cjs.map) {
+      rawMap = JSON.parse(cjs.map) as Record<string, unknown>;
+    }
+    const composedMap = rawMap ? new TraceMap(rawMap as never) : null;
 
     // 4. Resolve all static `require("...")` dependencies through Vite's pluginContainer.
     const specs = extractStaticRequires(cjsCode);
@@ -419,6 +430,7 @@ export class NativeDevBundler {
       code: cjsCode,
       deps,
       map: composedMap,
+      rawMap,
       lineCount: countLines(cjsCode),
     };
   }
@@ -479,22 +491,28 @@ export class NativeDevBundler {
     const prelude = devRuntimePrelude(this.options.dev, entryId);
     const parts: string[] = [prelude];
     const lineTable: Array<{ id: string; startLine: number; endLine: number }> = [];
+    const sections: Array<{ offset: { line: number; column: number }; map: Record<string, unknown> }> = [];
     let currentLine = countLines(prelude);
 
     for (const mod of this.modules.values()) {
       const header = `__es_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname) {\n`;
       const footer = `\n}, ${JSON.stringify(mod.deps)});\n`;
-      const startLine = currentLine + 1; // first line of `mod.code`
+      const startLine = currentLine + 1; // 1-based first line of `mod.code`
       const endLine = startLine + mod.lineCount - 1;
       lineTable.push({ id: mod.id, startLine, endLine });
+      if (mod.rawMap) {
+        // Source Map v3 index map (`sections`) offsets are 0-based lines & columns, sorted monotonically.
+        sections.push({ offset: { line: startLine - 1, column: 0 }, map: mod.rawMap });
+      }
       parts.push(header, mod.code, footer);
       // header has 1 newline, footer has 2 newlines, mod.code has (lineCount - 1) newlines -> total += lineCount + 2
       currentLine += mod.lineCount + 2;
     }
 
     parts.push(`__es_require(${JSON.stringify(entryId)});\n`);
+    parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}\n`);
     const code = parts.join("");
-    const map = JSON.stringify({ version: 3, file: "index.bundle", sources: [], mappings: "" });
+    const map = JSON.stringify({ version: 3, file: "index.bundle", sections });
     const out: DevBundleOutput = {
       code,
       map,

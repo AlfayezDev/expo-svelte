@@ -86,6 +86,8 @@ export type ExpoSvelteViteOptions = {
 export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
   const webCompatPlugin = {
     name: "expo-svelte:web",
+    /** Exposed so `expo-svelte dev`/`build`/`bundle` read `expoSvelte({ css, runes, async, variant })` directly from `vite.config.*`. */
+    _expoSvelteOptions: options,
     config: () => ({
       optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
       resolve: { extensions: webExtensions },

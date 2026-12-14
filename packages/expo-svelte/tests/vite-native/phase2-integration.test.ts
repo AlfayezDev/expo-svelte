@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import vm from "node:vm";
 import { runChecks } from "../../src/doctor/checks.ts";
 import { viteFinding } from "../../src/doctor/integration.ts";
 import { applyGradleViteBundler, applyXcodeViteEnv } from "../../src/expo.ts";
@@ -40,11 +41,24 @@ describe("Phase 2: Peer Vite plugin, bundle CLI, Gradle/Xcode hooks & Vite-only 
     expect(names.some((n) => n?.includes("sveltekit"))).toBe(false);
   });
 
-  test("applyGradleViteBundler and applyXcodeViteEnv are idempotent and cleanly reversible", () => {
-    const sampleGradle = `android {\n}\nreact {\n    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')"].execute(null, rootDir).text.trim())\n}\n`;
+  test("applyGradleViteBundler overrides Expo's cliFile/bundleCommand (placed AFTER them), uses package.json resolution, and is idempotent/reversible", () => {
+    const sampleGradle = [
+      "android {",
+      "}",
+      "react {",
+      `    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')"].execute(null, rootDir).text.trim())`,
+      `    cliFile = new File(["node", "--print", "require.resolve('@expo/cli')"].execute(null, rootDir).text.trim())`,
+      `    bundleCommand = "export:embed"`,
+      "    autolinkLibrariesWithApp()",
+      "}",
+      "",
+    ].join("\n");
     const withVite = applyGradleViteBundler(sampleGradle, true);
     expect(withVite).toContain(`bundleCommand = "bundle"`);
-    expect(withVite).toContain(`require.resolve('expo-svelte/dist/node/cli.js')`);
+    expect(withVite).toContain(`require.resolve('expo-svelte/package.json')`);
+    expect(withVite).toContain(`"dist/node/cli.js"`);
+    // Critical: our override MUST appear AFTER Expo's default `bundleCommand = "export:embed"` so Groovy uses Vite!
+    expect(withVite.indexOf(`bundleCommand = "bundle"`)).toBeGreaterThan(withVite.indexOf(`bundleCommand = "export:embed"`));
     // Idempotent on second run
     expect(applyGradleViteBundler(withVite, true)).toBe(withVite);
     // Cleanly removed when switching back to Metro
@@ -53,19 +67,41 @@ describe("Phase 2: Peer Vite plugin, bundle CLI, Gradle/Xcode hooks & Vite-only 
     const sampleXcode = `export NODE_BINARY=$(command -v node)\n`;
     const xcodeVite = applyXcodeViteEnv(sampleXcode, true);
     expect(xcodeVite).toContain(`export BUNDLE_COMMAND="bundle"`);
-    expect(xcodeVite).toContain(`export CLI_PATH=`);
+    expect(xcodeVite).toContain(`require.resolve('expo-svelte/package.json')`);
     expect(applyXcodeViteEnv(xcodeVite, true)).toBe(xcodeVite);
     expect(applyXcodeViteEnv(xcodeVite, false)).toBe(sampleXcode);
   });
 
-  test("runBundleCli emits JS (for Gradle BundleHermesCTask) and .hbc (with --bytecode) + source maps", async () => {
+  test("runBundleCli compiles non-Flow .js JSX, dynamic import(), ?raw, CJS require(asset), and vite.config.ts alias/define into JS & .hbc", async () => {
     const dir = mkdtempSync(join(tmpdir(), "expo-svelte-bundle-cli-"));
     try {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "bundle-cli-test", type: "module" }));
       mkdirSync(join(dir, "node_modules"), { recursive: true });
-      symlinkSync(resolve(repoRoot, "node_modules/react-native"), join(dir, "node_modules/react-native"));
-      symlinkSync(resolve(repoRoot, "node_modules/hermes-compiler"), join(dir, "node_modules/hermes-compiler"));
-      writeFileSync(join(dir, "entry.ts"), `globalThis.__BUNDLE_CLI_OK = process.env.EXPO_OS;\n`);
+      for (const pkg of ["react-native", "react", "hermes-compiler", "vite"]) {
+        symlinkSync(resolve(repoRoot, "node_modules", pkg), join(dir, "node_modules", pkg));
+      }
+      writeFileSync(
+        join(dir, "vite.config.mjs"),
+        `export default {
+  resolve: { alias: { "@custom": ${JSON.stringify(join(dir, "aliased"))} } },
+  define: { __CUSTOM_BUILD_TAG__: JSON.stringify("FROM_VITE_CONFIG") },
+};\n`,
+      );
+      mkdirSync(join(dir, "aliased"), { recursive: true });
+      writeFileSync(join(dir, "aliased/val.ts"), `export const ALIASED = "ALIAS_RESOLVED";\n`);
+      // Non-Flow `.js` file with raw JSX `<div />` — must compile cleanly in Rolldown release builds!
+      writeFileSync(join(dir, "jsx-widget.js"), `export function makeWidget() { return <span id="w">ok</span>; }\n`);
+      writeFileSync(join(dir, "lazy.ts"), `export const LAZY_VALUE = 42;\n`);
+      writeFileSync(join(dir, "hello.txt"), "RAW_RELEASE_TEXT");
+      writeFileSync(
+        join(dir, "entry.ts"),
+        `import { ALIASED } from "@custom/val";
+import { makeWidget } from "./jsx-widget.js";
+import rawTxt from "./hello.txt?raw";
+globalThis.__BUNDLE_CLI_OK = [process.env.EXPO_OS, ALIASED, __CUSTOM_BUILD_TAG__, rawTxt, typeof makeWidget];
+globalThis.__LAZY_PROMISE = import("./lazy.ts").then((m) => m.LAZY_VALUE);
+`,
+      );
 
       const jsOut = join(dir, "out/index.android.bundle");
       const jsMap = join(dir, "out/index.android.bundle.map");
@@ -81,7 +117,12 @@ describe("Phase 2: Peer Vite plugin, bundle CLI, Gradle/Xcode hooks & Vite-only 
       expect(code1).toBe(0);
       expect(existsSync(jsOut)).toBe(true);
       expect(existsSync(jsMap)).toBe(true);
-      expect(readFileSync(jsOut, "utf8")).toMatch(/["'`]android["'`]/);
+      const jsCode = readFileSync(jsOut, "utf8");
+      const ctx: Record<string, unknown> = { Promise, Object, Array, Symbol };
+      ctx.globalThis = ctx;
+      vm.runInNewContext(jsCode, ctx);
+      expect(ctx.__BUNDLE_CLI_OK).toEqual(["android", "ALIAS_RESOLVED", "FROM_VITE_CONFIG", "RAW_RELEASE_TEXT", "function"]);
+      expect(await (ctx.__LAZY_PROMISE as Promise<number>)).toBe(42);
 
       const hbcOut = join(dir, "out/main.hbc");
       const hbcMap = join(dir, "out/main.hbc.map");

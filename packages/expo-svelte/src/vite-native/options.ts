@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { appPluginOptions, enabledLibraries, pushPlatformsOf } from "../libraries.ts";
 import type { NativePlatform } from "../native-resolution.ts";
 import { labIncludedFor, variantName } from "../variant.ts";
@@ -51,7 +52,111 @@ export type ViteNativeOptions = {
   resetCache?: boolean;
   /** Explicit entry file path relative to `root` (defaults to virtual `virtual:expo-svelte/entry`). */
   entryFile?: string;
+  /** Load `resolve.alias`, `define`, and `expoSvelte(...)` options from `vite.config.*` (default `true`). */
+  loadViteConfig?: boolean;
 };
+
+export type UserViteNativeConfig = {
+  css?: string;
+  runes?: boolean;
+  async?: boolean;
+  variant?: string;
+  alias: Record<string, string>;
+  define: Record<string, string>;
+};
+
+const USER_VITE_CONFIG_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"] as const;
+
+async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<string, unknown>>> {
+  if (depth > 4 || input == null) return [];
+  const awaited = await input;
+  if (Array.isArray(awaited)) {
+    const out: Array<Record<string, unknown>> = [];
+    for (const item of awaited) out.push(...(await flattenPlugins(item, depth + 1)));
+    return out;
+  }
+  if (typeof awaited === "object") return [awaited as Record<string, unknown>];
+  return [];
+}
+
+/**
+ * Reads `expoSvelte({ css, runes, async, variant })`, `resolve.alias`, and `define` from the project's
+ * `vite.config.*` using Vite's own config loader so native dev/build/bundle stay 1:1 with `vite.config.ts`.
+ */
+export async function loadUserViteNativeConfig(
+  root: string,
+  command: "serve" | "build",
+): Promise<UserViteNativeConfig> {
+  const empty: UserViteNativeConfig = { alias: {}, define: {} };
+  const absRoot = resolve(root);
+  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
+
+  const errCtor = Error as ErrorConstructor & { prepareStackTrace?: unknown };
+  const prevPrepare = errCtor.prepareStackTrace;
+  if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+  try {
+    let loadConfigFromFile: typeof import("vite").loadConfigFromFile | undefined;
+    try {
+      const viteEntry = createRequire(join(absRoot, "package.json")).resolve("vite");
+      const loaded = (await import(pathToFileURL(viteEntry).href)) as { loadConfigFromFile?: typeof import("vite").loadConfigFromFile };
+      loadConfigFromFile = loaded.loadConfigFromFile;
+    } catch {
+      const loaded = await import("vite");
+      loadConfigFromFile = loaded.loadConfigFromFile;
+    }
+    if (!loadConfigFromFile) return empty;
+    const result = await loadConfigFromFile(
+      { command, mode: command === "serve" ? "development" : "production" },
+      undefined,
+      absRoot,
+      "silent",
+    );
+    const config = result?.config;
+    if (!config) return empty;
+
+    const alias: Record<string, string> = {};
+    const rawAlias = config.resolve?.alias;
+    if (Array.isArray(rawAlias)) {
+      for (const entry of rawAlias) {
+        if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+          alias[entry.find] = entry.replacement;
+        }
+      }
+    } else if (rawAlias && typeof rawAlias === "object") {
+      for (const [k, v] of Object.entries(rawAlias)) {
+        if (typeof v === "string") alias[k] = v;
+      }
+    }
+
+    const define: Record<string, string> = {};
+    if (config.define && typeof config.define === "object") {
+      for (const [k, v] of Object.entries(config.define)) {
+        define[k] = typeof v === "string" ? v : JSON.stringify(v);
+      }
+    }
+
+    let css: string | undefined;
+    let runes: boolean | undefined;
+    let asyncMode: boolean | undefined;
+    let variant: string | undefined;
+    const plugins = await flattenPlugins(config.plugins);
+    for (const plugin of plugins) {
+      const opts = plugin._expoSvelteOptions as { css?: string; runes?: boolean; async?: boolean; variant?: string } | undefined;
+      if (opts && typeof opts === "object") {
+        if (opts.css !== undefined) css = opts.css;
+        if (opts.runes !== undefined) runes = opts.runes;
+        if (opts.async !== undefined) asyncMode = opts.async;
+        if (opts.variant !== undefined) variant = opts.variant;
+      }
+    }
+
+    return { css, runes, async: asyncMode, variant, alias, define };
+  } catch {
+    return empty;
+  } finally {
+    if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
+  }
+}
 
 export type ResolvedNativeOptions = {
   root: string;

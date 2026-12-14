@@ -58,6 +58,8 @@ export type InitOptions = {
   force?: boolean;
   /** Run `pnpm install` and `expo-svelte doctor` after the files are written. Default true. */
   install?: boolean;
+  /** Native bundler scaffold: `"vite"` (default, zero Metro config) or `"metro"` (legacy Metro config). */
+  bundler?: "vite" | "metro";
   /** The app's display name, and the identifiers of the Android and iOS builds; derived from `package.json`'s name when not given. */
   name?: string;
   androidPackage?: string;
@@ -338,54 +340,53 @@ function closing(text: string, open: number): number {
 }
 
 /**
- * SvelteKit's plugin becomes the library's, which wraps it: `sveltekit(options)` is `expoSvelte({ target, kit: options })`, and the config is a function of the
- * mode so that `vite build --mode native` can ask for the native target. Returns undefined when the file is not in a shape this can edit safely (the caller prints
- * the change instead).
+ * Adds `expoSvelte()` as a peer plugin beside `sveltekit(...)` in `vite.config.*` with zero `mode === 'native'`
+ * branching and without touching `sveltekit(...)`'s own options or sibling plugins. Returns undefined when the
+ * file is not in a shape this can edit safely (the caller prints the change instead).
  */
 export function expoSvelteViteConfig(text: string): string | undefined {
   const quote = quoteOf(text);
   const importLine = /import\s*\{\s*sveltekit\s*\}\s*from\s*['"]@sveltejs\/kit\/vite['"];?/;
+  const importMatch = importLine.exec(text);
   const callAt = /\bsveltekit\s*\(/.exec(text.replace(importLine, (line) => " ".repeat(line.length)));
-  if (!importLine.test(text) || !callAt || !/\bdefineConfig\s*\(/.test(text)) return undefined;
-  const unit = /^\t/m.test(text) ? "\t" : "  ";
+  if (!importMatch || !callAt) return undefined;
   const open = callAt.index + callAt[0].length - 1;
   const close = closing(text, open);
   if (close < 0) return undefined;
-  const args = text.slice(open + 1, close);
   const lineStart = text.lastIndexOf("\n", callAt.index) + 1;
   const indent = /^\s*/.exec(text.slice(lineStart, callAt.index))?.[0] ?? "";
-  const target = `target: mode === ${quote}native${quote} ? ${quote}native${quote} : ${quote}web${quote}`;
-  const replacement = args.trim() === ""
-    ? `expoSvelte({ ${target} })`
-    : `expoSvelte({\n${indent}${unit}${target},\n${indent}${unit}kit: ${args.trim().replace(/\n(?=[^\n])/g, `\n${unit}`)}\n${indent}})`;
-  let edited = `${text.slice(0, callAt.index)}${replacement}${text.slice(close + 1)}`;
-  edited = edited.replace(importLine, `import { expoSvelte } from ${quote}expo-svelte/vite${quote};`);
-  const define = /\bdefineConfig\s*\(/.exec(edited);
-  if (!define) return undefined;
-  // `defineConfig({ ... })` becomes `defineConfig(({ mode }) => ({ ... }))`. A config that is already a function must already take `mode`.
-  const afterDefine = edited.slice(define.index + define[0].length);
-  const defineOpen = define.index + define[0].length - 1;
-  const firstArgument = /^\s*/.exec(afterDefine)?.[0].length ?? 0;
-  if (afterDefine[firstArgument] === "{") {
-    const braceAt = defineOpen + 1 + firstArgument;
-    const braceClose = closing(edited, braceAt);
-    if (braceClose < 0) return undefined;
-    edited = `${edited.slice(0, braceAt)}({ mode }) => (${edited.slice(braceAt, braceClose + 1)})${edited.slice(braceClose + 1)}`;
-  } else if (!/^\s*(?:async\s*)?\(\s*\{[^)]*\bmode\b[^)]*\}\s*\)\s*=>/.test(afterDefine)) {
-    return undefined;
+  const afterClose = text.slice(close + 1);
+  const trailingComma = /^[ \t]*,/.exec(afterClose);
+  const restAfterComma = trailingComma ? afterClose.slice(trailingComma[0].length) : afterClose;
+  const isMultiline = /^[ \t]*(?:\/\/[^\n]*)?\r?\n/.test(restAfterComma);
+  const insertion = isMultiline ? `,\n${indent}expoSvelte()` : ", expoSvelte()";
+  let edited = trailingComma
+    ? `${text.slice(0, close + 1)}${insertion}${afterClose.slice(trailingComma[0].length)}`
+    : `${text.slice(0, close + 1)}${insertion}${afterClose}`;
+  const semi = importMatch[0].endsWith(";") ? ";" : "";
+  const importInsert = `import { expoSvelte } from ${quote}expo-svelte/vite${quote}${semi}`;
+  if (!/\bexpoSvelte\b/.test(text)) {
+    const insertAt = importMatch.index + importMatch[0].length;
+    edited = `${edited.slice(0, insertAt)}\n${importInsert}${edited.slice(insertAt)}`;
   }
   return edited;
 }
 
 /** What to tell the person to write when the file cannot be edited. */
 const viteInstructions = (file: string, quote = "'") => [
-  `In ${file}: import { expoSvelte } from ${quote}expo-svelte/vite${quote}, make the config a function of the mode, and replace SvelteKit's plugin`,
-  "with the library's, which wraps it and takes what you passed to sveltekit() as `kit`:",
+  `In ${file}: import { expoSvelte } from ${quote}expo-svelte/vite${quote} and add expoSvelte() alongside sveltekit() in plugins:`,
   "",
-  "  export default defineConfig(({ mode }) => ({",
-  "    plugins: [expoSvelte({ target: mode === 'native' ? 'native' : 'web', kit: { /* what you passed to sveltekit() */ } })]",
-  "  }));",
+  "  export default defineConfig({",
+  "    plugins: [sveltekit(), expoSvelte()]",
+  "  });",
 ].join("\n");
+
+const minimalNativeViteConfig = `import { expoSvelte } from 'expo-svelte/vite';
+
+export default {
+\tplugins: [expoSvelte()]
+};
+`;
 
 // ---- the files init writes ---------------------------------------------------------------------------------------------------------------
 
@@ -586,28 +587,43 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   }
   if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
 
-  // metro.config.cjs
-  const metroPath = join(root, "metro.config.cjs");
-  const metroText = read(metroPath) ?? read(join(root, "metro.config.js"));
-  if (metroText === undefined) plan.changes.push({ path: "metro.config.cjs", action: "create", summary: "withExpoSvelte(getDefaultConfig(__dirname))", text: metroConfig });
-  else if (metroText.includes("withExpoSvelte")) plan.changes.push({ path: "metro.config.cjs", action: "keep", summary: "uses withExpoSvelte" });
-  else plan.changes.push({ path: "metro.config.cjs", action: "manual", summary: "exists and does not use withExpoSvelte", instructions: `Wrap the config you export:\n  const { withExpoSvelte } = require("expo-svelte/metro");\n  module.exports = withExpoSvelte(<your config>);` });
+  // metro.config.cjs (only created on explicit `--bundler metro`, or checked when an existing Metro config is present)
+  const useMetro = options.bundler === "metro";
+  const metroName = ["metro.config.cjs", "metro.config.js", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"].find((file) => existsSync(join(root, file)));
+  const metroText = metroName ? read(join(root, metroName)) : undefined;
+  if (metroText !== undefined && metroName !== undefined) {
+    if (metroText.includes("withExpoSvelte")) {
+      plan.changes.push({ path: metroName, action: "keep", summary: "uses withExpoSvelte" });
+    } else {
+      plan.changes.push({
+        path: metroName,
+        action: "manual",
+        summary: "exists and does not use withExpoSvelte",
+        instructions: `Delete ${metroName} to use the Vite 8 native bundler, or wrap the config you export:\n  const { withExpoSvelte } = require("expo-svelte/metro");\n  module.exports = withExpoSvelte(<your config>);`,
+      });
+    }
+  } else if (useMetro) {
+    plan.changes.push({ path: "metro.config.cjs", action: "create", summary: "withExpoSvelte(getDefaultConfig(__dirname))", text: metroConfig });
+  }
 
   // app.json
   planAppJson(root, names, plan);
 
   // vite.config
   const viteName = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"].find((file) => existsSync(join(root, file)));
-  if (pkg.hasKit && viteName === undefined) {
-    plan.changes.push({ path: "vite.config.ts", action: "manual", summary: "none found", instructions: viteInstructions("vite.config.ts") });
-  } else if (viteName !== undefined) {
+  if (viteName !== undefined) {
     const viteText = read(join(root, viteName)) ?? "";
     if (viteText.includes("expoSvelte(")) plan.changes.push({ path: viteName, action: "keep", summary: "uses expoSvelte()" });
     else {
       const edited = expoSvelteViteConfig(viteText);
-      if (edited !== undefined && syntaxOk(edited, viteName)) plan.changes.push({ path: viteName, action: "edit", summary: "expoSvelte() around SvelteKit's plugin, as a function of the mode", text: edited });
+      if (edited !== undefined && syntaxOk(edited, viteName)) plan.changes.push({ path: viteName, action: "edit", summary: "add expoSvelte() peer plugin alongside sveltekit()", text: edited });
       else plan.changes.push({ path: viteName, action: "manual", summary: "not in a shape init edits safely", instructions: viteInstructions(viteName, quoteOf(viteText)) });
     }
+  } else if (pkg.hasKit) {
+    plan.changes.push({ path: "vite.config.ts", action: "manual", summary: "none found", instructions: viteInstructions("vite.config.ts") });
+  } else if (!useMetro) {
+    // Native-only Vite project (no SvelteKit, no Metro): scaffold minimal `vite.config.ts` so Vite 8 bundling auto-activates.
+    plan.changes.push({ path: "vite.config.ts", action: "create", summary: "plugins: [expoSvelte()]", text: minimalNativeViteConfig });
   }
 
   // The first routes: the root layout if there is none, a home screen and a second one when the app has no native screen yet.
@@ -745,12 +761,13 @@ export function applyPlan(plan: Plan): void {
 const USAGE = `Usage: expo-svelte init [options]
 
 Turns a SvelteKit project (npx sv create) into an Expo Svelte app, from the project's directory, after the library is installed in it. It adds the
-dependencies, pnpm's settings and patches, the Metro and Expo config, the Vite plugin and a first native screen, then runs pnpm install and
-\`expo-svelte doctor\`. Running it again changes nothing. A file it cannot change safely is left alone and the change is printed.
+dependencies, pnpm's settings and patches, the Expo config, the Vite plugin (zero Metro config by default) and a first native screen, then runs
+pnpm install and \`expo-svelte doctor\`. Running it again changes nothing. A file it cannot change safely is left alone and the change is printed.
 
   --dry-run               print what it would do and write nothing
   --force                 replace a "main" or an entry the project has, where init would have written another
   --no-install            write the files; do not run pnpm install and the doctor
+  --bundler <vite|metro>  native bundler to scaffold (default: vite)
   --name <name>           the app's display name (default: the package name)
   --android-package <id>  the Android application id (default: dev.example.<package name>)
   --ios-bundle-id <id>    the iOS bundle identifier (default: the same)
@@ -773,6 +790,11 @@ export function parseInitArguments(args: readonly string[]): InitOptions | strin
       if (arg === "--dry-run") options.dryRun = true;
       else if (arg === "--force") options.force = true;
       else if (arg === "--no-install") options.install = false;
+      else if (arg === "--bundler") {
+        const b = value();
+        if (b !== "vite" && b !== "metro") throw new Error(`--bundler must be "vite" or "metro", got ${JSON.stringify(b)}`);
+        options.bundler = b;
+      }
       else if (arg === "--name") options.name = value();
       else if (arg === "--android-package") options.androidPackage = value();
       else if (arg === "--ios-bundle-id") options.iosBundleId = value();

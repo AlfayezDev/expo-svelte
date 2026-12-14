@@ -87,20 +87,21 @@ describe("init in a fresh sv project", () => {
     }
   });
 
-  test("writes metro.config.cjs, app.json named after the project, the Vite plugin, the first routes and the .gitignore entries", () => {
+  test("scaffolds Vite-native (no metro.config.cjs), app.json named after the project, peer expoSvelte() in vite.config.ts, first routes and .gitignore", () => {
     const root = project();
     run(root);
-    expect(readFileSync(join(root, "metro.config.cjs"), "utf8")).toContain("withExpoSvelte(getDefaultConfig(__dirname))");
+    expect(existsSync(join(root, "metro.config.cjs"))).toBe(false);
     const app = readJson(root, "app.json").expo;
     expect(app).toMatchObject({ name: "my-app", slug: "my-app", scheme: "my-app", android: { package: "dev.example.myapp" }, ios: { bundleIdentifier: "dev.example.myapp" }, plugins: ["expo-svelte"] });
     // The theme it writes has dark colours: the app follows the system's mode, where Expo's default would keep it light.
     expect(app.userInterfaceStyle).toBe("automatic");
     const vite = readFileSync(join(root, "vite.config.ts"), "utf8");
+    expect(vite).toContain("import { sveltekit } from '@sveltejs/kit/vite';");
     expect(vite).toContain("import { expoSvelte } from 'expo-svelte/vite';");
-    expect(vite).toContain("defineConfig(({ mode }) => ({");
-    expect(vite).toContain("expoSvelte({");
-    expect(vite).toContain("target: mode === 'native' ? 'native' : 'web',");
-    expect(vite).not.toContain("sveltekit(");
+    expect(vite).toContain("defineConfig({");
+    expect(vite).not.toContain("mode === 'native'");
+    expect(vite).toContain("sveltekit(");
+    expect(vite).toContain("expoSvelte()");
     expect(vite).toContain("adapter: adapter()");
     for (const file of ["src/routes/+layout.mobile.svelte", "src/routes/+mobile.svelte", "src/routes/details/+mobile.svelte"]) expect(existsSync(join(root, file)), file).toBe(true);
     // The web routes are untouched.
@@ -108,6 +109,12 @@ describe("init in a fresh sv project", () => {
     const ignore = readFileSync(join(root, ".gitignore"), "utf8");
     for (const line of [".expo-svelte", ".expo", "/android", "/ios"]) expect(ignore.split("\n")).toContain(line);
     expect(ignore.startsWith(readFileSync(join(fixture, ".gitignore"), "utf8"))).toBe(true);
+  });
+
+  test("--bundler metro explicitly creates metro.config.cjs for legacy opt-in", () => {
+    const root = project();
+    expect(run(root, ["--bundler", "metro"]).status).toBe(0);
+    expect(readFileSync(join(root, "metro.config.cjs"), "utf8")).toContain("withExpoSvelte(getDefaultConfig(__dirname))");
   });
 
   test("the first routes draw in the system's light or dark colours, and each screen is opaque, so a pushed one covers the one below it", () => {
@@ -326,7 +333,7 @@ describe("init in a project that already has things", () => {
     expect(run(empty.directory).err).toContain("has no package.json");
   });
 
-  test("a native-only project (no SvelteKit) gets no Vite config, no SvelteKit pin and no SvelteKit patch", () => {
+  test("a native-only project (no SvelteKit) gets a minimal Vite native config, no metro.config.cjs, no SvelteKit pin and no SvelteKit patch", () => {
     const root = project((dir) => {
       rmSync(join(dir, "vite.config.ts"));
       const manifest = readJson(dir, "package.json");
@@ -335,7 +342,8 @@ describe("init in a project that already has things", () => {
     });
     const result = run(root);
     expect(result.status).toBe(0);
-    expect(existsSync(join(root, "vite.config.ts"))).toBe(false);
+    expect(existsSync(join(root, "metro.config.cjs"))).toBe(false);
+    expect(readFileSync(join(root, "vite.config.ts"), "utf8")).toContain("expoSvelte()");
     expect(readJson(root, "package.json").devDependencies["@sveltejs/kit"]).toBeUndefined();
     expect(readFileSync(join(root, "pnpm-workspace.yaml"), "utf8")).not.toContain("sveltejs/kit");
   });
@@ -419,34 +427,33 @@ describe("the edit of pnpm-workspace.yaml", () => {
 describe("the edit of vite.config", () => {
   const sv = readFileSync(join(fixture, "vite.config.ts"), "utf8");
 
-  test("sv's config becomes expoSvelte() around SvelteKit's options, in sv's own style", () => {
+  test("sv's config keeps sveltekit() untouched and adds expoSvelte() as a peer plugin in sv's own style", () => {
     expect(expoSvelteViteConfig(sv)).toBe(`import adapter from '@sveltejs/adapter-auto';
+import { sveltekit } from '@sveltejs/kit/vite';
 import { expoSvelte } from 'expo-svelte/vite';
 import { defineConfig } from 'vite';
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
 	plugins: [
-		expoSvelte({
-			target: mode === 'native' ? 'native' : 'web',
-			kit: {
-				compilerOptions: {
-					// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
-					runes: ({ filename }) =>
-						filename.split(/[/\\\\]/).includes('node_modules') ? undefined : true
-				},
+		sveltekit({
+			compilerOptions: {
+				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
+				runes: ({ filename }) =>
+					filename.split(/[/\\\\]/).includes('node_modules') ? undefined : true
+			},
 
-				// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
-				// If your environment is not supported, or you settled on a specific environment, switch out the adapter.
-				// See https://svelte.dev/docs/kit/adapters for more information about adapters.
-				adapter: adapter()
-			}
-		})
+			// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
+			// If your environment is not supported, or you settled on a specific environment, switch out the adapter.
+			// See https://svelte.dev/docs/kit/adapters for more information about adapters.
+			adapter: adapter()
+		}),
+		expoSvelte()
 	]
-}));
+});
 `);
   });
 
-  test("other plugins stay, no options give no kit, and double quotes are kept", () => {
+  test("other plugins stay, double quotes are kept, and no mode wrapper is injected", () => {
     const withTailwind = `import tailwindcss from "@tailwindcss/vite";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
@@ -456,30 +463,31 @@ export default defineConfig({
 });
 `;
     expect(expoSvelteViteConfig(withTailwind)).toBe(`import tailwindcss from "@tailwindcss/vite";
+import { sveltekit } from "@sveltejs/kit/vite";
 import { expoSvelte } from "expo-svelte/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig(({ mode }) => ({
-  plugins: [tailwindcss(), expoSvelte({ target: mode === "native" ? "native" : "web" })]
-}));
+export default defineConfig({
+  plugins: [tailwindcss(), sveltekit(), expoSvelte()]
+});
 `);
   });
 
-  test("a config that is already a function of the mode is edited in place; one that is not in a known shape is not edited", () => {
+  test("function configs and plain object configs are edited cleanly in place; configs without sveltekit() return undefined", () => {
     const asFunction = "import { sveltekit } from '@sveltejs/kit/vite';\nimport { defineConfig } from 'vite';\nexport default defineConfig(({ mode }) => ({ plugins: [sveltekit()], define: { m: mode } }));\n";
-    expect(expoSvelteViteConfig(asFunction)).toContain("defineConfig(({ mode }) => ({ plugins: [expoSvelte({ target: mode === 'native' ? 'native' : 'web' })], define: { m: mode } }));");
-    expect(expoSvelteViteConfig("import { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit()] };\n")).toBeUndefined();
-    expect(expoSvelteViteConfig("import { sveltekit } from '@sveltejs/kit/vite';\nimport { defineConfig } from 'vite';\nexport default defineConfig(() => ({ plugins: [sveltekit()] }));\n")).toBeUndefined();
+    expect(expoSvelteViteConfig(asFunction)).toContain("defineConfig(({ mode }) => ({ plugins: [sveltekit(), expoSvelte()], define: { m: mode } }));");
+    const plainObj = "import { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit()] };\n";
+    expect(expoSvelteViteConfig(plainObj)).toContain("export default { plugins: [sveltekit(), expoSvelte()] };");
     expect(expoSvelteViteConfig("export default {};\n")).toBeUndefined();
   });
 
-  test("a project whose config cannot be edited gets the exact change, and its file is not touched", () => {
-    const odd = "import { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit()] };\n";
+  test("a project whose config cannot be edited gets clean peer instructions, and its file is not touched", () => {
+    const odd = "export default {};\n";
     const root = project((dir) => writeFileSync(join(dir, "vite.config.ts"), odd));
     const result = run(root);
     expect(readFileSync(join(root, "vite.config.ts"), "utf8")).toBe(odd);
     expect(result.out).toContain("vite.config.ts");
-    expect(result.out).toContain("kit: { /* what you passed to sveltekit() */ }");
+    expect(result.out).toContain("plugins: [sveltekit(), expoSvelte()]");
     expect(result.status).toBe(1);
   });
 });
