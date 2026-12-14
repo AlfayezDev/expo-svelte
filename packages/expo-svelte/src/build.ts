@@ -1,10 +1,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, type FSWatcher, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import type { AST, parse as parseSvelte } from "svelte/compiler";
-import { asyncEnvironment, runesEnvironment } from "./compile-options.ts";
 import { packageRoot } from "./package-root.ts";
 import { buildTree, type PageRoute, type RouteFile, type RouteNode, type StackNode } from "./route-tree.ts";
 import { labIncludedFor, routesTableFile, variantName } from "./variant.ts";
@@ -310,15 +308,13 @@ export function runExpo(root: string, args: string[], extraEnv: Record<string, s
 }
 
 export type ExportOptions = SyncOptions & {
-  /** Bundler backend: `"metro"` (default during Phase 0-1) or `"vite"` (Vite 8 / Rolldown + hermesc). */
-  bundler?: "metro" | "vite";
-  /** Emit `report.json` with per-module byte breakdown (Vite bundler). */
+  /** Emit `report.json` with per-module byte breakdown. */
   report?: boolean;
-  /** Keep intermediate `.js` beside `.hbc` (Vite bundler). */
+  /** Keep intermediate `.js` beside `.hbc`. */
   keepJs?: boolean;
-  /** Disable transform caches (Vite bundler). */
+  /** Disable persistent transform caches. */
   resetCache?: boolean;
-  /** App CSS entry file for Tailwind 4 class table (Vite bundler). */
+  /** App CSS entry file for Tailwind 4 class table. */
   css?: string;
   /** The app's `runes` setting for the bundler; default `true`. */
   runes?: boolean;
@@ -327,39 +323,27 @@ export type ExportOptions = SyncOptions & {
 };
 
 export async function exportNative(root: string, platform: "android" | "ios", options: ExportOptions = {}): Promise<void> {
-  if (options.bundler === "vite") {
-    const { buildNativeBundle } = await import("./vite-native/hermes.ts");
-    const result = await buildNativeBundle({
-      root,
-      platform,
-      dev: false,
-      variant: options.variant,
-      lab: options.lab,
-      runes: options.runes,
-      async: options.async,
-      css: options.css,
-      report: options.report,
-      keepJs: options.keepJs,
-      resetCache: options.resetCache,
-    });
-    const jsMB = (result.jsBytes / 1_048_576).toFixed(2);
-    const hbcMB = (result.hbcBytes / 1_048_576).toFixed(2);
-    console.log(
-      `expo-svelte build (${platform} · vite/rolldown + hermesc)\n`
-      + `  bundle:  ${result.bundlePath} (${hbcMB} MB hbc · ${jsMB} MB js · ${result.moduleCount} modules)\n`
-      + `  assets:  ${result.assetsDir} (${result.assetCount} files)\n`
-      + `  timing:  ${Math.round(result.totalMs)}ms (bundle ${Math.round(result.bundleMs)}ms · hermesc ${Math.round(result.hermescMs)}ms)`
-      + (result.reportPath ? `\n  report:  ${result.reportPath}` : ""),
-    );
-    return;
-  }
-  await syncNative(root, options);
-  const output = resolve(root, ".expo-svelte/dist", platform);
-  await mkdir(output, { recursive: true });
-  const child = runExpo(root, ["export:embed", "--platform", platform,
-    "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", resolve(output, "index.hbc"),
-    "--sourcemap-output", resolve(output, "index.hbc.map"), "--assets-dest", resolve(output, "assets"),
-    "--dev", "false", "--bytecode", "--reset-cache"], { ...runesEnvironment(options.runes), ...asyncEnvironment(options.async) });
-  const result = await new Promise<number | null>((done, reject) => { child.once("error", reject); child.once("exit", done); });
-  if (result !== 0) throw new Error(`Native ${platform} export exited with ${result}`);
+  const { buildNativeBundle } = await import("./vite-native/hermes.ts");
+  const result = await buildNativeBundle({
+    root,
+    platform,
+    dev: false,
+    variant: options.variant,
+    lab: options.lab,
+    runes: options.runes,
+    async: options.async,
+    css: options.css,
+    report: options.report,
+    keepJs: options.keepJs,
+    resetCache: options.resetCache,
+  });
+  const jsMB = (result.jsBytes / 1_048_576).toFixed(2);
+  const hbcMB = (result.hbcBytes / 1_048_576).toFixed(2);
+  console.log(
+    `expo-svelte build (${platform} · vite/rolldown + hermesc)\n`
+    + `  bundle:  ${result.bundlePath} (${hbcMB} MB hbc · ${jsMB} MB js · ${result.moduleCount} modules)\n`
+    + `  assets:  ${result.assetsDir} (${result.assetCount} files)\n`
+    + `  timing:  ${Math.round(result.totalMs)}ms (bundle ${Math.round(result.bundleMs)}ms · hermesc ${Math.round(result.hermescMs)}ms)`
+    + (result.reportPath ? `\n  report:  ${result.reportPath}` : ""),
+  );
 }

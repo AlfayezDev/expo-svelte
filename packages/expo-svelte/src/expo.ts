@@ -10,7 +10,6 @@ import { EXTRA_KEY, type RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
 import { collisionMessage, declaredVendored, optionalPackages, vendoredPackage } from "./vendored.ts";
-import { detectBundler, type BundlerKind } from "./vite-native/detect-bundler.ts";
 
 export type ViewRecycling = { view?: boolean; text?: boolean; image?: boolean; scrollView?: boolean };
 export type ExpoSvelteOptions = {
@@ -82,11 +81,6 @@ export type ExpoSvelteOptions = {
    * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
    */
   sodiumEnabled?: boolean;
-  /**
-   * Native JavaScript bundler for release Android Gradle and Xcode builds: `"vite"` (Vite 8 / Rolldown + hermesc via `expo-svelte bundle`)
-   * or `"metro"`. Auto-detects `"vite"` when `metro.config.*` is absent and `vite.config.*` uses `expoSvelte`.
-   */
-  bundler?: BundlerKind;
 };
 
 /**
@@ -798,10 +792,9 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     return config;
   });
   config = withDangerousMod(config, ["ios", async (config) => {
-    const activeBundler = options?.bundler ?? detectBundler(config.modRequest.projectRoot);
     const xcodeEnvPath = join(config.modRequest.platformProjectRoot, ".xcode.env.local");
     const existing = await readFile(xcodeEnvPath, "utf8").catch(() => undefined);
-    const updated = applyXcodeViteEnv(existing ?? "", activeBundler === "vite");
+    const updated = applyXcodeViteEnv(existing ?? "", true);
     if (updated !== (existing ?? "")) {
       await writeFile(xcodeEnvPath, updated);
     }
@@ -809,8 +802,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   }]);
   return withAppBuildGradle(config, (config) => {
     if (config.modResults.language !== "groovy") throw new Error("Svelte native requires Expo's Groovy Android template");
-    const activeBundler = options?.bundler ?? detectBundler(config.modRequest.projectRoot);
-    config.modResults.contents = applyGradleViteBundler(config.modResults.contents, activeBundler === "vite");
+    config.modResults.contents = applyGradleViteBundler(config.modResults.contents, true);
     if (!config.modResults.contents.includes(bundleMarker)) {
       // React Native's Gradle input list omits Svelte files and workspace packages.
       config.modResults.contents += `\n${bundleMarker}\ntasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {\n    outputs.upToDateWhen { false }\n}\n`;

@@ -58,8 +58,6 @@ export type InitOptions = {
   force?: boolean;
   /** Run `pnpm install` and `expo-svelte doctor` after the files are written. Default true. */
   install?: boolean;
-  /** Native bundler scaffold: `"vite"` (default, zero Metro config) or `"metro"` (legacy Metro config). */
-  bundler?: "vite" | "metro";
   /** The app's display name, and the identifiers of the Android and iOS builds; derived from `package.json`'s name when not given. */
   name?: string;
   androidPackage?: string;
@@ -390,12 +388,6 @@ export default {
 
 // ---- the files init writes ---------------------------------------------------------------------------------------------------------------
 
-const metroConfig = `const { getDefaultConfig } = require("expo/metro-config");
-const { withExpoSvelte } = require("expo-svelte/metro");
-
-module.exports = withExpoSvelte(getDefaultConfig(__dirname));
-`;
-
 const themeModule = `import { colorScheme } from 'expo-svelte';
 
 // The colours of the native screens, in the system's light and dark mode. A template that reads \`theme.colors\` draws again when the
@@ -587,23 +579,15 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   }
   if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
 
-  // metro.config.cjs (only created on explicit `--bundler metro`, or checked when an existing Metro config is present)
-  const useMetro = options.bundler === "metro";
+  // Warn if a legacy metro.config.* exists — Expo Svelte bundles natively with Vite 8 via vite.config.
   const metroName = ["metro.config.cjs", "metro.config.js", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"].find((file) => existsSync(join(root, file)));
-  const metroText = metroName ? read(join(root, metroName)) : undefined;
-  if (metroText !== undefined && metroName !== undefined) {
-    if (metroText.includes("withExpoSvelte")) {
-      plan.changes.push({ path: metroName, action: "keep", summary: "uses withExpoSvelte" });
-    } else {
-      plan.changes.push({
-        path: metroName,
-        action: "manual",
-        summary: "exists and does not use withExpoSvelte",
-        instructions: `Delete ${metroName} to use the Vite 8 native bundler, or wrap the config you export:\n  const { withExpoSvelte } = require("expo-svelte/metro");\n  module.exports = withExpoSvelte(<your config>);`,
-      });
-    }
-  } else if (useMetro) {
-    plan.changes.push({ path: "metro.config.cjs", action: "create", summary: "withExpoSvelte(getDefaultConfig(__dirname))", text: metroConfig });
+  if (metroName !== undefined) {
+    plan.changes.push({
+      path: metroName,
+      action: "manual",
+      summary: "legacy Metro config is no longer used",
+      instructions: `Delete ${metroName} — Expo Svelte bundles natively with Vite 8 via expoSvelte() in vite.config.ts.`,
+    });
   }
 
   // app.json
@@ -621,8 +605,8 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
     }
   } else if (pkg.hasKit) {
     plan.changes.push({ path: "vite.config.ts", action: "manual", summary: "none found", instructions: viteInstructions("vite.config.ts") });
-  } else if (!useMetro) {
-    // Native-only Vite project (no SvelteKit, no Metro): scaffold minimal `vite.config.ts` so Vite 8 bundling auto-activates.
+  } else {
+    // Native-only Vite project (no SvelteKit): scaffold minimal `vite.config.ts` with `expoSvelte()`.
     plan.changes.push({ path: "vite.config.ts", action: "create", summary: "plugins: [expoSvelte()]", text: minimalNativeViteConfig });
   }
 
@@ -767,7 +751,6 @@ pnpm install and \`expo-svelte doctor\`. Running it again changes nothing. A fil
   --dry-run               print what it would do and write nothing
   --force                 replace a "main" or an entry the project has, where init would have written another
   --no-install            write the files; do not run pnpm install and the doctor
-  --bundler <vite|metro>  native bundler to scaffold (default: vite)
   --name <name>           the app's display name (default: the package name)
   --android-package <id>  the Android application id (default: dev.example.<package name>)
   --ios-bundle-id <id>    the iOS bundle identifier (default: the same)
@@ -790,11 +773,6 @@ export function parseInitArguments(args: readonly string[]): InitOptions | strin
       if (arg === "--dry-run") options.dryRun = true;
       else if (arg === "--force") options.force = true;
       else if (arg === "--no-install") options.install = false;
-      else if (arg === "--bundler") {
-        const b = value();
-        if (b !== "vite" && b !== "metro") throw new Error(`--bundler must be "vite" or "metro", got ${JSON.stringify(b)}`);
-        options.bundler = b;
-      }
       else if (arg === "--name") options.name = value();
       else if (arg === "--android-package") options.androidPackage = value();
       else if (arg === "--ios-bundle-id") options.iosBundleId = value();

@@ -188,6 +188,9 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       runes: input.runes ?? userConfig.runes,
       async: input.async ?? userConfig.async,
       variant: input.variant ?? userConfig.variant,
+      stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
+      stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
+      stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
     });
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);

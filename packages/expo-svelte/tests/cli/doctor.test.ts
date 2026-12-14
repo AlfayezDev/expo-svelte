@@ -6,7 +6,7 @@ import { patchedDependenciesOfYaml } from "../../src/doctor/declared.ts";
 import { parsePatch } from "../../src/doctor/hunks.ts";
 import { formatReport, runDoctor } from "../../src/doctor/index.ts";
 import { findPackage } from "../../src/doctor/resolve.ts";
-import { expoPluginFinding, metroFinding, withoutJsComments } from "../../src/doctor/integration.ts";
+import { expoPluginFinding, viteFinding, withoutJsComments } from "../../src/doctor/integration.ts";
 import { patchFiles, patchKey, patchSpecs } from "../../src/doctor/patches.ts";
 import { compareVersions, parseVersion, satisfies } from "../../src/doctor/semver.ts";
 import { alwaysLinkedPackages, collisionMessage, optionalPackages, vendoredPackages, vendoredRoot } from "../../src/vendored.ts";
@@ -520,15 +520,15 @@ describe("the tools", () => {
 });
 
 describe("the app's configs", () => {
-  test("a Metro config without withExpoSvelte could not be judged, and none at all is a failure", () => {
-    expect(find(check({ files: { "metro.config.cjs": 'module.exports = require("./shared-metro.cjs");\n' } }).checks, "could not tell: metro.config.cjs does not mention withExpoSvelte")?.status).toBe("unknown");
-    const none = check({ files: { "metro.config.cjs": null } }).checks;
-    expect(find(none, "no metro.config.js in the app")?.status).toBe("fail");
+  test("a Vite config without expoSvelte could not be judged, and none at all is a failure", () => {
+    expect(find(check({ files: { "vite.config.ts": 'export { default } from "./shared-vite.ts";\n' } }).checks, "could not tell: vite.config.ts does not mention expoSvelte")?.status).toBe("unknown");
+    const none = check({ files: { "vite.config.ts": null } }).checks;
+    expect(find(none, "no vite.config.ts in the app")?.status).toBe("fail");
   });
 
-  test("a withExpoSvelte that is only in a comment does not count", () => {
-    const text = `// module.exports = withExpoSvelte(getDefaultConfig(__dirname));\n/* withExpoSvelte */\nmodule.exports = getDefaultConfig(__dirname);\n`;
-    expect(find(check({ files: { "metro.config.cjs": text } }).checks, "metro.config.cjs")?.status).toBe("unknown");
+  test("an expoSvelte mention that is only in a comment does not count", () => {
+    const text = `// export default { plugins: [expoSvelte()] };\n/* expoSvelte */\nexport default { plugins: [] };\n`;
+    expect(find(check({ files: { "vite.config.ts": text } }).checks, "vite.config.ts")?.status).toBe("unknown");
     expect(withoutJsComments("a // b\nc /* d */ e\nhttps://x.y // z")).toBe("a \nc  e\nhttps://x.y ");
   });
 
@@ -568,7 +568,7 @@ describe("the app's configs", () => {
     expect(find(both, removed)?.status).toBe("fail");
     expect(find(both, `lists the ${library.name} plugin`)).toBeUndefined();
     // Nothing else of the build integration changes, and a config that does not list the removed path is as before.
-    expect(find(asString, "uses withExpoSvelte")?.status).toBe("pass");
+    expect(find(asString, "uses expoSvelte")?.status).toBe("pass");
     expect(find(check().checks, removed)).toBeUndefined();
   });
 
@@ -587,7 +587,7 @@ describe("the app's configs", () => {
   test("the findings, directly", () => {
     const root = makeFakeApp();
     apps.push(root);
-    expect(metroFinding(root)).toEqual({ state: "found", file: "metro.config.cjs" });
+    expect(viteFinding(root)).toEqual({ state: "found", file: "vite.config.ts" });
     expect(expoPluginFinding(root, library.name)).toEqual({ state: "found", file: "app.json", name: library.name });
   });
 
@@ -675,11 +675,11 @@ describe("the report and the exit status", () => {
   });
 
   test("a check that could not tell, or was skipped, does not fail it", () => {
-    const root = makeFakeApp({ without: ["@sveltejs/kit"], files: { "metro.config.cjs": "module.exports = {};\n" } });
+    const root = makeFakeApp({ without: ["@sveltejs/kit"], files: { "vite.config.ts": "export default {};\n" } });
     apps.push(root);
     const out = output();
     expect(runDoctor(root, [], out, { ...tools })).toBe(0);
-    expect(out.text()).toContain("  ????  could not tell: metro.config.cjs");
+    expect(out.text()).toContain("  ????  could not tell: vite.config.ts");
     expect(out.text()).toContain(`  skip  @sveltejs/kit@${patchVersion("@sveltejs/kit")}: @sveltejs/kit is not installed (optional)`);
   });
 

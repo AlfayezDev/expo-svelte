@@ -10,7 +10,6 @@ import { withWebAsync, withWebRunes } from "./compile-options.ts";
 import { mobileFlag } from "./web-env.ts";
 import { kitMissingMessage } from "./remote/kit.ts";
 import { assertCustomRenderer } from "./svelte-build.ts";
-import { detectBundler, type BundlerKind } from "./vite-native/detect-bundler.ts";
 
 // `@sveltejs/kit` is an optional peer: the web target needs it, a native-only app does not have it, and without it the `kit` option is not typed.
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- the module may be absent
@@ -54,12 +53,16 @@ function viteConfigCallsSvelteKit(cwd: string): boolean {
 export type ExpoSvelteViteOptions = {
   target?: "web" | "native";
   platform?: "android" | "ios";
-  /** Native bundler backend (`"vite"` or `"metro"`). Defaults to `"vite"` when no `metro.config.*` is present. */
-  bundler?: BundlerKind;
   /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
   css?: string;
   /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
   variant?: string;
+  /** Packages replaced with runtime-throwing stubs in native bundles (e.g. for variant exclusions). */
+  stubbedPackages?: readonly string[];
+  /** Absolute file paths replaced with runtime-throwing stubs in native bundles. */
+  stubbedFiles?: readonly string[];
+  /** Absolute directory paths whose files are replaced with runtime-throwing stubs in native bundles. */
+  stubbedDirectories?: readonly string[];
   /**
    * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
    * so one `.svelte` file means the same in the browser and on the device.
@@ -117,9 +120,7 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
     load(id) { if (id === "virtual:expo-svelte-build") return "export {};"; },
     async generateBundle() {
       const absRoot = resolve(root);
-      const bundler = options.bundler ?? detectBundler(absRoot);
       await exportNative(absRoot, options.platform ?? "android", {
-        bundler,
         css: options.css,
         variant: options.variant,
         runes: options.runes,

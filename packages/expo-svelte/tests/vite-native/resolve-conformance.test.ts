@@ -1,4 +1,4 @@
-// Conformance Layers 1 & 2: verifies Vite native resolution matches Metro 1:1 across every policy rule,
+// Conformance Layers 1 & 2: verifies Vite native resolution across every policy rule,
 // platform extension upgrade, vendored/optional library redirect, SvelteKit module, dual-package ESM safety,
 // server-only guard, and live-direction auto-shim — plus negative mutation checks proving the oracle catches breaks.
 import { describe, expect, test } from "bun:test";
@@ -9,8 +9,6 @@ import { platformExtensions } from "../../src/native-resolution.ts";
 import { resolveNativeOptions } from "../../src/vite-native/options.ts";
 import { createNativeResolvePlugin, resolveWithPlatformExtensions, VIRTUAL_ENV_PUBLIC, VIRTUAL_ROUTES } from "../../src/vite-native/resolve.ts";
 import { sourceFile } from "../../src/package-root.ts";
-import { withExpoSvelte } from "../../src/metro.ts";
-import { fakeConfig, resolveFrom } from "../support/metro.ts";
 
 const qaRoot = resolve(import.meta.dirname, "../../../../apps/qa");
 
@@ -60,39 +58,32 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
     expect(privateAssetReg).toEndWith("AssetRegistry.js");
   });
 
-  test("differential parity with Metro on core policy rules (LITE_ORIGINS, RENDERER_STUBS, InitializeCore, crypto, $app/*, svelte)", async () => {
-    const metroCfg = withExpoSvelte(fakeConfig(qaRoot), { syncRoutes: false });
+  test("core policy rules (LITE_ORIGINS, RENDERER_STUBS, InitializeCore, crypto, $app/*, svelte)", async () => {
     const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false });
     const { plugin: vitePlugin } = createNativeResolvePlugin(opts);
 
-    const cases: Array<{ label: string; origin: string; spec: string; fakeReal?: string }> = [
-      { label: "LITE_ORIGINS react-native", origin: "/app/node_modules/expo-file-system/build/index.js", spec: "react-native" },
-      { label: "vendored react-native-svg react-native", origin: resolve(sourceFile("../vendor/react-native-svg/src/index.ts")), spec: "react-native" },
-      { label: "esm-env", origin: "/app/src/a.ts", spec: "esm-env" },
-      { label: "svelte/reactivity/window", origin: "/app/src/a.svelte", spec: "svelte/reactivity/window" },
-      { label: "$app/navigation", origin: "/app/src/a.svelte", spec: "$app/navigation" },
-      { label: "$app/state", origin: "/app/src/a.svelte", spec: "$app/state" },
-      { label: "$app/env", origin: "/app/src/a.svelte", spec: "$app/env" },
-      { label: "$app/paths", origin: "/app/src/a.svelte", spec: "$app/paths" },
-      { label: "AppRegistry stub", origin: "/app/node_modules/expo/index.js", spec: "react-native/Libraries/ReactNative/AppRegistry", fakeReal: "/rn/react-native/Libraries/ReactNative/AppRegistry.js" },
-      { label: "InitializeCore -> init.ts", origin: "/app/node_modules/expo/src/winter/index.js", spec: "react-native/Libraries/Core/InitializeCore", fakeReal: "/rn/react-native/Libraries/Core/InitializeCore.js" },
-      { label: "expo-video lean resolveAssetSource", origin: "/app/vendor/expo-video/index.js", spec: "./resolveAssetSource", fakeReal: "/app/node_modules/expo-video/build/resolveAssetSource.js" },
+    const cases: Array<{ label: string; origin: string; spec: string; expected: string; fakeReal?: string }> = [
+      { label: "LITE_ORIGINS react-native", origin: "/app/node_modules/expo-file-system/build/index.js", spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
+      { label: "vendored react-native-svg react-native", origin: resolve(sourceFile("../vendor/react-native-svg/src/index.ts")), spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
+      { label: "esm-env", origin: "/app/src/a.ts", spec: "esm-env", expected: sourceFile("environment.ts") },
+      { label: "svelte/reactivity/window", origin: "/app/src/a.svelte", spec: "svelte/reactivity/window", expected: sourceFile("reactivity-window.ts") },
+      { label: "$app/navigation", origin: "/app/src/a.svelte", spec: "$app/navigation", expected: sourceFile("kit/navigation.ts") },
+      { label: "$app/state", origin: "/app/src/a.svelte", spec: "$app/state", expected: sourceFile("kit/state.ts") },
+      { label: "$app/env", origin: "/app/src/a.svelte", spec: "$app/env", expected: sourceFile("kit/env.ts") },
+      { label: "$app/paths", origin: "/app/src/a.svelte", spec: "$app/paths", expected: sourceFile("kit/paths.ts") },
+      { label: "AppRegistry stub", origin: "/app/node_modules/expo/index.js", spec: "react-native/Libraries/ReactNative/AppRegistry", fakeReal: "/rn/react-native/Libraries/ReactNative/AppRegistry.js", expected: sourceFile("fabric/app-registry.ts") },
+      { label: "InitializeCore -> init.ts", origin: "/app/node_modules/expo/src/winter/index.js", spec: "react-native/Libraries/Core/InitializeCore", fakeReal: "/rn/react-native/Libraries/Core/InitializeCore.js", expected: sourceFile("init.ts") },
+      { label: "expo-video lean resolveAssetSource", origin: "/app/vendor/expo-video/index.js", spec: "./resolveAssetSource", fakeReal: "/app/node_modules/expo-video/build/resolveAssetSource.js", expected: sourceFile("fabric/expo-video-asset-source.ts") },
     ];
 
     for (const entry of cases) {
-      const metroTarget = resolveFrom(
-        metroCfg,
-        entry.origin,
-        entry.spec,
-        entry.fakeReal ? () => ({ type: "sourceFile", filePath: entry.fakeReal! }) : undefined,
-      );
       const viteTarget = await viteResolve(
         vitePlugin,
         entry.spec,
         entry.origin,
         entry.fakeReal ? () => entry.fakeReal! : undefined,
       );
-      expect(viteTarget, `1:1 mismatch on ${entry.label}`).toBe(metroTarget);
+      expect(viteTarget, `policy mismatch on ${entry.label}`).toBe(entry.expected);
     }
   });
 

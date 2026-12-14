@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { relative, resolve } from "node:path";
 import { syncNative } from "../../../src/build.ts";
-import { stubCoreSource, stubSource } from "../../../src/metro.ts";
+import { stubCoreSource, stubSource } from "../../../src/native-resolution.ts";
 import { src } from "../../support/bundle.ts";
 import type { RouterBundleOptions } from "../../support/router.ts";
 import { svgLibraryStubs } from "../../support/svg-library-stubs.ts";

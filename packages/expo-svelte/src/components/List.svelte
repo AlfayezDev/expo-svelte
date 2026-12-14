@@ -356,6 +356,7 @@
   const contentStyle = $derived(horizontal ? [{ flexDirection: "row" } as ViewStyle, contentContainerStyle] : contentContainerStyle);
 
   // Cache per-row and per-slot onLayout prop objects so window/layout ticks don't emit redundant updates.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive prop identity cache
   const rowPropsCache = new Map<string | number, { index: number; props: { onLayout: (event: LayoutChangeEvent) => void } }>();
   function rowProps(index: number, key: string | number) {
     let entry = rowPropsCache.get(key);
@@ -376,6 +377,7 @@
     }
     return entry.props;
   }
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive prop identity cache
   const slotPropsCache = new Map<number, { onLayout: (event: LayoutChangeEvent) => void }>();
   function slotProps(slot: number) {
     let cached = slotPropsCache.get(slot);

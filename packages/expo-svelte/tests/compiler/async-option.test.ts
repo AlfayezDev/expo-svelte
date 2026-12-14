@@ -1,15 +1,11 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
-import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { compile, compileModule } from "svelte/compiler";
-import { expoEnvironment, exportNative } from "../../src/build.ts";
+import { expoEnvironment } from "../../src/build.ts";
 import { ASYNC_ENVIRONMENT_VARIABLE, RUNES_ENVIRONMENT_VARIABLE, asyncEnabled, asyncEnvironment, componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
-import { withExpoSvelte } from "../../src/metro.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
-import { expoSvelte } from "../../src/vite.ts";
+import { resolveNativeOptions } from "../../src/vite-native/options.ts";
 import { asyncRun } from "../support/async-run.ts";
-import { fakeConfig } from "../support/metro.ts";
-import { createProject } from "../support/project.ts";
 
 /**
  * `withExpoSvelte(config, { async: true })` (and `expoSvelte({ async: true })`): Svelte's async mode, which `router.prepare` needs, as an option of the library instead of an import of Svelte's
@@ -39,78 +35,18 @@ describe("the setting", () => {
     expect(asyncEnvironment(false)).toEqual({ EXPO_SVELTE_ASYNC: "0" });
   });
 
-  test("withExpoSvelte(config, { async }) hands it to the workers it starts, and leaves the environment alone without it", () => {
+  test("resolveNativeOptions defaults async to false and respects explicit async: true/false", () => {
     delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
-    using project = createProject();
-    const config = () => fakeConfig(project.directory);
-    withExpoSvelte(config(), { syncRoutes: false });
-    expect(process.env[ASYNC_ENVIRONMENT_VARIABLE]).toBeUndefined();
-    expect(asyncEnabled()).toBe(false);
+    expect(resolveNativeOptions({ root, platform: "android" }).async).toBe(false);
+    expect(resolveNativeOptions({ root, platform: "android", async: true }).async).toBe(true);
+    expect(resolveNativeOptions({ root, platform: "android", async: false }).async).toBe(false);
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
-    withExpoSvelte(config(), { syncRoutes: false, async: true });
-    expect(process.env[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
+    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "1";
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer", async: true });
     expect(moduleOptions("/work/app/src/lib/state.svelte.ts")).toEqual({ filename: "/work/app/src/lib/state.svelte.ts", dev: false, generate: "client", experimental: { async: true } });
-    withExpoSvelte(config(), { syncRoutes: false, async: false });
-    expect(process.env[ASYNC_ENVIRONMENT_VARIABLE]).toBe("0");
+    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "0";
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
-  });
-
-  test("the Vite plugin's native target runs the export with it in the environment of the Metro it starts", async () => {
-    expect(expoEnvironment(["export:embed"], asyncEnvironment(true))[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
-    // Without the option the environment is the process's own, so a setting from the shell or from the app's metro.config is not overwritten.
-    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "1";
-    expect(expoEnvironment(["export:embed"], asyncEnvironment(undefined))[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
-    // And the two ways to start that Metro, `exportNative` and the plugin's `generateBundle`, hand the option over: `expo export:embed` is run through a stand-in for `spawn` that
-    // records the environment it was given.
-    const started: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
-    const childProcess = { ...(await import("node:child_process")) };
-    mock.module("node:child_process", () => ({
-      ...childProcess,
-      spawn: (_command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
-        started.push({ args, env: options.env });
-        const child = new EventEmitter();
-        queueMicrotask(() => child.emit("exit", 0));
-        return child;
-      },
-    }));
-    using project = createProject({ "src/routes/+mobile.svelte": "<native-text>home</native-text>\n" });
-    const projectRoot = project.directory;
-    try {
-      delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
-      delete process.env[RUNES_ENVIRONMENT_VARIABLE];
-      await exportNative(projectRoot, "android", { async: true, runes: false });
-      expect(started.at(-1)?.args).toContain("export:embed");
-      expect(started.at(-1)?.env[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
-      expect(started.at(-1)?.env[RUNES_ENVIRONMENT_VARIABLE]).toBe("0");
-      await exportNative(projectRoot, "android", {});
-      expect(started.at(-1)?.env[ASYNC_ENVIRONMENT_VARIABLE]).toBeUndefined();
-      // The plugin: its hooks, run the way Vite runs them (`configResolved`, then `generateBundle`).
-      const plugin = expoSvelte({ target: "native", platform: "ios", async: true }) as { configResolved(config: { root: string }): void; generateBundle(): Promise<void> };
-      plugin.configResolved({ root: projectRoot });
-      await plugin.generateBundle();
-      expect(started.at(-1)?.args).toContain("ios");
-      expect(started.at(-1)?.env[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
-      expect(started).toHaveLength(3);
-    } finally {
-      mock.module("node:child_process", () => childProcess);
-    }
-  });
-
-  test("the transformer's cache key follows it, so a changed option never reads a cached component", () => {
-    // One process asks for the key under each setting in turn: the key is computed on every call, from the environment as it is then.
-    const script = `const { getCacheKey } = await import(process.argv[1]);
-      for (const value of [undefined, "1", "0", "1"]) {
-        if (value === undefined) delete process.env.${ASYNC_ENVIRONMENT_VARIABLE}; else process.env.${ASYNC_ENVIRONMENT_VARIABLE} = value;
-        console.log(getCacheKey({ projectRoot: process.cwd() }));
-      }`;
-    const done = Bun.spawnSync(["node", "--input-type=module", "-e", script, join(sourceDirectory, "transformer.ts")], { env: process.env, stdout: "pipe", stderr: "pipe" });
-    if (done.exitCode !== 0) throw new Error(`the transformer failed to load:\n${done.stderr.toString()}`);
-    const [unset, on, off, again] = done.stdout.toString().trim().split("\n");
-    expect(on).toMatch(/^[0-9a-f]{64}$/);
-    expect(on).not.toBe(unset);
-    expect(off).toBe(unset);
-    expect(again).toBe(on);
+    expect(expoEnvironment(["run:android"], asyncEnvironment(true))[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
   });
 });
 

@@ -28,13 +28,12 @@ function sources(directory: string, found: string[] = []): string[] {
   return found;
 }
 
-test("the Metro transformer compiles components and modules without Svelte's async mode, unless the app asks for it", () => {
-  // The transformer takes its options from `componentOptions` and `moduleOptions` (`compile-options.ts`) and nowhere else.
-  const transformer = read("packages/expo-svelte/src/transformer.ts");
-  expect(transformer).toContain("const lowering = lowerWithMap(src, { filename, html: lowersHtml(filename) });");
-  expect(transformer).toContain("svelteCompiler().compile(lowering.code, componentOptions(filename))");
-  expect(transformer).toContain("compileModule(code, moduleOptions(filename))");
-  // Without the app's setting (the environment variable `withExpoSvelte(config, { async })` sets) there is no async option for either.
+test("the Vite native transform compiles components and modules without Svelte's async mode, unless the app asks for it", () => {
+  // The Vite native transform takes its options from `componentOptions` and `moduleOptions` (`compile-options.ts`).
+  const transformSrc = read("packages/expo-svelte/src/vite-native/transform.ts");
+  expect(transformSrc).toContain("componentOptions(id, options.runes, options.async)");
+  expect(transformSrc).toContain("moduleOptions(id, options.async)");
+  // Without the app's setting there is no async option for either.
   const saved = process.env[ASYNC_ENVIRONMENT_VARIABLE];
   delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
   try {
@@ -64,7 +63,7 @@ test("the Vite plugin forwards the SvelteKit options, where the web build turns 
   const config = read("apps/qa/vite.config.ts");
   expect(config.match(/experimental: \{ async: true \}/g)?.length).toBe(1);
   expect(config).toMatch(/kit: \{[\s\S]*?compilerOptions: \{ experimental: \{ async: true \} \}/);
-  for (const file of ["metro.config.cjs", "babel.config.cjs", "app.config.ts"]) expect(read("apps/qa", file), file).not.toMatch(/experimental:\s*\{[^}]*\basync\b|flags\/async/);
+  expect(read("apps/qa", "app.config.ts"), "app.config.ts").not.toMatch(/experimental:\s*\{[^}]*\basync\b|flags\/async/);
 });
 
 test("no native source imports the async flag module or asks for the flag, but the compile options the app's setting reaches", () => {

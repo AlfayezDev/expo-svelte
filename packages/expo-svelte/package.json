@@ -57,16 +57,6 @@
       "types": "./dist/types/mmkv.d.ts",
       "default": "./src/mmkv.ts"
     },
-    "./metro": {
-      "expo-svelte-source": "./src/metro.ts",
-      "types": "./dist/types/metro.d.ts",
-      "default": "./dist/node/metro.cjs"
-    },
-    "./transformer": {
-      "expo-svelte-source": "./src/transformer.ts",
-      "types": "./dist/types/transformer.d.ts",
-      "default": "./dist/node/transformer.cjs"
-    },
     "./lower": {
       "expo-svelte-source": "./src/lower.ts",
       "types": "./dist/types/lower.d.ts",

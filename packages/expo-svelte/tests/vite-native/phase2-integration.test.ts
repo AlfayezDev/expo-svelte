@@ -11,28 +11,12 @@ import { runChecks } from "../../src/doctor/checks.ts";
 import { viteFinding } from "../../src/doctor/integration.ts";
 import { applyGradleViteBundler, applyXcodeViteEnv } from "../../src/expo.ts";
 import { expoSvelte } from "../../src/vite.ts";
-import { detectBundler, runBundleCli } from "../../src/vite-native/bundle-cli.ts";
+import { runBundleCli } from "../../src/vite-native/bundle-cli.ts";
 import { makeFakeApp, repository } from "../cli/support/doctor-fixture.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 
 describe("Phase 2: Peer Vite plugin, bundle CLI, Gradle/Xcode hooks & Vite-only doctor", () => {
-  test("detectBundler chooses vite when metro.config is absent and vite.config uses expoSvelte, and respects explicit overrides", () => {
-    const dir = mkdtempSync(join(tmpdir(), "expo-svelte-detect-bundler-"));
-    try {
-      expect(detectBundler(dir)).toBe("metro");
-      writeFileSync(join(dir, "vite.config.ts"), `import { expoSvelte } from "expo-svelte/vite";\nexport default { plugins: [expoSvelte()] };\n`);
-      expect(detectBundler(dir)).toBe("vite");
-      expect(detectBundler(dir, "metro")).toBe("metro");
-      writeFileSync(join(dir, "metro.config.ts"), `export default {};\n`);
-      expect(detectBundler(dir)).toBe("metro");
-      expect(detectBundler(dir, "vite")).toBe("vite");
-      expect(() => detectBundler(dir, "webpack")).toThrow(/unknown bundler/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   test("expoSvelte({ kit: false }) peer mode returns mobileFlag + expo-svelte:web synchronously without duplicating sveltekit()", () => {
     const plugins = expoSvelte({ kit: false }) as Array<{ name?: string }>;
     expect(Array.isArray(plugins)).toBe(true);

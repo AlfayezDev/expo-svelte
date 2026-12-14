@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { declaredPatches } from "./declared.ts";
-import { expoPluginFinding, metroFinding, record, viteFinding, type Finding } from "./integration.ts";
+import { expoPluginFinding, record, viteFinding, type Finding } from "./integration.ts";
 import { missingFromPackage } from "./hunks.ts";
 import { patchFiles, patchKey, patchSpecs } from "./patches.ts";
 import { pushChecks } from "./push.ts";
@@ -187,7 +187,7 @@ function libraries(context: Context, libraryName: string): Check {
     const { enabled, listed } = checkLibraries(read.options?.libraries);
     if (enabled.length === 0) return { group, status: "pass", message: "no optional library is turned on (libraries): none of their native code is in the app" };
     const implied = enabled.filter((name) => !listed.has(name));
-    return { group, status: "pass", message: `libraries turned on: ${enabled.join(", ")}${implied.length > 0 ? ` (${implied.join(", ")}: needed by another)` : ""}; the others are not linked, and Metro stubs them` };
+    return { group, status: "pass", message: `libraries turned on: ${enabled.join(", ")}${implied.length > 0 ? ` (${implied.join(", ")}: needed by another)` : ""}; the others are not linked, and the bundler stubs them` };
   } catch (error) {
     if (!(error instanceof LibrariesConfigError)) throw error;
     return { group, status: "fail", message: error.message, fix };
@@ -264,15 +264,25 @@ function patches(context: Context, libraryName: string, optional: ReadonlySet<st
 }
 
 function integration(context: Context, name: string): Check[] {
-  const bundler = (metro: Finding, vite: Finding): Check => {
-    const metroFile = metro.file ?? "";
+  const bundler = (vite: Finding): Check => {
     const viteFile = vite.file ?? "";
-    if (metro.state === "found") return { group: "build integration", status: "pass", message: `${metroFile} uses withExpoSvelte` };
-    if (metro.state === "no-file" && vite.state === "found") {
-      return { group: "build integration", status: "pass", message: `${viteFile} uses expoSvelte (Vite 8 native bundler — no metro.config required)` };
+    if (vite.state === "found") {
+      return { group: "build integration", status: "pass", message: `${viteFile} uses expoSvelte (Vite 8 native bundler)` };
     }
-    if (metro.state === "unclear") return { group: "build integration", status: "unknown", message: `could not tell: ${metroFile} does not mention withExpoSvelte (a config that applies it from a file it imports is fine)`, fix: `module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro"), or remove ${metroFile} and use expoSvelte() in vite.config.ts` };
-    return { group: "build integration", status: "fail", message: "no metro.config.js in the app: Expo's default Metro config does not know the library", fix: `add expoSvelte() to vite.config.ts (Vite 8 native bundler), or create metro.config.js: module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("${name}/metro")` };
+    if (vite.state === "unclear") {
+      return {
+        group: "build integration",
+        status: "unknown",
+        message: `could not tell: ${viteFile} does not mention expoSvelte (a config that applies it from a file it imports is fine)`,
+        fix: `add expoSvelte() from "${name}/vite" to plugins in ${viteFile}`,
+      };
+    }
+    return {
+      group: "build integration",
+      status: "fail",
+      message: "no vite.config.ts in the app: add expoSvelte() from expo-svelte/vite",
+      fix: `create vite.config.ts exporting plugins: [expoSvelte()] (from "${name}/vite")`,
+    };
   };
   const plugin = (finding: Finding): Check => {
     const file = finding.file ?? "";
@@ -283,7 +293,7 @@ function integration(context: Context, name: string): Check[] {
     if (finding.state === "absent") return { group: "build integration", status: "fail", message: `${file} does not list the ${name} plugin`, fix: `add "${name}" to plugins in ${file}` };
     return { group: "build integration", status: "fail", message: "no app.json or app.config.* in the app", fix: `create an Expo config with plugins: ["${name}"]` };
   };
-  return [bundler(metroFinding(context.appRoot), viteFinding(context.appRoot)), plugin(expoPluginFinding(context.appRoot, name))];
+  return [bundler(viteFinding(context.appRoot)), plugin(expoPluginFinding(context.appRoot, name))];
 }
 
 /** Whether the app builds for Android: its `app.json` does not name `platforms` without it (an Expo config in code is not read: it is taken to). */

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { labIncluded, routeFiles, syncNative } from "../../src/build.ts";
 import { buildTree, resolve as resolveHref } from "../../src/route-tree.ts";
 import { routesTableFile } from "../../src/variant.ts";
-import { watchUntouched } from "../support/metro.ts";
+import { watchUntouched } from "../support/watch.ts";
 import { withProject } from "../support/project.ts";
 
 /**

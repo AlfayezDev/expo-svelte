@@ -88,7 +88,7 @@ export function makeFakeApp(options: FakeApp = {}): string {
 
   // The app lists the library and nothing native beside it: what `crypto`, `Intl` and `localStorage` are made of is vendored (`src/vendored.ts`), and an app that lists one is refused.
   put("package.json", JSON.stringify({ name: "fake-app", version: "1.0.0", dependencies: { [library.name]: "*" } }));
-  put("metro.config.cjs", `const { getDefaultConfig } = require("expo/metro-config");\nconst { withExpoSvelte } = require("${library.name}/metro");\nmodule.exports = withExpoSvelte(getDefaultConfig(__dirname));\n`);
+  put("vite.config.ts", `import { expoSvelte } from "${library.name}/vite";\nexport default { plugins: [expoSvelte()] };\n`);
   put("app.json", JSON.stringify({ expo: { name: "fake", plugins: [[library.name, {}]] } }));
   if (options.declared !== false) {
     put("pnpm-workspace.yaml", `packages: []\npatchedDependencies:\n${patchFiles().map((patch) => `  ${patchKey(patch)}: patches/expo-svelte/${patch.file}`).join("\n")}\n`);

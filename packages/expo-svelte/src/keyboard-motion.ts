@@ -49,7 +49,7 @@ export function createKeyboardMotion(): KeyboardMotion {
   const density = pixelRatio().get();
   // The subscription is not `useAnimatedKeyboard`'s: the engine gives it its own frames.
   keyboardMotionNext();
-  let edgeToEdge = false;
+  let edgeToEdge: boolean;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy so stubbed test harnesses and non-Android targets stay zero-cost
     edgeToEdge = (require("react-native-is-edge-to-edge") as { isEdgeToEdge?: () => boolean }).isEdgeToEdge?.() === true;

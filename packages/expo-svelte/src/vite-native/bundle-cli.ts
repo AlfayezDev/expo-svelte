@@ -1,13 +1,9 @@
 /**
  * Drop-in `expo-svelte bundle` command for React Native Gradle (`BundleHermesCTask`) and Xcode
- * (`react-native-xcode.sh`), replacing `expo export:embed` / Metro when Vite is the active bundler.
- *
- * Also exports `detectBundler(root, explicit)` so `expo-svelte dev|android|ios|build` automatically
- * select Vite 8 when a project has `expoSvelte` in `vite.config.*` and no `metro.config.*`.
+ * (`react-native-xcode.sh`), powered by Vite 8 / Rolldown + `hermesc`.
  */
 import { resolve } from "node:path";
 import type { NativePlatform } from "../native-resolution.ts";
-export { detectBundler, type BundlerKind } from "./detect-bundler.ts";
 import { buildNativeBundle } from "./hermes.ts";
 
 function readFlagValue(args: readonly string[], name: string): string | undefined {

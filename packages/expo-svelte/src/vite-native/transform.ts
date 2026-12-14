@@ -311,7 +311,7 @@ function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): Sour
   return remapping(present.slice().reverse(), () => null) as SourceMapInput;
 }
 
-function assertWorkletsReadNoState(filename: string, code: string, runes: boolean): void {
+function assertWorkletsReadNoState(filename: string, code: string, runes: boolean, rawSource = "", appRunes = true): void {
   if (!/["']worklet["']/.test(code)) return;
   const state = new Set<string>();
   let reached = false;
@@ -327,12 +327,15 @@ function assertWorkletsReadNoState(filename: string, code: string, runes: boolea
   if (!reached) return;
   const names = [...state].map((name) => `\`${name}\``).join(", ");
   const what = names ? `${names}, which Svelte compiled into reactive state` : "reactive state (Svelte's runtime, `$`)";
+  const advice = runes
+    ? "State in runes mode is `$state`, `$derived` and props: copy the value into a shared value (`createSharedValue`) on the JavaScript side and read that in the worklet."
+    : /runes\s*=\s*\{\s*false\s*\}/.test(rawSource)
+      ? "This component opted out with `runes={false}`: remove it or use `<svelte:options runes />` so a `const` shared value stays a plain constant."
+      : !appRunes
+        ? "The app sets `runes: false`, so Svelte inferred legacy mode for this file: add `<svelte:options runes />` so a `const` shared value stays a plain constant."
+        : "Put the component in runes mode with `<svelte:options runes />`: there a `const` shared value stays a plain constant.";
   throw new Error(
-    `${filename}: a worklet reads ${what}. A worklet runs on the UI runtime, which has no Svelte, so it cannot read state; on the device it would throw "Tried to synchronously call a Remote Function" when the screen mounts. ${
-      runes
-        ? "State in runes mode is `$state`, `$derived` and props: copy the value into a shared value (`createSharedValue`) on the JavaScript side and read that in the worklet."
-        : "Put the component in runes mode with `<svelte:options runes />`: there a `const` shared value stays a plain constant."
-    }`,
+    `${filename}: a worklet reads ${what}. A worklet runs on the UI runtime, which has no Svelte, so it cannot read state; on the device it would throw "Tried to synchronously call a Remote Function" when the screen mounts. ${advice}`,
   );
 }
 
@@ -551,7 +554,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             throw new Error(`${id}: use native style props; browser CSS is not supported`);
           }
           code = compiled.js.code;
-          assertWorkletsReadNoState(id, code, compiled.metadata.runes);
+          assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
           strippedIds.add(id);
           return { code, map: composeMaps(maps) as never, moduleType: "js" as const };

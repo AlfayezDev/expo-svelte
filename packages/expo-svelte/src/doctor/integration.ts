@@ -8,7 +8,6 @@ import { readJson } from "./resolve.ts";
  */
 export type Finding = { state: "found" | "removed" | "absent" | "unclear" | "no-file"; file?: string; name?: string };
 
-const METRO_FILES = ["metro.config.js", "metro.config.cjs", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"];
 const VITE_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"];
 const APP_CONFIG_FILES = ["app.config.ts", "app.config.js", "app.config.cjs", "app.config.mjs", "app.config.mts", "app.config.cts"];
 
@@ -19,15 +18,7 @@ export function withoutJsComments(text: string): string {
 
 const firstExisting = (root: string, names: string[]) => names.find((name) => existsSync(join(root, name)));
 
-/** Whether the app's Metro config uses `withExpoSvelte` (from `<library>/metro`). */
-export function metroFinding(appRoot: string): Finding {
-  const file = firstExisting(appRoot, METRO_FILES);
-  if (!file) return { state: "no-file" };
-  const code = withoutJsComments(readFileSync(join(appRoot, file), "utf8"));
-  return { state: /\bwithExpoSvelte\b/.test(code) ? "found" : "unclear", file };
-}
-
-/** Whether the app's Vite config uses `expoSvelte` (from `<library>/vite`), enabling zero-Metro Vite 8 bundling. */
+/** Whether the app's Vite config uses `expoSvelte` (from `<library>/vite`). */
 export function viteFinding(appRoot: string): Finding {
   const file = firstExisting(appRoot, VITE_FILES);
   if (!file) return { state: "no-file" };

@@ -61,6 +61,9 @@ export type UserViteNativeConfig = {
   runes?: boolean;
   async?: boolean;
   variant?: string;
+  stubbedPackages?: readonly string[];
+  stubbedFiles?: readonly string[];
+  stubbedDirectories?: readonly string[];
   alias: Record<string, string>;
   define: Record<string, string>;
 };
@@ -170,18 +173,32 @@ export async function loadUserViteNativeConfig(
       let runes: boolean | undefined;
       let asyncMode: boolean | undefined;
       let variant: string | undefined;
+      let stubbedPackages: readonly string[] | undefined;
+      let stubbedFiles: readonly string[] | undefined;
+      let stubbedDirectories: readonly string[] | undefined;
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
-        const opts = plugin._expoSvelteOptions as { css?: string; runes?: boolean; async?: boolean; variant?: string } | undefined;
+        const opts = plugin._expoSvelteOptions as {
+          css?: string;
+          runes?: boolean;
+          async?: boolean;
+          variant?: string;
+          stubbedPackages?: readonly string[];
+          stubbedFiles?: readonly string[];
+          stubbedDirectories?: readonly string[];
+        } | undefined;
         if (opts && typeof opts === "object") {
           if (opts.css !== undefined) css = opts.css;
           if (opts.runes !== undefined) runes = opts.runes;
           if (opts.async !== undefined) asyncMode = opts.async;
           if (opts.variant !== undefined) variant = opts.variant;
+          if (opts.stubbedPackages !== undefined) stubbedPackages = opts.stubbedPackages;
+          if (opts.stubbedFiles !== undefined) stubbedFiles = opts.stubbedFiles;
+          if (opts.stubbedDirectories !== undefined) stubbedDirectories = opts.stubbedDirectories;
         }
       }
 
-      return { css, runes, async: asyncMode, variant, alias, define };
+      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, alias, define };
     });
   } catch {
     return empty;

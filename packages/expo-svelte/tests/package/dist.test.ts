@@ -50,15 +50,21 @@ describe("dist/node holds the Node-side code and none of the React Native runtim
   const inlined = (name: string) => [...readFileSync(join(outputDirectory, name), "utf8").matchAll(/^\/\/ (src\/\S+)$/gm)].map((match) => match[1]);
 
   test("every file is built from the files of src/ and nothing else", () => {
+    const allModules = new Set<string>();
+    for (const file of filesUnder(outputDirectory)) {
+      const modules = inlined(file);
+      for (const m of modules) allModules.add(m);
+      expect(modules.filter((module) => !/^src\/.+\.ts$/.test(module)), file).toEqual([]);
+    }
     for (const entry of entries) {
-      const modules = inlined(`${entry.name}${extensionOf(entry.format)}`);
-      if (entry.name !== "routes") expect(modules).toContain(entry.source);
-      expect(modules.filter((module) => !/^src\/.+\.ts$/.test(module))).toEqual([]);
+      if (entry.name !== "routes") expect(allModules.has(entry.source), entry.source).toBe(true);
     }
   });
 
-  test("none of them reaches the Fabric host, the components or a Svelte file: those are Metro's and stay TypeScript", () => {
-    for (const entry of entries) expect(inlined(`${entry.name}${extensionOf(entry.format)}`).filter((module) => /^src\/(fabric|components|gestures|updates)\/|\.svelte/.test(module))).toEqual([]);
+  test("none of them reaches the Fabric host, the components or a Svelte file: those stay TypeScript for the native bundler", () => {
+    for (const file of filesUnder(outputDirectory)) {
+      expect(inlined(file).filter((module) => /^src\/(fabric|components|gestures|updates)\/|\.svelte/.test(module)), file).toEqual([]);
+    }
   });
 
   test("a CommonJS file has no import.meta (the build replaces it with the module's own __filename and __dirname)", () => {

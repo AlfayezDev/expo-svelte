@@ -80,56 +80,32 @@ After every upgrade of Expo Svelte, run `pnpm exec expo-svelte init` again: it r
 
 The view libraries Expo Svelte carries (`lottie-react-native`, `react-native-maps`, `react-native-pdf` and `react-native-video` among them) are patched in the library's own copies, so there is nothing to declare for them: see [Native views](native-views#patches).
 
-## metro.config.cjs
-
-```js
-/// file: metro.config.cjs
-const { getDefaultConfig } = require('expo/metro-config');
-const { withExpoSvelte } = require('expo-svelte/metro');
-
-module.exports = withExpoSvelte(getDefaultConfig(__dirname));
-```
-
-`withExpoSvelte(config, options?)` adds the Svelte compiler, the route table and the remote functions to Expo's Metro config. No `babel.config.js` is needed. Its options:
-
-| Option | Default | What it does |
-| --- | --- | --- |
-| `runes` | `true` | Compile every component of the app in runes mode. Set `false` while you migrate legacy components: Svelte then decides per file. |
-| `async` | `false` | Experimental. Compile every Svelte file with Svelte's async mode, which [`router.prepare`](routing#preparing-a-screen-experimental) needs and which allows `await` in `$derived`, in the markup and at the top of a component. See [Preparing a screen](routing#preparing-a-screen-experimental) for what changes. |
-| `syncRoutes` | `true` when `src/routes` exists | Write the route table when Metro starts, and again when a route file changes. |
-| `stubbedPackages` | `[]` | Packages this build doesn't link. Importing one gives a module that throws when used. |
-| `libraries` | the app's config | The [libraries](#libraries) the app turns on. Metro reads them from your Expo config, so you don't set this. The ones that are off resolve to a stub that says how to turn them on. |
-| `css` | none | Your CSS file, relative to the project (`'src/global.css'`): its classes, Tailwind's included, become the styles of `class`. See [Classes](styling#classes). |
-
 ## vite.config.ts
 
-SvelteKit's plugin is replaced by Expo Svelte's, which wraps it. What you passed to `sveltekit()` becomes `kit`, and the config becomes a function of the mode:
+Expo Svelte bundles natively with Vite 8 (Rolldown + Hermes) with no `metro.config.cjs` or `babel.config.js` required. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
 
 ```ts
 /// file: vite.config.ts
-import adapter from '@sveltejs/adapter-auto';
+import { sveltekit } from '@sveltejs/kit/vite';
 import { expoSvelte } from 'expo-svelte/vite';
 import { defineConfig } from 'vite';
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
 	plugins: [
-		expoSvelte({
-			target: mode === 'native' ? 'native' : 'web',
-			kit: {
-				// what you passed to sveltekit(), as it was
-				adapter: adapter()
-			}
-		})
+		sveltekit(),
+		expoSvelte()
 	]
-}));
+});
 ```
 
-| Option | What it does |
-| --- | --- |
-| `target` | `'web'` (the default) is SvelteKit's plugin, plus what keeps the `.mobile.svelte` files out of the web build. `'native'` is for exporting the native bundle through Vite; you normally don't need it. |
-| `kit` | SvelteKit's options, as you passed them to `sveltekit()`. |
-| `runes` | As for Metro. Set the same value in both, so a shared component means the same thing on both targets. |
-| `async` | As for Metro (experimental). On the web target it is added to the compiler options you gave `kit`, under yours. |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `css` | none | Your CSS file, relative to the project (`'src/global.css'`): its classes, Tailwind's included, become the styles of `class`. See [Classes](styling#classes). |
+| `runes` | `true` | Compile every component of the app in runes mode. Set `false` while you migrate legacy components: Svelte then decides per file. |
+| `async` | `false` | Experimental. Compile every Svelte file with Svelte's async mode, which [`router.prepare`](routing#preparing-a-screen-experimental) needs and which allows `await` in `$derived`, in the markup and at the top of a component. See [Preparing a screen](routing#preparing-a-screen-experimental) for what changes. |
+| `variant` | `APP_VARIANT` or `'app'` | The variant whose route and class tables the native build writes. |
+| `stubbedPackages` | `[]` | Packages this build doesn't link. Importing one gives a module that throws when used. |
+| `kit` | auto-detected | Optional wrapper mode: pass SvelteKit's options here instead of listing `sveltekit()` separately. |
 
 ## tsconfig.json
 

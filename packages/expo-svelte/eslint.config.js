@@ -17,4 +17,8 @@ export default defineConfig(
     files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
     languageOptions: { parserOptions: { parser: ts.parser } },
   },
+  {
+    files: ["tests/components/fixtures/html-*.svelte"],
+    rules: { "svelte/no-navigation-without-resolve": "off" },
+  },
 );

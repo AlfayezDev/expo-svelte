@@ -4,7 +4,6 @@ export type { Capabilities, LocationCapability, PushCapability } from "./capabil
 import { type Libraries, type LibraryLinks, type LibrariesOption } from "./libraries.js";
 export type { LibrariesOption, LibraryOptions } from "./libraries.js";
 import { type RemoteHostConfig } from "./remote/host.js";
-import { type BundlerKind } from "./vite-native/detect-bundler.js";
 export type ViewRecycling = {
     view?: boolean;
     text?: boolean;
@@ -80,11 +79,6 @@ export type ExpoSvelteOptions = {
      * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
      */
     sodiumEnabled?: boolean;
-    /**
-     * Native JavaScript bundler for release Android Gradle and Xcode builds: `"vite"` (Vite 8 / Rolldown + hermesc via `expo-svelte bundle`)
-     * or `"metro"`. Auto-detects `"vite"` when `metro.config.*` is absent and `vite.config.*` uses `expoSvelte`.
-     */
-    bundler?: BundlerKind;
 };
 /**
  * The Android build is headless: no React host, so native boot is trimmed. AndroidX `EmojiCompatInitializer` is removed,

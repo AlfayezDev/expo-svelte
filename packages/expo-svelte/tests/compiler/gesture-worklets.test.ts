@@ -2,39 +2,45 @@ import { test, expect, spyOn } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Plugin } from "esbuild";
-import generate from "@babel/generator";
 import { closureEntries } from "../../src/gestures/closure.ts";
-import { transform } from "../../src/transformer.ts";
+import { resolveNativeOptions } from "../../src/vite-native/options.ts";
+import { createNativeTransformPlugins } from "../../src/vite-native/transform.ts";
 import { load, settle, callsOf } from "../gestures/support/harness.ts";
 
 /**
- * The real toolchain: `.svelte` fixtures go through `src/transformer.ts` (Svelte's compile, then Metro's Babel transformer with
- * the worklets plugin), the code that comes out runs in the host bundle, and so does the guards module, transformed too so that
- * its "is the worklets plugin on" probe sees what it sees in an app.
+ * The real Vite native toolchain: `.svelte` fixtures and `guards.ts` go through `createNativeTransformPlugins`
+ * (Svelte compile + vendored Worklets plugin), and the ESM code that comes out runs in the host bundle.
  */
 const projectRoot = new URL("../../../../apps/qa", import.meta.url).pathname;
 const outputs = new Map<string, string>();
+const transformPlugins = createNativeTransformPlugins(
+  resolveNativeOptions({ root: projectRoot, platform: "android", dev: true, resetCache: true }),
+).plugins;
 
-function babelled(): Plugin {
+function viteTransformed(): Plugin {
   const run = async (path: string) => {
-    const src = await readFile(path, "utf8");
-    const output = transform({ filename: path, src, options: { dev: true, platform: "android", projectRoot, minify: false, inlineRequires: false, customTransformOptions: {} } } as never) as { ast: object };
-    const code = (generate as unknown as { default?: typeof generate }).default?.(output.ast as never).code ?? (generate as unknown as (ast: object) => { code: string })(output.ast).code;
+    let code = await readFile(path, "utf8");
+    for (const plugin of transformPlugins) {
+      const hook = typeof plugin.transform === "function" ? plugin.transform : plugin.transform?.handler;
+      if (!hook) continue;
+      const res = await (hook as (code: string, id: string) => unknown)(code, path);
+      if (typeof res === "string") code = res;
+      else if (res && typeof res === "object" && "code" in res && typeof (res as { code?: unknown }).code === "string") {
+        code = (res as { code: string }).code;
+      }
+    }
     outputs.set(path.replace(/.*\//, ""), code);
-    // Babel's output is CommonJS; esbuild reads a `.ts` file of this package as ESM, so the module is wrapped and its exports re-exported by name.
-    const names = [...new Set([...code.matchAll(/^exports\.(\w+) = /gm)].map((match) => match[1] as string))];
-    const wrapped = `const exports = {}; const module = { exports };\n(function (exports, module) {\n${code.replaceAll("$RefreshReg$", "(() => {})")}\n})(exports, module);\n${names.map((name) => name === "default" ? "export default exports.default;" : `export const ${name} = exports.${name};`).join("\n")}`;
-    return { contents: wrapped, loader: "js" as const, resolveDir: dirname(path) };
+    return { contents: code, loader: path.endsWith(".ts") ? ("ts" as const) : ("js" as const), resolveDir: dirname(path) };
   };
   return {
-    name: "babelled",
+    name: "vite-transformed",
     setup(builder) {
       builder.onLoad({ filter: /gesture-worklets-[a-z]+\.svelte$/ }, ({ path }) => run(path));
       builder.onLoad({ filter: /src\/gestures\/guards\.ts$/ }, ({ path }) => run(path));
     },
   };
 }
-const start = (fixture: string, props: Record<string, unknown> = {}) => load({ fixture, fixtures: resolve(import.meta.dirname, "fixtures"), plugins: [babelled()] }).then((m) => ({ m, run: () => m.startSurface(91, m.Fixture, props) }));
+const start = (fixture: string, props: Record<string, unknown> = {}) => load({ fixture, fixtures: resolve(import.meta.dirname, "fixtures"), plugins: [viteTransformed()] }).then((m) => ({ m, run: () => m.startSurface(91, m.Fixture, props) }));
 
 test("an inline callback of a Gesture.X().onY(...) chain is workletized, and its closure holds exactly what it captured", async () => {
   const { m, run } = await start("gesture-worklets-ok.svelte");

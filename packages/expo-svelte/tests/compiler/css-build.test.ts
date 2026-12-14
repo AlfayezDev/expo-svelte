@@ -5,7 +5,7 @@ import { buildClasses, buildClassesSync, candidatesIn, candidatesOf, reportSkipp
 import type { ClassTable } from "../../src/css/table.ts";
 import { classesTableFile } from "../../src/variant.ts";
 import { cssProject, removeCssProjects, tailwindDirectory } from "../support/css-project.ts";
-import { until as waitFor } from "../support/metro.ts";
+import { until as waitFor } from "../support/watch.ts";
 
 // The build step of `class`: the class names the sources use, Tailwind (the app's own) compiling the app's CSS for them, the converter, and the
 // table file Metro serves as `expo-svelte/classes-table`.

@@ -111,12 +111,6 @@ describe("init in a fresh sv project", () => {
     expect(ignore.startsWith(readFileSync(join(fixture, ".gitignore"), "utf8"))).toBe(true);
   });
 
-  test("--bundler metro explicitly creates metro.config.cjs for legacy opt-in", () => {
-    const root = project();
-    expect(run(root, ["--bundler", "metro"]).status).toBe(0);
-    expect(readFileSync(join(root, "metro.config.cjs"), "utf8")).toContain("withExpoSvelte(getDefaultConfig(__dirname))");
-  });
-
   test("the first routes draw in the system's light or dark colours, and each screen is opaque, so a pushed one covers the one below it", () => {
     const root = project();
     run(root);
@@ -194,7 +188,7 @@ describe("init in a project that already has things", () => {
     const result = run(root);
     expect(result.status).toBe(1);
     expect(readFileSync(join(root, "metro.config.cjs"), "utf8")).toContain("require('expo/metro-config')");
-    expect(result.out).toContain("withExpoSvelte");
+    expect(result.out).toContain("Delete metro.config.cjs");
     expect(result.out).toContain("YOU");
     expect(readFileSync(join(root, "src/routes/+mobile.svelte"), "utf8")).toBe("<p>mine</p>\n");
     expect(existsSync(join(root, "src/routes/details/+mobile.svelte"))).toBe(false);

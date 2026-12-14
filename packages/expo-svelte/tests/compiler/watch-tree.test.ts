@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, appendFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { watchTree } from "../../src/watch-tree.ts";
-import { until as waitFor } from "../support/metro.ts";
+import { until as waitFor } from "../support/watch.ts";
 
 // A recursive `fs.watch` on Linux stops reporting a file once it is replaced by a rename (how sed -i, vim and many editors save); `watchTree`
 // keeps a watch per directory, which reports every change of an entry.

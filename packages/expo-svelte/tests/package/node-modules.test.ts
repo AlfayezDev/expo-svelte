@@ -1,20 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findPackage } from "../../src/doctor/resolve.ts";
 import { removedSpecifiers } from "./support/removed-entries.ts";
-import { packageRoot, repoRoot } from "../support/paths.ts";
+import { packageRoot } from "../support/paths.ts";
 import { copyStockSvelte } from "../support/stock-svelte.ts";
 
 // The package is installed by apps outside this repository, so its code runs from a `node_modules`, where Node refuses to load TypeScript
 // (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, Node 25 and 26). In this repository it works whatever is wrong, because the workspace link is
 // not under `node_modules`. So this packs the package the way `files` ships it, unpacks it into `node_modules/expo-svelte` of a scratch app
-// and loads every entry a Node process loads with plain `node` (no Bun, no loader): the command line, the Metro config and transformer, the Expo
-// config plugin (under both of its names) and Vite's config. Two more apps hold the same package: a native-only one, which has neither SvelteKit nor Vite
-// (it bundles with Metro and type-checks with svelte-check), and one in pnpm's default layout, where `@expo/metro-config` is only beside `expo`.
+// and loads every entry a Node process loads with plain `node` (no Bun, no loader): the command line, the Expo config plugin (under both
+// of its names), and Vite's config.
 const packageDirectory = packageRoot;
-const repositoryRoot = repoRoot;
 const fixture = join(import.meta.dirname, "fixtures/installed-app");
 const manifest = JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8")) as {
   dependencies: Record<string, string>;
@@ -27,8 +25,6 @@ const app = join(scratch, "app");
 const installed = join(app, "node_modules/expo-svelte");
 /** The native-only app: no `@sveltejs/kit`, no `vite`, and no app that is above it that has them. */
 const bare = join(scratch, "bare");
-/** An app in pnpm's default layout: `expo` is a link to a directory of its own, and `@expo/metro-config` is only in that directory's `node_modules`. */
-const strict = join(scratch, "strict");
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** What an install links at the top of an app's `node_modules`: the package's dependencies and the peers the app has, as real directories of this install. */
@@ -73,16 +69,6 @@ beforeAll(() => {
   // and the app's tsconfig names the others.
   install(bare, join(import.meta.dirname, "fixtures/bare-app"));
   for (const name of [...installedNames(optionalPeers), "expo-modules-core", "@types/react", "@types/node"]) link(name, bare);
-
-  // The default layout of pnpm: `node_modules/expo` is a link to a directory of its own, and the packages `expo` depends on are linked inside that directory and nowhere else.
-  install(strict);
-  const store = join(strict, "store/expo");
-  mkdirSync(join(store, "node_modules/@expo"), { recursive: true });
-  writeFileSync(join(store, "package.json"), JSON.stringify({ name: "expo", version: "57.0.30" }));
-  symlinkSync(findPackage("@expo/metro-config", packageDirectory)?.directory ?? "", join(store, "node_modules/@expo/metro-config"));
-  mkdirSync(join(strict, "node_modules"), { recursive: true });
-  symlinkSync(store, join(strict, "node_modules/expo"));
-  for (const name of installedNames(["expo"])) link(name, strict);
 });
 
 /** Replaces the link to this repository's Svelte by a copy of it as published (its compiler unpatched), with the dependencies it links in `into`. */
@@ -115,7 +101,7 @@ function probe(file: string, cwd = app): Record<string, unknown> {
 
 describe("the package as it is packed", () => {
   test("ships the built JavaScript next to the sources, and the bin points at it", () => {
-    for (const file of ["cli.js", "expo.cjs", "lower.js", "metro.cjs", "push-server.js", "routes.js", "transformer.cjs", "vite.js"]) expect([file, existsSync(join(installed, "dist/node", file))]).toEqual([file, true]);
+    for (const file of ["cli.js", "expo.cjs", "lower.js", "push-server.js", "routes.js", "vite.js"]) expect([file, existsSync(join(installed, "dist/node", file))]).toEqual([file, true]);
     expect(existsSync(join(installed, "app.plugin.js"))).toBe(true);
     expect(existsSync(join(installed, "src/fabric/react-native-lite.ts"))).toBe(true);
     expect(JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).bin).toEqual({ "expo-svelte": "./dist/node/cli.js" });
@@ -152,98 +138,12 @@ describe("with plain node, from node_modules", () => {
     expect(result.stderr).not.toContain(NOT_TYPESCRIPT);
   });
 
-  test("expo-svelte/metro: require, withExpoSvelte on a minimal config, the route table written, the runtime files found in the package's src/", () => {
-    const result = probe("metro.cjs") as Record<string, string>;
-    expect(result.transformerPath).toBe(join(installed, "dist/node/transformer.cjs"));
-    expect(result.lite).toBe(join(installed, "src/fabric/react-native-lite.ts"));
-    expect(result.environment).toBe(join(installed, "src/environment.ts"));
-    expect(result.rendererStub).toBe(join(installed, "src/fabric/renderer-stub.ts"));
-    expect(result.initializeCore).toBe(join(installed, "src/init.ts"));
-    // `svelte/*` is resolved from the entry of the svelte the app installed.
-    expect(result.svelte).toBe(`${join(app, "node_modules/svelte/native-entry.js")}::svelte/internal/client`); // the app's own Svelte
-    // The fixture names no variant: the table is the library's default, `app`.
-    expect(result.routes).toBe(join(app, ".expo-svelte/routes.app.ts"));
-    expect(result.table).toContain("../src/routes/+mobile.svelte");
-    expect(result.entry).toContain("createFabricApp");
-  });
-
   test("control: the app's Svelte is the stock build, and its compiler refuses a transition directive on a custom renderer", () => {
     const refusals = ["TransitionDirective.js", "AnimateDirective.js"].map((file) => readFileSync(join(app, "node_modules/svelte/src/compiler/phases/2-analyze/visitors", file), "utf8").includes("incompatible_with_custom_renderer"));
     expect(refusals).toEqual([true, true]);
     const result = run(["-e", `const { compile } = require(${JSON.stringify(join(app, "node_modules/svelte/src/compiler/index.js"))}); compile("<native-view in:fade></native-view>", { generate: "client", experimental: { customRenderer: "expo-svelte/renderer" } });`]);
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain("not compatible with `customRenderer`");
-  });
-
-  test("expo-svelte/transformer compiles in:, out:, transition: and animate: with that stock Svelte: its hook removes the refusals as the compiler loads", () => {
-    const script = join(app, "directives.cjs");
-    writeFileSync(
-      script,
-      `const transformer = require(require.resolve("expo-svelte/transformer"));
-const options = { dev: false, projectRoot: process.cwd(), platform: "android", hot: false, inlineRequires: false, minify: false, type: "module", unstable_transformProfile: "default", publicPath: "/assets", customTransformOptions: {} };
-const source = '<script lang="ts">import { fade, fly } from "svelte/transition"; import { flip } from "svelte/animate"; let items: number[] = $state([1]);</script>\\n<div in:fly out:fade></div><section transition:fade></section>{#each items as item (item)}<p animate:flip>{item}</p>{/each}\\n';
-const { traverseFast } = require("@babel/types");
-const { ast } = transformer.transform({ filename: process.cwd() + "/src/Directives.svelte", src: source, options, plugins: [] });
-const names = new Set();
-traverseFast(ast, (node) => { if (node.type === "MemberExpression" && node.property && node.property.name) names.add(node.property.name); });
-console.log(JSON.stringify({ transition: names.has("transition"), animation: names.has("animation") }));
-`,
-    );
-    const result = run([script]);
-    expect(result.stderr + result.exitCode).toMatch(/0$/);
-    expect(JSON.parse(result.stdout.trim().split("\n").pop() ?? "")).toEqual({ transition: true, animation: true });
-  });
-
-  test("on a Node without module.registerHooks the transformer says what it needs instead of failing on the directive", () => {
-    const preload = join(app, "no-hooks.cjs");
-    writeFileSync(preload, 'delete require("node:module").registerHooks;\n');
-    const script = join(app, "no-hooks-probe.cjs");
-    writeFileSync(
-      script,
-      `const transformer = require(require.resolve("expo-svelte/transformer"));
-const options = { dev: false, projectRoot: process.cwd(), platform: "android", hot: false, inlineRequires: false, minify: false, type: "module", unstable_transformProfile: "default", publicPath: "/assets", customTransformOptions: {} };
-try { transformer.transform({ filename: process.cwd() + "/src/Plain.svelte", src: "<native-view in:fade></native-view>", options, plugins: [] }); console.log("compiled"); } catch (error) { console.log(error.message); }
-`,
-    );
-    const result = run(["-r", preload, script]);
-    expect(result.stdout).toContain("module.registerHooks");
-    expect(result.stdout).toContain(`Node ${process.version.startsWith("v") ? "v" : ""}`);
-    expect(result.stdout).toContain("22.15");
-  });
-
-  test("expo-svelte/transformer: the path Metro's worker requires compiles a .svelte file and a remote module", () => {
-    const result = probe("transformer.cjs") as { exports: string[]; svelteImports: string[]; svelteModule: string[]; remote: string; modes: Record<string, string>; cacheKey: string; resolvedFrom: string };
-    expect(result.resolvedFrom).toBe(join(installed, "dist/node/transformer.cjs"));
-    expect(result.exports).toEqual(["getCacheKey", "sourceOf", "transform", "upstreamTransformerPath"]);
-    // A `.svelte.ts` module at the path an install puts the library's own (`router.svelte.ts`, `insets.svelte.ts`) at: compiled by Svelte as JavaScript.
-    expect(result.svelteModule).toContain("svelte/internal/client");
-    expect(result.svelteImports).toContain("expo-svelte/renderer");
-    expect(result.svelteImports).toContain("svelte/internal/client");
-    expect(result.svelteImports).toContain("svelte/transition");
-    expect(result.remote).toContain("expo-svelte/remote/runtime");
-    expect(result.cacheKey).toMatch(/^[0-9a-f]{64}$/);
-    // Runes mode by default (D17): the app's components and the library's own, at the path an install puts them at; a Svelte library below node_modules keeps Svelte's own default.
-    expect(result.modes).toEqual({
-      app: "runes",
-      library: "legacy",
-      legacyLibrary: "legacy",
-      legacyApp: "error: legacy_export_invalid",
-      own: "runes",
-    });
-  });
-
-  test("expo-svelte/transformer with withExpoSvelte(config, { async: true }): the built transformer compiles every Svelte file with Svelte's async mode, and without the option none", () => {
-    type Mode = { env: string | null; app: boolean; library: boolean; own: boolean; awaitedModule: string; cacheKey: string };
-    const { asyncMode } = probe("transformer.cjs") as { asyncMode: Record<"default" | "on" | "off", Mode> };
-    // With the option the environment says so, and the component's compiled code imports the flag: the app's, a library's below node_modules and the package's own.
-    expect(asyncMode.on).toMatchObject({ env: "1", app: true, library: true, own: true, awaitedModule: "compiles" });
-    // Without it, and with `async: false`, nothing imports the flag, and `await` in a Svelte module is the compiler's error.
-    for (const off of [asyncMode.default, asyncMode.off]) expect(off).toMatchObject({ app: false, library: false, own: false, awaitedModule: "error: experimental_async" });
-    expect([asyncMode.default.env, asyncMode.off.env]).toEqual([null, "0"]);
-    // Metro's cache key follows the option: an app that turns it on never reads components cached without it.
-    expect(asyncMode.on.cacheKey).toMatch(/^[0-9a-f]{64}$/);
-    expect(asyncMode.on.cacheKey).not.toBe(asyncMode.default.cacheKey);
-    expect(asyncMode.off.cacheKey).toBe(asyncMode.default.cacheKey);
   });
 
   test("the bare package name and expo-svelte/app.plugin: @expo/config-plugins loads the config plugin by each and runs it; expo-svelte/expo, removed in 0.4.0-rc.7, is not found", () => {
@@ -266,7 +166,7 @@ try { transformer.transform({ filename: process.cwd() + "/src/Plain.svelte", src
   test("the paths 0.4.0-rc.7 removed are not exported by the installed package: Node refuses each, and still resolves the entries that stay", () => {
     const resolveFrom = (specifier: string) => run(["-e", `try { console.log(require.resolve(${JSON.stringify(specifier)})); } catch (error) { console.log(error.code); }`]).stdout.trim();
     for (const specifier of removedSpecifiers) expect([specifier, resolveFrom(specifier)]).toEqual([specifier, "ERR_PACKAGE_PATH_NOT_EXPORTED"]);
-    for (const [specifier, file] of [["expo-svelte/app.plugin", "app.plugin.js"], ["expo-svelte/app.plugin.js", "app.plugin.js"], ["expo-svelte/metro", "dist/node/metro.cjs"], ["expo-svelte/package.json", "package.json"]])
+    for (const [specifier, file] of [["expo-svelte/app.plugin", "app.plugin.js"], ["expo-svelte/app.plugin.js", "app.plugin.js"], ["expo-svelte/vite", "dist/node/vite.js"], ["expo-svelte/package.json", "package.json"]])
       expect([specifier, resolveFrom(specifier)]).toEqual([specifier, join(installed, file)]);
   });
 
@@ -295,30 +195,6 @@ try { transformer.transform({ filename: process.cwd() + "/src/Plain.svelte", src
   });
 });
 
-describe("in pnpm's default layout, where @expo/metro-config is only beside expo", () => {
-  test("control: from the app, and from the package, a plain require cannot find it", () => {
-    const fromApp = run(["-e", 'require("@expo/metro-config/babel-transformer")'], strict);
-    expect(fromApp.exitCode).not.toBe(0);
-    expect(fromApp.stderr).toContain("Cannot find module '@expo/metro-config/babel-transformer'");
-    const fromPackage = run(["-e", 'require("module").createRequire(process.cwd() + "/node_modules/expo-svelte/package.json")("@expo/metro-config/babel-transformer")'], strict);
-    expect(fromPackage.exitCode).not.toBe(0);
-  });
-
-  test("the transformer finds it through expo, whose directory is the only one that holds it", () => {
-    const result = probe("transformer.cjs", strict) as { cacheKey: string; svelteImports: string[] };
-    expect(result.cacheKey).toMatch(/^[0-9a-f]{64}$/);
-    expect(result.svelteImports).toContain("svelte/internal/client");
-    const path = run(["-e", 'console.log(require("expo-svelte/transformer").upstreamTransformerPath())'], strict).stdout.trim();
-    expect(path).toBe(join(findPackage("@expo/metro-config", packageDirectory)?.directory ?? "", "build/babel-transformer.js"));
-  });
-
-  test("without expo it says so, by name", () => {
-    const result = run(["-e", 'try { require("expo-svelte/transformer").upstreamTransformerPath(["/nonexistent"]); } catch (error) { console.log(error.message); }'], strict);
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("needs `expo`");
-  });
-});
-
 describe("an app that builds for native only: no @sveltejs/kit, no vite", () => {
   const bareInstalled = join(bare, "node_modules/expo-svelte");
 
@@ -329,25 +205,6 @@ describe("an app that builds for native only: no @sveltejs/kit, no vite", () => 
       const fromPackage = run(["-e", `require("module").createRequire(${JSON.stringify(`${bareInstalled}/package.json`)}).resolve(${JSON.stringify(`${name}/package.json`)})`], bare);
       expect([name, fromPackage.exitCode === 0]).toEqual([name, false]);
     }
-  });
-
-  test("the Metro integration and the transformer load, resolve and compile; what needs SvelteKit names it", () => {
-    const result = probe("probe-metro.cjs", bare) as {
-      routes: string; ordinary: string; vendored: string; kitFromRuntime: string; kitInternal: string; svelteImports: string[]; remoteModule: string; cacheKey: string;
-    };
-    expect(result.routes).toBe(join(bare, ".expo-svelte/routes.app.ts"));
-    expect(result.ordinary).toBe(`${bare}/src/a.ts::react-native-screens`);
-    // A package the library carries is the library's copy for the app (and for every library of it), whether or not the app has one of that name.
-    expect(result.vendored).toBe(`${bare}/src/a.ts::${join(bareInstalled, "vendor/react-native-reanimated/src/updateProps")}`);
-    expect(result.svelteImports).toContain("svelte/internal/client");
-    expect(result.cacheKey).toMatch(/^[0-9a-f]{64}$/);
-    // The runtime's imports of SvelteKit's files, and a remote function module, are what need it.
-    for (const message of [result.kitFromRuntime, result.kitInternal]) {
-      expect(message).toContain("`@sveltejs/kit`, which is not installed");
-      expect(message).toContain("pnpm add @sveltejs/kit@3.4.0");
-    }
-    expect(result.remoteModule).toContain("api.remote.ts is a remote function module");
-    expect(result.remoteModule).toContain("needs `@sveltejs/kit`, which is not installed");
   });
 
   test("the Vite plugin's native target loads and works; its web target says SvelteKit is missing", () => {
@@ -365,41 +222,14 @@ describe("an app that builds for native only: no @sveltejs/kit, no vite", () => 
     expect(existsSync(join(bare, ".expo-svelte/routes.app.ts"))).toBe(true);
   });
 
-  test("expo-svelte doctor skips them: nothing about SvelteKit or Vite fails", () => {
+  test("expo-svelte doctor skips optional peers when absent: nothing about SvelteKit fails", () => {
     const result = run([join(bareInstalled, "dist/node/cli.js"), "doctor", "--json"], bare);
     const report = JSON.parse(result.stdout) as { checks: { group: string; status: string; message: string }[] };
     const skipped = report.checks.find((check) => check.message.startsWith("optional peer dependencies not installed"));
     expect(skipped?.message).toContain("@sveltejs/kit");
-    expect(skipped?.message).toMatch(/\bvite\b/);
-    expect(report.checks.filter((check) => check.status === "fail" && /@sveltejs\/kit|\bvite\b/.test(check.message))).toEqual([]);
+    expect(report.checks.filter((check) => check.status === "fail" && /@sveltejs\/kit/.test(check.message))).toEqual([]);
     expect(report.checks.find((check) => check.message.includes("@sveltejs/kit@3.5.2: @sveltejs/kit is not installed (optional)"))?.status).toBe("skip");
   });
-
-  test("Metro bundles a minimal app for Android: the page, the library's own .svelte.ts modules from node_modules, hermes-intl, and nothing of SvelteKit or Vite", () => {
-    const expo = findPackage("expo", packageDirectory)?.directory ?? "";
-    const output = join(scratch, "bundle");
-    mkdirSync(join(output, "assets"), { recursive: true });
-    const sync = run([join(bareInstalled, "dist/node/cli.js"), "sync"], bare);
-    expect(sync.stderr + sync.exitCode).toMatch(/0$/);
-    // `bun test` sets NODE_ENV=test, which Metro's transform cache is not keyed by: a production bundle, with a cache of its own. The packages are linked from this repository's
-    // install, which is not under the app, so Metro is told to read it (a real install has them below the app).
-    const env = { CI: "1", EXPO_NO_TELEMETRY: "1", NODE_ENV: "production", TMPDIR: mkdtempSync(join(scratch, "metro-")), EXPO_SVELTE_TEST_PACKAGES: join(realpathSync(repositoryRoot), "node_modules") };
-    const bundle = join(output, "index.android.bundle");
-    const done = run([join(expo, "bin/cli"), "export:embed", "--platform", "android", "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", bundle, "--sourcemap-output", `${bundle}.map`, "--assets-dest", join(output, "assets")], bare, env);
-    expect(done.stderr + done.stdout + done.exitCode).toMatch(/0$/);
-    // The source map names the modules from the project root.
-    // (Metro 0.87 writes an indexed map, `sections` of maps, where 0.84 wrote one.)
-    const map = JSON.parse(readFileSync(`${bundle}.map`, "utf8")) as { sources?: string[]; sections?: { map: { sources: string[] } }[] };
-    const sources = map.sources ?? map.sections?.flatMap((section) => section.map.sources) ?? [];
-    expect(sources.length, `the source map has ${Object.keys(map).join(", ")}`).toBeGreaterThan(0);
-    const has = (pattern: RegExp) => sources.some((source) => pattern.test(source));
-    expect(has(/^\/src\/routes\/\+mobile\.svelte$/)).toBe(true);
-    expect(has(/^\/\.expo-svelte\/routes\.app\.ts$/)).toBe(true);
-    expect(has(/node_modules\/expo-svelte\/src\/router\.svelte\.ts$/)).toBe(true);
-    expect(has(/node_modules\/expo-svelte\/src\/insets\.svelte\.ts$/)).toBe(true);
-    expect(has(/hermes-intl\//)).toBe(true);
-    expect(sources.filter((source) => /@sveltejs\/kit|\/vite\//.test(source))).toEqual([]);
-  }, 240_000);
 
   test("svelte-check passes on an app that declares nothing of the library's: the package is in node_modules, its source is checked with the app's, and a mistake is still reported", () => {
     const check = findPackage("svelte-check", packageDirectory)?.directory ?? "";

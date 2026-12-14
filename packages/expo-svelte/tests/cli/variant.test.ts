@@ -3,23 +3,21 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { withPlugins } from "@expo/config-plugins";
 import { syncNative } from "../../src/build.ts";
+import { buildClasses } from "../../src/css/build.ts";
 import expoPlugin from "../../src/expo.ts";
-import { closeWatchers, withExpoSvelte } from "../../src/metro.ts";
 import { expoSvelte } from "../../src/vite.ts";
 import { DEFAULT_VARIANT, routesTableFile, variantName } from "../../src/variant.ts";
 import { cssProject, removeCssProjects } from "../support/css-project.ts";
-import { fakeConfig } from "../support/metro.ts";
 import { type Project, createProject } from "../support/project.ts";
 
 /**
  * An app that has variants of its own, and a default of its own (the QA app's is `qa`), says so to the plugins instead of setting `APP_VARIANT` from a config that every
- * tool importing it would inherit: `variant` is an option of the Expo plugin, of the Vite plugin and of Metro's `withExpoSvelte`. Without it the variant is
+ * tool importing it would inherit: `variant` is an option of the Expo plugin, the Vite plugin, and the CSS builder. Without it the variant is
  * `APP_VARIANT`, and `app` when that is empty or unset. Every tool that writes a table per variant follows that one rule.
  */
 const saved = process.env.APP_VARIANT;
 const projects: Project[] = [];
 afterEach(() => {
-  closeWatchers();
   if (saved === undefined) delete process.env.APP_VARIANT; else process.env.APP_VARIANT = saved;
   for (const project of projects.splice(0)) project.remove();
 });
@@ -50,8 +48,7 @@ const entryPoints: { name: string; prefix: string; root?: () => string; run(root
       await plugin.buildStart();
     },
   },
-  { name: "Metro's withExpoSvelte (the route table)", prefix: "routes.", run: (root, variant) => { withExpoSvelte(fakeConfig(root), variant ? { variant } : {}); } },
-  { name: "Metro's withExpoSvelte (the class table)", prefix: "classes.", root: cssProject, run: (root, variant) => { withExpoSvelte(fakeConfig(root), { css: "src/global.css", ...(variant ? { variant } : {}) }); } },
+  { name: "buildClasses (the class table)", prefix: "classes.", root: cssProject, async run(root, variant) { await buildClasses({ root, css: "src/global.css", variant: variant ?? variantName() }); } },
 ];
 
 test("the variant of an app that names none is app, and an empty APP_VARIANT is none", () => {

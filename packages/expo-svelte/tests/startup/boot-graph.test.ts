@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { lowerPrimitives } from "../../src/lower.ts";
-import { INITIALIZE_CORE, LITE_ORIGINS, RENDERER_STUBS } from "../../src/metro.ts";
+import { INITIALIZE_CORE, LITE_ORIGINS, RENDERER_STUBS } from "../../src/native-resolution.ts";
 
 /**
  * Modules that cost the JavaScript thread before the first commit if anything evaluates them while the bundle loads, and what each

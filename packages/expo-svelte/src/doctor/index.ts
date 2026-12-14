@@ -12,7 +12,7 @@ const USAGE = `Usage: expo-svelte doctor [--json]
        expo-svelte doctor --server [--app <bundle id>] [--json]
 
 Checks, from the app's directory, that the setup the library needs is complete: Node and pnpm, the custom-renderer Svelte, the peer
-dependencies, the patches applied to the installed packages, and the app's Metro and Expo configs; and, when the app has push
+dependencies, the patches applied to the installed packages, and the app's Vite and Expo configs; and, when the app has push
 (capabilities.push), its push setup: the Google services file, the iOS entitlement and background mode, and a prebuild as new as the config. One
 line per check; the exit status is 1 when a required check fails.
 

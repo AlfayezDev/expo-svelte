@@ -86,10 +86,9 @@ describe("the Svelte this library needs", () => {
     expect(message).toContain(`pnpm add svelte@${requiredSvelte.version}`);
   });
 
-  test("the Metro integration, the transformer and the native Vite target check before they need the renderer", () => {
+  test("the Vite native transform and the native Vite target check before they need the renderer", () => {
     const source = (file: string) => readFileSync(resolve(packageRoot, "src", file), "utf8");
-    expect(source("metro.ts")).toContain('assertCustomRenderer("withExpoSvelte (expo-svelte/metro)")');
-    expect(source("transformer.ts")).toMatch(/requireCustomRenderer\(\);\s+const lowering = lowerWithMap\([^;]+;\s+const result = compiling\(\(\) => svelteCompiler\(\)\.compile\(/);
+    expect(source("vite-native/transform.ts")).toContain('assertCustomRenderer("The Vite native transformer of expo-svelte")');
     expect(source("vite.ts")).toContain("assertCustomRenderer(");
   });
 });

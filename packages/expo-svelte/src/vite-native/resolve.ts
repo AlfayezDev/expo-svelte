@@ -815,7 +815,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
           const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant });
           cachedClassesCode = readFileSync(built.file, "utf8");
         }
-        return cachedClassesCode ?? "export const classes = {};\n";
+        return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" as const } as never;
       }
       if (id.startsWith(VIRTUAL_STUB_PREFIX)) {
         return stubContents.get(id) ?? esmStubSource(id.slice(VIRTUAL_STUB_PREFIX.length), options.variant);

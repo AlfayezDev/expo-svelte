@@ -1,16 +1,19 @@
 /// <reference path="./kit/modules.d.ts" />
 import type { PluginOption } from "vite";
-import { type BundlerKind } from "./vite-native/detect-bundler.js";
 import type { sveltekit } from "@sveltejs/kit/vite";
 export type ExpoSvelteViteOptions = {
     target?: "web" | "native";
     platform?: "android" | "ios";
-    /** Native bundler backend (`"vite"` or `"metro"`). Defaults to `"vite"` when no `metro.config.*` is present. */
-    bundler?: BundlerKind;
     /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
     css?: string;
     /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
     variant?: string;
+    /** Packages replaced with runtime-throwing stubs in native bundles (e.g. for variant exclusions). */
+    stubbedPackages?: readonly string[];
+    /** Absolute file paths replaced with runtime-throwing stubs in native bundles. */
+    stubbedFiles?: readonly string[];
+    /** Absolute directory paths whose files are replaced with runtime-throwing stubs in native bundles. */
+    stubbedDirectories?: readonly string[];
     /**
      * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
      * so one `.svelte` file means the same in the browser and on the device.
