@@ -8,21 +8,14 @@ import {
   splitTop
 } from "./chunk-NWYXVPPQ.js";
 import {
-  classesTableFile,
-  unrefTimer,
-  watchTree
-} from "./chunk-VEMDTVCM.js";
-import {
-  packageRoot,
-  sourceFile
-} from "./chunk-VV3FTVYI.js";
+  classesTableFile
+} from "./chunk-N4LYWA6A.js";
 
 // src/css/build.ts
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 // src/css/convert.ts
 function combine(a, b) {
@@ -565,89 +558,6 @@ async function buildClasses(options) {
   built.set(file, { inputs: inputsOf(candidates, entry, result.stylesheets), result });
   return result;
 }
-function buildClassesSync(options) {
-  const root = resolve(options.root);
-  const entry = resolve(root, options.css);
-  const file = join(root, ".expo-svelte", classesTableFile(options.variant));
-  const previous = built.get(file);
-  const candidates = candidatesOf(root);
-  const inputs = existsSync(entry) ? inputsOf(candidates, entry, previous?.result.stylesheets ?? []) : "";
-  if (previous !== void 0 && previous.inputs === inputs && existsSync(file)) return { ...previous.result, changed: false };
-  const cli = process.versions.bun !== void 0 && import.meta.filename.endsWith(".ts") ? sourceFile("cli.ts") : join(packageRoot, "dist/node/cli.js");
-  const run = spawnSync(process.execPath, [cli, "css", options.css, "--variant", options.variant, "--json"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-  if (run.error) throw new Error(`expo-svelte: could not run the CSS build (${run.error.message})`, { cause: run.error });
-  if (run.status !== 0) throw new Error(run.stderr.trim() || `expo-svelte: the CSS build exited with ${run.status}`);
-  const result = JSON.parse(run.stdout);
-  built.set(file, { inputs: inputsOf(candidates, entry, result.stylesheets), result });
-  return result;
-}
-var reported = /* @__PURE__ */ new Set();
-function reportUnsupported(unsupported, development = process.env.NODE_ENV === "development") {
-  if (!development) return;
-  const before = reported.size;
-  for (const { className } of unsupported) reported.add(className);
-  if (reported.size === before) return;
-  const count = reported.size;
-  console.warn(`expo-svelte: ${count} ${count === 1 ? "class the sources mention is" : "classes the sources mention are"} not supported on native; a class that is used warns when it renders`);
-}
-var reportedSkipped = /* @__PURE__ */ new Set();
-function resetReports() {
-  reported.clear();
-  reportedSkipped.clear();
-}
-function reportSkipped(skipped) {
-  const fresh = skipped.filter((line) => !reportedSkipped.has(line));
-  if (fresh.length === 0) return;
-  for (const line of fresh) reportedSkipped.add(line);
-  console.warn(`expo-svelte: plugins and JS config do not apply on native: ${fresh.join(", ")} ${fresh.length === 1 ? "is" : "are"} ignored`);
-}
-function watchClasses(options, stylesheets = [], debounceMs = 100) {
-  const root = resolve(options.root);
-  const source = join(root, "src");
-  const watchers = /* @__PURE__ */ new Map();
-  let timer;
-  let running = Promise.resolve();
-  let closed = false;
-  const watchDirectory = (directory, recursive) => {
-    if (closed || watchers.has(directory) || !existsSync(directory)) return;
-    const watcher = watch(directory, { recursive }, schedule);
-    watcher.unref();
-    watchers.set(directory, watcher);
-  };
-  const followStylesheets = (files) => {
-    for (const directory of new Set(files.map((file) => dirname(file))))
-      if (!directory.split(sep).includes("node_modules") && relative(source, directory).startsWith("..")) watchDirectory(directory, false);
-  };
-  function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(rebuild, debounceMs);
-    unrefTimer(timer);
-  }
-  const rebuild = () => {
-    running = running.then(async () => {
-      if (closed) return;
-      try {
-        const result = await buildClasses(options);
-        reportSkipped(result.skipped);
-        reportUnsupported(result.unsupported);
-        followStylesheets(result.stylesheets);
-      } catch (error) {
-        console.error(error);
-      }
-    });
-  };
-  const tree = watchTree(source, schedule, { debounceMs: 0, skip: (name) => SKIPPED_DIRECTORIES.has(name) });
-  followStylesheets([resolve(root, options.css), ...stylesheets]);
-  return {
-    close() {
-      closed = true;
-      clearTimeout(timer);
-      tree.close();
-      for (const watcher of watchers.values()) watcher.close();
-      watchers.clear();
-    }
-  };
-}
 
 export {
   TAILWIND_VERSION,
@@ -655,10 +565,5 @@ export {
   candidatesIn,
   candidatesOf,
   unsupportedReasons,
-  buildClasses,
-  buildClassesSync,
-  reportUnsupported,
-  resetReports,
-  reportSkipped,
-  watchClasses
+  buildClasses
 };

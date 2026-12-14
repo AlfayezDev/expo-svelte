@@ -14,17 +14,19 @@ import {
   kitRoot,
   lowersHtml,
   moduleOptions
-} from "./chunk-NHRZ6TYZ.js";
-import {
-  buildClasses
-} from "./chunk-Z4U7DPAL.js";
+} from "./chunk-N23SDFYC.js";
 import {
   buildTree,
   hooksFile,
+  routeFilesSync
+} from "./chunk-NY5D6J6J.js";
+import {
+  buildClasses
+} from "./chunk-TE5UCKRZ.js";
+import {
   labIncludedFor,
-  routeFilesSync,
   variantName
-} from "./chunk-VEMDTVCM.js";
+} from "./chunk-N4LYWA6A.js";
 import {
   vendoredFileAs,
   vendoredImport,

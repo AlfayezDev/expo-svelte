@@ -1,22 +1,17 @@
 /**
  * The build side of `class` on components (Node): Tailwind 4 compiles the app's CSS file for the classes the app's sources use, `convert.ts`
- * turns that CSS into the class table (`table.ts`), and the table is written to `.expo-svelte/classes.<variant>.ts`, which Metro serves as
- * `expo-svelte/classes-table` (`css/runtime.ts` reads it). The Metro integration runs it when the config loads (`withExpoSvelte`'s
- * `css` option) and, in development, again whenever a source or the CSS changes (`watchClasses`).
+ * turns that CSS into the class table (`table.ts`), and the table is written to `.expo-svelte/classes.<variant>.ts`, which Vite serves as
+ * `expo-svelte/classes-table` (`css/runtime.ts` reads it).
  *
  * Tailwind is the app's own (`tailwindcss`, an optional peer): it is loaded from the project, never from the library.
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { unrefTimer } from "../build.ts";
-import { packageRoot, sourceFile } from "../package-root.ts";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { classesTableFile } from "../variant.ts";
 import { convertCss } from "./convert.ts";
 import type { ClassTable, Unsupported } from "./table.ts";
-import { watchTree } from "../watch-tree.ts";
 
 /** The Tailwind the converter is written against (the package's optional peer): the app installs this one. */
 export const TAILWIND_VERSION = "4.3.5";
@@ -333,122 +328,4 @@ export async function buildClasses(options: ClassBuildOptions): Promise<ClassBui
   const result: ClassBuildResult = { file, changed: writeIfChanged(file, tableSource(written)), unsupported, stylesheets: [...read], skipped: [...skipped] };
   built.set(file, { inputs: inputsOf(candidates, entry, result.stylesheets), result });
   return result;
-}
-
-/**
- * `buildClasses` for a caller that cannot wait: Metro's config loads synchronously, and Tailwind's compiler is asynchronous. The build runs in a
- * Node process of its own (`expo-svelte css`, this package's command line) that this one waits for. The converter is `convertCss`: a
- * function cannot cross to the other process.
- */
-export function buildClassesSync(options: Omit<ClassBuildOptions, "convert">): ClassBuildResult {
-  const root = resolve(options.root);
-  const entry = resolve(root, options.css);
-  const file = join(root, ".expo-svelte", classesTableFile(options.variant));
-  // Expo loads Metro's config more than once: the second load, with nothing changed, is not a second build.
-  const previous = built.get(file);
-  const candidates = candidatesOf(root);
-  const inputs = existsSync(entry) ? inputsOf(candidates, entry, previous?.result.stylesheets ?? []) : "";
-  if (previous !== undefined && previous.inputs === inputs && existsSync(file)) return { ...previous.result, changed: false };
-  // The command line is the built `dist/node/cli.js`, which an app runs (Node cannot run the package's TypeScript from `node_modules`). Only Bun, which runs the
-  // library's tests from the sources, runs `src/cli.ts` itself: Node's type stripping cannot, as the converter uses constructor parameter properties.
-  const cli = process.versions.bun !== undefined && import.meta.filename.endsWith(".ts") ? sourceFile("cli.ts") : join(packageRoot, "dist/node/cli.js");
-  const run = spawnSync(process.execPath, [cli, "css", options.css, "--variant", options.variant, "--json"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-  if (run.error) throw new Error(`expo-svelte: could not run the CSS build (${run.error.message})`, { cause: run.error });
-  if (run.status !== 0) throw new Error(run.stderr.trim() || `expo-svelte: the CSS build exited with ${run.status}`);
-  const result = JSON.parse(run.stdout) as ClassBuildResult;
-  built.set(file, { inputs: inputsOf(candidates, entry, result.stylesheets), result });
-  return result;
-}
-
-// --- Telling the developer ---
-
-/** The classes already counted by `reportUnsupported` in this process: a watcher that rebuilds must not repeat itself. */
-const reported = new Set<string>();
-
-/**
- * In development, one line when the classes the sources mention include some the converter could not express (`NODE_ENV=development`, `expo start`);
- * again only when there are more of them. Words in comments and prose are candidates too, so a class is not warned about here: one that is used and
- * has no rules warns when it renders (`css/runtime.ts`), with the reason the table carries. Nothing in any other build.
- */
-export function reportUnsupported(unsupported: readonly Unsupported[], development: boolean = process.env.NODE_ENV === "development"): void {
-  if (!development) return;
-  const before = reported.size;
-  for (const { className } of unsupported) reported.add(className);
-  if (reported.size === before) return;
-  const count = reported.size;
-  console.warn(`expo-svelte: ${count} ${count === 1 ? "class the sources mention is" : "classes the sources mention are"} not supported on native; a class that is used warns when it renders`);
-}
-
-/** The `@plugin` and `@config` lines already reported by this process. */
-const reportedSkipped = new Set<string>();
-
-/** Forgets what `reportUnsupported` and `reportSkipped` have said in this process (tests share one process across files). */
-export function resetReports(): void {
-  reported.clear();
-  reportedSkipped.clear();
-}
-
-/** Once for each plugin or config the CSS has: a native build ignores them, and the classes they define are not in the table (a used one warns when it renders). */
-export function reportSkipped(skipped: readonly string[]): void {
-  const fresh = skipped.filter((line) => !reportedSkipped.has(line));
-  if (fresh.length === 0) return;
-  for (const line of fresh) reportedSkipped.add(line);
-  console.warn(`expo-svelte: plugins and JS config do not apply on native: ${fresh.join(", ")} ${fresh.length === 1 ? "is" : "are"} ignored`);
-}
-
-// --- The development loop ---
-
-/**
- * Builds the table again when anything under `src/`, the CSS entry or a CSS file it imports changes, so a running Metro serves the classes the
- * files use now. Debounced, never keeps the process alive, and a build that fails (a CSS file mid-edit) is logged and waits for the next change.
- * `stylesheets` are the CSS files the build before this read (`ClassBuildResult.stylesheets`), whose directories are watched too. Close it to stop.
- */
-export function watchClasses(options: ClassBuildOptions, stylesheets: readonly string[] = [], debounceMs = 100): { close(): void } {
-  const root = resolve(options.root);
-  const source = join(root, "src");
-  const watchers = new Map<string, FSWatcher>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let running: Promise<unknown> = Promise.resolve();
-  let closed = false;
-  const watchDirectory = (directory: string, recursive: boolean) => {
-    if (closed || watchers.has(directory) || !existsSync(directory)) return;
-    const watcher = watch(directory, { recursive }, schedule);
-    watcher.unref();
-    watchers.set(directory, watcher);
-  };
-  // The directory of each CSS file that is not inside `src/` (which is watched) or a package (whose CSS does not change).
-  const followStylesheets = (files: readonly string[]) => {
-    for (const directory of new Set(files.map((file) => dirname(file))))
-      if (!directory.split(sep).includes("node_modules") && relative(source, directory).startsWith("..")) watchDirectory(directory, false);
-  };
-  function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(rebuild, debounceMs);
-    unrefTimer(timer);
-  }
-  const rebuild = () => {
-    running = running.then(async () => {
-      if (closed) return;
-      try {
-        const result = await buildClasses(options);
-        reportSkipped(result.skipped);
-        reportUnsupported(result.unsupported);
-        followStylesheets(result.stylesheets);
-      } catch (error) {
-        console.error(error);
-      }
-    });
-  };
-  // `src/` with a watch per directory (`watchTree`): a recursive `fs.watch` stops reporting a file once an editor saves it by a rename.
-  const tree = watchTree(source, schedule, { debounceMs: 0, skip: (name) => SKIPPED_DIRECTORIES.has(name) });
-  followStylesheets([resolve(root, options.css), ...stylesheets]);
-  return {
-    close() {
-      closed = true;
-      clearTimeout(timer);
-      tree.close();
-      for (const watcher of watchers.values()) watcher.close();
-      watchers.clear();
-    },
-  };
 }

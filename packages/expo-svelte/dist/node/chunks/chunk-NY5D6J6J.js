@@ -1,122 +1,17 @@
 import {
+  labIncludedFor,
+  routesTableFile,
+  variantName
+} from "./chunk-N4LYWA6A.js";
+import {
   packageRoot
 } from "./chunk-VV3FTVYI.js";
 
-// src/variant.ts
-var DEFAULT_VARIANT = "app";
-var variantName = (env = process.env) => env.APP_VARIANT || DEFAULT_VARIANT;
-var labIncludedFor = (variant) => variant !== "production";
-var routesTableFile = (variant) => `routes.${variant.replace(/[^A-Za-z0-9_-]/g, "_")}.ts`;
-var classesTableFile = (variant) => `classes.${variant.replace(/[^A-Za-z0-9_-]/g, "_")}.ts`;
-
-// src/watch-tree.ts
-import { readdirSync, statSync, watch } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
-function watchTree(root, onChange, options = {}) {
-  const base = resolve(root);
-  const debounceMs = options.debounceMs ?? 50;
-  const skip = options.skip ?? ((name) => name === "node_modules" || name.startsWith("."));
-  const watchers = /* @__PURE__ */ new Map();
-  let waiting = null;
-  let timer;
-  let closed = false;
-  const changed = () => {
-    if (closed) return;
-    clearTimeout(timer);
-    timer = setTimeout(onChange, debounceMs);
-    timer.unref?.();
-  };
-  const add = (directory) => {
-    if (closed || watchers.has(directory)) return;
-    let watcher;
-    try {
-      watcher = watch(directory, (_event, name) => {
-        if (name) seen(join(directory, name.toString()), name.toString());
-        changed();
-      });
-    } catch (error) {
-      refused(directory, error);
-      return;
-    }
-    watcher.unref();
-    watcher.on("error", (error) => {
-      refused(directory, error);
-      dropTree(directory);
-    });
-    watchers.set(directory, watcher);
-  };
-  const seen = (path, name) => {
-    if (watchers.has(path)) dropTree(path);
-    if (!skip(name) && isDirectory(path)) addTree(path);
-  };
-  const addTree = (directory) => {
-    add(directory);
-    let entries;
-    try {
-      entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) if (entry.isDirectory() && !skip(entry.name)) addTree(join(directory, entry.name));
-  };
-  const dropTree = (directory) => {
-    for (const [path, watcher] of watchers) {
-      if (path === directory || path.startsWith(directory + sep)) {
-        watcher.close();
-        watchers.delete(path);
-      }
-    }
-  };
-  const waitForRoot = () => {
-    let above = dirname(base);
-    while (!isDirectory(above) && dirname(above) !== above) above = dirname(above);
-    try {
-      waiting = watch(above, () => {
-        if (!isDirectory(base)) return;
-        waiting?.close();
-        waiting = null;
-        addTree(base);
-        changed();
-      });
-      waiting.unref();
-    } catch (error) {
-      refused(above, error);
-    }
-  };
-  if (isDirectory(base)) addTree(base);
-  else waitForRoot();
-  return {
-    close() {
-      closed = true;
-      clearTimeout(timer);
-      waiting?.close();
-      waiting = null;
-      for (const watcher of watchers.values()) watcher.close();
-      watchers.clear();
-    }
-  };
-}
-var warned = false;
-function refused(directory, error) {
-  const code = error.code;
-  if (code === "ENOENT" || code === "ENOTDIR" || warned) return;
-  warned = true;
-  const hint = code === "ENOSPC" ? " The system's limit on watches is reached: raise fs.inotify.max_user_watches (sysctl)." : "";
-  console.warn(`expo-svelte: cannot watch ${directory} (${code ?? String(error)}); changes below it are not picked up until Metro restarts.${hint}`);
-}
-function isDirectory(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 // src/build.ts
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync as readdirSync2, rmSync, watch as watch2, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { relative, resolve as resolve2, sep as sep2 } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 // src/route-tree.ts
 var PAGE = "+mobile.svelte";
@@ -254,7 +149,7 @@ function buildTree(files) {
 
 // src/build.ts
 var require2 = createRequire(import.meta.url);
-var posix = (path) => path.split(sep2).join("/");
+var posix = (path) => path.split(sep).join("/");
 function exportedLiteral(ast, file, name, values) {
   for (const statement of ast.module?.content.body ?? []) {
     if (statement.type !== "ExportNamedDeclaration") continue;
@@ -282,8 +177,8 @@ var LAB_DIRECTORY = "__dev";
 function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   const paths = [];
   function walk(directory) {
-    for (const item of readdirSync2(directory, { withFileTypes: true })) {
-      const path = resolve2(directory, item.name);
+    for (const item of readdirSync(directory, { withFileTypes: true })) {
+      const path = resolve(directory, item.name);
       if (item.isDirectory()) {
         if (lab || item.name !== LAB_DIRECTORY) walk(path);
       } else paths.push(posix(relative(routesRoot, path)));
@@ -296,7 +191,7 @@ function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
   for (const path of paths.sort((a, b) => a.localeCompare(b))) {
     const name = path.slice(path.lastIndexOf("/") + 1);
     if (name !== "+mobile.svelte" && name !== "+layout.mobile.svelte") continue;
-    const ast = parse(readFileSync(resolve2(routesRoot, path), "utf8"), { modern: true, filename: path });
+    const ast = parse(readFileSync(resolve(routesRoot, path), "utf8"), { modern: true, filename: path });
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true]) === true;
     if (labOnly && path === name && name === "+layout.mobile.svelte") throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
@@ -318,7 +213,7 @@ function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
 }
 function treeModule(tree, routesRoot, output, variant, lab) {
   const json = (value) => JSON.stringify(value);
-  const code = (file) => `require(${json(posix(relative(output, resolve2(routesRoot, file))))}).default`;
+  const code = (file) => `require(${json(posix(relative(output, resolve(routesRoot, file))))}).default`;
   const loader = (file, layouts = []) => `async () => ({ component: ${code(file)}, layouts: [${layouts.map(code).join(", ")}] })`;
   const routeOf = (route, indent) => {
     if (route.kind === "page") {
@@ -363,7 +258,7 @@ export const tree: StackNode = ${nodeOf(tree, "").trimStart()};
 var FORMER_NAMES = ["@alfayez/svelte-native"];
 function staleEntry(source) {
   if (!/^import ['"]\.\/hooks['"];$/m.test(source)) return true;
-  const manifest = JSON.parse(readFileSync(resolve2(packageRoot, "package.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
   const literal = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const patterns = Object.keys(manifest.exports);
   const exported = (key) => patterns.some((pattern) => pattern.includes("*") ? new RegExp(`^${pattern.split("*").map(literal).join(".*")}$`).test(key) : pattern === key);
@@ -374,7 +269,7 @@ function staleEntry(source) {
 }
 function hooksFile(root) {
   for (const extension of [".ts", ".js"]) {
-    const path = resolve2(root, `src/hooks.mobile${extension}`);
+    const path = resolve(root, `src/hooks.mobile${extension}`);
     if (existsSync(path)) return path;
   }
   return void 0;
@@ -382,7 +277,7 @@ function hooksFile(root) {
 function hooksModule(root) {
   const file = hooksFile(root);
   if (file === void 0) return "// Generated by expo-svelte sync: the app has no src/hooks.mobile.ts.\nimport { registerHooks } from 'expo-svelte/app';\n\nregisterHooks({});\n";
-  const specifier = posix(relative(resolve2(root, ".expo-svelte"), file)).replace(/\.[jt]s$/, "");
+  const specifier = posix(relative(resolve(root, ".expo-svelte"), file)).replace(/\.[jt]s$/, "");
   return `// Generated by expo-svelte sync: the app's hooks (${posix(relative(root, file))}), registered before its layout and routes load.
 import { registerHooks } from 'expo-svelte/app';
 import * as hooks from ${JSON.stringify(specifier)};
@@ -391,7 +286,7 @@ registerHooks(hooks);
 `;
 }
 function writeGenerated(output, file, content) {
-  const destination = resolve2(output, file);
+  const destination = resolve(output, file);
   let current = "";
   try {
     current = readFileSync(destination, "utf8");
@@ -403,30 +298,27 @@ function writeGenerated(output, file, content) {
 function syncRoutes(root, options = {}) {
   const variant = options.variant ?? variantName();
   const lab = options.lab ?? labIncludedFor(variant);
-  const routesRoot = resolve2(root, "src/routes");
-  const output = resolve2(root, ".expo-svelte");
+  const routesRoot = resolve(root, "src/routes");
+  const output = resolve(root, ".expo-svelte");
   mkdirSync(output, { recursive: true });
   const manifest = treeModule(buildTree(routeFilesSync(routesRoot, { lab })), routesRoot, output, variant, lab);
   const customRoot = process.env.EXPO_SVELTE_ROOT;
   const prelude = "import { createFabricApp, remountSurfaces } from 'expo-svelte/app';\nimport './hooks';\n";
   const hot = "declare const module: { hot?: { accept(callback?: () => void): void } };\nif (__DEV__) module.hot?.accept(() => remountSurfaces());\n";
-  const entry = customRoot ? `${prelude}import App from ${JSON.stringify(posix(relative(output, resolve2(root, customRoot))))};
+  const entry = customRoot ? `${prelude}import App from ${JSON.stringify(posix(relative(output, resolve(root, customRoot))))};
 createFabricApp(App, {});
 ${hot}` : `${prelude}import App from '../src/routes/+layout.mobile.svelte';
 import { tree } from './routes';
 createFabricApp(App, { tree });
 ${hot}`;
   const files = [[routesTableFile(variant), manifest], ["hooks.ts", hooksModule(root)]];
-  const entryPath = resolve2(output, "entry.ts");
+  const entryPath = resolve(output, "entry.ts");
   if (options.entry !== "keep" || customRoot !== void 0 || !existsSync(entryPath) || staleEntry(readFileSync(entryPath, "utf8"))) files.push(["entry.ts", entry]);
   for (const [file, content] of files) writeGenerated(output, file, content);
-  rmSync(resolve2(output, "routes.ts"), { force: true });
+  rmSync(resolve(output, "routes.ts"), { force: true });
 }
 async function syncNative(root, options = {}) {
   syncRoutes(root, options);
-}
-function unrefTimer(timer) {
-  timer.unref?.();
 }
 function expoEnvironment(args, extra = {}) {
   const env = { EXPO_NO_TYPESCRIPT_SETUP: "1", ...process.env, EXPO_NO_TELEMETRY: "1", ...extra };
@@ -441,7 +333,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-LQTOFQZQ.js");
+  const { buildNativeBundle } = await import("./hermes-6ZOGXDA4.js");
   const result = await buildNativeBundle({
     root,
     platform,
@@ -468,14 +360,9 @@ async function exportNative(root, platform, options = {}) {
 
 export {
   buildTree,
-  variantName,
-  labIncludedFor,
-  classesTableFile,
-  watchTree,
   routeFilesSync,
   hooksFile,
   syncNative,
-  unrefTimer,
   runExpo,
   exportNative
 };

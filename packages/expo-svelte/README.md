@@ -12,7 +12,7 @@ On Android the mounting is the package's own engine: Fabric's C++ transaction go
 | iOS | iPhone SE 3rd generation (iOS 26.6, 60 Hz) | phones only; the Android-only engine pieces (view pool, overlay modal, foreign-view split) do not apply |
 | Web | the same app builds for browsers through SvelteKit | separate target: `+page.svelte` for browsers, `+mobile.svelte` for native |
 
-It targets Expo SDK 58 and React Native 0.88.1 with Hermes, Reanimated 4.7.1, react-native-worklets 0.13.0, react-native-gesture-handler 3.3.0 and react-native-svg 15.16.0 (the library carries these four itself: they are not an app's dependencies, "Install in an app"). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.59.1 as a peer dependency, exactly (a development dependency here, so a dependent never sees it). The library carries pnpm patches for SvelteKit and `expo-modules-core`, and for four of the view libraries it wraps (`react-native-pdf`, `react-native-video`, `react-native-maps`, `lottie-react-native`; `patches/`); an app that installs the package applies them itself ("Install in an app"). The patches to gesture handler, Reanimated and worklets are already in the copies the library carries. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Metro transformer removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts: on a component such as `<View in:fly>` Metro compiles the directive, but svelte-check reports it (a directive on a component). Unsupported: libraries that need the DOM, React widgets, the Expo dev client, Fast Refresh (a save remounts the root; see "Development loop"), tvOS, and tablet layouts (not exercised).
+It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, react-native-gesture-handler 3.5.1 and react-native-svg 15.16.2 (the library carries these four itself: they are not an app's dependencies, "Install in an app"). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly (a development dependency here, so a dependent never sees it). The library carries pnpm patches for SvelteKit and `expo-modules-core` (`patches/`); an app that installs the package applies them itself ("Install in an app"). The patches to gesture handler, Reanimated, worklets and view libraries are already in the copies the library carries. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the DOM, React widgets, the Expo dev client, tvOS, and tablet layouts (not exercised).
 
 ## Install in an app
 
@@ -21,14 +21,14 @@ This section and the next two are the reference for what an app needs. To start 
 The package is `expo-svelte` on npm; a release candidate is on the `next` tag. [`examples/minimal`](../../examples/minimal) is the smallest app that does everything below (copy it to start); `scripts/consumer-check.sh` installs and builds it from a scratch directory outside the repository, once with the library as a packed tarball and once as a git dependency of the repository's own commit.
 
 ```sh
-pnpm add expo-svelte@next svelte@5.59.1
+pnpm add expo-svelte@next svelte@5.61.0
 ```
 
 ```json
 {
   "dependencies": {
     "expo-svelte": "0.4.0-rc.14",
-    "svelte": "5.59.1"
+    "svelte": "5.61.0"
   }
 }
 ```
@@ -46,7 +46,7 @@ git config --global url."git@github.com:AlfayezDev/".insteadOf "https://github.c
 
 A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install` copies is the package as `files` packs it (`pnpm pack` lists it): `src/` (TypeScript that Metro compiles), `dist/node/` (the JavaScript that Node itself loads, built from `src/`; see "Set up an app"), `dist/types/` (the type declarations an app's type checker reads, built from `src/`), `native/` (the library's native modules), `vendor/` (the third-party packages the library carries, with the library's changes already in them), `expo-module.config.json`, `patches/` and the documents. Nothing is built at install time and nothing outside the package directory is needed: pnpm builds nothing for a git dependency, and refuses one whose `package.json` has a `prepare`, `prepack` or `prepublish` script (`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`, until the app lists it under `allowBuilds`, and then it installs the package's development dependencies and runs the script in a clone), so `dist/node/` and `dist/types/` are committed and the package has no such script (a test checks both).
 
-- **Svelte.** The renderer needs custom renderers, which came with Svelte 5.59.0 (an older `svelte` has no `./renderer` export), and the package declares `svelte` 5.59.1 as an exact peer dependency: `pnpm add svelte@5.59.1`, from the registry. A package manager that finds another version warns. `withExpoSvelte` (Metro), the Metro transformer and the native target of `expoSvelte()` (Vite) check the installed package for `./renderer` and fail with the same instructions. The web target of SvelteKit runs on the same Svelte.
+- **Svelte.** The renderer needs custom renderers, which came with Svelte 5.59.0 (an older `svelte` has no `./renderer` export), and the package declares `svelte` 5.61.0 as an exact peer dependency: `pnpm add svelte@5.61.0`, from the registry. A package manager that finds another version warns. The Vite native transform and the native target of `expoSvelte()` check the installed package for `./renderer` and fail with the same instructions. The web target of SvelteKit runs on the same Svelte.
 - **Dependencies of the app.** Next to the library and `svelte`, the app's `package.json` lists the peers that are not optional, at the versions it was exercised on:
   - `expo` 58.0.26 and `expo-constants` 58.0.16 (the peer ranges are `~58.0.26` and `~58.0.16`), `react` 19.3.0 and `react-native` 0.88.1;
   - **Not on this list: the native packages the library carries itself.** `crypto` on the device (below) is react-native-quick-crypto 1.1.3 and the base64 module it asks for, react-native-quick-base64 2.2.2; `localStorage` is MMKV (react-native-mmkv 4.3.2) on the Nitro runtime it shares with quick-crypto (react-native-nitro-modules 0.35.10); the `Intl` constructors Hermes lacks (`PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Locale`) are hermes-intl 0.1.2; the gestures, the animation and the SVG components of the main entry are `react-native-gesture-handler` 3.3.0, `react-native-reanimated` 4.7.1, `react-native-worklets` 0.13.0 and `react-native-svg` 15.16.0. All nine are copied into the package ([VENDORING.md](VENDORING.md); the library's patches to gesture handler, Reanimated and worklets are applied to the copies) and the library links them itself, so an app's `package.json` lists none of them and an app that lists one is refused (the Expo plugin stops the prebuild, `expo-svelte doctor` and the autolinking fail, with the package's name and what to do: remove it from the dependencies, reinstall, prebuild again). A library of the app that asks for one as a peer dependency is served by the copy: Metro resolves the name to it (and every path below it), the Gradle project and the pod keep the name, and the Worklets Babel plugin is the copy's; the package manager may warn about the missing peer, which is expected. quick-crypto's own JavaScript dependencies (`@craftzdog/react-native-buffer`, `events`, `readable-stream`, `safe-buffer`, `string_decoder`, `util`) are ordinary dependencies of the library, installed with it. libsodium for `crypto` is the plugin's `sodiumEnabled` option, which replaces quick-crypto's own Expo plugin (an app no longer lists it);
@@ -78,17 +78,17 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
 
 ## Set up an app
 
-[`examples/minimal`](../../examples/minimal) is the smallest working app: a root layout, a home screen and a screen pushed on top of it, with the `app.json`, `metro.config.cjs` and `pnpm-workspace.yaml` below. It is its own pnpm workspace and imports nothing from this repository by path. `apps/example` is the showcase (a screen for each feature) and `apps/qa` the QA app; both link the library through their workspace dependency, as an app outside the repository does.
+[`examples/minimal`](../../examples/minimal) is the smallest working app: a root layout, a home screen and a screen pushed on top of it, with the `app.json`, `vite.config.ts` and `pnpm-workspace.yaml` below. It is its own pnpm workspace and imports nothing from this repository by path. `apps/example` is the showcase (a screen for each feature) and `apps/qa` the QA app; both link the library through their workspace dependency, as an app outside the repository does.
 
 ```ts
-// vite.config.ts: browser and native share one config
-plugins: [expoSvelte({ target: mode === "native" ? "native" : "web", kit: { /* … */ } })]
-```
-```js
-// metro.config.cjs
-const { getDefaultConfig } = require("expo/metro-config");
-const { withExpoSvelte } = require("expo-svelte/metro");
-module.exports = withExpoSvelte(getDefaultConfig(__dirname));
+// vite.config.ts: browser and native share one config (zero metro.config.cjs required)
+import { sveltekit } from "@sveltejs/kit/vite";
+import { expoSvelte } from "expo-svelte/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [sveltekit(), expoSvelte()],
+});
 ```
 ```json
 // app.json
@@ -99,37 +99,35 @@ module.exports = withExpoSvelte(getDefaultConfig(__dirname));
 plugins: [["expo-svelte", { autolinkingExclude: [], androidOnDemandViewManagers: {} }]]
 ```
 
-Name the plugin by the package's own name, as for any Expo library: the package has an `app.plugin.js` at its root, which Expo looks for before the package's main entry. `expo-svelte/app.plugin` is that file by its path. (`expo-svelte/app.plugin.js` is the file by its file name, the one Expo asks Node for after it found the file, and it is in the package's `exports` for that: an `exports` map without it makes Expo warn on every build. It is a name `plugins` may hold too, and `expo-svelte init` and `expo-svelte doctor` know it, but "expo-svelte" is the one to write.) (`expo-svelte/expo`, which named the built file up to 0.4.0-rc.6, was removed in 0.4.0-rc.7 and no longer resolves: write the package's name in its place; `expo-svelte init` does it in an `app.json`, and `expo-svelte doctor` reports it.) No `babel.config.js` is needed: Expo's default preset gives the same bundle (checked byte for byte). The app needs `src/routes/+layout.mobile.svelte` (the generated entry imports it as the app shell) and at least one `+mobile.svelte`.
+Name the plugin by the package's own name, as for any Expo library: the package has an `app.plugin.js` at its root, which Expo looks for before the package's main entry. `expo-svelte/app.plugin` is that file by its path. (`expo-svelte/app.plugin.js` is the file by its file name, the one Expo asks Node for after it found the file, and it is in the package's `exports` for that: an `exports` map without it makes Expo warn on every build. It is a name `plugins` may hold too, and `expo-svelte init` and `expo-svelte doctor` know it, but "expo-svelte" is the one to write.) (`expo-svelte/expo`, which named the built file up to 0.4.0-rc.6, was removed in 0.4.0-rc.7 and no longer resolves: write the package's name in its place; `expo-svelte init` does it in an `app.json`, and `expo-svelte doctor` reports it.) No `metro.config.js` or `babel.config.js` is needed. The app needs `src/routes/+layout.mobile.svelte` (the generated entry imports it as the app shell) and at least one `+mobile.svelte`.
 
 Run the commands as `pnpm exec expo-svelte <command>`, or from `package.json` scripts (`"android": "expo-svelte android"`):
 
 ```sh
-expo-svelte dev --port 8081   # writes the generated entry and the route table, starts Metro
-expo-svelte android --device  # expo run:android
-expo-svelte ios --device      # expo run:ios
-expo-svelte build --platform ios   # export Hermes bytecode without building the host
+expo-svelte dev --port 8081   # writes the generated entry and the route table, starts Vite 8 native dev server
+expo-svelte android --device  # starts Vite 8 dev server and runs expo run:android
+expo-svelte ios --device      # starts Vite 8 dev server and runs expo run:ios
+expo-svelte build --platform ios   # export Hermes bytecode via Rolldown + hermesc without building the host
 expo-svelte sync              # only regenerate .expo-svelte/
 ```
 
-**No TypeScript loader is needed in the app.** The package ships TypeScript, and Node refuses to run TypeScript from under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, Node 25 and 26). So the entries a Node process loads are built to JavaScript in `dist/node/`, and `package.json` points them there (`types` stays the `.ts` source); the entries Metro compiles stay TypeScript:
+**No TypeScript loader is needed in the app.** The package ships TypeScript, and Node refuses to run TypeScript from under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, Node 25 and 26). So the entries a Node process loads are built to JavaScript in `dist/node/`, and `package.json` points them there (`types` points at `dist/types/`); the entries Vite compiles for native stay TypeScript:
 
 | Entry | Loaded by | Shipped as |
 |---|---|---|
-| `expo-svelte` (the bin) | the shell, `pnpm exec`, an npm script | `dist/node/cli.js` (ES module, shebang) |
-| `expo-svelte/metro` | `metro.config.cjs`, which `require`s it | `dist/node/metro.cjs` |
-| `expo-svelte/transformer` | Metro's workers (`babelTransformerPath`, which `withExpoSvelte` sets) | `dist/node/transformer.cjs` |
+| `expo-svelte` (the bin) | the shell, `pnpm exec`, an npm script, Gradle/Xcode release hooks | `dist/node/cli.js` (ES module, shebang) |
 | the bare `expo-svelte` (Expo's lookup of a package's `app.plugin.js`), `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the same file by its file name, which Expo resolves itself and `exports` lists) | `@expo/config` and `expo prebuild`, which `require` the plugin | `dist/node/expo.cjs` (`app.plugin.js` re-exports it) |
 | `expo-svelte/vite` | Vite, which imports the plugin from `node_modules` natively | `dist/node/vite.js` (ES module) |
 | `expo-svelte/lower` | Node, for a tool that lowers `.svelte` files | `dist/node/lower.js` (ES module) |
 | `expo-svelte/push/server` | the app's server (SvelteKit, Node), which imports the push sender | `dist/node/push-server.js` (ES module) |
-| `expo-svelte/routes` | the web build (the table is empty there); Metro resolves it to the generated table | `dist/node/routes.js` (empty) |
-| `.` and every other entry | Metro, which compiles them with the app (they import `react-native`) | `src/*.ts` |
+| `expo-svelte/routes` | the web build (the table is empty there); Vite resolves it to the generated table | `dist/node/routes.js` (empty) |
+| `.` and every other entry | Vite 8 / Rolldown, which compiles them with the app (they import `react-native`) | `src/*.ts` |
 
-The entries an app imports are `.` (components, navigation, animation, gestures and SVG), `/foreign`, `/platform`, `/mmkv`, `/router`, `/remote` and `/updates`. `/app` is the one the generated entry imports: it runs `init`, then `polyfills`, then loads the Fabric host. `/core`, `/renderer`, `/elements`, `/classes-table`, `/remote/runtime` and `/remote/globals` are the library's own inside (the lowering, the Metro transformer and the generated route table import them). `/animation`, `/gestures`, `/svg`, `/native-modules`, `/expo`, `/init`, `/polyfills` and `/fabric` were removed in 0.4.0-rc.7; each is replaced by `.`, `/platform`, the plugin's package name or `/app` ([CHANGELOG](CHANGELOG.md)).
+The entries an app imports are `.` (components, navigation, animation, gestures and SVG), `/foreign`, `/platform`, `/mmkv`, `/router`, `/remote` and `/updates`. `/app` is the one the generated entry imports: it runs `init`, then `polyfills`, then loads the Fabric host. `/core`, `/renderer`, `/elements`, `/classes-table`, `/remote/runtime` and `/remote/globals` are the library's own inside (the lowering, the Vite native bundler and the generated route table import them). `/animation`, `/gestures`, `/svg`, `/native-modules`, `/expo`, `/init`, `/polyfills` and `/fabric` were removed in 0.4.0-rc.7; each is replaced by `.`, `/platform`, the plugin's package name or `/app` ([CHANGELOG](CHANGELOG.md)).
 
-The built files are bundles of the Node-side code (the command line, the route generator, the Metro integration, the remote function transform, the doctor) with every package left as an import: they use the app's `svelte`, `expo`, `@sveltejs/kit` and the package's own dependencies, and name the runtime files Metro compiles (`src/fabric/…`) by path into the installed package.
+The built files are split bundles of the Node-side code (the command line, Vite 8 native bundler/dev server, route generator, remote function transform, doctor) with every package left as an import: they use the app's `svelte`, `expo`, `@sveltejs/kit` and the package's own dependencies, and name the runtime files compiled for native (`src/fabric/…`) by path into the installed package.
 
-Generated files live in the ignored `.expo-svelte/`: the entry and one route table per variant (`routes.<variant>.ts`, from `APP_VARIANT`; `routes.app.ts` for an app that sets none). A change to native dependencies, to the config plugin options or to a patch needs a native rebuild; a change to Svelte code does not. Details of the plugin, Metro options and variants: [REFERENCE.md](REFERENCE.md#integration).
+Generated files live in the ignored `.expo-svelte/`: the entry and one route table per variant (`routes.<variant>.ts`, from `APP_VARIANT`; `routes.app.ts` for an app that sets none). A change to native dependencies, to the config plugin options or to a patch needs a native rebuild; a change to Svelte code does not. Details of the plugin and variants: [REFERENCE.md](REFERENCE.md#integration).
 
 ## Add a screen
 

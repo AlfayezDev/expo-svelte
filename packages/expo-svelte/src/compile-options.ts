@@ -27,9 +27,6 @@ import { sourceDirectory } from "./package-root.ts";
  */
 export const RUNES_ENVIRONMENT_VARIABLE = "EXPO_SVELTE_RUNES";
 
-/** The environment that hands an app's `runes` option to the transformer of a Metro: nothing when the app gave none. */
-export const runesEnvironment = (runes: boolean | undefined): Record<string, string> => (runes === undefined ? {} : { [RUNES_ENVIRONMENT_VARIABLE]: runes ? "1" : "0" });
-
 /** Whether the app asked for the default: `true` unless the environment turns it off. */
 export function runesDefaultEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return !/^(?:0|false|off|no)$/i.test(env[RUNES_ENVIRONMENT_VARIABLE]?.trim() ?? "");
@@ -44,9 +41,6 @@ export function runesDefaultEnabled(env: NodeJS.ProcessEnv = process.env): boole
  * imports the flag itself, and turns the mode on for an app that did not ask for it.
  */
 export const ASYNC_ENVIRONMENT_VARIABLE = "EXPO_SVELTE_ASYNC";
-
-/** The environment that hands an app's `async` option to the transformer of a Metro: nothing when the app gave none. */
-export const asyncEnvironment = (enabled: boolean | undefined): Record<string, string> => (enabled === undefined ? {} : { [ASYNC_ENVIRONMENT_VARIABLE]: enabled ? "1" : "0" });
 
 /** Whether the app asked for async mode: `false` unless the environment turns it on (`1`, `true`, `on` or `yes`). */
 export function asyncEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

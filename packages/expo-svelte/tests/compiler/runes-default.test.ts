@@ -2,14 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compile } from "svelte/compiler";
-import { componentOptions, isLibrarySource, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesEnvironment, runesOption, webDynamicCompileOptions, withWebRunes } from "../../src/compile-options.ts";
+import { componentOptions, isLibrarySource, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesOption, webDynamicCompileOptions, withWebRunes } from "../../src/compile-options.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
 import { createProject } from "../support/project.ts";
 
 /**
  * D17: the library compiles every app component in runes mode unless the file opts out with `<svelte:options runes={false} />`. A variable that the markup mutates is reactive state in
  * legacy mode, even a `const`, and a worklet that captures one crashes the screen on the device. These pin where the default applies (the app's files, and the library's own),
- * where it does not (a Svelte library below `node_modules`), and how an app turns it off. What the Vite plugin and Metro do with the setting is in `cli/runes-environment.test.ts`.
+ * where it does not (a Svelte library below `node_modules`), and how an app turns it off. What the Vite plugin does with the setting is in `cli/runes-environment.test.ts`.
  */
 const app = "/work/app/src/routes/counter/+mobile.svelte";
 const library = "/work/app/node_modules/some-svelte-lib/Counter.svelte";
@@ -80,9 +80,6 @@ describe("which files are compiled in runes mode", () => {
     expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: "" })).toBe(true);
     expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: "1" })).toBe(true);
     for (const off of ["0", "false", "FALSE", "off", "no", " 0 "]) expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: off })).toBe(false);
-    expect(runesEnvironment(undefined)).toEqual({});
-    expect(runesEnvironment(true)).toEqual({ EXPO_SVELTE_RUNES: "1" });
-    expect(runesEnvironment(false)).toEqual({ EXPO_SVELTE_RUNES: "0" });
   });
 });
 

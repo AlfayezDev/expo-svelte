@@ -207,13 +207,6 @@ var init_variant = __esm({
   }
 });
 
-// src/watch-tree.ts
-var init_watch_tree = __esm({
-  "src/watch-tree.ts"() {
-    "use strict";
-  }
-});
-
 // src/build.ts
 function exportedLiteral(ast, file, name, values) {
   for (const statement of ast.module?.content.body ?? []) {
@@ -390,7 +383,6 @@ var init_build = __esm({
     init_package_root();
     init_route_tree();
     init_variant();
-    init_watch_tree();
     require2 = (0, import_node_module.createRequire)(__importMetaUrl);
     posix = (path) => path.split(import_node_path2.sep).join("/");
     PRESENTATIONS = ["push", "modal", "transparentModal", "sheet", "formSheet"];

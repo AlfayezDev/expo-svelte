@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, type FSWatcher, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { relative, resolve, sep } from "node:path";
 import type { AST, parse as parseSvelte } from "svelte/compiler";
 import { packageRoot } from "./package-root.ts";
 import { buildTree, type PageRoute, type RouteFile, type RouteNode, type StackNode } from "./route-tree.ts";
 import { labIncludedFor, routesTableFile, variantName } from "./variant.ts";
-import { watchTree } from "./watch-tree.ts";
 
 const require = createRequire(import.meta.url);
 const posix = (path: string) => path.split(sep).join("/");
@@ -247,45 +246,6 @@ export function syncRoutes(root: string, options: SyncOptions = {}): void {
 
 export async function syncNative(root: string, options: SyncOptions = {}): Promise<void> {
   syncRoutes(root, options);
-}
-
-/**
- * Lets the process end while `timer` is pending. Node's timers have `unref`; the DOM's `setTimeout` returns a number, which is what a type-check of an app
- * without Node's types makes of `ReturnType<typeof setTimeout>` (a SvelteKit app's tsconfig does not load them), so the method is not named on the type.
- */
-export function unrefTimer(timer: unknown): void {
-  (timer as { unref?: () => void }).unref?.();
-}
-
-/**
- * Syncs again when anything under `src/routes` changes (a route added, removed or renamed, a `presentation` or `navigator` edited), so a
- * development server's table follows the files. Debounced, never keeps the process alive, and a route tree the build rejects is logged
- * and waits for the next change. Close it to stop.
- */
-export function watchRoutes(root: string, options: SyncOptions = {}, debounceMs = 50): { close(): void } {
-  // A watch per directory (`watchTree`): a recursive `fs.watch` stops reporting a route file once an editor saves it by a rename.
-  const routes = watchTree(resolve(root, "src/routes"), () => {
-    try { syncRoutes(root, options); } catch (error) { console.error(error); }
-    // `routeFilesSync` reads every directory under routes (the lab's too, when it is included).
-  }, { debounceMs, skip: (name) => name === "node_modules" });
-  // `src` itself, for `src/hooks.mobile.ts` appearing or going (its edits are Metro's: they are hot updates of the module). Debounced, as the
-  // routes are: an editor that saves by deleting and creating the file would otherwise write the module twice.
-  let hooks: FSWatcher | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const unwatched = (reason: string) => console.warn(`expo-svelte: not watching src for src/hooks.mobile.ts (${reason}); run expo-svelte sync after adding or removing it`);
-  try {
-    hooks = watch(resolve(root, "src"), (_event, name) => {
-      if (name !== null && !/^hooks\.mobile\.[jt]s$/.test(name.toString())) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => { try { syncHooks(root); } catch (error) { console.error(error); } }, debounceMs);
-      unrefTimer(timer);
-    });
-    hooks.unref();
-    hooks.on("error", (error) => { hooks?.close(); unwatched(error.message); });
-  } catch (error) {
-    unwatched((error as Error).message);
-  }
-  return { close() { clearTimeout(timer); routes.close(); hooks?.close(); } };
 }
 
 /**

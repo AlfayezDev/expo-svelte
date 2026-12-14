@@ -4,8 +4,24 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { relative, resolve } from "node:path";
 import { syncNative } from "../../../src/build.ts";
-import { stubCoreSource, stubSource } from "../../../src/native-resolution.ts";
 import { src } from "../../support/bundle.ts";
+
+const stubCoreSource = `"use strict";
+module.exports = (name, variant, message) => {
+  const fail = () => { throw new Error(message || name + " is not in this app (APP_VARIANT=" + variant + ")"); };
+  return new Proxy(function () {}.bind(null), {
+    get: (_target, key) => (key === "__esModule" ? false : typeof key === "symbol" ? undefined : fail()),
+    apply: fail,
+    construct: fail,
+    has: () => false,
+    ownKeys: () => [],
+    getOwnPropertyDescriptor: () => undefined,
+  });
+};
+`;
+
+const stubSource = (name: string, variant: string): string =>
+  `module.exports = require("./_core.js")(${JSON.stringify(name)}, ${JSON.stringify(variant)});\n`;
 import type { RouterBundleOptions } from "../../support/router.ts";
 import { svgLibraryStubs } from "../../support/svg-library-stubs.ts";
 import { type TreeRouter, type navigationWorld, handlersOf, standInRoutes } from "./world.ts";

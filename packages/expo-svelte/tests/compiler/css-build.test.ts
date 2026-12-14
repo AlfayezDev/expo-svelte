@@ -1,14 +1,13 @@
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildClasses, buildClassesSync, candidatesIn, candidatesOf, reportSkipped, reportUnsupported, resetReports, sourceFiles, TAILWIND_VERSION, unsupportedReasons, watchClasses, type ClassBuildOptions, type Converter } from "../../src/css/build.ts";
+import { buildClasses, candidatesIn, candidatesOf, sourceFiles, TAILWIND_VERSION, unsupportedReasons, type ClassBuildOptions, type Converter } from "../../src/css/build.ts";
 import type { ClassTable } from "../../src/css/table.ts";
 import { classesTableFile } from "../../src/variant.ts";
 import { cssProject, removeCssProjects, tailwindDirectory } from "../support/css-project.ts";
-import { until as waitFor } from "../support/watch.ts";
 
 // The build step of `class`: the class names the sources use, Tailwind (the app's own) compiling the app's CSS for them, the converter, and the
-// table file Metro serves as `expo-svelte/classes-table`.
+// table file Vite serves as `expo-svelte/classes-table`.
 afterAll(removeCssProjects);
 
 const options = (root: string, extra: Partial<ClassBuildOptions> = {}): ClassBuildOptions => ({ root, css: "src/global.css", variant: "app", ...extra });
@@ -16,7 +15,6 @@ const tableFile = (root: string, variant = "app") => join(root, ".expo-svelte", 
 /** The table a project's build wrote, loaded the way an app does (the file is TypeScript data). */
 const loadTable = async (root: string, variant = "app"): Promise<ClassTable> => ((await import(`${tableFile(root, variant)}?${statSync(tableFile(root, variant)).mtimeMs}`)) as { default: ClassTable }).default;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const until = (condition: () => boolean) => waitFor(condition, 10_000);
 
 describe("the class names the sources use", () => {
   const names = (source: string) => [...candidatesIn(source)].sort();
@@ -237,25 +235,6 @@ describe("a CSS file shared with the web build", () => {
     const clean = await buildClasses(options(cssProject()));
     expect(clean.skipped).toEqual([]);
   });
-
-  test("the child process of the sync build reports them too, and the report is one line a plugin, once", () => {
-    const root = cssProject({ "src/global.css": '@import "tailwindcss";\n@plugin "sync-only-plugin";\n' });
-    const result = buildClassesSync({ root, css: "src/global.css", variant: "app" });
-    expect(result.skipped).toEqual(['@plugin "sync-only-plugin"']);
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      reportSkipped(result.skipped);
-      reportSkipped(result.skipped);
-      reportSkipped(['@plugin "sync-only-plugin"', '@config "./c.js"']);
-      reportSkipped([]);
-      expect(warn.mock.calls.map((call) => call[0])).toEqual([
-        'expo-svelte: plugins and JS config do not apply on native: @plugin "sync-only-plugin" is ignored',
-        'expo-svelte: plugins and JS config do not apply on native: @config "./c.js" is ignored',
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
 });
 
 describe("@import resolution", () => {
@@ -296,150 +275,5 @@ describe("@import resolution", () => {
   test("a package that has no CSS is an error that names the import", async () => {
     const root = cssProject({ "src/global.css": '@import "tailwindcss";\n@import "code-only";\n', ...brand("code-only", { main: "index.js" }, { "index.js": "" }) });
     await expect(buildClasses(options(root))).rejects.toThrow(/cannot (resolve|read) @import "code-only"/);
-  });
-});
-
-describe("buildClassesSync, for the Metro config that cannot wait", () => {
-  test("builds in a process of its own, with the real converter, and gives the same result", async () => {
-    const root = cssProject();
-    const result = buildClassesSync({ root, css: "src/global.css", variant: "qa" });
-    expect(result.file).toBe(tableFile(root, "qa"));
-    expect(result.changed).toBe(true);
-    expect(result.stylesheets[0]).toBe(join(root, "src/global.css"));
-    expect(Object.keys((await loadTable(root, "qa")).classes)).toContain("md:p-10");
-    // The same inputs again (Expo loads the config more than once): not built, not written.
-    const written = statSync(tableFile(root, "qa")).mtimeMs;
-    expect(buildClassesSync({ root, css: "src/global.css", variant: "qa" }).changed).toBe(false);
-    expect(statSync(tableFile(root, "qa")).mtimeMs).toBe(written);
-    // A new class is built.
-    mkdirSync(join(root, "src/lib"), { recursive: true });
-    writeFileSync(join(root, "src/lib/a.ts"), "export const a = 'rounded-lg';");
-    expect(buildClassesSync({ root, css: "src/global.css", variant: "qa" }).changed).toBe(true);
-    expect(Object.keys((await loadTable(root, "qa")).classes)).toContain("rounded-lg");
-  });
-
-  test("a build that fails throws what the build said, so the Metro config fails with the way out", () => {
-    const root = cssProject({}, { tailwind: false });
-    expect(() => buildClassesSync({ root, css: "src/global.css", variant: "app" })).toThrow(`pnpm add -D tailwindcss@${TAILWIND_VERSION}`);
-    const missing = cssProject({ "src/global.css": '@import "./nope.css";\n' });
-    expect(() => buildClassesSync({ root: missing, css: "src/global.css", variant: "app" })).toThrow(/cannot read @import "\.\/nope\.css"/);
-  });
-});
-
-describe("what the converter left out is summarised", () => {
-  const entry = (className: string, property = "p") => ({ className, property, reason: "r" });
-  // The counts are per process, and the test runner shares one process with every other file that builds a class table.
-  beforeEach(resetReports);
-  afterEach(() => spyOn(console, "warn").mockRestore());
-
-  test("in development one line with the number of classes, again only when there are more; in any other build nothing", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    const said = () => warn.mock.calls.map((call) => call[0]);
-    reportUnsupported([entry("hover:p-4", ":hover"), entry("hover:p-4", "x"), entry("blur", "filter")], true);
-    expect(said()).toEqual(["expo-svelte: 2 classes the sources mention are not supported on native; a class that is used warns when it renders"]);
-    // The watcher builds again: nothing new.
-    warn.mockClear();
-    reportUnsupported([entry("hover:p-4"), entry("blur")], true);
-    expect(warn).not.toHaveBeenCalled();
-    reportUnsupported([], true);
-    expect(warn).not.toHaveBeenCalled();
-    reportUnsupported([entry("blur"), entry("grid", "display")], true);
-    expect(said()).toEqual(["expo-svelte: 3 classes the sources mention are not supported on native; a class that is used warns when it renders"]);
-    warn.mockClear();
-    reportUnsupported([entry("fixed"), entry("table")], false);
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  test("the development default is NODE_ENV", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    const environment = process.env.NODE_ENV;
-    try {
-      process.env.NODE_ENV = "production";
-      reportUnsupported([entry("env-a")]);
-      expect(warn).not.toHaveBeenCalled();
-      process.env.NODE_ENV = "development";
-      reportUnsupported([entry("env-b")]);
-    } finally {
-      if (environment === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = environment;
-    }
-    expect(warn.mock.calls).toHaveLength(1);
-    expect(String(warn.mock.calls[0]?.[0])).toMatch(/^expo-svelte: \d+ class(es)? the sources mention (is|are) not supported on native; a class that is used warns when it renders$/);
-  });
-});
-
-describe("watchClasses", () => {
-  // What the converter leaves out is reported by the watcher too (the report has its own test).
-  afterEach(() => spyOn(console, "warn").mockRestore());
-
-  test("builds again when a source gets a class, when the CSS changes, and when a CSS file outside src/ it imports changes; closing stops it", async () => {
-    const root = cssProject({
-      "src/global.css": '@import "tailwindcss";\n@import "../styles/extra.css";\n',
-      "styles/extra.css": ".extra { opacity: 0.5; }\n",
-      "src/routes/+mobile.svelte": '<View class="p-4 extra" />\n',
-    });
-    const first = await buildClasses(options(root));
-    spyOn(console, "warn").mockImplementation(() => {});
-    const watcher = watchClasses(options(root), first.stylesheets, 40);
-    try {
-      const classes = async () => Object.keys((await loadTable(root)).classes).sort();
-      expect(await classes()).toEqual(["extra", "p-4"]);
-      writeFileSync(join(root, "src/routes/+mobile.svelte"), '<View class="p-4 extra rounded-xl" />\n');
-      await until(() => readFileSync(tableFile(root), "utf8").includes("rounded-xl"));
-      expect(await classes()).toEqual(["extra", "p-4", "rounded-xl"]);
-      writeFileSync(join(root, "styles/extra.css"), ".extra { opacity: 0.75; }\n");
-      await until(() => readFileSync(tableFile(root), "utf8").includes("0.75"));
-      expect((await loadTable(root)).classes.extra?.[0]?.style).toEqual({ opacity: 0.75 });
-      writeFileSync(join(root, "src/global.css"), '@import "tailwindcss";\n@import "../styles/extra.css";\n.added { opacity: 0.1; }\n');
-      writeFileSync(join(root, "src/routes/+mobile.svelte"), '<View class="p-4 extra rounded-xl added" />\n');
-      await until(() => readFileSync(tableFile(root), "utf8").includes('"added"'));
-      expect(await classes()).toEqual(["added", "extra", "p-4", "rounded-xl"]);
-    } finally {
-      watcher.close();
-    }
-    const written = readFileSync(tableFile(root), "utf8");
-    writeFileSync(join(root, "src/routes/+mobile.svelte"), '<View class="p-4 extra rounded-xl added shadow-md" />\n');
-    await sleep(400);
-    expect(readFileSync(tableFile(root), "utf8")).toBe(written);
-  });
-
-  test("a source saved by a rename (sed -i, vim, many editors) is seen every time, not only the first (11 Nov 2026: a recursive fs.watch went silent)", async () => {
-    const root = cssProject({ "src/routes/+mobile.svelte": '<View class="p-4" />\n' });
-    await buildClasses(options(root));
-    spyOn(console, "warn").mockImplementation(() => {});
-    const watcher = watchClasses(options(root), [], 40);
-    const file = join(root, "src/routes/+mobile.svelte");
-    const save = (content: string) => {
-      writeFileSync(`${file}.tmp`, content);
-      renameSync(`${file}.tmp`, file);
-    };
-    try {
-      for (const added of ["bg-rose-200", "bg-lime-300", "bg-violet-300", "bg-amber-300"]) {
-        save(`<View class="p-4 ${added}" />\n`);
-        await until(() => readFileSync(tableFile(root), "utf8").includes(`"${added}"`));
-        expect(readFileSync(tableFile(root), "utf8")).toContain(`"${added}"`);
-      }
-    } finally {
-      watcher.close();
-    }
-  });
-
-  test("a build that fails (a CSS file mid-edit) is logged and the next change builds", async () => {
-    const root = cssProject();
-    await buildClasses(options(root));
-    const error = spyOn(console, "error").mockImplementation(() => {});
-    spyOn(console, "warn").mockImplementation(() => {});
-    const watcher = watchClasses(options(root), [], 40);
-    try {
-      writeFileSync(join(root, "src/global.css"), '@import "tailwindcss";\n@import "./half-typed.css";\n');
-      await until(() => error.mock.calls.length > 0);
-      expect(String((error.mock.calls[0]?.[0] as Error | undefined)?.message)).toContain("half-typed.css");
-      writeFileSync(join(root, "src/global.css"), '@import "tailwindcss";\n.fixed { opacity: 0.3; }\n');
-      writeFileSync(join(root, "src/routes/+mobile.svelte"), '<View class="p-4 fixed" />\n');
-      await until(() => readFileSync(tableFile(root), "utf8").includes('"fixed"'));
-      expect(readFileSync(tableFile(root), "utf8")).toContain('"fixed"');
-    } finally {
-      watcher.close();
-      error.mockRestore();
-    }
   });
 });

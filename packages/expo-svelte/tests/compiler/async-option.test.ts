@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { compile, compileModule } from "svelte/compiler";
-import { expoEnvironment } from "../../src/build.ts";
-import { ASYNC_ENVIRONMENT_VARIABLE, RUNES_ENVIRONMENT_VARIABLE, asyncEnabled, asyncEnvironment, componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
+import { ASYNC_ENVIRONMENT_VARIABLE, RUNES_ENVIRONMENT_VARIABLE, asyncEnabled, componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
 import { resolveNativeOptions } from "../../src/vite-native/options.ts";
 import { asyncRun } from "../support/async-run.ts";
@@ -25,14 +24,11 @@ afterEach(() => {
 });
 
 describe("the setting", () => {
-  test("is off unless the environment turns it on, and the environment carries what the app gave", () => {
+  test("is off unless the environment turns it on", () => {
     expect(asyncEnabled({})).toBe(false);
     expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: "" })).toBe(false);
     for (const on of ["1", "true", "TRUE", "on", "yes", " 1 "]) expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: on })).toBe(true);
     for (const off of ["0", "false", "off", "no", "2", "async"]) expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: off })).toBe(false);
-    expect(asyncEnvironment(undefined)).toEqual({});
-    expect(asyncEnvironment(true)).toEqual({ EXPO_SVELTE_ASYNC: "1" });
-    expect(asyncEnvironment(false)).toEqual({ EXPO_SVELTE_ASYNC: "0" });
   });
 
   test("resolveNativeOptions defaults async to false and respects explicit async: true/false", () => {
@@ -46,7 +42,6 @@ describe("the setting", () => {
     expect(moduleOptions("/work/app/src/lib/state.svelte.ts")).toEqual({ filename: "/work/app/src/lib/state.svelte.ts", dev: false, generate: "client", experimental: { async: true } });
     process.env[ASYNC_ENVIRONMENT_VARIABLE] = "0";
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
-    expect(expoEnvironment(["run:android"], asyncEnvironment(true))[ASYNC_ENVIRONMENT_VARIABLE]).toBe("1");
   });
 });
 

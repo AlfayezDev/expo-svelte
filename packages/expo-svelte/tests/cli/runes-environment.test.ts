@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { expoEnvironment } from "../../src/build.ts";
-import { componentOptions, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesEnvironment, runesOption } from "../../src/compile-options.ts";
+import { componentOptions, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesOption } from "../../src/compile-options.ts";
 import { resolveNativeOptions } from "../../src/vite-native/options.ts";
 
 /**
@@ -50,11 +50,7 @@ describe("the native Vite options and environment", () => {
     expect(componentOptions(app).runes).toBe(true);
   });
 
-  test("expoEnvironment preserves runes setting and resolves localhost IPv4-first", () => {
-    expect(expoEnvironment(["run:android"], runesEnvironment(false))[RUNES_ENVIRONMENT_VARIABLE]).toBe("0");
-    expect(expoEnvironment(["run:android"], runesEnvironment(true))[RUNES_ENVIRONMENT_VARIABLE]).toBe("1");
-    process.env[RUNES_ENVIRONMENT_VARIABLE] = "0";
-    expect(expoEnvironment(["run:android"], runesEnvironment(undefined))[RUNES_ENVIRONMENT_VARIABLE]).toBe("0");
+  test("expoEnvironment resolves localhost IPv4-first", () => {
     expect(expoEnvironment(["start", "--localhost"]).NODE_OPTIONS).toContain("--dns-result-order=ipv4first");
   });
 });
