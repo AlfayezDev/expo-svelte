@@ -48,7 +48,7 @@ const shadow = Platform.OS === 'ios' ? { shadowOpacity: 0.2, shadowRadius: 8 } :
 
 ## Layout direction
 
-`direction.current`, from the main entry, is `'ltr'` or `'rtl'` — reactive on read like [`colorScheme`](#light-and-dark-mode), and live on write. Assigning `direction.current = 'rtl'` (or calling `setDirection('rtl')`) flips Yoga layout, native headers, tab bars, and `I18nManager` **at runtime without restarting the app**, backed by `react-native-live-direction` (included and autolinked by `expo-svelte` automatically):
+`direction.current`, from the main entry, is `'ltr'` or `'rtl'`. It is reactive on read, like [`colorScheme`](#light-and-dark-mode), and live on write: setting `direction.current = 'rtl'` (or calling `setDirection('rtl')`) flips Yoga layout, native headers, tab bars and `I18nManager` at runtime without restarting the app. It uses `react-native-live-direction`, which `expo-svelte` includes and autolinks:
 
 ```svelte
 <script lang="ts">
@@ -194,7 +194,7 @@ Android's back button already goes back in your app's navigation, through the ro
 ```ts
 import { Alert, Share, Vibration } from 'expo-svelte/platform';
 
-Alert.alert('Delete this note?', 'You can’t undo this.', [
+Alert.alert('Delete this note?', "You can't undo this.", [
 	{ text: 'Cancel', style: 'cancel' },
 	{ text: 'Delete', style: 'destructive', onPress: () => remove() }
 ]);

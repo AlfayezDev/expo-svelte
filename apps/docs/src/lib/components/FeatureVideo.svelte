@@ -1,8 +1,7 @@
 <script lang="ts">
-	// The feature video of a page: a recording of the component or the feature on a phone, with a switch between iOS and Android.
-	// It is muted, loops and has controls; it plays only while it is on screen, and does not start by itself for a reader who asked for less motion.
-	// Both platforms' videos are in the page, and the stylesheet shows the one <html data-video="..."> names (set before the first paint, from the
-	// reader's last choice), so the first paint is right. The other one is not loaded: preload="none", and a hidden video does not play.
+	// Both platforms' videos render in the page and CSS shows the one matching <html data-video="..."> (set before first paint)
+	// so there is no flash; preload="none" keeps the hidden platform unloaded.
+	import { autoplayVideo } from "#lib/autoplay";
 	import type { Platform, VideoSource } from "#lib/docs.server";
 	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
 
@@ -11,47 +10,8 @@
 	const LABELS: Record<Platform, string> = { android: "Android", ios: "iOS" };
 	const PORTRAIT = 9 / 19.5;
 
-	// The reader's platform, or the one the page has a recording for.
 	const current = $derived((sources.find((source) => source.platform === media.platform) ?? sources[0]).platform);
 	let ratios = $state<Partial<Record<Platform, number>>>({});
-
-	/** Plays the video while at least half of it is on screen, and pauses it when it leaves. A video the reader paused stays paused. */
-	function autoplay(element: HTMLVideoElement) {
-		element.muted = true;
-		if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-		let visible = false;
-		let paused = false; // the reader paused it
-		// The pause event comes after pause() returns, so what tells ours from the reader's is whether the video was on screen when it came.
-		const onpause = () => {
-			if (visible) paused = true;
-		};
-		const onplay = () => {
-			paused = false;
-		};
-		element.addEventListener("pause", onpause);
-		element.addEventListener("play", onplay);
-
-		const observer = new IntersectionObserver(
-			([entry]) => {
-				visible = entry.isIntersecting;
-				if (visible) {
-					if (!paused) void element.play().catch(() => {});
-				} else {
-					element.pause();
-				}
-			},
-			{ threshold: 0.5 },
-		);
-		observer.observe(element);
-		return {
-			destroy() {
-				observer.disconnect();
-				element.removeEventListener("pause", onpause);
-				element.removeEventListener("play", onplay);
-			},
-		};
-	}
 </script>
 
 <figure class="feature-video" data-pagefind-ignore>
@@ -65,9 +25,9 @@
 	<div class="frames">
 		{#each sources as source (source.platform)}
 			{@const ratio = ratios[source.platform] ?? PORTRAIT}
-			<div class="frame" data-platform={source.platform} style:aspect-ratio={ratio} style:--width={ratio > 1 ? "540px" : "260px"}>
+			<div class="frame" data-platform={source.platform} style:aspect-ratio={ratio} style:--width={ratio > 1 ? "540px" : "250px"}>
 				<video
-					use:autoplay
+					use:autoplayVideo
 					src={source.src}
 					poster={source.poster}
 					aria-label="{title} on {LABELS[source.platform]}"
@@ -88,38 +48,35 @@
 
 <style>
 	.feature-video {
-		display: flex;
+		display: inline-flex;
 		flex-direction: column;
-		align-items: center;
-		gap: 16px;
-		margin: 24px 0;
-		padding: 20px 16px;
-		background: var(--docs-bg-subtle);
-		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-2xl);
+		align-items: flex-start;
+		gap: 12px;
+		max-width: 100%;
+		margin: 0 0 28px;
 	}
 
 	.switch {
 		display: inline-flex;
-		gap: 2px;
-		padding: 3px;
-		background: var(--docs-bg-element);
-		border-radius: 999px;
+		gap: 4px;
+		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
 	.switch button {
-		height: 28px;
-		padding: 0 14px;
-		font-size: 13px;
+		height: 30px;
+		padding: 0 10px;
+		margin-bottom: -1px;
+		font-family: var(--docs-mono);
+		font-size: 12.5px;
 		font-weight: 500;
-		color: var(--docs-text-secondary);
+		color: var(--docs-text-tertiary);
 		background: none;
 		border: 0;
-		border-radius: 999px;
+		border-bottom: 2px solid transparent;
 		cursor: pointer;
 		transition:
-			background-color 150ms,
-			color 150ms;
+			color var(--docs-ease),
+			border-color var(--docs-ease);
 	}
 
 	.switch button:hover {
@@ -131,8 +88,7 @@
 	:global(:root[data-video="ios"] .switch button[data-platform="ios"]),
 	:global(:root[data-video="android"] .switch button[data-platform="android"]) {
 		color: var(--docs-text-default);
-		background: var(--docs-bg-default);
-		box-shadow: var(--docs-shadow-xs);
+		border-bottom-color: var(--accent);
 	}
 
 	.frames {
@@ -141,11 +97,12 @@
 
 	.frame {
 		display: none;
-		width: min(100%, var(--width, 260px));
-		max-height: 70dvh;
+		width: min(100%, var(--width, 250px));
+		max-height: 68dvh;
 		overflow: hidden;
 		background: #000;
-		border-radius: 28px;
+		border: 1px solid var(--docs-border);
+		border-radius: 22px;
 		box-shadow: var(--docs-shadow-sm);
 	}
 

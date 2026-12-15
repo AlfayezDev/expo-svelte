@@ -1,9 +1,6 @@
 <script lang="ts">
 	import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 	import ArrowRight from "@lucide/svelte/icons/arrow-right";
-	import FileText from "@lucide/svelte/icons/file-text";
-	import MessageSquareWarning from "@lucide/svelte/icons/message-square-warning";
-	import Pencil from "@lucide/svelte/icons/pencil";
 
 	import { resolve } from "$app/paths";
 	import type { Page, PageLink } from "#lib/docs.server";
@@ -16,37 +13,36 @@
 	{#if previous || next}
 		<nav class="pager" aria-label="Previous and next page">
 			{#if previous}
-				<a class="card previous" href={resolve("/docs/[slug]", { slug: previous.slug })} rel="prev">
-					<ArrowLeft size={16} />
-					<span>
-						<span class="hint">Previous ({previous.section})</span>
+				<a class="card" href={resolve("/docs/[slug]", { slug: previous.slug })} rel="prev">
+					<ArrowLeft size={15} />
+					<span class="card-text">
+						<span class="hint">Previous · {previous.section}</span>
 						<span class="name">{previous.title}</span>
 					</span>
 				</a>
-			{:else}
-				<span></span>
 			{/if}
 			{#if next}
 				<a class="card next" href={resolve("/docs/[slug]", { slug: next.slug })} rel="next">
-					<span>
-						<span class="hint">Next ({next.section})</span>
+					<span class="card-text">
+						<span class="hint">Next · {next.section}</span>
 						<span class="name">{next.title}</span>
 					</span>
-					<ArrowRight size={16} />
+					<ArrowRight size={15} />
 				</a>
 			{/if}
 		</nav>
 	{/if}
 
-	<ul class="links">
-		<li><a href="{REPOSITORY}/edit/main/{page.source}" rel="noreferrer"><Pencil size={14} />Edit this page</a></li>
-		<li><a href="{REPOSITORY}/issues/new?title={encodeURIComponent(`Docs: ${page.title}`)}" rel="noreferrer"><MessageSquareWarning size={14} />Report an issue</a></li>
-		<li><a href={resolve("/llms.txt")}><FileText size={14} />llms.txt</a></li>
-	</ul>
-
-	{#if page.updated}
-		<p class="updated">Last updated on <time datetime={page.updated.iso}>{page.updated.label}</time></p>
-	{/if}
+	<div class="meta">
+		<ul class="links">
+			<li><a href="{REPOSITORY}/edit/main/{page.source}" rel="noreferrer">Edit this page</a></li>
+			<li><a href="{REPOSITORY}/issues/new?title={encodeURIComponent(`Docs: ${page.title}`)}" rel="noreferrer">Report an issue</a></li>
+			<li><a href={resolve("/llms.txt")}>llms.txt</a></li>
+		</ul>
+		{#if page.updated}
+			<p class="updated">Updated <time datetime={page.updated.iso}>{page.updated.label}</time></p>
+		{/if}
+	</div>
 </footer>
 
 <style>
@@ -55,12 +51,48 @@
 		flex-direction: column;
 		gap: 24px;
 		margin-top: 56px;
+		padding-top: 28px;
+		border-top: 1px solid var(--docs-border-secondary);
 	}
 
 	.pager {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 16px;
+		gap: 12px;
+	}
+
+	.card {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 14px 16px;
+		color: var(--docs-text-default);
+		text-decoration: none;
+		border: 1px solid var(--docs-border);
+		border-radius: var(--docs-radius-md);
+		transition:
+			background-color var(--docs-ease),
+			border-color var(--docs-ease);
+	}
+
+	.card:hover {
+		background: var(--docs-bg-subtle);
+		border-color: var(--docs-text-tertiary);
+	}
+
+	.card > :global(svg) {
+		flex: none;
+		color: var(--docs-text-tertiary);
+	}
+
+	.card-text {
+		min-width: 0;
+	}
+
+	.next {
+		grid-column: 2;
+		justify-content: flex-end;
+		text-align: end;
 	}
 
 	/* On a narrow column the next page comes first, as the thing most readers want. */
@@ -69,72 +101,46 @@
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.next {
-			order: -1;
-		}
-	}
-
-	.card {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 12px 16px;
-		color: var(--docs-text-default);
-		text-decoration: none;
-		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-2xl);
-		transition:
-			background-color 150ms,
-			box-shadow 150ms;
-	}
-
-	.card:hover {
-		background: var(--docs-bg-subtle);
-		box-shadow: var(--docs-shadow-xs);
-	}
-
-	.card > :global(svg) {
-		flex: none;
-		color: var(--docs-text-secondary);
-	}
-
-	.next {
-		grid-column: 2;
-		justify-content: space-between;
-		text-align: right;
-	}
-
-	@media (max-width: 787.98px) {
-		.next {
 			grid-column: auto;
+			order: -1;
+			justify-content: space-between;
+			text-align: start;
 		}
 	}
 
 	.hint {
 		display: block;
-		font-size: 12px;
-		color: var(--docs-text-secondary);
+		font-family: var(--docs-mono);
+		font-size: 11.5px;
+		color: var(--docs-text-tertiary);
 	}
 
 	.name {
 		display: block;
+		margin-top: 2px;
+		font-size: 15px;
 		font-weight: 500;
+	}
+
+	.meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px 24px;
 	}
 
 	.links {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 20px;
+		gap: 4px 18px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 
 	.links a {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		min-height: 28px;
-		font-size: 14px;
+		font-size: 13px;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
 	}
@@ -142,12 +148,14 @@
 	.links a:hover {
 		color: var(--docs-text-default);
 		text-decoration: underline;
-		text-underline-offset: 3px;
+		text-underline-offset: 0.2em;
 	}
 
 	.updated {
 		margin: 0;
+		font-family: var(--docs-mono);
 		font-size: 12px;
+		font-variant-numeric: tabular-nums;
 		color: var(--docs-text-tertiary);
 	}
 </style>

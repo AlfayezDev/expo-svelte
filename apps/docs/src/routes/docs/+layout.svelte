@@ -22,26 +22,25 @@
 		display: none;
 	}
 
-	/* The sidebar and the table of contents stay where they are while the page scrolls under the header. */
 	@media (min-width: 1008px) {
 		.shell {
 			grid-template-columns: var(--docs-sidebar-width) minmax(0, 1fr);
 		}
 		.sidebar {
-			display: block;
+			display: flex;
+			flex-direction: column;
 			position: sticky;
 			top: var(--docs-header-height);
 			align-self: start;
 			height: calc(100dvh - var(--docs-header-height));
-			overflow-y: auto;
-			overscroll-behavior: contain;
-			border-right: 1px solid var(--docs-border);
+			overflow: hidden;
+			border-inline-end: 1px solid var(--docs-border-secondary);
 		}
 	}
 
-	@media (min-width: 1328px) {
+	@media (min-width: 1200px) {
 		.shell {
-			grid-template-columns: var(--docs-sidebar-width) minmax(0, 1fr) var(--docs-sidebar-width);
+			grid-template-columns: var(--docs-sidebar-width) minmax(0, 1fr) var(--docs-toc-width);
 		}
 	}
 </style>

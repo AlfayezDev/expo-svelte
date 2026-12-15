@@ -94,7 +94,7 @@ Two other forms do the same:
 
 ## UI thread or JavaScript thread
 
-A gesture whose callbacks are all worklets runs on the UI thread. An inline callback in a `Gesture.X().onY(...)` chain is a worklet automatically. On the UI thread a callback can capture:
+A gesture whose callbacks are all worklets runs on the UI thread. An inline callback in a `Gesture.X().onY(...)` chain is a worklet without a `'worklet'` directive. On the UI thread a callback can capture:
 
 - shared values, numbers, strings and plain objects;
 - other worklets, and plain functions through `runOnJS`.

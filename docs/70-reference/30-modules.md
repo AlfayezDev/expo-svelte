@@ -105,11 +105,11 @@ The handle and option types (`VideoHandle`, `LottieHandle`, `MapHandle`, `WebVie
 
 ## expo-svelte/react
 
-Opt-in React 19 interoperability for React Native libraries such as `@shopify/react-native-skia` and `react-native-webgpu`. [React components](react-components). Zero bundle and runtime cost unless imported.
+Mount React Native libraries such as `@shopify/react-native-skia` and `react-native-webgpu` on React 19. [React components](react-components). Nothing is bundled or loaded unless you import it.
 
 | Export | Description |
 | --- | --- |
-| `sveltify(component)` / `sveltify(map)` | Adapts a React component (or a record of components) into typed Svelte 5 components, preserving prop unions, `ref` types, and React Context across Svelte views. |
+| `sveltify(component)` / `sveltify(map)` | Wraps a React component (or a map of them) as typed Svelte 5 components. Keeps prop unions, `ref` types and React context across Svelte views. |
 | `ReactView` | Mounts a single React component via `<ReactView component={Comp} props={{ ... }} />`. |
 
 The types `ReactComponentType`, `ReactViewProps`, `Sveltified`, `SveltifiedComponent` and `SveltifiedProps` are exported alongside them.

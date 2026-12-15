@@ -226,7 +226,7 @@ export default defineConfig({
 });
 ```
 
-With the option every Svelte file compiled for native — yours, the library's and your dependencies' — is compiled with Svelte's `experimental.async`, and the same `expoSvelte({ async: true })` option applies to the web build too (where `kit.compilerOptions.experimental.async` in your own config wins). It also lets a component use `await` in `$derived`, in the markup and at the top of its script. A prebuilt Svelte package that was compiled with the option turns the mode on for the whole app by itself, even without yours.
+With this option, every Svelte file compiled for native (yours, the library's and your dependencies') compiles with Svelte's `experimental.async`. The same `expoSvelte({ async: true })` option applies to the web build too, where your own `kit.compilerOptions.experimental.async` wins. It also lets a component use `await` in `$derived`, in the markup and at the top of its script. A prebuilt Svelte package that was compiled with the option turns the mode on for the whole app by itself, even without yours.
 
 Then prepare on the finger going down, commit on the tap and discard when the finger leaves without one:
 

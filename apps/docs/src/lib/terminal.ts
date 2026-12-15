@@ -12,8 +12,14 @@
 export const PACKAGE_MANAGERS = ["npm", "yarn", "pnpm", "bun"] as const;
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
-/** The four spellings of one command, or undefined when there is no faithful translation. */
 type Spelling = Record<PackageManager, string> | undefined;
+
+const mapManagers = (fn: (manager: PackageManager) => string): Record<PackageManager, string> => ({
+	npm: fn("npm"),
+	yarn: fn("yarn"),
+	pnpm: fn("pnpm"),
+	bun: fn("bun"),
+});
 
 /** The words of a command line: a run of characters and quoted strings is one word. */
 const WORD = /(?:[^\s"']+|"[^"]*"|'[^']*')+/g;
@@ -143,9 +149,8 @@ const OTHER_MANAGER = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:yarn|pnpm|pnpx|b
 /** The spelling of one command line: `undefined` when the line is not a package-manager command, `null` when it is one and has no faithful translation. */
 function convertLine(line: string): Spelling | null {
 	if (OTHER_MANAGER.test(line)) return null;
-	const indent = /^\s*/.exec(line)?.[0] ?? "";
+	const indent = line.slice(0, line.length - line.trimStart().length);
 	const words = line.trim().match(WORD) ?? [];
-	// A trailing comment stays as it is.
 	const hash = words.findIndex((word) => word.startsWith("#"));
 	const command = hash === -1 ? words : words.slice(0, hash);
 	const comment = hash === -1 ? "" : ` ${words.slice(hash).join(" ")}`;
@@ -156,27 +161,28 @@ function convertLine(line: string): Spelling | null {
 	for (const word of command) {
 		if (word === "&&") parts.push([]);
 		else if (/[|;<>&`]|\$\(/.test(word.replace(/"[^"]*"|'[^']*'/g, ""))) return null;
-		else parts.at(-1)?.push(word);
+		else parts[parts.length - 1].push(word);
 	}
 
 	const converted: Record<PackageManager, string>[] = [];
 	for (const part of parts) {
-		// `CI=1 npm install`: the variables in front stay in front.
-		const variables: string[] = [];
-		while (part.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(part[0])) variables.push(part.shift() as string);
-		const [program, ...rest] = part;
+		let index = 0;
+		while (index < part.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(part[index])) index++;
+		const variables = part.slice(0, index);
+		const commandPart = part.slice(index);
+		const [program, ...rest] = commandPart;
 		const prefix = variables.length ? `${variables.join(" ")} ` : "";
-		if (!part.some(isNpm)) {
-			const plain = `${prefix}${part.join(" ")}`;
+		if (!commandPart.some(isNpm)) {
+			const plain = `${prefix}${commandPart.join(" ")}`;
 			converted.push({ npm: plain, yarn: plain, pnpm: plain, bun: plain });
 			continue;
 		}
 		// `sudo npm ...` and `time npm ...` are not translated.
 		const spelling = program === "npm" ? npm(rest) : program === "npx" ? npx(rest) : undefined;
 		if (!spelling) return null;
-		converted.push(Object.fromEntries(PACKAGE_MANAGERS.map((manager) => [manager, `${prefix}${spelling[manager]}`])) as Record<PackageManager, string>);
+		converted.push(mapManagers((manager) => `${prefix}${spelling[manager]}`));
 	}
-	return Object.fromEntries(PACKAGE_MANAGERS.map((manager) => [manager, `${indent}${converted.map((part) => part[manager]).join(" && ")}${comment}`])) as Record<PackageManager, string>;
+	return mapManagers((manager) => `${indent}${converted.map((part) => part[manager]).join(" && ")}${comment}`);
 }
 
 /**
@@ -196,7 +202,7 @@ export function terminalVariants(source: string): { variants: Record<PackageMana
 		return convertLine(line);
 	});
 	if (spelled.includes(null) || !spelled.some(Boolean)) return asWritten;
-	const variants = Object.fromEntries(PACKAGE_MANAGERS.map((manager) => [manager, lines.map((line, index) => spelled[index]?.[manager] ?? line).join("\n")])) as Record<PackageManager, string>;
+	const variants = mapManagers((manager) => lines.map((line, index) => spelled[index]?.[manager] ?? line).join("\n"));
 	return { variants, switchable: true };
 }
 

@@ -53,7 +53,7 @@ At build time, Vite resolves those `oklch()` custom properties into static light
 - `dark:` and `.dark` variables follow the device's appearance.
 - `rtl:` and `ltr:` follow `direction.current` ([Layout direction](platform-apis#layout-direction)) and update only the views that read them.
 - `active:`, `disabled:`, `focus:`, `focus-visible:`, and `placeholder:text-*` bind to native press, disabled, focus, and placeholder props. `<input readonly>` sets `editable={false}` without tripping `disabled:` styles.
-- `truncate`, `line-clamp-2`, and `line-clamp-none` map to `numberOfLines` and `ellipsizeMode`, propagating from a block `<div>` to its direct text children.
+- `truncate`, `line-clamp-2`, and `line-clamp-none` map to `numberOfLines` and `ellipsizeMode`. On a block `<div>`, they apply to its direct text children too.
 
 ```svelte
 <!--- file: src/lib/components/ActionButton.svelte --->
@@ -130,4 +130,4 @@ pnpm exec expo-svelte sync && pnpm exec svelte-check --tsconfig ./tsconfig.nativ
 
 ## Where to draw the line
 
-Sharing pays off most on pure logic, reactive controllers (`*.svelte.ts`), forms, settings flows, and basic buttons and inputs. Don't force a shared component when the native UX wants a different widget: native stack headers, tab bars, swipeable rows, and virtualized chat threads belong in `+mobile.svelte` or a `.native.svelte` wrapper that calls into the same shared controller.
+Sharing pays off most on pure logic, reactive controllers (`*.svelte.ts`), forms, settings flows, and basic buttons and inputs. Don't force a shared component when the native screen wants a platform control: native stack headers, tab bars, swipeable rows, and virtualized chat threads belong in `+mobile.svelte` or a `.native.svelte` wrapper that calls into the same shared controller.

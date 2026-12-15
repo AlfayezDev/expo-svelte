@@ -36,10 +36,10 @@ It also takes the props of [`View`](view#props).
 
 Pad only the edges nothing else covers:
 
-- **A screen with a header**: the header already covers the top inset. Use `['left', 'right', 'bottom']`.
-- **A screen in a tab pane**: the tab bar covers the bottom inset too. Use `['left', 'right']`.
-- **A screen without a header**, or the content of a [`Modal`](modal): all four.
-- **A screen with a toolbar**: the toolbar covers the bottom inset. Leave `'bottom'` out.
+- **A screen with a header.** The header covers the top inset, so use `['left', 'right', 'bottom']`.
+- **A screen in a tab pane.** The tab bar covers the bottom inset too, so use `['left', 'right']`.
+- **A screen without a header, or inside a [`Modal`](modal).** Use all four edges.
+- **A screen with a toolbar.** The toolbar covers the bottom inset, so leave `'bottom'` out.
 
 The left and right insets matter in landscape, on phones with a notch.
 

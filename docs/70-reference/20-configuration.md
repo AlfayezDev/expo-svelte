@@ -34,7 +34,7 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 - `svelte` is pinned to `5.61.0` (custom renderers came with Svelte 5.59.0). The web app compiles with the same Svelte.
 - `@sveltejs/kit` is pinned to `3.5.2` when present; `expoSvelte()` filters `.mobile.svelte` routes at runtime with no pnpm patch. A native-only app doesn't need SvelteKit at all.
 - `expo` (`59.0.1`), `react` (`19.3.1`), and `react-native` (`0.89.0`) stay matched to the native engine build. `react` is only loaded at runtime if you opt into [`expo-svelte/react`](react-components).
-- Full Web Crypto (`crypto` and `node:crypto`, via `react-native-quick-crypto` + `react-native-quick-base64`), `Intl` (`hermes-intl`), `localStorage` (`react-native-mmkv` + `react-native-nitro-modules`), live RTL/LTR direction switching (`react-native-live-direction`), app config metadata (`expo-constants`), and [SVG components](svg) (`react-native-svg`) are direct dependencies of `expo-svelte` and autolink automatically on Android and iOS (with Nitro libraries deferred off Android cold start). The patched engine libraries (`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets`) are carried inside `expo-svelte`'s `vendor/` folder — an app that lists one of those three in `package.json` is refused (remove it, reinstall, and prebuild again).
+- These native packages are direct dependencies of `expo-svelte` and autolink on Android and iOS (Nitro modules stay off Android cold start): `react-native-quick-crypto` and `react-native-quick-base64` (`crypto`, `node:crypto`), `hermes-intl` (`Intl`), `react-native-mmkv` and `react-native-nitro-modules` (`localStorage`), `react-native-live-direction` (live RTL/LTR), `expo-constants` and `react-native-svg` ([SVG](svg)). The patched engine libraries (`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets`) live in `expo-svelte`'s `vendor/` folder. An app that lists any of those three in `package.json` is refused: remove it, reinstall and prebuild again.
 - `main` points at the entry point Expo Svelte generates. Without it, Expo looks for `expo/AppEntry.js`.
 - Nothing else is needed for animations: the fast path Expo Svelte uses for them on Android is on in the library's copy of Reanimated. (An older app has a `reanimated` entry with `staticFeatureFlags` for it; you can delete it, and what it sets still wins.)
 - `dev`, `build`, `preview` and `check` stay the web app's. Don't name a script `doctor`: `pnpm doctor` is pnpm's own command.
@@ -61,9 +61,9 @@ virtualStoreDirMaxLength: 60
 
 ## Patches
 
-Consumer apps need **zero** pnpm patches:
+Consumer apps need no pnpm patches:
 
-- SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor automatically (and `mobile.svelte` / `layout.mobile.svelte` are also supported natively).
+- SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte`, `+layout.mobile.svelte` and `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor (`mobile.svelte` and `layout.mobile.svelte` work too).
 - `expo-modules-core` runs unpatched.
 - The engine-patched libraries (`react-native-gesture-handler`, `react-native-reanimated`, and the optional view libraries) are patched in `expo-svelte`'s own `vendor/` copies, so there is nothing to declare for them: see [Native views](native-views#patches).
 

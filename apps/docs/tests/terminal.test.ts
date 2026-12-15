@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import { hasPrompt, terminalVariants } from "../src/lib/terminal";
 
-/** The command in each manager's spelling, for a block of one line. */
 const of = (line: string) => {
 	const { variants, switchable } = terminalVariants(line);
-	return { switchable, npm: variants.npm, yarn: variants.yarn, pnpm: variants.pnpm, bun: variants.bun };
+	return { switchable, ...variants };
 };
 
 describe("npx", () => {

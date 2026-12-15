@@ -32,10 +32,10 @@ for (let next = await reader.read(); !next.done; next = await reader.read()) {
 
 An `AbortSignal` stops the request, or the download of its body: `fetch(url, { signal: AbortSignal.timeout(5000) })` gives up after five seconds with a `TimeoutError`.
 
-- **URLs:** `http:` and `https:`, `data:`, and `file://` for a local file, read natively (on Android `content://` too).
-- **Redirects:** `redirect: 'follow'` follows up to 20; `'error'` rejects on a redirect; `'manual'` gives you the redirect response itself, with its `Location`, as Node's `fetch` does.
-- **Cookies:** sent and kept by default; `credentials: 'omit'` sends none and keeps none.
-- **Errors:** a network failure rejects with a `TypeError`, an abort with the signal's reason. A response with an error status (404, 500) is not a failure: check `response.ok`.
+- **URLs.** `http:` and `https:`, `data:`, and `file://` for a local file, read natively (on Android `content://` too).
+- **Redirects.** `redirect: 'follow'` follows up to 20; `'error'` rejects on a redirect; `'manual'` gives you the redirect response itself, with its `Location`, as Node's `fetch` does.
+- **Cookies.** Sent and kept by default; `credentials: 'omit'` sends none and keeps none.
+- **Errors.** A network failure rejects with a `TypeError`, an abort with the signal's reason. A response with an error status (404, 500) is not a failure: check `response.ok`.
 
 ## Blob, File and FormData
 
@@ -113,15 +113,15 @@ react-native-mmkv comes with the library, together with react-native-nitro-modul
 
 ### IndexedDB
 
-`indexedDB` and `IDBKeyRange` implement the browser's IndexedDB API (`open`, `deleteDatabase`, `cmp`, `databases`, transactions, object stores, `keyPath`, `autoIncrement`, `getAll`/`getAllKeys`, range queries, and cursors) over MMKV. `Uint8Array` and `ArrayBuffer` values are persisted as raw native bytes without base64 overhead, so binary caches and offline snapshots written for the browser run unchanged on mobile.
+`indexedDB` and `IDBKeyRange` implement the browser's IndexedDB API (`open`, `deleteDatabase`, `cmp`, `databases`, transactions, object stores, `keyPath`, `autoIncrement`, `getAll`/`getAllKeys`, range queries and cursors) over MMKV. `Uint8Array` and `ArrayBuffer` values are stored as raw native bytes with no base64 encoding, so binary caches and offline snapshots written for the browser run unchanged on mobile.
 
 Nothing is opened until `indexedDB` is first read, so an app that never uses it pays no boot cost.
 
 ## Window lifecycle and opening links
 
-`window.addEventListener` supports `focus`, `blur`, and `visibilitychange` (backed lazily by React Native's `AppState`) as well as `online` and `offline` (backed lazily by optional `expo-network`): no native subscription is registered until a listener is attached, and it is released when the last listener is removed. A global `document` is intentionally not installed, so browser-DOM checks (`typeof document === 'undefined'`) stay honest.
+`window.addEventListener` handles `focus`, `blur` and `visibilitychange` through React Native's `AppState`, and `online` and `offline` through `expo-network` when it is installed. Neither subscribes natively until you attach a listener, and both unsubscribe when the last listener goes. There is no global `document`, so `typeof document === 'undefined'` stays true.
 
-`window.open(url)` opens `http:` and `https:` URLs in `expo-web-browser` when installed (SFSafariViewController on iOS, Chrome Custom Tabs on Android), falling back to React Native's `Linking.openURL` for other schemes or when `expo-web-browser` is not installed.
+`window.open(url)` opens `http:` and `https:` URLs in `expo-web-browser` when it is installed (SFSafariViewController on iOS, Chrome Custom Tabs on Android). For other schemes, or without `expo-web-browser`, it calls React Native's `Linking.openURL`.
 
 ## navigator
 
@@ -156,8 +156,7 @@ await navigator.share({ title: 'Expo Svelte', text: 'Have a look', url: 'https:/
 
 ### Vibration, language, connectivity
 
-- `navigator.onLine` reflects connectivity via optional `expo-network` (defaulting to `true` when not linked).
-
+- `navigator.onLine` reads connectivity from `expo-network` when installed, and is `true` otherwise.
 - `navigator.vibrate(200)` vibrates for a duration, and `navigator.vibrate([100, 50, 100])` plays a pattern of vibrations and pauses; `0` or `[]` stops it, and a new call replaces the pattern that plays. iOS has one fixed vibration, so each vibration of a pattern starts one at its time, whatever its length.
 - `navigator.language` is the device's language as a tag such as `en-US` or `zh-Hans-CN`, and `navigator.languages` lists it. On Android it is the device's language when the app started; on iOS, the language and region the app runs in.
 

@@ -1,4 +1,3 @@
-// What a reader chose once and the site remembers: which sidebar groups are open, the platform of the feature videos and the package manager of the terminals.
 import { read, write } from "#lib/storage";
 import type { Platform } from "#lib/docs.server";
 import { PACKAGE_MANAGERS, type PackageManager } from "#lib/terminal";
@@ -21,7 +20,6 @@ export function setGroup(key: string, open: boolean) {
 	write("docs-sidebar-groups", JSON.stringify(groups.open));
 }
 
-/** The platform the feature videos show, on every page. */
 export const media = $state<{ platform: Platform }>({ platform: "ios" });
 
 /** The platform is also <html data-video="...">, set before the first paint by the script in app.html, so a page shows the right video at once. */

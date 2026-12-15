@@ -5,6 +5,7 @@
 	import Moon from "@lucide/svelte/icons/moon";
 	import Sun from "@lucide/svelte/icons/sun";
 
+	import type { Icon } from "#lib/icons";
 	import { setTheme, theme, type ThemeMode } from "#lib/state/theme.svelte";
 	import Dropdown from "./Dropdown.svelte";
 
@@ -12,23 +13,23 @@
 		{ id: "auto", label: "Auto", icon: Contrast },
 		{ id: "light", label: "Light", icon: Sun },
 		{ id: "dark", label: "Dark", icon: Moon },
-	] satisfies { id: ThemeMode; label: string; icon: typeof Sun }[];
+	] satisfies { id: ThemeMode; label: string; icon: Icon }[];
 </script>
 
 <Dropdown label="Theme" class="theme-trigger">
 	{#snippet trigger()}
 		<!-- The button shows the mode that app.html put on <html> as data-theme, by CSS, so it is right on the first paint. -->
 		<span class="sr-only">Theme:</span>
-		{#each modes as { id, label, icon: Icon } (id)}
+		{#each modes as { id, label, icon: ModeIcon } (id)}
 			<span class="mode" data-mode={id}>
-				<Icon size={16} />
+				<ModeIcon size={15} />
 				<span class="mode-label">{label}</span>
 			</span>
 		{/each}
-		<ChevronDown class="chevron" size={14} />
+		<ChevronDown class="chevron" size={13} />
 	{/snippet}
 	{#snippet children(close)}
-		{#each modes as { id, label, icon: Icon } (id)}
+		{#each modes as { id, label, icon: ModeIcon } (id)}
 			<button
 				type="button"
 				role="menuitemradio"
@@ -38,7 +39,7 @@
 					close();
 				}}
 			>
-				<Icon size={16} />
+				<ModeIcon size={15} />
 				{label}
 				{#if theme.mode === id}<Check size={14} class="checked" />{/if}
 			</button>
@@ -51,32 +52,28 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 8px;
-		height: 36px;
-		min-width: 36px;
+		gap: 7px;
+		height: 32px;
+		min-width: 32px;
 		padding: 0 8px;
 		color: var(--docs-text-default);
 		background: var(--docs-bg-default);
 		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-md);
+		border-radius: var(--docs-radius-sm);
 		cursor: pointer;
 		transition:
-			background-color 150ms,
-			transform 150ms;
+			background-color var(--docs-ease),
+			border-color var(--docs-ease);
 	}
 
 	:global(.theme-trigger:hover) {
 		background: var(--docs-bg-subtle);
 	}
 
-	:global(.theme-trigger:active) {
-		transform: scale(0.98);
-	}
-
 	.mode {
 		display: none;
 		align-items: center;
-		gap: 8px;
+		gap: 7px;
 	}
 
 	:global(:root[data-theme="auto"]) .mode[data-mode="auto"],
@@ -106,9 +103,9 @@
 
 	@media (min-width: 1008px) {
 		:global(.theme-trigger) {
-			min-width: 108px;
+			min-width: 96px;
 			justify-content: space-between;
-			padding: 0 10px 0 12px;
+			padding: 0 8px 0 10px;
 		}
 		.mode-label {
 			position: static;
@@ -117,7 +114,7 @@
 			margin: 0;
 			overflow: visible;
 			clip-path: none;
-			font-size: 14px;
+			font-size: 13px;
 		}
 		:global(.theme-trigger .chevron) {
 			display: block;
@@ -126,7 +123,7 @@
 	}
 
 	:global(.checked) {
-		margin-left: auto;
+		margin-inline-start: auto;
 		color: var(--accent);
 	}
 </style>

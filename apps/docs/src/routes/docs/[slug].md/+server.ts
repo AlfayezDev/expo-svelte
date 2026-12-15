@@ -3,7 +3,6 @@ export const prerender = true;
 import { getMarkdown, pageList } from "#lib/docs.server";
 import { error } from "@sveltejs/kit";
 
-// Every page of the guide as Markdown, next to the page: /docs/routing.md.
 export function entries() {
 	return pageList().map(({ slug }) => ({ slug }));
 }

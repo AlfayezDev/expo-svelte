@@ -12,7 +12,7 @@ On Android the mounting is the package's own engine: Fabric's C++ transaction go
 | iOS | iPhone SE 3rd generation (iOS 26.6, 60 Hz) | phones only; the Android-only engine pieces (view pool, overlay modal, foreign-view split) do not apply |
 | Web | the same app builds for browsers through SvelteKit | separate target: `+page.svelte` for browsers, `+mobile.svelte` for native |
 
-It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, and react-native-gesture-handler 3.5.1 vendored inside the package (patched for the native engine), and `expo-constants`, `react-native-live-direction`, `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with zero extra installs in your app). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly. **Consumer apps need zero pnpm patches**: `@sveltejs/kit` routes are filtered at runtime by `expoSvelte()`, `expo-modules-core` runs unpatched, and the patches to gesture handler, Reanimated, and view libraries live inside `vendor/`. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the browser DOM, the Expo dev client, tvOS, and tablet layouts (not exercised). React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero bundle and runtime cost unless imported).
+It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, and react-native-gesture-handler 3.5.1 vendored inside the package (patched for the native engine), and `expo-constants`, `react-native-live-direction`, `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with zero extra installs in your app). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly. Consumer apps need no pnpm patches. `expoSvelte()` filters `@sveltejs/kit` routes at runtime, `expo-modules-core` runs unpatched, and the patches to gesture handler, Reanimated and view libraries live inside `vendor/`. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the browser DOM, the Expo dev client, tvOS, and tablet layouts (not exercised). React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero bundle and runtime cost unless imported).
 
 ## Install in an app
 
@@ -77,7 +77,7 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
 
 ## Set up an app
 
-[`examples/minimal`](../../examples/minimal) is the smallest working app: a root layout, a home screen and a screen pushed on top of it, with the `app.json`, `vite.config.ts` and `pnpm-workspace.yaml` below. It is its own pnpm workspace and imports nothing from this repository by path. `apps/example` is the showcase (a screen for each feature) and `apps/qa` the QA app; both link the library through their workspace dependency, as an app outside the repository does.
+[`examples/minimal`](../../examples/minimal) is the smallest working app: a root layout, a home screen and a screen pushed on top of it, with the `app.json`, `vite.config.ts` and `pnpm-workspace.yaml` below. It is its own pnpm workspace and imports nothing from this repository by path. `apps/example` is the example app (one screen per feature) and `apps/qa` is the QA app; both link the library through their workspace dependency, as an app outside the repository does.
 
 ```ts
 // vite.config.ts: browser and native share one config (zero metro.config.cjs required)
@@ -151,7 +151,7 @@ A screen is `src/routes/<path>/+mobile.svelte`, next to the browser's `+page.sve
 </Screen>
 ```
 
-- Use native style objects (`style={{ padding: 24 }}`); there is no CSS. Primitives: `View`, `Text`, `TextInput` (`bind:value`), `Pressable` (`onPress`, `onPressChange`, `hitSlop`; `View` and `Text` take the same handlers), `ScrollView`, `Image`, `Switch`, `ActivityIndicator`, `Modal`, `SafeAreaView`, `KeyboardAvoidingView`, `KeyboardStickyView`, `KeyboardChatScrollView`, `KeyboardAwareScrollView`, `List`. At build time `View`, `Text`, `ScrollView`, `Image`, `ActivityIndicator` and `Pressable` are lowered to host tags, so a row costs host nodes and no component instances. HTML elements work too, in the app's own files: `div`, `p`, `button`, `a`, `img`, `input`, `textarea`, `dialog` and the rest of the table in `docs/20-core-concepts/50-html-elements.md` become the same host tags and the `TextInput`, `Switch` and `Modal` components when the app is built for a device (never for the web), so one file can serve SvelteKit and the phone.
+- Use native style objects (`style={{ padding: 24 }}`); there is no CSS. Core components: `View`, `Text`, `TextInput` (`bind:value`), `Pressable` (`onPress`, `onPressChange`, `hitSlop`; `View` and `Text` take the same handlers), `ScrollView`, `Image`, `Switch`, `ActivityIndicator`, `Modal`, `SafeAreaView`, `KeyboardAvoidingView`, `KeyboardStickyView`, `KeyboardChatScrollView`, `KeyboardAwareScrollView`, `List`. At build time `View`, `Text`, `ScrollView`, `Image`, `ActivityIndicator` and `Pressable` are lowered to host tags, so a row costs host nodes and no component instances. HTML elements work too, in the app's own files: `div`, `p`, `button`, `a`, `img`, `input`, `textarea`, `dialog` and the rest of the table in `docs/20-core-concepts/50-html-elements.md` become the same host tags and the `TextInput`, `Switch` and `Modal` components when the app is built for a device (never for the web), so one file can serve SvelteKit and the phone.
 - `router` is the nearest navigator's: `goto(href, { reset?, replaceState?, presentation? })`, `back()`, `current`, `entries`. `goto` resolves over the whole tree and never stacks the same screen twice. A link the app was launched with becomes the stack's base; later links are plain `goto`s.
 - `ref` callbacks follow React's contract: the handle when the element is built, `null` when it is destroyed, and the old callback gets `null` before a new one gets the handle. `ScrollView` and `TextInput` handles have `scrollTo`, `focus`, `blur`, `measure`, `dispatchCommand`.
 - `export const presentation = "modal"` in the module script (a literal: `push`, `modal`, `transparentModal`, `sheet`, `formSheet`) sets how a page enters.
@@ -301,11 +301,11 @@ On Android, React Native's event queue replaces an unread event of one name with
 
 ## React components (`expo-svelte/react`)
 
-Mount React Native libraries that depend on custom reconcilers, hooks, or React Context — such as `@shopify/react-native-skia` and `react-native-webgpu` — directly inside Svelte 5 screens without rewriting them. `expo-svelte/react` is strictly opt-in: apps that don't import it bundle zero bytes of `react` or `react-reconciler`.
+Mount React Native libraries that need custom reconcilers, hooks or React context, such as `@shopify/react-native-skia` and `react-native-webgpu`, inside Svelte 5 screens without rewriting them. `expo-svelte/react` is opt-in: apps that don't import it bundle no bytes of `react` or `react-reconciler`.
 
-- **`sveltify(Component)` / `sveltify({ ... })`** wraps React components into fully typed Svelte 5 components (preserving prop unions, typed `ref`s, and mapping `children` to Svelte snippets).
+- **`sveltify(Component)` / `sveltify({ ... })`** wraps React components as typed Svelte 5 components. Prop unions and `ref` types carry over, and React `children` become Svelte snippets.
 - **`<ReactView component={Comp} props={{ ... }} />`** mounts a single React component dynamically.
-- **Zero-wrapper nesting & Context across Svelte views:** pure React child trees (like Skia `<Canvas><Group><Circle /></Group></Canvas>`) pass straight into the inner reconciler with no wrapper views, and React Context (`<wgpu.GPUDeviceProvider><View><wgpu.WebGpuShader /></View></wgpu.GPUDeviceProvider>`) bridges intervening Svelte layouts via portals on a single Yoga tree.
+- **Nesting and context.** Pure React child trees (like Skia's `<Canvas><Group><Circle /></Group></Canvas>`) pass straight into the inner reconciler with no wrapper views. When Svelte elements sit between a React provider and consumer, the inner component mounts through a React portal on the same Yoga tree so `useContext` works.
 
 ```svelte
 <script lang="ts">
@@ -328,7 +328,7 @@ Mount React Native libraries that depend on custom reconcilers, hooks, or React 
 </skia.Canvas>
 ```
 
-For hook-driven libraries like `react-native-webgpu`, write a thin `.tsx` leaf component using `useCanvasRef` / `useMainDevice`, wrap `GPUDeviceProvider` + your component with `sveltify`, and pass `transparent` on Android `<Canvas>` when clipping inside rounded views. Full guide with complete Skia and WebGPU examples: [docs/40-native-features/25-react-components.md](../../docs/40-native-features/25-react-components.md) and [REFERENCE.md](REFERENCE.md#react-components).
+For hook-driven libraries like `react-native-webgpu`, write a small `.tsx` component using `useCanvasRef` and `useMainDevice`, wrap `GPUDeviceProvider` and your component with `sveltify`, and pass `transparent` on Android `<Canvas>` when clipping inside rounded views. Skia and WebGPU examples: [docs/40-native-features/25-react-components.md](../../docs/40-native-features/25-react-components.md) and [REFERENCE.md](REFERENCE.md#react-components).
 
 ## Native modules
 
@@ -436,11 +436,11 @@ On the iPhone the dev server must be reachable from it: run it on the Mac and us
 
 ## Apply the patches
 
-**Consumer apps need zero pnpm patches.**
+Consumer apps need no pnpm patches.
 
-- SvelteKit needs no pnpm patch: `expoSvelte()` filters `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (and apps may also use non-`+` `mobile.svelte` / `layout.mobile.svelte` filenames).
-- `expo-modules-core` runs completely unpatched.
-- The engine-patched packages (`react-native-gesture-handler`, `react-native-reanimated`, and the optional view libraries) ship already patched inside `vendor/` (`vendor-patches/`, [VENDORING.md](VENDORING.md)): an app declares nothing for them, and `expo-svelte doctor` verifies the copies automatically.
+- SvelteKit needs no pnpm patch: `expoSvelte()` filters `+mobile.svelte`, `+layout.mobile.svelte` and `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (`mobile.svelte` and `layout.mobile.svelte` filenames work too).
+- `expo-modules-core` runs unpatched.
+- The engine-patched packages (`react-native-gesture-handler`, `react-native-reanimated` and the optional view libraries) ship patched inside `vendor/` (`vendor-patches/`, [VENDORING.md](VENDORING.md)). An app declares nothing for them, and `expo-svelte doctor` checks the copies.
 
 If upgrading from an older version that copied `@sveltejs/kit` or `expo-modules-core` patches into `patches/expo-svelte/`, delete those files and remove their `patchedDependencies` entries from `pnpm-workspace.yaml`.
 

@@ -40,45 +40,44 @@
 <Dropdown label="Copy page" class="copy-page">
 	{#snippet trigger()}
 		{#if status === "copied"}<Check size={14} />{:else}<Copy size={14} />{/if}
-		<span aria-live="polite">{status === "copied" ? "Copied!" : status === "failed" ? "Couldn't copy" : "Copy page"}</span>
-		<ChevronDown size={14} />
+		<span aria-live="polite">{status === "copied" ? "Copied!" : status === "failed" ? "Couldn’t copy" : "Copy page"}</span>
+		<ChevronDown size={13} />
 	{/snippet}
 	{#snippet children(close)}
-		<button type="button" role="menuitem" onclick={() => copy(close)}><Copy size={16} />Copy Markdown</button>
-		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={() => close()}><FileText size={16} />View Markdown<SquareArrowOutUpRight class="menu-external" size={12} /></a>
-		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={() => close()}><FileText size={16} />llms.txt<SquareArrowOutUpRight class="menu-external" size={12} /></a>
+		<button type="button" role="menuitem" onclick={() => copy(close)}><Copy size={15} />Copy Markdown</button>
+		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />View Markdown<SquareArrowOutUpRight class="menu-external" size={12} /></a>
+		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />llms.txt<SquareArrowOutUpRight class="menu-external" size={12} /></a>
 	{/snippet}
 </Dropdown>
 
 <style>
 	:global(.copy-page) {
 		display: inline-flex;
+		flex: none;
 		align-items: center;
 		gap: 6px;
-		height: 32px;
+		height: 30px;
 		padding: 0 10px;
-		font-size: 12px;
+		font-size: 13px;
 		font-weight: 500;
-		color: var(--docs-text-default);
+		white-space: nowrap;
+		color: var(--docs-text-secondary);
 		background: var(--docs-bg-default);
 		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-md);
+		border-radius: var(--docs-radius-sm);
 		cursor: pointer;
 		transition:
-			background-color 150ms,
-			transform 150ms;
+			background-color var(--docs-ease),
+			color var(--docs-ease);
 	}
 
 	:global(.copy-page:hover) {
+		color: var(--docs-text-default);
 		background: var(--docs-bg-subtle);
 	}
 
-	:global(.copy-page:active) {
-		transform: scale(0.98);
-	}
-
 	:global(.menu-external) {
-		margin-left: auto;
+		margin-inline-start: auto;
 		color: var(--docs-text-tertiary);
 	}
 </style>

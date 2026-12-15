@@ -46,7 +46,7 @@ A page:
 | `video` | The name of the page's feature video, `list` for `static/videos/list-ios.mp4` and `list-android.mp4` (see below). |
 | `group` | A heading of the sidebar to put the page under. Pages with the same `group` must be next to each other in the numbering. |
 
-A section's `index.md`: `title`, and optionally `description` and `icon` (a Lucide icon of `src/lib/icons.ts`) for its card on the landing page, and `area` (`Guide`, the default, `Components` or `Reference`): sections of one area share one link at the top of the sidebar, and one tree.
+A section's `index.md`: `title`, and optionally `description` for its entry on the landing page, and `area` (`Guide`, the default, `Components` or `Reference`). Sections of one area share one tab at the top of the sidebar, and one tree.
 
 ### Markdown
 
@@ -65,11 +65,11 @@ A page with `video: list` shows, under its header, a recording of the feature on
 
 ## What the site has
 
-- **Search**: ⌘K, Ctrl+K or `/` opens it. It is [Pagefind](https://pagefind.app), which indexes the prerendered pages (`pagefind --site build`, the second half of `build`) and loads the index when the dialog first opens. The dev server has no index, so the dialog says so there; `build` and `preview` have it.
-- **Copy page**: every page is also served as Markdown, `/docs/<slug>.md`, for the "Copy page" menu, and `/llms.txt` lists them ([llmstxt.org](https://llmstxt.org)). `SITE_URL` is the address of the site, subpath included (`SITE_URL=https://expo-svelte.alfayez.dev pnpm --dir apps/docs build`); it is what the canonical link, `og:url` and llms.txt use. Without it the pages have no canonical or `og:url`, and llms.txt links by path.
-- **Edit this page, last updated**: the link goes to GitHub's editor for the file, and the date is the file's last commit (`git log` at build time; a build without git, or of a file not committed yet, shows no date).
-- **Theme**: Auto, Light or Dark, a class on `<html>` set before the first paint. The colours are CSS variables, `--docs-*`, in `src/app.css`, with `light-dark()`, so the stylesheet needs Chrome 123, Safari 17.5 or Firefox 120. The accent, `--accent`, and the neutrals (Radix slate) are there too.
-- **Fonts**: Inter and JetBrains Mono, from `@fontsource-variable`, served by the site.
+- **Search.** ⌘K, Ctrl+K or `/` opens it. It is [Pagefind](https://pagefind.app), which indexes the prerendered pages (`pagefind --site build`, the second half of `build`) and loads the index when the dialog first opens. The dev server has no index, so the dialog says so there; `build` and `preview` have it.
+- **Copy page.** Every page is also served as Markdown, `/docs/<slug>.md`, for the "Copy page" menu, and `/llms.txt` lists them ([llmstxt.org](https://llmstxt.org)). `SITE_URL` is the address of the site, subpath included (`SITE_URL=https://expo-svelte.alfayez.dev pnpm --dir apps/docs build`); it is what the canonical link, `og:url` and llms.txt use. Without it the pages have no canonical or `og:url`, and llms.txt links by path.
+- **Edit this page, last updated.** The link goes to GitHub's editor for the file, and the date is the file's last commit (`git log` at build time; a build without git, or of a file not committed yet, shows no date).
+- **Theme.** Auto, Light or Dark, a class on `<html>` set before the first paint. The colours are OKLCH CSS variables, `--docs-*`, in `src/app.css`, with `light-dark()`, so the stylesheet needs Chrome 123, Safari 17.5 or Firefox 120.
+- **Fonts.** Newsreader, Inter and JetBrains Mono, from `@fontsource-variable`, served by the site.
 
 ## Host it
 

@@ -14,40 +14,32 @@ import CircleAlert from "@lucide/svelte/icons/circle-alert";
 import CircleCheck from "@lucide/svelte/icons/circle-check";
 import CircleX from "@lucide/svelte/icons/circle-x";
 import Copy from "@lucide/svelte/icons/copy";
-import FileCode from "@lucide/svelte/icons/file-code";
 import Info from "@lucide/svelte/icons/info";
 import LinkIcon from "@lucide/svelte/icons/link";
-import TerminalIcon from "@lucide/svelte/icons/terminal";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-import { Lexer, Marked, type Token, type Tokens } from "marked";
+import { Lexer, Marked, type Token } from "marked";
 import { createHighlighter, type ShikiTransformer } from "shiki";
 import { render as renderComponent } from "svelte/server";
 
 import { BASE, SITE_URL } from "./base-path";
-import { areaIcons, type Icon, sectionIcons } from "./icons";
-import { REPOSITORY } from "./site";
+import type { Icon } from "./icons";
 import { hasPrompt, PACKAGE_MANAGERS, terminalVariants } from "./terminal";
-
-export { REPOSITORY };
 
 export type Platform = "android" | "ios";
 export type Heading = { id: string; text: string; depth: 2 | 3 };
 export type PageLink = { slug: string; title: string; section: string };
-/** What the sidebar shows of a page. */
 export type NavPage = { slug: string; title: string };
 /** Pages that share a `group:` in their frontmatter: a collapsible group of the sidebar. */
 export type NavGroup = { title: string; pages: NavPage[] };
-export type NavSection = { id: string; title: string; description: string; icon: string; items: (NavPage | NavGroup)[]; first: NavPage };
+export type NavSection = { id: string; title: string; description: string; items: (NavPage | NavGroup)[]; first: NavPage };
 /** The sections that share an `area:`: one link at the top of the sidebar, and the tree it shows. */
-export type NavArea = { id: string; title: string; icon: string; sections: NavSection[]; first: NavPage };
+export type NavArea = { id: string; title: string; sections: NavSection[]; first: NavPage };
 export type VideoSource = { platform: Platform; src: string; poster?: string };
 export type Page = PageLink & {
-	area: string;
-	html: string;
-	headings: Heading[];
 	/** The repository path of the Markdown file. */
 	source: string;
-	/** The description as inline HTML, and as plain text. */
+	html: string;
+	headings: Heading[];
 	description?: { html: string; text: string };
 	platforms: Platform[];
 	/** The feature video of the page: only the platforms whose file exists. */
@@ -69,7 +61,7 @@ type File = {
 	group?: string;
 	body: string;
 };
-type SectionMeta = { title: string; order: number; area: string; icon: string; description: string };
+type SectionMeta = { title: string; order: number; area: string; description: string };
 type Rendered = PageLink & {
 	file: File;
 	html: string;
@@ -79,24 +71,21 @@ type Rendered = PageLink & {
 	links: { slug: string; hash: string; from: string }[];
 };
 
-const sources = import.meta.glob("../../../../docs/**/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const sources = import.meta.glob<string>("../../../../docs/**/*.md", { query: "?raw", import: "default", eager: true });
 
 const LANGUAGES = ["sh", "svelte", "ts", "tsx", "js", "json", "yaml", "kotlin", "css", "html"];
 const highlighter = await createHighlighter({ themes: ["github-light", "github-dark"], langs: LANGUAGES });
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A Lucide icon as an inline SVG string, for the HTML the Markdown renders to. */
-function svg(icon: Icon, className: string, size = 16) {
-	return renderComponent(icon, { props: { size, class: className } }).body.replace(/<!--[\s\S]*?-->/g, "");
+function svg(icon: Icon, className = "", size = 16) {
+	return renderComponent(icon, { props: { size, ...(className ? { class: className } : {}) } }).body.replace(/<!--[\s\S]*?-->/g, "");
 }
 
 const icons = {
 	copy: svg(Copy, "i-copy", 14),
 	check: svg(Check, "i-check", 14),
-	file: svg(FileCode, "i-file", 14),
-	terminal: svg(TerminalIcon, "i-terminal", 14),
-	link: svg(LinkIcon, "i-link", 14),
+	link: svg(LinkIcon, "", 14),
 };
 
 /** The id GitHub gives a heading, which is what the links in the guide use. */
@@ -111,19 +100,17 @@ function slugify(text: string) {
 const decodeEntities = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name] ?? "");
 
 /** The text of inline tokens, as a reader sees it: no emphasis marks, link targets, code ticks or backslash escapes. */
-function inlineText(tokens: Token[] | undefined): string {
-	return (tokens ?? [])
+function inlineText(tokens: Token[]): string {
+	return tokens
 		.map((token) => {
 			if (token.type === "html") return "";
 			if (token.type === "br") return " ";
 			if (token.type === "codespan" || token.type === "escape") return token.text;
 			if ("tokens" in token && Array.isArray(token.tokens)) return inlineText(token.tokens);
-			return decodeEntities(token.type === "text" ? token.text : (token.raw ?? ""));
+			return decodeEntities(token.type === "text" ? token.text : token.raw);
 		})
 		.join("");
 }
-
-const plainText = (markdown: string) => inlineText(Lexer.lexInline(markdown));
 
 const CALLOUTS: Record<string, { icon: Icon; label: string }> = {
 	info: { icon: Info, label: "Note" },
@@ -132,8 +119,7 @@ const CALLOUTS: Record<string, { icon: Icon; label: string }> = {
 	success: { icon: CircleCheck, label: "Tip" },
 	error: { icon: CircleX, label: "Caution" },
 };
-const isCallout = (name: string) => Object.hasOwn(CALLOUTS, name);
-const CALLOUT_ICONS = Object.fromEntries(Object.entries(CALLOUTS).map(([kind, { icon }]) => [kind, svg(icon, "i-callout", 16)]));
+const CALLOUT_ICONS = Object.fromEntries(Object.entries(CALLOUTS).map(([kind, { icon }]) => [kind, svg(icon, "", 15)]));
 /** GitHub's `> [!NOTE]` alerts map onto the same five callouts as `> **info**`. */
 const GITHUB_ALERT = /^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\][ \t]*\n?/i;
 const GITHUB_ALERT_KIND: Record<string, string> = { NOTE: "info", TIP: "success", WARNING: "warning", IMPORTANT: "important", CAUTION: "error" };
@@ -144,7 +130,7 @@ const SLUG_LINK = /^([a-z0-9-]+)(?:#(.+))?$/;
 
 const copyButton = `<button type="button" class="copy" data-copy>${icons.copy}${icons.check}<span class="copy-label" aria-live="polite">Copy</span></button>`;
 
-/** The colours of GitHub's themes that are under 4.5:1 on the code background at 12px (the light orange, red and green, the dark comments), each replaced by the next shade of its own hue that reaches it. */
+/** The colours of GitHub's themes that are under 4.5:1 on the code background (the light orange, red and green, the dark comments), each replaced by the next shade of its own hue that reaches it. */
 const COLOR_REPLACEMENTS = {
 	"github-light": { "#d73a49": "#cf222e", "#e36209": "#bc4c00", "#22863a": "#1a7f37" },
 	"github-dark": { "#6a737d": "#8b949e" },
@@ -154,11 +140,11 @@ function highlight(code: string, language: string, transformers: ShikiTransforme
 	return highlighter.codeToHtml(code, { lang: language, themes: { light: "github-light", dark: "github-dark" }, defaultColor: false, colorReplacements: COLOR_REPLACEMENTS, transformers });
 }
 
-function codeBlock(code: string, lang: string, name: string) {
+export function renderCode(code: string, lang: string, name: string) {
 	const language = highlighter.getLoadedLanguages().includes(lang) ? lang : "text";
 	const html = highlight(code, language);
 	if (name) {
-		return `<figure class="code"><figcaption class="code-head" data-pagefind-ignore>${icons.file}<span class="code-title">${escapeHtml(name)}</span>${copyButton}</figcaption>${html}</figure>\n`;
+		return `<figure class="code"><figcaption class="code-head" data-pagefind-ignore><span class="code-title">${escapeHtml(name)}</span>${copyButton}</figcaption>${html}</figure>\n`;
 	}
 	const label = language === "text" ? "" : `<span class="code-lang">${escapeHtml(language)}</span>`;
 	return `<figure class="code"><div class="code-tools" data-pagefind-ignore>${label}${copyButton}</div>${html}</figure>\n`;
@@ -173,7 +159,7 @@ function terminalBlock(source: string) {
 		const html = highlight(code, "sh", [
 			{
 				line(node, line) {
-					if (hasPrompt(lines[line - 1] ?? "")) this.addClassToHast(node, "cmd");
+					if (hasPrompt(lines[line - 1])) this.addClassToHast(node, "cmd");
 				},
 			},
 		]);
@@ -181,13 +167,13 @@ function terminalBlock(source: string) {
 	};
 	const tabs = switchable ? `<div class="pm-tabs" role="group" aria-label="Package manager">${PACKAGE_MANAGERS.map((manager) => `<button type="button" data-pm="${manager}" aria-pressed="false">${manager}</button>`).join("")}</div>` : "";
 	const blocks = switchable ? PACKAGE_MANAGERS.map((manager) => block(manager, variants[manager])) : [block(PACKAGE_MANAGERS.join(" "), source.replace(/\n+$/, ""))];
-	return `<div class="terminal" data-terminal><div class="terminal-head" data-pagefind-ignore><span class="terminal-title">${icons.terminal}Terminal</span>${tabs}${copyButton}</div><div class="terminal-body">${blocks.join("")}</div></div>\n`;
+	return `<div class="terminal" data-terminal><div class="terminal-head" data-pagefind-ignore><span class="terminal-title">Terminal</span>${tabs}${copyButton}</div><div>${blocks.join("")}</div></div>\n`;
 }
 
 function frontmatter(markdown: string, path: string, allowed: string[]) {
 	const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
 	if (!match) throw new Error(`${path}: a page starts with frontmatter, ---\\ntitle: ...\\n---`);
-	const data: Record<string, string | string[]> = {};
+	const fields: Record<string, string | string[]> = {};
 	const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2");
 	for (const line of match[1].split(/\r?\n/)) {
 		if (!line.trim()) continue;
@@ -195,16 +181,30 @@ function frontmatter(markdown: string, path: string, allowed: string[]) {
 		if (!field) throw new Error(`${path}: the frontmatter line "${line}" is not "key: value"`);
 		const [, key, value] = field;
 		if (!allowed.includes(key)) throw new Error(`${path}: the frontmatter key "${key}" is not one of ${allowed.join(", ")}`);
-		data[key] = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1).split(",").map((item) => unquote(item.trim())).filter(Boolean) : unquote(value);
+		fields[key] = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1).split(",").map((item) => unquote(item.trim())).filter(Boolean) : unquote(value);
 	}
 	const text = (key: string) => {
-		const value = data[key];
+		const value = fields[key];
 		if (value !== undefined && typeof value !== "string") throw new Error(`${path}: "${key}" is a single value, not a list`);
 		return value;
 	};
+	const list = (key: string) => {
+		const value = fields[key];
+		if (value === undefined) return undefined;
+		return Array.isArray(value) ? value : [value];
+	};
 	const title = text("title");
 	if (!title) throw new Error(`${path}: the frontmatter has no title`);
-	return { title, text, list: (key: string) => (data[key] === undefined ? undefined : ([] as string[]).concat(data[key])), body: markdown.slice(match[0].length) };
+	return { title, text, list, body: markdown.slice(match[0].length) };
+}
+
+function parsePlatforms(raw: string[] | undefined, path: string): Platform[] {
+	const seen = new Set<Platform>();
+	for (const value of raw ?? ["android", "ios"]) {
+		if (value !== "android" && value !== "ios") throw new Error(`${path}: the platform "${value}" is not android or ios`);
+		seen.add(value);
+	}
+	return [...seen].sort();
 }
 
 function files() {
@@ -219,16 +219,12 @@ function files() {
 		if (!section) throw new Error(`${path}: a section directory is named <number>-<name>`);
 		if (name === "index.md") {
 			const meta = frontmatter(markdown, path, ["title", "area", "icon", "description"]);
-			const icon = meta.text("icon") ?? "book-open";
-			if (!(icon in sectionIcons)) throw new Error(`${path}: the icon "${icon}" is not one of ${Object.keys(sectionIcons).join(", ")}`);
-			sections.set(directory, { title: meta.title, order: Number(section[1]), area: meta.text("area") ?? "Guide", icon, description: meta.text("description") ?? "" });
+			sections.set(directory, { title: meta.title, order: Number(section[1]), area: meta.text("area") ?? "Guide", description: meta.text("description") ?? "" });
 			continue;
 		}
 		const page = NUMBERED.exec(name.replace(/\.md$/, ""));
-		if (!page || !name.endsWith(".md")) throw new Error(`${path}: a page is named <number>-<slug>.md`);
+		if (!page) throw new Error(`${path}: a page is named <number>-<slug>.md`);
 		const meta = frontmatter(markdown, path, ["title", "description", "platforms", "video", "group"]);
-		const platforms = meta.list("platforms") ?? ["android", "ios"];
-		for (const platform of platforms) if (platform !== "android" && platform !== "ios") throw new Error(`${path}: the platform "${platform}" is not android or ios`);
 		const video = meta.text("video");
 		if (video !== undefined && !/^[a-z0-9-]+$/.test(video)) throw new Error(`${path}: video: ${video} is a file name without the platform and the extension: list for list-ios.mp4 and list-android.mp4`);
 		pages.push({
@@ -239,7 +235,7 @@ function files() {
 			path,
 			title: meta.title,
 			description: meta.text("description"),
-			platforms: [...new Set(platforms)].sort() as Platform[],
+			platforms: parsePlatforms(meta.list("platforms"), path),
 			video,
 			group: meta.text("group"),
 			body: meta.body,
@@ -252,9 +248,12 @@ function files() {
 		seen.set(page.slug, page.path);
 	}
 	pages.sort((a, b) => a.sectionOrder - b.sectionOrder || a.order - b.order);
-	for (const page of pages) if (!sections.has(page.dir)) throw new Error(`docs/${page.dir}: the section has no index.md with its title`);
-	/** The section of a page: every page has one, which the check above makes sure of. */
-	const sectionOf = (dir: string): SectionMeta => sections.get(dir) ?? { title: dir, order: 0, area: "Guide", icon: "book-open", description: "" };
+	const sectionOf = (dir: string): SectionMeta => {
+		const section = sections.get(dir);
+		if (!section) throw new Error(`docs/${dir}: the section has no index.md with its title`);
+		return section;
+	};
+	for (const page of pages) sectionOf(page.dir);
 	return { pages, sections, sectionOf };
 }
 
@@ -262,7 +261,7 @@ function render(file: File, section: string): Rendered {
 	const headings: Heading[] = [];
 	const anchors = new Set<string>();
 	const links: Rendered["links"] = [];
-	/** The ids taken: the page's own (a heading is never named like these) and the title's. A heading's id is the first free one of its slug, slug-1, slug-2. */
+	// Reserved page-level ids that no heading may collide with.
 	const used = new Set(["top", "main", "mobile-menu", "search-results"]);
 	const uniqueId = (slug: string) => {
 		const base = slug || "section";
@@ -296,16 +295,16 @@ function render(file: File, section: string): Rendered {
 					name = match[1] ?? match[2];
 					code = rest.join("\n");
 				}
-				return codeBlock(code, language, name);
+				return renderCode(code, language, name);
 			},
 			blockquote({ tokens }) {
 				const first = tokens[0];
 				let kind: string | undefined;
-				if (first?.type === "paragraph") {
-					const inline = (first as Tokens.Paragraph).tokens;
+				if (first?.type === "paragraph" && Array.isArray(first.tokens)) {
+					const inline = first.tokens;
 					const head = inline[0];
 					const alert = GITHUB_ALERT.exec(first.text)?.[1];
-					if (head?.type === "strong" && isCallout(head.text.toLowerCase())) {
+					if (head?.type === "strong" && Object.hasOwn(CALLOUTS, head.text.toLowerCase())) {
 						// > **warning** text
 						kind = head.text.toLowerCase();
 						inline.shift();
@@ -363,14 +362,14 @@ function render(file: File, section: string): Rendered {
 	}
 
 	const html = marked.parser(tokens).replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>");
-	const described = description ? { html: marked.parseInline(description, { async: false }), text: plainText(description) } : undefined;
+	const described = description ? { html: marked.parseInline(description, { async: false }), text: inlineText(Lexer.lexInline(description)) } : undefined;
 	return { slug: file.slug, title: file.title, section, html, headings, description: described, anchors, links, file };
 }
 
 let cache: { pages: Map<string, Rendered>; sections: Map<string, SectionMeta>; sectionOf: (dir: string) => SectionMeta } | undefined;
 
 /** Every page, rendered once. Throws, so that the build fails, when a link between pages leads to a page or a heading that does not exist. */
-function all() {
+function loadGuide() {
 	if (cache) return cache;
 	const { pages: list, sections, sectionOf } = files();
 	const pages = new Map(list.map((file) => [file.slug, render(file, sectionOf(file.dir).title)]));
@@ -388,30 +387,30 @@ function all() {
 }
 
 export function pageList(): PageLink[] {
-	return [...all().pages.values()].map(({ slug, title, section }) => ({ slug, title, section }));
+	return [...loadGuide().pages.values()].map(({ slug, title, section }) => ({ slug, title, section }));
 }
-
-const areaId = (title: string) => slugify(title);
 
 let navigationCache: NavArea[] | undefined;
 
-/** The areas, their sections and the sections' pages, as the sidebar and the landing page show them. */
 export function navigation(): NavArea[] {
 	if (navigationCache) return navigationCache;
-	const { pages, sections } = all();
-	const areas = new Map<string, NavArea>();
-	const navSections = new Map<string, NavSection>();
+	const { pages, sections } = loadGuide();
+	type SectionDraft = { id: string; title: string; description: string; items: (NavPage | NavGroup)[]; first?: NavPage };
+	type AreaDraft = { id: string; title: string; sections: SectionDraft[] };
+
+	const areas = new Map<string, AreaDraft>();
+	const navSections = new Map<string, SectionDraft>();
 	for (const [dir, meta] of [...sections].sort((a, b) => a[1].order - b[1].order)) {
-		const section: NavSection = { id: dir, title: meta.title, description: meta.description, icon: meta.icon, items: [], first: undefined as unknown as NavPage };
+		const section: SectionDraft = { id: dir, title: meta.title, description: meta.description, items: [] };
 		navSections.set(dir, section);
-		const id = areaId(meta.area);
-		const area = areas.get(id) ?? { id, title: meta.area, icon: areaIcons[id] ?? "book-open", sections: [], first: undefined as unknown as NavPage };
+		const id = slugify(meta.area);
+		const area = areas.get(id) ?? { id, title: meta.area, sections: [] };
 		area.sections.push(section);
 		areas.set(id, area);
 	}
 	for (const { file } of pages.values()) {
 		const section = navSections.get(file.dir);
-		if (!section) continue;
+		if (!section) throw new Error(`docs/${file.dir}: missing section metadata`);
 		const page = { slug: file.slug, title: file.title };
 		section.first ??= page;
 		const last = section.items.at(-1);
@@ -420,24 +419,32 @@ export function navigation(): NavArea[] {
 		else if (section.items.some((item) => "pages" in item && item.title === file.group)) throw new Error(`${file.path}: the pages of the group "${file.group}" are not next to each other, so their numbers must be`);
 		else section.items.push({ title: file.group, pages: [page] });
 	}
+	navigationCache = [];
 	for (const area of areas.values()) {
-		area.sections = area.sections.filter((section) => section.first);
-		area.first = area.sections[0]?.first;
+		const populated: NavSection[] = [];
+		for (const section of area.sections) {
+			if (section.first) populated.push({ id: section.id, title: section.title, description: section.description, items: section.items, first: section.first });
+		}
+		if (populated.length) navigationCache.push({ id: area.id, title: area.title, sections: populated, first: populated[0].first });
 	}
-	navigationCache = [...areas.values()].filter((area) => area.first);
 	return navigationCache;
 }
 
 // The feature videos are static/videos/<slug>-ios.mp4 and <slug>-android.mp4, each with an optional .jpg poster. A platform whose file is not there is left out.
 const VIDEOS = resolvePath(process.cwd(), "static/videos");
-function videoOf(file: File): Page["video"] {
-	if (!file.video) return undefined;
+export function videoSourcesOf(name: string): VideoSource[] {
 	const sources: VideoSource[] = [];
 	for (const platform of ["android", "ios"] as const) {
-		if (!existsSync(resolvePath(VIDEOS, `${file.video}-${platform}.mp4`))) continue;
-		const poster = existsSync(resolvePath(VIDEOS, `${file.video}-${platform}.jpg`)) ? `${BASE}/videos/${file.video}-${platform}.jpg` : undefined;
-		sources.push({ platform, src: `${BASE}/videos/${file.video}-${platform}.mp4`, poster });
+		if (!existsSync(resolvePath(VIDEOS, `${name}-${platform}.mp4`))) continue;
+		const poster = existsSync(resolvePath(VIDEOS, `${name}-${platform}.jpg`)) ? `${BASE}/videos/${name}-${platform}.jpg` : undefined;
+		sources.push({ platform, src: `${BASE}/videos/${name}-${platform}.mp4`, poster });
 	}
+	return sources;
+}
+
+function videoOf(file: File): Page["video"] {
+	if (!file.video) return undefined;
+	const sources = videoSourcesOf(file.video);
 	return sources.length ? { title: file.title, sources } : undefined;
 }
 
@@ -458,15 +465,13 @@ function updatedOf(path: string): Page["updated"] {
 }
 
 export function getPage(slug: string): Page | undefined {
-	const { pages, sectionOf } = all();
-	const page = pages.get(slug);
+	const page = loadGuide().pages.get(slug);
 	if (!page) return undefined;
 	const { file } = page;
 	return {
 		slug: page.slug,
 		title: page.title,
 		section: page.section,
-		area: areaId(sectionOf(file.dir).area),
 		html: page.html,
 		headings: page.headings,
 		source: file.path,
@@ -486,21 +491,18 @@ function rewriteLinks(markdown: string) {
 		.join("");
 }
 
-/** The page as Markdown, for the "Copy page" menu and the .md files next to the pages. */
 export function getMarkdown(slug: string): string | undefined {
-	const page = all().pages.get(slug);
+	const page = loadGuide().pages.get(slug);
 	if (!page) return undefined;
 	const { file } = page;
 	return `# ${file.title}\n\n${file.description ? `${rewriteLinks(file.description)}\n\n` : ""}${rewriteLinks(file.body).trim()}\n`;
 }
 
-/** llms.txt: the guide's pages, and where to read each one as Markdown (https://llmstxt.org). */
 export function getLlmsTxt(): string {
 	const lines = ["# Expo Svelte", "", "> Svelte 5 on React Native Fabric, with no React: write Android and iOS apps as Svelte components. This is its guide. Every page is also available as Markdown, at the address listed.", ""];
-	/** A page's Markdown file: an absolute address with SITE_URL, a path without. */
 	const where = (slug: string) => `${SITE_URL || BASE}/docs/${slug}.md`;
 	let section = "";
-	for (const page of all().pages.values()) {
+	for (const page of loadGuide().pages.values()) {
 		if (page.section !== section) {
 			if (section) lines.push("");
 			section = page.section;
@@ -511,9 +513,4 @@ export function getLlmsTxt(): string {
 		lines.push(`- [${page.title}](${where(page.slug)})${short ? `: ${short}` : ""}`);
 	}
 	return `${lines.join("\n")}\n`;
-}
-
-/** A code block as the guide's pages render it, for the landing page. */
-export function renderCode(code: string, lang: string, name: string) {
-	return codeBlock(code, lang, name);
 }

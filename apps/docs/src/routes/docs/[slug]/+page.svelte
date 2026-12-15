@@ -41,17 +41,17 @@
 <style>
 	.main {
 		min-width: 0;
-		padding: 20px 16px 64px;
+		padding: 24px 16px 64px;
 	}
 
 	.content {
-		max-width: 1200px;
+		max-width: 800px;
 		margin: 0 auto;
 	}
 
 	@media (min-width: 1008px) {
 		.main {
-			padding: 40px 56px 64px;
+			padding: 36px 48px 72px;
 		}
 	}
 </style>

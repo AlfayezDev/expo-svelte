@@ -1,10 +1,5 @@
 <script lang="ts">
-	// "On this page", with a scroll-spy. The active heading is the last one above a line 5% of the viewport under the header; at the bottom of
-	// the page it is the last one, as the last headings can never reach the line. A click scrolls smoothly and holds the highlight on the
-	// clicked heading until the scroll settles.
 	import ArrowUp from "@lucide/svelte/icons/arrow-up";
-	import TextAlignStart from "@lucide/svelte/icons/text-align-start";
-
 	import { untrack } from "svelte";
 
 	import { replaceState } from "$app/navigation";
@@ -13,9 +8,10 @@
 
 	let { title, headings }: { title: string; headings: Heading[] } = $props();
 
-	const HEADER = 60;
-	const ACTIVATION = 1 / 20;
-	const SETTLE = 140;
+	const HEADER_PX = 56;
+	// Active heading is the last one above a line 5% of the viewport below the sticky header.
+	const ACTIVATION_RATIO = 1 / 20;
+	const SETTLE_MS = 140;
 
 	const items = $derived<{ id: string; text: string; depth: number }[]>([{ id: "top", text: title, depth: 2 }, ...headings]);
 	let active = $state("top");
@@ -29,7 +25,7 @@
 	function update() {
 		showTop = scrollY > 120;
 		const height = innerHeight;
-		const line = HEADER + height * ACTIVATION;
+		const line = HEADER_PX + height * ACTIVATION_RATIO;
 		const tops = items.map((item) => document.getElementById(item.id)?.getBoundingClientRect().top);
 
 		let next = 0;
@@ -53,24 +49,22 @@
 		}
 
 		if (target) return;
-		const id = items[next]?.id ?? "top";
+		const id = items[next].id;
 		if (id !== active) {
 			active = id;
 			reveal();
 		}
 	}
 
-	// The list scrolls on its own when the active entry leaves its middle half.
 	function reveal() {
-		const container = box;
-		const entry = container?.querySelector<HTMLElement>(`[data-id="${active}"]`);
-		if (!container || !entry) return;
-		const place = entry.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-		const upper = container.clientHeight / 4;
-		const lower = (container.clientHeight * 3) / 4;
+		const entry = box?.querySelector<HTMLElement>(`[data-id="${active}"]`);
+		if (!box || !entry) return;
+		const place = entry.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+		const upper = box.clientHeight / 4;
+		const lower = (box.clientHeight * 3) / 4;
 		const behavior = reduced() ? "instant" : "auto";
-		if (place < container.scrollTop + upper) container.scrollTo({ top: Math.max(0, place - upper), behavior });
-		else if (place > container.scrollTop + lower) container.scrollTo({ top: place - lower, behavior });
+		if (place < box.scrollTop + upper) box.scrollTo({ top: Math.max(0, place - upper), behavior });
+		else if (place > box.scrollTop + lower) box.scrollTo({ top: place - lower, behavior });
 	}
 
 	function onscroll() {
@@ -80,7 +74,7 @@
 			settle = setTimeout(() => {
 				target = null;
 				update();
-			}, SETTLE);
+			}, SETTLE_MS);
 		}
 	}
 
@@ -106,28 +100,27 @@
 		if (!heading) return;
 		target = id;
 		active = id;
-		const top = id === "top" ? 0 : heading.getBoundingClientRect().top + scrollY - (HEADER + 20);
+		const top = id === "top" ? 0 : heading.getBoundingClientRect().top + scrollY - (HEADER_PX + 20);
 		scrollTo({ top: Math.max(0, top), behavior: reduced() ? "instant" : "smooth" });
 		clearTimeout(settle);
 		settle = setTimeout(() => {
 			target = null;
 			update();
-		}, SETTLE * 4);
+		}, SETTLE_MS * 4);
 		replaceState(id === "top" ? page.url.pathname + page.url.search : `#${id}`, page.state);
 		// Focus follows the jump, as it does for a link to a fragment.
 		heading.setAttribute("tabindex", "-1");
 		heading.focus({ preventScroll: true });
 		heading.addEventListener("blur", () => heading.removeAttribute("tabindex"), { once: true });
 	}
-
 </script>
 
 <aside class="toc" aria-label="On this page">
 	<div class="scroll" bind:this={box}>
 		<div class="head">
-			<span class="title"><TextAlignStart size={16} />On this page</span>
+			<span class="title">On this page</span>
 			{#if showTop}
-				<button class="to-top" type="button" aria-label="Scroll to top" onclick={() => jump("top")}><ArrowUp size={16} /></button>
+				<button class="to-top" type="button" aria-label="Scroll to top" onclick={() => jump("top")}><ArrowUp size={14} /></button>
 			{/if}
 		</div>
 		<ul>
@@ -148,20 +141,19 @@
 		display: none;
 	}
 
-	@media (min-width: 1328px) {
+	@media (min-width: 1200px) {
 		.toc {
 			display: block;
 			position: sticky;
 			top: var(--docs-header-height);
 			align-self: start;
 			height: calc(100dvh - var(--docs-header-height));
-			border-left: 1px solid var(--docs-border);
 		}
 	}
 
 	.scroll {
 		height: 100%;
-		padding: 0 24px 40px;
+		padding: 0 20px 40px 8px;
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -173,36 +165,36 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		min-height: 36px;
-		margin: 0 -24px 8px;
-		padding: 48px 24px 4px;
-		background: linear-gradient(var(--docs-bg-default) 80%, transparent);
+		min-height: 28px;
+		margin: 0 -20px 8px -8px;
+		padding: 36px 20px 10px 8px;
+		background: linear-gradient(var(--docs-bg-default) 0%, var(--docs-bg-default) 68%, transparent 100%);
 		box-sizing: content-box;
 	}
 
 	.title {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 14px;
+		font-family: var(--docs-mono);
+		font-size: 11px;
 		font-weight: 500;
-	}
-
-	.title :global(svg) {
-		color: var(--docs-text-secondary);
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--docs-text-tertiary);
 	}
 
 	.to-top {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 28px;
-		height: 28px;
+		width: 26px;
+		height: 26px;
 		color: var(--docs-text-secondary);
 		background: none;
 		border: 0;
-		border-radius: var(--docs-radius-md);
+		border-radius: var(--docs-radius-xs);
 		cursor: pointer;
+		transition:
+			background-color var(--docs-ease),
+			color var(--docs-ease);
 	}
 
 	.to-top:hover {
@@ -214,23 +206,25 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
-		border-left: 1px solid var(--docs-border-secondary);
+		border-inline-start: 1px solid var(--docs-border-secondary);
 	}
 
 	a {
 		display: block;
-		margin-left: -1px;
-		padding: 4px 8px 4px 14px;
-		font-size: 14px;
+		margin-inline-start: -1px;
+		padding: 4px 8px 4px 12px;
+		font-size: 13px;
 		line-height: 1.45;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
-		border-left: 2px solid transparent;
-		transition: color 150ms;
+		border-inline-start: 2px solid transparent;
+		transition:
+			color var(--docs-ease),
+			border-color var(--docs-ease);
 	}
 
 	a[data-depth="3"] {
-		padding-left: 28px;
+		padding-inline-start: 24px;
 	}
 
 	a:hover {
@@ -240,6 +234,6 @@
 	a[aria-current] {
 		color: var(--docs-link);
 		font-weight: 500;
-		border-left-color: var(--docs-link);
+		border-inline-start-color: var(--accent);
 	}
 </style>

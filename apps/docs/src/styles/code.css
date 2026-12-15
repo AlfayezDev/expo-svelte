@@ -1,10 +1,10 @@
 /* Code blocks and terminals. The Shiki markup carries both themes' colours as variables; light-dark() picks one. */
 .code {
 	position: relative;
-	margin: 20px 0;
+	margin: 24px 0;
 	background: var(--docs-bg-subtle);
 	border: 1px solid var(--docs-border);
-	border-radius: var(--docs-radius-2xl);
+	border-radius: var(--docs-radius-md);
 	overflow: hidden;
 }
 
@@ -16,9 +16,9 @@
 .code pre,
 .terminal pre {
 	margin: 0;
-	padding: 16px;
+	padding: 16px 18px;
 	overflow-x: auto;
-	font: 400 12px/1.7 var(--docs-mono);
+	font: 400 13.5px/1.65 var(--docs-mono);
 	tab-size: 2;
 	font-variant-ligatures: none;
 	background: none;
@@ -36,29 +36,25 @@
 	white-space: pre;
 }
 
-/* A block with a file name has a header; one without has its tools in the corner, on hover */
 .code-head,
 .terminal-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	min-height: 40px;
-	padding: 4px 8px 4px 16px;
-	font-size: 14px;
-	border-bottom: 1px solid var(--docs-border);
-}
-
-.code-head > svg,
-.terminal-title > svg {
-	flex: none;
-	color: var(--docs-text-tertiary);
+	min-height: 38px;
+	padding: 0 8px 0 16px;
+	font-size: 13px;
+	border-bottom: 1px solid var(--docs-border-secondary);
 }
 
 .code-title {
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
+	font-family: var(--docs-mono);
+	font-size: 12.5px;
 	font-weight: 500;
+	color: var(--docs-text-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -66,16 +62,16 @@
 .code-tools {
 	position: absolute;
 	top: 8px;
-	right: 8px;
+	inset-inline-end: 8px;
 	z-index: 1;
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 	padding: 2px 2px 2px 8px;
 	background: var(--docs-bg-subtle);
-	border-radius: var(--docs-radius-md);
+	border-radius: var(--docs-radius-sm);
 	opacity: 0;
-	transition: opacity 150ms;
+	transition: opacity var(--docs-ease);
 }
 
 .code:hover .code-tools,
@@ -89,17 +85,19 @@
 	.code-tools {
 		position: static;
 		justify-content: flex-end;
-		padding: 6px 6px 0;
+		padding: 6px 8px 0;
 		background: none;
 		opacity: 1;
 	}
 	.code-tools + pre {
-		padding-top: 4px;
+		padding-top: 6px;
 	}
 }
 
 .code-lang {
 	font: 500 11px/1 var(--docs-mono);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
 	color: var(--docs-text-tertiary);
 }
 
@@ -109,26 +107,21 @@
 	gap: 6px;
 	height: 28px;
 	padding: 0 8px;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--docs-text-secondary);
 	background: none;
 	border: 0;
-	border-radius: var(--docs-radius-md);
+	border-radius: var(--docs-radius-sm);
 	cursor: pointer;
 	transition:
-		background-color 150ms,
-		color 150ms,
-		transform 150ms;
+		background-color var(--docs-ease),
+		color var(--docs-ease);
 }
 
 .copy:hover {
 	color: var(--docs-text-default);
 	background: var(--docs-bg-hover);
-}
-
-.copy:active {
-	transform: scale(0.97);
 }
 
 .copy .i-check,
@@ -173,56 +166,56 @@
 /* The terminal: always dark. The package manager is a class of <html> (pm-npm ... pm-bun), set before the first paint, so every terminal agrees. */
 .terminal {
 	color-scheme: dark;
-	margin: 20px 0;
+	margin: 24px 0;
 	color: var(--docs-text-default);
 	background: var(--docs-bg-subtle);
 	border: 1px solid var(--docs-border);
-	border-radius: var(--docs-radius-2xl);
+	border-radius: var(--docs-radius-md);
 	overflow: hidden;
 }
 
 .terminal-title {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	margin-right: auto;
+	margin-inline-end: auto;
+	font-family: var(--docs-mono);
+	font-size: 12px;
 	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--docs-text-tertiary);
 }
 
 .pm-tabs {
 	display: flex;
+	align-self: stretch;
 	gap: 2px;
 }
 
 .pm-tabs button {
-	height: 26px;
+	display: inline-flex;
+	align-items: center;
 	padding: 0 10px;
-	font-size: 12px;
+	font-family: var(--docs-mono);
+	font-size: 12.5px;
 	font-weight: 500;
-	color: var(--docs-text-secondary);
+	color: var(--docs-text-tertiary);
 	background: none;
-	border: 1px solid transparent;
-	border-radius: 999px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	margin-bottom: -1px;
 	cursor: pointer;
 	transition:
-		background-color 150ms,
-		color 150ms;
+		color var(--docs-ease),
+		border-color var(--docs-ease);
 }
 
+/* Without the script of app.html (no JavaScript) no pm- class is set: npm, the commands as they are written. */
+:where(:root:not([class*="pm-"])) [data-pm="npm"],
 .pm-npm [data-pm="npm"],
 .pm-yarn [data-pm="yarn"],
 .pm-pnpm [data-pm="pnpm"],
 .pm-bun [data-pm="bun"] {
 	color: var(--docs-text-default);
-	background: var(--docs-bg-element);
-	border-color: var(--docs-border);
-}
-
-/* Without the script of app.html (no JavaScript) no pm- class is set: npm, the commands as they are written. */
-:root:not([class*="pm-"]) [data-pm="npm"] {
-	color: var(--docs-text-default);
-	background: var(--docs-bg-element);
-	border-color: var(--docs-border);
+	border-bottom-color: var(--accent);
 }
 
 .pm-tabs button:hover {

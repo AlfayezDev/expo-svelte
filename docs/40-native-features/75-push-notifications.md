@@ -136,7 +136,7 @@ export const savePushToken = command(
 );
 ```
 
-- `push.permission` is `'granted'`, `'denied'` or `'prompt'`, and it is reactive. It is read again whenever the app returns to the foreground, because the user may have changed it in the settings. It starts from the last value the system reported, kept in `localStorage`, so a user who has answered never sees `'prompt'` for a moment. `'denied'` means only the user's settings can change it, so offer `Linking.openSettings()`.
+- `push.permission` is `'granted'`, `'denied'` or `'prompt'`, and it is reactive. It is read again whenever the app returns to the foreground, because the user may have changed it in the settings. It starts from the last value the system reported, kept in `localStorage`, so a user who has answered never sees `'prompt'` for a moment. `'denied'` means only the user's settings can change it, so give the user a button that calls `Linking.openSettings()`.
 - `push.subscribe({ save })` asks for the permission when it is `'prompt'`, registers the device with FCM or APNs and calls `save(token)` with a `PushToken`. It resolves with the token, or with `null` when the permission is denied. Call it at every start where the user is signed in: it asks only once, and it calls `save` only when the token is new, has changed since the last `save` that succeeded, or was rotated by the system while the app runs. If `save` throws, `subscribe` rejects with its error and the token isn't remembered, so the next `subscribe` saves it again.
 - `push.unsubscribe()` deletes the device's token with the provider and forgets the saved one. Call it when the user signs out, and remove the token from your server too.
 - `push.token` is the current `PushToken`, or `null` until `subscribe` has registered in this run.
@@ -714,6 +714,6 @@ A message is `{ to: token, title, body, data: { url: '/orders/42' } }`; `_conten
 ### Limits with Expo
 
 - **A silent push on iOS mounts the first screen**, as with Firebase.
-- **Taps are your code**: `listen` calls `goto`.
+- **Taps are your code.** `listen` calls `goto`.
 - **Expo is in the path.** Every message goes through Expo's service, and your EAS project holds the keys that can send to all your users.
-- **React hooks don't run**: use `getLastNotificationResponse()`, not `useLastNotificationResponse()`.
+- **React hooks don't run.** Use `getLastNotificationResponse()`, not `useLastNotificationResponse()`.

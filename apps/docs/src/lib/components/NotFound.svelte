@@ -16,7 +16,7 @@
 
 <style>
 	.not-found {
-		max-width: 640px;
+		max-width: 560px;
 		margin: 0 auto;
 		padding: 96px 16px 120px;
 		text-align: center;
@@ -24,15 +24,16 @@
 
 	.status {
 		margin: 0;
-		font: 500 14px/1 var(--docs-mono);
+		font: 500 13px/1 var(--docs-mono);
 		color: var(--docs-text-tertiary);
 	}
 
 	h1 {
 		margin: 12px 0 0;
-		font-size: 31px;
-		line-height: 1.29;
-		font-weight: 700;
+		font-family: var(--docs-display);
+		font-size: clamp(2rem, 4vw, 2.5rem);
+		line-height: 1.15;
+		font-weight: 500;
 		letter-spacing: -0.02em;
 	}
 
@@ -45,24 +46,24 @@
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: center;
-		gap: 12px;
+		gap: 10px;
 		margin-top: 28px;
 	}
 
 	.button {
 		display: inline-flex;
 		align-items: center;
-		height: 40px;
-		padding: 0 18px;
+		height: 38px;
+		padding: 0 16px;
 		font-size: 14px;
 		font-weight: 500;
 		color: var(--docs-text-default);
 		text-decoration: none;
 		background: var(--docs-bg-default);
 		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-md);
+		border-radius: var(--docs-radius-sm);
 		cursor: pointer;
-		transition: background-color 150ms;
+		transition: background-color var(--docs-ease);
 	}
 
 	.button:hover {
@@ -70,12 +71,12 @@
 	}
 
 	.button.primary {
-		color: light-dark(#fff, #1c1108);
-		background: var(--accent);
+		color: #fff;
+		background: var(--accent-button);
 		border-color: transparent;
 	}
 
 	.button.primary:hover {
-		background: color-mix(in oklab, var(--accent) 88%, var(--docs-text-default));
+		background: color-mix(in oklab, var(--accent-button) 88%, #000);
 	}
 </style>

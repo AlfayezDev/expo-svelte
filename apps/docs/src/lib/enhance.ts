@@ -23,8 +23,7 @@ export async function copyText(text: string) {
 
 const timers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 
-/** Shows "Copied!" on a Copy button for a moment. */
-export function flashCopied(button: Element, idle = "Copy") {
+function flashCopied(button: Element) {
 	const label = button.querySelector(".copy-label");
 	button.setAttribute("data-copied", "");
 	if (label) label.textContent = "Copied!";
@@ -33,10 +32,12 @@ export function flashCopied(button: Element, idle = "Copy") {
 		button,
 		setTimeout(() => {
 			button.removeAttribute("data-copied");
-			if (label) label.textContent = idle;
+			if (label) label.textContent = "Copy";
 		}, 1500),
 	);
 }
+
+const isPackageManager = (value: string | undefined): value is PackageManager => value !== undefined && (PACKAGE_MANAGERS as readonly string[]).includes(value);
 
 function codeOf(button: HTMLElement) {
 	const terminal = button.closest("[data-terminal]");
@@ -52,15 +53,14 @@ export function enhance(node: HTMLElement, html?: string) {
 	void html;
 	syncPackageManager();
 	async function onclick(event: MouseEvent) {
-		const target = event.target as Element;
-		const copy = target.closest<HTMLElement>("[data-copy]");
+		if (!(event.target instanceof Element)) return;
+		const copy = event.target.closest<HTMLElement>("[data-copy]");
 		if (copy) {
 			if (await copyText(codeOf(copy).replace(/\n+$/, ""))) flashCopied(copy);
 			return;
 		}
-		const tab = target.closest<HTMLElement>("[data-pm]");
-		const manager = tab?.dataset.pm as PackageManager | undefined;
-		if (manager && PACKAGE_MANAGERS.includes(manager)) setPackageManager(manager);
+		const manager = event.target.closest<HTMLElement>("[data-pm]")?.dataset.pm;
+		if (isPackageManager(manager)) setPackageManager(manager);
 	}
 	node.addEventListener("click", onclick);
 	return {

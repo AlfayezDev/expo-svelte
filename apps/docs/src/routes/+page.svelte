@@ -1,17 +1,30 @@
 <script lang="ts">
 	import ArrowRight from "@lucide/svelte/icons/arrow-right";
-	import Search from "@lucide/svelte/icons/search";
 
 	import { resolve } from "$app/paths";
-	import { sectionIcons } from "#lib/icons";
-	import { REPOSITORY } from "#lib/site";
+	import { autoplayVideo } from "#lib/autoplay";
+	import type { NavGroup, NavPage, Platform } from "#lib/docs.server";
 	import { enhance } from "#lib/enhance";
-	import { search } from "#lib/state/ui.svelte";
+	import { REPOSITORY } from "#lib/site";
+	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
 
 	let { data } = $props();
 
+	let selectedDemoId = $state("animation");
+	const activeDemo = $derived(data.demos.find((demo) => demo.id === selectedDemoId) ?? data.demos[0]);
+
 	const sections = $derived(data.areas.flatMap((area) => area.sections));
-	const components = $derived((data.areas.find((area) => area.id === "components")?.sections ?? []).flatMap((section) => section.items.flatMap((item) => ("pages" in item ? item.pages : [item]))));
+	const leadSection = $derived(sections[0]);
+	const restSections = $derived(sections.slice(1));
+	const leadPages = $derived<NavPage[]>(leadSection ? leadSection.items.flatMap((item) => ("pages" in item ? item.pages : [item])) : []);
+
+	const componentGroups = $derived<NavGroup[]>(
+		(data.areas.find((area) => area.id === "components")?.sections ?? []).flatMap((section) =>
+			section.items.filter((item): item is NavGroup => "pages" in item),
+		),
+	);
+
+	const LABELS: Record<Platform, string> = { android: "Android", ios: "iOS" };
 	const TITLE = "Expo Svelte documentation";
 	const DESCRIPTION = "Write Android and iOS apps as Svelte 5 components that become real native views: a guide to the library, its components and its tools.";
 </script>
@@ -31,321 +44,583 @@
 
 <main id="main" class="home">
 	<section class="hero">
-		<div class="hero-text">
-			<h1>Native Android and iOS apps, written in Svelte</h1>
-			<p class="lead">Expo Svelte turns Svelte 5 components into real native views, laid out and drawn by the platform. No web view, zero React overhead by default, and opt-in <code>expo-svelte/react</code> for Skia, WebGPU, and React Native libraries.</p>
+		<div class="hero-copy">
+			<h1>Svelte 5, compiled to native iOS and Android views.</h1>
+			<p class="lead">
+				Write <code>+mobile.svelte</code> beside <code>+page.svelte</code> in one SvelteKit project. Real Fabric views on Hermes, with no web view and no React unless you import <code>expo-svelte/react</code>.
+			</p>
 			<div class="cta">
-				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Get started<ArrowRight size={16} /></a>
-				<a class="button" href={resolve("/docs/[slug]", { slug: "introduction" })}>Introduction</a>
+				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project<ArrowRight size={15} /></a>
+				<a class="text-link" href={resolve("/docs/[slug]", { slug: "introduction" })}>Read the introduction</a>
 			</div>
-			<button class="search-trigger" type="button" aria-keyshortcuts="Control+K Meta+K" onclick={() => (search.open = true)}>
-				<Search size={18} />
-				<span class="search-label">Search the guide</span>
-				<span class="search-keys" aria-hidden="true"><kbd><span class="mod-mac">⌘</span><span class="mod-pc">Ctrl</span></kbd><kbd>K</kbd></span>
-			</button>
 		</div>
-		<div class="hero-code" use:enhance>
-			<!-- eslint-disable-next-line svelte/no-at-html-tags -- rendered at build time from a snippet of this site -->
-			{@html data.example}
+
+		<div class="bench">
+			<div class="bench-bar">
+				<div class="demo-tabs" role="tablist" aria-label="Native examples">
+					{#each data.demos as demo (demo.id)}
+						<button type="button" role="tab" aria-selected={demo.id === activeDemo.id} onclick={() => (selectedDemoId = demo.id)}>{demo.label}</button>
+					{/each}
+				</div>
+				{#if activeDemo.sources.length > 1}
+					<div class="platform-tabs" role="group" aria-label="Recording platform">
+						{#each activeDemo.sources as source (source.platform)}
+							<button type="button" data-platform={source.platform} aria-pressed={source.platform === media.platform} onclick={() => setVideoPlatform(source.platform)}>{LABELS[source.platform]}</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
+			<div class="bench-body">
+				<div class="bench-code" use:enhance={activeDemo.id}>
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -- rendered at build time from a snippet of this site -->
+					{@html activeDemo.html}
+				</div>
+
+				<div class="bench-device">
+					{#key activeDemo.id}
+						{#each activeDemo.sources as source (source.platform)}
+							<div class="phone-frame" data-platform={source.platform}>
+								<video
+									use:autoplayVideo
+									src={source.src}
+									poster={source.poster}
+									aria-label="{activeDemo.label} running on {LABELS[source.platform]}"
+									muted
+									loop
+									playsinline
+									preload="none"
+								></video>
+							</div>
+						{/each}
+					{/key}
+					<a class="bench-doc-link" href={resolve("/docs/[slug]", { slug: activeDemo.slug })}>{activeDemo.label} guide</a>
+				</div>
+			</div>
 		</div>
 	</section>
 
-	<section class="block">
-		<h2>Explore the guide</h2>
-		<div class="grid sections">
-			{#each sections as section (section.id)}
-				{@const Icon = sectionIcons[section.icon]}
-				<a class="box" href={resolve("/docs/[slug]", { slug: section.first.slug })}>
-					<span class="tile"><Icon size={18} /></span>
-					<span class="box-text">
-						<span class="box-title">{section.title}</span>
-						<span class="box-description">{section.description}</span>
-					</span>
-					<ArrowRight class="box-arrow" size={16} />
-				</a>
+	<section class="targets" aria-label="Project layout">
+		<div class="target">
+			<code>src/routes/+page.svelte</code>
+			<p>Browser DOM via SvelteKit, unchanged.</p>
+		</div>
+		<div class="target">
+			<code>src/routes/+mobile.svelte</code>
+			<p>Native UIKit and Android views via Fabric.</p>
+		</div>
+		<div class="target">
+			<code>src/lib/*</code>
+			<p>Shared runes, stores, and remote functions.</p>
+		</div>
+	</section>
+
+	<section class="directory">
+		<h2>Guide</h2>
+		{#if leadSection}
+			<div class="lead-section">
+				<span class="index-num">01</span>
+				<div class="lead-section-body">
+					<a class="section-name" href={resolve("/docs/[slug]", { slug: leadSection.first.slug })}>{leadSection.title}</a>
+					<p class="section-desc">{leadSection.description}</p>
+					<ul class="lead-links">
+						{#each leadPages as entry (entry.slug)}
+							<li><a href={resolve("/docs/[slug]", { slug: entry.slug })}>{entry.title}</a></li>
+						{/each}
+					</ul>
+				</div>
+			</div>
+		{/if}
+
+		<ol class="section-list" start="2">
+			{#each restSections as section, index (section.id)}
+				<li>
+					<a class="section-entry" href={resolve("/docs/[slug]", { slug: section.first.slug })}>
+						<span class="index-num">{String(index + 2).padStart(2, "0")}</span>
+						<span class="section-name">{section.title}</span>
+						<span class="section-desc">{section.description}</span>
+					</a>
+				</li>
 			{/each}
-		</div>
+		</ol>
 	</section>
 
-	<section class="block">
+	<section class="components-section">
 		<h2>Components</h2>
-		<p class="block-lead">A page for every component: what it is, its props and examples.</p>
-		<div class="grid tiles">
-			{#each components as component (component.slug)}
-				<a class="box tile-link" href={resolve("/docs/[slug]", { slug: component.slug })}>
-					<span class="box-title">{component.title}</span>
-					<ArrowRight class="box-arrow" size={16} />
-				</a>
+		<div class="component-groups">
+			{#each componentGroups as group (group.title)}
+				<div class="component-group">
+					<h3>{group.title}</h3>
+					<ul>
+						{#each group.pages as component (component.slug)}
+							<li><a href={resolve("/docs/[slug]", { slug: component.slug })}>{component.title}</a></li>
+						{/each}
+					</ul>
+				</div>
 			{/each}
 		</div>
 	</section>
 
 	<footer class="home-footer">
-		<span>Expo Svelte</span>
-		<a href={REPOSITORY} rel="noreferrer">GitHub</a>
-		<a href="{REPOSITORY}/releases" rel="noreferrer">Releases</a>
-		<a href={resolve("/llms.txt")}>llms.txt</a>
+		<span class="footer-brand">Expo Svelte · Svelte 5 on React Native Fabric</span>
+		<div class="footer-links">
+			<a href={REPOSITORY} rel="noreferrer">GitHub</a>
+			<a href="{REPOSITORY}/releases" rel="noreferrer">Releases</a>
+			<a href={resolve("/llms.txt")}>llms.txt</a>
+		</div>
 	</footer>
 </main>
 
 <style>
 	.home {
-		max-width: 1200px;
+		max-width: 1160px;
 		margin: 0 auto;
-		padding: 0 16px 48px;
+		padding: 0 16px 56px;
 	}
 
 	.hero {
 		display: grid;
-		gap: 32px;
-		padding: 48px 0 40px;
+		gap: 36px;
+		padding: 44px 0 40px;
 	}
 
 	h1 {
 		margin: 0;
-		max-width: 16ch;
-		font-size: clamp(2rem, 6vw, 3.25rem);
-		line-height: 1.08;
-		font-weight: 700;
-		letter-spacing: -0.035em;
+		max-width: 17ch;
+		font-family: var(--docs-display);
+		font-size: clamp(2.15rem, 5.4vw, 3.25rem);
+		line-height: 1.07;
+		font-weight: 500;
+		letter-spacing: -0.025em;
 		text-wrap: balance;
 	}
 
 	.lead {
-		max-width: 46ch;
-		margin: 20px 0 0;
-		font-size: 18px;
-		line-height: 1.55;
+		max-width: 52ch;
+		margin: 18px 0 0;
+		font-size: 16.5px;
+		line-height: 1.6;
 		color: var(--docs-text-secondary);
+	}
+
+	.lead code {
+		padding: 0.1em 0.35em;
+		font: 400 0.85em/1.4 var(--docs-mono);
+		color: var(--docs-text-default);
+		background: var(--docs-bg-subtle);
+		border: 1px solid var(--docs-border-secondary);
+		border-radius: var(--docs-radius-xs);
 	}
 
 	.cta {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 12px;
-		margin-top: 28px;
-	}
-
-	.button {
-		display: inline-flex;
 		align-items: center;
-		gap: 8px;
-		height: 44px;
-		padding: 0 20px;
-		font-size: 15px;
-		font-weight: 500;
-		color: var(--docs-text-default);
-		text-decoration: none;
-		background: var(--docs-bg-default);
-		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-md);
-		transition:
-			background-color 150ms,
-			transform 150ms;
-	}
-
-	.button:hover {
-		background: var(--docs-bg-subtle);
-	}
-
-	.button:active {
-		transform: scale(0.98);
+		gap: 12px 22px;
+		margin-top: 26px;
 	}
 
 	.button.primary {
-		color: light-dark(#fff, #1c1108);
-		background: var(--accent);
-		border-color: transparent;
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 40px;
+		padding: 0 18px;
+		font-size: 14.5px;
+		font-weight: 500;
+		color: #fff;
+		text-decoration: none;
+		background: var(--accent-button);
+		border-radius: var(--docs-radius-sm);
+		transition: background-color var(--docs-ease);
 	}
 
 	.button.primary:hover {
-		background: color-mix(in oklab, var(--accent) 88%, var(--docs-text-default));
+		background: color-mix(in oklab, var(--accent-button) 88%, #000);
 	}
 
-	.search-trigger {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		width: min(100%, 380px);
-		height: 44px;
-		margin-top: 20px;
-		padding: 0 12px;
-		font-size: 14px;
-		color: var(--docs-text-tertiary);
-		text-align: left;
-		background: var(--docs-bg-default);
-		border: 1px solid var(--docs-border);
-		border-radius: 22px;
-		box-shadow: var(--docs-shadow-xs);
-		cursor: pointer;
-		transition: background-color 150ms;
+	.text-link {
+		font-size: 14.5px;
+		font-weight: 500;
+		color: var(--docs-text-secondary);
+		text-decoration: underline;
+		text-decoration-color: var(--docs-border);
+		text-decoration-thickness: 0.09em;
+		text-underline-offset: 0.22em;
+		text-decoration-skip-ink: auto;
+		transition:
+			color var(--docs-ease),
+			text-decoration-color var(--docs-ease);
 	}
 
-	.search-trigger:hover {
+	.text-link:hover {
+		color: var(--docs-text-default);
+		text-decoration-color: currentcolor;
+	}
+
+	.bench {
+		min-width: 0;
 		background: var(--docs-bg-subtle);
+		border: 1px solid var(--docs-border);
+		border-radius: var(--docs-radius-md);
+		overflow: hidden;
 	}
 
-	.search-label {
-		flex: 1;
+	.bench-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 0 12px;
+		background: var(--docs-bg-default);
+		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
-	.search-keys {
-		display: none;
-		gap: 3px;
+	.demo-tabs,
+	.platform-tabs {
+		display: flex;
+		gap: 2px;
 	}
 
-	@media (min-width: 788px) {
-		.search-keys {
-			display: flex;
-		}
+	.demo-tabs button,
+	.platform-tabs button {
+		height: 36px;
+		padding: 0 10px;
+		margin-bottom: -1px;
+		font-family: var(--docs-mono);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--docs-text-tertiary);
+		background: none;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		cursor: pointer;
+		transition:
+			color var(--docs-ease),
+			border-color var(--docs-ease);
 	}
 
-	.hero-code {
+	.demo-tabs button:hover,
+	.platform-tabs button:hover {
+		color: var(--docs-text-default);
+	}
+
+	.demo-tabs button[aria-selected="true"],
+	:global(:root:not([data-video])) .platform-tabs button[data-platform="ios"],
+	:global(:root[data-video="ios"]) .platform-tabs button[data-platform="ios"],
+	:global(:root[data-video="android"]) .platform-tabs button[data-platform="android"] {
+		color: var(--docs-text-default);
+		border-bottom-color: var(--accent);
+	}
+
+	.bench-body {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.bench-code {
 		min-width: 0;
 	}
 
-	.hero-code :global(.code) {
+	.bench-code :global(.code) {
 		margin: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+	}
+
+	.bench-code :global(.code pre) {
+		padding: 14px 16px;
+		font-size: 12.5px;
+		line-height: 1.6;
+	}
+
+	.bench-device {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		padding: 16px;
+		border-top: 1px solid var(--docs-border-secondary);
+		background: var(--docs-bg-default);
+	}
+
+	.phone-frame {
+		display: none;
+		width: 156px;
+		aspect-ratio: 9 / 19.5;
+		overflow: hidden;
+		background: #000;
+		border: 1px solid var(--docs-border);
+		border-radius: 18px;
 		box-shadow: var(--docs-shadow-sm);
 	}
 
-	.block {
-		padding-top: 40px;
+	:global(:root:not([data-video])) .phone-frame[data-platform="ios"],
+	:global(:root[data-video="ios"]) .phone-frame[data-platform="ios"],
+	:global(:root[data-video="android"]) .phone-frame[data-platform="android"] {
+		display: block;
 	}
 
-	h2 {
-		margin: 0 0 16px;
-		font-size: 25px;
-		line-height: 1.4;
-		font-weight: 700;
-		letter-spacing: -0.01em;
+	.phone-frame video {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 
-	.block-lead {
-		margin: -8px 0 20px;
-		color: var(--docs-text-secondary);
+	.bench-doc-link {
+		font-family: var(--docs-mono);
+		font-size: 11.5px;
+		color: var(--docs-link);
+		text-decoration: underline;
+		text-decoration-color: color-mix(in oklab, var(--docs-link) 40%, transparent);
+		text-underline-offset: 0.2em;
 	}
 
-	.grid {
+	.bench-doc-link:hover {
+		text-decoration-color: currentcolor;
+	}
+
+	.targets {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
+		padding: 20px 0;
+		border-top: 1px solid var(--docs-border-secondary);
+		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
-	.box {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 12px 16px;
-		color: var(--docs-text-default);
-		text-decoration: none;
-		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-2xl);
-		transition:
-			background-color 150ms,
-			box-shadow 150ms;
-	}
-
-	.box:hover {
-		background: var(--docs-bg-subtle);
-		box-shadow: var(--docs-shadow-xs);
-	}
-
-	.box :global(.box-arrow) {
-		flex: none;
-		margin-left: auto;
-		color: var(--docs-text-tertiary);
-		transition: transform 150ms;
-	}
-
-	.box:hover :global(.box-arrow) {
-		transform: translateX(2px);
+	.target code {
+		display: inline-block;
+		font: 500 13px/1.4 var(--docs-mono);
 		color: var(--docs-text-default);
 	}
 
-	.sections .box {
-		min-height: 96px;
-		padding: 18px 20px;
-	}
-
-	.tile {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		justify-content: center;
-		width: 36px;
-		height: 36px;
-		color: var(--accent);
-		background: var(--docs-bg-selected);
-		border-radius: 10px;
-	}
-
-	.box-text {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-
-	.box-title {
-		font-weight: 500;
-	}
-
-	.box-description {
+	.target p {
+		margin: 4px 0 0;
 		font-size: 14px;
 		line-height: 1.5;
 		color: var(--docs-text-secondary);
 	}
 
-	.tile-link {
-		min-height: 52px;
+	.directory,
+	.components-section {
+		padding-top: 52px;
+	}
+
+	h2 {
+		margin: 0 0 20px;
+		font-family: var(--docs-display);
+		font-size: clamp(1.6rem, 3vw, 2rem);
+		line-height: 1.18;
+		font-weight: 500;
+		letter-spacing: -0.02em;
+		text-wrap: balance;
+	}
+
+	.index-num {
+		font-family: var(--docs-mono);
+		font-size: 12px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		color: var(--accent);
+	}
+
+	.lead-section {
+		display: grid;
+		grid-template-columns: 32px minmax(0, 1fr);
+		gap: 12px;
+		align-items: baseline;
+		padding: 20px 0;
+		border-top: 1px solid var(--docs-border);
+		border-bottom: 1px solid var(--docs-border-secondary);
+	}
+
+	.section-name {
+		display: inline-block;
+		font-size: 16.5px;
+		font-weight: 600;
+		color: var(--docs-text-default);
+		text-decoration: none;
+	}
+
+	.lead-section .section-name:hover {
+		color: var(--docs-link);
+	}
+
+	.section-desc {
+		display: block;
+		margin: 6px 0 0;
+		font-size: 14.5px;
+		line-height: 1.5;
+		color: var(--docs-text-secondary);
+	}
+
+	.lead-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 20px;
+		margin: 14px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.lead-links a {
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--docs-link);
+		text-decoration: underline;
+		text-decoration-color: color-mix(in oklab, var(--docs-link) 40%, transparent);
+		text-decoration-thickness: 0.09em;
+		text-underline-offset: 0.2em;
+		text-decoration-skip-ink: auto;
+	}
+
+	.lead-links a:hover {
+		text-decoration-color: currentcolor;
+	}
+
+	.section-list {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.section-entry {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		padding: 20px 0;
+		text-decoration: none;
+		border-bottom: 1px solid var(--docs-border-secondary);
+		transition: background-color var(--docs-ease);
+	}
+
+	.section-entry .section-name {
+		margin-top: 6px;
+	}
+
+	.section-entry:hover .section-name {
+		color: var(--docs-link);
+	}
+
+	.component-groups {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 28px;
+		padding-top: 20px;
+		border-top: 1px solid var(--docs-border);
+	}
+
+	.component-group h3 {
+		margin: 0 0 10px;
+		font-family: var(--docs-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--docs-text-tertiary);
+	}
+
+	.component-group ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.component-group li + li {
+		border-top: 1px solid var(--docs-border-secondary);
+	}
+
+	.component-group a {
+		display: block;
+		padding: 7px 0;
+		font-family: var(--docs-mono);
+		font-size: 13.5px;
+		color: var(--docs-text-default);
+		text-decoration: none;
+		transition: color var(--docs-ease);
+	}
+
+	.component-group a:hover {
+		color: var(--docs-link);
 	}
 
 	.home-footer {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 20px;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 24px;
 		margin-top: 64px;
 		padding-top: 20px;
-		font-size: 14px;
+		font-size: 13px;
 		color: var(--docs-text-tertiary);
 		border-top: 1px solid var(--docs-border-secondary);
 	}
 
-	.home-footer a {
+	.footer-links {
+		display: flex;
+		gap: 20px;
+	}
+
+	.footer-links a {
 		color: var(--docs-text-secondary);
 		text-decoration: none;
 	}
 
-	.home-footer a:hover {
+	.footer-links a:hover {
 		color: var(--docs-text-default);
 		text-decoration: underline;
-		text-underline-offset: 3px;
+		text-underline-offset: 0.2em;
 	}
 
 	@media (min-width: 788px) {
 		.home {
-			padding: 0 32px 64px;
+			padding: 0 32px 72px;
 		}
 		.hero {
-			padding: 72px 0 56px;
+			padding: 56px 0 48px;
 		}
-		.sections {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			gap: 20px;
+		.bench-body {
+			grid-template-columns: minmax(0, 1fr) 188px;
 		}
-		.tiles {
+		.bench-device {
+			border-top: 0;
+			border-inline-start: 1px solid var(--docs-border-secondary);
+		}
+		.targets {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 24px;
+		}
+		.section-list {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
+			column-gap: 32px;
+		}
+		.component-groups {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 32px;
 		}
 	}
 
-	@media (min-width: 1008px) {
+	@media (min-width: 1080px) {
 		.hero {
-			grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+			grid-template-columns: minmax(0, 4.4fr) minmax(0, 7.6fr);
 			align-items: center;
-			gap: 56px;
+			gap: 40px;
 		}
-		.tiles {
+		.section-list {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			column-gap: 32px;
+		}
+		.component-groups {
 			grid-template-columns: repeat(4, minmax(0, 1fr));
+			gap: 28px;
 		}
 	}
 </style>

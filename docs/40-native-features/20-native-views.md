@@ -90,7 +90,7 @@ Every component takes the usual layout and accessibility props of a [`View`](vie
 
 ### ExpoImage
 
-An image with `expo-image`'s extras: a placeholder (a blurhash or thumbhash), a fade-in, a disk and memory cache and animated formats. The [`Image`](image) primitive is lighter and enough for a plain picture.
+An image with `expo-image`'s extras: a placeholder (a blurhash or thumbhash), a fade-in, a disk and memory cache and animated formats. The [`Image`](image) component is lighter and enough for a plain picture.
 
 ```svelte
 <script lang="ts">

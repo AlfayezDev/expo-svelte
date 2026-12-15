@@ -43,7 +43,7 @@ For push notifications, [Push notifications](push-notifications) compares the th
 
 ## Functions work, hooks don't
 
-Svelte screens run without React by default, so a library's React hooks can't be called directly inside a `.svelte` `<script>` (to use hook-driven or component libraries, see [React components](react-components)). Its plain functions work directly. For example, `expo-location`'s `getCurrentPositionAsync()` works, and its `useForegroundPermissions()` hook doesn't. Most Expo libraries offer both, and the hook is a thin wrapper around a function you can call yourself:
+Svelte screens run without React by default, so a library's React hooks can't be called directly inside a `.svelte` `<script>` (to use hook-driven or component libraries, see [React components](react-components)). Its plain functions work directly. For example, `expo-location`'s `getCurrentPositionAsync()` works, and its `useForegroundPermissions()` hook doesn't. Most Expo libraries have both, and the hook is a thin wrapper around a function you can call yourself:
 
 ```svelte
 <!--- file: src/routes/location/+mobile.svelte --->
@@ -90,7 +90,7 @@ The type argument describes the module's functions. Your own Expo modules go in 
 
 ## React component and hook libraries
 
-When a library's API is React components, hooks, or a custom React reconciler — such as `@shopify/react-native-skia` or `react-native-webgpu` — mount it through [`expo-svelte/react`](react-components) (`sveltify` and `<ReactView>`). It loads React 19 on demand (zero cost unless imported), preserves React Context across Svelte views, and renders directly into Expo Svelte's Fabric tree with no wrapper views.
+When a library's API is React components, hooks or a custom reconciler, such as `@shopify/react-native-skia` or `react-native-webgpu`, mount it through [`expo-svelte/react`](react-components) (`sveltify` and `<ReactView>`). React 19 loads only if you import that entry. Context still crosses Svelte views, and components render straight into Expo Svelte's Fabric tree with no wrapper views.
 
 If a React wrapper is thin and you want to avoid loading React altogether, you can also call its native module directly (as shown above), mount its native view with [Native views](native-views), or use a Svelte library that doesn't touch the DOM.
 

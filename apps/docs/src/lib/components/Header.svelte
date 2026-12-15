@@ -8,19 +8,28 @@
 	import { drawer, search } from "#lib/state/ui.svelte";
 	import ThemeSelect from "./ThemeSelect.svelte";
 
-	/** The pages of the guide have a sidebar, and below the desktop width a menu that holds it. */
+	/** Guide pages render a sidebar on desktop and a drawer toggle on mobile. */
 	let { inDocs }: { inDocs: boolean } = $props();
 </script>
 
 <header class="header">
-	<a class="wordmark" href={resolve("/")}>Expo Svelte</a>
+	<a class="wordmark" href={resolve("/")}>
+		<svg class="mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+			<rect width="32" height="32" rx="7" fill="var(--accent)" />
+			<rect x="10" y="5.5" width="12" height="21" rx="3" fill="none" stroke="#fff" stroke-width="2" />
+			<rect x="13.5" y="22" width="5" height="1.8" rx=".9" fill="#fff" />
+		</svg>
+		<span>Expo Svelte</span>
+	</a>
 
 	<div class="actions">
-		<button class={["icon-button search-button", inDocs && "docs"]} type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K" onclick={() => (search.open = true)}>
-			<Search size={18} />
+		<button class="search-trigger" type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K" onclick={() => (search.open = true)}>
+			<Search size={15} />
+			<span class="search-label">Search</span>
+			<span class="search-keys" aria-hidden="true"><kbd><span class="mod-mac">⌘</span><span class="mod-pc">Ctrl</span></kbd><kbd>K</kbd></span>
 		</button>
-		<a class="link github" href={REPOSITORY} rel="noreferrer">
-			<svg class="github-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
+		<a class="link" href={REPOSITORY} rel="noreferrer">
+			<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="currentColor">
 				<path
 					d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
 				/>
@@ -30,7 +39,7 @@
 		<ThemeSelect />
 		{#if inDocs}
 			<button class="icon-button menu-button" type="button" aria-label={drawer.open ? "Close menu" : "Open menu"} aria-expanded={drawer.open} aria-controls="mobile-menu" onclick={() => (drawer.open = !drawer.open)}>
-				{#if drawer.open}<X size={20} />{:else}<Menu size={20} />{/if}
+				{#if drawer.open}<X size={18} />{:else}<Menu size={18} />{/if}
 			</button>
 		{/if}
 	</div>
@@ -47,21 +56,58 @@
 		height: var(--docs-header-height);
 		padding: 0 16px;
 		background: var(--docs-bg-default);
-		border-bottom: 1px solid var(--docs-border);
+		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
 	.wordmark {
-		font-size: 17px;
-		font-weight: 650;
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		font-size: 15px;
+		font-weight: 600;
 		letter-spacing: -0.015em;
 		color: var(--docs-text-default);
 		text-decoration: none;
 	}
 
+	.mark {
+		flex: none;
+	}
+
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
+	}
+
+	.search-trigger {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: 32px;
+		min-width: 32px;
+		padding: 0 8px;
+		font-size: 13px;
+		color: var(--docs-text-secondary);
+		background: none;
+		border: 1px solid transparent;
+		border-radius: var(--docs-radius-sm);
+		cursor: pointer;
+		transition:
+			background-color var(--docs-ease),
+			color var(--docs-ease),
+			border-color var(--docs-ease);
+	}
+
+	.search-trigger:hover {
+		color: var(--docs-text-default);
+		background: var(--docs-bg-subtle);
+	}
+
+	.search-label,
+	.search-keys {
+		display: none;
 	}
 
 	.icon-button,
@@ -69,33 +115,27 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 8px;
-		height: 36px;
-		min-width: 36px;
+		gap: 7px;
+		height: 32px;
+		min-width: 32px;
 		padding: 0 8px;
-		font-size: 14px;
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
 		background: none;
 		border: 0;
-		border-radius: var(--docs-radius-md);
+		border-radius: var(--docs-radius-sm);
 		cursor: pointer;
 		transition:
-			background-color 150ms,
-			color 150ms,
-			transform 150ms;
+			background-color var(--docs-ease),
+			color var(--docs-ease);
 	}
 
 	.icon-button:hover,
 	.link:hover {
 		color: var(--docs-text-default);
 		background: var(--docs-bg-element);
-	}
-
-	.icon-button:active,
-	.link:active {
-		transform: scale(0.97);
 	}
 
 	/* The GitHub link's name is its text: a phone shows the icon, and a screen reader still gets the word. */
@@ -109,9 +149,33 @@
 		white-space: nowrap;
 	}
 
-	/* The sidebar has the search on a desktop: the header's button is for the phone and for the pages without a sidebar. */
+	@media (min-width: 788px) {
+		.header {
+			padding: 0 20px;
+		}
+		.search-trigger {
+			justify-content: flex-start;
+			width: 210px;
+			padding: 0 8px 0 10px;
+			color: var(--docs-text-tertiary);
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border);
+		}
+		.search-trigger:hover {
+			border-color: var(--docs-text-tertiary);
+		}
+		.search-label {
+			display: inline;
+			flex: 1;
+			text-align: start;
+		}
+		.search-keys {
+			display: flex;
+			gap: 3px;
+		}
+	}
+
 	@media (min-width: 1008px) {
-		.search-button.docs,
 		.menu-button {
 			display: none;
 		}
@@ -124,7 +188,7 @@
 			clip-path: none;
 		}
 		.link {
-			padding: 0 12px 0 10px;
+			padding: 0 10px;
 		}
 	}
 </style>

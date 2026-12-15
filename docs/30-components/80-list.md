@@ -35,9 +35,9 @@ A `List` is a [`ScrollView`](scroll-view): it needs a bounded height (`flex: 1` 
 
 The list has to know where each row is without mounting it. There are three ways to tell it:
 
-- **`rowHeight`**: every row has this height. Nothing is measured, so this is the fastest. Make the row's own height match.
-- **`rowHeights`**: a function that gives each item's height up front, for rows of a few known kinds.
-- **Neither**: rows start at `estimatedRowHeight` and are measured when they mount. The rows after one whose size differs from the estimate move on the next frame. Set the estimate close to the typical row.
+- **`rowHeight`.** Every row has this height. Nothing is measured, so this is the fastest. Make the row's own height match.
+- **`rowHeights`.** A function that gives each item's height up front, for rows of a few known kinds.
+- **Neither.** Rows start at `estimatedRowHeight` and are measured when they mount. The rows after one whose size differs from the estimate move on the next frame. Set the estimate close to the typical row.
 
 With `horizontal`, the same props are widths.
 

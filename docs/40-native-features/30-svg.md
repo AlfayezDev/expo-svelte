@@ -57,7 +57,7 @@ In any file where [HTML lowering](html-elements) runs, you can write standard lo
 </button>
 ```
 
-Kebab-case SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`) convert to `react-native-svg` props at build time, `class` handles sizing (`size-4`, `w-5 h-5`), and `currentColor` inherits the enclosing HTML element's text color (falling back to the system text ink when no color is set). Dynamic `<svelte:element this={tag}>` nodes inside an `<svg>` lower to the matching native SVG primitive too.
+Kebab-case SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`) convert to `react-native-svg` props at build time, `class` handles sizing (`size-4`, `w-5 h-5`), and `currentColor` inherits the enclosing HTML element's text color (falling back to the system text ink when no color is set). Dynamic `<svelte:element this={tag}>` nodes inside an `<svg>` lower to the matching native SVG component too.
 
 To use an icon package such as `@lucide/svelte` from `node_modules` inside shared web and native components, add it to `lowerPackages` in `vite.config.ts`:
 

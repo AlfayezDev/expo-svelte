@@ -11,6 +11,7 @@
 	import { drawer, search } from "#lib/state/ui.svelte";
 	import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 	import monoLatin from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url";
+	import newsreaderLatin from "@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2?url";
 	import "../app.css";
 
 	let { data, children } = $props();
@@ -26,9 +27,8 @@
 		drawer.open = false;
 	});
 
-	// Ctrl+K and ⌘K open the search from anywhere; "/" does too, unless the reader is typing.
 	function onkeydown(event: KeyboardEvent) {
-		const typing = (event.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]");
+		const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]");
 		if ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			search.open = !search.open;
@@ -42,7 +42,8 @@
 <svelte:window {onkeydown} />
 
 <svelte:head>
-	<!-- The two variable fonts' latin files, which the text and the code of every page use: they load with the stylesheet, not after it. -->
+	<!-- Preload the three latin variable fonts so headings, body text and code render with the stylesheet. -->
+	<link rel="preload" href={newsreaderLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 	<link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 	<link rel="preload" href={monoLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 </svelte:head>

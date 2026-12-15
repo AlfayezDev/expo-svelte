@@ -3,18 +3,18 @@ title: React components
 description: Mount React Native libraries such as @shopify/react-native-skia and react-native-webgpu inside Svelte screens with expo-svelte/react.
 ---
 
-Some React Native libraries aren't plain native views: they ship a custom React reconciler (`@shopify/react-native-skia`), hook-driven GPU contexts (`react-native-webgpu`), or rich component trees that expect React Context and `ref` callbacks. `expo-svelte/react` lets you mount them directly inside Svelte 5 screens without rewriting the library or paying any cost in apps that don't import it.
+Some React Native libraries need React at runtime. They ship a custom reconciler (`@shopify/react-native-skia`), hooks and context (`react-native-webgpu`), or components that expect React's `ref` callbacks. `expo-svelte/react` mounts them inside Svelte screens without rewriting the library, and apps that don't import it bundle none of React.
 
-If a library only needs a plain native view (`expo-image`, `react-native-maps`, `expo-camera`, `react-native-webview`), use [Native views](native-views) (`expo-svelte/foreign`, `defineExpoView`, or `ForeignView`) instead — those mount straight onto Fabric without loading React.
+If a library only needs a plain native view (`expo-image`, `react-native-maps`, `expo-camera`, `react-native-webview`), use [Native views](native-views) (`expo-svelte/foreign`, `defineExpoView` or `ForeignView`) instead. Those mount straight onto Fabric without loading React.
 
 ## Installing and importing
 
-`expo-svelte/react` is built into `expo-svelte` and requires no extra native code or plugin configuration. Until you import from `expo-svelte/react`, zero bytes of `react` or `react-reconciler` are bundled into your app.
+`expo-svelte/react` is built into `expo-svelte` and needs no extra native code or plugin configuration. Until you import from `expo-svelte/react`, no bytes of `react` or `react-reconciler` enter your bundle.
 
 Two exports cover every case:
 
-- **`sveltify(Component)` / `sveltify({ ... })`** adapts one React component or a record of React components into typed Svelte 5 components (`<skia.Canvas>`, `<skia.Circle>`). Every prop, discriminated union, and `ref` type is inferred from the React component, and React `children` maps to Svelte 5 snippets.
-- **`<ReactView component={Comp} props={{ ... }} />`** mounts a single React component without wrapping it upfront — useful for dynamic components or one-off mounts.
+- **`sveltify(Component)` / `sveltify({ ... })`** wraps one React component or a map of components as typed Svelte components (`<skia.Canvas>`, `<skia.Circle>`). TypeScript keeps the React prop and `ref` types, and React `children` become Svelte snippets.
+- **`<ReactView component={Comp} props={{ ... }} />`** mounts one React component without wrapping it first, for a dynamic component or a one-off mount.
 
 ```svelte
 <script lang="ts">
@@ -31,7 +31,7 @@ Two exports cover every case:
 
 ## Skia directly in Svelte
 
-`@shopify/react-native-skia` uses a custom secondary React reconciler under `<Canvas>`. Because `expo-svelte/react` detects pure React child trees and passes them straight to the enclosing React component with **zero intermediate host wrapper views**, you can write an entire Skia scene directly in `.svelte` — no `.tsx` file required.
+`@shopify/react-native-skia` uses a custom secondary React reconciler under `<Canvas>`. `expo-svelte/react` sees a pure React child tree and hands it straight to `<Canvas>` with no wrapper views in between, so you can write a Skia scene in a `.svelte` file without a `.tsx` file.
 
 Install Skia and rebuild your native app:
 
@@ -41,7 +41,7 @@ pnpm exec expo prebuild --platform android
 pnpm android
 ```
 
-Then wrap the Skia primitives you need with `sveltify` and drive them from Svelte `$state` or Reanimated shared values:
+Wrap the Skia components you need with `sveltify` and drive them from Svelte `$state` or Reanimated shared values:
 
 ```svelte
 <!--- file: src/routes/skia/+mobile.svelte --->
@@ -131,15 +131,15 @@ Then wrap the Skia primitives you need with `sveltify` and drive them from Svelt
 
 Notice two details that work out of the box:
 
-- **Fine-grained updates:** Changing `paletteIndex` only updates the `<skia.LinearGradient>` and `<skia.Circle>` slots that read `palette` — `<skia.Canvas>` doesn't remount.
-- **Zero-wrapper nesting & JSX whitespace:** Formatting `<skia.Group>` across multiple lines doesn't inject stray whitespace text nodes into Skia's reconciler, and nested Skia primitives don't get wrapped in extra native `<View>` containers.
+- **Updates stay local.** Changing `paletteIndex` updates only the `<skia.LinearGradient>` and `<skia.Circle>` props that read `palette`. `<skia.Canvas>` stays mounted.
+- **No wrapper views or stray whitespace.** Indenting `<skia.Group>` across lines does not send whitespace text nodes into Skia's reconciler, and nested Skia elements do not add native `<View>` wrappers.
 
 > **info**
-> For continuous 60/90/120 Hz Skia animations, prefer passing a Reanimated `SharedValue` (from `createSharedValue` in `expo-svelte`) to Skia props like `r`, `cx`, `cy`, or `transform`. Reactive Svelte `$state` updates also work at 60–90 Hz when driven by `requestAnimationFrame`, while `SharedValue` keeps the JS thread completely idle between state changes.
+> For continuous 60, 90 or 120 Hz Skia animations, pass a Reanimated `SharedValue` (from `createSharedValue` in `expo-svelte`) to Skia props like `r`, `cx`, `cy` or `transform`. Svelte `$state` driven by `requestAnimationFrame` works too, at 60 to 90 Hz, while a `SharedValue` leaves the JavaScript thread idle between state changes.
 
 ## WebGPU shaders and React Context
 
-Libraries built around React hooks and Context — such as `react-native-webgpu` (`GPUDeviceProvider`, `useMainDevice`, `useCanvasRef`) — work best with a small `.tsx` leaf component for the hooks, mounted inside your Svelte screen via `sveltify`.
+For a library built around React hooks and context, such as `react-native-webgpu` (`GPUDeviceProvider`, `useMainDevice`, `useCanvasRef`), put the hooks in a small `.tsx` component and mount it in your Svelte screen with `sveltify`.
 
 Install `react-native-webgpu` and rebuild your native app:
 
@@ -308,7 +308,7 @@ export function WebGpuShader({ paused, speed, themeIdx, onBackend }: WebGpuShade
 }
 ```
 
-Then mount `GPUDeviceProvider` and `WebGpuShader` inside your Svelte screen. React Context (`useMainDevice`) flows straight through intervening Svelte `<View>` elements automatically:
+Mount `GPUDeviceProvider` and `WebGpuShader` inside your Svelte screen. React context (`useMainDevice`) still reaches `WebGpuShader` through the Svelte `<View>` between them:
 
 ```svelte
 <!--- file: src/routes/webgpu/+mobile.svelte --->
@@ -376,14 +376,14 @@ Then mount `GPUDeviceProvider` and `WebGpuShader` inside your Svelte screen. Rea
 
 ## How it works and runtime cost
 
-`expo-svelte/react` runs a lightweight React 19 `react-reconciler` host adapter directly on Expo Svelte's `NativeNode` tree — there is no secondary Fabric surface and no extra native module:
+`expo-svelte/react` runs React 19's `react-reconciler` directly on Expo Svelte's `NativeNode` tree. There is no second Fabric surface and no extra native module.
 
-- **Single layout tree:** Svelte elements and React elements share one Yoga tree. The internal `<native-slot>` anchor flattens away before Fabric commits (`display: contents` on web), so React islands add zero wrapper views.
-- **Fast native routing:** `<View>` and `<Text>` rendered by a React library map to `SvelteEngine` views on Android, while third-party GPU and native components (`SkiaPictureView`, `WebGPUView`, and others) route through `ForeignSplit` automatically.
-- **Context across Svelte boundaries:** When a React component wraps Svelte elements that contain another React component (such as `<wgpu.GPUDeviceProvider><View><wgpu.WebGpuShader /></View></wgpu.GPUDeviceProvider>`), the inner component mounts through a React portal inside the outer React root so `useContext` works seamlessly.
-- **Synchronous refs and layout:** React commits flush synchronously to Fabric before React layout effects run, so `useAnimatedRef`, `findNodeHandle`, `measure`, and `getBoundingClientRect()` see live shadow nodes immediately on mount.
-- **Zero cost when unused:** Apps that never import `expo-svelte/react` bundle zero bytes of `react` or `react-reconciler`. At build time, Expo Svelte's Vite native bundler also rewrites named `react-native` imports inside third-party libraries directly to deep subpaths, avoiding the `react-native/index.js` barrel.
-- **Steady-state runtime cost:** When a React island's Svelte props don't change (or when animations run on the GPU via WebGPU / on the UI thread via Reanimated `SharedValue`s), the bridge does zero per-frame work. Even pushing reactive Svelte `$state` updates into Skia at 90 Hz runs with zero dropped frames on mid-range Android hardware (tested simultaneously with Skia + Dawn Vulkan WebGPU at 90 Hz on a Galaxy A16).
+- **One layout tree.** Svelte and React elements share one Yoga tree. The internal `<native-slot>` anchor flattens out before Fabric commits (`display: contents` on the web), so mounting a React component adds no wrapper view.
+- **Native views.** `<View>` and `<Text>` from a React library map to `SvelteEngine` views on Android. Third-party GPU and native components (`SkiaPictureView`, `WebGPUView` and others) go through `ForeignSplit`.
+- **Context across Svelte views.** When a React provider wraps Svelte elements that contain another React component (like `<wgpu.GPUDeviceProvider><View><wgpu.WebGpuShader /></View></wgpu.GPUDeviceProvider>`), the inner component mounts through a React portal inside the outer React root, so `useContext` sees the provider.
+- **Synchronous refs and layout.** React commits flush to Fabric before React layout effects run. `useAnimatedRef`, `findNodeHandle`, `measure` and `getBoundingClientRect()` see live shadow nodes on mount.
+- **Nothing bundled until imported.** An app that never imports `expo-svelte/react` bundles no bytes of `react` or `react-reconciler`. When you do import it, Vite rewrites named `react-native` imports inside third-party libraries to deep subpaths so `react-native/index.js` stays out of the bundle.
+- **Per-frame work.** While a React component's Svelte props don't change, or while animations run on the GPU in WebGPU or on the UI thread with Reanimated `SharedValue`s, the bridge does no work per frame. Pushing Svelte `$state` updates into Skia at 90 Hz dropped 0 frames alongside Dawn Vulkan WebGPU on a Samsung Galaxy A16.
 
 ## Web target
 

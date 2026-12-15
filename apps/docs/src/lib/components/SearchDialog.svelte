@@ -20,8 +20,8 @@
 		url: string;
 		excerpt: string;
 		meta: { title?: string };
-		filters: { section?: string[] };
-		sub_results: { title: string; url: string; excerpt: string }[];
+		filters?: { section?: string[] };
+		sub_results?: { title: string; url: string; excerpt: string }[];
 	};
 
 	let dialog = $state<HTMLDialogElement>();
@@ -100,13 +100,11 @@
 		}
 	});
 
-	// The page behind the dialog does not scroll.
 	$effect(() => {
 		document.documentElement.classList.toggle("scroll-locked", search.open);
 		return () => document.documentElement.classList.remove("scroll-locked");
 	});
 
-	// The row the arrow keys are on stays in view.
 	$effect(() => {
 		const row = rows[active];
 		if (row) list?.querySelector(`#${row.id}`)?.scrollIntoView({ block: "nearest" });
@@ -146,7 +144,7 @@
 	}}
 >
 	<div class="field">
-		<SearchIcon size={20} />
+		<SearchIcon size={18} />
 		<input
 			bind:this={input}
 			bind:value={query}
@@ -172,7 +170,7 @@
 				{#each rows as row, index (row.id)}
 					<li role="presentation">
 						<a id={row.id} class="row" href={row.url} role="option" aria-selected={index === active} onclick={() => (search.open = false)} onmousemove={() => (active = index)}>
-							<span class="row-icon">{#if row.isPage}<FileText size={16} />{:else}<Hash size={16} />{/if}</span>
+							<span class="row-icon">{#if row.isPage}<FileText size={15} />{:else}<Hash size={15} />{/if}</span>
 							<span class="row-text">
 								<span class="row-title">{row.title}<span class="row-crumb">{row.crumb}</span></span>
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -- Pagefind's excerpt: the page's text, escaped, with <mark> around the matches -->
@@ -203,20 +201,20 @@
 
 <style>
 	.dialog {
-		width: min(680px, calc(100vw - 16px));
+		width: min(640px, calc(100vw - 16px));
 		max-width: none;
-		max-height: min(75dvh, 680px);
+		max-height: min(75dvh, 640px);
 		margin: 10vh auto auto;
 		padding: 0;
 		color: var(--docs-text-default);
 		background: var(--docs-bg-overlay);
 		border: 1px solid var(--docs-border);
-		border-radius: 28px;
+		border-radius: 14px;
 		box-shadow: var(--docs-shadow-md);
 		overflow: hidden;
 		transition:
-			opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
-			transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+			opacity 160ms cubic-bezier(0.2, 0, 0, 1),
+			transform 160ms cubic-bezier(0.2, 0, 0, 1);
 	}
 
 	.dialog[open] {
@@ -225,25 +223,25 @@
 
 		@starting-style {
 			opacity: 0;
-			transform: scale(0.97) translateY(-6px);
+			transform: scale(0.98) translateY(-4px);
 		}
 	}
 
 	.dialog::backdrop {
-		background: rgb(0 0 0 / 0.33);
+		background: oklch(0 0 0 / 0.38);
 	}
 
 	.field {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 10px;
 		flex: none;
-		margin: 12px 12px 0;
-		padding: 0 14px;
-		height: 46px;
+		margin: 8px 8px 0;
+		padding: 0 12px;
+		height: 44px;
 		background: var(--docs-bg-subtle);
 		border: 1px solid var(--docs-border);
-		border-radius: 24px;
+		border-radius: var(--docs-radius-sm);
 	}
 
 	.field:focus-within {
@@ -261,7 +259,7 @@
 		height: 100%;
 		padding: 0;
 		font: inherit;
-		font-size: 16px;
+		font-size: 15px;
 		color: inherit;
 		background: none;
 		border: 0;
@@ -283,7 +281,7 @@
 	.results {
 		flex: 1;
 		min-height: 0;
-		padding: 8px 12px 12px;
+		padding: 8px;
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -297,12 +295,12 @@
 	.row {
 		display: flex;
 		align-items: flex-start;
-		gap: 12px;
-		min-height: 52px;
-		padding: 10px 14px;
+		gap: 10px;
+		min-height: 48px;
+		padding: 9px 12px;
 		color: inherit;
 		text-decoration: none;
-		border-radius: 18px;
+		border-radius: var(--docs-radius-sm);
 	}
 
 	.row[aria-selected="true"] {
@@ -330,7 +328,7 @@
 		display: flex;
 		align-items: baseline;
 		gap: 8px;
-		font-size: 15px;
+		font-size: 14.5px;
 		font-weight: 500;
 		line-height: 1.4;
 	}
@@ -358,7 +356,7 @@
 	.row-excerpt :global(mark) {
 		padding: 0 1px;
 		color: inherit;
-		background: color-mix(in oklab, var(--accent) 28%, transparent);
+		background: color-mix(in oklab, var(--accent) 26%, transparent);
 		border-radius: 3px;
 	}
 
@@ -378,16 +376,16 @@
 
 	.note code {
 		padding: 1px 4px;
-		font: 12px var(--docs-mono);
+		font: 13px var(--docs-mono);
 		background: var(--docs-bg-element);
-		border-radius: var(--docs-radius-sm);
+		border-radius: var(--docs-radius-xs);
 	}
 
 	.hints {
 		display: none;
 		flex: none;
 		gap: 16px;
-		padding: 10px 20px;
+		padding: 10px 14px;
 		font-size: 12px;
 		color: var(--docs-text-tertiary);
 		border-top: 1px solid var(--docs-border-secondary);

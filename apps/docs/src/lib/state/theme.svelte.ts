@@ -15,8 +15,12 @@ export function loadTheme() {
 export function setTheme(mode: ThemeMode) {
 	theme.mode = mode;
 	const root = document.documentElement;
+	// Freeze transitions across the flip so button backgrounds and text switch in the same frame.
+	root.classList.add("theme-switching");
 	root.dataset.theme = mode;
 	root.classList.remove("light", "dark");
 	if (mode !== "auto") root.classList.add(mode);
+	void root.offsetHeight;
+	requestAnimationFrame(() => root.classList.remove("theme-switching"));
 	write("docs-theme", mode === "auto" ? null : mode);
 }

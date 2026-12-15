@@ -19,11 +19,7 @@ function pagefindInPreview(): Plugin {
 				const path = (request.url ?? "").split("?")[0];
 				if (!path.startsWith(prefix)) return next();
 				const file = resolve(root, decodeURIComponent(path.slice(prefix.length)));
-				try {
-					if (!file.startsWith(root + sep) || !statSync(file).isFile()) return next();
-				} catch {
-					return next();
-				}
+				if (!file.startsWith(root + sep) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return next();
 				response.setHeader("content-type", TYPES[extname(file)] ?? "application/octet-stream");
 				createReadStream(file).pipe(response);
 			});
