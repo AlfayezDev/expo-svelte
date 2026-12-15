@@ -29,6 +29,8 @@ export type ViewConfig = {
     /** Taken from React Native's registry: its own payload code applies. */
     readonly foreign: boolean;
 };
+/** Parses a CSS hex/rgb/rgba/transparent color string or numeric ARGB int into a signed 32-bit ARGB int (0 on unknown). */
+export declare function parseColorArgb(color: string | number): number;
 /** `processColor` for a platform: the ARGB integer a native view takes for a colour prop (an Android integer is signed). */
 export declare function processColorValue(color: unknown, platform: Platform): unknown;
 /**

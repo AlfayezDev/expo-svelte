@@ -25,3 +25,4 @@ export const diffPayloadFlat = (previous: Record<string, unknown>, next: Record<
 // The main entry exports the SVG components, whose host modules define their view kinds and convert colours at import time; these bundles mount none of them.
 export const defineViewKind = (): void => {};
 export const processColorValue = (color: unknown): unknown => color;
+export const parseColorArgb = (color: string | number): number => (typeof color === "number" ? color | 0 : 0);

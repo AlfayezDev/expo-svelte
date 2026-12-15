@@ -199,3 +199,16 @@ kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/AnimatedWire.kt" \
   "$here/../main/java/expo/modules/svelteengine/InteractiveVisualRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/InteractiveVisualRulesCheck.kt" -include-runtime -d "$work/interactive-visual-check.jar"
 java -cp "$work/interactive-visual-check.jar" expo.modules.svelteengine.InteractiveVisualRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# UI-thread scroll-driven visual rules (`ScrollRules`): piecewise interpolation, premultiplied ARGB color blend,
+# sticky pinning, hide-on-scroll hysteresis, threshold debounce, 2,000-step DST, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ScrollRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/ScrollRulesCheck.kt" -include-runtime -d "$work/scroll-rules-check.jar"
+java -cp "$work/scroll-rules-check.jar" expo.modules.svelteengine.ScrollRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# UI-thread native engine animator & single-commit FLIP (`AnimRules`/`AnimTimeline`): keyframe sampling,
+# fill modes, cancellation/restoration, mid-flight FLIP continuity, 2,000-step DST, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ScrollRules.kt" \
+  "$here/../main/java/expo/modules/svelteengine/AnimRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/AnimRulesCheck.kt" -include-runtime -d "$work/anim-rules-check.jar"
+java -cp "$work/anim-rules-check.jar" expo.modules.svelteengine.AnimRulesCheckKt "$here/../main/java/expo/modules/svelteengine"

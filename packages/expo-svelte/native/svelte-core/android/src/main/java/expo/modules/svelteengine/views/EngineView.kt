@@ -15,6 +15,7 @@ import expo.modules.svelteengine.A11yRecords
 import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.InteractiveVisualState
 import expo.modules.svelteengine.Props
+import expo.modules.svelteengine.ScrollDriveOverlay
 import expo.modules.svelteengine.StyleRecords
 import expo.modules.svelteengine.BoxDrawable
 import expo.modules.svelteengine.ClipRules
@@ -57,6 +58,20 @@ class NodeState {
 
   /** How far the keyboard's followers have moved the view (px, `KeyboardDrive`): added to the translation `Props.setTransform` writes, so a commit does not take it away. */
   var drivenY = 0f
+  /** Committed base visual state (Layer 0) so `ScrollDrive` and `EngineAnimator` compose and restore cleanly without a Fabric commit. */
+  var baseOpacity = 1f
+  var baseTx = 0f
+  var baseTy = 0f
+  var baseSx = 1f
+  var baseSy = 1f
+  var baseRot = 0f
+  var baseBg = 0
+  val baseRadii = FloatArray(4)
+  var baseBorderColor = 0
+  /** Composed scroll-driven overlay (`ScrollDrive.kt`); null for views not bound to any scroll container. */
+  var scrollOverlay: ScrollDriveOverlay? = null
+  /** Bitmask of `AnimRules.TRACK_*` currently driven by `EngineAnimator`. */
+  var animatingMask = 0
   var outlineClip = false
   /** Record 15 as applied (Props.applyCommon). */
   var viewFlags = 0
@@ -126,6 +141,13 @@ class NodeState {
     expandedLocal = 0
     transformed = false
     drivenY = 0f
+    baseOpacity = 1f
+    baseTx = 0f; baseTy = 0f; baseSx = 1f; baseSy = 1f; baseRot = 0f
+    baseBg = 0
+    baseRadii.fill(0f)
+    baseBorderColor = 0
+    scrollOverlay = null
+    animatingMask = 0
     interactive = null
     bg = 0
     radii.fill(0f)

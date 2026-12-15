@@ -126,10 +126,13 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
 
   /** Called after every scroll and layout pass of a scroll view the keyboard's chat lift watches (`KeyboardDrive`: `onEndVisible`); null for the rest. */
   var watcher: (() -> Unit)? = null
+  /** Called synchronously on UI thread on scroll/layout for `ScrollDrive` bindings (`scrollX`, `scrollY` px); null when unbound. */
+  var driveListener: ((Int, Int) -> Unit)? = null
 
   /** After a layout pass: applies the initial `contentOffset` once the content has its Yoga frame. */
   fun onLaidOut() {
     watcher?.invoke()
+    driveListener?.invoke(view.scrollX, view.scrollY)
     val o = pendingOffset ?: return
     val content = view.getChildAt(0) as? EngineNode ?: return
     if (!content.node.hasFrame) return
@@ -319,6 +322,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     emit(0)
     pushState(false)
     watcher?.invoke()
+    driveListener?.invoke(view.scrollX, view.scrollY)
   }
 
   /** Called first for every touch event the scroll view dispatches (tracks velocity, stops a running fling). */
@@ -382,6 +386,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
    */
   fun resetForReuse() {
     watcher = null
+    driveListener = null
     cancelPostTouchScrolling()
     tracker?.recycle()
     tracker = null

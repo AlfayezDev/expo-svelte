@@ -30,11 +30,11 @@ class SvelteEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SvelteEngine")
 
-    Events("insets", "endVisible")
+    Events("insets", "endVisible", "scrollThreshold", "animFinish")
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
-    OnDestroy { setAnimatedUpdater(null); setKeyboardSource(null); AnimatedBridge.uninstall(); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
+    OnDestroy { setAnimatedUpdater(null); setKeyboardSource(null); AnimatedBridge.uninstall(); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
 
     Function("install") { reanimatedReady: Boolean? ->
       if (native != null) return@Function true
@@ -67,6 +67,12 @@ class SvelteEngineModule : Module() {
       mountingManager = manager
       native = engine
       manager.keyboard.endVisible = { tag, visible -> sendEvent("endVisible", mapOf("tag" to tag, "visible" to visible)) }
+      manager.scrollDrive.onThreshold = { scrollTag, targetTag, id, above ->
+        sendEvent("scrollThreshold", mapOf("scrollTag" to scrollTag, "targetTag" to targetTag, "id" to id, "above" to above))
+      }
+      manager.animator.onFinish = { id, finished ->
+        sendEvent("animFinish", mapOf("id" to id, "finished" to finished))
+      }
       installAnimatedHook(manager)
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
@@ -168,6 +174,50 @@ class SvelteEngineModule : Module() {
         return out
       }
       manager.submitInteractiveState(tag, copyDelta(active), copyDelta(focus), copyDelta(focusActive), disabled)
+      true
+    }
+
+    // Declarative UI-thread scroll-driven bindings (`ScrollDrive`): runs synchronously on every scroll frame with zero JS wakeups.
+    Function("scrollDrive") { scrollTag: Int, targetTag: Int, op: String, args: List<Any?> ->
+      val manager = mountingManager ?: return@Function false
+      onMain { manager.scrollDrive.command(scrollTag, targetTag, op, args) }
+      true
+    }
+
+    // Starts a UI-thread paint-only animation on `EngineAnimator` in causal transaction order (zero Reanimated startup, zero Fabric clone).
+    Function("engineAnimate") { id: Int, tag: Int, delayMs: Double, durationMs: Double, fill: Int, easing: Int, trackMask: Int, frames: Int, opacities: List<Double>?, transforms: List<Double>?, bgs: List<Int>?, radii: List<Double>?, borderColors: List<Int>? ->
+      val manager = mountingManager ?: return@Function false
+      val spec = AnimTrackSpec(
+        id = id,
+        tag = tag,
+        delayMs = delayMs.toFloat(),
+        durationMs = durationMs.toFloat(),
+        fill = fill,
+        easing = easing,
+        trackMask = trackMask,
+        frames = frames,
+        opacities = opacities?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
+        transforms = transforms?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
+        bgs = bgs?.toIntArray(),
+        radii = radii?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
+        borderColors = borderColors?.toIntArray(),
+      )
+      if (!AnimRules.validSpec(spec)) return@Function false
+      manager.submitAnimStart(spec)
+      true
+    }
+
+    // Cancels an active `EngineAnimator` animation and immediately restores its base tracks on the UI thread.
+    Function("engineCancelAnim") { id: Int, tag: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.submitAnimCancel(id, tag)
+      true
+    }
+
+    // Arms (durationMs > 0) or disarms (durationMs <= 0) single-commit native FLIP on layout changes for [tag].
+    Function("engineArmFlip") { tag: Int, durationMs: Double, easing: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.submitArmFlip(tag, durationMs.toFloat(), easing)
       true
     }
 

@@ -188,6 +188,14 @@ function rgba(color: string): number | undefined {
   return undefined;
 }
 
+/** Parses a CSS hex/rgb/rgba/transparent color string or numeric ARGB int into a signed 32-bit ARGB int (0 on unknown). */
+export function parseColorArgb(color: string | number): number {
+  if (typeof color === "number") return color | 0;
+  const known = rgba(color);
+  if (known === undefined) return 0;
+  return (((known << 24) | (known >>> 8)) >>> 0) | 0;
+}
+
 /** `processColor`: ARGB, a signed 32-bit integer on Android. */
 const processColorFor = (platform: Platform): Converter => (color) => {
   if (color === undefined || color === null) return color;

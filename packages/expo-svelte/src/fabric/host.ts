@@ -16,6 +16,7 @@ import { styleValue, textColor, type Scheme } from "../system-colors.ts";
 import { stateStylesOf } from "../classes.ts";
 import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, viewConfigFor } from "./view-configs.ts";
 import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
+import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
@@ -301,7 +302,7 @@ let childrenInvalidated = false;
 let engineInstalled = false;
 let reanimatedAtInstall = false;
 let reanimatedAnnounced = false;
-let engineModule: {
+let engineModule: (EngineAnimatorHost & {
   reanimatedLoaded?: () => void;
   animatedBatch?: () => void;
   holdMounts?: () => void;
@@ -310,10 +311,11 @@ let engineModule: {
   setNativeProps?: (tag: number, props: Record<string, unknown>) => void;
   flushVisualBatch?: (ints: Int32Array, count: number) => boolean;
   setInteractiveState?: (tag: number, active: Int32Array | null, focus: Int32Array | null, focusActive: Int32Array | null, disabled: boolean) => boolean;
+  scrollDrive?: (scrollTag: number, targetTag: number, op: string, args: unknown[]) => boolean;
   registerForeign?: (name: string) => boolean;
   saveNavigation?: (json: string) => void;
   finishing?: () => boolean;
-} | null = null;
+}) | null = null;
 /** Latest displayed props for nodes whose paint-only updates bypassed Fabric (`F_VISUAL_AHEAD`); `State.props` always stays equal to Fabric's committed ShadowNode. */
 const visualAhead = new WeakMap<State, Record<string, unknown>>();
 type NativeInteractiveEntry = { active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean };
@@ -2107,14 +2109,16 @@ function ancestorMap(node: NativeNode): Affine {
  */
 function layoutOf(node: NativeNode): Rect | null {
   if (!binding?.getBoundingClientRect) return null;
-  // The first `animate:` of an app loads Reanimated here, before the tree changes, and not when the first animation starts: that would show the changed tree, untransformed, while it loads.
-  const module = ensureTransitions(false);
-  holdMounts(); // after the load, which takes longer than the engine waits for a hold to end
+  // When Android's native EngineAnimator is available, paint-only transitions and animate:flip run
+  // natively without Reanimated; avoid eagerly loading Reanimated's second VM on layout reads.
+  const canUseEngineAnimator = engineInstalled && typeof engineModule?.engineAnimate === "function";
+  const module = canUseEngineAnimator ? transitions : ensureTransitions(false);
+  holdMounts(); // after any load, which takes longer than the engine waits for a hold to end
   commitBeforeRead();
   const current = stateOf(node);
   const laid = current ? readBox(current, false) : null;
   if (!laid) return null;
-  const drawn = node.dom?.animation ? module?.drawnTransform(node) ?? null : null;
+  const drawn = engineDrawnTransform(node) ?? (node.dom?.animation ? module?.drawnTransform(node) ?? null : null);
   const style = effectiveStyle(node.peekProps(), node.dom?.inline ?? null);
   const ops = drawn?.ops ?? transformOps(style.transform);
   const own = ops.length === 0 ? laid : transformRect(laid, ops, parseOrigin(drawn?.origin ?? style.transformOrigin, laid));
@@ -2140,9 +2144,35 @@ function forgetAnimated(node: NativeNode): void {
   }
 }
 
+let engineReleaseQueued = false;
+function releaseAfterEngineAnimate(): void {
+  if (!mountsHeld || engineReleaseQueued) return;
+  engineReleaseQueued = true;
+  queueMicrotask(() => {
+    engineReleaseQueued = false;
+    releaseMounts();
+  });
+}
+
 const animationDriver: AnimationDriver = {
-  animate: (node, keyframes, options) => ensureTransitions(true)?.animate(node, keyframes, options) ?? new InstantAnimation(),
-  getAnimations: (node) => transitions?.getAnimations(node) ?? [],
+  animate: (node, keyframes, options) => {
+    if (engineInstalled && engineModule?.engineAnimate) {
+      const own = stateOf(node);
+      if (own && (own.flags & F_FOREIGN) === 0 && own.viewName !== "RCTVirtualText") {
+        const nativeAnim = tryEngineAnimate(engineModule, node, own.tag, keyframes, options);
+        if (nativeAnim !== null) {
+          if (mountsHeld) releaseAfterEngineAnimate();
+          return nativeAnim;
+        }
+      }
+    }
+    return ensureTransitions(true)?.animate(node, keyframes, options) ?? new InstantAnimation();
+  },
+  getAnimations: (node) => {
+    const engineAnims = engineGetAnimations(node);
+    const reanimatedAnims = transitions?.getAnimations(node) ?? [];
+    return engineAnims.length === 0 ? reanimatedAnims : reanimatedAnims.length === 0 ? engineAnims : [...engineAnims, ...reanimatedAnims];
+  },
   layout: layoutOf,
   size: sizeOf,
   forget: forgetAnimated,
@@ -2166,6 +2196,7 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
     reanimatedAtInstall = typeof (globalThis as { __reanimatedModuleProxy?: unknown }).__reanimatedModuleProxy !== "undefined";
     engineInstalled = engine ? engine.install(reanimatedAtInstall) : false;
     engineModule = engine as typeof engineModule;
+    setEngineAnimatorHost(engineInstalled ? engineModule : null);
     // Now, when Reanimated is already loaded (a load that came before the engine did); at the load otherwise, whoever makes it.
     onReanimatedLoaded(announceReanimated);
     const published = (globalThis as { __svelteFabric?: { engine: boolean } }).__svelteFabric;

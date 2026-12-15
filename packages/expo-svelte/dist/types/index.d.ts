@@ -1,6 +1,8 @@
 export * from "./core.js";
 export * from "./animation.js";
 export { createKeyboardMotion, type KeyboardMotion } from "./keyboard-motion.js";
+export { bindScrollDrive, scrollColor, scrollHide, scrollInterpolate, scrollSticky, scrollThreshold, type ScrollAxis, type ScrollColorBinding, type ScrollDriveBinding, type ScrollDriveColorProperty, type ScrollDriveHandle, type ScrollDriveProperty, type ScrollExtrapolate, type ScrollHideBinding, type ScrollInterpolateBinding, type ScrollStickyBinding, type ScrollTargetRef, type ScrollThresholdBinding, } from "./scroll-drive.js";
+export { armNativeFlip, type EngineAnimEasing } from "./fabric/engine-animator.js";
 export * from "./gestures/index.js";
 export * from "./svg.js";
 export { default as SvgElement } from "./components/svg/SvgElement.svelte";

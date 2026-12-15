@@ -94,6 +94,7 @@ object AnimatedProps {
     override fun opacity(value: Float) {
       val v = view ?: return
       val node = st ?: return
+      if (respectInteractive) node.baseOpacity = value
       val iv = if (respectInteractive) node.interactive else null
       if (iv != null) {
         iv.base.opacity = value
@@ -105,6 +106,7 @@ object AnimatedProps {
     override fun background(color: Int) {
       val v = view ?: return
       val node = st ?: return
+      if (respectInteractive) node.baseBg = color
       val iv = if (respectInteractive) node.interactive else null
       if (iv != null) {
         iv.base.bg = color
@@ -116,6 +118,10 @@ object AnimatedProps {
     override fun radius(topLeft: Float, topRight: Float, bottomRight: Float, bottomLeft: Float) {
       val v = view ?: return
       val node = st ?: return
+      if (respectInteractive) {
+        node.baseRadii[0] = topLeft * density; node.baseRadii[1] = topRight * density
+        node.baseRadii[2] = bottomRight * density; node.baseRadii[3] = bottomLeft * density
+      }
       val iv = if (respectInteractive) node.interactive else null
       if (iv != null) {
         iv.base.radii[0] = topLeft; iv.base.radii[1] = topRight
@@ -128,6 +134,7 @@ object AnimatedProps {
     override fun borderColor(color: Int) {
       val v = view ?: return
       val node = st ?: return
+      if (respectInteractive) node.baseBorderColor = color
       val iv = if (respectInteractive) node.interactive else null
       if (iv != null) {
         iv.base.borderColor = color
@@ -139,6 +146,10 @@ object AnimatedProps {
     override fun transform(tx: Float, ty: Float, sx: Float, sy: Float, rotation: Float) {
       val v = view ?: return
       val node = st ?: return
+      if (respectInteractive) {
+        node.baseTx = tx * density; node.baseTy = ty * density
+        node.baseSx = sx; node.baseSy = sy; node.baseRot = rotation
+      }
       val iv = if (respectInteractive) node.interactive else null
       if (iv != null) {
         iv.base.tx = tx; iv.base.ty = ty; iv.base.sx = sx; iv.base.sy = sy; iv.base.rot = rotation

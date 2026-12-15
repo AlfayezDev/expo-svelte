@@ -320,12 +320,19 @@ object Props {
       }
     }
 
+    // Record Layer-0 committed base box props before scroll/animator overlays.
+    st.baseBg = p.bg
+    p.radii.copyInto(st.baseRadii)
+    st.baseBorderColor = p.borderColor
+    st.baseOpacity = p.opacity
     // A screen's translation and alpha belong to its stack transitions (EngineStack).
     if (view !is EngineScreen && view.alpha != p.opacity) view.alpha = p.opacity
+    if (st.scrollOverlay != null) ScrollDrive.reapplyOpacity(view, st)
 
     // transform, about the origin (the centre unless `transformOrigin` says otherwise)
     st.rememberStyle(p.style)
     val t = p.transform
+    st.baseTx = t[0]; st.baseTy = t[1]; st.baseSx = t[2]; st.baseSy = t[3]; st.baseRot = t[4]
     if (view !is EngineScreen) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
 
     // overflow and outline clip
@@ -397,6 +404,7 @@ object Props {
       st.transformed = !identity
       if (!identity) applyPivot(view, st)
     }
+    if (st.scrollOverlay != null) ScrollDrive.reapplyTransform(view, st)
   }
 
   /** The pivot the transform turns about: the transform origin (record 142) resolved against the view's frame, the centre where the origin gives an axis nothing. */

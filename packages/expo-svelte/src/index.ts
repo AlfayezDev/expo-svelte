@@ -4,6 +4,13 @@ export * from "./core.ts";
 // since `Text` and `Image` are the views. `runOnJS` and `scheduleOnRN` come from `animation.ts` and `gestures/index.ts` both: the same bindings.
 export * from "./animation.ts";
 export { createKeyboardMotion, type KeyboardMotion } from "./keyboard-motion.ts";
+export {
+  bindScrollDrive, scrollColor, scrollHide, scrollInterpolate, scrollSticky, scrollThreshold,
+  type ScrollAxis, type ScrollColorBinding, type ScrollDriveBinding, type ScrollDriveColorProperty,
+  type ScrollDriveHandle, type ScrollDriveProperty, type ScrollExtrapolate, type ScrollHideBinding,
+  type ScrollInterpolateBinding, type ScrollStickyBinding, type ScrollTargetRef, type ScrollThresholdBinding,
+} from "./scroll-drive.ts";
+export { armNativeFlip, type EngineAnimEasing } from "./fabric/engine-animator.ts";
 export * from "./gestures/index.ts";
 export * from "./svg.ts";
 export { default as SvgElement } from "./components/svg/SvgElement.svelte";

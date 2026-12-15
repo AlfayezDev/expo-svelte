@@ -536,7 +536,7 @@ export class NativeNode {
   }
 
   /** `element.getAnimations()`: the animations that have not been cancelled. */
-  getAnimations(): NativeAnimation[] { return animationDriver && this.dom?.animation ? animationDriver.getAnimations(this) : []; }
+  getAnimations(): NativeAnimation[] { return animationDriver ? animationDriver.getAnimations(this) : []; }
 
   /** The node's box as `getBoundingClientRect` gives it: layout from the tree the host has committed (pending changes are committed first), with what a running animation moves. Zeros for a node with no view. */
   getBoundingClientRect(): DOMRectReadOnly { return domRect(animationDriver?.layout(this) ?? { x: 0, y: 0, width: 0, height: 0 }); }

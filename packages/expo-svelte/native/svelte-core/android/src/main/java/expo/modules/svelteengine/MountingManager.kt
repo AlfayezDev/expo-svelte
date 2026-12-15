@@ -117,6 +117,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     at[1] + root.height
   }
 
+  /** UI-thread scroll-driven visual bindings (`ScrollDrive.kt`): evaluated synchronously on every scroll frame. */
+  val scrollDrive = ScrollDrive(::viewFor)
+
+  /** UI-thread Choreographer animation & single-commit FLIP driver (`EngineAnimator.kt`). */
+  val animator = EngineAnimator(::viewFor)
+
   /**
    * The context of every engine view, built when it is first needed (the first batch, which knows the surface, or
    * [enableGestures]). Not the bare Application context: react-native-gesture-handler reads the surface id of an event's view
@@ -311,6 +317,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     class Mount(val surfaceId: Int, val ops: IntArray, val strings: Array<String>, val objects: Array<Any?>) : Transaction()
     class VisualBatch(val ints: IntArray) : Transaction()
     class InteractiveState(val tag: Int, val active: IntArray?, val focus: IntArray?, val focusActive: IntArray?, val disabled: Boolean) : Transaction()
+    class AnimStart(val spec: AnimTrackSpec) : Transaction()
+    class AnimCancel(val id: Int, val tag: Int) : Transaction()
+    class ArmFlip(val tag: Int, val durationMs: Float, val easing: Int) : Transaction()
   }
 
   /** The transactions in the order Fabric pulled them, whichever thread pulled each (SPEC.md, "Transaction order"). */
@@ -322,9 +331,27 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         is Transaction.Mount -> apply(it.surfaceId, it.ops, it.strings, it.objects)
         is Transaction.VisualBatch -> applyVisualBatch(it.ints)
         is Transaction.InteractiveState -> applyInteractiveState(it)
+        is Transaction.AnimStart -> animator.start(it.spec)
+        is Transaction.AnimCancel -> animator.cancel(it.id, it.tag)
+        is Transaction.ArmFlip -> animator.armFlip(it.tag, it.durationMs, it.easing)
       }
     },
   )
+
+  /** Queues an engine-driven animation in causal order behind mounts/layouts. Any thread. */
+  fun submitAnimStart(spec: AnimTrackSpec) {
+    transactions.submit(Transaction.AnimStart(spec))
+  }
+
+  /** Queues an engine-driven animation cancellation in causal order. Any thread. */
+  fun submitAnimCancel(id: Int, tag: Int) {
+    transactions.submit(Transaction.AnimCancel(id, tag))
+  }
+
+  /** Arms or disarms single-commit native FLIP on [tag] in causal order. Any thread. */
+  fun submitArmFlip(tag: Int, durationMs: Float, easing: Int) {
+    transactions.submit(Transaction.ArmFlip(tag, durationMs, easing))
+  }
 
   /**
    * Queues a paint-only visual batch (`AnimatedWire` format) behind any Fabric transactions already committed,
@@ -357,7 +384,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         val view = registry.get(tag)
         val next = if (view != null && visualWriter.bind(view)) {
           applied++
-          AnimatedWire.decodeRecords(ints, at + 2, records, visualWriter, ints.size)
+          val res = AnimatedWire.decodeRecords(ints, at + 2, records, visualWriter, ints.size)
+          val st = (view as? EngineNode)?.node
+          if (st != null && st.animatingMask != 0) animator.reapply(view, st)
+          res
         } else {
           // View deleted or unmounted: skip its records safely without failing the rest of the batch.
           skipRecords(ints, at + 2, records)
@@ -471,6 +501,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             registry.remove(tag)
             if (view != null) {
               root.forgetPress(view)
+              scrollDrive.viewDeleted(tag)
+              animator.viewDeleted(tag)
               (view as? EngineNode)?.node?.interactive = null
               viewsDeleted++
               deletedTags[deletedNext] = tag
@@ -701,12 +733,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     applyProps(view, kind, p, true)
     replayEarlyAnimated(tag, view)
     keyboard.viewCreated(tag)
+    scrollDrive.viewCreated(tag)
     if (view is EngineForeign) foreign.created(tag, view)
   }
 
   private fun applyProps(view: View, kind: Int, p: PropSet, create: Boolean) {
     val node = (view as EngineNode).node
     Props.applyCommon(view, node, p, create)
+    if (!create && node.animatingMask != 0) animator.reapply(view, node)
     when (view) {
       is EngineText -> if (create || p.textSeen) {
         val spec = Props.textSpecFrom(p)
@@ -746,6 +780,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private fun applyLayout(view: View?, ops: IntArray, at: Int) {
     if (view == null) return
     val node = (view as EngineNode).node
+    val hadFrame = node.hasFrame
+    val oldL = node.l; val oldT = node.t; val oldW = node.w; val oldH = node.h
     val x = Float.fromBits(ops[at]); val y = Float.fromBits(ops[at + 1])
     val w = Float.fromBits(ops[at + 2]); val h = Float.fromBits(ops[at + 3])
     node.l = x.roundToInt(); node.t = y.roundToInt()
@@ -779,6 +815,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!view.isAttachedToWindow) return
     val parent = view.parent
     if (parent is EngineView || parent is EngineRoot) Frames.place(view) else parent?.requestLayout()
+    // Single-commit native FLIP: if armed and this attached view moved or resized, start the inverse transform now.
+    if (hadFrame) animator.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
     // A toolbar item puts its snippet icon where the icon would be, not at Yoga's frame.
     if (parent is EngineToolbarItem) parent.placeSnippet()
   }
