@@ -31,7 +31,7 @@ async function loadSvelteKit(): Promise<typeof sveltekit> {
  * and an import of `./createMMKV` finds it first. It is what lets `expo-svelte/mmkv` build for the web: react-native-mmkv's `createMMKV` is native (Nitro, and an import of
  * `react-native`, which Vite cannot parse) unless its `createMMKV.web.js` is the file found, and that one keeps its data in the browser's `localStorage`.
  */
-const webExtensions = [".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+const webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 
 /** True when the app's `vite.config.*` already invokes `sveltekit(...)` directly (peer-plugin style: `[tailwindcss(), sveltekit(), expoSvelte()]`). */
 function viteConfigCallsSvelteKit(cwd: string): boolean {
@@ -63,6 +63,8 @@ export type ExpoSvelteViteOptions = {
   stubbedFiles?: readonly string[];
   /** Absolute directory paths whose files are replaced with runtime-throwing stubs in native bundles. */
   stubbedDirectories?: readonly string[];
+  /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
+  lowerPackages?: readonly string[];
   /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
   liveDirection?: boolean | "auto";
   /**

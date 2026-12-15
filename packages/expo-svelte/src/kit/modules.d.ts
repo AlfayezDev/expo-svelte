@@ -4,6 +4,8 @@
 declare module "$app/env" {
   /** `true` when the code runs on the device (an Expo Svelte app), `false` in the web build: shared code asks it for what only one of them can do. */
   export const mobile: boolean;
+  /** `true` on any client runtime (browser or native device), `false` during server-side rendering. */
+  export const client: boolean;
 }
 
 // SvelteKit 3 deprecates `$app/environment` for `$app/env` and no longer declares it; both names work on the web and on the device, and both have `mobile`.

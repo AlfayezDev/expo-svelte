@@ -10,12 +10,16 @@
  */
 import type { EventSubscription as NativeEventSubscription } from "react-native/Libraries/vendor/emitter/EventEmitter";
 
-type WindowEventType = "focus" | "blur" | "visibilitychange";
+type WindowEventType = "focus" | "blur" | "visibilitychange" | "online" | "offline";
 type Listener = (event?: { type: string; visibilityState?: "visible" | "hidden" }) => void;
 
 export type AppStateLike = {
   readonly currentState?: string;
   addEventListener(type: "change", listener: (state: string) => void): NativeEventSubscription;
+};
+
+export type NetworkLike = {
+  addListener?(eventName: "onNetworkStateChanged", listener: (state: { isConnected?: boolean; isInternetReachable?: boolean | null }) => void): NativeEventSubscription;
 };
 
 export type OpenBrowserLike = {
@@ -42,17 +46,29 @@ const loadOptionalWebBrowser = (): OpenBrowserLike | null => {
     return null;
   }
 };
+const loadOptionalNetwork = (): NetworkLike | null => {
+  try {
+    const core = require("expo-modules-core") as {
+      requireOptionalNativeModule?: <T>(name: string) => T | null;
+    };
+    const mod = core.requireOptionalNativeModule?.<Partial<NetworkLike>>("ExpoNetwork");
+    return typeof mod?.addListener === "function" ? (mod as NetworkLike) : null;
+  } catch {
+    return null;
+  }
+};
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 export type WindowPolyfillDeps = {
   appState?: () => AppStateLike;
   linking?: () => LinkingLike;
   webBrowser?: () => OpenBrowserLike | null;
+  network?: () => NetworkLike | null;
 };
 
-const SUPPORTED_EVENTS = new Set<string>(["focus", "blur", "visibilitychange"]);
+const SUPPORTED_EVENTS = new Set<string>(["focus", "blur", "visibilitychange", "online", "offline"]);
 
-/** Installs `window.addEventListener` (`focus`, `blur`, `visibilitychange`), `removeEventListener`, and `window.open`. */
+/** Installs `window.addEventListener` (`focus`, `blur`, `visibilitychange`, `online`, `offline`), `removeEventListener`, and `window.open`. */
 export function installWindowEvents(
   scope: Record<string, unknown>,
   deps: WindowPolyfillDeps = {},
@@ -60,25 +76,31 @@ export function installWindowEvents(
   const getAppState = deps.appState ?? loadAppState;
   const getLinking = deps.linking ?? loadLinking;
   const getWebBrowser = deps.webBrowser ?? loadOptionalWebBrowser;
+  const getNetwork = deps.network ?? loadOptionalNetwork;
 
   if (typeof scope.addEventListener !== "function") {
     const listeners: Record<WindowEventType, Set<Listener>> = {
       focus: new Set(),
       blur: new Set(),
       visibilitychange: new Set(),
+      online: new Set(),
+      offline: new Set(),
     };
     let appSub: NativeEventSubscription | null = null;
+    let netSub: NativeEventSubscription | null = null;
     let wasActive = true;
+    let wasOnline = true;
 
-    const totalListeners = (): number =>
+    const appListenerCount = (): number =>
       listeners.focus.size + listeners.blur.size + listeners.visibilitychange.size;
+    const netListenerCount = (): number => listeners.online.size + listeners.offline.size;
 
-    const dispatch = (type: WindowEventType, visibilityState: "visible" | "hidden"): void => {
-      const event = { type, visibilityState };
+    const dispatch = (type: WindowEventType, visibilityState?: "visible" | "hidden"): void => {
+      const event = visibilityState === undefined ? { type } : { type, visibilityState };
       for (const listener of [...listeners[type]]) listener(event);
     };
 
-    const ensureSubscription = (): void => {
+    const ensureAppSubscription = (): void => {
       if (appSub !== null) return;
       const appState = getAppState();
       wasActive = (appState.currentState ?? "active") === "active";
@@ -92,10 +114,26 @@ export function installWindowEvents(
       });
     };
 
+    const ensureNetSubscription = (): void => {
+      if (netSub !== null) return;
+      const net = getNetwork();
+      if (!net?.addListener) return;
+      netSub = net.addListener("onNetworkStateChanged", (state) => {
+        const isOnline = state?.isConnected !== false && state?.isInternetReachable !== false;
+        if (isOnline === wasOnline) return;
+        wasOnline = isOnline;
+        dispatch(isOnline ? "online" : "offline");
+      });
+    };
+
     const releaseIfEmpty = (): void => {
-      if (appSub !== null && totalListeners() === 0) {
+      if (appSub !== null && appListenerCount() === 0) {
         appSub.remove();
         appSub = null;
+      }
+      if (netSub !== null && netListenerCount() === 0) {
+        netSub.remove();
+        netSub = null;
       }
     };
 
@@ -103,7 +141,8 @@ export function installWindowEvents(
       addEventListener(type: string, listener: Listener | null | undefined) {
         if (typeof listener !== "function" || !SUPPORTED_EVENTS.has(type)) return;
         listeners[type as WindowEventType].add(listener);
-        ensureSubscription();
+        if (type === "online" || type === "offline") ensureNetSubscription();
+        else ensureAppSubscription();
       },
       removeEventListener(type: string, listener: Listener | null | undefined) {
         if (typeof listener !== "function" || !SUPPORTED_EVENTS.has(type)) return;

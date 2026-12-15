@@ -28,6 +28,24 @@ let warned = false;
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
+export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";
+export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown>>>;
+
+/**
+ * Out-of-band map from cached class style objects to their interactive pseudo-state overrides (`disabled:`, `focus:`, `active:`, `focus+active`).
+ * Keeping state variants out of enumerable style keys preserves monomorphic hidden classes (no `delete` deopt in `host.ts`), lets idle nodes take
+ * zero copies in `applyInteractiveStyle()`, and guarantees internal keys can never leak into Fabric payloads or `plainStyle()`.
+ */
+const stateStyleMaps = new WeakMap<object, StateStyleMap>();
+
+export function attachStateStyles(style: object, states: StateStyleMap): void {
+  stateStyleMaps.set(style, states);
+}
+
+export function stateStylesOf(style: unknown): StateStyleMap | undefined {
+  return style !== null && typeof style === "object" ? stateStyleMaps.get(style) : undefined;
+}
+
 /** Registers the resolver every component's `class` goes through; `undefined` removes it. One at a time: the last one registered is used. */
 export function setClassResolver(next: ClassResolver | undefined): void {
   resolver = next;

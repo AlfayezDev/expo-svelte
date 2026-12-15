@@ -3,7 +3,7 @@ import {
   convertDeclaration,
   emptyResult,
   parseCss
-} from "./chunk-NWYXVPPQ.js";
+} from "./chunk-7MPEBOUX.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
@@ -43,7 +43,7 @@ function convertInlineStyle(text) {
 var ELEMENTS = {};
 for (const name of "div section header footer main nav article aside ul ol li form label figure fieldset dl dd".split(" ")) ELEMENTS[name] = "view";
 for (const name of "p span h1 h2 h3 h4 h5 h6 strong b em i small code blockquote figcaption dt mark kbd time abbr s u del ins q cite sub sup var samp dfn data".split(" ")) ELEMENTS[name] = "text";
-Object.assign(ELEMENTS, { button: "button", a: "link", img: "image", input: "input", textarea: "textarea", dialog: "dialog", pre: "pre", br: "br", hr: "rule" });
+Object.assign(ELEMENTS, { button: "button", a: "link", img: "image", input: "input", textarea: "textarea", dialog: "dialog", svg: "svg", pre: "pre", br: "br", hr: "rule" });
 var INLINE = new Set("span strong b em i small code a br mark kbd time abbr s u del ins q cite sub sup var samp dfn data".split(" "));
 var HOST_TAGS = {
   view: "native-view",
@@ -93,6 +93,43 @@ var HTML_HELPER_EXPORTS = {
 };
 var LINK = "__expoSvelteLink";
 var COMPONENTS = { TextInput: "ExpoSvelteTextInput", Switch: "ExpoSvelteSwitch", Modal: "ExpoSvelteModal" };
+var SVG_EXPORTS = {
+  svg: "Svg",
+  g: "G",
+  path: "Path",
+  rect: "Rect",
+  circle: "Circle",
+  ellipse: "Ellipse",
+  line: "Line",
+  polygon: "Polygon",
+  polyline: "Polyline",
+  text: "SvgText",
+  tspan: "TSpan",
+  textPath: "TextPath",
+  use: "Use",
+  image: "SvgImage",
+  defs: "Defs",
+  clipPath: "ClipPath",
+  linearGradient: "SvgLinearGradient",
+  radialGradient: "RadialGradient",
+  stop: "Stop",
+  pattern: "Pattern",
+  mask: "Mask",
+  marker: "SvgMarker",
+  symbol: "Symbol",
+  foreignObject: "ForeignObject",
+  filter: "Filter",
+  feBlend: "FeBlend",
+  feColorMatrix: "FeColorMatrix",
+  feComposite: "FeComposite",
+  feDropShadow: "FeDropShadow",
+  feFlood: "FeFlood",
+  feGaussianBlur: "FeGaussianBlur",
+  feMerge: "FeMerge",
+  feMergeNode: "FeMergeNode",
+  feOffset: "FeOffset"
+};
+var SVG_IGNORED = /* @__PURE__ */ new Set(["title", "desc", "metadata"]);
 var table = "tables have no native equivalent: lay the rows out with flex `div`s (`flex flex-row`)";
 var select = "there is no native select: show the choices as a list of `button`s, in a `Modal` if they should cover the screen";
 var web = "use `WebView` from `expo-svelte/foreign`";
@@ -110,7 +147,6 @@ var HINTS = {
   colgroup: table,
   col: table,
   canvas: "there is no canvas: draw with the SVG components of `expo-svelte` (react-native-svg)",
-  svg: "SVG is react-native-svg here: import `Svg`, `Path`, ... from `expo-svelte`",
   video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `expo-svelte/foreign`",
   audio: "there is no audio element: play sound with a native module such as expo-audio",
   iframe: web,
@@ -238,6 +274,7 @@ function lowerHtml(ast, content, filename, warn = () => {
   const out = { elements: /* @__PURE__ */ new Map(), edits: [], helpers: /* @__PURE__ */ new Set(), imports: [], setup: [] };
   const problems = [];
   const components = /* @__PURE__ */ new Set();
+  const svgComponents = /* @__PURE__ */ new Set();
   let link = false;
   const slice = (node) => content.slice(node.start, node.end);
   const where = (node) => {
@@ -578,6 +615,53 @@ function lowerHtml(ast, content, filename, warn = () => {
     warnUnhandled(node, ["change"]);
     asComponent(node, "Switch", generated);
   };
+  const asSvgComponent = (node, exportName, generated) => {
+    const alias = `ExpoSvelte${exportName}`;
+    svgComponents.add(exportName);
+    for (const attribute of node.attributes) {
+      if (attribute.type !== "UseDirective" && attribute.type !== "TransitionDirective" && attribute.type !== "AnimateDirective") continue;
+      const kind = attribute.type === "UseDirective" ? "use:" : attribute.type === "AnimateDirective" ? "animate:" : attribute.intro && !attribute.outro ? "in:" : attribute.outro && !attribute.intro ? "out:" : "transition:";
+      warn(`${where(attribute)} ${kind}${attribute.name} on <${node.name}> is left out on native: the SVG element is a component, which takes no DOM directive`);
+      replaceNode(attribute, "");
+    }
+    out.edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: alias + generated.map((attribute) => ` ${attribute}`).join("") });
+    if (slice(node).endsWith("/>")) return;
+    const close = content.lastIndexOf(`</${node.name}`, node.end - 1);
+    if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + node.name.length, text: alias });
+  };
+  const lowerSvgElement = (node, exportName) => {
+    const generated = node.name === "svg" ? ["nativeHtml={true}"] : [];
+    const click = handlerOf(node, "click");
+    if (click) nativeHandler(click, "onPress");
+    for (const attribute of node.attributes) if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+    lowerStyle(node, "style", void 0, generated);
+    rejectDirectives(node);
+    warnUnhandled(node, ["click"]);
+    asSvgComponent(node, exportName, generated);
+  };
+  const visitDynamicSvg = (node) => {
+    const alias = "ExpoSvelteSvgElement";
+    svgComponents.add("SvgElement");
+    out.edits.push({ start: node.start + 1, end: node.start + 1 + "svelte:element".length, text: alias });
+    const headerBeforeTag = content.slice(node.start, node.tag.start);
+    const thisMatch = /\bthis(?=\s*=)/.exec(headerBeforeTag);
+    if (thisMatch) {
+      const at = node.start + thisMatch.index;
+      out.edits.push({ start: at, end: at + 4, text: "tag" });
+    }
+    if (!slice(node).endsWith("/>")) {
+      const close = content.lastIndexOf("</svelte:element", node.end - 1);
+      if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + "svelte:element".length, text: alias });
+    }
+    for (const attribute of node.attributes) {
+      if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+      else if (attribute.type === "Attribute" && attribute.name === "onclick" && attribute.value !== true) rename(attribute, "onPress");
+      else if (attribute.type === "OnDirective" && attribute.expression && attribute.modifiers.length === 0) {
+        replaceNode(attribute, `on${attribute.name === "click" ? "Press" : attribute.name}={${expressionSource(attribute.expression)}}`);
+      }
+    }
+    visitFragment(node.fragment, "svg");
+  };
   const lowerDialog = (node) => {
     const generated = ["nativeHtml={true}"];
     const open = attributeNamed(node, "open");
@@ -675,7 +759,8 @@ function lowerHtml(ast, content, filename, warn = () => {
       return;
     }
     if (node.type === "SvelteElement") {
-      visitDynamic(node);
+      if (context === "svg") visitDynamicSvg(node);
+      else visitDynamic(node);
       return;
     }
     const inherit = node.type === "IfBlock" || node.type === "EachBlock" || node.type === "KeyBlock" || node.type === "AwaitBlock";
@@ -690,13 +775,29 @@ function lowerHtml(ast, content, filename, warn = () => {
       visitFragment(node.fragment, "unknown");
       return;
     }
+    if (context === "svg") {
+      if (SVG_IGNORED.has(name)) {
+        replaceNode(node, "");
+        return;
+      }
+      if (Object.hasOwn(SVG_EXPORTS, name)) {
+        lowerSvgElement(node, SVG_EXPORTS[name]);
+        visitFragment(node.fragment, name === "foreignObject" ? "view" : "svg");
+        return;
+      }
+      fail(node, `<${name}> inside <svg> is not supported on native: use standard SVG elements (path, circle, rect, line, g, ...)`);
+      return;
+    }
     if (!HTML_NAMES.has(name)) {
       fail(node, name.includes("-") ? `<${name}> is a custom element, which is not supported on native: write a component, or a host tag (\`native-view\`)` : `<${name}> is not supported on native: ${DEFAULT_HINT}`);
       return;
     }
     const kind = ELEMENTS[name];
     if (kind === void 0) fail(node, `<${name}> is not supported on native: ${Object.hasOwn(HINTS, name) ? HINTS[name] : DEFAULT_HINT}`);
-    else if (kind === "input" || kind === "textarea") lowerTextInput(node, kind === "textarea");
+    else if (kind === "svg") {
+      lowerSvgElement(node, "Svg");
+      visitFragment(node.fragment, "svg");
+    } else if (kind === "input" || kind === "textarea") lowerTextInput(node, kind === "textarea");
     else if (kind === "dialog") {
       lowerDialog(node);
       visitFragment(node.fragment, "view");
@@ -712,6 +813,7 @@ function lowerHtml(ast, content, filename, warn = () => {
   if (problems.length) throw new Error(problems.length === 1 ? problems[0] : `${problems.length} HTML elements or attributes have no native equivalent:
 ${problems.map((problem) => `  ${problem}`).join("\n")}`);
   if (components.size) out.imports.push(`import { ${[...components].sort().map((component) => `${component} as ${COMPONENTS[component]}`).join(", ")} } from "${CORE}";`);
+  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${PACKAGE}";`);
   if (link) {
     out.imports.push(`import { useLink as __expoSvelteUseLink } from "${ROUTER}";`);
     out.setup.push(`const ${LINK} = __expoSvelteUseLink();`);

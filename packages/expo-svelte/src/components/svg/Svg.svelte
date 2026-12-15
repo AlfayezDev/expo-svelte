@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type {} from "../../elements.d.ts";
+  import { mergeClass, type ClassProps } from "../../classes.ts";
   import { createNativeProps } from "../../native-props.ts";
-  import { svgNativeProps, svgRootName, type SvgRootHandle } from "../../fabric/foreign-svg.ts";
+  import { normalizeHtmlSvgProps, svgNativeProps, svgRootName, type SvgRootHandle } from "../../fabric/foreign-svg.ts";
   import { rootRef, type SvgRef } from "./handle.ts";
   import G from "./G.svelte";
   import type { SvgProps } from "react-native-svg";
@@ -14,15 +15,19 @@
    * `toDataURL(callback, options)` and the geometry methods. Touches: `onPress` and the other press handlers are the host's Pressability. On Android a tap on the Svg reaches JavaScript too (the view takes no touch of its
    * own, SPEC.md "Foreign views"), so the `Svg`'s own `onPress` and a `Pressable` around it (an icon-only button) work without `pointerEvents`; a shape's own `onPress` does not run there.
    */
-  let { children, ref, ...props }: Omit<SvgProps, "children"> & {
+  let { children, ref, nativeHtml, ...props }: Omit<SvgProps, "children"> & ClassProps & {
     children?: Snippet;
     ref?: SvgRef<SvgRootHandle>;
+    /** Set by HTML lowering of `<svg>`: normalizes web SVG attributes (`stroke-width`, `class` sizing/color) and inherits `currentColor` from enclosing HTML elements. */
+    nativeHtml?: boolean;
     /** A worklet returning native props of the root (`{ bbWidth: 64 }`): Reanimated writes them on the UI thread. */
     animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>>;
   } = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(rootRef(ref));
-  const parts = $derived(svgNativeProps(props));
+  const merged = $derived(mergeClass(props as Record<string, unknown>));
+  const prepared = $derived(nativeHtml ? normalizeHtmlSvgProps(merged, true) : merged);
+  const parts = $derived(svgNativeProps(prepared));
   const component = svgRootName();
 </script>
-<native-foreign {component} nativeProps={resolveProps({ ...parts.root, ref: hostRef })}><G {...parts.group}>{@render children?.()}</G></native-foreign>
+<native-foreign {component} nativeHtml={nativeHtml} nativeProps={resolveProps({ ...parts.root, ref: hostRef })}><G {...parts.group}>{@render children?.()}</G></native-foreign>

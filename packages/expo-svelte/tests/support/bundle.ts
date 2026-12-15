@@ -75,6 +75,7 @@ export function baseStubs(platform: Platform = "android"): Record<string, string
     "react-native/Libraries/Text/TextNativeComponent": "export {};",
     "react-native/Libraries/Components/ScrollView/ScrollViewNativeComponent": "export {};",
     "react-native/Libraries/Utilities/Appearance": appearanceStub,
+    "react-native/Libraries/ReactNative/I18nManager": "export default { getConstants: () => ({ isRTL: false }), isRTL: false };",
     "expo-modules-core": "export const requireOptionalNativeModule = () => null;",
     "react-native": "export const AppRegistry = { registerRunnable() {} };",
   };

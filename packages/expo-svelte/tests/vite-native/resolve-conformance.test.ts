@@ -279,10 +279,34 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
         },
       };
       expect(unwrap(await iosRes.call(apfsStubCtx, "./text", join(uiDir, "Text.svelte")))).toBe(join(uiDir, "text.ts"));
-      // Also verify `.ts` precedes `.svelte` in `platformExtensions` (1:1 with Metro & SvelteKit).
+      // Also verify `.ts` precedes `.svelte.ts` and `.svelte` in `platformExtensions` (1:1 with Metro & SvelteKit).
       const iosExts = platformExtensions("ios");
+      expect(iosExts.indexOf(".ts")).toBeLessThan(iosExts.indexOf(".svelte.ts"));
       expect(iosExts.indexOf(".ts")).toBeLessThan(iosExts.indexOf(".svelte"));
+      expect(iosExts.indexOf(".ios.ts")).toBeLessThan(iosExts.indexOf(".ios.svelte.ts"));
       expect(iosExts.indexOf(".ios.ts")).toBeLessThan(iosExts.indexOf(".ios.svelte"));
+
+      // Case 5 (sibling `.ts` vs `.svelte.ts` + `.native.svelte.ts` rune modules):
+      // Extensionless `./operator-push` resolves `operator-push.ts` (never hijacked by `operator-push.svelte.ts`),
+      // while `./operator-push.svelte` resolves `operator-push.svelte.ts` (and never gets hijacked by `operator-push.native.ts`),
+      // and `./store.svelte` / `./store.svelte.ts` upgrades to `store.native.svelte.ts`.
+      const dataDir = join(dir, "src/data");
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "operator-push.ts"), "export function createOperatorPush() {}\n");
+      writeFileSync(join(dataDir, "operator-push.svelte.ts"), "export function usePushSnapshot() {}\n");
+      writeFileSync(join(dataDir, "store.svelte.ts"), "export const s = 1;\n");
+      writeFileSync(join(dataDir, "store.native.svelte.ts"), "export const s = 2;\n");
+      writeFileSync(join(dataDir, "mixed.ts"), "export const m = 1;\n");
+      writeFileSync(join(dataDir, "mixed.native.ts"), "export const m = 2;\n");
+      writeFileSync(join(dataDir, "mixed.svelte.ts"), "export const m = 3;\n");
+      const consumer = join(dataDir, "consumer.ts");
+      expect(unwrap(await androidRes.call(stubCtx, "./operator-push", consumer))).toBe(join(dataDir, "operator-push.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./operator-push.svelte", consumer))).toBe(join(dataDir, "operator-push.svelte.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./store.svelte", consumer))).toBe(join(dataDir, "store.native.svelte.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./store.svelte.ts", consumer))).toBe(join(dataDir, "store.native.svelte.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./store.svelte", join(dataDir, "store.native.svelte.ts")))).toBe(join(dataDir, "store.svelte.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./mixed", consumer))).toBe(join(dataDir, "mixed.native.ts"));
+      expect(unwrap(await androidRes.call(stubCtx, "./mixed.svelte", consumer))).toBe(join(dataDir, "mixed.svelte.ts"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

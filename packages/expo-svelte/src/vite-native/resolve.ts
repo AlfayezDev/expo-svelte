@@ -79,6 +79,16 @@ function platformSpecificExtensions(platform: NativePlatform): string[] {
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
 
+const COMPOUND_SVELTE_EXT_RE = /\.svelte\.[cm]?[jt]s$/;
+
+/** Splits a file path into `{ stem, ext }`, keeping Svelte 5 compound rune-module extensions (`.svelte.ts`, `.svelte.js`) intact so `foo.svelte.ts` upgrades to `foo.native.svelte.ts`. */
+function splitCompoundExt(filePath: string): { stem: string; ext: string } {
+  const match = COMPOUND_SVELTE_EXT_RE.exec(filePath);
+  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
+  const ext = extname(filePath);
+  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
+}
+
 /** Resolves a file path with platform-first exact-case extension probing (matching Metro's `resolveFile`), guarding against self-loops when `importer` is passed. */
 export function resolveWithPlatformExtensions(
   basePath: string,
@@ -90,12 +100,30 @@ export function resolveWithPlatformExtensions(
   const platExts = platformSpecificExtensions(platform);
   const importerReal = importer ? realOr(importer) : "";
   const isOk = (candidate: string) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
-  const hasExt = extname(basePath) !== "";
-  if (hasExt) {
-    // Even with explicit extension (e.g. `Platform.js` or TS NodeNext `./Foo.js`), check `.<platform>.*` and `.native.*` first
+  const { stem, ext } = splitCompoundExt(basePath);
+  if (ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js") {
+    // Explicit `.svelte` / `.svelte.ts` / `.svelte.js` specifiers stay inside the Svelte family so an unrelated sibling `foo.native.ts`
+    // can never hijack `import "./foo.svelte"`, while `foo.native.svelte` / `foo.native.svelte.ts` overrides work cleanly.
+    const svelteOrder = ext === ".svelte" ? [".svelte", ".svelte.ts", ".svelte.js"] : [ext, ext === ".svelte.ts" ? ".svelte.js" : ".svelte.ts"];
+    if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
+      for (const sExt of svelteOrder) {
+        const candidate = `${stem}.${platform}${sExt}`;
+        if (isOk(candidate)) return candidate;
+      }
+      for (const sExt of svelteOrder) {
+        const candidate = `${stem}.native${sExt}`;
+        if (isOk(candidate)) return candidate;
+      }
+    }
+    for (const sExt of svelteOrder) {
+      const candidate = stem + sExt;
+      if (isOk(candidate)) return candidate;
+    }
+    return undefined;
+  }
+  if (ext !== "") {
+    // Even with explicit extension (e.g. `Platform.js`, `./store.svelte.ts`, or TS NodeNext `./Foo.js`), check `.<platform>.*` and `.native.*` first
     // (same extension first, then mixed-extension siblings like `Foo.android.ts` beside `Foo.js`).
-    const ext = extname(basePath);
-    const stem = basePath.slice(0, -ext.length);
     if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
       const exactPlat = `${stem}.${platform}${ext}`;
       if (isOk(exactPlat)) return exactPlat;
@@ -121,19 +149,19 @@ export function resolveWithPlatformExtensions(
       }
     }
   }
-  for (const ext of exts) {
-    const candidate = basePath + ext;
+  for (const candExt of exts) {
+    const candidate = basePath + candExt;
     if (isOk(candidate)) return candidate;
   }
-  for (const ext of exts) {
-    const indexCandidate = join(basePath, `index${ext}`);
+  for (const candExt of exts) {
+    const indexCandidate = join(basePath, `index${candExt}`);
     if (isOk(indexCandidate)) return indexCandidate;
   }
   return undefined;
 }
 
 /**
- * Upgrades a resolved file (e.g. from `package.json` `exports` pointing at `./Libraries/*.js`) to its
+ * Upgrades a resolved file (e.g. from `package.json` `exports` pointing at `./Libraries/*.js` or `./store.svelte.ts`) to its
  * `.android.*` / `.ios.*` / `.native.*` sibling (same extension or mixed extension like `.android.ts` beside `.js`)
  * when one exists and the importer is not already that sibling.
  */
@@ -143,18 +171,19 @@ function upgradeToPlatformVariant(
   platform: NativePlatform,
   dirCache?: Map<string, Set<string> | null>,
 ): string {
-  const ext = extname(filePath);
+  const { stem, ext } = splitCompoundExt(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
-  const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
   const importerReal = importer ? realOr(importer) : "";
   const isDistinct = (candidate: string) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
 
   const platExts = platformSpecificExtensions(platform);
+  const svelteOnly = ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js";
   const exactPlat = `${stem}.${platform}${ext}`;
   if (isDistinct(exactPlat)) return exactPlat;
   for (const pExt of platExts) {
     if (!pExt.startsWith(`.${platform}.`)) continue;
+    if (svelteOnly && !pExt.includes(".svelte")) continue;
     const candidate = stem + pExt;
     if (isDistinct(candidate)) return candidate;
   }
@@ -162,6 +191,7 @@ function upgradeToPlatformVariant(
   if (isDistinct(exactNative)) return exactNative;
   for (const pExt of platExts) {
     if (!pExt.startsWith(".native.")) continue;
+    if (svelteOnly && !pExt.includes(".svelte")) continue;
     const candidate = stem + pExt;
     if (isDistinct(candidate)) return candidate;
   }

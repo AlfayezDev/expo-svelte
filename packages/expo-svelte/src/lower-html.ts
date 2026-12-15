@@ -60,6 +60,17 @@ export const HTML_HELPER_EXPORTS: Record<string, string> = {
 const LINK = "__expoSvelteLink";
 /** The components that carry what a host tag cannot (a binding), under names that cannot collide with the file's own imports (a tag name must start with a capital). */
 const COMPONENTS: Record<string, string> = { TextInput: "ExpoSvelteTextInput", Switch: "ExpoSvelteSwitch", Modal: "ExpoSvelteModal" };
+/** SVG element names mapped to the `expo-svelte` SVG component export name. */
+const SVG_EXPORTS: Readonly<Record<string, string>> = {
+  svg: "Svg", g: "G", path: "Path", rect: "Rect", circle: "Circle", ellipse: "Ellipse", line: "Line", polygon: "Polygon", polyline: "Polyline",
+  text: "SvgText", tspan: "TSpan", textPath: "TextPath", use: "Use", image: "SvgImage", defs: "Defs", clipPath: "ClipPath",
+  linearGradient: "SvgLinearGradient", radialGradient: "RadialGradient", stop: "Stop", pattern: "Pattern", mask: "Mask",
+  marker: "SvgMarker", symbol: "Symbol", foreignObject: "ForeignObject", filter: "Filter",
+  feBlend: "FeBlend", feColorMatrix: "FeColorMatrix", feComposite: "FeComposite", feDropShadow: "FeDropShadow", feFlood: "FeFlood",
+  feGaussianBlur: "FeGaussianBlur", feMerge: "FeMerge", feMergeNode: "FeMergeNode", feOffset: "FeOffset",
+};
+/** Non-visual SVG metadata tags dropped cleanly when lowering inline `<svg>`. */
+const SVG_IGNORED = new Set(["title", "desc", "metadata"]);
 
 // The Svelte AST is walked structurally, so nodes are deliberately loosely typed.
 // biome-ignore lint/suspicious/noExplicitAny: structural AST walk
@@ -100,7 +111,6 @@ const blockLike = "use a `div`";
 const HINTS: Record<string, string> = {
   table, thead: table, tbody: table, tfoot: table, tr: table, td: table, th: table, caption: table, colgroup: table, col: table,
   canvas: "there is no canvas: draw with the SVG components of `expo-svelte` (react-native-svg)",
-  svg: "SVG is react-native-svg here: import `Svg`, `Path`, ... from `expo-svelte`",
   video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `expo-svelte/foreign`",
   audio: "there is no audio element: play sound with a native module such as expo-audio",
   iframe: web, embed: web, object: web,
@@ -146,7 +156,7 @@ const lines = (text: string): number => text.split("\n").length - 1;
 const WHITESPACE = /^[ \t\n\r\f]*$/;
 const NUMBER = /^\d+(?:\.\d+)?(?:px)?$/;
 
-type Context = "view" | "text" | "unknown";
+type Context = "view" | "text" | "svg" | "unknown";
 
 /** Where the text of a `<pre>` is: the whitespace in it is the text, and Svelte would trim and collapse it in any element but a `pre`. */
 type Pre = "start" | "inside" | undefined;
@@ -240,6 +250,7 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
   const out: HtmlLowering = { elements: new Map(), edits: [], helpers: new Set(), imports: [], setup: [] };
   const problems: string[] = [];
   const components = new Set<string>();
+  const svgComponents = new Set<string>();
   let link = false;
 
   const slice = (node: Node): string => content.slice(node.start, node.end);
@@ -656,6 +667,58 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
     asComponent(node, "Switch", generated);
   };
 
+  /** Renames an SVG element to its `expo-svelte/svg` component, removing any DOM directives unsupported on components. */
+  const asSvgComponent = (node: Node, exportName: string, generated: string[]): void => {
+    const alias = `ExpoSvelte${exportName}`;
+    svgComponents.add(exportName);
+    for (const attribute of node.attributes as Node[]) {
+      if (attribute.type !== "UseDirective" && attribute.type !== "TransitionDirective" && attribute.type !== "AnimateDirective") continue;
+      const kind = attribute.type === "UseDirective" ? "use:" : attribute.type === "AnimateDirective" ? "animate:" : attribute.intro && !attribute.outro ? "in:" : attribute.outro && !attribute.intro ? "out:" : "transition:";
+      warn(`${where(attribute)} ${kind}${attribute.name} on <${node.name}> is left out on native: the SVG element is a component, which takes no DOM directive`);
+      replaceNode(attribute, "");
+    }
+    out.edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: alias + generated.map((attribute) => ` ${attribute}`).join("") });
+    if (slice(node).endsWith("/>")) return;
+    const close = content.lastIndexOf(`</${node.name}`, node.end - 1);
+    if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + node.name.length, text: alias });
+  };
+
+  const lowerSvgElement = (node: Node, exportName: string): void => {
+    const generated: string[] = node.name === "svg" ? ["nativeHtml={true}"] : [];
+    const click = handlerOf(node, "click");
+    if (click) nativeHandler(click, "onPress");
+    for (const attribute of node.attributes as Node[]) if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+    lowerStyle(node, "style", undefined, generated);
+    rejectDirectives(node);
+    warnUnhandled(node, ["click"]);
+    asSvgComponent(node, exportName, generated);
+  };
+
+  /** Lowers `<svelte:element this={tag} ...>` inside `<svg>` to `<ExpoSvelteSvgElement tag={tag} ...>` (used by `@lucide/svelte` and dynamic icon components). */
+  const visitDynamicSvg = (node: Node): void => {
+    const alias = "ExpoSvelteSvgElement";
+    svgComponents.add("SvgElement");
+    out.edits.push({ start: node.start + 1, end: node.start + 1 + "svelte:element".length, text: alias });
+    const headerBeforeTag = content.slice(node.start, node.tag.start);
+    const thisMatch = /\bthis(?=\s*=)/.exec(headerBeforeTag);
+    if (thisMatch) {
+      const at = node.start + thisMatch.index;
+      out.edits.push({ start: at, end: at + 4, text: "tag" });
+    }
+    if (!slice(node).endsWith("/>")) {
+      const close = content.lastIndexOf("</svelte:element", node.end - 1);
+      if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + "svelte:element".length, text: alias });
+    }
+    for (const attribute of node.attributes as Node[]) {
+      if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+      else if (attribute.type === "Attribute" && attribute.name === "onclick" && attribute.value !== true) rename(attribute, "onPress");
+      else if (attribute.type === "OnDirective" && attribute.expression && (attribute.modifiers as string[]).length === 0) {
+        replaceNode(attribute, `on${attribute.name === "click" ? "Press" : attribute.name}={${expressionSource(attribute.expression)}}`);
+      }
+    }
+    visitFragment(node.fragment, "svg");
+  };
+
   /**
    * `<dialog open>` is a `Modal` that is shown while it is open: `Modal` takes `open` (and `bind:open`, which it sets to `false` when the platform closes it: the Back key, a swipe)
    * as it takes `visible`, so they stay as written. A dialog with no `open` is closed. `onclose` hears the platform's closing, as `onRequestClose`.
@@ -784,7 +847,8 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
       return;
     }
     if (node.type === "SvelteElement") {
-      visitDynamic(node);
+      if (context === "svg") visitDynamicSvg(node);
+      else visitDynamic(node);
       return;
     }
     // A block draws where it stands; what a component, a snippet or a dynamic element draws is up to them.
@@ -802,6 +866,20 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
       visitFragment(node.fragment, "unknown");
       return;
     }
+    // Inside an inline `<svg>`: lower SVG elements to `expo-svelte` SVG components (`Path`, `Circle`, `Rect`, ...).
+    if (context === "svg") {
+      if (SVG_IGNORED.has(name)) {
+        replaceNode(node, "");
+        return;
+      }
+      if (Object.hasOwn(SVG_EXPORTS, name)) {
+        lowerSvgElement(node, SVG_EXPORTS[name]!);
+        visitFragment(node.fragment, name === "foreignObject" ? "view" : "svg");
+        return;
+      }
+      fail(node, `<${name}> inside <svg> is not supported on native: use standard SVG elements (path, circle, rect, line, g, ...)`);
+      return;
+    }
     if (!HTML_NAMES.has(name)) {
       fail(node, name.includes("-")
         ? `<${name}> is a custom element, which is not supported on native: write a component, or a host tag (\`native-view\`)`
@@ -810,7 +888,10 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
     }
     const kind = ELEMENTS[name];
     if (kind === undefined) fail(node, `<${name}> is not supported on native: ${Object.hasOwn(HINTS, name) ? HINTS[name] : DEFAULT_HINT}`);
-    else if (kind === "input" || kind === "textarea") lowerTextInput(node, kind === "textarea");
+    else if (kind === "svg") {
+      lowerSvgElement(node, "Svg");
+      visitFragment(node.fragment, "svg");
+    } else if (kind === "input" || kind === "textarea") lowerTextInput(node, kind === "textarea");
     else if (kind === "dialog") {
       lowerDialog(node);
       visitFragment(node.fragment, "view");
@@ -828,6 +909,7 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
 
   if (problems.length) throw new Error(problems.length === 1 ? (problems[0] as string) : `${problems.length} HTML elements or attributes have no native equivalent:\n${problems.map((problem) => `  ${problem}`).join("\n")}`);
   if (components.size) out.imports.push(`import { ${[...components].sort().map((component) => `${component} as ${COMPONENTS[component]}`).join(", ")} } from "${CORE}";`);
+  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${PACKAGE}";`);
   if (link) {
     out.imports.push(`import { useLink as __expoSvelteUseLink } from "${ROUTER}";`);
     out.setup.push(`const ${LINK} = __expoSvelteUseLink();`);

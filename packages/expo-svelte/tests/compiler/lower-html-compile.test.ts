@@ -59,6 +59,8 @@ test("an expression that spans lines is where it was, whichever way the lowering
     "br": `<div><br>text</div><p>a<br>\nb</p>`,
     "element": `<svelte:element\n  this={\n    a || "div"\n  }\n>x</svelte:element>`,
     "class": `<div\n  class={[\n    "a",\n    b && "c",\n  ]}\n  class:on={\n    b\n  }\n>x</div>`,
+    "inline svg": `<svg\n  viewBox="0 0 24 24"\n  width="20"\n  height="20"\n  stroke="currentColor"\n  stroke-width="2"\n>\n  <path d="M0 0h24" stroke-linecap="round" />\n  <circle cx="12" cy="12" r="4" />\n</svg>`,
+    "dynamic svg (lucide)": `<svg {...rest}>\n  {#each list as tag}\n    <svelte:element\n      this={tag}\n      {...rest}\n    />\n  {/each}\n</svg>`,
   };
   for (const [name, markup] of Object.entries(cases)) {
     try {

@@ -13,6 +13,7 @@ import { loadReanimated, onReanimatedLoaded } from "./reanimated-load.ts";
 import { onFirstCommit } from "../updates/launch.ts";
 import { resolveAssetSource, Platform, pixelRatio, appearance } from "./deps-rn.ts";
 import { styleValue, textColor, type Scheme } from "../system-colors.ts";
+import { stateStylesOf } from "../classes.ts";
 import { createPayload, diffPayload, engineNativeProps, viewConfigFor } from "./view-configs.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
@@ -183,6 +184,21 @@ export type HostHandle = {
   setSelection(start: number, end: number): void;
   setNativeProps(props: Record<string, unknown>): void;
 };
+// Packed 32-bit host-private boolean flags on `State` (saves 12 NaN-boxed slots per node and keeps one monomorphic HiddenClass).
+const F_CHILDREN_DIRTY = 1 << 0;
+const F_FOCUSED = 1 << 1;
+const F_PRESSED = 1 << 2;
+const F_HAS_ACTIVE = 1 << 3;
+const F_HAS_FOCUS = 1 << 4;
+const F_FOREIGN = 1 << 5;
+const F_LONE = 1 << 6;
+const F_ANIMATED = 1 << 7;
+const F_HTML = 1 << 8;
+const F_DEAD = 1 << 9;
+const F_INK_RUNS = 1 << 10;
+const F_FLEX = 1 << 11;
+const F_UNCOMMITTED = 1 << 12;
+
 type Handler = (event: { nativeEvent: object; currentTarget?: unknown; target?: unknown }) => void;
 type State = {
   tag: number;
@@ -191,42 +207,29 @@ type State = {
   /** The React Native props the current Fabric node was built from, for diffing. */
   props: Record<string, unknown>;
   handlers: Record<string, Handler>;
+  /** Dedicated boolean kept for `AnimationTarget` compatibility (`fabric/animation.ts`). */
   propsDirty: boolean;
-  childrenDirty: boolean;
+  /** Packed host-private boolean flags (`F_*` bitmask constants above). */
+  flags: number;
   /** The inner content view a scroll view wraps its children in, as React Native's ScrollView does. */
   content: FabricNode | null;
   /** The `ref` callback last handed a handle, so it is called again only when the attribute changes. */
   ref: unknown;
   /** Text inputs: the `eventCount` of the last native change, echoed back as `mostRecentEventCount` (React Native's controlled-text protocol). */
   eventCount: number;
-  /** Text inputs: whether this native input currently holds focus (updated by native focus/blur events). */
-  focused: boolean;
-  /** A foreign view or a node inside one: React Native's own mounting owns its view, so commands and props go through React Native, not the engine. */
-  foreign: boolean;
+  /** Marked HTML block view's resolved truncation props (`truncate` / `line-clamp-*`) so direct inline text children inherit and rebuild when they change. */
+  clampLines: number | undefined;
+  clampMode: string | undefined;
   /** Whether the node's view config declares a prop as an attribute of the view (the animation layer leaves those to the view: `fabric/animation.ts`, `AnimationTarget.declares`). */
-  declares?: (key: string) => boolean;
+  declares: ((key: string) => boolean) | undefined;
   /** The view config `declares` was made for: it is made again only when that changes (a kind defined anew gives a new config), not on every build of the node. */
-  declaredFor?: object;
-  /** The last build gave the node a lone string as its `content` (`loneText`): when that stops being true the prop has to go, though no attribute changed. */
-  lone: boolean;
-  /** The node has been through the animation layer, which keeps a record of it: every later build goes through it too, so that it can detach. */
-  animated: boolean;
-  /** The node is an element the lowering made from HTML (`nativeHtml`): text style inherits through it (`text-inherit.ts`). */
-  html?: boolean;
+  declaredFor: object | undefined;
   /** The text style of the node and the marked elements above it, which a marked text or input below takes. */
-  textStyle?: TextStyle;
-  /** The element was destroyed (`releaseRefs`): what a handle of it is asked after that is not kept for a view that will not come (`handleFor`). */
-  dead?: boolean;
+  textStyle: TextStyle | undefined;
   /** A text or input drawn in the default colour (`withInk`): the mode it was drawn in. */
-  ink?: Scheme;
-  /** A run of the element's text was drawn in the default colour: its children are built again when the mode changes. */
-  inkRuns?: boolean;
-  /** A marked view: whether its style made it a flex container when its children were last put together (`isFlexContainer`): they are split into items one way or the other, so it changing is a rebuild of them. */
-  flex?: boolean;
+  ink: Scheme | undefined;
   /** The text of an implicit run: what it was built from (`buildRun`), so it is built again only when that changes. */
-  run?: { items: NativeNode[]; handles: unknown[] };
-  /** Its node was made in this flush and is not committed until the flush ends (`completeRoot`): a view that is not on the screen yet, so what a handle is asked until then waits, as for a new element. */
-  uncommitted?: boolean;
+  run: { items: NativeNode[]; handles: unknown[] } | undefined;
 };
 type Root = { rootTag: number; node: NativeNode; instance: Record<string, unknown> | null };
 
@@ -413,7 +416,25 @@ function allocateTag(): number {
 function state(node: NativeNode, viewName: string): State {
   let current = stateOf(node);
   if (!current) {
-    current = { tag: allocateTag(), viewName, node: null, props: {}, handlers: {}, propsDirty: true, childrenDirty: true, content: null, ref: undefined, eventCount: 0, focused: false, foreign: false, lone: false, animated: false };
+    current = {
+      tag: allocateTag(),
+      viewName,
+      node: null,
+      props: {},
+      handlers: {},
+      propsDirty: true,
+      flags: F_CHILDREN_DIRTY,
+      content: null,
+      ref: undefined,
+      eventCount: 0,
+      clampLines: undefined,
+      clampMode: undefined,
+      declares: undefined,
+      declaredFor: undefined,
+      textStyle: undefined,
+      ink: undefined,
+      run: undefined,
+    };
     node.hostState = current;
   }
   return current;
@@ -481,9 +502,9 @@ const handlePrototype = Object.create(Object.prototype) as object;
  */
 function handleFor(current: State, node: NativeNode | null = null): HostHandle {
   const later = (operation: () => void): void => {
-    if (current.node && !current.uncommitted) operation();
+    if (current.node && (current.flags & F_UNCOMMITTED) === 0) operation();
     // The element is gone: no view is coming for it.
-    else if (!current.dead) waiting.push({ current, operation });
+    else if ((current.flags & F_DEAD) === 0) waiting.push({ current, operation });
   };
   const handle = Object.create(handlePrototype) as HostHandle;
   const internalHandle = () => {
@@ -539,7 +560,7 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     // Engine views take their commands from the engine; a foreign view's view is React Native's, so its commands go through Fabric.
     dispatchCommand: (name: string, args: unknown[] = []) => {
       later(() => {
-        if (!current.foreign && engineInstalled && engineModule?.dispatchCommand) engineModule.dispatchCommand(current.tag, name, args);
+        if ((current.flags & F_FOREIGN) === 0 && engineInstalled && engineModule?.dispatchCommand) engineModule.dispatchCommand(current.tag, name, args);
         else if (current.node) binding?.dispatchCommand?.(current.node, name, args);
       });
     },
@@ -550,11 +571,11 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     scrollToEnd(options?: { animated?: boolean }) { this.dispatchCommand("scrollToEnd", [options?.animated !== false]); },
     focus() { this.dispatchCommand("focus"); },
     blur() { this.dispatchCommand("blur"); },
-    isFocused() { return !current.dead && current.focused; },
+    isFocused() { return (current.flags & (F_DEAD | F_FOCUSED)) === F_FOCUSED; },
     setSelection(start: number, end: number) { this.dispatchCommand("setTextAndSelection", [current.eventCount, null, start, end]); },
     setNativeProps(props: Record<string, unknown>) {
       later(() => {
-        if (!current.foreign && engineInstalled && engineModule?.setNativeProps) engineModule.setNativeProps(current.tag, engineNativeProps(props, android() ? "android" : "ios"));
+        if ((current.flags & F_FOREIGN) === 0 && engineInstalled && engineModule?.setNativeProps) engineModule.setNativeProps(current.tag, engineNativeProps(props, android() ? "android" : "ios"));
         else if (current.node) binding?.setNativeProps?.(current.node, props);
       });
     },
@@ -563,13 +584,13 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
 
 /** What was asked of a handle before its view existed, now that the flush has put the views on the screen, in the order it was asked (of different handles too). What is asked of a view that is not built yet waits for a later flush. */
 function drainQueues(): void {
-  for (const made of uncommitted) made.uncommitted = false;
+  for (const made of uncommitted) made.flags &= ~F_UNCOMMITTED;
   uncommitted.clear();
   const asked = waiting;
   waiting = [];
   for (const entry of asked) {
     if (entry.current.node) entry.operation();
-    else if (!entry.current.dead) waiting.push(entry);
+    else if ((entry.current.flags & F_DEAD) === 0) waiting.push(entry);
   }
 }
 
@@ -601,22 +622,22 @@ function warnLabelledBy(): void {
 const scrollBaseVertical = { flexGrow: 1, flexShrink: 1, flexDirection: "column", overflow: "scroll" };
 const scrollBaseHorizontal = { flexGrow: 1, flexShrink: 1, flexDirection: "row", overflow: "scroll" };
 
-function splitProps(attributes: Record<string, unknown>, into: State, navigation = false): Record<string, unknown> {
+function splitProps(attributes: Record<string, unknown>, into: State, navigation = false, node?: NativeNode): Record<string, unknown> {
   const props: Record<string, unknown> = {};
   const handlers: Record<string, Handler> = {};
   const textInput = isTextInputView(into.viewName);
   let aria = false;
   for (const key in attributes) {
     const value = attributes[key];
-    if (key === "ref" || key === "contentContainerStyle") continue;
+    if (key === "ref" || key === "contentContainerStyle" || key === "nativeDisabled" || key === "nativeReadOnly") continue;
     if (value === undefined) continue;
     if (typeof value === "function" && key.startsWith("on")) { handlers[key] = value as Handler; props[key] = true; }
     else if (textInput && key === "value") props.text = value; // the native text input prop is `text`, as React Native's TextInput passes it
     else { props[key] = value; if (isAriaKey(key)) aria = true; }
   }
   // `aria-*` is an alias React Native resolves in `View.js`, which a Svelte host has no part of (accessibility.ts); a foreign view's props are its own.
-  if (aria && !into.foreign) applyAriaProps(props);
-  if (!labelledByWarned && engineInstalled && !into.foreign && props.accessibilityLabelledBy !== undefined) warnLabelledBy();
+  if (aria && (into.flags & F_FOREIGN) === 0) applyAriaProps(props);
+  if (!labelledByWarned && engineInstalled && (into.flags & F_FOREIGN) === 0 && props.accessibilityLabelledBy !== undefined) warnLabelledBy();
   if (textInput) props.mostRecentEventCount = into.eventCount;
   // React Native's ScrollView merges this under the caller's style. `overflow: scroll` is what makes Yoga lay the content
   // out at its own height; without it a `flexGrow: 1` content container took the viewport's height and nothing scrolled.
@@ -634,14 +655,31 @@ function splitProps(attributes: Record<string, unknown>, into: State, navigation
   // React Native's Text sends `ellipsizeMode: "tail"` when the caller gives none, and the native side depends on it: Fabric measures a paragraph with
   // the C++ default, `clip`, while Android's text view draws with its own, `END`. With `numberOfLines` and no mode, a text too long for its lines was
   // measured at its line count and drawn on more, over whatever came below it (the Web APIs screen's SHA-256 line, 14 Nov 2026).
-  if (props.ellipsizeMode === undefined && into.viewName === "RCTText") props.ellipsizeMode = "tail";
+  if (into.viewName === "RCTText") {
+    const parentState = node?.parent && isHtmlView(node.parent) ? stateOf(node.parent) : null;
+    if (props.numberOfLines === undefined) {
+      const fromStyle = styleValue(props.style, "numberOfLines") ?? parentState?.clampLines;
+      if (typeof fromStyle === "number" && fromStyle > 0) props.numberOfLines = fromStyle;
+    }
+    if (props.ellipsizeMode === undefined) {
+      const fromStyle = styleValue(props.style, "ellipsizeMode") ?? parentState?.clampMode;
+      props.ellipsizeMode = typeof fromStyle === "string" ? fromStyle : "tail";
+    }
+  }
+  if (textInput && props.placeholderTextColor === undefined) {
+    const fromStyle = styleValue(props.style, "placeholderTextColor");
+    if (typeof fromStyle === "string") props.placeholderTextColor = fromStyle;
+  }
   // A navigation tag's `onPress` is the engine's own event (the toolbar's `topPress { key, index }`), not a responder
   // handler: it must neither make the node clickable and an accessibility element nor start Pressability on it.
-  for (let index = 0; index < pressHandlerNames.length && !navigation; index++) {
-    if (!handlers[pressHandlerNames[index] as string]) continue;
+  // Only interactive pressables (`native-pressable` or nodes carrying a press handler) attach Pressability for `active:` so decorative `<div>`s never steal taps.
+  let wantsPress = (into.flags & F_HAS_ACTIVE) !== 0 && node?.name === "native-pressable" && !navigation;
+  for (let index = 0; index < pressHandlerNames.length && !navigation && !wantsPress; index++) {
+    if (handlers[pressHandlerNames[index] as string]) wantsPress = true;
+  }
+  if (wantsPress) {
     props.onClick = true;
     if (Platform.OS === "ios" && props.accessible === undefined) props.accessible = true;
-    break;
   }
   if (into.viewName === "AndroidProgressBar") {
     // React Native's ActivityIndicator always sends these; the native measure path dereferences `styleAttr`.
@@ -689,7 +727,7 @@ function invalidateInk(top: NativeNode): void {
     const own = stateOf(node);
     if (own?.ink !== undefined) onInvalidate(node, "props");
     // The text of a run (`buildRun`) is no child of the element: its children are built again, and the run with them.
-    if (own?.inkRuns) onInvalidate(node, "children");
+    if (own && (own.flags & F_INK_RUNS) !== 0) onInvalidate(node, "children");
     for (let child = node.firstChild; child; child = child.nextSibling) pending.push(child);
   }
 }
@@ -714,7 +752,7 @@ function withInk(node: NativeNode, current: State, props: Record<string, unknown
   current.ink = scheme;
   if (runTexts.has(node) && node.parent) {
     const owner = stateOf(node.parent);
-    if (owner) owner.inkRuns = true;
+    if (owner) owner.flags |= F_INK_RUNS;
   }
 }
 
@@ -743,7 +781,7 @@ function buildSpan(child: NativeNode, rootTag: number, text: ForeignText): Fabri
   const { viewName, props } = text.span(child.textValue);
   registerForeign(viewName);
   const current = state(child, viewName);
-  current.foreign = true;
+  current.flags |= F_FOREIGN;
   const config = viewConfig(viewName);
   if (!current.node) {
     current.node = binding.createNode(current.tag, viewName, rootTag, createPayload(props, config), child);
@@ -754,7 +792,7 @@ function buildSpan(child: NativeNode, rootTag: number, text: ForeignText): Fabri
   }
   current.props = props;
   current.propsDirty = false;
-  current.childrenDirty = false;
+  current.flags &= ~F_CHILDREN_DIRTY;
   return current.node;
 }
 
@@ -773,7 +811,7 @@ function declaresOf(viewName: string, config: ReturnType<typeof viewConfig>): (k
 function textStyleAbove(node: NativeNode): TextStyle | undefined {
   for (let parent = node.parent; parent; parent = parent.parent) {
     const above = stateOf(parent);
-    if (above?.html) return above.textStyle;
+    if (above && (above.flags & F_HTML) !== 0) return above.textStyle;
   }
   return undefined;
 }
@@ -798,11 +836,11 @@ function markInheritors(node: NativeNode): boolean {
     }
     const own = stateOf(child);
     if (!own) continue;
-    if (own.html) {
+    if ((own.flags & F_HTML) !== 0) {
       own.propsDirty = true;
       found = true;
     } else if (markInheritors(child)) {
-      own.childrenDirty = true;
+      own.flags |= F_CHILDREN_DIRTY;
       found = true;
     }
   }
@@ -880,7 +918,7 @@ function buildRun(parent: NativeNode, members: NativeNode[], rootTag: number, fo
   // Its own props are worked out each time (the text style it inherits may have changed: a few comparisons, and a clone only if something did). Its children are built again only when the run
   // is not what they were made from: other members, or a member that is not the node it was (an element that was made again) or has something to say.
   own.propsDirty = true;
-  if (!own.node || own.run === undefined || own.run.items.length !== items.length || items.some((member, index) => member !== own.run?.items[index] || changedSince(member, own.run.handles[index]))) own.childrenDirty = true;
+  if (!own.node || own.run === undefined || own.run.items.length !== items.length || items.some((member, index) => member !== own.run?.items[index] || changedSince(member, own.run.handles[index]))) own.flags |= F_CHILDREN_DIRTY;
   const handle = build(standIn, rootTag, false, foreign, items, { first: only, last: items[items.length - 1] as NativeNode });
   own.run = { items, handles: items.map((member) => stateOf(member)?.node) };
   return handle;
@@ -889,7 +927,7 @@ function buildRun(parent: NativeNode, members: NativeNode[], rootTag: number, fo
 /** Whether a member of a run is not the Fabric node the run's text was built with, or has a change to be built. */
 function changedSince(member: NativeNode, handle: unknown): boolean {
   const own = stateOf(member);
-  return own === null || own.propsDirty || own.childrenDirty || own.node !== handle;
+  return own === null || own.propsDirty || (own.flags & F_CHILDREN_DIRTY) !== 0 || own.node !== handle;
 }
 
 /**
@@ -898,14 +936,32 @@ function changedSince(member: NativeNode, handle: unknown): boolean {
  * the element ends up with. When the text style of the element changes, the marked elements below it are built again.
  */
 function inheritTextStyle(node: NativeNode, current: State, attributes: Record<string, unknown>, insideText: boolean): Record<string, unknown> {
-  current.html = true;
+  current.flags |= F_HTML;
   // A marked button is disabled for the screen reader too, as React Native's Pressable makes it (the lowering keeps `disabled` as it was written, and so does a spread's).
   if (node.name === "native-pressable" && attributes.disabled !== undefined && attributes["aria-disabled"] === undefined && attributes.accessibilityState === undefined) attributes["aria-disabled"] = Boolean(attributes.disabled);
   const above = textStyleAbove(node);
   const next = textStyleOf(above, attributes.style, current.textStyle);
   const changed = next !== current.textStyle;
   current.textStyle = next;
-  if (changed && markInheritors(node)) current.childrenDirty = true;
+  if (changed && markInheritors(node)) current.flags |= F_CHILDREN_DIRTY;
+  // An HTML-lowered `<svg>` root (`RNSVGSvgView` / `RNSVGSvgViewAndroid`) resolves `currentColor` from its native `color` prop:
+  // inherit the enclosing HTML text color (or system ink when none is set) so `<button class="text-primary-foreground"><Mail /></button>` matches web CSS.
+  if (node.name === "native-foreign" && (current.viewName === "RNSVGSvgView" || current.viewName === "RNSVGSvgViewAndroid")) {
+    const ownColor = attributes.color ?? styleValue(attributes.style, "color");
+    if (ownColor == null || ownColor === "currentColor") {
+      if (above?.color != null) {
+        attributes = { ...attributes, color: above.color };
+        current.ink = undefined;
+      } else {
+        const scheme = currentInkScheme();
+        attributes = { ...attributes, color: textColor(scheme, Platform.OS) };
+        current.ink = scheme;
+      }
+    } else {
+      current.ink = undefined;
+    }
+    return attributes;
+  }
   attributes.style = inheritedStyle(above, attributes.style, !insideText && (isText(node) || node.name === "native-input"));
   // A single-line input draws its text centred in the field whatever the line height, as on the web. React Native's iOS input lays a line height out above the
   // text instead (a `text-base` input, line-height 24 at 16 px, drew its text 2 pt low), and a field view reused for another input kept it (12 Nov: every
@@ -948,10 +1004,61 @@ function remake(current: State, node: NativeNode): void {
   current.node = null;
   current.props = {};
   current.content = null;
-  current.lone = false;
   current.declaredFor = undefined;
   current.propsDirty = true;
-  current.childrenDirty = true;
+  current.flags = (current.flags & ~F_LONE) | F_CHILDREN_DIRTY;
+}
+
+/** Scratch bitmask populated synchronously by `resolveStateStyles` (zero per-build flags object allocation). */
+let seenStateFlags = 0;
+
+/** Resolves out-of-band interactive state styles (`stateStylesOf`) in-place within `style` (preserving inline `style` precedence) with zero copies when idle. */
+function resolveStateStyles(style: unknown, isDisabled: boolean, isFocused: boolean, isPressed: boolean): unknown {
+  if (Array.isArray(style)) {
+    let out: unknown[] | undefined;
+    for (let i = 0; i < style.length; i++) {
+      const item = style[i];
+      const next = resolveStateStyles(item, isDisabled, isFocused, isPressed);
+      if (next !== item) {
+        if (out === undefined) out = style.slice();
+        out[i] = next;
+      }
+    }
+    return out ?? style;
+  }
+  if (style === null || typeof style !== "object") return style;
+  const map = stateStylesOf(style);
+  if (map === undefined) return style;
+  if (map.active !== undefined || map["focus+active"] !== undefined) seenStateFlags |= F_HAS_ACTIVE;
+  if (map.focus !== undefined || map["focus+active"] !== undefined) seenStateFlags |= F_HAS_FOCUS;
+  if (isDisabled && map.disabled !== undefined) return map.disabled;
+  if (!isDisabled) {
+    if (isFocused && isPressed && map["focus+active"] !== undefined) return map["focus+active"];
+    if (isFocused && map.focus !== undefined) return map.focus;
+    if (isPressed && map.active !== undefined) return map.active;
+  }
+  return style;
+}
+
+/** Applies interactive CSS pseudo-state styles (`disabled:`, `focus:`, `active:`) in-place, preserving CSS cascade order relative to inline `style`. */
+function applyInteractiveStyle(node: NativeNode, current: State, attributes: Record<string, unknown>): Record<string, unknown> {
+  const isDisabled =
+    attributes.disabled === true
+    || attributes.nativeDisabled === true
+    || (attributes.editable === false && attributes.readOnly !== true && attributes.nativeReadOnly !== true);
+  if (isDisabled) {
+    current.flags &= ~F_PRESSED;
+    const press = pressabilities.get(node);
+    if (press) {
+      press.reset();
+      pressabilities.delete(node);
+    }
+  }
+  seenStateFlags = 0;
+  const nextStyle = resolveStateStyles(attributes.style, isDisabled, (current.flags & F_FOCUSED) !== 0, (current.flags & F_PRESSED) !== 0);
+  current.flags = (current.flags & ~(F_HAS_ACTIVE | F_HAS_FOCUS)) | seenStateFlags;
+  if (nextStyle === attributes.style) return attributes;
+  return { ...attributes, style: nextStyle };
 }
 
 /** Builds (or rebuilds) the Fabric node for a Svelte element and returns the handle to append into its parent. */
@@ -962,7 +1069,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   if (node.name === "native-anchor") {
     const current = state(node, node.name);
     current.propsDirty = false;
-    current.childrenDirty = false;
+    current.flags &= ~F_CHILDREN_DIRTY;
     callRef(current, node, node.getProp("ref"));
     return null;
   }
@@ -991,7 +1098,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
       current.props = props;
     }
     current.propsDirty = false;
-    current.childrenDirty = false;
+    current.flags &= ~F_CHILDREN_DIRTY;
     return current.node;
   }
   let attributes = nativeProps(node, !(insideText && isText(node)));
@@ -1013,10 +1120,11 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   // Its node is made in this build, and not committed until the flush ends: the `ref` it is given below may ask its handle for things, which wait for the view.
   const fresh = !current.node;
   current.viewName = viewName;
-  current.foreign = foreign;
+  if (foreign) current.flags |= F_FOREIGN; else current.flags &= ~F_FOREIGN;
   if (current.ink !== undefined && current.ink !== inkScheme) current.propsDirty = true;
   const html = isHtml(node);
-  if (html || current.html) attributes = inheritTextStyle(node, current, attributes, insideText);
+  attributes = applyInteractiveStyle(node, current, attributes);
+  if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
   if (html && typeof __DEV__ !== "undefined" && __DEV__ && isText(node)) warnTextLayout(node, attributes.style);
   const config = viewConfig(viewName);
   if (current.declaredFor !== config) {
@@ -1024,23 +1132,38 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     current.declares = declaresOf(viewName, config);
   }
   // `animatedStyle`, `animatedProps` and the CSS keys never reach the payload. The animation layer is loaded by the first node that wants it; from then on a node
-  // goes through it when it can need it (`mayAnimate`) or has been through it before (`current.animated`: the layer keeps a record of the node, and detaches it only here).
+  // goes through it when it can need it (`mayAnimate`) or has been through it before (`F_ANIMATED`: the layer keeps a record of the node, and detaches it only here).
   let animated = attributes;
-  if (animation ? current.animated || mayAnimate(attributes) : wantsAnimation(attributes)) {
-    current.animated = true;
+  if (animation ? (current.flags & F_ANIMATED) !== 0 || mayAnimate(attributes) : wantsAnimation(attributes)) {
+    current.flags |= F_ANIMATED;
     animated = loadAnimation().animationProps(node, current, attributes);
   }
   // `gesture` never reaches the payload either; the gesture host forces `collapsable: false` so the view keeps its tag.
   const gestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
-  const rnProps = splitProps(node.name === "native-image" ? imageProps(gestured) : navigationTags.has(node.name) ? navigationProps(node.name, gestured) : gestured, current, navigationTags.has(node.name));
+  const rnProps = splitProps(node.name === "native-image" ? imageProps(gestured) : navigationTags.has(node.name) ? navigationProps(node.name, gestured) : gestured, current, navigationTags.has(node.name), node);
   if (viewName === "RCTText" || isTextInputView(viewName)) withInk(node, current, rnProps);
   const scroll = viewName === "RCTScrollView";
   const view = only === undefined && html && isViewTag(node);
   // A flex container's children are items: each element is one, and each run of text is an anonymous one. Which it is, is read from the style (`html-flow.ts`), and a change of it is a change of the children.
   const flex = view && isFlexContainer(attributes.style);
   if (view) {
-    if (current.node && current.flex !== flex) current.childrenDirty = true;
-    current.flex = flex;
+    if (current.node && ((current.flags & F_FLEX) !== 0) !== flex) current.flags |= F_CHILDREN_DIRTY;
+    if (flex) current.flags |= F_FLEX; else current.flags &= ~F_FLEX;
+    const rawLines = styleValue(attributes.style, "numberOfLines");
+    const nextLines = typeof rawLines === "number" && rawLines > 0 ? rawLines : undefined;
+    const rawMode = nextLines !== undefined ? styleValue(attributes.style, "ellipsizeMode") : undefined;
+    const nextMode = typeof rawMode === "string" ? rawMode : undefined;
+    if (current.node && (current.clampLines !== nextLines || current.clampMode !== nextMode)) {
+      current.flags |= F_CHILDREN_DIRTY;
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.kind === "element" && isText(child)) {
+          const childState = stateOf(child);
+          if (childState) childState.propsDirty = true;
+        }
+      }
+    }
+    current.clampLines = nextLines;
+    current.clampMode = nextMode;
   }
   const childrenHost = (parent: FabricNode) => {
     // Not a marked view and not a run: each child is built in place, with no line to gather (a list of 300 rows of host tags pays nothing for HTML elements).
@@ -1131,21 +1254,22 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   } else {
     // The text of a span is one of its props: a change of it alone (the node's children changed, its attributes did not) still has to reach the payload,
     // and so does the lone string turning into mixed content, which takes `content` away.
-    const payload = current.propsDirty || lone || current.lone ? diffPayload(current.props, rnProps, config) : null;
-    if (scroll && current.content && (current.childrenDirty || current.propsDirty)) {
+    const childrenDirty = (current.flags & F_CHILDREN_DIRTY) !== 0;
+    const payload = current.propsDirty || lone !== null || (current.flags & F_LONE) !== 0 ? diffPayload(current.props, rnProps, config) : null;
+    if (scroll && current.content && (childrenDirty || current.propsDirty)) {
       // The content container follows the scroll view's own attributes (`contentContainerStyle`, `horizontal`), which
       // `splitProps` keeps out of the scroll view's payload: a change of them alone (a direction switch, a padding) is a
       // clone of the container with its rows kept, and the scroll view takes that clone.
       const content = state(contentNode(node), "RCTView");
       const nextContent = contentProps(attributes);
       const contentPayload = diffPayload(content.props, nextContent, viewConfig("RCTView"));
-      if (current.childrenDirty || contentPayload) {
-        content.node = current.childrenDirty
+      if (childrenDirty || contentPayload) {
+        content.node = childrenDirty
           ? contentPayload ? binding.cloneNodeWithNewChildrenAndProps(content.node as FabricNode, contentPayload) : binding.cloneNodeWithNewChildren(content.node as FabricNode)
           : binding.cloneNodeWithNewProps(content.node as FabricNode, contentPayload as Record<string, unknown>);
         content.props = nextContent;
         stats.lastCloned++;
-        if (current.childrenDirty) childrenHost(content.node);
+        if (childrenDirty) childrenHost(content.node);
         current.node = payload ? binding.cloneNodeWithNewChildrenAndProps(current.node, payload) : binding.cloneNodeWithNewChildren(current.node);
         stats.lastCloned++;
         binding.appendChild(current.node, content.node);
@@ -1154,7 +1278,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
         current.node = binding.cloneNodeWithNewProps(current.node, payload);
         stats.lastCloned++;
       }
-    } else if (current.childrenDirty) {
+    } else if (childrenDirty) {
       current.node = payload ? binding.cloneNodeWithNewChildrenAndProps(current.node, payload) : binding.cloneNodeWithNewChildren(current.node);
       stats.lastCloned++;
       childrenHost(current.node);
@@ -1164,11 +1288,10 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     }
   }
   current.props = rnProps;
-  current.lone = lone !== null;
   current.propsDirty = false;
-  current.childrenDirty = false;
+  current.flags = (current.flags & ~(F_CHILDREN_DIRTY | F_LONE)) | (lone !== null ? F_LONE : 0);
   if (fresh && typeof attributes.ref === "function" && attributes.ref !== current.ref) {
-    current.uncommitted = true;
+    current.flags |= F_UNCOMMITTED;
     uncommitted.add(current);
   }
   callRef(current, node, attributes.ref);
@@ -1222,7 +1345,7 @@ function releaseRefs(node: NativeNode): void {
   const own = stateOf(node);
   if (own) {
     // What a handle was asked before its view was built is not done for a view that will never be: it would wait for good, once for each element that came and went in one flush.
-    own.dead = true;
+    own.flags |= F_DEAD;
     if (waiting.length > 0) waiting = waiting.filter((entry) => entry.current !== own);
     if (typeof own.ref === "function") {
       const ref = own.ref as (handle: null) => void;
@@ -1262,7 +1385,7 @@ function contentNode(scroll: NativeNode): NativeNode {
 function onInvalidate(node: NativeNode, reason: Invalidation): void {
   const current = stateOf(node);
   if (current) {
-    if (reason === "children") current.childrenDirty = true;
+    if (reason === "children") current.flags |= F_CHILDREN_DIRTY;
     else current.propsDirty = true;
   } else if (!node.surfaceRoot) {
     // Not built yet. Under a parent that is not built either (a subtree Svelte is still putting together) there is nothing to mark: the
@@ -1352,7 +1475,7 @@ function commit(): void {
     if (own && node.kind === "text") own.propsDirty = true;
     for (let parent = node.parent; parent; parent = parent.parent) {
       const ancestor = stateOf(parent);
-      if (ancestor) ancestor.childrenDirty = true;
+      if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
     }
   }
   dirty.clear();
@@ -1416,19 +1539,30 @@ const pressabilities = new WeakMap<NativeNode, Pressability>();
 function pressabilityFor(node: NativeNode): ResponderHandlers | undefined {
   const own = stateOf(node);
   let press = pressabilities.get(node);
-  if (!own || navigationTags.has(node.name) || !pressHandlerNames.some((name) => own.handlers[name])) {
+  if (!own || navigationTags.has(node.name) || (!((own.flags & F_HAS_ACTIVE) !== 0 && node.name === "native-pressable") && !pressHandlerNames.some((name) => own.handlers[name]))) {
     if (press) { press.reset(); pressabilities.delete(node); }
+    if (own && (own.flags & F_PRESSED) !== 0) { own.flags &= ~F_PRESSED; onInvalidate(node, "props"); }
     return undefined;
   }
   if (!press) { press = new Pressability({}, (callback) => measurePressRegion(own, node, callback)); pressabilities.set(node, press); }
   const { handlers, props } = own;
   // React Native's `Pressable` takes `pressRetentionOffset` and hands Pressability `pressRectOffset`; the host reads the props itself, so it maps the name.
   const { pressRectOffset, pressRetentionOffset } = props as PressabilityConfig & { pressRetentionOffset?: PressabilityConfig["pressRectOffset"] };
+  const userPressChange = handlers.onPressChange as unknown as PressabilityConfig["onPressChange"];
+  const onPressChange: PressabilityConfig["onPressChange"] = (own.flags & F_HAS_ACTIVE) !== 0
+    ? (pressed) => {
+        if (((own.flags & F_PRESSED) !== 0) !== pressed) {
+          if (pressed) own.flags |= F_PRESSED; else own.flags &= ~F_PRESSED;
+          onInvalidate(node, "props");
+        }
+        userPressChange?.(pressed);
+      }
+    : userPressChange;
   press.configure({
     ...(props as PressabilityConfig),
     pressRectOffset: pressRectOffset ?? pressRetentionOffset,
     onPress: handlers.onPress, onPressIn: handlers.onPressIn, onPressOut: handlers.onPressOut, onPressMove: handlers.onPressMove, onLongPress: handlers.onLongPress,
-    onPressChange: handlers.onPressChange as unknown as PressabilityConfig["onPressChange"],
+    onPressChange,
   });
   return press.getEventHandlers();
 }
@@ -1451,6 +1585,11 @@ const responder = createResponder<NativeNode>({
   abandon: (node) => {
     const press = pressabilities.get(node);
     if (press) { press.reset(); pressabilities.delete(node); }
+    const own = stateOf(node);
+    if (own && (own.flags & F_PRESSED) !== 0) {
+      own.flags &= ~F_PRESSED;
+      onInvalidate(node, "props");
+    }
   },
 });
 
@@ -1463,12 +1602,17 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
     const own = stateOf(node);
     const name = (own && eventNamesOf(own.viewName).get(topLevelType)) ?? `on${topLevelType.replace(/^top/, "")}`;
     if (own) {
-      if (name === "onFocus") own.focused = true;
-      else if (name === "onBlur") own.focused = false;
+      if (name === "onFocus") {
+        own.flags |= F_FOCUSED;
+        if ((own.flags & F_HAS_FOCUS) !== 0) onInvalidate(node, "props");
+      } else if (name === "onBlur") {
+        own.flags &= ~F_FOCUSED;
+        if ((own.flags & F_HAS_FOCUS) !== 0) onInvalidate(node, "props");
+      }
     }
     const handler = own?.handlers[name];
     // An element lowered from HTML gets the element the handler is on and the one the event came from, as a web event has (a lowered `<form>` finds the input an Enter came from by them: `hostSubmit`).
-    if (handler) handler(own?.html ? { nativeEvent, currentTarget: node, target } : { nativeEvent });
+    if (handler) handler(own && (own.flags & F_HTML) !== 0 ? { nativeEvent, currentTarget: node, target } : { nativeEvent });
     if (own && name === "onChange") {
       // Component-level conveniences React Native's TextInput and Switch provide on top of the native `onChange`, after it, as there: a raw
       // `onChange` does not take them away (the bound value, `onChangeText`, `onValueChange`), and the edit's count is the one the next text is sent with.
@@ -1633,7 +1777,7 @@ function layoutOf(node: NativeNode): Rect | null {
  */
 function forgetAnimated(node: NativeNode): void {
   const current = stateOf(node);
-  if (!binding || !current?.node || current.foreign || !animation || current.viewName === "RCTVirtualText") return; // a span of a text has no view, and no registry entry
+  if (!binding || !current?.node || (current.flags & F_FOREIGN) !== 0 || !animation || current.viewName === "RCTVirtualText") return; // a span of a text has no view, and no registry entry
   if (animation.ownsAnimatedValues(node, mergeHostProps(node.peekProps()))) return;
   let top = node;
   while (top.parent) top = top.parent;

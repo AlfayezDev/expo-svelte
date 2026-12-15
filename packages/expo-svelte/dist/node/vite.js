@@ -2,11 +2,11 @@ import {
   kitMissingMessage,
   withWebAsync,
   withWebRunes
-} from "./chunks/chunk-N23SDFYC.js";
+} from "./chunks/chunk-QTNGPQX2.js";
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-R2CCYX6J.js";
+} from "./chunks/chunk-OORFAQ7V.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer
@@ -36,8 +36,11 @@ function mobileFlag() {
     load: {
       filter: { id: { include: [new RegExp(`^${PREFIX.replace("\0", "\\0")}`)] } },
       handler(id) {
-        return `export * from ${JSON.stringify(id.slice(PREFIX.length))};
+        const target = JSON.stringify(id.slice(PREFIX.length));
+        return `import { browser as __expoSvelteBrowser } from ${target};
+export * from ${target};
 export const mobile = false;
+export const client = __expoSvelteBrowser;
 `;
       }
     }
@@ -53,7 +56,7 @@ async function loadSvelteKit() {
     throw cause;
   }
 }
-var webExtensions = [".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+var webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 function viteConfigCallsSvelteKit(cwd) {
   for (const name of ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]) {
     const file = join(cwd, name);

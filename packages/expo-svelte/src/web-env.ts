@@ -26,7 +26,8 @@ export function mobileFlag(): Plugin {
     load: {
       filter: { id: { include: [new RegExp(`^${PREFIX.replace("\0", "\\0")}`)] } },
       handler(id) {
-        return `export * from ${JSON.stringify(id.slice(PREFIX.length))};\nexport const mobile = false;\n`;
+        const target = JSON.stringify(id.slice(PREFIX.length));
+        return `import { browser as __expoSvelteBrowser } from ${target};\nexport * from ${target};\nexport const mobile = false;\nexport const client = __expoSvelteBrowser;\n`;
       },
     },
   };

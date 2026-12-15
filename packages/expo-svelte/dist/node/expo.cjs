@@ -366,6 +366,70 @@ function writeGenerated(output, file, content) {
   }
   if (current !== content) (0, import_node_fs2.writeFileSync)(destination, content);
 }
+function nativeTsconfig(root) {
+  const srcDir = (0, import_node_path2.resolve)(root, "src");
+  const output = (0, import_node_path2.resolve)(root, ".expo-svelte");
+  const shadowed = /* @__PURE__ */ new Set();
+  const platformPairs = /* @__PURE__ */ new Map();
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = (0, import_node_fs2.readdirSync)(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!TSCONFIG_SKIP_DIRS.has(entry.name)) walk((0, import_node_path2.resolve)(dir, entry.name));
+        continue;
+      }
+      const match = NATIVE_VARIANT_RE.exec(entry.name);
+      if (!match) continue;
+      const [, base, variant] = match;
+      const basePath = (0, import_node_path2.resolve)(dir, base);
+      if (variant === "native") {
+        for (const ext of WEB_COUNTERPART_EXTS) {
+          const webPath = `${basePath}${ext}`;
+          if ((0, import_node_fs2.existsSync)(webPath)) shadowed.add(posix((0, import_node_path2.relative)(output, webPath)));
+        }
+      } else {
+        const set = platformPairs.get(basePath) ?? /* @__PURE__ */ new Set();
+        set.add(variant);
+        platformPairs.set(basePath, set);
+      }
+    }
+  };
+  if ((0, import_node_fs2.existsSync)(srcDir)) walk(srcDir);
+  for (const [basePath, variants] of platformPairs) {
+    if (!variants.has("ios") || !variants.has("android")) continue;
+    for (const ext of WEB_COUNTERPART_EXTS) {
+      const webPath = `${basePath}${ext}`;
+      if ((0, import_node_fs2.existsSync)(webPath)) shadowed.add(posix((0, import_node_path2.relative)(output, webPath)));
+    }
+  }
+  const config = {};
+  if ((0, import_node_fs2.existsSync)((0, import_node_path2.resolve)(root, "tsconfig.json"))) config.extends = "../tsconfig.json";
+  config.compilerOptions = {
+    moduleSuffixes: [".native", ""],
+    skipLibCheck: true,
+    allowImportingTsExtensions: true
+  };
+  config.exclude = [
+    "../node_modules",
+    "../build",
+    "../.svelte-kit",
+    "../.expo-svelte",
+    "../.expo",
+    "../android",
+    "../ios",
+    "../src/lib/server",
+    "../src/**/*.server.*",
+    "../src/**/*.web.*",
+    ...[...shadowed].sort()
+  ];
+  return `${JSON.stringify(config, null, 2)}
+`;
+}
 function syncRoutes(root, options = {}) {
   const variant = options.variant ?? variantName();
   const lab = options.lab ?? labIncludedFor(variant);
@@ -383,7 +447,11 @@ ${hot}` : `${prelude}import App from '../src/routes/${rootLayout}';
 import { tree } from './routes';
 createFabricApp(App, { tree });
 ${hot}`;
-  const files = [[routesTableFile(variant), manifest], ["hooks.ts", hooksModule(root)]];
+  const files = [
+    [routesTableFile(variant), manifest],
+    ["hooks.ts", hooksModule(root)],
+    ["tsconfig.json", nativeTsconfig(root)]
+  ];
   const entryPath = (0, import_node_path2.resolve)(output, "entry.ts");
   if (options.entry !== "keep" || customRoot !== void 0 || !(0, import_node_fs2.existsSync)(entryPath) || staleEntry((0, import_node_fs2.readFileSync)(entryPath, "utf8"))) files.push(["entry.ts", entry]);
   for (const [file, content] of files) writeGenerated(output, file, content);
@@ -392,7 +460,7 @@ ${hot}`;
 async function syncNative(root, options = {}) {
   syncRoutes(root, options);
 }
-var import_node_fs2, import_node_module, import_node_path2, require2, posix, PRESENTATIONS, NAVIGATORS, labIncluded, LAB_DIRECTORY, FORMER_NAMES;
+var import_node_fs2, import_node_module, import_node_path2, require2, posix, PRESENTATIONS, NAVIGATORS, labIncluded, LAB_DIRECTORY, FORMER_NAMES, NATIVE_VARIANT_RE, WEB_COUNTERPART_EXTS, TSCONFIG_SKIP_DIRS;
 var init_build = __esm({
   "src/build.ts"() {
     "use strict";
@@ -409,6 +477,9 @@ var init_build = __esm({
     labIncluded = (env = process.env) => labIncludedFor(variantName(env));
     LAB_DIRECTORY = "__dev";
     FORMER_NAMES = ["@alfayez/svelte-native"];
+    NATIVE_VARIANT_RE = /^(.*)\.(native|ios|android)(\.svelte\.[cm]?[jt]s|\.[cm]?[jt]sx?|\.svelte)$/;
+    WEB_COUNTERPART_EXTS = [".svelte.ts", ".svelte.js", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".svelte"];
+    TSCONFIG_SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".expo-svelte", ".svelte-kit", ".expo", "build", "dist", "android", "ios"]);
   }
 });
 

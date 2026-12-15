@@ -111,4 +111,35 @@ describe("window.open", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(linkingCalls).toEqual(["https://example.com/fallback"]);
   });
+
+  test("online and offline events subscribe lazily to network changes and release on remove", () => {
+    const listeners = new Set<(state: { isConnected?: boolean; isInternetReachable?: boolean | null }) => void>();
+    let subs = 0;
+    let removals = 0;
+    const win: Record<string, unknown> = {};
+    installWindowEvents(win, {
+      network: () => ({
+        addListener(_event, fn) {
+          subs++;
+          listeners.add(fn);
+          return { remove() { removals++; listeners.delete(fn); } } as ReturnType<NonNullable<import("../../src/window-events.ts").NetworkLike["addListener"]>>;
+        },
+      }),
+    });
+    expect(subs).toBe(0);
+    const seen: string[] = [];
+    const onOffline = (e?: { type: string }) => seen.push(e?.type ?? "");
+    const onOnline = (e?: { type: string }) => seen.push(e?.type ?? "");
+    const add = win.addEventListener as (type: string, fn: typeof onOffline) => void;
+    const remove = win.removeEventListener as (type: string, fn: typeof onOffline) => void;
+    add("offline", onOffline);
+    add("online", onOnline);
+    expect(subs).toBe(1);
+    for (const fn of [...listeners]) fn({ isConnected: false, isInternetReachable: false });
+    for (const fn of [...listeners]) fn({ isConnected: true, isInternetReachable: true });
+    expect(seen).toEqual(["offline", "online"]);
+    remove("offline", onOffline);
+    remove("online", onOnline);
+    expect(removals).toBe(1);
+  });
 });

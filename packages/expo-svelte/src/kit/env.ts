@@ -18,3 +18,5 @@ export const building: typeof Kit.building = false;
 export const version: typeof Kit.version = Constants.expoConfig?.version ?? "";
 /** Always `true` on the device, `false` in the web build: shared code asks `mobile` for what only one of them can do. */
 export const mobile = true;
+/** `true` on any client runtime (browser or native device), `false` during server-side rendering. */
+export const client = true;

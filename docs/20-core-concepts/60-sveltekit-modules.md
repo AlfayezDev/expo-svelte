@@ -9,7 +9,7 @@ A page you share with the web imports SvelteKit's modules: `goto` from `$app/nav
 | --- | --- |
 | [`$app/navigation`](#navigation) | `goto` drives the app's router. `preloadCode` loads a screen's code. The rest throws a message that names it. |
 | [`$app/state`](#page-state) | `page` is the screen the user sees. `updated` follows the over-the-air updates. `navigating` is never in flight. |
-| [`$app/env`](#environment-and-mobile) | `browser` is `false`, `dev` is `__DEV__`, `version` is the app's version, and `mobile` is `true`. |
+| [`$app/env`](#environment-and-mobile) | `browser` is `false`, `dev` is `__DEV__`, `version` is the app's version, `mobile` is `true`, and `client` is `true` (browser or native; `false` on SSR). |
 | [`$app/environment`](#environment-and-mobile) | The name SvelteKit 3 deprecates `$app/env` under: the same module. |
 | [`$app/paths`](#paths) | `resolve` builds the path of a route. `asset` and `match` too. |
 | [`svelte/motion`](#motion) | Svelte's own. `prefersReducedMotion` reads the system's setting. |

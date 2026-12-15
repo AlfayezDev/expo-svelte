@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "svelte/compiler";
-import { componentOptions } from "../../src/compile-options.ts";
+import { componentOptions, lowersHtml } from "../../src/compile-options.ts";
 import { LOWERED_TAGS, lowerPrimitives } from "../../src/lower.ts";
 
 /** What the lowering of the primitives leaves alone (the components that take snippets) and what it passes on to Svelte's compiler (the transition directives). */
@@ -31,4 +31,12 @@ test("a lowered View, Text and Image take the directives through to the compiled
   expect(code).toContain("$.animation(native_image, () => flip, () => ({ duration: 200 }));");
   expect(code).toContain("$.transition(1, native_image, () => fade);");
   expect(code).not.toMatch(/\bView\(|\bText\(|\bImage\(/);
+});
+
+test("lowersHtml lowers app files by default and only opted-in node_modules packages via lowerPackages", () => {
+  expect(lowersHtml("/app/src/lib/Card.svelte")).toBe(true);
+  expect(lowersHtml("/app/node_modules/@lucide/svelte/dist/Icon.svelte")).toBe(false);
+  expect(lowersHtml("/app/node_modules/@lucide/svelte/dist/Icon.svelte", ["@lucide/svelte"])).toBe(true);
+  expect(lowersHtml("/app/node_modules/.pnpm/@lucide+svelte@1.89.0/node_modules/@lucide/svelte/dist/Icon.svelte", ["@lucide/svelte"])).toBe(true);
+  expect(lowersHtml("/app/node_modules/other-pkg/dist/Thing.svelte", ["@lucide/svelte"])).toBe(false);
 });

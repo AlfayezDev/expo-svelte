@@ -4,6 +4,23 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.18 - 2026-12-15
+
+### Added
+
+- **Class-based dark mode, reactive `rtl:`/`ltr:`, interactive pseudo-states, `placeholder:`, and text truncation in the CSS compiler & runtime.** Added `.dark` / `:root.dark` / `html.dark` / `[data-theme="dark"]` / `@custom-variant dark (&:where(.dark, .dark *))` (with W3C `(B*10 + C)` selector specificity & cascade ordering), reactive `rtl:`/`ltr:`/`[dir="rtl"]` tied to `direction.current`, `active:`/`disabled:`/`focus:`/`focus-visible:` pseudo-state resolution with `!important` and `null`-reset support, `placeholder:text-*` (`placeholderTextColor`), and `truncate`/`line-clamp-*`/`line-clamp-none` (`numberOfLines`/`ellipsizeMode` propagated to direct text children).
+- **Inline `<svg>` lowering & `lowerPackages` for icon libraries.** Lowered standard HTML `<svg>` elements (including `currentColor` inheritance from enclosing HTML text styles) and added `lowerPackages` (supporting `@lucide/svelte` and similar icon libraries directly on Fabric).
+- **Web/native sharing & ergonomics.** Added `*.native.svelte.ts` / `*.ios.svelte.ts` / `*.android.svelte.ts` rune-module platform resolution, `.expo-svelte/tsconfig.json` generation during `sync`, `$app/env` `client` export, `navigator.share({ files })`, `navigator.onLine`, and `window` `online`/`offline` events.
+- **Formal verification suites.** Added a mounted Fabric host + stateless `EvalSpec` bisimulation DST suite (2,000 live transitions, 22/22 FSM cells), a zero-dependency batched Chromium CDP differential CSS oracle (120 seeded grammar rulesets + real Tailwind v4 `oklch()` tokens), and a mutation regression gate.
+
+### Changed
+
+- **Cache-friendly CSS runtime & monomorphic Fabric `State`.** Moved interactive state maps out-of-band into a `WeakMap` (`stateStylesOf`) to eliminate `delete` hidden-class deopts and idle-node copies, added a contiguous 4-slot `(scheme, dir)` array + integer bitmask keys and O(1) `deferredStyle`/`staticStyle` fast paths with `MAX_ANALYSES = 2048`, and packed 13 host-private `State` booleans into a 32-bit `flags` bitmask with fixed-shape initialization.
+
+### Fixed
+
+- **CSS runtime, Fabric host, and extension-resolution edge cases.** Fixed empty state-reset cache identity (`disabled:shadow-none` with a shared `EMPTY_STYLE` sentinel), separated `readonly` from `disabled` on lowered `<input>`, cleared `Pressability` timers on disable/abandonment, prevented decorative `<div class="active:...">` from hijacking taps, accepted `-webkit-line-clamp: unset` for `line-clamp-none`, and ensured `.ts` precedes `.svelte.ts` during extensionless resolution while keeping `.svelte` / `.svelte.ts` specifiers inside the Svelte family.
+
 ## 0.4.0-rc.17 - 2026-12-15
 
 ### Added

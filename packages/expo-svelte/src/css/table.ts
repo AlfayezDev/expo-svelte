@@ -15,14 +15,20 @@ export type DynamicValue =
   | { inset: "top" | "right" | "bottom" | "left"; scale?: number; add?: number }
   | { window: "width" | "height"; scale: number; add?: number };
 
+export type InteractiveState = "active" | "disabled" | "focus";
+
 export type ClassCondition = {
-  /** The system's appearance (`prefers-color-scheme`, Tailwind's `dark:`). */
+  /** The system's appearance (`prefers-color-scheme`, Tailwind's `dark:`, or class-based `.dark`). */
   scheme?: "light" | "dark";
   /** The window's width in dp: `min-width` inclusive, `max-width` exclusive (`width >= 48rem` is `minWidth: 768`, `width < 48rem` is `maxWidth: 768`). */
   minWidth?: number;
   maxWidth?: number;
   /** Tailwind's `ios:` / `android:` custom variants, when the CSS file defines them as `@media (platform: ios)`-like conditions. */
   platform?: "ios" | "android";
+  /** The live layout direction (`rtl:` / `ltr:` variants or `[dir="rtl"]` selectors), reactive to `direction.current`. */
+  dir?: "ltr" | "rtl";
+  /** Interactive element state (`active:`, `disabled:`, `focus:` / `focus-visible:`). */
+  state?: InteractiveState;
 };
 
 export type ClassRule = {

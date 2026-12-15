@@ -24,7 +24,7 @@ describe("mobile in the web build", () => {
     expect(rendered).toBe("mobile=false deprecated=false shared=on the web browser=false");
     // One module per name (`$app/env` and `$app/environment`), each re-exporting SvelteKit's real file.
     expect(modules).toHaveLength(2);
-    expect(modules.map((text) => /^export \* from "\/@fs\/.+\/@sveltejs\/kit\/src\/runtime\/app\/(env|environment)\/index\.js[^"]*";\nexport const mobile = false;$/.exec(text)?.[1])).toEqual(["env", "environment"]);
+    expect(modules.map((text) => /^import \{ browser as __expoSvelteBrowser \} from "\/@fs\/.+\/@sveltejs\/kit\/src\/runtime\/app\/(env|environment)\/index\.js[^"]*";\nexport \* from "\/@fs\/.+\/@sveltejs\/kit\/src\/runtime\/app\/\1\/index\.js[^"]*";\nexport const mobile = false;\nexport const client = __expoSvelteBrowser;$/.exec(text)?.[1])).toEqual(["env", "environment"]);
   }, 60_000);
 
   test("vite build: the server renders mobile as false, and the client's page and shared module hold the web side of `mobile ? … : …`", () => {

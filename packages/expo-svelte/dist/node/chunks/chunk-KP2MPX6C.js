@@ -7,22 +7,22 @@ import {
 } from "./chunk-GKEXAJPV.js";
 import {
   lowerWithMap
-} from "./chunk-ERZLU5VE.js";
+} from "./chunk-WSBLJRJ2.js";
 import {
   componentOptions,
   findKitRoot,
   kitRoot,
   lowersHtml,
   moduleOptions
-} from "./chunk-N23SDFYC.js";
+} from "./chunk-QTNGPQX2.js";
 import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-R2CCYX6J.js";
+} from "./chunk-OORFAQ7V.js";
 import {
   buildClasses
-} from "./chunk-TE5UCKRZ.js";
+} from "./chunk-M3XCPBIH.js";
 import {
   labIncludedFor,
   variantName
@@ -101,6 +101,8 @@ function platformExtensions(platform) {
     `.${platform}.jsx`,
     `.${platform}.mjs`,
     `.${platform}.cjs`,
+    `.${platform}.svelte.ts`,
+    `.${platform}.svelte.js`,
     `.${platform}.svelte`,
     ".native.ts",
     ".native.tsx",
@@ -109,6 +111,8 @@ function platformExtensions(platform) {
     ".native.jsx",
     ".native.mjs",
     ".native.cjs",
+    ".native.svelte.ts",
+    ".native.svelte.js",
     ".native.svelte",
     ".ts",
     ".tsx",
@@ -117,6 +121,8 @@ function platformExtensions(platform) {
     ".jsx",
     ".mjs",
     ".cjs",
+    ".svelte.ts",
+    ".svelte.js",
     ".svelte",
     ".json"
   ];
@@ -438,6 +444,7 @@ async function loadUserViteNativeConfig(root, command) {
       let runes;
       let asyncMode;
       let variant;
+      let lowerPackages;
       let stubbedPackages;
       let stubbedFiles;
       let stubbedDirectories;
@@ -450,13 +457,14 @@ async function loadUserViteNativeConfig(root, command) {
           if (opts.runes !== void 0) runes = opts.runes;
           if (opts.async !== void 0) asyncMode = opts.async;
           if (opts.variant !== void 0) variant = opts.variant;
+          if (opts.lowerPackages !== void 0) lowerPackages = opts.lowerPackages;
           if (opts.stubbedPackages !== void 0) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== void 0) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== void 0) stubbedDirectories = opts.stubbedDirectories;
           if (opts.liveDirection !== void 0) liveDirection = opts.liveDirection;
         }
       }
-      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, runes, async: asyncMode, variant, lowerPackages, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -580,6 +588,7 @@ function resolveNativeOptions(options) {
     css: options.css,
     libraries,
     pushOff,
+    lowerPackages: options.lowerPackages ?? [],
     stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
@@ -837,15 +846,38 @@ function platformSpecificExtensions(platform) {
   const platPrefix = `.${platform}.`;
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
+var COMPOUND_SVELTE_EXT_RE = /\.svelte\.[cm]?[jt]s$/;
+function splitCompoundExt(filePath) {
+  const match = COMPOUND_SVELTE_EXT_RE.exec(filePath);
+  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
+  const ext = extname2(filePath);
+  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
+}
 function resolveWithPlatformExtensions(basePath, platform, importer, dirCache) {
   const exts = platformExtensions(platform);
   const platExts = platformSpecificExtensions(platform);
   const importerReal = importer ? realOr(importer) : "";
   const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
-  const hasExt = extname2(basePath) !== "";
-  if (hasExt) {
-    const ext = extname2(basePath);
-    const stem = basePath.slice(0, -ext.length);
+  const { stem, ext } = splitCompoundExt(basePath);
+  if (ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js") {
+    const svelteOrder = ext === ".svelte" ? [".svelte", ".svelte.ts", ".svelte.js"] : [ext, ext === ".svelte.ts" ? ".svelte.js" : ".svelte.ts"];
+    if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
+      for (const sExt of svelteOrder) {
+        const candidate = `${stem}.${platform}${sExt}`;
+        if (isOk(candidate)) return candidate;
+      }
+      for (const sExt of svelteOrder) {
+        const candidate = `${stem}.native${sExt}`;
+        if (isOk(candidate)) return candidate;
+      }
+    }
+    for (const sExt of svelteOrder) {
+      const candidate = stem + sExt;
+      if (isOk(candidate)) return candidate;
+    }
+    return void 0;
+  }
+  if (ext !== "") {
     if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
       const exactPlat = `${stem}.${platform}${ext}`;
       if (isOk(exactPlat)) return exactPlat;
@@ -870,28 +902,29 @@ function resolveWithPlatformExtensions(basePath, platform, importer, dirCache) {
       }
     }
   }
-  for (const ext of exts) {
-    const candidate = basePath + ext;
+  for (const candExt of exts) {
+    const candidate = basePath + candExt;
     if (isOk(candidate)) return candidate;
   }
-  for (const ext of exts) {
-    const indexCandidate = join5(basePath, `index${ext}`);
+  for (const candExt of exts) {
+    const indexCandidate = join5(basePath, `index${candExt}`);
     if (isOk(indexCandidate)) return indexCandidate;
   }
   return void 0;
 }
 function upgradeToPlatformVariant(filePath, importer, platform, dirCache) {
-  const ext = extname2(filePath);
+  const { stem, ext } = splitCompoundExt(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
-  const stem = filePath.slice(0, -ext.length);
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
   const importerReal = importer ? realOr(importer) : "";
   const isDistinct = (candidate) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
   const platExts = platformSpecificExtensions(platform);
+  const svelteOnly = ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js";
   const exactPlat = `${stem}.${platform}${ext}`;
   if (isDistinct(exactPlat)) return exactPlat;
   for (const pExt of platExts) {
     if (!pExt.startsWith(`.${platform}.`)) continue;
+    if (svelteOnly && !pExt.includes(".svelte")) continue;
     const candidate = stem + pExt;
     if (isDistinct(candidate)) return candidate;
   }
@@ -899,6 +932,7 @@ function upgradeToPlatformVariant(filePath, importer, platform, dirCache) {
   if (isDistinct(exactNative)) return exactNative;
   for (const pExt of platExts) {
     if (!pExt.startsWith(".native.")) continue;
+    if (svelteOnly && !pExt.includes(".svelte")) continue;
     const candidate = stem + pExt;
     if (isDistinct(candidate)) return candidate;
   }
@@ -2219,7 +2253,7 @@ function createNativeTransformPlugins(options) {
             rendererChecked = true;
           }
           stats.svelteFiles++;
-          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id) });
+          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id, options.lowerPackages) });
           let compiled;
           try {
             compiled = svelteCompiler().compile(lowering.code, componentOptions(id, options.runes, options.async));

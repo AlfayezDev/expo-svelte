@@ -547,7 +547,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             rendererChecked = true;
           }
           stats.svelteFiles++;
-          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id) });
+          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id, options.lowerPackages) });
           let compiled;
           try {
             compiled = svelteCompiler().compile(lowering.code, componentOptions(id, options.runes, options.async));

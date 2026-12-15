@@ -59,7 +59,9 @@ export function htmlTextInput(attributes: Props): { props: Props; onChangeText: 
     if (rest[native] === undefined) props[native] = props[web];
     delete props[web];
   }
-  // Either one makes the field read-only; a native `editable` or `readOnly` the element sets itself wins (`text-input-props.ts`).
+  // Either one makes the field read-only; preserve the `disabled` vs `readonly` distinction so `disabled:` CSS only activates when disabled (not readonly).
+  if (disabled) props.nativeDisabled = true;
+  if (readonly) props.nativeReadOnly = true;
   if ((disabled !== undefined || readonly !== undefined) && props.editable === undefined && props.readOnly === undefined) props.editable = !(disabled || readonly);
   if (maxlength !== undefined && props.maxLength === undefined && Number.isFinite(Number(maxlength))) props.maxLength = Number(maxlength);
   if (rows !== undefined && props.numberOfLines === undefined && Number.isFinite(Number(rows))) props.numberOfLines = Number(rows);

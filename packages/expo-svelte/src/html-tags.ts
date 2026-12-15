@@ -7,12 +7,12 @@
  * What an element becomes. `view`, `text`, `button`, `link`, `image`, `rule` and `pre`: a host tag; `input` and `textarea`: `TextInput` (an `input` of `type="checkbox"` is a `Switch`);
  * `dialog`: `Modal`; `br`: a newline of the text it is in.
  */
-export type Kind = "view" | "text" | "button" | "link" | "image" | "input" | "textarea" | "dialog" | "pre" | "br" | "rule";
+export type Kind = "view" | "text" | "button" | "link" | "image" | "input" | "textarea" | "dialog" | "svg" | "pre" | "br" | "rule";
 
 export const ELEMENTS: Record<string, Kind> = {};
 for (const name of "div section header footer main nav article aside ul ol li form label figure fieldset dl dd".split(" ")) ELEMENTS[name] = "view";
 for (const name of "p span h1 h2 h3 h4 h5 h6 strong b em i small code blockquote figcaption dt mark kbd time abbr s u del ins q cite sub sup var samp dfn data".split(" ")) ELEMENTS[name] = "text";
-Object.assign(ELEMENTS, { button: "button", a: "link", img: "image", input: "input", textarea: "textarea", dialog: "dialog", pre: "pre", br: "br", hr: "rule" });
+Object.assign(ELEMENTS, { button: "button", a: "link", img: "image", input: "input", textarea: "textarea", dialog: "dialog", svg: "svg", pre: "pre", br: "br", hr: "rule" });
 
 /**
  * What flows with text in a line: bare text and `{expression}`s next to these (and next to each other) are drawn as one text, which the inline elements are spans of. The elements made

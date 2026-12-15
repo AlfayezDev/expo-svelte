@@ -11,10 +11,12 @@
  * resize that crosses no breakpoint gives back the very same object, and so does every other view with the same classes.
  */
 import { createSubscriber } from "svelte/reactivity";
+import { attachStateStyles, stateStylesOf, type StateStyleKey, type StateStyleMap } from "../classes.ts";
 import { colorScheme } from "../color-scheme.ts";
+import { direction } from "../direction.ts";
 import { subscribeInsets } from "../fabric/insets.ts";
 import { Dimensions, Platform } from "../platform.ts";
-import { TRANSFORM_KEYS, type ClassRule, type ClassTable, type DynamicValue } from "./table.ts";
+import { TRANSFORM_KEYS, type ClassRule, type ClassTable, type DynamicValue, type InteractiveState } from "./table.ts";
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -26,11 +28,25 @@ const IOS_FONTS: Record<string, string> = { monospace: "Menlo", serif: "Georgia"
 
 /** How many styles a variant keeps for the device values and font sizes it was asked for. */
 const MAX_RESOLVED = 32;
+/** Hard upper bound on cached class-list analyses so dynamic class strings cannot grow memory without bound. */
+const MAX_ANALYSES = 2048;
 
-/** `group` and `peer` (and `group/name`, `peer/name`) mark an element for the variants of others: they have no CSS of their own. */
-const MARKER = /^(?:group|peer)(?:\/.+)?$/;
+/** `group`, `peer` (and `group/name`, `peer/name`) and Lucide SVG marker classes (`lucide`, `lucide-*`) carry no native CSS of their own. */
+const MARKER = /^(?:(?:group|peer)(?:\/.+)?|lucide(?:-[a-z0-9-]+)?)$/;
+
+type StateKey = StateStyleKey;
+const INTERACTIVE_STATES: readonly InteractiveState[] = ["disabled", "focus", "active"];
+const ALL_STATE_KEYS: readonly StateKey[] = ["disabled", "focus", "active", "focus+active"];
+
+// Packed bitmask for Analysis dependency flags (avoids 4 separate boolean slots per Analysis).
+const A_SCHEME = 1 << 0;
+const A_WIDTH = 1 << 1;
+const A_DIR = 1 << 2;
+const A_STATE = 1 << 3;
 
 type Style = Record<string, unknown>;
+/** Shared empty style sentinel for state variants that remove all base properties (e.g. `disabled:shadow-none`), preserving `===` identity. */
+const EMPTY_STYLE: Style = Object.freeze({});
 
 /** One of the styles a class list can have: the merged rules of one set of conditions, and the values of that set that only the device knows. */
 type Variant = {
@@ -38,18 +54,30 @@ type Variant = {
   dynamic: Record<string, DynamicValue> | undefined;
   /** The line height and letter spacing that are relative to the font size, which is the element's, so they wait for it. */
   relative: Partial<Record<"lineHeight" | "letterSpacing", number>> | undefined;
+  /** Complete cascade-merged styles for each reachable interactive state (`disabled`, `focus`, `active`, `focus+active`), preserving `!important` and `null`-resets. */
+  states: Partial<Record<StateKey, Variant>> | undefined;
+  /** True when any interactive state sub-variant has device-dynamic values (insets/window). */
+  statesDynamic: boolean;
+  /** True when any interactive state sub-variant has font-relative values (`lineHeight`/`letterSpacing`). */
+  statesRelative: boolean;
+  /** Monomorphic O(1) cache for static non-deferred stateful styles (`dynamic === undefined && relative === undefined && !statesDynamic && !statesRelative`). */
+  staticStyle: Style | undefined;
+  /** Monomorphic O(1) cache for deferred HTML styles with no device-dynamic values (`defer && dynamic === undefined && !statesDynamic`). */
+  deferredStyle: Style | undefined;
   /** What `finish` made of it, by the device values and font size it was made for: the same object for the same ones (a few, and a resize makes many: `finish` empties it). */
-  resolved?: Map<string, Style>;
+  resolved: Map<string, Style> | undefined;
 };
 
 /** A class list against the table: its rules in cascade order, what they depend on, and the styles worked out so far. */
 type Analysis = {
+  flags: number;
   rules: readonly ClassRule[];
-  /** The rules whose condition is the color scheme or the window's width: which of them apply is what tells the variants apart. */
+  /** The rules whose condition is the color scheme, direction or the window's width: which of them apply is what tells the variants apart. */
   conditional: readonly ClassRule[];
-  scheme: boolean;
-  width: boolean;
-  variants: Map<string, Variant>;
+  /** Contiguous 4-slot `(scheme | dir<<1)` cache used whenever there are no width breakpoints (O(1) array load, zero string/Map overhead). */
+  fast: (Variant | undefined)[] | undefined;
+  /** Fallback variant map when width breakpoints are present (keyed by integer bitmask for <=30 conditional rules, string otherwise). */
+  variants: Map<number | string, Variant> | undefined;
 };
 
 let table: ClassTable = { version: 1, classes: {} };
@@ -179,20 +207,35 @@ function analyze(className: string): Analysis {
   }
   if (dev() && flagged.length > 0) reportMissing(flagged);
   rules.sort((a, b) => a.order - b.order);
+  let flags = 0;
+  const conditional: ClassRule[] = [];
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as ClassRule;
+    const when = rule.when;
+    if (when === undefined) continue;
+    let isCond = false;
+    if (when.scheme !== undefined) { flags |= A_SCHEME; isCond = true; }
+    if (when.dir !== undefined) { flags |= A_DIR; isCond = true; }
+    if (isWidthCondition(rule)) { flags |= A_WIDTH; isCond = true; }
+    if (when.state !== undefined) flags |= A_STATE;
+    if (isCond) conditional.push(rule);
+  }
+  const hasWidth = (flags & A_WIDTH) !== 0;
   return {
+    flags,
     rules,
-    conditional: rules.filter((rule) => rule.when?.scheme !== undefined || isWidthCondition(rule)),
-    scheme: rules.some((rule) => rule.when?.scheme !== undefined),
-    width: rules.some(isWidthCondition),
-    variants: new Map(),
+    conditional,
+    fast: hasWidth ? undefined : [undefined, undefined, undefined, undefined],
+    variants: hasWidth ? new Map() : undefined,
   };
 }
 
-/** Whether a conditional rule applies. `width` is only read when a rule has a width condition (the caller reads it for that). */
-function applies(rule: ClassRule, scheme: string, width: number): boolean {
+/** Whether a conditional rule's environmental conditions (scheme, width, dir) apply. */
+function applies(rule: ClassRule, scheme: string, width: number, dir: "ltr" | "rtl"): boolean {
   const when = rule.when;
   if (when === undefined) return true;
   if (when.scheme !== undefined && when.scheme !== scheme) return false;
+  if (when.dir !== undefined && when.dir !== dir) return false;
   if (when.minWidth !== undefined && width < when.minWidth) return false;
   if (when.maxWidth !== undefined && width >= when.maxWidth) return false;
   return true;
@@ -245,6 +288,12 @@ function merge(rules: readonly ClassRule[]): Variant {
     style: Object.keys(style).length > 0 ? style : undefined,
     dynamic: Object.keys(dynamic).length > 0 ? dynamic : undefined,
     relative: Object.keys(relative).length > 0 ? relative : undefined,
+    states: undefined,
+    statesDynamic: false,
+    statesRelative: false,
+    staticStyle: undefined,
+    deferredStyle: undefined,
+    resolved: undefined,
   };
 }
 
@@ -259,12 +308,64 @@ function fontSizeOf(style: unknown): number | undefined {
   return typeof size === "number" ? size : undefined;
 }
 
+function sameStateMap(a: StateStyleMap | undefined, b: StateStyleMap | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  for (let i = 0; i < ALL_STATE_KEYS.length; i++) {
+    const key = ALL_STATE_KEYS[i] as StateKey;
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 /**
  * The variant's style with what only the element or the device knows filled in: the values of the safe area and the window, and the line height and letter
  * spacing that are relative to the font size (the element's own style's, else the classes', else 14). The same object while those are the same.
  */
 function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style | undefined {
-  if (variant.dynamic === undefined && variant.relative === undefined) return variant.style;
+  // Fast path 1: completely static style with no interactive states.
+  if (variant.dynamic === undefined && variant.relative === undefined && variant.states === undefined) return variant.style;
+  // Fast path 2: lowered HTML (`defer === true`) with no device-dynamic values anywhere — fully cacheable in one slot (0 allocs on hit).
+  if (defer && variant.dynamic === undefined && !variant.statesDynamic) {
+    if (variant.deferredStyle !== undefined) return variant.deferredStyle;
+    const style: Style = variant.relative !== undefined ? { ...variant.style, fontRelative: variant.relative } : { ...variant.style };
+    if (variant.states !== undefined) {
+      const stateMap: StateStyleMap = {};
+      for (let i = 0; i < ALL_STATE_KEYS.length; i++) {
+        const stateKey = ALL_STATE_KEYS[i] as StateKey;
+        const sub = variant.states[stateKey];
+        if (sub !== undefined) stateMap[stateKey] = finish(sub, undefined, true) ?? EMPTY_STYLE;
+      }
+      attachStateStyles(style, stateMap);
+    }
+    variant.deferredStyle = style;
+    return style;
+  }
+  // Fast path 3: non-deferred static stateful style (no dynamic or font-relative values in base or states) — 0 allocs on hit.
+  if (!defer && variant.dynamic === undefined && variant.relative === undefined && !variant.statesDynamic && !variant.statesRelative) {
+    if (variant.staticStyle !== undefined) return variant.staticStyle;
+    const stateMap: StateStyleMap = {};
+    for (let i = 0; i < ALL_STATE_KEYS.length; i++) {
+      const stateKey = ALL_STATE_KEYS[i] as StateKey;
+      const sub = variant.states![stateKey];
+      if (sub !== undefined) stateMap[stateKey] = sub.style ?? EMPTY_STYLE;
+    }
+    const style: Style = { ...variant.style };
+    attachStateStyles(style, stateMap);
+    variant.staticStyle = style;
+    return style;
+  }
+  let stateMap: StateStyleMap | undefined;
+  if (variant.states !== undefined) {
+    for (let i = 0; i < ALL_STATE_KEYS.length; i++) {
+      const stateKey = ALL_STATE_KEYS[i] as StateKey;
+      const sub = variant.states[stateKey];
+      if (sub === undefined) continue;
+      stateMap ??= {};
+      // Reuse `EMPTY_STYLE` sentinel when a state strips every base property (e.g. `disabled:shadow-none`) so `===` cache hits hold.
+      stateMap[stateKey] = finish(sub, elementStyle, defer) ?? EMPTY_STYLE;
+    }
+  }
   const values: Record<string, unknown> = {};
   let key = "";
   // Each source is read once, so a view listens to it once.
@@ -295,14 +396,60 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
       if (factor !== undefined) values[property] = Math.round(factor * fontSize * 10_000) / 10_000;
     }
     key += `f${fontSize}`;
+  } else if (!defer && variant.statesRelative) {
+    key += `sf${fontSizeOf(elementStyle) ?? ""}`;
   }
+  if (stateMap !== undefined) key += "|s";
   const known = variant.resolved?.get(key);
-  if (known !== undefined) return known;
+  if (known !== undefined && sameStateMap(stateStylesOf(known), stateMap)) return known;
   variant.resolved ??= new Map();
   if (variant.resolved.size >= MAX_RESOLVED) variant.resolved.clear();
-  const style = { ...variant.style, ...values };
+  const style: Style = { ...variant.style, ...values };
+  if (stateMap !== undefined) attachStateStyles(style, stateMap);
   variant.resolved.set(key, style);
   return style;
+}
+
+function buildVariant(analysis: Analysis, scheme: string, width: number, dir: "ltr" | "rtl"): Variant {
+  const activeRules = analysis.rules.filter((rule) => applies(rule, scheme, width, dir));
+  if ((analysis.flags & A_STATE) === 0) return merge(activeRules);
+  const base = merge(activeRules.filter((rule) => rule.when?.state === undefined));
+  const states: Partial<Record<StateKey, Variant>> = {};
+  let hasAny = false;
+  let statesDynamic = false;
+  let statesRelative = false;
+  for (const stateName of INTERACTIVE_STATES) {
+    if (activeRules.some((rule) => rule.when?.state === stateName)) {
+      // Merge the full base + state rule set in exact CSS cascade order so `!important` and `null`-resets (`disabled:shadow-none`) hold.
+      const sub = merge(activeRules.filter((rule) => rule.when?.state === undefined || rule.when.state === stateName));
+      states[stateName] = sub;
+      hasAny = true;
+      if (sub.dynamic !== undefined) statesDynamic = true;
+      if (sub.relative !== undefined) statesRelative = true;
+    }
+  }
+  if (states.focus !== undefined && states.active !== undefined) {
+    const combo = merge(activeRules.filter((rule) => rule.when?.state === undefined || rule.when.state === "focus" || rule.when.state === "active"));
+    states["focus+active"] = combo;
+    if (combo.dynamic !== undefined) statesDynamic = true;
+    if (combo.relative !== undefined) statesRelative = true;
+  }
+  if (!hasAny) return base;
+  base.states = states;
+  base.statesDynamic = statesDynamic;
+  base.statesRelative = statesRelative;
+  return base;
+}
+
+function conditionKey(conditional: readonly ClassRule[], scheme: string, width: number, dir: "ltr" | "rtl"): number | string {
+  if (conditional.length <= 30) {
+    let mask = 0;
+    for (let i = 0; i < conditional.length; i++) mask = (mask << 1) | (applies(conditional[i] as ClassRule, scheme, width, dir) ? 1 : 0);
+    return mask;
+  }
+  let key = "";
+  for (let i = 0; i < conditional.length; i++) key += applies(conditional[i] as ClassRule, scheme, width, dir) ? "1" : "0";
+  return key;
 }
 
 /**
@@ -321,17 +468,30 @@ export function resolveClasses(className: string, style?: unknown, defer?: boole
   }
   let analysis = analyses.get(className);
   if (analysis === undefined) {
+    if (analyses.size >= MAX_ANALYSES) analyses.clear();
     analysis = analyze(className);
     analyses.set(className, analysis);
   }
-  const scheme = analysis.scheme ? colorScheme.current : "light";
-  const width = analysis.width ? windowSize().width : 0;
-  let key = "";
-  for (const rule of analysis.conditional) key += applies(rule, scheme, width) ? "1" : "0";
-  let variant = analysis.variants.get(key);
-  if (variant === undefined) {
-    variant = merge(analysis.rules.filter((rule) => applies(rule, scheme, width)));
-    analysis.variants.set(key, variant);
+  const flags = analysis.flags;
+  const scheme = (flags & A_SCHEME) !== 0 ? colorScheme.current : "light";
+  const dir = (flags & A_DIR) !== 0 ? direction.current : "ltr";
+  let variant: Variant | undefined;
+  if (analysis.fast !== undefined) {
+    const slot = (scheme === "dark" ? 1 : 0) | (dir === "rtl" ? 2 : 0);
+    variant = analysis.fast[slot];
+    if (variant === undefined) {
+      variant = buildVariant(analysis, scheme, 0, dir);
+      analysis.fast[slot] = variant;
+    }
+  } else {
+    const width = windowSize().width;
+    const key = conditionKey(analysis.conditional, scheme, width, dir);
+    const map = analysis.variants!;
+    variant = map.get(key);
+    if (variant === undefined) {
+      variant = buildVariant(analysis, scheme, width, dir);
+      map.set(key, variant);
+    }
   }
   return finish(variant, style, defer === true);
 }

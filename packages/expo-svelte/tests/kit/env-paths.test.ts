@@ -6,21 +6,21 @@ import { kitWorld } from "./support/kit.ts";
 const { world, load, mountApp } = kitWorld();
 
 describe("$app/env", () => {
-  test("browser, dev, building, version and mobile: what the device is", async () => {
+  test("browser, dev, building, version, mobile and client: what the device is", async () => {
     world.__kitConstants = { name: "App", version: "3.4.5" };
     let m = await load();
-    expect(m.env).toEqual({ browser: false, dev: true, building: false, version: "3.4.5", mobile: true });
+    expect(m.env).toEqual({ browser: false, dev: true, building: false, version: "3.4.5", mobile: true, client: true });
     // A release build is not `__DEV__`, and a build without the embedded config has no version.
     world.__DEV__ = false;
     world.__kitConstants = undefined;
     m = await load();
-    expect(m.env).toEqual({ browser: false, dev: false, building: false, version: "", mobile: true });
+    expect(m.env).toEqual({ browser: false, dev: false, building: false, version: "", mobile: true, client: true });
   });
 
-  test("it has the names SvelteKit declares (`browser`, `dev`, `building`, `version`) and the library's `mobile`", async () => {
+  test("it has the names SvelteKit declares (`browser`, `dev`, `building`, `version`) and the library's `mobile` and `client`", async () => {
     const declared = kitExports("$app/env");
     expect(declared).toEqual(["browser", "building", "dev", "version"]);
-    expect(Object.keys((await load()).env).toSorted()).toEqual([...declared, "mobile"].toSorted());
+    expect(Object.keys((await load()).env).toSorted()).toEqual([...declared, "client", "mobile"].toSorted());
   });
 });
 

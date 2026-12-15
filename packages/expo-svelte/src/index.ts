@@ -6,6 +6,7 @@ export * from "./animation.ts";
 export { createKeyboardMotion, type KeyboardMotion } from "./keyboard-motion.ts";
 export * from "./gestures/index.ts";
 export * from "./svg.ts";
+export { default as SvgElement } from "./components/svg/SvgElement.svelte";
 // The library's own native blur (`native/svelte-core`), not a third-party view: `/foreign` exports it too.
 export { default as BlurView } from "./components/BlurView.svelte";
 export { default as Native } from "./components/Host.svelte";

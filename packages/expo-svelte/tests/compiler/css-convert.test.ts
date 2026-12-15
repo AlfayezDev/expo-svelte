@@ -476,19 +476,92 @@ test("the safe area from a Tailwind arbitrary value", () => {
   expect(ruleOf("pb-[calc(env(safe-area-inset-bottom)+16px)]").dynamic).toEqual({ paddingBottom: { inset: "bottom", add: 16 } });
 });
 
-test("hover, group, space-x, placeholder and the other selectors that are not a single class are reported, with no entry", () => {
-  for (const name of ["hover:bg-sky-600", "group-hover:bg-sky-600", "space-x-4", "placeholder:text-red-500", "first:p-2"]) {
+test("hover, group, space-x, before and the other selectors that are not a single class are reported, with no entry", () => {
+  for (const name of ["hover:bg-sky-600", "group-hover:bg-sky-600", "space-x-4", "first:p-2"]) {
     expect(table.classes[name]).toBeUndefined();
     const [entry] = unsupportedFor(name);
     expect(entry?.property).toBe("selector");
     expect(entry?.reason.length).toBeGreaterThan(0);
   }
   expect(unsupportedFor("hover:bg-sky-600")[0]?.reason).toContain("pseudo-class :hover");
-  expect(unsupportedFor("placeholder:text-red-500")[0]?.reason).toContain("::placeholder");
   expect(unsupportedFor("space-x-4")[0]?.reason).toContain("combinator");
   const handwritten = convert(".a.b { opacity: 1 } .a .b { opacity: 1 } .a > .b { opacity: 1 } .a:hover { opacity: 1 } .c::before { opacity: 1 } #d { opacity: 1 } h1 { opacity: 1 }");
   expect(handwritten.table.classes).toEqual({});
   expect(handwritten.unsupported.map((entry) => entry.className)).toEqual(["a", "a", "a", "a", "c", "#d", "h1"]);
+  expect(handwritten.unsupported[4]?.reason).toContain("::before");
+});
+
+test("placeholder:text-* maps ::placeholder color to placeholderTextColor", () => {
+  const placeholder = ruleOf("placeholder:text-red-500");
+  expectColor(placeholder.style.placeholderTextColor, "#fb2c36");
+  expect(unsupportedFor("placeholder:text-red-500")).toEqual([]);
+  const nonColor = convert(".p::placeholder { font-size: 12px }");
+  expect(nonColor.table.classes.p).toBeUndefined();
+  expect(nonColor.unsupported[0]?.reason).toContain("::placeholder");
+});
+
+test("class-based dark mode (.dark, @custom-variant dark, [data-theme=dark]), rtl/ltr, interactive states, truncate and line-clamp", async () => {
+  const shadcnCss = `
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline { --color-card: var(--card); --color-placeholder: var(--placeholder); }
+:root { --card: #f8f7f4; --placeholder: #737373; }
+.dark { --card: #1a1917; --placeholder: #a3a3a3; }
+@layer components {
+  .sd-tile { background-color: var(--card); }
+  .dark .sd-tile { border-width: 1px; }
+  .sd-ui-start { text-align: left; }
+  :root[dir="rtl"] .sd-ui-start { text-align: right; }
+}
+`;
+  const compiled = await compileTailwind(shadcnCss, [
+    "bg-card", "dark:bg-card", "placeholder:text-placeholder",
+    "rtl:ps-4", "ltr:pe-4", "rtl:rotate-180", "dark:rtl:ps-2",
+    "active:opacity-70", "disabled:opacity-40", "focus:border-red-500", "focus-visible:border-blue-500", "dark:active:opacity-50",
+    "truncate", "line-clamp-2", "sd-tile", "sd-ui-start",
+  ]);
+  const res = convertCss(compiled);
+  const t = res.table;
+
+  // `.dark` variable block splits `bg-card` and `placeholder:text-placeholder` into light/dark twins.
+  const [cardLight, cardDark] = rulesOf("bg-card", t);
+  expect(cardLight?.when).toEqual({ scheme: "light" });
+  expect(cardDark?.when).toEqual({ scheme: "dark" });
+  expect(cardLight?.style.backgroundColor).toBe("#f8f7f4");
+  expect(cardDark?.style.backgroundColor).toBe("#1a1917");
+
+  const [phLight, phDark] = rulesOf("placeholder:text-placeholder", t);
+  expect(phLight?.when).toEqual({ scheme: "light" });
+  expect(phDark?.when).toEqual({ scheme: "dark" });
+  expect(phLight?.style.placeholderTextColor).toBe("#737373");
+  expect(phDark?.style.placeholderTextColor).toBe("#a3a3a3");
+
+  // `@custom-variant dark (&:where(.dark, .dark *));` emits `:where(.dark, .dark *)` -> `{ scheme: "dark" }`.
+  expect(ruleOf("dark:bg-card", t)).toMatchObject({ when: { scheme: "dark" }, style: { backgroundColor: "#1a1917" } });
+  // `.dark .sd-tile` descendant dark override.
+  const tileRules = rulesOf("sd-tile", t);
+  expect(tileRules.some((r) => r.when?.scheme === "dark" && r.style.borderTopWidth === 1)).toBe(true);
+
+  // `rtl:` / `ltr:` and `:root[dir="rtl"] .sd-ui-start`.
+  expect(ruleOf("rtl:ps-4", t)).toMatchObject({ when: { dir: "rtl" }, style: { paddingStart: 16 } });
+  expect(ruleOf("ltr:pe-4", t)).toMatchObject({ when: { dir: "ltr" }, style: { paddingEnd: 16 } });
+  expect(ruleOf("rtl:rotate-180", t)).toMatchObject({ when: { dir: "rtl" }, style: { "transform:rotate": "180deg" } });
+  expect(ruleOf("dark:rtl:ps-2", t)).toMatchObject({ when: { scheme: "dark", dir: "rtl" }, style: { paddingStart: 8 } });
+  expect(rulesOf("sd-ui-start", t).some((r) => r.when?.dir === "rtl" && r.style.textAlign === "right")).toBe(true);
+
+  // Interactive states.
+  expect(ruleOf("active:opacity-70", t)).toMatchObject({ when: { state: "active" }, style: { opacity: 0.7 } });
+  expect(ruleOf("disabled:opacity-40", t)).toMatchObject({ when: { state: "disabled" }, style: { opacity: 0.4 } });
+  expect(ruleOf("focus:border-red-500", t).when).toEqual({ state: "focus" });
+  expect(ruleOf("focus-visible:border-blue-500", t).when).toEqual({ state: "focus" });
+  expect(ruleOf("dark:active:opacity-50", t)).toMatchObject({ when: { scheme: "dark", state: "active" }, style: { opacity: 0.5 } });
+
+  // `truncate` and `line-clamp-2` convert cleanly with zero unsupported entries.
+  expect(ruleOf("truncate", t).style).toEqual({ overflow: "hidden", ellipsizeMode: "tail", numberOfLines: 1 });
+  expect(ruleOf("line-clamp-2", t).style).toEqual({ overflow: "hidden", display: "flex", htmlDisplay: "block", numberOfLines: 2, ellipsizeMode: "tail" });
+  for (const name of ["bg-card", "dark:bg-card", "rtl:ps-4", "active:opacity-70", "disabled:opacity-40", "focus:border-red-500", "truncate", "line-clamp-2"]) {
+    expect(res.unsupported.filter((u) => u.className === name)).toEqual([]);
+  }
 });
 
 test("Tailwind's own element rules and theme variables make no entries and no warnings", () => {

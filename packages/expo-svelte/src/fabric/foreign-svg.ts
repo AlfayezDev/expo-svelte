@@ -56,8 +56,79 @@ const hasProps = (object: object): boolean => {
   return false;
 };
 
+/** Web SVG kebab-case (and xlink) attributes mapped to react-native-svg camelCase prop names. */
+const HTML_SVG_ATTR_MAP: Readonly<Record<string, string>> = {
+  "stroke-width": "strokeWidth",
+  "stroke-linecap": "strokeLinecap",
+  "stroke-linejoin": "strokeLinejoin",
+  "stroke-dasharray": "strokeDasharray",
+  "stroke-dashoffset": "strokeDashoffset",
+  "stroke-opacity": "strokeOpacity",
+  "stroke-miterlimit": "strokeMiterlimit",
+  "fill-opacity": "fillOpacity",
+  "fill-rule": "fillRule",
+  "clip-rule": "clipRule",
+  "clip-path": "clipPath",
+  "stop-color": "stopColor",
+  "stop-opacity": "stopOpacity",
+  "font-size": "fontSize",
+  "font-weight": "fontWeight",
+  "font-family": "fontFamily",
+  "font-style": "fontStyle",
+  "text-anchor": "textAnchor",
+  "dominant-baseline": "dominantBaseline",
+  "alignment-baseline": "alignmentBaseline",
+  "vector-effect": "vectorEffect",
+  "marker-start": "markerStart",
+  "marker-mid": "markerMid",
+  "marker-end": "markerEnd",
+  "xlink:href": "href",
+  "preserve-aspect-ratio": "preserveAspectRatio",
+};
+
+const IGNORED_HTML_SVG_ATTRS: ReadonlySet<string> = new Set(["xmlns", "xmlns:xlink", "xml:space"]);
+
+function hasWebSvgAttr(props: Props): boolean {
+  for (const key in props) {
+    if (key.includes("-") || key.includes(":") || IGNORED_HTML_SVG_ATTRS.has(key)) return true;
+  }
+  return false;
+}
+
+/**
+ * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, ...) into react-native-svg props.
+ * On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height` (e.g. Tailwind `size-4`) overrides presentation
+ * `width`/`height` attributes and `style.color` feeds `currentColor` via `color`, matching browser CSS precedence.
+ */
+export function normalizeHtmlSvgProps(props: Props, isRoot = false): Props {
+  const needsKeyMap = hasWebSvgAttr(props);
+  let out: Props = props;
+  if (needsKeyMap) {
+    out = {};
+    for (const key in props) {
+      if (IGNORED_HTML_SVG_ATTRS.has(key)) continue;
+      const mapped = Object.hasOwn(HTML_SVG_ATTR_MAP, key) ? HTML_SVG_ATTR_MAP[key]! : key;
+      if (mapped !== key && props[mapped] !== undefined) continue;
+      out[mapped] = props[key];
+    }
+  }
+  if (!isRoot) return out;
+  const flat = flattenStyle(out.style);
+  if (!flat) return out;
+  const cssW = flat.width;
+  const cssH = flat.height;
+  const cssColor = flat.color;
+  if (cssW === undefined && cssH === undefined && cssColor === undefined) return out;
+  const next: Props = out === props ? { ...props } : out;
+  if (cssW !== undefined) next.width = cssW;
+  if (cssH !== undefined) next.height = cssH;
+  if (cssColor !== undefined && (next.color === undefined || next.color === "currentColor")) next.color = cssColor;
+  return next;
+}
+
 /** `G`: the group, and what `Svg` wraps its children in. */
-export function groupNativeProps(props: Props): Props {
+export function groupNativeProps(given: Props): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const prop = propsAndStyles(props);
   const extracted = extractProps(prop, noTouchable);
   const font = extractFont(prop);
@@ -65,30 +136,38 @@ export function groupNativeProps(props: Props): Props {
   return { ...extracted, ...pressProps(props) };
 }
 
-export const pathNativeProps = (props: Props): Props => ({ ...extract(noTouchable, props), d: props.d, ...pressProps(props) });
+export const pathNativeProps = (given: Props): Props => {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
+  return { ...extract(noTouchable, props), d: props.d, ...pressProps(props) };
+};
 
-export function rectNativeProps(props: Props): Props {
+export function rectNativeProps(given: Props): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const { x = 0, y = 0, width = 0, height = 0, rx, ry } = props;
   return { ...withoutXY(noTouchable, props), x, y, width, height, rx, ry, ...pressProps(props) };
 }
 
-export function circleNativeProps(props: Props): Props {
+export function circleNativeProps(given: Props): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const { cx = 0, cy = 0, r = 0 } = props;
   return { ...extract(noTouchable, props), cx, cy, r, ...pressProps(props) };
 }
 
-export function ellipseNativeProps(props: Props): Props {
+export function ellipseNativeProps(given: Props): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const { cx = 0, cy = 0, rx = 0, ry = 0 } = props;
   return { ...extract(noTouchable, props), cx, cy, rx, ry, ...pressProps(props) };
 }
 
-export function lineNativeProps(props: Props): Props {
+export function lineNativeProps(given: Props): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const { x1 = 0, y1 = 0, x2 = 0, y2 = 0 } = props;
   return { ...extract(noTouchable, props), x1, y1, x2, y2, ...pressProps(props) };
 }
 
 /** `Polygon` renders a `Path` whose `d` closes the points; `Polyline` leaves it open. The props go on to the `Path`, so a `d` of their own wins, as in the library. */
-export function polyPathProps(props: Props, close: boolean): Props {
+export function polyPathProps(given: Props, close: boolean): Props {
+  const props = hasWebSvgAttr(given) ? normalizeHtmlSvgProps(given) : given;
   const { points = "" } = props;
   const d = points && `M${extractPolyPoints(points as string)}${close ? "z" : ""}`;
   return { d, ...props };

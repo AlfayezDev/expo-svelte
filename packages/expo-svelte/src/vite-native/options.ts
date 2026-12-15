@@ -33,6 +33,8 @@ export type ViteNativeOptions = {
   css?: string;
   /** Optional vendored libraries explicitly enabled (defaults to reading `app.config.ts`). */
   libraries?: readonly string[];
+  /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
+  lowerPackages?: readonly string[];
   /** Packages replaced with runtime-throwing stubs (e.g. for variant exclusions). */
   stubbedPackages?: readonly string[];
   /** Absolute file paths replaced with runtime-throwing stubs. */
@@ -62,6 +64,7 @@ export type UserViteNativeConfig = {
   runes?: boolean;
   async?: boolean;
   variant?: string;
+  lowerPackages?: readonly string[];
   stubbedPackages?: readonly string[];
   stubbedFiles?: readonly string[];
   stubbedDirectories?: readonly string[];
@@ -175,6 +178,7 @@ export async function loadUserViteNativeConfig(
       let runes: boolean | undefined;
       let asyncMode: boolean | undefined;
       let variant: string | undefined;
+      let lowerPackages: readonly string[] | undefined;
       let stubbedPackages: readonly string[] | undefined;
       let stubbedFiles: readonly string[] | undefined;
       let stubbedDirectories: readonly string[] | undefined;
@@ -186,6 +190,7 @@ export async function loadUserViteNativeConfig(
           runes?: boolean;
           async?: boolean;
           variant?: string;
+          lowerPackages?: readonly string[];
           stubbedPackages?: readonly string[];
           stubbedFiles?: readonly string[];
           stubbedDirectories?: readonly string[];
@@ -196,6 +201,7 @@ export async function loadUserViteNativeConfig(
           if (opts.runes !== undefined) runes = opts.runes;
           if (opts.async !== undefined) asyncMode = opts.async;
           if (opts.variant !== undefined) variant = opts.variant;
+          if (opts.lowerPackages !== undefined) lowerPackages = opts.lowerPackages;
           if (opts.stubbedPackages !== undefined) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== undefined) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== undefined) stubbedDirectories = opts.stubbedDirectories;
@@ -203,7 +209,7 @@ export async function loadUserViteNativeConfig(
         }
       }
 
-      return { css, runes, async: asyncMode, variant, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, runes, async: asyncMode, variant, lowerPackages, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -221,6 +227,7 @@ export type ResolvedNativeOptions = {
   css?: string;
   libraries?: readonly string[];
   pushOff: boolean;
+  lowerPackages: readonly string[];
   stubbedPackages: readonly string[];
   stubbedFiles: readonly string[];
   stubbedDirectories: readonly string[];
@@ -367,6 +374,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     css: options.css,
     libraries,
     pushOff,
+    lowerPackages: options.lowerPackages ?? [],
     stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],

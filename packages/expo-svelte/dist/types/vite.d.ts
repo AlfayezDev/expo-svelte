@@ -14,6 +14,8 @@ export type ExpoSvelteViteOptions = {
     stubbedFiles?: readonly string[];
     /** Absolute directory paths whose files are replaced with runtime-throwing stubs in native bundles. */
     stubbedDirectories?: readonly string[];
+    /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
+    lowerPackages?: readonly string[];
     /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
     liveDirection?: boolean | "auto";
     /**

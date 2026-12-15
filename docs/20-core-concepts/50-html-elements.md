@@ -26,7 +26,7 @@ Nothing is imported, and the file means the same in both places. In the browser 
 
 The change happens in the build for the device. The web build never sees it, so a file is HTML there, exactly as you wrote it.
 
-It applies to the files of your app: routes (`+page.svelte`, `+mobile.svelte`), components in `src/lib`, and packages of your own workspace. It doesn't apply to Svelte libraries in `node_modules`, which keep their markup as written. A native-only file can mix both ways: `import { ScrollView } from 'expo-svelte'` beside `<div>` works.
+It applies to the files of your app: routes (`+page.svelte`, `+mobile.svelte`), components in `src/lib`, and packages of your own workspace. Third-party Svelte libraries in `node_modules` keep their markup as written unless opted in via `expoSvelte({ lowerPackages: ['@lucide/svelte'] })` (ideal for icon libraries that render inline `<svg>`). A native-only file can mix both ways: `import { ScrollView } from 'expo-svelte'` beside `<div>` works.
 
 ## The elements
 
@@ -43,6 +43,7 @@ It applies to the files of your app: routes (`+page.svelte`, `+mobile.svelte`), 
 | `input` (`text`, `email`, `password`, `number`, `search`, `url`, `tel`) and `textarea` | [`TextInput`](text-input) | `type` picks the keyboard. `bind:value` works. |
 | `input type="checkbox"` | [`Switch`](switch) | `bind:checked` works. |
 | `dialog` | [`Modal`](modal) | `open` is shown, `bind:open` works. |
+| `svg` (`path`, `circle`, `rect`, `line`, `g`, `defs`, ..., and `<svelte:element>` inside `<svg>`) | [`Svg`](svg) (`expo-svelte`) | Web SVG attributes (`stroke-width`, `class`, `currentColor`) map automatically to `react-native-svg`. |
 
 `class`, `class:name`, `style`, `{...spread}` and `bind:this` carry over, and you can use `{#if}`, `{#each}` and snippets inside any of them, as usual. `use:` actions don't run on a native element (the build warns, naming the file and line). `in:`, `out:`, `transition:` and `animate:` work as on the web, with `svelte/transition` and `svelte/animate`, and play on the UI thread (`<div in:fly>`, `<li animate:flip>` in a keyed `{#each}`; see [Svelte transitions](animation#svelte-transitions)). On a `span` or other text inside a paragraph they run their length and draw nothing: React Native draws it as part of the paragraph, so put the directive on the element that holds the text. On an `input`, a `textarea` and a `dialog`, which are components, Svelte takes no such directive, so the build leaves it out and warns.
 

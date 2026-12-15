@@ -119,7 +119,7 @@ Nothing is opened until `indexedDB` is first read, so an app that never uses it 
 
 ## Window lifecycle and opening links
 
-`window.addEventListener` supports `focus`, `blur`, and `visibilitychange`, backed lazily by React Native's `AppState`: no native subscription is registered until a listener is attached, and it is released when the last listener is removed. A global `document` is intentionally not installed, so browser-DOM checks (`typeof document === 'undefined'`) stay honest.
+`window.addEventListener` supports `focus`, `blur`, and `visibilitychange` (backed lazily by React Native's `AppState`) as well as `online` and `offline` (backed lazily by optional `expo-network`): no native subscription is registered until a listener is attached, and it is released when the last listener is removed. A global `document` is intentionally not installed, so browser-DOM checks (`typeof document === 'undefined'`) stay honest.
 
 `window.open(url)` opens `http:` and `https:` URLs in `expo-web-browser` when installed (SFSafariViewController on iOS, Chrome Custom Tabs on Android), falling back to React Native's `Linking.openURL` for other schemes or when `expo-web-browser` is not installed.
 
@@ -152,9 +152,11 @@ It holds text: `text/plain` and `text/html`. Writing another type, such as an im
 await navigator.share({ title: 'Expo Svelte', text: 'Have a look', url: 'https://expo-svelte.alfayez.dev' });
 ```
 
-`navigator.canShare(data)` says whether `share` takes it: a title, a text or an absolute URL. Files can't be shared. When the user dismisses the sheet, the promise rejects with an `AbortError` on iOS. Android doesn't report a dismissal, so there it resolves once the sheet is shown.
+`navigator.canShare(data)` says whether `share` takes it: a title, a text, an absolute URL, or an array of `File`/`Blob` objects. File sharing writes to cache via optional `expo-file-system` (sharing the file URL on iOS or via optional `expo-sharing` on Android) and falls back to sharing the file's text contents when absent. When the user dismisses the sheet, the promise rejects with an `AbortError` on iOS. Android doesn't report a dismissal, so there it resolves once the sheet is shown.
 
-### Vibration, language
+### Vibration, language, connectivity
+
+- `navigator.onLine` reflects connectivity via optional `expo-network` (defaulting to `true` when not linked).
 
 - `navigator.vibrate(200)` vibrates for a duration, and `navigator.vibrate([100, 50, 100])` plays a pattern of vibrations and pauses; `0` or `[]` stops it, and a new call replaces the pattern that plays. iOS has one fixed vibration, so each vibration of a pattern starts one at its time, whatever its length.
 - `navigator.language` is the device's language as a tag such as `en-US` or `zh-Hans-CN`, and `navigator.languages` lists it. On Android it is the device's language when the app started; on iOS, the language and region the app runs in.

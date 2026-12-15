@@ -13,10 +13,33 @@
  */
 import { defineLazyGlobal } from "./lazy-global.ts";
 
+type ShareFileLike = {
+  readonly name?: string;
+  readonly type?: string;
+  text(): Promise<string>;
+  arrayBuffer?(): Promise<ArrayBuffer>;
+};
 type ShareData = { title?: string; text?: string; url?: string; files?: readonly unknown[] };
 type ShareModule = {
   share(content: { title?: string; message?: string; url?: string }, options?: { dialogTitle?: string; subject?: string }): Promise<{ action: string }>;
   dismissedAction: string;
+};
+type OptionalFileSystemNative = {
+  readonly cacheDirectory?: string;
+  FileSystemFile?: new (uri: string) => {
+    readonly exists?: boolean;
+    readonly uri?: string;
+    delete(): void;
+    create(): void;
+    write(content: string | Uint8Array): void | Promise<void>;
+  };
+};
+type OptionalSharingNative = {
+  shareAsync?(uri: string, options?: { dialogTitle?: string; mimeType?: string }): Promise<void>;
+};
+type OptionalNetworkNative = {
+  getNetworkStateAsync?(): Promise<{ isConnected?: boolean; isInternetReachable?: boolean | null }>;
+  addListener?(eventName: "onNetworkStateChanged", listener: (state: { isConnected?: boolean; isInternetReachable?: boolean | null }) => void): { remove(): void };
 };
 
 /* eslint-disable @typescript-eslint/no-require-imports -- each required on first use: the boot loads none of them */
@@ -26,17 +49,30 @@ const vibration = (): { vibrate(pattern: number | number[]): void; cancel(): voi
 const platformOS = (): string => (require("react-native/Libraries/Utilities/Platform") as { default: { OS: string } }).default.OS;
 const i18n = (): { getConstants(): { localeIdentifier?: string } } =>
   (require("react-native/Libraries/ReactNative/I18nManager") as { default: { getConstants(): { localeIdentifier?: string } } }).default;
+const optionalNativeModule = <T>(name: string): T | null => {
+  try {
+    const core = require("expo-modules-core") as { requireOptionalNativeModule?: <M>(moduleName: string) => M | null };
+    return core.requireOptionalNativeModule?.<T>(name) ?? null;
+  } catch {
+    return null;
+  }
+};
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 function domException(message: string, name: string): Error {
   return typeof DOMException === "function" ? new DOMException(message, name) : Object.assign(new Error(message), { name });
 }
 
-/** Whether `share(data)` would share it: a title, a text or an absolute URL, and no files (the system share sheet takes text and links here). */
+function isShareFile(value: unknown): value is ShareFileLike {
+  return typeof value === "object" && value !== null && typeof (value as ShareFileLike).text === "function";
+}
+
+/** Whether `share(data)` would share it: a title, a text, an absolute URL, or an array of `File`/`Blob` objects. */
 export function canShare(data?: ShareData): boolean {
   if (data === undefined || data === null) return false;
-  if (data.files !== undefined && data.files.length > 0) return false;
-  if (data.title === undefined && data.text === undefined && data.url === undefined) return false;
+  const hasFiles = data.files !== undefined && data.files.length > 0;
+  if (hasFiles && !Array.from(data.files!).every(isShareFile)) return false;
+  if (data.title === undefined && data.text === undefined && data.url === undefined && !hasFiles) return false;
   if (data.url !== undefined) {
     try {
       new URL(String(data.url));
@@ -50,18 +86,58 @@ export function canShare(data?: ShareData): boolean {
 let sharing = false;
 
 /**
- * The Web Share API on the system share sheet. Rejects with a `TypeError` for what `canShare` refuses, an `InvalidStateError` while another share is open,
- * and an `AbortError` when the user dismisses the sheet (iOS reports it; Android does not, so there a share resolves when the sheet is shown).
+ * The Web Share API on the system share sheet (text, URLs, and `File`/`Blob` sharing).
+ * Rejects with `TypeError` for invalid data, `InvalidStateError` while another share is open, and `AbortError` when dismissed on iOS.
+ * When `files` is supplied, writes to cache via optional `ExpoFileSystem` (sharing the file URL on iOS or via optional `ExpoSharing` on Android),
+ * and falls back cleanly to sharing the file's text contents when no file-system/sharing native module is linked.
  */
 export async function share(data?: ShareData): Promise<void> {
-  if (!canShare(data)) throw new TypeError("Failed to execute 'share' on 'Navigator': give a title, a text or an absolute url (files can't be shared)");
+  if (!canShare(data)) throw new TypeError("Failed to execute 'share' on 'Navigator': give a title, a text, an absolute url, or valid files");
   if (sharing) throw domException("An earlier share has not yet completed.", "InvalidStateError");
-  const { title, text, url } = data as ShareData;
+  const { title, text, url, files } = data as ShareData;
   const titleText = title === undefined ? undefined : String(title);
   const body = text === undefined ? undefined : String(text);
   const link = url === undefined ? undefined : new URL(String(url)).href;
   sharing = true;
   try {
+    if (files !== undefined && files.length > 0) {
+      const file = files[0] as ShareFileLike;
+      const rawName = typeof file.name === "string" && file.name.trim() !== "" ? file.name.trim() : titleText ?? "shared-file";
+      const safeName = rawName.replace(/[/\\]/g, "_");
+      const os = platformOS();
+      const fs = optionalNativeModule<OptionalFileSystemNative>("FileSystem");
+      const expoSharing = os !== "ios" ? optionalNativeModule<OptionalSharingNative>("ExpoSharing") : null;
+      if (fs?.cacheDirectory && typeof fs.FileSystemFile === "function" && (os === "ios" || typeof expoSharing?.shareAsync === "function")) {
+        const uri = `${fs.cacheDirectory.replace(/\/$/, "")}/${safeName}`;
+        const handle = new fs.FileSystemFile(uri);
+        if (handle.exists) handle.delete();
+        handle.create();
+        const bytes = typeof file.arrayBuffer === "function" ? new Uint8Array(await file.arrayBuffer()) : await file.text();
+        await handle.write(bytes);
+        const fileUri = handle.uri ?? uri;
+        if (os !== "ios" && typeof expoSharing?.shareAsync === "function") {
+          await expoSharing.shareAsync(fileUri, { dialogTitle: titleText ?? safeName, mimeType: file.type || undefined });
+          return;
+        }
+        const module = shareModule();
+        const result = await module.share(
+          { title: titleText ?? safeName, message: body, url: fileUri },
+          { dialogTitle: titleText ?? safeName, subject: titleText ?? safeName },
+        );
+        if (result.action === module.dismissedAction) throw domException("Share canceled", "AbortError");
+        return;
+      }
+      // Fallback when Android has no `ExpoSharing` or `ExpoFileSystem` is absent: share the file's text body.
+      const fileText = await file.text();
+      const module = shareModule();
+      const combined = [body, fileText, link].filter((part) => part !== undefined && part !== "").join("\n");
+      const result = await module.share(
+        { title: titleText ?? safeName, message: combined },
+        { dialogTitle: titleText ?? safeName, subject: titleText ?? safeName },
+      );
+      if (result.action === module.dismissedAction) throw domException("Share canceled", "AbortError");
+      return;
+    }
     const module = shareModule();
     // iOS shares a message and a URL as two items; Android's sheet takes one text, so the URL follows the message on a line of its own.
     const content = platformOS() === "ios"
@@ -138,6 +214,28 @@ export function deviceLanguage(): string {
   return (identifier && bcp47(identifier)) || new Intl.DateTimeFormat().resolvedOptions().locale;
 }
 
+let cachedOnLine = true;
+let networkSubscribed = false;
+
+/** Tracks `navigator.onLine` lazily via optional `ExpoNetwork`, defaulting to `true` per the HTML spec when no network module is linked. */
+function readOnLine(): boolean {
+  if (!networkSubscribed) {
+    networkSubscribed = true;
+    const net = optionalNativeModule<OptionalNetworkNative>("ExpoNetwork");
+    if (net) {
+      const update = (state?: { isConnected?: boolean; isInternetReachable?: boolean | null }) => {
+        if (!state) return;
+        if (state.isConnected === false) cachedOnLine = false;
+        else if (state.isInternetReachable === false) cachedOnLine = false;
+        else if (state.isConnected === true) cachedOnLine = true;
+      };
+      void net.getNetworkStateAsync?.().then(update).catch(() => {});
+      net.addListener?.("onNetworkStateChanged", update);
+    }
+  }
+  return cachedOnLine;
+}
+
 /** Adds what `navigator` lacks: the members above, and the global `ClipboardItem`. */
 export function installNavigator(scope: { navigator?: object }): void {
   scope.navigator ??= {};
@@ -148,6 +246,7 @@ export function installNavigator(scope: { navigator?: object }): void {
   method("share", share);
   method("canShare", canShare);
   method("vibrate", vibrate);
+  if (!("onLine" in navigator)) Object.defineProperty(navigator, "onLine", { get: readOnLine, configurable: true, enumerable: true });
   if (!("language" in navigator)) Object.defineProperty(navigator, "language", { get: deviceLanguage, configurable: true, enumerable: true });
   let languages: readonly string[] = [];
   // The same array while the language stays the same, as a browser's.

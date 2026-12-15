@@ -3,6 +3,7 @@ export * from "./animation.js";
 export { createKeyboardMotion, type KeyboardMotion } from "./keyboard-motion.js";
 export * from "./gestures/index.js";
 export * from "./svg.js";
+export { default as SvgElement } from "./components/svg/SvgElement.svelte";
 export { default as BlurView } from "./components/BlurView.svelte";
 export { default as Native } from "./components/Host.svelte";
 export { default as Router } from "./Router.svelte";

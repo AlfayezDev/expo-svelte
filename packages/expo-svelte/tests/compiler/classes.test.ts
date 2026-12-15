@@ -103,7 +103,8 @@ const empty: ClassTable = { version: 1, classes: {} };
 type Loaded = {
   state: Stub; Fixture: unknown; renderer: unknown; NativeNode: typeof NativeNode; mergeHostProps: (props: unknown) => Record<string, unknown>;
   setClassResolver: (resolve: (className: string) => unknown) => void; resolveClasses: (className: string) => unknown;
-  setClassTable: (table: ClassTable) => void; UNKNOWN_CLASS_DELAY: number;
+  stateStylesOf: (style: unknown) => Record<string, Record<string, unknown>> | undefined;
+  setClassTable: (table: ClassTable) => void; setDirection: (dir: "ltr" | "rtl") => void; UNKNOWN_CLASS_DELAY: number;
   mount: (component: unknown, options: object) => unknown; tick: () => Promise<void>; unmount: (app: unknown) => void;
 };
 type App = { setTone(next: string): void; setSize(next: number): void };
@@ -114,16 +115,18 @@ const loadModule = (classTable: ClassTable = table, lowered = false) => load<Loa
     import renderer, { NativeNode } from ${JSON.stringify(src("renderer.ts"))};
     import { mergeHostProps } from ${JSON.stringify(src("native-props.ts"))};
     import ${JSON.stringify(src("css/load-table.ts"))};
-    import { setClassResolver } from ${JSON.stringify(src("classes.ts"))};
+    import { setClassResolver, stateStylesOf } from ${JSON.stringify(src("classes.ts"))};
     import { resolveClasses, setClassTable, UNKNOWN_CLASS_DELAY } from ${JSON.stringify(src("css/runtime.ts"))};
+    import { setDirection } from ${JSON.stringify(src("direction.ts"))};
     import { mount, tick, unmount } from 'svelte';
     export { state } from "classes-test-state";
-    export { Fixture, renderer, NativeNode, mergeHostProps, setClassResolver, resolveClasses, setClassTable, UNKNOWN_CLASS_DELAY, mount, tick, unmount };`,
+    export { Fixture, renderer, NativeNode, mergeHostProps, setClassResolver, stateStylesOf, resolveClasses, setClassTable, setDirection, UNKNOWN_CLASS_DELAY, mount, tick, unmount };`,
   stubs: {
     "classes-test-state": stateModule,
     "react-native/Libraries/Utilities/Appearance": appearanceModule,
     "react-native/Libraries/Utilities/Dimensions": dimensionsModule,
     "react-native/Libraries/Utilities/Platform": platformModule,
+    "react-native/Libraries/ReactNative/I18nManager": "export default { getConstants: () => ({ isRTL: false }), isRTL: false };",
     "expo-modules-core": expoModulesCore,
     "expo-svelte/classes-table": `export default ${JSON.stringify(classTable)};`,
     // What the lowered fixture still imports from the package once its View and Text are host tags.
@@ -510,5 +513,37 @@ test("with an empty table (no css option), class is dropped with one warning in 
   expect(warnings[0]).toMatch(/^expo-svelte: class="[a-z -]+" has no effect/);
   expect(warnings[0]).toContain("css option of withExpoSvelte");
   m.unmount(app);
+});
+
+test("rtl:/ltr: conditions follow setDirection reactively and interactive state rules attach out-of-band state maps only when present", async () => {
+  const m = await loadModule({
+    version: 1,
+    classes: {
+      "p-4": [{ order: 1, style: { paddingTop: 16 } }],
+      "rtl:ps-4": [{ order: 2, when: { dir: "rtl" }, style: { paddingStart: 16 } }],
+      "ltr:pe-2": [{ order: 3, when: { dir: "ltr" }, style: { paddingEnd: 8 } }],
+      "active:opacity-70": [{ order: 4, when: { state: "active" }, style: { opacity: 0.7 } }],
+      "disabled:opacity-40": [{ order: 5, when: { state: "disabled" }, style: { opacity: 0.4 } }],
+      "focus:border-red": [{ order: 6, when: { state: "focus" }, style: { borderTopColor: "#ff0000" } }],
+    },
+  });
+  const plain = m.resolveClasses("p-4");
+  expect(plain).toEqual({ paddingTop: 16 });
+  expect(m.stateStylesOf(plain)).toBeUndefined();
+  expect(m.resolveClasses("p-4 rtl:ps-4 ltr:pe-2")).toEqual({ paddingTop: 16, paddingEnd: 8 });
+  m.setDirection("rtl");
+  expect(m.resolveClasses("p-4 rtl:ps-4 ltr:pe-2")).toEqual({ paddingTop: 16, paddingStart: 16 });
+  m.setDirection("ltr");
+  const interactive = m.resolveClasses("p-4 active:opacity-70 disabled:opacity-40 focus:border-red");
+  // Pure style object: no enumerable `nativeStateStyles` property on the object itself.
+  expect(interactive).toEqual({ paddingTop: 16 });
+  expect(m.stateStylesOf(interactive)).toEqual({
+    disabled: { paddingTop: 16, opacity: 0.4 },
+    focus: { paddingTop: 16, borderTopColor: "#ff0000" },
+    active: { paddingTop: 16, opacity: 0.7 },
+    "focus+active": { paddingTop: 16, borderTopColor: "#ff0000", opacity: 0.7 },
+  });
+  // Referential stability: repeated lookups with identical conditions return the exact same object.
+  expect(m.resolveClasses("p-4 active:opacity-70 disabled:opacity-40 focus:border-red")).toBe(interactive);
 });
 });

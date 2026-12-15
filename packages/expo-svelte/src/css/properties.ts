@@ -295,6 +295,8 @@ handlers["border-block"] = borderShorthand(["borderTopWidth", "borderBottomWidth
 // Colors.
 handlers["background-color"] = (d, text) => void d.color(["backgroundColor"], text);
 handlers.color = (d, text) => void d.color(["color"], text);
+// Internal pseudo-property emitted by `convert.ts` for `::placeholder { color: ... }`: peeled off by `fabric/host.ts` onto `TextInput`'s `placeholderTextColor` prop.
+handlers["placeholder-text-color"] = (d, text) => void d.color(["placeholderTextColor"], text);
 handlers.background = (d, text) => {
   // Only a plain color: images, gradients and positions have no style key.
   if (splitTop(text, " ").length > 1 || /^(url|linear-gradient|radial-gradient|conic-gradient)\(/i.test(text)) return d.fail("only a background color is supported");
@@ -305,7 +307,14 @@ handlers.background = (d, text) => {
 handlers.display = (d, text) => {
   // React Native lays everything out as flex, so `block`, `inline` and `inline-block` are `flex` (what `md:block` needs to undo `hidden`); there is no grid or table. What the author wrote
   // goes with it as `htmlDisplay`, which the native view does not know and the host reads: a `div class="block"` holds a line of text, and a `div class="flex"` holds items (`fabric/html-flow.ts`).
-  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", text.trim().toLowerCase());
+  // `-webkit-box` is emitted by Tailwind's `line-clamp-*` utility alongside `-webkit-line-clamp` and maps to block flow on native.
+  const word = text.trim().toLowerCase();
+  if (word === "-webkit-box") {
+    d.set("display", "flex");
+    d.set("htmlDisplay", "block");
+    return;
+  }
+  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
 };
 handlers.position = (d, text) => void d.keyword("position", text, same("absolute", "relative", "static"));
 // The direction of the box's text and of its children's start and end (`margin-inline-start`, a row's start): React Native's `direction`.
@@ -427,6 +436,33 @@ handlers["text-decoration-line"] = decorationLine;
 handlers["text-decoration"] = (d, text) => {
   if (splitTop(text, " ").length > 1) return d.fail("only the decoration line is supported in text-decoration");
   decorationLine(d, text);
+};
+// Single-line truncation (`truncate`: `white-space: nowrap; text-overflow: ellipsis`) and multi-line clamping (`line-clamp-N`: `-webkit-line-clamp: N`).
+// Peeled off by `fabric/host.ts` onto `RCTText`'s `numberOfLines` / `ellipsizeMode` props.
+handlers["white-space"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "nowrap") d.set("numberOfLines", 1);
+  else if (word === "normal") d.set("numberOfLines", null);
+  else d.fail(`white-space: ${text} has no React Native equivalent`);
+};
+handlers["text-overflow"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "ellipsis") d.set("ellipsizeMode", "tail");
+  else if (word === "clip") d.set("ellipsizeMode", "clip");
+  else d.fail(`text-overflow: ${text} has no React Native equivalent`);
+};
+handlers["-webkit-line-clamp"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "none" || word === "unset") return d.set("numberOfLines", null);
+  const n = Number(word);
+  if (!Number.isInteger(n) || n < 1) return d.fail(`-webkit-line-clamp: ${text} is not a positive integer`);
+  d.set("numberOfLines", n);
+  d.set("ellipsizeMode", "tail");
+};
+handlers["-webkit-box-orient"] = (d, text) => {
+  // Tailwind's `line-clamp-*` emits `-webkit-box-orient: vertical` and `line-clamp-none` emits `horizontal` (both no-ops alongside `-webkit-line-clamp`).
+  const word = text.trim().toLowerCase();
+  if (word !== "vertical" && word !== "horizontal") d.fail(`-webkit-box-orient: ${text} is not supported`);
 };
 
 // Transforms: the individual properties, as the `transform:*` keys the runtime composes.
@@ -588,7 +624,8 @@ export function convertDeclaration(property: string, value: string, env: Env, ou
     return;
   }
   const text = resolved.text.trim();
-  if (GLOBAL_KEYWORDS.has(text.toLowerCase())) declaration.fail(`${text} has no meaning in a class table`);
-  else if (text === "") declaration.fail("empty value");
+  if (GLOBAL_KEYWORDS.has(text.toLowerCase()) && !(property === "-webkit-line-clamp" && text.toLowerCase() === "unset")) {
+    declaration.fail(`${text} has no meaning in a class table`);
+  } else if (text === "") declaration.fail("empty value");
   else handler(declaration, text);
 }

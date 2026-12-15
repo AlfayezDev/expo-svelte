@@ -500,7 +500,7 @@ test("bind:this is a ref that follows its target: keys that are computed are rea
 });
 
 test("an HTML element with no native equivalent fails the build, naming the element, the file, the line and what to use", () => {
-  const source = `<script>\n  let v = 1;\n</script>\n<div>\n  <table class="t">\n    <tr><td>x</td></tr>\n  </table>\n</div>\n<svg viewBox="0 0 1 1"><path d="M0 0" /></svg>`;
+  const source = `<script>\n  let v = 1;\n</script>\n<div>\n  <table class="t">\n    <tr><td>x</td></tr>\n  </table>\n</div>\n<canvas width="10" height="10"></canvas>`;
   let message = "";
   try {
     html(source, { filename: "src/lib/Grid.svelte" });
@@ -509,15 +509,55 @@ test("an HTML element with no native equivalent fails the build, naming the elem
   }
   expect(message).toStartWith("2 HTML elements or attributes have no native equivalent:");
   expect(message).toContain("src/lib/Grid.svelte:5:3 <table> is not supported on native: tables have no native equivalent");
-  expect(message).toContain("src/lib/Grid.svelte:9:1 <svg> is not supported on native: SVG is react-native-svg here");
-  // The elements inside a table or an svg are not reported again.
+  expect(message).toContain("src/lib/Grid.svelte:9:1 <canvas> is not supported on native: there is no canvas");
+  // The elements inside a table are not reported again.
   expect(message).not.toContain("<tr>");
-  expect(message).not.toContain("<path>");
   // One problem is the message itself.
   expect(() => html(`<div>\n  <select><option>1</option></select>\n</div>`, { filename: "a.svelte" })).toThrow(/^a\.svelte:2:3 <select> is not supported on native: there is no native select/);
   for (const [element, hint] of Object.entries({ canvas: "draw with the SVG components", video: "`Video`", iframe: "`WebView`", details: "`div`", bdi: "`span`", progress: "`ActivityIndicator`", select: "list of `button`s" })) {
     expect(() => html(`<${element}></${element}>`), element).toThrow(new RegExp(`page\\.svelte:1:1 <${element}> is not supported on native: .*${hint.replace(/[`.]/g, "\\$&")}`));
   }
+});
+
+test("inline <svg>, SVG child elements, and dynamic <svelte:element> inside <svg> (e.g. @lucide/svelte) lower to expo-svelte with exact line preservation", () => {
+  const inlineSource = `<script lang="ts">
+  let size = 20;
+</script>
+<svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" stroke-width="2" class="text-primary">
+  <title>Mail</title>
+  <path d="M2 7l10 6 10-6" stroke-linecap="round" />
+  <rect x="2" y="4" width="20" height="16" rx="2" />
+</svg>`;
+  const loweredInline = html(inlineSource);
+  expect(loweredInline.split("\n")).toHaveLength(inlineSource.split("\n").length);
+  expect(loweredInline).toContain('from "expo-svelte"');
+  expect(loweredInline).toContain("Path as ExpoSveltePath");
+  expect(loweredInline).toContain("Rect as ExpoSvelteRect");
+  expect(loweredInline).toContain("Svg as ExpoSvelteSvg");
+  expect(loweredInline).toContain("<ExpoSvelteSvg nativeHtml={true} viewBox=");
+  expect(loweredInline).toContain("<ExpoSveltePath d=");
+  expect(loweredInline).toContain("<ExpoSvelteRect x=");
+  expect(loweredInline).not.toContain("<title>");
+
+  // `@lucide/svelte` Icon.svelte pattern: `<svg {...attrs}>{#each node as [tag, a]}<svelte:element this={tag} {...a} />{/each}</svg>`
+  const lucideSource = `<script lang="ts">
+  let iconAttributes = { viewBox: "0 0 24 24", stroke: "currentColor" };
+  let builtIconNode: [string, Record<string, unknown>][] = [["path", { d: "M0 0" }]];
+</script>
+<svg {...iconAttributes}>
+  {#each builtIconNode as [tag, attrs]}
+    <svelte:element
+      this={tag as string}
+      {...attrs}
+    />
+  {/each}
+</svg>`;
+  const loweredLucide = html(lucideSource);
+  expect(loweredLucide.split("\n")).toHaveLength(lucideSource.split("\n").length);
+  expect(loweredLucide).toContain("Svg as ExpoSvelteSvg");
+  expect(loweredLucide).toContain("SvgElement as ExpoSvelteSvgElement");
+  expect(loweredLucide).toContain("<ExpoSvelteSvg nativeHtml={true} {...iconAttributes}>");
+  expect(loweredLucide).toContain("<ExpoSvelteSvgElement\n      tag={tag as string}");
 });
 
 test("what an input, a div or a button cannot do on native is an error too: the types, bind: and class: on a component", () => {

@@ -190,22 +190,130 @@ export function readIdent(text: string, from: number): { name: string; end: numb
   return { name, end: i };
 }
 
+import type { ClassCondition } from "./table.ts";
+
 export type SelectorKind =
-  | { kind: "class"; className: string }
+  | { kind: "class"; className: string; when?: ClassCondition; placeholder?: true; spec: number }
   /** A selector the class table cannot express; `className` is the first class in it (what a markup `class` would name), if any. */
   | { kind: "unsupported"; className: string | null; reason: string }
-  /** `:root`, `:host`, `html`: where theme variables live. */
-  | { kind: "root" };
+  /** `:root`, `:host`, `html`, `.dark`, `[data-theme="dark"]`: where theme variables live, with W3C `(B*10 + C)` specificity. */
+  | { kind: "root"; scheme?: "light" | "dark"; spec: number };
 
 const ROOT_SELECTORS = new Set([":root", ":host", "html"]);
+const DARK_ROOT_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])$/;
+const LIGHT_ROOT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])$/;
 
-/** What one selector (no commas) is: a single class, the document root, or something else. */
+/** W3C specificity `(class/attr/pseudo-class * 10 + type)` for a recognized root selector (`html`=1, `:root`/`.dark`=10, `html.dark`=11, `:root.dark`=20). */
+function rootSpecificity(text: string): number {
+  if (text === "html") return 1;
+  if (text.startsWith(":root.") || text.startsWith(":host.") || text.startsWith(":root[") || text.startsWith(":host[")) return 20;
+  if (text.startsWith("html.") || text.startsWith("html[")) return 11;
+  return 10;
+}
+
+/** Optional ancestor prefix before `.class` that expresses scheme or direction (`.dark .foo`, `:root[dir="rtl"] .foo`). */
+const ANCESTOR_DARK_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])\s+(?=\.)/;
+const ANCESTOR_LIGHT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])\s+(?=\.)/;
+const ANCESTOR_DIR_RE = /^(?::root|html|:host)?\[dir=(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))\]\s+(?=\.)/;
+
+/** Recognized single-class suffixes emitted by Tailwind 4 (`dark:`, `rtl:`, `ltr:`, `active:`, `disabled:`, `focus:`, `placeholder:`). */
+const SUFFIX_DARK_RE = /^:((?:where|is))\(\s*(?:\.dark\s*,\s*\.dark\s*\*|\.dark\s*\*\s*,\s*\.dark|\[data-theme=(?:"dark"|'dark'|dark)\](?:\s*,\s*\[data-theme=(?:"dark"|'dark'|dark)\]\s*\*)?)\s*\)/;
+const SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.light\s*\*\s*,\s*\.light|\[data-theme=(?:"light"|'light'|light)\](?:\s*,\s*\[data-theme=(?:"light"|'light'|light)\]\s*\*)?)\s*\)/;
+const SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
+const SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
+const SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus)(?![\w-])/;
+const SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
+
+/** What one selector (no commas) is: a single class (optionally scoped by dark/dir/interactive state or `::placeholder`), the document root, or something else. */
 export function classifySelector(selector: string): SelectorKind {
   const text = selector.trim();
-  if (ROOT_SELECTORS.has(text)) return { kind: "root" };
-  if (text[0] === "." && text.length > 1) {
-    const { name, end } = readIdent(text, 1);
-    if (end === text.length && name !== "") return { kind: "class", className: name };
+  if (ROOT_SELECTORS.has(text)) return { kind: "root", spec: rootSpecificity(text) };
+  if (DARK_ROOT_RE.test(text)) return { kind: "root", scheme: "dark", spec: rootSpecificity(text) };
+  if (LIGHT_ROOT_RE.test(text)) return { kind: "root", scheme: "light", spec: rootSpecificity(text) };
+
+  let rest = text;
+  const when: ClassCondition = {};
+  let placeholder = false;
+  let valid = true;
+  let spec = 0;
+
+  // Allow at most two ancestor prefixes (e.g. `.dark :root[dir="rtl"] .foo` or `:root[dir="rtl"] .foo`).
+  for (let i = 0; i < 2; i++) {
+    let m: RegExpExecArray | null;
+    if ((m = ANCESTOR_DARK_RE.exec(rest))) {
+      if (when.scheme && when.scheme !== "dark") { valid = false; break; }
+      when.scheme = "dark";
+      spec += rootSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if ((m = ANCESTOR_LIGHT_RE.exec(rest))) {
+      if (when.scheme && when.scheme !== "light") { valid = false; break; }
+      when.scheme = "light";
+      spec += rootSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if ((m = ANCESTOR_DIR_RE.exec(rest))) {
+      const dir = (m[1] ?? m[2] ?? m[3]) as "rtl" | "ltr";
+      if (when.dir && when.dir !== dir) { valid = false; break; }
+      when.dir = dir;
+      const prefix = m[0].trim();
+      spec += prefix.startsWith(":root[") || prefix.startsWith(":host[") ? 20 : prefix.startsWith("html[") ? 11 : 10;
+      rest = rest.slice(m[0].length);
+    } else break;
+  }
+
+  if (valid && rest[0] === "." && rest.length > 1) {
+    const { name, end } = readIdent(rest, 1);
+    if (name !== "") {
+      spec += 10; // the `.class` itself has specificity (0, 1, 0)
+      let tail = rest.slice(end);
+      while (tail.length > 0) {
+        let m: RegExpExecArray | null;
+        if ((m = SUFFIX_DARK_RE.exec(tail))) {
+          if (when.scheme && when.scheme !== "dark") { valid = false; break; }
+          when.scheme = "dark";
+          if (m[1] === "is") spec += 10; // `:where()` has 0 specificity; `:is()` takes the highest argument
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_LIGHT_RE.exec(tail))) {
+          if (when.scheme && when.scheme !== "light") { valid = false; break; }
+          when.scheme = "light";
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_DIR_WRAPPER_RE.exec(tail))) {
+          const dir = m[2] as "rtl" | "ltr";
+          if (when.dir && when.dir !== dir) { valid = false; break; }
+          when.dir = dir;
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_DIR_RE.exec(tail))) {
+          const dir = m[1] as "rtl" | "ltr";
+          if (when.dir && when.dir !== dir) { valid = false; break; }
+          when.dir = dir;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_STATE_RE.exec(tail))) {
+          const st = m[1] === "focus-visible" ? "focus" : (m[1] as "active" | "disabled" | "focus");
+          if (when.state && when.state !== st) { valid = false; break; }
+          when.state = st;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_PLACEHOLDER_RE.exec(tail))) {
+          placeholder = true;
+          spec += 1; // pseudo-element has specificity (0, 0, 1)
+          tail = tail.slice(m[0].length);
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (valid && tail.length === 0) {
+        return {
+          kind: "class",
+          className: name,
+          spec,
+          ...(Object.keys(when).length > 0 ? { when } : {}),
+          ...(placeholder ? { placeholder: true as const } : {}),
+        };
+      }
+    }
   }
   // Tailwind 4.3.5 writes `group-*` and `peer-*` as `:is(:where(.group):hover .group-hover\:p-2)`: the class the rule is for comes last, after the one it depends on.
   const last = /^:is\(:where\(\.(?:group|peer)\b/.test(text);

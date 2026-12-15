@@ -211,6 +211,82 @@ export function syncHooks(root: string): void {
   writeGenerated(output, "hooks.ts", hooksModule(root));
 }
 
+const NATIVE_VARIANT_RE = /^(.*)\.(native|ios|android)(\.svelte\.[cm]?[jt]s|\.[cm]?[jt]sx?|\.svelte)$/;
+const WEB_COUNTERPART_EXTS = [".svelte.ts", ".svelte.js", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".svelte"] as const;
+const TSCONFIG_SKIP_DIRS = new Set(["node_modules", ".expo-svelte", ".svelte-kit", ".expo", "build", "dist", "android", "ios"]);
+
+/**
+ * Generates `.expo-svelte/tsconfig.json`: sets `moduleSuffixes: [".native", ""]` and automatically excludes server-only
+ * files, `*.web.*` files, and every web counterpart (`foo.ts`, `foo.svelte.ts`, `foo.svelte`) shadowed by a `foo.native.*`
+ * (or paired `foo.ios.*` + `foo.android.*`) sibling under `src/`. An app's `tsconfig.native.json` can simply extend it.
+ */
+export function nativeTsconfig(root: string): string {
+  const srcDir = resolve(root, "src");
+  const output = resolve(root, ".expo-svelte");
+  const shadowed = new Set<string>();
+  const platformPairs = new Map<string, Set<string>>();
+
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!TSCONFIG_SKIP_DIRS.has(entry.name)) walk(resolve(dir, entry.name));
+        continue;
+      }
+      const match = NATIVE_VARIANT_RE.exec(entry.name);
+      if (!match) continue;
+      const [, base, variant] = match;
+      const basePath = resolve(dir, base!);
+      if (variant === "native") {
+        for (const ext of WEB_COUNTERPART_EXTS) {
+          const webPath = `${basePath}${ext}`;
+          if (existsSync(webPath)) shadowed.add(posix(relative(output, webPath)));
+        }
+      } else {
+        const set = platformPairs.get(basePath) ?? new Set<string>();
+        set.add(variant!);
+        platformPairs.set(basePath, set);
+      }
+    }
+  };
+
+  if (existsSync(srcDir)) walk(srcDir);
+  for (const [basePath, variants] of platformPairs) {
+    if (!variants.has("ios") || !variants.has("android")) continue;
+    for (const ext of WEB_COUNTERPART_EXTS) {
+      const webPath = `${basePath}${ext}`;
+      if (existsSync(webPath)) shadowed.add(posix(relative(output, webPath)));
+    }
+  }
+
+  const config: Record<string, unknown> = {};
+  if (existsSync(resolve(root, "tsconfig.json"))) config.extends = "../tsconfig.json";
+  config.compilerOptions = {
+    moduleSuffixes: [".native", ""],
+    skipLibCheck: true,
+    allowImportingTsExtensions: true,
+  };
+  config.exclude = [
+    "../node_modules",
+    "../build",
+    "../.svelte-kit",
+    "../.expo-svelte",
+    "../.expo",
+    "../android",
+    "../ios",
+    "../src/lib/server",
+    "../src/**/*.server.*",
+    "../src/**/*.web.*",
+    ...[...shadowed].sort(),
+  ];
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
 export type SyncOptions = RouteFilesOptions & {
   /** The variant the table is synced for; `variantName()` (`APP_VARIANT`) by default. `lab` follows it unless given. */
   variant?: string;
@@ -249,7 +325,11 @@ export function syncRoutes(root: string, options: SyncOptions = {}): void {
   const entry = customRoot
     ? `${prelude}import App from ${JSON.stringify(posix(relative(output, resolve(root, customRoot))))};\ncreateFabricApp(App, {});\n${hot}`
     : `${prelude}import App from '../src/routes/${rootLayout}';\nimport { tree } from './routes';\ncreateFabricApp(App, { tree });\n${hot}`;
-  const files: [string, string][] = [[routesTableFile(variant), manifest], ["hooks.ts", hooksModule(root)]];
+  const files: [string, string][] = [
+    [routesTableFile(variant), manifest],
+    ["hooks.ts", hooksModule(root)],
+    ["tsconfig.json", nativeTsconfig(root)],
+  ];
   const entryPath = resolve(output, "entry.ts");
   if (options.entry !== "keep" || customRoot !== undefined || !existsSync(entryPath) || staleEntry(readFileSync(entryPath, "utf8"))) files.push(["entry.ts", entry]);
   for (const [file, content] of files) writeGenerated(output, file, content);

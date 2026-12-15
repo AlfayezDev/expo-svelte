@@ -12,6 +12,9 @@ type Native = {
   writes: [string, string | null][];
   shares: { content: any; options: any }[];
   shareResult: string;
+  writtenFiles?: { uri: string; content: string | Uint8Array }[];
+  fileSystem?: boolean;
+  expoShares?: { uri: string; options: any }[];
   vibrations: (number | number[] | "cancel")[];
   location?: ReturnType<typeof locationModule> | null;
   appState?: (state: string) => void;
@@ -26,6 +29,18 @@ const stubs: Record<string, string> = {
   "react-native/Libraries/AppState/AppState": `import { native } from "navigator-test-state"; export default { addEventListener: (type, listener) => { native.appState = listener; return { remove() {} }; } };`,
   "expo-modules-core": `import { native } from "navigator-test-state"; export const requireOptionalNativeModule = (name) => {
     if (name === "SvelteLocation") return native.location ?? null;
+    if (name === "FileSystem") return native.fileSystem ? {
+      cacheDirectory: "file:///cache/",
+      FileSystemFile: class {
+        constructor(uri) { this.uri = uri; this.exists = false; }
+        delete() {}
+        create() {}
+        write(content) { (native.writtenFiles ??= []).push({ uri: this.uri, content }); }
+      },
+    } : null;
+    if (name === "ExpoSharing") return native.expoShares ? {
+      shareAsync: async (uri, options) => { native.expoShares.push({ uri, options }); },
+    } : null;
     return name !== "SvelteClipboard" || native.clipboard === null ? null : {
       read: async () => ({ ...native.clipboard }),
       write: async (text, html) => { native.writes.push([text, html]); native.clipboard = html === null ? { "text/plain": text } : { "text/plain": text, "text/html": html }; },
@@ -123,7 +138,7 @@ describe("navigator.clipboard", () => {
 });
 
 describe("navigator.share and canShare", () => {
-  test("canShare: a title, a text or an absolute URL, and no files", async () => {
+  test("canShare: a title, a text, an absolute URL, or valid Blob/File files", async () => {
     const { scope } = await install();
     expect(scope.navigator.canShare()).toBe(false);
     expect(scope.navigator.canShare({})).toBe(false);
@@ -131,8 +146,31 @@ describe("navigator.share and canShare", () => {
     expect(scope.navigator.canShare({ title: "only a title" })).toBe(true);
     expect(scope.navigator.canShare({ url: "https://svelte.dev/docs" })).toBe(true);
     expect(scope.navigator.canShare({ url: "/relative" })).toBe(false);
-    expect(scope.navigator.canShare({ text: "hi", files: [new Blob(["x"])] })).toBe(false);
+    expect(scope.navigator.canShare({ text: "hi", files: [new Blob(["x"])] })).toBe(true);
+    expect(scope.navigator.canShare({ files: [new Blob(["x"])] })).toBe(true);
+    expect(scope.navigator.canShare({ files: ["not-a-blob"] })).toBe(false);
     expect(scope.navigator.canShare({ text: "hi", files: [] })).toBe(true);
+  });
+
+  test("files: iOS writes to FileSystem cache and shares file URL; Android uses ExpoSharing when linked or falls back to text", async () => {
+    const ios = await install({ os: "ios", fileSystem: true });
+    const file = Object.assign(new Blob(['{"ok":true}'], { type: "application/json" }), { name: "export.json" });
+    await ios.scope.navigator.share({ title: "Export", files: [file] });
+    expect(ios.native.writtenFiles).toHaveLength(1);
+    expect(ios.native.writtenFiles?.[0]?.uri).toBe("file:///cache/export.json");
+    expect(ios.native.shares[0]?.content).toEqual({ title: "Export", message: undefined, url: "file:///cache/export.json" });
+
+    const androidFallback = await install({ os: "android", fileSystem: false });
+    await androidFallback.scope.navigator.share({ title: "Export", files: [file] });
+    expect(androidFallback.native.shares[0]?.content).toEqual({ title: "Export", message: '{"ok":true}' });
+
+    const androidSharing = await install({ os: "android", fileSystem: true, expoShares: [] });
+    await androidSharing.scope.navigator.share({ title: "Export", files: [file] });
+    expect(androidSharing.native.expoShares).toHaveLength(1);
+    expect(androidSharing.native.expoShares?.[0]?.uri).toBe("file:///cache/export.json");
+    expect(androidSharing.native.expoShares?.[0]?.options.dialogTitle).toBe("Export");
+    expect(androidSharing.native.expoShares?.[0]?.options.mimeType).toStartWith("application/json");
+    expect(ios.scope.navigator.onLine).toBe(true);
   });
 
   test("iOS shares the message and the URL as two items; Android one text with the URL on its own line", async () => {
@@ -217,9 +255,9 @@ describe("navigator.language and languages", () => {
     const { m } = await install();
     const own = () => true;
     const clipboard = {};
-    const scope: any = { navigator: { language: "fr-FR", languages: ["fr-FR"], vibrate: own, share: own, canShare: own, clipboard } };
+    const scope: any = { navigator: { language: "fr-FR", languages: ["fr-FR"], onLine: false, vibrate: own, share: own, canShare: own, clipboard } };
     m.installNavigator(scope);
-    expect(scope.navigator).toEqual({ language: "fr-FR", languages: ["fr-FR"], vibrate: own, share: own, canShare: own, clipboard });
+    expect(scope.navigator).toEqual({ language: "fr-FR", languages: ["fr-FR"], onLine: false, vibrate: own, share: own, canShare: own, clipboard });
   });
 
   test("installing loads nothing of React Native or the native modules", async () => {

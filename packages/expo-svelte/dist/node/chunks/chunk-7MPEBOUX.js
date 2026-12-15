@@ -168,12 +168,132 @@ function readIdent(text, from) {
   return { name, end: i };
 }
 var ROOT_SELECTORS = /* @__PURE__ */ new Set([":root", ":host", "html"]);
+var DARK_ROOT_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])$/;
+var LIGHT_ROOT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])$/;
+function rootSpecificity(text) {
+  if (text === "html") return 1;
+  if (text.startsWith(":root.") || text.startsWith(":host.") || text.startsWith(":root[") || text.startsWith(":host[")) return 20;
+  if (text.startsWith("html.") || text.startsWith("html[")) return 11;
+  return 10;
+}
+var ANCESTOR_DARK_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])\s+(?=\.)/;
+var ANCESTOR_LIGHT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])\s+(?=\.)/;
+var ANCESTOR_DIR_RE = /^(?::root|html|:host)?\[dir=(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))\]\s+(?=\.)/;
+var SUFFIX_DARK_RE = /^:((?:where|is))\(\s*(?:\.dark\s*,\s*\.dark\s*\*|\.dark\s*\*\s*,\s*\.dark|\[data-theme=(?:"dark"|'dark'|dark)\](?:\s*,\s*\[data-theme=(?:"dark"|'dark'|dark)\]\s*\*)?)\s*\)/;
+var SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.light\s*\*\s*,\s*\.light|\[data-theme=(?:"light"|'light'|light)\](?:\s*,\s*\[data-theme=(?:"light"|'light'|light)\]\s*\*)?)\s*\)/;
+var SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
+var SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
+var SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus)(?![\w-])/;
+var SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
 function classifySelector(selector) {
   const text = selector.trim();
-  if (ROOT_SELECTORS.has(text)) return { kind: "root" };
-  if (text[0] === "." && text.length > 1) {
-    const { name, end } = readIdent(text, 1);
-    if (end === text.length && name !== "") return { kind: "class", className: name };
+  if (ROOT_SELECTORS.has(text)) return { kind: "root", spec: rootSpecificity(text) };
+  if (DARK_ROOT_RE.test(text)) return { kind: "root", scheme: "dark", spec: rootSpecificity(text) };
+  if (LIGHT_ROOT_RE.test(text)) return { kind: "root", scheme: "light", spec: rootSpecificity(text) };
+  let rest = text;
+  const when = {};
+  let placeholder = false;
+  let valid = true;
+  let spec = 0;
+  for (let i = 0; i < 2; i++) {
+    let m;
+    if (m = ANCESTOR_DARK_RE.exec(rest)) {
+      if (when.scheme && when.scheme !== "dark") {
+        valid = false;
+        break;
+      }
+      when.scheme = "dark";
+      spec += rootSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if (m = ANCESTOR_LIGHT_RE.exec(rest)) {
+      if (when.scheme && when.scheme !== "light") {
+        valid = false;
+        break;
+      }
+      when.scheme = "light";
+      spec += rootSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if (m = ANCESTOR_DIR_RE.exec(rest)) {
+      const dir = m[1] ?? m[2] ?? m[3];
+      if (when.dir && when.dir !== dir) {
+        valid = false;
+        break;
+      }
+      when.dir = dir;
+      const prefix = m[0].trim();
+      spec += prefix.startsWith(":root[") || prefix.startsWith(":host[") ? 20 : prefix.startsWith("html[") ? 11 : 10;
+      rest = rest.slice(m[0].length);
+    } else break;
+  }
+  if (valid && rest[0] === "." && rest.length > 1) {
+    const { name, end } = readIdent(rest, 1);
+    if (name !== "") {
+      spec += 10;
+      let tail = rest.slice(end);
+      while (tail.length > 0) {
+        let m;
+        if (m = SUFFIX_DARK_RE.exec(tail)) {
+          if (when.scheme && when.scheme !== "dark") {
+            valid = false;
+            break;
+          }
+          when.scheme = "dark";
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_LIGHT_RE.exec(tail)) {
+          if (when.scheme && when.scheme !== "light") {
+            valid = false;
+            break;
+          }
+          when.scheme = "light";
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_DIR_WRAPPER_RE.exec(tail)) {
+          const dir = m[2];
+          if (when.dir && when.dir !== dir) {
+            valid = false;
+            break;
+          }
+          when.dir = dir;
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_DIR_RE.exec(tail)) {
+          const dir = m[1];
+          if (when.dir && when.dir !== dir) {
+            valid = false;
+            break;
+          }
+          when.dir = dir;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_STATE_RE.exec(tail)) {
+          const st = m[1] === "focus-visible" ? "focus" : m[1];
+          if (when.state && when.state !== st) {
+            valid = false;
+            break;
+          }
+          when.state = st;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_PLACEHOLDER_RE.exec(tail)) {
+          placeholder = true;
+          spec += 1;
+          tail = tail.slice(m[0].length);
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (valid && tail.length === 0) {
+        return {
+          kind: "class",
+          className: name,
+          spec,
+          ...Object.keys(when).length > 0 ? { when } : {},
+          ...placeholder ? { placeholder: true } : {}
+        };
+      }
+    }
   }
   const last = /^:is\(:where\(\.(?:group|peer)\b/.test(text);
   return { kind: "unsupported", className: classOf(text, last), reason: describeSelector(text) };
@@ -1109,12 +1229,19 @@ handlers["border-inline"] = borderShorthand(["borderLeftWidth", "borderRightWidt
 handlers["border-block"] = borderShorthand(["borderTopWidth", "borderBottomWidth"], ["borderTopColor", "borderBottomColor"]);
 handlers["background-color"] = (d, text) => void d.color(["backgroundColor"], text);
 handlers.color = (d, text) => void d.color(["color"], text);
+handlers["placeholder-text-color"] = (d, text) => void d.color(["placeholderTextColor"], text);
 handlers.background = (d, text) => {
   if (splitTop(text, " ").length > 1 || /^(url|linear-gradient|radial-gradient|conic-gradient)\(/i.test(text)) return d.fail("only a background color is supported");
   d.color(["backgroundColor"], text);
 };
 handlers.display = (d, text) => {
-  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", text.trim().toLowerCase());
+  const word = text.trim().toLowerCase();
+  if (word === "-webkit-box") {
+    d.set("display", "flex");
+    d.set("htmlDisplay", "block");
+    return;
+  }
+  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
 };
 handlers.position = (d, text) => void d.keyword("position", text, same("absolute", "relative", "static"));
 handlers.direction = (d, text) => void d.keyword("direction", text, same("ltr", "rtl"));
@@ -1227,6 +1354,30 @@ handlers["text-decoration-line"] = decorationLine;
 handlers["text-decoration"] = (d, text) => {
   if (splitTop(text, " ").length > 1) return d.fail("only the decoration line is supported in text-decoration");
   decorationLine(d, text);
+};
+handlers["white-space"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "nowrap") d.set("numberOfLines", 1);
+  else if (word === "normal") d.set("numberOfLines", null);
+  else d.fail(`white-space: ${text} has no React Native equivalent`);
+};
+handlers["text-overflow"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "ellipsis") d.set("ellipsizeMode", "tail");
+  else if (word === "clip") d.set("ellipsizeMode", "clip");
+  else d.fail(`text-overflow: ${text} has no React Native equivalent`);
+};
+handlers["-webkit-line-clamp"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "none" || word === "unset") return d.set("numberOfLines", null);
+  const n = Number(word);
+  if (!Number.isInteger(n) || n < 1) return d.fail(`-webkit-line-clamp: ${text} is not a positive integer`);
+  d.set("numberOfLines", n);
+  d.set("ellipsizeMode", "tail");
+};
+handlers["-webkit-box-orient"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word !== "vertical" && word !== "horizontal") d.fail(`-webkit-box-orient: ${text} is not supported`);
 };
 function components(d, text) {
   const out = [];
@@ -1372,8 +1523,9 @@ function convertDeclaration(property, value, env, out, report) {
     return;
   }
   const text = resolved.text.trim();
-  if (GLOBAL_KEYWORDS.has(text.toLowerCase())) declaration.fail(`${text} has no meaning in a class table`);
-  else if (text === "") declaration.fail("empty value");
+  if (GLOBAL_KEYWORDS.has(text.toLowerCase()) && !(property === "-webkit-line-clamp" && text.toLowerCase() === "unset")) {
+    declaration.fail(`${text} has no meaning in a class table`);
+  } else if (text === "") declaration.fail("empty value");
   else handler(declaration, text);
 }
 

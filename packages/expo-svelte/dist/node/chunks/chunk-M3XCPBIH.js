@@ -6,7 +6,7 @@ import {
   isEmptyResult,
   parseCss,
   splitTop
-} from "./chunk-NWYXVPPQ.js";
+} from "./chunk-7MPEBOUX.js";
 import {
   classesTableFile
 } from "./chunk-N4LYWA6A.js";
@@ -27,6 +27,14 @@ function combine(a, b) {
   if (b.platform !== void 0) {
     if (out.platform !== void 0 && out.platform !== b.platform) return null;
     out.platform = b.platform;
+  }
+  if (b.dir !== void 0) {
+    if (out.dir !== void 0 && out.dir !== b.dir) return null;
+    out.dir = b.dir;
+  }
+  if (b.state !== void 0) {
+    if (out.state !== void 0 && out.state !== b.state) return null;
+    out.state = b.state;
   }
   if (b.minWidth !== void 0) out.minWidth = Math.max(out.minWidth ?? 0, b.minWidth);
   if (b.maxWidth !== void 0) out.maxWidth = Math.min(out.maxWidth ?? Number.POSITIVE_INFINITY, b.maxWidth);
@@ -168,8 +176,18 @@ var Converter = class {
       }
       return;
     }
-    if (!parts.some((part) => part.kind === "root")) return;
-    this.collectRootBody(body, ctx);
+    const roots = parts.filter((part) => part.kind === "root");
+    if (roots.length === 0) return;
+    const byScheme = /* @__PURE__ */ new Map();
+    for (const root of roots) {
+      const key = root.scheme ?? "";
+      const prev = byScheme.get(key);
+      if (prev === void 0 || root.spec > prev.spec) byScheme.set(key, { scheme: root.scheme, spec: root.spec });
+    }
+    for (const { scheme, spec } of byScheme.values()) {
+      const nextWhen = scheme !== void 0 ? combine(ctx.when, { scheme }) : ctx.when;
+      if (nextWhen !== null) this.collectRootBody(body, { ...ctx, when: nextWhen, spec });
+    }
   }
   collectRootBody(body, ctx) {
     for (const item of inlineSupports(body)) {
@@ -177,7 +195,7 @@ var Converter = class {
         if (!item.property.startsWith("--")) continue;
         if (ctx.when.minWidth !== void 0 || ctx.when.maxWidth !== void 0 || ctx.when.platform !== void 0) continue;
         const defs = this.themeVars.get(item.property) ?? [];
-        defs.push({ value: item.value, scheme: ctx.when.scheme, rank: this.rank(ctx.layer, item.important), seq: this.seq++ });
+        defs.push({ value: item.value, scheme: ctx.when.scheme, rank: this.rank(ctx.layer, item.important), spec: ctx.spec ?? 10, seq: this.seq++ });
         this.themeVars.set(item.property, defs);
       } else if (item.kind === "at" && item.name === "media" && item.body !== null) {
         const media = narrow(ctx.when, item.prelude, this.remPx);
@@ -223,7 +241,11 @@ var Converter = class {
       if (sel.kind === "root") continue;
       if (sel.kind === "unsupported") this.reportSelector(sel, part, ctx);
       else if (ctx.blocked !== null) this.report(sel.className, ctx.blocked.property, ctx.blocked.reason);
-      else this.emitBody(sel.className, part.trim(), body, ctx, /* @__PURE__ */ new Map());
+      else {
+        const nextWhen = sel.when ? combine(ctx.when, sel.when) : ctx.when;
+        if (nextWhen === null) continue;
+        this.emitBody(sel.className, part.trim(), body, { ...ctx, when: nextWhen, spec: sel.spec, placeholder: ctx.placeholder || sel.placeholder }, /* @__PURE__ */ new Map());
+      }
     }
   }
   /** The rules of one class from a rule body: its declarations in runs, a nested block ending the run before it. */
@@ -254,8 +276,10 @@ var Converter = class {
       for (const part of splitTop(item.selector, ",")) {
         const full = part.includes("&") ? part.replaceAll("&", selector) : `${selector} ${part}`;
         const sel = classifySelector(full);
-        if (sel.kind === "class") this.emitBody(sel.className, full.trim(), item.body, ctx, own);
-        else if (sel.kind === "unsupported") this.report(sel.className ?? className, "selector", sel.reason);
+        if (sel.kind === "class") {
+          const nextWhen = sel.when ? combine(ctx.when, sel.when) : ctx.when;
+          if (nextWhen !== null) this.emitBody(sel.className, full.trim(), item.body, { ...ctx, when: nextWhen, spec: sel.spec, placeholder: ctx.placeholder || sel.placeholder }, own);
+        } else if (sel.kind === "unsupported") this.report(sel.className ?? className, "selector", sel.reason);
       }
       return;
     }
@@ -274,14 +298,14 @@ var Converter = class {
       if (group.length === 0) continue;
       const seq = this.seq++;
       const rank = this.rank(ctx.layer, important);
-      const results = this.resultsFor(className, group, ctx.when.scheme, own);
+      const results = this.resultsFor(className, group, ctx.when.scheme, own, ctx.placeholder === true);
       for (const { scheme, result } of results) {
         if (isEmptyResult(result)) continue;
         const when = { ...ctx.when, ...scheme !== void 0 ? { scheme } : {} };
         const rule = { ...Object.keys(when).length > 0 ? { when } : {}, style: result.style };
         if (Object.keys(result.dynamic).length > 0) rule.dynamic = result.dynamic;
         if (Object.keys(result.fontRelative).length > 0) rule.fontRelative = result.fontRelative;
-        this.pending.push({ className, rank, seq, rule });
+        this.pending.push({ className, rank, spec: ctx.spec ?? 10, seq, rule });
       }
     }
   }
@@ -289,18 +313,18 @@ var Converter = class {
    * The declarations' style under each scheme they could apply in: one result when no variable they read has a light/dark pair
    * (or the rule is already in a scheme), two when some does and the styles differ.
    */
-  resultsFor(className, decls, scheme, own) {
-    if (scheme !== void 0) return [{ result: this.evaluateDecls(className, decls, scheme, own).result }];
-    const light = this.evaluateDecls(className, decls, "light", own);
+  resultsFor(className, decls, scheme, own, placeholder) {
+    if (scheme !== void 0) return [{ result: this.evaluateDecls(className, decls, scheme, own, placeholder).result }];
+    const light = this.evaluateDecls(className, decls, "light", own, placeholder);
     if (!light.dependsOnScheme) return [{ result: light.result }];
-    const dark = this.evaluateDecls(className, decls, "dark", own);
+    const dark = this.evaluateDecls(className, decls, "dark", own, placeholder);
     if (JSON.stringify(light.result) === JSON.stringify(dark.result)) return [{ result: light.result }];
     return [
       { scheme: "light", result: light.result },
       { scheme: "dark", result: dark.result }
     ];
   }
-  evaluateDecls(className, decls, scheme, own) {
+  evaluateDecls(className, decls, scheme, own, placeholder) {
     let dependsOnScheme = false;
     const lookup = (name) => {
       const mine = own.get(name);
@@ -309,25 +333,35 @@ var Converter = class {
       if (defs !== void 0) {
         if (defs.some((def) => def.scheme !== void 0)) dependsOnScheme = true;
         const applicable = defs.filter((def) => def.scheme === void 0 || def.scheme === scheme);
-        const best = applicable.reduce((a, b) => a === void 0 || b.rank > a.rank || b.rank === a.rank && b.seq > a.seq ? b : a, void 0);
+        const best = applicable.reduce(
+          (a, b) => a === void 0 || b.rank > a.rank || b.rank === a.rank && (b.spec > a.spec || b.spec === a.spec && b.seq > a.seq) ? b : a,
+          void 0
+        );
         if (best !== void 0) return { value: best.value, source: "theme" };
       }
       const fallback = this.propertyDefaults.get(name);
       return fallback === void 0 ? void 0 : { value: fallback, source: "default" };
     };
     const result = emptyResult();
-    for (const decl of decls) convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
+    for (const decl of decls) {
+      if (placeholder) {
+        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
+        else this.report(className, decl.property, `::placeholder only supports color on native (not ${decl.property})`);
+      } else {
+        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
+      }
+    }
     return { result, dependsOnScheme };
   }
   // --- Output --------------------------------------------------------------------------------------------------------------
-  /** Orders the rules by layer, then source (the light and dark twins of one rule share a place), and groups them by class. */
+  /** Orders the rules by layer, W3C specificity, then source (the light and dark twins of one rule share a place), and groups them by class. */
   table() {
-    const sorted = [...this.pending].sort((a, b) => a.rank - b.rank || a.seq - b.seq);
+    const sorted = [...this.pending].sort((a, b) => a.rank - b.rank || a.spec - b.spec || a.seq - b.seq);
     const classes = /* @__PURE__ */ new Map();
     let order = 0;
     let last = "";
-    for (const { className, rank, seq, rule } of sorted) {
-      const key = `${rank}:${seq}`;
+    for (const { className, rank, spec, seq, rule } of sorted) {
+      const key = `${rank}:${spec}:${seq}`;
       if (key !== last) order++;
       last = key;
       const rules = classes.get(className) ?? [];

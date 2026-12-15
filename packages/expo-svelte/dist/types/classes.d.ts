@@ -21,6 +21,10 @@ export type ClassProps = {
  * `defer` leaves them in the result as a `fontRelative` key instead (the lowered HTML elements, whose font size is the one they inherit: the host works them out, `fabric/text-inherit.ts`).
  */
 export type ClassResolver = (className: string, style?: unknown, defer?: boolean) => unknown;
+export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";
+export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown>>>;
+export declare function attachStateStyles(style: object, states: StateStyleMap): void;
+export declare function stateStylesOf(style: unknown): StateStyleMap | undefined;
 /** Registers the resolver every component's `class` goes through; `undefined` removes it. One at a time: the last one registered is used. */
 export declare function setClassResolver(next: ClassResolver | undefined): void;
 /** A class value as one space-separated string, the way Svelte joins `class` on a DOM element (clsx: a falsy value, `0` included, adds nothing). */

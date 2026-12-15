@@ -72,12 +72,20 @@ export function runesOption(filename: string, enabled: boolean = runesDefaultEna
 }
 
 /**
- * Whether the Metro transformer lowers the HTML elements of `filename` (`<div>`, `<button>`, `<input>`, ... to native components, `lower-html.ts`): the app's own files do, the
- * `.mobile.svelte` ones and the shared components of `src/lib` alike, and a package of the app's workspace (linked from outside `node_modules`) too. A library below `node_modules`
- * keeps its markup as written, and the library's own components are written with the host tags. The web build never lowers (it does not load `lower.ts`), so a file still means HTML there.
+ * Whether the native transformer lowers HTML/SVG elements of `filename` (`<div>`, `<button>`, `<svg>`, ... to native components, `lower-html.ts`):
+ * the app's own files (`.mobile.svelte` and shared components under `src/lib`) and workspace packages linked outside `node_modules` always lower.
+ * Third-party packages under `node_modules` stay untouched unless explicitly listed in `lowerPackages` (e.g. `["@lucide/svelte"]`), and this library's
+ * own components are written with host tags directly. The web build never lowers, so a file keeps HTML semantics in the browser.
  */
-export function lowersHtml(filename: string): boolean {
-  return !IN_NODE_MODULES.test(filename) && !isLibrarySource(filename);
+export function lowersHtml(filename: string, lowerPackages?: readonly string[]): boolean {
+  if (isLibrarySource(filename)) return false;
+  if (!IN_NODE_MODULES.test(filename)) return true;
+  if (!lowerPackages || lowerPackages.length === 0) return false;
+  const normalized = filename.replaceAll("\\", "/");
+  const idx = normalized.lastIndexOf("/node_modules/");
+  if (idx === -1) return false;
+  const tail = normalized.slice(idx + "/node_modules/".length);
+  return lowerPackages.some((pkg) => tail === pkg || tail.startsWith(`${pkg}/`));
 }
 
 /** The renderer module the compiler's `experimental.customRenderer` names: what turns Svelte's DOM calls into host-node calls. */
