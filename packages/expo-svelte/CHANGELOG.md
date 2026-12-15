@@ -4,6 +4,21 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.16 - 2026-12-15
+
+### Added
+
+- **Built-in, opt-in `expo-svelte/react` (`sveltify`, `<ReactView>`).** Mount React Native libraries that depend on custom reconcilers, hooks, or Context — such as `@shopify/react-native-skia` and `react-native-webgpu` — directly inside Svelte 5 screens with full TypeScript prop, discriminated-union, and `ref` inference. Runs a lightweight React 19 reconciler straight against `expo-svelte`'s `NativeNode` tree on iOS/Android (single Yoga tree, transparent `native-slot` flattening, React Context across Svelte boundaries via portals, zero-wrapper direct nesting for secondary reconcilers) and `react-dom` on web, with zero bundle or runtime cost unless imported. Documented in `/docs/react-components`.
+- **Compile-time `react-native` named-import tree-shaker.** Rewrites ESM named imports, re-exports, CJS destructuring, and inline `require("react-native").Prop` reads to deep React Native subpaths at bundle time, stripping the `react-native/index.js` barrel from third-party libraries.
+
+### Changed
+
+- **Zero consumer pnpm patches & unvendored core native dependencies.** Eliminated both the `@sveltejs/kit` patch (replaced by runtime route filtering in `expoSvelte()` with dual mobile route filename support) and the `expo-modules-core` patch, and moved `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` from `vendor/` to direct dependencies with transitive Android/iOS autolinking.
+
+### Fixed
+
+- **React Fabric ref & layout interoperability.** Added `__internalInstanceHandle`, `__nativeTag`, `unstable_getBoundingClientRect`, and `getNodeFromInternalInstanceHandle` on host handles, synchronous Fabric commit flushing in `resetAfterCommit` (so Reanimated `useAnimatedRef` and `getBoundingClientRect()` see live shadow nodes immediately), JSX-style whitespace stripping in pure React element children, an Android headless `ImageLoader` shim, and `-Wno-deprecated-declarations` CMake flags for `react-native-quick-base64` under React Native 0.89.
+
 ## 0.4.0-rc.15 - 2026-12-14
 
 ### Changed

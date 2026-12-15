@@ -18,7 +18,7 @@ What `expo-svelte init` writes, file by file, and the options of the Vite, Metro
 		"check-setup": "expo-svelte doctor"
 	},
 	"dependencies": {
-		"expo-svelte": "0.4.0-rc.15",
+		"expo-svelte": "0.4.0-rc.16",
 		"expo": "59.0.1",
 		"expo-constants": "59.0.0",
 		"react": "19.3.1",
