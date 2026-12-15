@@ -60,14 +60,14 @@ describe("the manifest holds nothing that only resolves inside this repository",
     expect([existsSync(join(root, "dist/node/expo.cjs")), existsSync(join(root, "src/expo.ts"))]).toEqual([true, true]);
   });
 
-  // React Native's autolinking links a native module only from the app's own dependencies, so a native package an app installs itself would be a required peer. There is none: the library carries every
-  // native package it needs (vendor/, below), and SvelteKit and Vite are the optional peers an app may leave out.
-  test("no native package is a peer to install: SvelteKit and Vite are the optional peers, and the ones the library carries are neither peers nor dependencies", () => {
-    for (const name of ["react-native-svg", "hermes-intl", "react-native-quick-crypto", "react-native-quick-base64"]) {
-      expect([name, manifest.peerDependencies[name], manifest.peerDependenciesMeta?.[name], manifest.dependencies[name]]).toEqual([name, undefined, undefined, undefined]);
+  test("optional peers are SvelteKit, Vite, Tailwind, and Babel; all six unpatched core native libs are direct dependencies", () => {
+    for (const name of ["react-native-svg", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"]) {
+      expect([name, Boolean(manifest.dependencies[name]), manifest.peerDependencies[name]]).toEqual([name, true, undefined]);
     }
-    expect(manifest.peerDependenciesMeta?.["@sveltejs/kit"]).toEqual({ optional: true });
-    expect(manifest.peerDependenciesMeta?.vite).toEqual({ optional: true });
+    for (const name of ["@sveltejs/kit", "vite", "tailwindcss", "@babel/core"]) {
+      expect([name, manifest.peerDependenciesMeta?.[name]]).toEqual([name, { optional: true }]);
+    }
+    expect(manifest.peerDependencies["expo-crypto"]).toBeUndefined();
   });
 
   test("the vendored packages are no peer, no dependency and no development dependency: an app's package.json lists the library and nothing beside it", () => {
@@ -78,9 +78,9 @@ describe("the manifest holds nothing that only resolves inside this repository",
 
   // Their own JavaScript dependencies are the package's: a copy under `vendor/` finds what it imports from where the package is (the library's dependencies, which a package manager installs beside it), not in an app's
   // package.json. The Worklets Babel plugin needs `@babel/core` of Metro's own (a peer, optional: the app has it), and requires two Babel packages its manifest does not list.
-  test("the packages the library carries have the dependencies of their own that their JavaScript imports, as dependencies of the library (Worklets' plugin, svg, gesture handler and Reanimated)", () => {
+  test("the packages the library carries have the dependencies of their own that their JavaScript imports, as dependencies of the library (Worklets' plugin, gesture handler and Reanimated)", () => {
     const own = (name: string) => (JSON.parse(readFileSync(join(root, "vendor", name, "package.json"), "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {};
-    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets", "react-native-svg"]) {
+    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"]) {
       // Types only (`@types/*`) are not needed to run, and what the library already has is the library's version.
       for (const [dependency, range] of Object.entries(own(name)).filter(([dependency]) => !dependency.startsWith("@types/"))) {
         expect([name, dependency, manifest.dependencies[dependency] !== undefined]).toEqual([name, dependency, true]);
@@ -178,7 +178,7 @@ describe("what `files` packs", () => {
       "native/svelte-core/ios/screens/Views/SvelteStackView.mm",
     ])
       expect([path, listed.includes(path)]).toEqual([path, true]);
-    expect(listed.some((path) => path.startsWith("patches/"))).toBe(true);
+    expect(listed.some((path) => path.startsWith("patches/"))).toBe(false);
     for (const project of config.android.projects) expect(listed.some((path) => path.startsWith(`${project.path}/src/main/`))).toBe(true);
     for (const target of entryFiles) expect([target, listed.includes(relative(".", target))]).toEqual([target, true]);
   });
@@ -193,30 +193,7 @@ describe("what `files` packs", () => {
     expect(listed.filter((path) => path.endsWith(".md") && !path.startsWith("vendor/")).sort()).toEqual(["CHANGELOG.md", "README.md", "REFERENCE.md"]);
   });
 
-  test("it holds the vendored packages whole, each with the license and the VENDOR.md that came with the copy (VENDORING.md)", () => {
-    for (const name of ["react-native-mmkv", "react-native-nitro-modules"]) {
-      // What the library's `imports` map points at (`#vendor/<name>`): the source Metro bundles and the declarations the type checker reads.
-      for (const file of ["LICENSE", "VENDOR.md", "package.json", "android/build.gradle", "android/CMakeLists.txt", "react-native.config.js", "src/index.ts", name === "react-native-mmkv" ? "lib/index.d.ts" : "lib/typescript/index.d.ts"])
-        expect([`vendor/${name}/${file}`, listed.includes(`vendor/${name}/${file}`)]).toEqual([`vendor/${name}/${file}`, true]);
-      expect([name, listed.some((path) => path.startsWith(`vendor/${name}/cpp/`)), listed.some((path) => path.startsWith(`vendor/${name}/android/src/main/`))]).toEqual([name, true, true]);
-    }
-    // The generated code of MMKV (Nitro's codegen output, which the app does not run), the podspecs and the Swift of both, and Nitro's own iOS sources.
-    for (const path of [
-      "vendor/react-native-mmkv/NitroMmkv.podspec",
-      "vendor/react-native-mmkv/nitro.json",
-      "vendor/react-native-mmkv/nitrogen/generated/android/NitroMmkv+autolinking.cmake",
-      "vendor/react-native-mmkv/nitrogen/generated/android/NitroMmkv+autolinking.gradle",
-      "vendor/react-native-mmkv/nitrogen/generated/ios/NitroMmkv+autolinking.rb",
-      "vendor/react-native-mmkv/ios/HybridMMKVPlatformContext.swift",
-      "vendor/react-native-mmkv/android/src/main/java/com/margelo/nitro/mmkv/NitroMmkvPackage.java",
-      "vendor/react-native-nitro-modules/NitroModules.podspec",
-      "vendor/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt",
-      "vendor/react-native-nitro-modules/apple/core/core/HybridObject.swift",
-    ])
-      expect([path, listed.includes(path)]).toEqual([path, true]);
-  });
-
-  test("it holds the other vendored packages whole too: the sources Metro bundles, the declarations, the native projects and podspecs, the Worklets plugin, and none of what the copies leave out", () => {
+  test("it holds the patched core vendored packages whole (gesture handler, Reanimated, Worklets), and none of the unvendored packages", () => {
     for (const path of [
       "vendor/react-native-gesture-handler/src/index.ts",
       "vendor/react-native-gesture-handler/src/handlers/gestures/gestureObjects.ts",
@@ -246,28 +223,23 @@ describe("what `files` packs", () => {
       "vendor/react-native-worklets/android/build.gradle.kts",
       "vendor/react-native-worklets/android/src/main/java/com/swmansion/worklets/WorkletsPackage.kt",
       "vendor/react-native-worklets/RNWorklets.podspec",
-      "vendor/react-native-svg/src/index.ts",
-      "vendor/react-native-svg/src/lib/extract/extractProps.ts",
-      "vendor/react-native-svg/lib/typescript/index.d.ts",
-      "vendor/react-native-svg/android/build.gradle",
-      "vendor/react-native-svg/android/src/main/jni/CMakeLists.txt",
-      "vendor/react-native-svg/android/src/main/java/com/horcrux/svg/SvgPackage.java",
-      "vendor/react-native-svg/apple/Elements/RNSVGSvgView.mm",
-      "vendor/react-native-svg/RNSVG.podspec",
     ])
       expect([path, listed.includes(path)]).toEqual([path, true]);
-    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets", "react-native-svg"]) {
+    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"]) {
       for (const file of ["LICENSE", "VENDOR.md", "package.json"]) expect([`vendor/${name}/${file}`, listed.includes(`vendor/${name}/${file}`)]).toEqual([`vendor/${name}/${file}`, true]);
       // What `scripts/vendor.ts` leaves out of each copy (VENDOR.md says so): the source maps, the CommonJS builds, the Windows projects, the Gradle wrapper.
       expect([name, listed.filter((path) => path.startsWith(`vendor/${name}/`) && (path.endsWith(".map") || path.includes("/lib/commonjs/") || path.includes("/windows/") || path.includes("/gradle/wrapper/") || /\/gradlew(?:\.bat)?$/.test(path)))]).toEqual([name, []]);
     }
+    for (const unvendored of ["hermes-intl", "react-native-quick-crypto", "react-native-quick-base64", "react-native-mmkv", "react-native-nitro-modules", "react-native-svg"]) {
+      expect([unvendored, listed.some((path) => path.startsWith(`vendor/${unvendored}/`))]).toEqual([unvendored, false]);
+    }
     // The patches are applied to the copies when the library is written; the files are packed too, beside them (`vendor-patches/<name>/`: VENDOR.md lists each with its sha256).
     expect(listed.filter((path) => path.startsWith("vendor-patches/react-native-reanimated/")).length).toBe(4);
-    expect(listed.some((path) => /^patches\/react-native-(?:gesture-handler|reanimated|worklets)@/.test(path))).toBe(false);
+    expect(listed.some((path) => /^patches\//.test(path))).toBe(false);
   });
 
   test("the vendored LICENSE and VENDOR.md are the copy's own files, not the package's: the package's LICENSE is still the repository's", () => {
-    expect(read("vendor/react-native-mmkv/LICENSE")).not.toBe(read("LICENSE"));
+    expect(read("vendor/react-native-reanimated/LICENSE")).not.toBe(read("LICENSE"));
     expect(read("LICENSE")).toBe(readFileSync(resolve(root, "../../LICENSE"), "utf8"));
     for (const name of vendoredNames) expect(read(`vendor/${name}/VENDOR.md`)).toStartWith(`# ${name} `);
   });

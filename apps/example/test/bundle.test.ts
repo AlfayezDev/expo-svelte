@@ -80,9 +80,15 @@ for (const platform of ["android", "ios"] as const) {
       // so Metro bundles them. Their import of `react-native` is the library's lite shim (`LITE_ORIGINS`): the index that lists every component of React Native (and the 238 modules it brings) is not in
       // the bundle. They, quick-crypto's base64 module and the Nitro runtime are the library's own copies (`vendor/`, VENDORING.md), whoever imports them, and the app has no original of any: not even
       // `react-native-quick-base64`, which a package manager installs for the Buffer package's dependency on it.
-      for (const name of ["react-native-quick-crypto", "react-native-quick-base64", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-gesture-handler", "react-native-worklets", "react-native-reanimated", "react-native-svg"]) {
+      // The patched engine libraries (gesture handler, Worklets, Reanimated) are vendored copies (`vendor/`); no original in `node_modules/` is bundled beside them.
+      for (const name of ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"]) {
         expect([name, modules.some((module) => module.includes(`packages/expo-svelte/vendor/${name}/`))]).toEqual([name, true]);
         expect([name, modules.filter((module) => module.includes(`node_modules/${name}/`))]).toEqual([name, []]);
+      }
+      // Core native dependencies (hermes-intl, MMKV, Nitro, SVG) and optional quick-crypto (installed by this app) resolve from `node_modules/` (unvendored).
+      for (const name of ["react-native-quick-crypto", "react-native-quick-base64", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-svg"]) {
+        expect([name, modules.some((module) => module.includes(`node_modules/${name}/`))]).toEqual([name, true]);
+        expect([name, modules.filter((module) => module.includes(`packages/expo-svelte/vendor/${name}/`))]).toEqual([name, []]);
       }
       // The native view libraries are the library's own copies, turned on in `libraries` of app.config.ts, and this app installs none of them. The components mount their native views by name and import
       // none of their JavaScript, so no copy is in the bundle either; `createVideoPlayer` requires expo-video by name, and the app did not turn that one on (no screen uses it), so the name is the

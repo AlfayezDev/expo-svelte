@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AutolinkingConfig, deferNitroLibraries } from "../../src/autolinking.ts";
-import { alwaysLinkedPackages, collisionMessage, declaredVendored, linkVendored, optionalPackages, VendoredCollision, type VendoredPackage, vendoredDependency, vendoredNames, vendoredPackages, vendoredRoot } from "../../src/vendored.ts";
+import { alwaysLinkedPackages, collisionMessage, declaredVendored, linkVendored, optionalPackages, VendoredCollision, vendoredDependency, vendoredNames, vendoredPackages, vendoredRoot } from "../../src/vendored.ts";
 import { withPlugins } from "@expo/config-plugins";
 import expoPlugin, { assertNoVendoredOriginals } from "../../src/expo.ts";
 import { createProject } from "../support/project.ts";
@@ -133,23 +133,13 @@ describe("the entries the library adds are the ones Expo's autolinking prints fo
   });
 
   test("the list is what vendor/ holds, and what the library no longer asks an app to install", () => {
-    expect(alwaysNames).toEqual(expect.arrayContaining(["react-native-nitro-modules", "react-native-mmkv", "react-native-gesture-handler", "react-native-reanimated", "react-native-worklets", "react-native-svg"]));
+    expect(alwaysNames).toEqual(["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"]);
     // The directories of vendor/: a package, or a scope that holds packages.
     const vendorDirectory = resolve(import.meta.dirname, "../../vendor");
     const held = readdirSync(vendorDirectory).flatMap((entry) => (entry.startsWith("@") ? readdirSync(join(vendorDirectory, entry)).map((name) => `${entry}/${name}`) : [entry]));
     expect(held.sort()).toEqual([...vendoredNames].sort());
     const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../package.json"), "utf8")) as { peerDependencies: Record<string, string>; devDependencies: Record<string, string> };
     for (const name of vendoredNames) expect([name, name in manifest.peerDependencies, name in manifest.devDependencies]).toEqual([name, false, false]);
-  });
-});
-
-describe("the registry can say what the entries of every kind of package have", () => {
-  // A codegen library name from package.json or, failing that, from the `react { }` block of build.gradle (or the registry's own `libraryName`), a view library's component descriptors, svg's CMake file and
-  // a pure C++ TurboModule's CMake module are all in the real copies, so the entries the registry builds for them are compared with Expo's output above; this is the one precedence that needs a pair of fields.
-  test("a package whose manifest has a codegen name uses it even when build.gradle names another library (Nitro's: NitroModulesSpec, not NitroModules)", () => {
-    const entry = vendoredDependency(vendoredPackages.find((vendored) => vendored.name === "react-native-nitro-modules") as VendoredPackage, "android")?.platforms.android as { libraryName: string };
-    expect(entry.libraryName).toBe("NitroModulesSpec");
-    expect(readFileSync(join(vendoredRoot("react-native-nitro-modules"), "android/build.gradle"), "utf8")).toContain('libraryName = "NitroModules"');
   });
 });
 
@@ -191,7 +181,7 @@ describe("linkVendored", () => {
     for (const platform of ["android", "ios"] as const) {
       // The packages Expo printed an entry for (`installed` reads it): the optional Expo modules have none, and are refused by name all the same (`declaredVendored`, tested below).
       const printed = vendoredNames.filter((name) => reference(platform)[name] !== undefined);
-      const cases = [...printed.map((name) => [[name], [name]] as const), [["react-native-nitro-modules", "react-native-mmkv"], ["react-native-nitro-modules", "react-native-mmkv"]] as const, [["react-native-reanimated", "react-native-worklets", "react-native-gesture-handler", "react-native-svg"], ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated", "react-native-svg"]] as const];
+      const cases = [...printed.map((name) => [[name], [name]] as const), [["react-native-reanimated", "react-native-worklets", "react-native-gesture-handler"], ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"]] as const];
       for (const [declared, expected] of cases) {
         const root = app(Object.fromEntries(declared.map((name) => [name, "*"])));
         const config = { root, dependencies: Object.fromEntries(declared.map((name) => [name, installed(name, platform, `/app/node_modules/${name}`)])) };
@@ -205,8 +195,8 @@ describe("linkVendored", () => {
   });
 
   test("the refusal is said the same way by the plugin, the doctor and the command: the library includes it, remove it from the app's dependencies", () => {
-    expect(collisionMessage(["react-native-mmkv"])).toStartWith("expo-svelte includes react-native-mmkv 4.3.2; remove it from the app's dependencies (package.json)");
-    expect(collisionMessage(["react-native-nitro-modules", "react-native-mmkv"])).toContain("includes react-native-nitro-modules 0.37.2 and react-native-mmkv 4.3.2; remove them from");
+    expect(collisionMessage(["react-native-gesture-handler"])).toStartWith("expo-svelte includes react-native-gesture-handler 3.5.1; remove it from the app's dependencies (package.json)");
+    expect(collisionMessage(["react-native-gesture-handler", "react-native-worklets"])).toContain("includes react-native-gesture-handler 3.5.1 and react-native-worklets 0.14.1; remove them from");
     expect(collisionMessage(["react-native-reanimated"])).toStartWith("expo-svelte includes react-native-reanimated 4.8.1; remove it from the app's dependencies (package.json) and any `patchedDependencies` entry for it (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again.");
   });
 
@@ -220,12 +210,12 @@ describe("linkVendored", () => {
   });
 
   test("an app that declares an original the autolinking did not find (excluded, say) is not refused here: the plugin and the doctor refuse it from package.json", () => {
-    const root = app({ "react-native-mmkv": "*" });
+    const root = app({ "react-native-reanimated": "*" });
     expect(() => linkVendored({ root, dependencies: {} }, "android")).not.toThrow();
   });
 
   test("an entry that is already the copy's (a second pass) is not an original, even for an app that lists the package", () => {
-    const root = app({ "react-native-mmkv": "*" });
+    const root = app({ "react-native-reanimated": "*" });
     const once = linkVendored({ root, dependencies: {} }, "ios");
     expect(() => linkVendored(once, "ios")).not.toThrow();
   });
@@ -233,9 +223,9 @@ describe("linkVendored", () => {
 
 describe("what the app lists", () => {
   test("declaredVendored reads dependencies, devDependencies and optionalDependencies, and only the vendored names", () => {
-    const project = createProject({ "package.json": JSON.stringify({ dependencies: { "react-native-mmkv": "4.3.2", react: "*" }, devDependencies: { "react-native-nitro-modules": "*" }, optionalDependencies: { "react-native-mmkv-storage": "*" } }) }, "vendored-declared-");
+    const project = createProject({ "package.json": JSON.stringify({ dependencies: { "react-native-reanimated": "4.8.1", react: "*" }, devDependencies: { "react-native-worklets": "*" }, optionalDependencies: { "react-native-mmkv-storage": "*" } }) }, "vendored-declared-");
     projects.push(project);
-    expect(declaredVendored(project.directory).sort()).toEqual(["react-native-mmkv", "react-native-nitro-modules"]);
+    expect(declaredVendored(project.directory).sort()).toEqual(["react-native-reanimated", "react-native-worklets"]);
     expect(declaredVendored(join(project.directory, "nowhere"))).toEqual([]);
     mkdirSync(join(project.directory, "empty"));
     expect(declaredVendored(join(project.directory, "empty"))).toEqual([]);
@@ -243,8 +233,8 @@ describe("what the app lists", () => {
   });
 
   test("the config plugin's check stops the prebuild with the message, for an app that lists one, and lets another through", () => {
-    expect(() => assertNoVendoredOriginals(app({ "react-native-mmkv": "4.3.2" }))).toThrow(collisionMessage(["react-native-mmkv"]));
-    expect(() => assertNoVendoredOriginals(app({ "react-native-nitro-modules": "0.37.2", "react-native-mmkv": "4.3.2" }))).toThrow("includes react-native-nitro-modules 0.37.2 and react-native-mmkv 4.3.2");
+    expect(() => assertNoVendoredOriginals(app({ "react-native-reanimated": "4.8.1" }))).toThrow(collisionMessage(["react-native-reanimated"]));
+    expect(() => assertNoVendoredOriginals(app({ "react-native-gesture-handler": "3.5.1", "react-native-worklets": "0.14.1" }))).toThrow("includes react-native-gesture-handler 3.5.1 and react-native-worklets 0.14.1");
     expect(() => assertNoVendoredOriginals(app({ "react-native-get-random-values": "2.0.0", "react-native-mmkv-storage": "1.0.0" }))).not.toThrow();
   });
 });
@@ -253,28 +243,30 @@ describe("with the Nitro libraries deferred (Android)", () => {
   const nitroPeers = (): AutolinkingConfig => ({
     root: "/app",
     dependencies: {
+      "react-native-nitro-modules": installed("react-native-nitro-modules", "android", "/app/node_modules/react-native-nitro-modules") as never,
+      "react-native-mmkv": installed("react-native-mmkv", "android", "/app/node_modules/react-native-mmkv") as never,
       "react-native-quick-crypto": { root: "/app/node_modules/react-native-quick-crypto", name: "react-native-quick-crypto", platforms: { android: { sourceDir: "/app/node_modules/react-native-quick-crypto/android", packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" } } },
     },
   });
   const androidOf = (config: AutolinkingConfig, name: string) => (config.dependencies?.[name]?.platforms?.android ?? {}) as { packageInstance?: string; sourceDir?: string; libraryName?: string };
   const instance = (config: AutolinkingConfig, name: string) => androidOf(config, name).packageInstance;
 
-  test("the vendored entries are matched by the relinking as the installed ones were: MMKV is deferred, Nitro's package is gated, quick-crypto's is deferred too", () => {
+  test("the installed Nitro entries are deferred while vendored packages are linked: MMKV is deferred, Nitro's package is gated, quick-crypto's is deferred too", () => {
     const relinked = deferNitroLibraries(linkVendored(nitroPeers(), "android"));
     expect(instance(relinked, "react-native-mmkv")).toBe('new DeferredNitroPackage("NitroMmkv")');
     expect(instance(relinked, "react-native-nitro-modules")).toBe("new NitroGate(new com.margelo.nitro.NitroModulesPackage())");
     expect(instance(relinked, "react-native-quick-crypto")).toBe('new DeferredNitroPackage("QuickCrypto")');
-    // The paths are still the copy's.
-    expect(androidOf(relinked, "react-native-mmkv").sourceDir).toBe(join(vendoredRoot("react-native-mmkv"), "android"));
+    expect(androidOf(relinked, "react-native-mmkv").sourceDir).toBe("/app/node_modules/react-native-mmkv/android");
     expect(androidOf(relinked, "react-native-nitro-modules").libraryName).toBe("NitroModulesSpec");
   });
 
-  test("the same when the originals were in the config and got replaced", () => {
+  test("the same when vendored originals were in the config and got replaced", () => {
     const config = nitroPeers();
     for (const name of alwaysNames) config.dependencies = { ...config.dependencies, [name]: installed(name, "android", `/app/node_modules/${name}`) as never };
     const relinked = deferNitroLibraries(linkVendored(config, "android"));
     expect(instance(relinked, "react-native-mmkv")).toBe('new DeferredNitroPackage("NitroMmkv")');
     expect(instance(relinked, "react-native-nitro-modules")).toStartWith("new NitroGate(");
+    expect(relinked.dependencies?.["react-native-reanimated"]?.root).toBe(vendoredRoot("react-native-reanimated"));
   });
 });
 
@@ -290,13 +282,22 @@ describe("the commands", () => {
   for (const [name, cli] of [["expo-svelte", sources], ["the shipped dist/node/cli.js (what settings.gradle and the Podfile run)", built]] as const) {
     describe.skipIf(!node)(name, () => {
       test("android-autolinking prints the config with the vendored packages linked from the library and the Nitro libraries deferred", () => {
-        const result = run(cli, "android-autolinking", ...printing({ root: app(), dependencies: { "react-native-get-random-values": other("android") }, project: { android: { packageName: "io.example.app" } } }));
+        const result = run(cli, "android-autolinking", ...printing({
+          root: app(),
+          dependencies: {
+            "react-native-get-random-values": other("android"),
+            "react-native-nitro-modules": installed("react-native-nitro-modules", "android", "/app/node_modules/react-native-nitro-modules"),
+            "react-native-mmkv": installed("react-native-mmkv", "android", "/app/node_modules/react-native-mmkv"),
+          },
+          project: { android: { packageName: "io.example.app" } },
+        }));
         expect(result.exitCode).toBe(0);
         const printed = entries(result);
-        expect(Object.keys(printed.dependencies ?? {})).toEqual(["react-native-get-random-values", ...alwaysNames].sort());
-        const mmkv = printed.dependencies?.["react-native-mmkv"] as { root: string; platforms: { android: { sourceDir: string; packageInstance: string } } };
-        expect(mmkv.root).toBe(vendoredRoot("react-native-mmkv"));
-        expect(mmkv.platforms.android.sourceDir).toBe(join(vendoredRoot("react-native-mmkv"), "android"));
+        expect(Object.keys(printed.dependencies ?? {})).toEqual(["react-native-get-random-values", "react-native-mmkv", "react-native-nitro-modules", ...alwaysNames].sort());
+        const reanimated = printed.dependencies?.["react-native-reanimated"] as { root: string; platforms: { android: { sourceDir: string } } };
+        expect(reanimated.root).toBe(vendoredRoot("react-native-reanimated"));
+        expect(reanimated.platforms.android.sourceDir).toBe(join(vendoredRoot("react-native-reanimated"), "android"));
+        const mmkv = printed.dependencies?.["react-native-mmkv"] as { platforms: { android: { packageInstance: string } } };
         expect(mmkv.platforms.android.packageInstance).toBe('new DeferredNitroPackage("NitroMmkv")');
         expect(printed.project).toEqual({ android: { packageName: "io.example.app" } });
       });
@@ -308,19 +309,17 @@ describe("the commands", () => {
         const printed = entries(result);
         expect(Object.keys(printed.dependencies ?? {})).toEqual(["react-native-get-random-values", ...alwaysNames].sort());
         for (const name of alwaysNames) expect(printed.dependencies?.[name], name).toEqual(withRoot(reference("ios")[name], vendoredRoot(name)) as never);
-        expect(printed.dependencies?.["react-native-mmkv"]).toEqual(withRoot(reference("ios")["react-native-mmkv"], vendoredRoot("react-native-mmkv")) as never);
-        expect(printed.dependencies?.["react-native-nitro-modules"]).toEqual(withRoot(reference("ios")["react-native-nitro-modules"], vendoredRoot("react-native-nitro-modules")) as never);
         expect(printed.dependencies?.["react-native-get-random-values"]).toEqual(config.dependencies["react-native-get-random-values"] as never);
         expect({ ...printed, dependencies: undefined }).toEqual({ ...config, dependencies: undefined } as never);
       });
 
       test("an app that lists an original is refused by both: exit status 1, the message on standard error, no config on standard output", () => {
-        const root = app({ "react-native-mmkv": "4.3.2" });
+        const root = app({ "react-native-reanimated": "4.8.1" });
         for (const command of ["android-autolinking", "ios-autolinking"] as const) {
           const platform = command === "android-autolinking" ? "android" : "ios";
-          const result = run(cli, command, ...printing({ root, dependencies: { "react-native-mmkv": installed("react-native-mmkv", platform, "/app/node_modules/react-native-mmkv") } }));
+          const result = run(cli, command, ...printing({ root, dependencies: { "react-native-reanimated": installed("react-native-reanimated", platform, "/app/node_modules/react-native-reanimated") } }));
           expect([command, result.exitCode]).toEqual([command, 1]);
-          expect(result.stderr.toString()).toContain(`expo-svelte ${command}: ${collisionMessage(["react-native-mmkv"])}`);
+          expect(result.stderr.toString()).toContain(`expo-svelte ${command}: ${collisionMessage(["react-native-reanimated"])}`);
           expect(result.stdout.toString()).toBe("");
         }
       });
@@ -349,10 +348,10 @@ describe("the config plugin", () => {
 
   test("the prebuild of either platform stops for an app that lists a vendored package, before it writes anything", async () => {
     for (const platform of ["android", "ios"] as const) {
-      const root = app({ "react-native-mmkv": "4.3.2" });
+      const root = app({ "react-native-reanimated": "4.8.1" });
       let refused: unknown;
       try { await prebuild(root, platform); } catch (error) { refused = error; }
-      expect([platform, (refused as Error | undefined)?.message]).toEqual([platform, collisionMessage(["react-native-mmkv"])]);
+      expect([platform, (refused as Error | undefined)?.message]).toEqual([platform, collisionMessage(["react-native-reanimated"])]);
       expect(existsSync(join(root, ".expo-svelte"))).toBe(false);
     }
   });

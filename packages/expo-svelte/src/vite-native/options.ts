@@ -42,7 +42,7 @@ export type ViteNativeOptions = {
   customRoot?: string;
   /** Enable installed I18nManager/Modal live-direction shims (`"auto"` scans `package.json` deps for `src/shims/I18nManager.js`). */
   liveDirection?: boolean | "auto";
-  /** Alias `expo-crypto` onto vendored `react-native-quick-crypto` when `expo-crypto` is not installed (default `true`). */
+  /** Alias `expo-crypto` onto `react-native-quick-crypto` unless `expo-crypto` is installed (default `true`). */
   expoCrypto?: boolean;
   /** Additional public env variables exposed on `process.env` and `$env/static/public`. */
   env?: Record<string, string>;
@@ -265,14 +265,14 @@ function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undef
   return undefined;
 }
 
-function hasInstalledPackage(root: string, name: string): boolean {
-  try {
-    const req = createRequire(join(root, "package.json"));
-    req.resolve(`${name}/package.json`);
-    return true;
-  } catch {
-    return false;
-  }
+function hasDeclaredDependency(root: string, name: string): boolean {
+  const pkg = readPackageJson(root) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+  } | undefined;
+  if (!pkg) return false;
+  return Boolean(pkg.dependencies?.[name] || pkg.devDependencies?.[name] || pkg.optionalDependencies?.[name]);
 }
 
 function parseDotEnvFile(file: string): Record<string, string> {
@@ -337,8 +337,8 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
       ? undefined
       : enabledLibraries(read.options)?.enabled;
 
-  // Auto-shim `expo-crypto` onto vendored quick-crypto when the app does not install expo-crypto itself.
-  const expoCryptoShim = options.expoCrypto === true || (options.expoCrypto !== false && !hasInstalledPackage(root, "expo-crypto"));
+  // Auto-shim `expo-crypto` onto fast C++ `react-native-quick-crypto` unless the app explicitly declares `expo-crypto` in its own `package.json`.
+  const expoCryptoShim = options.expoCrypto === true || (options.expoCrypto !== false && !hasDeclaredDependency(root, "expo-crypto"));
 
   const stubbedPackages = options.stubbedPackages ?? [];
 

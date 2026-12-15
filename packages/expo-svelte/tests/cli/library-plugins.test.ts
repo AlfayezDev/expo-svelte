@@ -139,13 +139,11 @@ describe("collisions", () => {
     expect(() => withLibraries({ ...base, plugins: ["expo-font", ["expo-camera", {}]] } as never, checkLibraries({}))).not.toThrow();
   });
 
-  test("an app that still lists quick-crypto's plugin (or another package the library carries) is refused, and told where `sodiumEnabled` went", () => {
+  test("an app that lists a core package the library carries in `plugins` is refused", () => {
     let refused: unknown;
-    try { withLibraries({ ...base, plugins: [["react-native-quick-crypto", { sodiumEnabled: true }]] } as never, checkLibraries({})); } catch (error) { refused = error; }
+    try { withLibraries({ ...base, plugins: ["react-native-reanimated"] } as never, checkLibraries({})); } catch (error) { refused = error; }
     expect(refused).toBeInstanceOf(LibrariesConfigError);
-    expect((refused as Error).message).toContain("`plugins` lists react-native-quick-crypto, which expo-svelte carries and links itself");
-    expect((refused as Error).message).toContain('["expo-svelte", { sodiumEnabled: true }]');
-    expect(() => withLibraries({ ...base, plugins: ["react-native-reanimated"] } as never, checkLibraries({}))).toThrow("`plugins` lists react-native-reanimated");
+    expect((refused as Error).message).toContain("`plugins` lists react-native-reanimated, which expo-svelte carries and links itself");
   });
 
   test("an app whose package.json lists a library is refused before anything is written, whether the library is on or not", () => {

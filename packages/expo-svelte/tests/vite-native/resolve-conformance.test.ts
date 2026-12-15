@@ -64,7 +64,7 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
 
     const cases: Array<{ label: string; origin: string; spec: string; expected: string; fakeReal?: string }> = [
       { label: "LITE_ORIGINS react-native", origin: "/app/node_modules/expo-file-system/build/index.js", spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
-      { label: "vendored react-native-svg react-native", origin: resolve(sourceFile("../vendor/react-native-svg/src/index.ts")), spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
+      { label: "react-native-svg react-native", origin: "/app/node_modules/react-native-svg/src/index.ts", spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
       { label: "esm-env", origin: "/app/src/a.ts", spec: "esm-env", expected: sourceFile("environment.ts") },
       { label: "svelte/reactivity/window", origin: "/app/src/a.svelte", spec: "svelte/reactivity/window", expected: sourceFile("reactivity-window.ts") },
       { label: "$app/navigation", origin: "/app/src/a.svelte", spec: "$app/navigation", expected: sourceFile("kit/navigation.ts") },
@@ -116,6 +116,16 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
     const { plugin } = createNativeResolvePlugin(opts);
     expect(await viteResolve(plugin, "$env/static/public", join(qaRoot, "src/a.ts"))).toBe(VIRTUAL_ENV_PUBLIC);
     expect(await viteResolve(plugin, "expo-svelte/routes", join(qaRoot, "src/a.ts"))).toBe(VIRTUAL_ROUTES);
+
+    // `crypto` / `node:crypto` resolve to `react-native-quick-crypto` via `expo-svelte`'s direct dependency,
+    // and `expo-crypto` shims onto `react-native-quick-crypto` when the app doesn't install `expo-crypto`.
+    const nodeCrypto = await viteResolve(plugin, "node:crypto", join(qaRoot, "src/a.ts"));
+    expect(nodeCrypto).toContain("react-native-quick-crypto");
+    const exampleRoot = resolve(import.meta.dirname, "../../../../apps/example");
+    const exampleOpts = resolveNativeOptions({ root: exampleRoot, platform: "android", dev: false });
+    expect(exampleOpts.expoCryptoShim).toBe(true);
+    const { plugin: examplePlugin } = createNativeResolvePlugin(exampleOpts);
+    expect(await viteResolve(examplePlugin, "expo-crypto", join(exampleRoot, "src/a.ts"))).toBe("\0expo-svelte:expo-crypto");
 
     const loadHook = typeof plugin.load === "function" ? plugin.load : plugin.load?.handler;
     const envCode = await (loadHook as (id: string) => Promise<string>).call({}, VIRTUAL_ENV_PUBLIC);

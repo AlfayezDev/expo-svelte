@@ -1,14 +1,8 @@
 # This app's pnpm settings (pnpm reads them from this file; the app is its own workspace root).
-# pnpm cuts the name of a folder of node_modules/.pnpm that is longer than this to `limit - 33` characters and a hash: at 120 the library's folder, `expo-svelte@<version>_..._patch_hash=<hash>`, keeps its "=", which Android's prefab tool cannot take in a path; at 60 the cut is before it.
+# pnpm cuts the name of a folder of node_modules/.pnpm that is longer than this to `limit - 33` characters and a hash: at 120 the library's folder can keep an "=", which Android's prefab tool cannot take in a path; at 60 the cut is before it.
 virtualStoreDirMaxLength: 60
 allowBuilds:
   esbuild: true
-# expo depends on expo-modules-core by range (~59.0.1), so a fresh install takes the newest 59.0.x; the patch below is for 59.0.1 only.
 # Packages of the tool chain ask for @react-native/metro-config by a range or any version: it stays at React Native's version.
 overrides:
-  expo-modules-core: 59.0.1
   "@react-native/metro-config": 0.89.0
-# The library's patches, copied from node_modules/expo-svelte/patches/ into patches/expo-svelte/ (README, "Apply the patches").
-# Only the libraries this app installs; the view libraries' patches (lottie, maps, pdf, video) are declared when the app installs them.
-patchedDependencies:
-  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch

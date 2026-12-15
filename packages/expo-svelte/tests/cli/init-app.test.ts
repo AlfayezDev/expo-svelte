@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { patchFiles } from "../../src/doctor/patches.ts";
 import { createProject } from "../support/project.ts";
-import { patchVersion, peerVersion } from "../support/versions.ts";
+import { peerVersion } from "../support/versions.ts";
 import { fixture, library, readJson, initProjects } from "./support/init-project.ts";
 import { appDependencies, appNames, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
 import { compile } from "svelte/compiler";
@@ -12,8 +12,7 @@ import { collisionMessage, vendoredNames } from "../../src/vendored.ts";
 
 // `expo-svelte init`: what it does to a project `npx sv create` made (tests/cli/fixtures/sv-minimal is what sv 1.3.0 writes for the minimal template with
 // TypeScript, no add-ons and pnpm), and that running it again changes nothing.
-/** The versions init pins that follow the package: the patched expo-modules-core and SvelteKit (`patches/`), and the React Native init writes. */
-const coreVersion = patchVersion("expo-modules-core");
+/** The versions init pins that follow the package: SvelteKit (`peerDependencies`) and React Native (`appDependencies`). */
 const kitVersion = peerVersion("@sveltejs/kit");
 const reactNativeVersion = appDependencies["react-native"] as string;
 const { project, run } = initProjects();
@@ -64,25 +63,19 @@ describe("init in a fresh sv project", () => {
     expect(names).toEqual([...names].sort());
   });
 
-  test("declares pnpm's settings and the patches, copies the patch files and keeps what sv wrote", () => {
+  test("declares pnpm's settings with zero consumer patches and keeps what sv wrote", () => {
     const root = project();
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
     expect(yaml.startsWith("engineStrict: true\nallowBuilds:\n  esbuild: true\n")).toBe(true);
     // pnpm hashes the name of the library's folder (which would keep `_patch_hash=<hash>`, and Android's prefab tool cannot take an "=" in a package path), and a second init leaves it.
     expect(yaml).toContain("\nvirtualStoreDirMaxLength: 60\n");
-    // Both packages that come with another one by a range: the patched expo-modules-core, and the Metro config package, pinned to the React Native version init writes.
-    expect(yaml).toContain(`overrides:\n  expo-modules-core: ${coreVersion}\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
-    const declared = [...yaml.matchAll(/^ {2}"?([^\s":]+(?:@[^\s":]+)*)"?: (patches\/expo-svelte\/\S+)$/gm)].map((match) => match[2] as string);
-    expect(declared).toHaveLength(1);
-    for (const path of declared) expect(existsSync(join(root, path)), path).toBe(true);
-    // Only expo-modules-core needs an app patch; SvelteKit is handled at runtime by expoSvelte() and Svelte by svelte-compiler.ts.
-    expect(declared.map((path) => path.replace("patches/expo-svelte/", "").replace(/@[^@]+\.patch$/, ""))).toEqual(["expo-modules-core"]);
-    expect(yaml).not.toContain("lottie-react-native");
-    // Each patch file is the library's own, byte for byte.
-    for (const patch of patchFiles().filter((entry) => declared.some((path) => path.endsWith(entry.file)))) {
-      expect(readFileSync(join(root, "patches/expo-svelte", patch.file)).equals(readFileSync(patch.path))).toBe(true);
-    }
+    // Only the Metro config package override is written; consumer apps need zero patches.
+    expect(yaml).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
+    expect(yaml).not.toContain("patchedDependencies:");
+    expect(yaml).not.toContain("expo-modules-core");
+    expect(existsSync(join(root, "patches/expo-svelte"))).toBe(false);
+    expect(patchFiles()).toEqual([]);
   });
 
   test("scaffolds Vite-native (no metro.config.cjs), app.json named after the project, peer expoSvelte() in vite.config.ts, first routes and .gitignore", () => {
@@ -292,15 +285,19 @@ describe("init in a project that already has things", () => {
     expect(result.out).toContain("no longer needed");
   });
 
-  test("the view libraries the package carries have no patch for the app to declare: they are patched in the library's own copies (vendor-patches/)", () => {
-    const root = project();
-    run(root);
+  test("consumer apps need no patches (view libraries are patched in vendor-patches/, and legacy expo-modules-core patches warn)", () => {
+    const root = project((dir) => {
+      writeFileSync(join(dir, "pnpm-workspace.yaml"), "patchedDependencies:\n  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch\n");
+    });
+    const result = run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
     for (const name of ["lottie-react-native", "react-native-maps", "react-native-pdf", "react-native-video"]) {
       expect([name, yaml.includes(name)]).toEqual([name, false]);
       expect(patchFiles().some((patch) => patch.package === name)).toBe(false);
     }
-    expect(readdirSync(join(root, "patches/expo-svelte")).filter((file) => /lottie|maps|pdf|video/.test(file))).toEqual([]);
+    expect(result.out).toContain("expo-modules-core@59.0.1");
+    expect(result.out).toContain("no longer needed");
+    expect(existsSync(join(root, "patches/expo-svelte"))).toBe(false);
   });
 
   test("a project on another package manager than pnpm is refused before anything is written", () => {
@@ -334,22 +331,23 @@ describe("init in a project that already has things", () => {
 });
 
 describe("the edit of pnpm-workspace.yaml", () => {
-  const wanted = { allowBuilds: { esbuild: "true" }, overrides: { "expo-modules-core": coreVersion }, patchedDependencies: { [`@sveltejs/kit@${kitVersion}`]: "patches/expo-svelte/kit.patch", [`expo-modules-core@${coreVersion}`]: "patches/expo-svelte/e.patch" } };
+  const sampleVersion = "59.0.1";
+  const wanted = { allowBuilds: { esbuild: "true" }, overrides: { "expo-modules-core": sampleVersion }, patchedDependencies: { [`@sveltejs/kit@${kitVersion}`]: "patches/expo-svelte/kit.patch", [`expo-modules-core@${sampleVersion}`]: "patches/expo-svelte/e.patch" } };
   /** The patched block as the file has it. */
-  const patched = `patchedDependencies:\n  "@sveltejs/kit@${kitVersion}": patches/expo-svelte/kit.patch\n  expo-modules-core@${coreVersion}: patches/expo-svelte/e.patch\n`;
+  const patched = `patchedDependencies:\n  "@sveltejs/kit@${kitVersion}": patches/expo-svelte/kit.patch\n  expo-modules-core@${sampleVersion}: patches/expo-svelte/e.patch\n`;
 
   test("a missing file is written whole, and blocks the project has are added to, not rewritten", () => {
     const fresh = mergeWorkspaceYaml("", wanted);
-    expect(fresh.text).toBe(`allowBuilds:\n  esbuild: true\noverrides:\n  expo-modules-core: ${coreVersion}\n${patched}`);
+    expect(fresh.text).toBe(`allowBuilds:\n  esbuild: true\noverrides:\n  expo-modules-core: ${sampleVersion}\n${patched}`);
     const merged = mergeWorkspaceYaml("# mine\nengineStrict: true\nallowBuilds:\n  esbuild: true\n  sharp: false # not this one\noverrides:\n  left-pad: 1.3.0\n", wanted);
-    expect(merged.text).toBe(`# mine\nengineStrict: true\nallowBuilds:\n  esbuild: true\n  sharp: false # not this one\noverrides:\n  left-pad: 1.3.0\n  expo-modules-core: ${coreVersion}\n\n${patched}`);
+    expect(merged.text).toBe(`# mine\nengineStrict: true\nallowBuilds:\n  esbuild: true\n  sharp: false # not this one\noverrides:\n  left-pad: 1.3.0\n  expo-modules-core: ${sampleVersion}\n\n${patched}`);
     expect(mergeWorkspaceYaml(merged.text, wanted).changes).toEqual([]);
     expect(mergeWorkspaceYaml(merged.text, wanted).text).toBe(merged.text);
   });
 
   test("an entry with another value is replaced and said so, and a block in flow style is left to the person", () => {
     const replaced = mergeWorkspaceYaml("allowBuilds:\n  esbuild: false\noverrides:\n  expo-modules-core: 1.2.3\n", { allowBuilds: wanted.allowBuilds, overrides: wanted.overrides });
-    expect(replaced.text).toBe(`allowBuilds:\n  esbuild: true\noverrides:\n  expo-modules-core: ${coreVersion}\n`);
+    expect(replaced.text).toBe(`allowBuilds:\n  esbuild: true\noverrides:\n  expo-modules-core: ${sampleVersion}\n`);
     expect(replaced.changes).toEqual(["allowBuilds: esbuild (was false)", "overrides: expo-modules-core (was 1.2.3)"]);
     const flow = mergeWorkspaceYaml("allowBuilds: { esbuild: true }\n", { allowBuilds: wanted.allowBuilds });
     expect(flow.manual).toEqual(["allowBuilds: esbuild: true"]);
@@ -365,7 +363,7 @@ describe("the edit of pnpm-workspace.yaml", () => {
   test("a top-level number that must not be above a limit is added after the blocks, lowered when it is above (its comment and spacing kept), kept when it is at or below, and said so", () => {
     const limit = { virtualStoreDirMaxLength: 60 };
     expect(mergeWorkspaceYaml("", {}, limit)).toEqual({ text: "virtualStoreDirMaxLength: 60\n", changes: ["virtualStoreDirMaxLength"], manual: [] });
-    expect(mergeWorkspaceYaml("allowBuilds:\n  esbuild: true\n", { overrides: wanted.overrides }, limit).text).toBe(`allowBuilds:\n  esbuild: true\n\noverrides:\n  expo-modules-core: ${coreVersion}\n\nvirtualStoreDirMaxLength: 60\n`);
+    expect(mergeWorkspaceYaml("allowBuilds:\n  esbuild: true\n", { overrides: wanted.overrides }, limit).text).toBe(`allowBuilds:\n  esbuild: true\n\noverrides:\n  expo-modules-core: ${sampleVersion}\n\nvirtualStoreDirMaxLength: 60\n`);
     const lowered = mergeWorkspaceYaml("virtualStoreDirMaxLength: 120 # pnpm's default\nallowBuilds:\n  esbuild: true\n", {}, limit);
     expect([lowered.text, lowered.changes]).toEqual(["virtualStoreDirMaxLength: 60 # pnpm's default\nallowBuilds:\n  esbuild: true\n", ["virtualStoreDirMaxLength (was 120)"]]);
     // Quotes go with the value they were round, spacing and the comment stay.
@@ -385,7 +383,7 @@ describe("the edit of pnpm-workspace.yaml", () => {
     const whole = mergeWorkspaceYaml("# mine\n{ allowBuilds: { esbuild: true } }\n", { allowBuilds: wanted.allowBuilds, overrides: wanted.overrides }, limit);
     expect(whole.text).toBe("# mine\n{ allowBuilds: { esbuild: true } }\n");
     expect(whole.changes).toEqual([]);
-    expect(whole.manual).toEqual(["allowBuilds: esbuild: true", `overrides: expo-modules-core: ${coreVersion}`, "virtualStoreDirMaxLength: 60"]);
+    expect(whole.manual).toEqual(["allowBuilds: esbuild: true", `overrides: expo-modules-core: ${sampleVersion}`, "virtualStoreDirMaxLength: 60"]);
   });
 
   test("init writes what it can edit of pnpm-workspace.yaml and lists the rest, where it dropped everything when one block was in flow style", () => {
@@ -394,7 +392,7 @@ describe("the edit of pnpm-workspace.yaml", () => {
     const plan = planInit(root);
     const [edit] = plan.changes.filter((change) => change.path === "pnpm-workspace.yaml" && change.action === "edit");
     expect(edit?.text).toContain("allowBuilds: { esbuild: true }");
-    expect(edit?.text).toContain(`overrides:\n  expo-modules-core: ${coreVersion}\n`);
+    expect(edit?.text).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(edit?.text).toContain("\nvirtualStoreDirMaxLength: 60\n");
     const [manual] = plan.changes.filter((change) => change.path === "pnpm-workspace.yaml" && change.action === "manual");
     expect(manual?.instructions).toContain("allowBuilds: esbuild: true");
@@ -403,8 +401,8 @@ describe("the edit of pnpm-workspace.yaml", () => {
 
   test("line endings and a file without a final newline are kept sensible", () => {
     const crlf = mergeWorkspaceYaml("allowBuilds:\r\n  esbuild: true\r\n", { overrides: wanted.overrides });
-    expect(crlf.text).toBe(`allowBuilds:\r\n  esbuild: true\r\n\r\noverrides:\r\n  expo-modules-core: ${coreVersion}\r\n`);
-    expect(mergeWorkspaceYaml("allowBuilds:\n  esbuild: true", { overrides: wanted.overrides }).text).toBe(`allowBuilds:\n  esbuild: true\n\noverrides:\n  expo-modules-core: ${coreVersion}\n`);
+    expect(crlf.text).toBe(`allowBuilds:\r\n  esbuild: true\r\n\r\noverrides:\r\n  expo-modules-core: ${sampleVersion}\r\n`);
+    expect(mergeWorkspaceYaml("allowBuilds:\n  esbuild: true", { overrides: wanted.overrides }).text).toBe(`allowBuilds:\n  esbuild: true\n\noverrides:\n  expo-modules-core: ${sampleVersion}\n`);
   });
 });
 
@@ -498,7 +496,7 @@ describe("the Metro config package follows React Native", () => {
     const root = project();
     const plan = planInit(root);
     const workspace = plan.changes.find((change) => change.path === "pnpm-workspace.yaml");
-    expect(workspace?.summary).toContain("overrides: expo-modules-core, @react-native/metro-config");
+    expect(workspace?.summary).toContain("overrides: @react-native/metro-config");
     expect(appDependencies["react-native"]).toBe(peerVersion("react-native"));
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
@@ -512,7 +510,7 @@ describe("the Metro config package follows React Native", () => {
     const result = run(root);
     expect(result.out).toContain("overrides: @react-native/metro-config (was 0.0.1)");
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-    expect(yaml).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n  expo-modules-core: ${coreVersion}\n`);
+    expect(yaml).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(run(root).out).toContain("Nothing to change");
   });
 });

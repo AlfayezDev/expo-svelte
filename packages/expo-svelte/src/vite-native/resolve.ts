@@ -543,10 +543,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         throw new Error(`Server-only import in native bundle: ${source}`);
       }
 
-      // Node `crypto` / `node:crypto` -> vendored `react-native-quick-crypto`.
+      // Node `crypto` / `node:crypto` -> `react-native-quick-crypto` (direct dependency of `expo-svelte`).
+      // Resolve from `packageRoot/package.json` so strict isolated pnpm layouts always find it.
       const aliasedCrypto = NODE_CRYPTO.has(source);
       let moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
-      const effectiveImporter = aliasedCrypto ? join(options.root, "package.json") : importer;
+      const effectiveImporter = aliasedCrypto ? join(packageRoot, "package.json") : importer;
 
       // Apply package-local `"react-native"` / `"browser"` object field remaps (e.g. `{ "stream": false }`,
       // `{ "./foo.js": "./foo.native.js" }`, `{ "base64-js": "react-native-quick-base64" }`) consistently in dev & release.
@@ -557,7 +558,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
       }
 
-      // `expo-crypto` compatibility shim when not installed.
+      // Shim `expo-crypto` onto fast C++ `react-native-quick-crypto` by default unless `expo-crypto` is installed.
       if (moduleName === "expo-crypto" && options.expoCryptoShim) {
         return VIRTUAL_EXPO_CRYPTO;
       }

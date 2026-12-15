@@ -175,7 +175,7 @@ describe("vendorTarball", () => {
 
 describe("the copies in vendor/ are what the script wrote", () => {
   const vendor = join(import.meta.dirname, "../../vendor");
-  const names = ["react-native-mmkv", "react-native-nitro-modules", "react-native-gesture-handler", "react-native-reanimated", "react-native-worklets", "react-native-svg"];
+  const names = ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"];
 
   for (const name of names) {
     test(`${name}: package.json, LICENSE and VENDOR.md agree (name, version, the license's sha256, the command that reproduces it)`, () => {

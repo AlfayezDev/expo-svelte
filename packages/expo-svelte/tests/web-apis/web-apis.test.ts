@@ -77,8 +77,7 @@ test("an app whose build lacks react-native-quick-crypto reads `crypto` as undef
   expect(result.first).toBe("undefined");
   expect(result.warnings.length).toBe(1);
   expect(result.warnings[0]).toContain("`crypto` is not available");
-  expect(result.warnings[0]).toContain("`crypto` needs react-native-quick-crypto");
-  expect(result.warnings[0]).toContain("expo-svelte doctor");
+  expect(result.warnings[0]).toContain("react-native-quick-crypto");
   expect(result.accessor).toBe(true);
   expect(result.session).toBe("object");
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
   import type {} from "../../elements.d.ts";
-  import type { StopProps as LibraryStopProps } from "#vendor/react-native-svg";
+  import type { StopProps as LibraryStopProps } from "react-native-svg";
   import type { StopProps } from "../../fabric/foreign-svg-extract.ts";
   import { stopsKey, type Registry } from "./registry.ts";
 

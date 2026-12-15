@@ -91,8 +91,10 @@ export function makeFakeApp(options: FakeApp = {}): string {
   put("vite.config.ts", `import { expoSvelte } from "${library.name}/vite";\nexport default { plugins: [expoSvelte()] };\n`);
   put("app.json", JSON.stringify({ expo: { name: "fake", plugins: [[library.name, {}]] } }));
   if (options.declared !== false) {
-    put("pnpm-workspace.yaml", `packages: []\npatchedDependencies:\n${patchFiles().map((patch) => `  ${patchKey(patch)}: patches/expo-svelte/${patch.file}`).join("\n")}\n`);
-    for (const patch of patchFiles()) put(`patches/expo-svelte/${patch.file}`, readFileSync(patch.path, "utf8"));
+    const patches = patchFiles();
+    const patchBlock = patches.length > 0 ? `patchedDependencies:\n${patches.map((patch) => `  ${patchKey(patch)}: patches/expo-svelte/${patch.file}`).join("\n")}\n` : "";
+    put("pnpm-workspace.yaml", `packages: []\n${patchBlock}`);
+    for (const patch of patches) put(`patches/expo-svelte/${patch.file}`, readFileSync(patch.path, "utf8"));
   }
   for (const [path, text] of Object.entries(options.files ?? {})) {
     if (text === null) rmSync(join(root, path), { force: true });

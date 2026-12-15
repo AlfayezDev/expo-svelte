@@ -20,8 +20,10 @@ const node = Bun.which("node");
 const installed = join(scratch, "node_modules/expo-svelte");
 mkdirSync(installed, { recursive: true });
 for (const entry of ["package.json", "dist/types", "vendor"]) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true });
-// `nitro-core` is a dependency of `expo-svelte` (installed beside it in an app's node_modules), which `vendor/react-native-nitro-modules` re-exports its types from.
-cpSync(dirname(require.resolve("nitro-core/package.json")), join(scratch, "node_modules/nitro-core"), { recursive: true });
+// `react-native-mmkv`, `react-native-nitro-modules`, and `nitro-core` are normal dependencies of `expo-svelte` installed beside it in `node_modules/`.
+for (const dep of ["react-native-mmkv", "react-native-nitro-modules", "nitro-core"]) {
+  cpSync(dirname(require.resolve(`${dep}/package.json`)), join(scratch, "node_modules", dep), { recursive: true });
+}
 
 const source = `import { createMMKV, localStorageMMKV, type MMKV, type Configuration, type Mode } from "expo-svelte/mmkv";
 
@@ -41,7 +43,7 @@ writeFileSync(join(scratch, "app.ts"), source);
 const options = { target: "ES2022", module: "ESNext", moduleResolution: "bundler", strict: true, noEmit: true, types: [] };
 writeFileSync(join(scratch, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...options, skipLibCheck: true }, files: ["app.ts"] }));
 
-describe.skipIf(!node)("an app without MMKV or the Nitro runtime in its dependencies", () => {
+describe.skipIf(!node)("an app using expo-svelte/mmkv via expo-svelte's dependencies", () => {
   const check = (config: string) => Bun.spawnSync([node ?? "node", tsc, "-p", join(scratch, config)], { cwd: scratch, stdout: "pipe", stderr: "pipe" });
 
   test("`expo-svelte/mmkv` has MMKV's types, with the Nitro runtime's under them", () => {
@@ -49,20 +51,13 @@ describe.skipIf(!node)("an app without MMKV or the Nitro runtime in its dependen
     expect([result.exitCode, result.stdout.toString()]).toEqual([0, ""]);
   });
 
-  test("the vendored declarations are clean on their own (skipLibCheck off), but for the two packages an app has and this scratch app lacks: react and react-native", () => {
+  test("the declarations are clean on their own (skipLibCheck off), but for react and react-native", () => {
     writeFileSync(join(scratch, "tsconfig.strict.json"), JSON.stringify({ compilerOptions: { ...options, skipLibCheck: false }, files: ["app.ts"] }));
     const result = check("tsconfig.strict.json");
     const findings = result.stdout.toString().split("\n").filter((line) => /error TS/.test(line));
-    // Anything else is the copy's, or the shim's, to fix: above all a module the declarations name that nothing answers to.
     const unexpected = findings.filter((line) => !/TS2307: Cannot find module '(?:react|react-native)'/.test(line) && !/TS7016: Could not find a declaration file for module 'react(?:-native)?'/.test(line) && !/'JSX'|TS7026|TS2503|TS7006|TS7031/.test(line));
     expect(unexpected).toEqual([]);
     expect(findings.filter((line) => /Cannot find module 'react-native-nitro-modules'|Cannot find module '#vendor/.test(line))).toEqual([]);
-  });
-
-  test("without the shim the Nitro runtime's types are not found, so the test above does tell: an emptied declaration fails the app", () => {
-    writeFileSync(join(installed, "dist/types/vendor-types.d.ts"), "// emptied by the test\n");
-    const result = check("tsconfig.json");
-    expect(result.exitCode).not.toBe(0);
   });
 });
 

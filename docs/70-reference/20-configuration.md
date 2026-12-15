@@ -35,7 +35,7 @@ What `expo-svelte init` writes, file by file, and the options of the Vite, Metro
 - `svelte` is exact: custom renderers came with Svelte 5.59.0, and the library is written against 5.59.1. The web app compiles with the same Svelte.
 - `@sveltejs/kit` is exact, because a patch is made for that version. A native-only app doesn't need SvelteKit at all.
 - The other versions are exact for the same reason. `react` is there because React Native needs it; your code doesn't use it.
-- `crypto` ([`crypto`](web-apis#crypto): react-native-quick-crypto, and the base64 module it asks for), the `Intl` APIs Hermes lacks (`hermes-intl`), [`localStorage`](web-apis#storage) (MMKV, which shares the Nitro runtime with quick-crypto), and the gestures, the animation and the [SVG components](svg) of the main entry (`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets` and `react-native-svg`) are made of native packages that the library carries itself: they are copied into `expo-svelte`, which links them (with its fixes already applied), so none of them is a dependency of the app. An app that lists one is refused (the prebuild stops, and `expo-svelte doctor` fails): remove it from `package.json`, install again and build again. A library you add that asks for one of them as a peer dependency gets the library's copy; your package manager may warn about the missing peer, and that is expected.
+- Full Web Crypto (`crypto` and `node:crypto`, via `react-native-quick-crypto` + `react-native-quick-base64`), `Intl` (`hermes-intl`), `localStorage` (`react-native-mmkv` + `react-native-nitro-modules`), and [SVG components](svg) (`react-native-svg`) are direct dependencies of `expo-svelte` and autolink automatically on Android and iOS (with Nitro libraries deferred off Android cold start). The patched engine libraries (`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets`) are carried inside `expo-svelte`'s `vendor/` folder — an app that lists one of those three in `package.json` is refused (remove it, reinstall, and prebuild again).
 - `main` points at the entry point Expo Svelte generates. Without it, Expo looks for `expo/AppEntry.js`.
 - Nothing else is needed for animations: the fast path Expo Svelte uses for them on Android is on in the library's copy of Reanimated. (An older app has a `reanimated` entry with `staticFeatureFlags` for it; you can delete it, and what it sets still wins.)
 - `dev`, `build`, `preview` and `check` stay the web app's. Don't name a script `doctor`: `pnpm doctor` is pnpm's own command.
@@ -51,34 +51,22 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  expo-modules-core: 59.0.1
   "@react-native/metro-config": 0.89.0
-patchedDependencies:
-  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch
 
 virtualStoreDirMaxLength: 60
 ```
 
 - `allowBuilds` lets esbuild run its install script. Without it, pnpm stops with `ERR_PNPM_IGNORED_BUILDS`.
-- `overrides` pins two packages that come with others and are asked for by a range. `expo-modules-core` stays at the version its patch is for. `@react-native/metro-config` stays at React Native's version; otherwise a fresh install can take another one.
-- `patchedDependencies` lists the patches (below).
-- `virtualStoreDirMaxLength` is how long a folder name of `node_modules/.pnpm` may be before pnpm cuts it. pnpm names a folder of `node_modules/.pnpm` after the dependency path, and with the patched SvelteKit that `init` declares the library's is `expo-svelte@<version>_@sveltejs+kit@3.4.0_patch_hash=<hash>_<hash>`. A name no longer than `virtualStoreDirMaxLength` and with no uppercase letter stays as it is; a longer one, or one with an uppercase letter (unless it starts with `file+`), is cut to its first `limit - 33` characters (all of it, when it is shorter) and a hash is added (`depPathToFilename`, in pnpm's `@pnpm/dependency-path`), so the `=` of `patch_hash=` goes only when the cut falls before it. At the default, 120, 87 characters stay and it stays; at 60, 27 stay, which end inside the first peer's name (`expo-svelte@0.4.0-rc.11_@sv`), and it goes. Android's prefab tool, which the CMake builds of the libraries the package carries run, reads a package path with an `=` in it as an option: `Error: no such option /…/expo-svelte@…_patch_hash` (`CXX1429`). `expo-svelte doctor` fails on such a folder (and reports an `=` elsewhere in the path, the project's own or a `virtualStoreDir`'s, as unknown). `init` writes the setting and lowers a larger one, keeping the comment on its line; install again after it (pnpm asks to remove `node_modules`; `init` passes `--config.confirmModulesPurge=false` when it has no terminal to ask). Every prefab package the library links is in its own folder, so that is the path that counts; a package of your own patches whose `name@version` is up to 15 characters keeps its `=` at 60 (set the limit to its length plus 44 or less if it publishes a prefab package).
+- `overrides` keeps `@react-native/metro-config` at React Native's version; otherwise a fresh install can take another one.
+- `virtualStoreDirMaxLength` is how long a folder name of `node_modules/.pnpm` may be before pnpm cuts it (at `60`, pnpm hashes before any `=` so Android's prefab tool never fails with `CXX1429`).
 
 ## Patches
 
-Expo Svelte depends on small changes to a few packages. The ones you install ship with the library as pnpm patches, each made for one exact version (a package the library carries itself, such as gesture handler, Reanimated and worklets, or a view library, is patched in its copy instead: you declare nothing for it):
+Consumer apps need **zero** pnpm patches:
 
-| Package | Needed | What the patch changes |
-| --- | --- | --- |
-| `expo-modules-core` 59.0.1 | always | Android: Expo modules start faster |
-
-SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor automatically (and `mobile.svelte` / `layout.mobile.svelte` are also supported natively).
-
-pnpm applies a patch only from your own project, and reads the files before it installs anything, so `init` copies them from the library into `patches/expo-svelte/` and lists the ones for packages you have. Don't point `patchedDependencies` into `node_modules`: a fresh install would fail before the files exist.
-
-After every upgrade of Expo Svelte, run `pnpm exec expo-svelte init` again: it replaces the copies that changed. An old copy still applies, but without the fix. Most patches change native code, so build the app again afterwards.
-
-The view libraries Expo Svelte carries (`lottie-react-native`, `react-native-maps`, `react-native-pdf` and `react-native-video` among them) are patched in the library's own copies, so there is nothing to declare for them: see [Native views](native-views#patches).
+- SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor automatically (and `mobile.svelte` / `layout.mobile.svelte` are also supported natively).
+- `expo-modules-core` runs unpatched.
+- The engine-patched libraries (`react-native-gesture-handler`, `react-native-reanimated`, and the optional view libraries) are patched in `expo-svelte`'s own `vendor/` copies, so there is nothing to declare for them: see [Native views](native-views#patches).
 
 ## vite.config.ts
 

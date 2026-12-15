@@ -12,7 +12,7 @@ On Android the mounting is the package's own engine: Fabric's C++ transaction go
 | iOS | iPhone SE 3rd generation (iOS 26.6, 60 Hz) | phones only; the Android-only engine pieces (view pool, overlay modal, foreign-view split) do not apply |
 | Web | the same app builds for browsers through SvelteKit | separate target: `+page.svelte` for browsers, `+mobile.svelte` for native |
 
-It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, react-native-gesture-handler 3.5.1 and react-native-svg 15.16.2 (the library carries these four itself: they are not an app's dependencies, "Install in an app"). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly (a development dependency here, so a dependent never sees it). The library carries pnpm patches for SvelteKit and `expo-modules-core` (`patches/`); an app that installs the package applies them itself ("Install in an app"). The patches to gesture handler, Reanimated, worklets and view libraries are already in the copies the library carries. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the DOM, React widgets, the Expo dev client, tvOS, and tablet layouts (not exercised).
+It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, and react-native-gesture-handler 3.5.1 vendored inside the package (patched for the native engine), and `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with zero extra installs in your app). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly. **Consumer apps need zero pnpm patches**: `@sveltejs/kit` routes are filtered at runtime by `expoSvelte()`, `expo-modules-core` runs unpatched, and the patches to gesture handler, Reanimated, and view libraries live inside `vendor/`. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the DOM, React widgets, the Expo dev client, tvOS, and tablet layouts (not exercised).
 
 ## Install in an app
 
@@ -62,7 +62,6 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
   allowBuilds:
     esbuild: true              # a dependency of the package; pnpm 12 stops with ERR_PNPM_IGNORED_BUILDS until its install script is allowed
   overrides:
-    expo-modules-core: 59.0.1 # expo asks for ~59.0.1, so a fresh install takes the newest 59.0.x, which the patch below is not for
     "@react-native/metro-config": 0.89.0 # the tools around react-native ask for it by a range or for any version: it stays at React Native's version
   ```
 
@@ -406,37 +405,13 @@ On the iPhone the dev server must be reachable from it: run it on the Mac and us
 
 ## Apply the patches
 
-The library works with only one third-party pnpm patch (`expo-modules-core`), and pnpm applies a patch only from the app's own workspace, so an app copies the patch file in and declares it. It lives in `patches/` of this package, named `<package>@<version>.patch`, for exactly that version. SvelteKit no longer requires a pnpm patch: `expoSvelte()` filters `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (and apps may also use non-`+` `mobile.svelte` / `layout.mobile.svelte` filenames). The packages the library carries itself (gesture handler, Reanimated, worklets, the view libraries) are patched in their copies when the library is written (`vendor-patches/`, [VENDORING.md](VENDORING.md)): an app declares nothing for them, and `expo-svelte doctor` looks at the copies.
+**Consumer apps need zero pnpm patches.**
 
-| Package | Needed | What the patch changes |
-|---|---|---|
-| `expo-modules-core` 59.0.1 | always (comes with `expo`; pin it with `overrides`, "Install in an app") | Android: Expo modules register lazily and the common ones are prewarmed on a thread of their own; the native view adapter loads React Native's component registry on its first view |
+- SvelteKit needs no pnpm patch: `expoSvelte()` filters `+mobile.svelte` / `+layout.mobile.svelte` / `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (and apps may also use non-`+` `mobile.svelte` / `layout.mobile.svelte` filenames).
+- `expo-modules-core` runs completely unpatched.
+- The engine-patched packages (`react-native-gesture-handler`, `react-native-reanimated`, and the optional view libraries) ship already patched inside `vendor/` (`vendor-patches/`, [VENDORING.md](VENDORING.md)): an app declares nothing for them, and `expo-svelte doctor` verifies the copies automatically.
 
-Coalescing is React Native's event queue replacing an unread event of one name with the next from the same view while JavaScript is busy ([Native views from other libraries](#native-views-from-other-libraries)); the patches that make the events of lottie-react-native, react-native-maps, react-native-pdf and react-native-video non-coalescable are in the package's copies of those libraries, not here. The example app's `react-native-live-direction` patch is not here: it fixes `I18nManager` for the libraries of the smoke app and nothing of this package uses it.
-
-Copy them into the app, keep the entries of the packages the app has, and install again:
-
-```sh
-pnpm add <the library>                       # first: the patch files arrive with it
-mkdir -p patches/expo-svelte
-cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
-```
-
-```yaml
-# pnpm-workspace.yaml, next to the allowBuilds and overrides of "Install in an app" (or "pnpm": { "patchedDependencies": { … } } in package.json)
-patchedDependencies:
-  expo-modules-core@59.0.1: patches/expo-svelte/expo-modules-core@59.0.1.patch
-```
-
-```sh
-pnpm install --no-frozen-lockfile    # the declaration changes the lockfile; commit it, and CI's frozen install then passes
-```
-
-- **Copy the files; do not point `patchedDependencies` at `node_modules/expo-svelte/patches/…`.** pnpm reads the patch files before it fetches anything, so on a clean install (CI, a fresh clone) that path does not exist yet and the install stops with "Failed to read patch file".
-- **Declare only the packages the app has.** pnpm refuses a patch whose package is not in the install (`ERR_PNPM_UNUSED_PATCH`), unless `allowUnusedPatches: true` is set. (`@sveltejs/kit` is the one an app may leave out.) An app that had declared the patches of the view libraries (`lottie-react-native`, `react-native-maps`, `react-native-pdf`, `react-native-video`) removes those entries: the libraries are the package's now.
-- **Versions are exact.** A patch is for one version; `pnpm add @sveltejs/kit@3.5.2`, not `^3`. The peer ranges in this package's `package.json` say which. `expo-modules-core` is not the app's own dependency: pin it with the `overrides` entry of "Install in an app", or pnpm resolves `expo`'s `~59.0.1` to a newer one and stops with `ERR_PNPM_UNUSED_PATCH`.
-- **Copy again after every upgrade of this package**, then `pnpm install`: a patch changes with the library's code that depends on it, and an older copy applies cleanly but leaves the old behaviour. The doctor compares the installed files with the patch files of the installed library, so it tells the two apart.
-- Most of the patches change native code (Kotlin, Java, Objective-C++, C++): rebuild the native app after installing or changing them.
+If upgrading from an older version that copied `@sveltejs/kit` or `expo-modules-core` patches into `patches/expo-svelte/`, delete those files and remove their `patchedDependencies` entries from `pnpm-workspace.yaml`.
 
 ## Check an app with `expo-svelte doctor`
 

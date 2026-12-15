@@ -144,7 +144,7 @@ describe("headless Android config", () => {
   test("MainApplication is idempotent", () => {
     const once = applyHeadlessApplication(application);
     expect(once).toContain("ExpoSvelteHeadlessMainPackage()");
-    expect(once).toContain("add(expo.modules.svelteengine.ExpoViewsPackage())");
+    expect(once).not.toContain("ExpoViewsPackage");
     // The updates module's bundle handler (`native-host/contracts/updates-module.test.ts`) works only while the host is still built through Expo's factory.
     expect(once).toContain("ExpoReactHostFactory.getDefaultReactHost(");
     expect(once.indexOf("reactHost.start()")).toBeGreaterThan(once.indexOf("onApplicationCreate(this)"));

@@ -102,8 +102,8 @@ describe("the patches", () => {
     expect(gradle).not.toContain("reactNativeFromNodeModulesWithPDF");
   });
 
-  test("the patches are no longer the pnpm patches an app declared: not in patches/, not in the workspace's patchedDependencies", () => {
-    expect(readdirSync(join(root, "patches")).filter((file) => /lottie|react-native-(maps|pdf|video)/.test(file))).toEqual([]);
+  test("the patches are no longer the pnpm patches an app declared: no consumer patches/ dir, not in the workspace's patchedDependencies", () => {
+    expect(existsSync(join(root, "patches"))).toBe(false);
     const workspace = readFileSync(join(repository, "pnpm-workspace.yaml"), "utf8");
     for (const name of ["lottie-react-native", "react-native-maps", "react-native-pdf", "react-native-video"]) expect([name, workspace.includes(`${name}@`)]).toEqual([name, false]);
   });

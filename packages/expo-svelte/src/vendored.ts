@@ -66,45 +66,6 @@ export const vendoredPackages: readonly VendoredPackage[] = [
   // The optional view libraries (`optional-libraries.ts`).
   ...optionalLibraries,
   {
-    name: "react-native-nitro-modules",
-    version: "0.37.2",
-    android: { packageImportPath: "import com.margelo.nitro.NitroModulesPackage;", packageInstance: "new NitroModulesPackage()" },
-    ios: { podspec: "NitroModules.podspec" },
-  },
-  {
-    name: "react-native-mmkv",
-    version: "4.3.2",
-    android: { packageImportPath: "import com.margelo.nitro.mmkv.NitroMmkvPackage;", packageInstance: "new NitroMmkvPackage()" },
-    ios: { podspec: "NitroMmkv.podspec" },
-  },
-  {
-    // The base64 module quick-crypto and its Buffer ask for: pure C++ TurboModule in 3.x (no Gradle/Java ReactPackage).
-    name: "react-native-quick-base64",
-    version: "3.0.3",
-    android: {
-      packageImportPath: null,
-      packageInstance: null,
-      cmakeListsPath: "android/generated/jni/CMakeLists.txt",
-      cxxModule: { cmakeListsModuleName: "react-native-quick-base64", cmakeListsPath: "android/CMakeLists.txt", headerName: "QuickBase64Impl" },
-      isPureCxxDependency: true,
-    },
-    ios: { podspec: "react-native-quick-base64.podspec" },
-  },
-  {
-    // `crypto` and `crypto.subtle`: a Nitro module over OpenSSL (and libsodium, when the plugin's `sodiumEnabled` is on). It links the vendored Nitro runtime by its project name and pod.
-    name: "react-native-quick-crypto",
-    version: "1.1.11",
-    android: { packageImportPath: "import com.margelo.nitro.quickcrypto.QuickCryptoPackage;", packageInstance: "new QuickCryptoPackage()" },
-    ios: { podspec: "QuickCrypto.podspec" },
-  },
-  {
-    // The `Intl` constructors Hermes lacks: a pure C++ TurboModule (no view, no module class: the `ReactPackage` is empty), so Android adds its CMake module to the app's build.
-    name: "hermes-intl",
-    version: "0.5.0",
-    android: { packageImportPath: "import dev.hermesintl.HermesIntlPackage;", packageInstance: "new HermesIntlPackage()", cxxModule: { cmakeListsModuleName: "hermesintl", cmakeListsPath: "android/CMakeLists.txt", headerName: "NativeHermesIntl" } },
-    ios: { podspec: "HermesIntl.podspec" },
-  },
-  {
     name: "react-native-gesture-handler",
     version: "3.5.1",
     // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
@@ -137,25 +98,6 @@ export const vendoredPackages: readonly VendoredPackage[] = [
       cmakeListsPath: "Common/NativeView/CMakeLists.txt",
     },
     ios: { podspec: "RNReanimated.podspec" },
-  },
-  {
-    name: "react-native-svg",
-    version: "15.16.2",
-    // The 29 components of its `react-native.config.js`, and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
-    android: {
-      packageImportPath: "import com.horcrux.svg.SvgPackage;",
-      packageInstance: "new SvgPackage()",
-      componentDescriptors: [
-        "RNSVGCircleComponentDescriptor", "RNSVGClipPathComponentDescriptor", "RNSVGDefsComponentDescriptor", "RNSVGFeBlendComponentDescriptor", "RNSVGFeColorMatrixComponentDescriptor",
-        "RNSVGFeCompositeComponentDescriptor", "RNSVGFeFloodComponentDescriptor", "RNSVGFeGaussianBlurComponentDescriptor", "RNSVGFeMergeComponentDescriptor", "RNSVGFeOffsetComponentDescriptor",
-        "RNSVGFilterComponentDescriptor", "RNSVGEllipseComponentDescriptor", "RNSVGForeignObjectComponentDescriptor", "RNSVGGroupComponentDescriptor", "RNSVGImageComponentDescriptor",
-        "RNSVGLinearGradientComponentDescriptor", "RNSVGLineComponentDescriptor", "RNSVGMarkerComponentDescriptor", "RNSVGMaskComponentDescriptor", "RNSVGPathComponentDescriptor",
-        "RNSVGPatternComponentDescriptor", "RNSVGRadialGradientComponentDescriptor", "RNSVGRectComponentDescriptor", "RNSVGSvgViewAndroidComponentDescriptor", "RNSVGSymbolComponentDescriptor",
-        "RNSVGTextComponentDescriptor", "RNSVGTextPathComponentDescriptor", "RNSVGTSpanComponentDescriptor", "RNSVGUseComponentDescriptor",
-      ],
-      cmakeListsPath: "android/src/main/jni/CMakeLists.txt",
-    },
-    ios: { podspec: "RNSVG.podspec" },
   },
 ];
 

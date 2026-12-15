@@ -1,6 +1,6 @@
 import { type Snippet } from "svelte";
 import { type SvgExtras } from "./handle.js";
-import type { RadialGradientProps } from "#vendor/react-native-svg";
+import type { RadialGradientProps } from "react-native-svg";
 type $$ComponentProps = Omit<RadialGradientProps, "children"> & {
     children?: Snippet;
 } & SvgExtras;

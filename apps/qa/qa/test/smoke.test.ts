@@ -308,7 +308,7 @@ describe("the pinned list, the module table and the checks agree", () => {
 		expect(used["@intercom/intercom-react-native"]).toBe("10.7.0");
 		// The packages the library carries itself (packages/expo-svelte/VENDORING.md) are not stand-ins here any more: the smoke app takes the vendored copy, so no variant lists them, and the table has the modules without a package
 		// (the nitro, mmkv, quick-crypto and quick-base64 ones; the animation, gesture and svg packages have no module of the smoke test). The list is the library's own: its always-linked packages (the optional libraries are the app's to turn on), except hermes-intl, which has no module in the smoke test.
-		expect([...libraryVendoredPackages].toSorted()).toEqual(alwaysLinkedPackages.map((vendored) => vendored.name).filter((name) => name !== "hermes-intl").toSorted());
+		expect([...libraryVendoredPackages].toSorted()).toEqual(alwaysLinkedPackages.map((vendored) => vendored.name).toSorted());
 		for (const name of libraryVendoredPackages) {
 			expect([name, name in used, name in libraryPackageJson.peerDependencies, table.modules.some((entry) => entry.packages.includes(name))]).toEqual([name, false, false, false]);
 		}
@@ -407,12 +407,9 @@ describe("three apps: the product and the QA app link the product's native modul
 			const kept = ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-splash-screen", "expo-system-ui", "expo-svelte"];
 			for (const name of kept) expect([name, qa.expo.includes(name)]).toEqual([name, true]);
 			for (const name of ["react-native-reanimated", "react-native-webview", "react-native-maps"]) expect([name, qa.rn.includes(name)]).toEqual([name, true]);
-			// Expo's own autolinker finds none of the library's vendored packages in the app's dependencies (`react-native-quick-base64` is still in node_modules, for the Buffer package, and found there; so are gesture handler,
-			// Reanimated and Worklets, which a package manager installs for Expo Router's peers, and which the library's command replaces): the library's autolinking commands add the copies, so the packages the build links (`rn`)
-			// have them all and what the app's dependencies give (`raw`) has none but those.
-			const foundAnyway = ["react-native-quick-base64", "react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"];
-			for (const name of libraryVendoredPackages.filter((vendored) => !foundAnyway.includes(vendored))) expect([name, qa.raw.includes(name), product.raw.includes(name), smoke.raw.includes(name), qa.rn.includes(name), product.rn.includes(name), smoke.rn.includes(name)]).toEqual([name, false, false, false, true, true, true]);
-			for (const name of foundAnyway) expect([name, qa.rn.includes(name), product.rn.includes(name), smoke.rn.includes(name)]).toEqual([name, true, true, true]);
+			// Both the 3 vendored engine packages and the unvendored native dependencies (MMKV, Nitro, SVG, quick-crypto, quick-base64) are autolinked across every variant.
+			const alwaysPresent = [...libraryVendoredPackages, "react-native-mmkv", "react-native-nitro-modules", "react-native-svg", "react-native-quick-crypto", "react-native-quick-base64"];
+			for (const name of alwaysPresent) expect([name, qa.rn.includes(name), product.rn.includes(name), smoke.rn.includes(name)]).toEqual([name, true, true, true]);
 		}, 60_000); // runs both real autolinkers three times: seconds on a busy machine
 	}
 	test("react-native.config.js, which the React Native community CLI reads, disables the same packages for every app but the smoke app", () => {

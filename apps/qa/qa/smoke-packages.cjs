@@ -15,10 +15,11 @@ const smokeOnlyPackages = [...new Set(modules.filter((entry) => !entry.shared &&
 const smokeOnlyBundlePackages = [...new Set(modules.filter((entry) => !entry.shared).flatMap((entry) => entry.packages))];
 
 /**
- * The packages the library carries itself (`packages/expo-svelte/vendor/`, VENDORING.md): the Nitro runtime and MMKV (`localStorage`), react-native-quick-crypto and the base64 module it
- * asks for (`crypto`), and gesture handler, Worklets, Reanimated and svg (the gestures, the animation and the SVG components). They are no dependency of any app here (the smoke app installs a real app's libraries as stand-ins, and these are not among them any more: the vendored copy
- * is what the smoke test calls), so the module table lists them without a package. Every app links and bundles them, the smoke test still checks them.
+ * The patched engine packages the library carries itself (`packages/expo-svelte/vendor/`, VENDORING.md): gesture handler, Worklets and Reanimated.
+ * The six unpatched core native dependencies (`react-native-mmkv`, `react-native-nitro-modules`, `react-native-svg`, `react-native-quick-crypto`, `react-native-quick-base64`, `hermes-intl`)
+ * are direct dependencies of `expo-svelte` and autolink transitively on Android and iOS.
  */
-const libraryVendoredPackages = ["react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64", "react-native-gesture-handler", "react-native-worklets", "react-native-reanimated", "react-native-svg"];
+const libraryVendoredPackages = ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"];
+const libraryDependencyPackages = ["react-native-mmkv", "react-native-nitro-modules", "react-native-svg", "react-native-quick-crypto", "react-native-quick-base64"];
 
-module.exports = { modules, smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages };
+module.exports = { modules, smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages };

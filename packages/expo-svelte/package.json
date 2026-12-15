@@ -113,16 +113,6 @@
     "./app.plugin.js": "./app.plugin.js"
   },
   "imports": {
-    "#vendor/react-native-mmkv": {
-      "types": "./vendor/react-native-mmkv/lib/index.d.ts",
-      "default": "./vendor/react-native-mmkv/src/index.ts"
-    },
-    "#vendor/react-native-nitro-modules": {
-      "types": "./vendor/react-native-nitro-modules/lib/typescript/index.d.ts",
-      "default": "./vendor/react-native-nitro-modules/src/index.ts"
-    },
-    "#vendor/react-native-quick-crypto": "./vendor/react-native-quick-crypto/src/index.ts",
-    "#vendor/hermes-intl": "./vendor/hermes-intl/src/index.js",
     "#vendor/expo-video/*": {
       "types": "./vendor/expo-video/*.d.ts",
       "default": "./vendor/expo-video/*.js"
@@ -137,10 +127,6 @@
     "#vendor/react-native-reanimated": {
       "types": "./vendor/react-native-reanimated/lib/typescript/index.d.ts",
       "default": "./vendor/react-native-reanimated/src/index.ts"
-    },
-    "#vendor/react-native-svg": {
-      "types": "./vendor/react-native-svg/lib/typescript/index.d.ts",
-      "default": "./vendor/react-native-svg/src/index.ts"
     },
     "#vendor/react-native-worklets": {
       "types": "./vendor/react-native-worklets/lib/typescript/index.d.ts",
@@ -157,7 +143,6 @@
     "native",
     "vendor",
     "vendor-patches",
-    "patches",
     "expo-module.config.json",
     "app.plugin.js",
     "README.md",
@@ -175,8 +160,6 @@
     "!vendor/**/.cxx",
     "!vendor/**/.gradle",
     "!vendor/**/Pods",
-    "!vendor/**/libsodium-stable",
-    "!vendor/**/libsodium.tar.gz",
     "!vendor/**/*.map"
   ],
   "scripts": {
@@ -199,23 +182,20 @@
     "@babel/preset-typescript": "^7.28.5",
     "@babel/traverse": "^7.27.1",
     "@babel/types": "7.29.8",
-    "@craftzdog/react-native-buffer": "^6.1.2",
     "@jridgewell/remapping": "^2.3.5",
     "@jridgewell/sourcemap-codec": "^1.5.5",
     "@jridgewell/trace-mapping": "0.3.31",
     "convert-source-map": "^2.0.0",
-    "css-select": "^5.1.0",
-    "css-tree": "^1.1.3",
     "esbuild": "0.28.2",
-    "events": "3.3.0",
+    "hermes-intl": "0.5.0",
     "invariant": "^2.2.4",
-    "nitro-core": "0.37.2",
     "react-native-is-edge-to-edge": "^1.3.1",
-    "readable-stream": "4.7.0",
-    "safe-buffer": "^5.2.1",
+    "react-native-mmkv": "4.3.2",
+    "react-native-nitro-modules": "0.37.2",
+    "react-native-quick-base64": "3.0.3",
+    "react-native-quick-crypto": "1.1.11",
+    "react-native-svg": "15.16.2",
     "semver": "^7.7.4",
-    "string_decoder": "^1.3.0",
-    "util": "0.12.5",
     "whatwg-fetch": "^3.6.20"
   },
   "peerDependencies": {

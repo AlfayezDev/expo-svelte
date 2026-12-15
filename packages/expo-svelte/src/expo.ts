@@ -218,16 +218,10 @@ export function applyHeadlessApplication(contents: string, onDemand: Record<stri
     `            if (this[index] is com.facebook.react.shell.MainReactPackage) this[index] = ${headlessPackageName}()`,
     ...Object.entries(onDemand).map(([packageClass, names]) => `            if (this[index] is ${packageClass}) this[index] = ${onDemandFactoryName}(this[index], listOf(${names.map((name) => `"${name}"`).join(", ")}))`),
     "          }",
-    "          // Views of Expo modules registered lazily are served on demand (see ExpoViews.kt in the engine module).",
-    "          add(expo.modules.svelteengine.ExpoViewsPackage())",
     packagesEnd,
   ].join("\n");
   const start = [
     startBegin,
-    "    // Expo modules register lazily on first use (patched expo-modules-core; see patches/expo-modules-core@58.1.0.patch).",
-    "    System.setProperty(\"expo.modules.lazy\", \"true\")",
-    "    // The patch's prewarm thread (app context and boot-time modules built off the pool thread) stays off until a phone A/B and a cold-start soak clear it.",
-    "    System.setProperty(\"expo.modules.prewarm\", \"false\")",
     "    // This thread stays on the big cores while the host starts: the pool thread that initializes Hermes and the TurboModules, and the",
     "    // JavaScript thread it creates, inherit that and keep them until the first mount (BootBoost in the engine module).",
     "    expo.modules.svelteengine.BootBoost.begin()",
@@ -681,8 +675,7 @@ export const withLibraries: ConfigPlugin<Libraries> = (config, libraries) => {
       `(\`["${libraryPackage}", { libraries: { ${optionalPlugins.map((name) => `"${name}": { … }`).join(", ")} } }]\`). Remove it from \`plugins\`.`);
   }
   if (listedPlugins.length > 0) {
-    const sodium = listedPlugins.includes("react-native-quick-crypto") ? ` react-native-quick-crypto's \`sodiumEnabled\` is an option of ${libraryPackage}'s plugin: \`["${libraryPackage}", { sodiumEnabled: true }]\`.` : "";
-    throw new LibrariesConfigError(`\`plugins\` lists ${listedPlugins.join(", ")}, which ${libraryPackage} carries and links itself, and is not installed. Remove it from \`plugins\`.${sodium}`);
+    throw new LibrariesConfigError(`\`plugins\` lists ${listedPlugins.join(", ")}, which ${libraryPackage} carries and links itself, and is not installed. Remove it from \`plugins\`.`);
   }
   for (const name of libraries.enabled) {
     const vendored = vendoredPackage(name);

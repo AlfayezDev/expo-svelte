@@ -10,7 +10,8 @@ import { expoPluginFinding, viteFinding, withoutJsComments } from "../../src/doc
 import { patchFiles, patchKey, patchSpecs } from "../../src/doctor/patches.ts";
 import { compareVersions, parseVersion, satisfies } from "../../src/doctor/semver.ts";
 import { alwaysLinkedPackages, collisionMessage, optionalPackages, vendoredPackages, vendoredRoot } from "../../src/vendored.ts";
-import { patchVersion, peerRange, peerVersion } from "../support/versions.ts";
+import { createRequire } from "node:module";
+import { peerRange, peerVersion } from "../support/versions.ts";
 import { createProject } from "../support/project.ts";
 import { library, makeFakeApp, repository, type FakeApp } from "./support/doctor-fixture.ts";
 
@@ -139,76 +140,19 @@ describe("a library installed at a path with an \"=\" in it", () => {
   });
 });
 
-describe("a patch that is not applied", () => {
-  for (const patch of patchFiles()) {
-    test(`${patchKey(patch)} fails alone, with what is missing and how to fix it`, () => {
-      const { checks } = check({ unpatched: [patch.package] });
-      const failures = failed(checks);
-      expect(failures.map((entry) => entry.message)).toEqual([expect.stringContaining(`${patchKey(patch)} is not applied`)]);
-      const [failure] = failures;
-      expect(failure?.group).toBe("patches");
-      expect(failure?.details?.length).toBeGreaterThan(0);
-      // Declared in the app's pnpm-workspace.yaml, so the fix is to install again (and, failing that, to copy the library's patch over the app's).
-      expect(failure?.fix).toContain("pnpm install");
-      expect(failure?.fix).toContain(`node_modules/${library.name}/patches/${patch.file}`);
-    });
-  }
-
-  test("every patch unapplied is a failure each", () => {
-    const { checks } = check({ unpatched: "all" });
-    expect(patchChecks(checks).map((entry) => entry.status)).toEqual(patchFiles().map(() => "fail"));
-  });
-
-  test("one that the app does not declare is told how to declare it", () => {
-    const { checks } = check({ unpatched: ["expo-modules-core"], declared: false });
-    const failure = find(checks, `expo-modules-core@${patchVersion("expo-modules-core")} is not applied`);
-    expect(failure?.fix).toContain(`declare "expo-modules-core@${patchVersion("expo-modules-core")}: patches/expo-svelte/expo-modules-core@${patchVersion("expo-modules-core")}.patch" under patchedDependencies`);
-  });
-
-  test("a patch declared at a file that is not there is told so", () => {
-    const { checks } = check({ unpatched: ["expo-modules-core"], files: { [`patches/expo-svelte/expo-modules-core@${patchVersion("expo-modules-core")}.patch`]: null } });
-    expect(find(checks, `expo-modules-core@${patchVersion("expo-modules-core")} is not applied`)?.fix).toContain("which does not exist");
-  });
-
-  test("a package patched with an older copy of the patch is not applied as this version of the library has it", () => {
-    const { root } = check();
-    const file = join(root, "node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/runtime/MainRuntime.kt");
-    writeFileSync(file, readFileSync(file, "utf8").replace("internal val coreModule by lazy {", "internal val coreModule by lazy { // older"));
-    const again = runChecks({ appRoot: root, packageRoot: join(repository, "packages/expo-svelte"), ...tools });
-    const failure = find(again, `expo-modules-core@${patchVersion("expo-modules-core")} is patched, but not with this version of the library's patch`);
-    expect(failure?.status).toBe("fail");
-    expect(failure?.details?.[0]).toContain("MainRuntime.kt: hunk");
-    expect(failed(again)).toHaveLength(1);
-  });
-
-  test("a package that comes with expo is pinned by an override, not added as a dependency", () => {
-    const { checks } = check({ versions: { "expo-modules-core": "58.1.1" } });
-    const failure = find(checks, `expo-modules-core 58.1.1 is installed, the patch is for exactly ${patchVersion("expo-modules-core")}`);
-    expect(failure?.status).toBe("fail");
-    expect(failure?.fix).toContain(`\`overrides:\` with \`expo-modules-core: ${patchVersion("expo-modules-core")}\` in pnpm-workspace.yaml`);
-    expect(failure?.fix).toContain("ERR_PNPM_UNUSED_PATCH");
-    expect(failed(checks)).toHaveLength(1);
-  });
-
-  test("optional SvelteKit needs no patch; required expo-modules-core fails when missing", () => {
-    const optional = check({ without: ["@sveltejs/kit"] }).checks;
-    expect(failed(optional)).toEqual([]);
-    expect(find(optional, "optional peer dependencies not installed, nothing to check:")?.message).toContain("@sveltejs/kit");
-    const required = check({ without: ["expo-modules-core"] }).checks;
-    expect(failed(required).map((entry) => entry.message)).toEqual([`expo-modules-core@${patchVersion("expo-modules-core")}: expo-modules-core is not installed`]);
-  });
-
-  test("the packages the library carries have no patch file here: they are patched when the library is written, and the doctor looks at their files instead (the vendored packages' group)", () => {
+describe("consumer patches (none required)", () => {
+  test("the library ships zero consumer patches: every patch is carried inside vendor/ copies", () => {
+    expect(patchFiles()).toEqual([]);
+    expect(patchChecks(check().checks)).toEqual([]);
     for (const name of ["react-native-gesture-handler", "react-native-reanimated"]) {
-      expect(patchFiles().some((patch) => patch.package === name), name).toBe(false);
       expect(patchSpecs.find((spec) => spec.package === name)?.vendored, name).toBe(true);
     }
   });
 
-  test("expo-modules-core is found through expo, which the app depends on and it does not", () => {
-    const { checks } = check({ without: ["expo", "expo-modules-core"] });
-    expect(find(checks, `expo-modules-core@${patchVersion("expo-modules-core")}: expo-modules-core is not installed (expo is not either)`)?.status).toBe("fail");
-    expect(find(checks, `expo is not installed (needs ~${peerVersion("expo")})`)?.status).toBe("fail");
+  test("optional SvelteKit needs no patch and is skipped cleanly when absent", () => {
+    const optional = check({ without: ["@sveltejs/kit"] }).checks;
+    expect(failed(optional)).toEqual([]);
+    expect(find(optional, "optional peer dependencies not installed, nothing to check:")?.message).toContain("@sveltejs/kit");
   });
 });
 
@@ -299,8 +243,8 @@ describe("the packages the library carries", () => {
       expect(failed(checks)).toHaveLength(1);
     }
     // In devDependencies too: the build links what the config command finds, wherever package.json lists it.
-    const { checks } = check({ files: { "package.json": JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*" }, devDependencies: { "react-native-mmkv": "4.3.2" } }) } });
-    expect(find(checks, "react-native-mmkv is a dependency of the app")?.status).toBe("fail");
+    const { checks } = check({ files: { "package.json": JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*" }, devDependencies: { "react-native-reanimated": "4.8.1" } }) } });
+    expect(find(checks, "react-native-reanimated is a dependency of the app")?.status).toBe("fail");
   });
 
   test("a library installed without its vendor folder, or with another version of a copy, fails, naming it", () => {
@@ -315,29 +259,25 @@ describe("the packages the library carries", () => {
   });
 });
 
-describe("what the library carries needs nothing of the app", () => {
-  // `crypto` (react-native-quick-crypto and the base64 module it asks for), `Intl` (hermes-intl) and `localStorage` (MMKV, on the Nitro runtime) are vendored (`src/vendored.ts`): the doctor does not ask the app to
-  // depend on them. An app that lists one fails (the packages the library carries, above).
-  test("quick-crypto's peers, the Nitro runtime and quick-base64, are satisfied by the library's copies", () => {
-    const peers = (JSON.parse(readFileSync(join(vendoredRoot("react-native-quick-crypto"), "package.json"), "utf8")) as { peerDependencies: Record<string, string> }).peerDependencies;
-    for (const name of ["react-native-nitro-modules", "react-native-quick-base64"]) {
-      const version = vendoredPackages.find((vendored) => vendored.name === name)?.version ?? "";
-      expect(satisfies(version, peers[name] ?? ""), `quick-crypto asks for ${name} ${peers[name]}`).toBe(true);
+describe("core native dependencies come with expo-svelte", () => {
+  const pkgManifest = JSON.parse(readFileSync(join(repository, "packages/expo-svelte/package.json"), "utf8")) as { dependencies: Record<string, string>; peerDependencies: Record<string, string>; peerDependenciesMeta: Record<string, { optional?: boolean }> };
+
+  test("hermes-intl, react-native-mmkv, react-native-nitro-modules, react-native-quick-crypto, react-native-quick-base64 and react-native-svg are direct dependencies (not required peers), and quick-crypto's peers are satisfied", () => {
+    for (const name of ["hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64", "react-native-svg"]) {
+      expect([name, typeof pkgManifest.dependencies[name], name in pkgManifest.peerDependencies]).toEqual([name, "string", false]);
     }
+    const quickCryptoPkg = createRequire(import.meta.url)("react-native-quick-crypto/package.json") as { peerDependencies: Record<string, string> };
+    expect(satisfies(pkgManifest.dependencies["react-native-nitro-modules"] ?? "", quickCryptoPkg.peerDependencies["react-native-nitro-modules"] ?? "")).toBe(true);
+    expect(satisfies(pkgManifest.dependencies["react-native-quick-base64"] ?? "", quickCryptoPkg.peerDependencies["react-native-quick-base64"] ?? "")).toBe(true);
+    expect("expo-crypto" in pkgManifest.peerDependencies).toBe(false);
   });
 
-  test("an app without hermes-intl, quick-crypto and quick-base64 in its dependencies or in node_modules passes, and says nothing about them in the peer dependencies", () => {
+  test("an app without any of the six core native dependencies in its own package.json passes cleanly", () => {
     const { checks } = check();
     expect(failed(checks)).toEqual([]);
-    for (const name of ["hermes-intl", "react-native-quick-crypto", "react-native-quick-base64"]) {
-      expect([name, name in library.peerDependencies]).toEqual([name, false]);
+    for (const name of ["hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64", "react-native-svg"]) {
       expect([name, checks.filter((entry) => entry.group === "peer dependencies" && entry.message.includes(name))]).toEqual([name, []]);
     }
-  });
-
-  test("a copy of them that a package manager installed on its own (a dependency of another package) is not a finding", () => {
-    const stray = Object.fromEntries(["hermes-intl", "react-native-quick-crypto", "react-native-quick-base64"].map((name) => [`node_modules/${name}/package.json`, JSON.stringify({ name, version: "0.0.1" })]));
-    expect(failed(check({ files: stray }).checks)).toEqual([]);
   });
 });
 
@@ -383,7 +323,7 @@ describe("finding an installed package", () => {
     const isolated = makeFakeApp({ without: ["expo", "expo-modules-core"] });
     apps.push(isolated);
     const store = join(isolated, "node_modules/.pnpm/expo@1/node_modules");
-    for (const [name, version] of [["expo", "58.0.26"], ["expo-modules-core", `${patchVersion("expo-modules-core")}`]] as const) {
+    for (const [name, version] of [["expo", "59.0.1"], ["expo-modules-core", "59.0.1"]] as const) {
       mkdirSync(join(store, name), { recursive: true });
       writeFileSync(join(store, name, "package.json"), JSON.stringify({ name, version }));
     }
@@ -391,7 +331,7 @@ describe("finding an installed package", () => {
     const expo = findPackage("expo", isolated);
     expect(expo?.directory).toBe(join(store, "expo"));
     expect(findPackage("expo-modules-core", isolated)).toBeUndefined();
-    expect(findPackage("expo-modules-core", expo?.directory ?? "")?.version).toBe(`${patchVersion("expo-modules-core")}`);
+    expect(findPackage("expo-modules-core", expo?.directory ?? "")?.version).toBe("59.0.1");
   });
 });
 
@@ -595,22 +535,13 @@ describe("the app's configs", () => {
 describe("what is declared", () => {
   test("patchedDependencies of a pnpm-workspace.yaml, quoted or not, and what follows it", () => {
     const yaml = [
-      "packages:", "  - apps/*", "patchedDependencies:", "# the library's patches", '  "@sveltejs/kit@3.0.0-next.27": packages/expo-svelte/patches/kit.patch  # a comment', `  expo-modules-core@${patchVersion("expo-modules-core")}: 'patches/a b.patch'`,
+      "packages:", "  - apps/*", "patchedDependencies:", "# the library's patches", '  "@sveltejs/kit@3.0.0-next.27": packages/expo-svelte/patches/kit.patch  # a comment', "  expo-modules-core@59.0.1: 'patches/a b.patch'",
       `  react-native-pdf@7.0.3: "patches/pdf.patch"`, "overrides:", "  other@1.0.0: patches/not-a-patch", "",
     ].join("\n");
     expect([...patchedDependenciesOfYaml(yaml)]).toEqual([
-      ["@sveltejs/kit@3.0.0-next.27", "packages/expo-svelte/patches/kit.patch"], [`expo-modules-core@${patchVersion("expo-modules-core")}`, "patches/a b.patch"], ["react-native-pdf@7.0.3", "patches/pdf.patch"],
+      ["@sveltejs/kit@3.0.0-next.27", "packages/expo-svelte/patches/kit.patch"], ["expo-modules-core@59.0.1", "patches/a b.patch"], ["react-native-pdf@7.0.3", "patches/pdf.patch"],
     ]);
     expect(patchedDependenciesOfYaml("packages: []\n").size).toBe(0);
-  });
-
-  test("pnpm.patchedDependencies of the app's package.json counts too", () => {
-    const key = `expo-modules-core@${patchVersion("expo-modules-core")}`;
-    const { checks } = check({
-      unpatched: ["expo-modules-core"], declared: false,
-      files: { "package.json": JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*" }, pnpm: { patchedDependencies: { [key]: "patches/core.patch" } } }), "patches/core.patch": "" },
-    });
-    expect(find(checks, `${key} is not applied`)?.fix).toContain(`package.json declares ${key} (patches/core.patch)`);
   });
 });
 
@@ -644,21 +575,21 @@ describe("the report and the exit status", () => {
     expect(runDoctor(root, [], out, { ...tools })).toBe(0);
     const text = out.text();
     expect(text).toContain(`expo-svelte doctor: ${root}`);
-    for (const group of ["environment", "svelte", "peer dependencies", "patches", "build integration"]) expect(text).toContain(`\n${group}\n`);
-    expect(text).toContain(`  pass  expo-modules-core@${patchVersion("expo-modules-core")} applied: Expo modules register lazily and the common ones are prewarmed (Android start)`);
+    for (const group of ["environment", "svelte", "peer dependencies", "vendored packages", "build integration"]) expect(text).toContain(`\n${group}\n`);
+    expect(text).toContain("  pass  react-native-reanimated ");
     // The one skip is the libraries the app's config turns on: a fake app has no Expo to read the config with.
     expect(text).toMatch(/\d+ passed, 0 failed, 0 could not tell, 1 skipped\n$/);
     expect(text).not.toContain("\u001b[");
   });
 
   test("a failure exits 1, with its details and fix under it", () => {
-    const root = makeFakeApp({ unpatched: ["expo-modules-core"], versions: { react: "19.0.0" } });
+    const root = makeFakeApp({ oldSvelte: true, versions: { react: "19.0.0" } });
     apps.push(root);
     const out = output();
     expect(runDoctor(root, [], out, { ...tools })).toBe(1);
     const text = out.text();
     expect(text).toMatch(/ {2}FAIL {2}react 19\.0\.0 does not satisfy 19\.3\.1\n {8}fix: pnpm add react@19\.3\.1\n/);
-    expect(text).toMatch(/ {2}FAIL {2}expo-modules-core@59\.0\.1 is not applied: .*\n(?: {8}.*\n)* {8}fix: /);
+    expect(text).toMatch(/ {2}FAIL {2}svelte .* has no custom renderers/);
     expect(text).toMatch(/2 failed/);
   });
 
@@ -672,7 +603,7 @@ describe("the report and the exit status", () => {
   });
 
   test("--json prints the checks and whether they all hold", () => {
-    const root = makeFakeApp({ unpatched: ["expo-modules-core"] });
+    const root = makeFakeApp({ versions: { react: "19.0.0" } });
     apps.push(root);
     const out = output();
     expect(runDoctor(root, ["--json"], out, { ...tools })).toBe(1);

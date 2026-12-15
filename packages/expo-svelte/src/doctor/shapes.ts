@@ -2,7 +2,7 @@ import type { Reader } from "./resolve.ts";
 
 /**
  * What the library's patches leave in the packages they patch, read from the installed files: the shape the package's tests pin
- * (`tests/upstream/foreign-native-events.test.ts`, `tests/upstream/expo-modules-core-patch.test.ts`, `tests/upstream/react-native-gesture-handler-patch.test.ts`, `tests/upstream/worklets-frame-loop.test.ts`)
+ * (`tests/upstream/foreign-native-events.test.ts`, `tests/upstream/react-native-gesture-handler-patch.test.ts`, `tests/upstream/worklets-frame-loop.test.ts`)
  * and `expo-svelte doctor` reports on in an app: the packages an app installs (`patches/`) and the copies the library carries (`vendor/`, patched by `scripts/vendor.ts`; `vendored: true` in `patches.ts`). Each function takes a `Reader` over one package's directory and returns the problems
  * it finds, so an empty list means the patch is in; none of them reads anything but the files they name.
  */
@@ -153,79 +153,13 @@ export function workletsProblems(read: Reader): string[] {
   return [...check("lib/module/runLoop/uiRuntime/requestAnimationFrame.js"), ...check("src/runLoop/uiRuntime/requestAnimationFrame.ts")];
 }
 
-// ---- expo-modules-core: the lazy module registry ----
-
-/** The lines a patch adds to one of the files it changes, without the diff markers. */
-export function addedLines(patch: string, file: string): string {
-  const start = patch.indexOf(`diff --git a/${file}`);
-  if (start < 0) return "";
-  const end = patch.indexOf("diff --git", start + 1);
-  return patch
-    .slice(start, end < 0 ? undefined : end)
-    .split("\n")
-    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
-    .map((line) => line.slice(1))
-    .join("\n");
-}
-
-function block(source: string, header: RegExp): string {
-  const match = header.exec(source);
-  if (!match) throw new Error(`${header} not found in the registry`);
-  const rest = source.slice(match.index + match[0].length);
-  return rest.slice(0, rest.search(/^\s*\)\s*$/m));
-}
-
-export const strings = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? "");
-
-export const moduleRegistryPath = "android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt";
-
-/** The modules the patch's `ModuleRegistry.kt` defers (class to name), prewarms, creates before the startup round, and builds without their JavaScript object. */
-export function lazyRegistry(patch: string) {
-  const registry = addedLines(patch, moduleRegistryPath);
-  return {
-    lazyEntries: [...block(registry, /LAZY_MODULE_NAMES = mapOf\(/).matchAll(/"([\w.]+)" to "(\w+)"/g)].map((match) => [match[1] ?? "", match[2] ?? ""] as const),
-    prewarm: strings(block(registry, /PREWARM_MODULE_NAMES = listOf\(/)),
-    startup: strings(/STARTUP_MODULE_NAMES = listOf\(([^)]*)\)/.exec(registry)?.[1] ?? ""),
-    definitionOnly: strings(/DEFINITION_ONLY_MODULE_NAMES = setOf\(([^)]*)\)/.exec(registry)?.[1] ?? ""),
-  };
-}
-
-/** The native view adapter loads React Native's component registry on its first view, not when it is imported. */
-export function adapterLoadsRegistryLazily(source: string): boolean {
-  return !/^import .*NativeComponentRegistry/m.test(source) && /require\('react-native\/Libraries\/NativeComponent\/NativeComponentRegistry'\)/.test(source);
-}
-
-/** The installed expo-modules-core carries the patch: the registry lists every module the patch defers, and the proxy and the adapter have their changes. */
-export function expoModulesCoreProblems(read: Reader, patch: string): string[] {
-  const { lazyEntries, prewarm, startup } = lazyRegistry(patch);
-  return [
-    ...inFile(read, moduleRegistryPath, [
-      ["does not list the lazy modules the patch defines", (text) => lazyEntries.length > 10 && lazyEntries.every(([className, name]) => text.includes(`"${className}" to "${name}"`))],
-      ["does not name the prewarmed and startup modules the patch defines", (text) => [...prewarm, ...startup].every((name) => text.includes(`"${name}"`))],
-    ], true),
-    ...inFile(read, "android/src/main/java/expo/modules/adapters/react/NativeModulesProxy.java", [["cannot build the interop registry in the background", has("startInteropInBackground")]], true),
-    ...inFile(read, "src/NativeViewManagerAdapter.native.tsx", [["imports the native component registry when it loads", adapterLoadsRegistryLazily]], true),
-  ];
-}
+// ---- react-native-blob-util: AGP 9 optimizing proguard file ----
 
 /** react-native-blob-util's Gradle file names AGP's default Proguard file that AGP 9 (React Native 0.88, Expo SDK 58) refuses: it carries `-dontoptimize`, so the optimizing one is named. */
 export function blobUtilProblems(read: Reader): string[] {
   return inFile(read, "android/build.gradle", [
     ["still names `proguard-android.txt`, which AGP 9 refuses", (code) => !code.includes("getDefaultProguardFile('proguard-android.txt')")],
     ["does not name `proguard-android-optimize.txt`", has("getDefaultProguardFile('proguard-android-optimize.txt')")],
-  ], true);
-}
-
-export function nitroProblems(read: Reader): string[] {
-  return inFile(read, "ios/turbomodule/NativeNitroModules+NewArch.mm", [
-    ["has no `installJSIBindingsWithRuntime:callInvoker:`, the only overload React Native 0.87 and later call", has("installJSIBindingsWithRuntime:(jsi::Runtime&)runtime callInvoker:")],
-  ], true);
-}
-
-export function quickBase64Problems(read: Reader): string[] {
-  return inFile(read, "ios/QuickBase64Module.mm", [
-    ["still casts the bridge to `RCTCxxBridge`, which React Native 0.88 removed", (code) => !code.includes("(RCTCxxBridge *)")],
-    ["does not ask the bridge for its runtime", has("[(id<QuickBase64RuntimeOwner>)_bridge runtime]")],
   ], true);
 }
 

@@ -1,6 +1,6 @@
 import { type Snippet } from "svelte";
 import { type SvgExtras } from "./handle.js";
-import type { FeMergeProps, FilterPrimitiveCommonProps } from "#vendor/react-native-svg";
+import type { FeMergeProps, FilterPrimitiveCommonProps } from "react-native-svg";
 type $$ComponentProps = Omit<FeMergeProps, "children"> & {
     children?: Snippet;
 } & FilterPrimitiveCommonProps & SvgExtras;

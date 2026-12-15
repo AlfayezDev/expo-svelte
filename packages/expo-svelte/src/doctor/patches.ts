@@ -1,10 +1,10 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { packageRoot } from "../package-root.ts";
 import type { Reader } from "./resolve.ts";
-import { expoModulesCoreProblems, lottieProblems, mapsProblems, pdfProblems, reanimatedProblems, riveProblems, rnghProblems, videoProblems } from "./shapes.ts";
+import { lottieProblems, mapsProblems, pdfProblems, reanimatedProblems, riveProblems, rnghProblems, videoProblems } from "./shapes.ts";
 
-/** The directory of the library's patch files, in the repository and in an app's `node_modules` alike. */
+/** The directory of the library's optional consumer patch files, if any. */
 export const patchesDirectory = resolve(packageRoot, "patches");
 
 export type PatchSpec = {
@@ -20,9 +20,8 @@ export type PatchSpec = {
   inspect(installed: Reader, patch: string): string[];
 };
 
-/** One entry per file of `patches/`, in the order of the package names. A test keeps this list and the directory in step. */
+/** Patch shape specs for the vendored packages the library carries (consumers need zero patches). */
 export const patchSpecs: readonly PatchSpec[] = [
-  { package: "expo-modules-core", via: "expo", does: "Expo modules register lazily and the common ones are prewarmed (Android start)", inspect: expoModulesCoreProblems },
   { package: "lottie-react-native", vendored: true, does: "Lottie's events are delivered one by one (Android) and a load or failure before the emitter exists is kept (iOS)", inspect: lottieProblems },
   { package: "react-native-gesture-handler", vendored: true, does: "the root gesture recognizer can be registered for the screens the library presents, and the podspec finds the Worklets copy beside it (iOS)", inspect: rnghProblems },
   { package: "react-native-maps", vendored: true, does: "the map's discrete events are delivered one by one, its streams still coalesce (Android); its iOS plugin points the Podfile at the library's copy", inspect: mapsProblems },
@@ -36,6 +35,7 @@ export type PatchFile = { package: string; version: string; file: string; path: 
 
 /** The patch files of a directory, named `<package>@<version>.patch` (a scoped package's slash is `__`). */
 export function patchFiles(directory = patchesDirectory): PatchFile[] {
+  if (!existsSync(directory)) return [];
   return readdirSync(directory)
     .filter((file) => file.endsWith(".patch"))
     .sort()

@@ -122,13 +122,12 @@ describe("with plain node, from node_modules", () => {
     expect(result.stdout).toContain("Usage: expo-svelte doctor [--json]");
   });
 
-  test("expo-svelte doctor --json reads the package's own patches/ and the app", () => {
+  test("expo-svelte doctor --json runs from node_modules with zero required consumer patches", () => {
     const result = run([join(installed, "dist/node/cli.js"), "doctor", "--json"]);
     expect(result.stderr).not.toContain(NOT_TYPESCRIPT);
-    // The scratch app lacks most peers, so the doctor fails; what matters is that it ran and found the package's patch files in node_modules.
     const report = JSON.parse(result.stdout) as { appRoot: string; checks: { group: string; status: string; message: string }[] };
     expect(report.appRoot).toBe(app);
-    expect(report.checks.filter((check) => check.group === "patches").length).toBe(readdirSync(join(installed, "patches")).filter((file) => file.endsWith(".patch")).length);
+    expect(report.checks.filter((check) => check.group === "patches").length).toBe(0);
     expect(report.checks.find((check) => check.group === "svelte")?.status).toBe("pass");
   });
 

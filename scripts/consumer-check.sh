@@ -179,11 +179,11 @@ st_source_tarball() {
   echo "packed: $tgz ($(stat -c %s "$tgz") bytes, $(tar tzf "$tgz" | wc -l) files)"
   local listing
   listing=$(tar tzf "$tgz")
-  for required in package/package.json package/expo-module.config.json package/README.md package/patches/expo-modules-core@59.0.1.patch package/native/svelte-core/android/build.gradle; do
+  for required in package/package.json package/expo-module.config.json package/README.md package/native/svelte-core/android/build.gradle; do
     grep -qx "$required" <<<"$listing" || die "the tarball has no $required"
   done
   grep -q '^package/native/.*/test/' <<<"$listing" && die "the tarball carries a native test directory"
-  echo "the tarball holds the native modules, the module config and $(grep -c '^package/patches/.*\.patch$' <<<"$listing") patches"
+  echo "the tarball holds the native modules, the module config and $(grep -c '^package/patches/.*\.patch$' <<<"$listing" || true) patches"
 }
 
 st_source_git() {
@@ -207,15 +207,15 @@ st_svelte() {
 st_template() {
   mkdir -p "$app"
   tar -C "$template" -cf - --exclude=node_modules --exclude=.expo-svelte --exclude=android --exclude=ios --exclude=.expo . | tar -C "$app" -xf -
-  # The app before "Apply the patches": the block is the last of the file, set aside and declared by the "patches" stage.
+  # Consumer apps need zero patches; keep any patchedDependencies block aside if present.
   awk '/^patchedDependencies:/ { exit } { print }' "$template/pnpm-workspace.yaml" >"$app/pnpm-workspace.yaml"
   awk '/^patchedDependencies:/ { found = 1 } found { print }' "$template/pnpm-workspace.yaml" >"$mode_dir/patched-dependencies.yaml"
-  [ -s "$mode_dir/patched-dependencies.yaml" ] || die "examples/minimal/pnpm-workspace.yaml has no patchedDependencies block"
-  awk 'NR > 1 && NF && !/^ / { exit 1 }' "$mode_dir/patched-dependencies.yaml" || die "patchedDependencies must be the last block of examples/minimal/pnpm-workspace.yaml"
   # Nothing the app is made of reaches into this repository: no relative path out of it, no workspace/link/file specifier, no import of the library by path.
   if grep -rnE '\.\./|packages/expo-svelte|apps/(example|qa)' "$app/src" "$app/vite.config.ts" "$app/app.json"; then die "the template points into the repository"; fi
   if grep -nE '"(workspace|link|file):' "$app/package.json"; then die "the template's package.json has a workspace:, link: or file: specifier"; fi
-  echo "template: $(find "$app" -type f | wc -l) files, $(($(wc -l <"$mode_dir/patched-dependencies.yaml") - 1)) patches to declare"
+  local patch_count=0
+  [ -s "$mode_dir/patched-dependencies.yaml" ] && patch_count=$(($(wc -l <"$mode_dir/patched-dependencies.yaml") - 1))
+  echo "template: $(find "$app" -type f | wc -l) files, $patch_count patches to declare"
 }
 
 st_install() {
@@ -234,22 +234,22 @@ st_install() {
 
 st_patches() {
   cd "$app"
-  # README, "Apply the patches": copy the files, declare them, install again.
-  mkdir -p patches/expo-svelte
-  cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
-  echo "copied $(ls patches/expo-svelte | wc -l) patch files"
-  cat "$mode_dir/patched-dependencies.yaml" >>pnpm-workspace.yaml
-  # Declaring the patches changes the lockfile; with CI=1 pnpm would refuse ("frozen installation"), so the first install after the declaration is not frozen.
-  cap pnpm install --no-frozen-lockfile "${pnpm_flags[@]}"
-  local declared key
-  declared=$(sed -n 's/^  "\{0,1\}\([^":]*[^":]\)"\{0,1\}: patches.*/\1/p' "$mode_dir/patched-dependencies.yaml")
-  [ -n "$declared" ] || die "no patch declared"
-  for key in $declared; do
-    grep -qF "$key" <(sed -n '/^patchedDependencies:/,/^$/p' pnpm-lock.yaml) || die "$key is not in the lockfile's patchedDependencies"
-    echo "patched: $key"
-  done
-  # The patch is what puts `patch_hash=<hash>` into the library's folder: only now can its name have an "=" (pnpm cuts a name longer than virtualStoreDirMaxLength, or with an uppercase letter, to `limit - 33` characters and a hash,
-  # which at 120 keeps the "=" and at the template's 60 does not). Android's prefab tool takes a package path with one for an option (CXX1429, `no such option`).
+  if [ -s "$mode_dir/patched-dependencies.yaml" ]; then
+    mkdir -p patches/expo-svelte
+    cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
+    echo "copied $(ls patches/expo-svelte | wc -l) patch files"
+    cat "$mode_dir/patched-dependencies.yaml" >>pnpm-workspace.yaml
+    cap pnpm install --no-frozen-lockfile "${pnpm_flags[@]}"
+    local declared key
+    declared=$(sed -n 's/^  "\{0,1\}\([^":]*[^":]\)"\{0,1\}: patches.*/\1/p' "$mode_dir/patched-dependencies.yaml")
+    [ -n "$declared" ] || die "no patch declared"
+    for key in $declared; do
+      grep -qF "$key" <(sed -n '/^patchedDependencies:/,/^$/p' pnpm-lock.yaml) || die "$key is not in the lockfile's patchedDependencies"
+      echo "patched: $key"
+    done
+  else
+    echo "zero consumer patches required"
+  fi
   grep -q '^virtualStoreDirMaxLength: 60$' pnpm-workspace.yaml || die "the template has no virtualStoreDirMaxLength: 60"
   case "$(realpath node_modules/expo-svelte)" in *=*) die "the library is at $(realpath node_modules/expo-svelte), a path with an \"=\" in it: Android's prefab tool cannot take it" ;; esac
   echo "library folder: $(basename "$(dirname "$(dirname "$(realpath node_modules/expo-svelte)")")")"
@@ -298,7 +298,7 @@ st_init() {
   grep -m1 virtualStoreDirMaxLength node_modules/.modules.yaml || echo "(node_modules/.modules.yaml has no virtualStoreDirMaxLength)"
   cap env CI=false pnpm exec expo-svelte init </dev/null
   [ -f .expo-svelte/entry.ts ] || echo "(the entry is written by sync, below)"
-  for file in app.json src/routes/+layout.mobile.svelte src/routes/+mobile.svelte src/routes/details/+mobile.svelte patches/expo-svelte; do
+  for file in app.json src/routes/+layout.mobile.svelte src/routes/+mobile.svelte src/routes/details/+mobile.svelte; do
     [ -e "$file" ] || die "init did not write $file"
   done
   grep -q "expoSvelte" vite.config.ts || die "init did not change vite.config.ts"

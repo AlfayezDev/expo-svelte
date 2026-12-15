@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { compile } from "svelte/compiler";
 import { componentOptions } from "../../../src/compile-options.ts";
-import { vendoredAliases, vendored } from "../../support/paths.ts";
+import { libraryPath, vendoredAliases } from "../../support/paths.ts";
 
 /**
  * The SVG exports of the main entry, `src/svg.ts` (SPEC.md, "react-native-svg"), bundled as Metro bundles it: the library's own sources are imported by deep path (the
@@ -13,8 +13,8 @@ import { vendoredAliases, vendored } from "../../support/paths.ts";
  * recorded. React must stay out, and with it every part of the library that is React: its elements, its XML renderer, its fabric components and its index.
  */
 const lite = resolve(import.meta.dirname, "../../../src/fabric/react-native-lite.ts");
-/** The library's copy of react-native-svg (`vendor/`, VENDORING.md): Metro resolves the name to it. */
-const library = vendored("react-native-svg");
+/** `react-native-svg` installed as a dependency of `expo-svelte`. */
+const library = libraryPath("react-native-svg");
 
 type Bundle = { externals: string[]; inputs: string[] };
 /** The bundle is built once for the file. */

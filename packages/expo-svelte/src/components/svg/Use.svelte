@@ -4,7 +4,7 @@
   import { createNativeProps } from "../../native-props.ts";
   import { useNativeProps } from "../../fabric/foreign-svg.ts";
   import { handleRef, type SvgExtras } from "./handle.ts";
-  import type { UseProps } from "#vendor/react-native-svg";
+  import type { UseProps } from "react-native-svg";
 
   /** `react-native-svg`'s `Use`: draws the definition `href="#id"` (a `Symbol`, a shape or a group) at `x`, `y`; its children are drawn as the library draws them. */
   let { children, ref, animatedProps, ...props }: Omit<UseProps, "children"> & { children?: Snippet } & SvgExtras = $props();

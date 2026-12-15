@@ -59,7 +59,6 @@ class SvelteEngineModule : Module() {
       val manager = MountingManager(reactContext, lab)
       val engine = SvelteEngineNative(fabric, manager)
       manager.attach(engine)
-      ExpoViews.current = ExpoViews(appContext)
       manager.foreign.install(fabric) // the listener list is thread safe; installed before any foreign component can register
       manager.events.install(fabric)
       engine.install(fabric, reanimatedReady == true)
@@ -175,9 +174,6 @@ class SvelteEngineModule : Module() {
     // everything).
     Function("registerForeign") { name: String ->
       val engine = native ?: return@Function false
-      // An Expo module's view (`ViewManagerAdapter_<module>_<view>`) belongs to a module the host built lazily: it is built,
-      // and its Fabric components registered, before the first node of it is created.
-      if (name.startsWith("ViewManagerAdapter_")) ExpoViews.current?.prepare(name)
       engine.registerForeign(name)
       true
     }

@@ -16,7 +16,7 @@ test("the README's table and YAML block name every patch with its version and fi
     expect(readme, `YAML entry of ${patch.file}`).toContain(`  ${key}: patches/expo-svelte/${patch.file}\n`);
     expect(readme, `table row of ${patch.file}`).toContain(`| \`${patch.package}\` ${patch.version} |`);
   }
-  expect(readme.match(/^ {2}"?[@\w/.-]+@[\w.-]+"?: patches\/expo-svelte\//gm)).toHaveLength(patchFiles().length);
+  expect(readme.match(/^ {2}"?[@\w/.-]+@[\w.-]+"?: patches\/expo-svelte\//gm) ?? []).toHaveLength(patchFiles().length);
 });
 
 test("every place that tells a user the Node says the range the doctor holds an app to, and that Node 25 is not in it", () => {

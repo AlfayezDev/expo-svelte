@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-HTE2RGW3.js";
+} from "./chunks/chunk-LGJLDXXW.js";
 import {
   variantName
 } from "./chunks/chunk-N4LYWA6A.js";
@@ -31,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-QEQWWSMC.js");
+  const { runInit } = await import("./chunks/init-app-ZEBYRS3C.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {
@@ -39,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-EC6R4VD5.js");
+  const { runDoctor } = await import("./chunks/doctor-LVV2JOWU.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -47,13 +47,13 @@ if (command === "push") {
   await exitAfterFlush(await runPush(root, args));
 }
 if (command === "android-autolinking") {
-  const { runAndroidAutolinking } = await import("./chunks/autolinking-UNMBE3YE.js");
+  const { runAndroidAutolinking } = await import("./chunks/autolinking-VTBL6EFL.js");
   const status = runAndroidAutolinking(args);
   await new Promise((flushed) => process.stdout.write("", () => flushed()));
   process.exit(status);
 }
 if (command === "ios-autolinking") {
-  const { runIosAutolinking } = await import("./chunks/autolinking-UNMBE3YE.js");
+  const { runIosAutolinking } = await import("./chunks/autolinking-VTBL6EFL.js");
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
@@ -76,7 +76,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-U2GRFZYJ.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-KB62BCWK.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 await syncNative(root);
@@ -115,7 +115,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-7SLFSRRF.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-VAYHJ3XW.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-7SLFSRRF.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-VAYHJ3XW.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

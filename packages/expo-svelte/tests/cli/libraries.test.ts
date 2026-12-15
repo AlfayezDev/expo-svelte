@@ -82,8 +82,8 @@ describe("checkLibraries", () => {
     const unknown = refused({ "react-native-camera": true });
     expect(unknown).toContain('`libraries` names "react-native-camera"');
     for (const name of libraryNames) expect(unknown).toContain(name);
-    const always = refused({ "react-native-mmkv": true });
-    expect(always).toContain("react-native-mmkv is in every app: there is nothing to turn on");
+    const always = refused({ "react-native-reanimated": true });
+    expect(always).toContain("react-native-reanimated is in every app: there is nothing to turn on");
   });
 
   test("a value that is not true, false or an object is refused, and so is a list or a string in place of the object", () => {

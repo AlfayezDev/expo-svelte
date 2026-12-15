@@ -21,7 +21,7 @@ const repoRoot = resolve(platformDir, "../..");
  * which Metro writes when its config loads, so a bundle never touches another variant's table, and the tests below can run beside a live
  * development server of the QA app.
  */
-const { smokeOnlyBundlePackages, libraryVendoredPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[] };
+const { smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[]; libraryDependencyPackages: string[] };
 
 /**
  * The size of the same bundle at a reference commit (JavaScript before Hermes, bytes), built with this recipe: the QA app may grow by
@@ -178,14 +178,17 @@ describe("the JavaScript bundles", () => {
 			expect(text.includes("smoke-checks")).toBe(variant === "");
 		}, 120_000);
 	}
-	test("every app bundles the packages the library carries (crypto and localStorage are made of four of them; the animation, gestures and svg of the rest), its own copies and no stub", () => {
+	test("every app bundles the vendored engine packages from vendor/ and core native dependencies from node_modules/, with no stub", () => {
 		for (const variant of ["", "production", "smoke"]) {
 			const { modules, text } = bundled(variant);
-			// The ones the library vendors are its own copies (`packages/expo-svelte/vendor/<name>/`), one each: the app's import, quick-crypto's imports of the Nitro runtime and the base64 module and the library's own all reach the same files, and no installed original is bundled beside them (`react-native-quick-base64` is installed all the same, for the Buffer package, and so are gesture handler, Reanimated and Worklets, which a package manager installs for Expo Router's peers: none of them is reached).
-			// Metro's stub for a package is a file named after it (`.expo-svelte/stubs/<variant>/<package>.js`): there is none for these.
 			for (const library of libraryVendoredPackages) {
 				expect([variant, library, modules.some((module) => module.startsWith(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, true]);
 				expect([variant, library, modules.filter((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, []]);
+				expect([variant, library, modules.filter((module) => stubModule.test(module) && module.includes(library))]).toEqual([variant, library, []]);
+			}
+			for (const library of libraryDependencyPackages) {
+				expect([variant, library, modules.some((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, true]);
+				expect([variant, library, modules.filter((module) => module.startsWith(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, []]);
 				expect([variant, library, modules.filter((module) => stubModule.test(module) && module.includes(library))]).toEqual([variant, library, []]);
 			}
 			for (const code of peerCode) expect([variant, code, text.includes(code)]).toEqual([variant, code, true]);

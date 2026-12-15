@@ -121,7 +121,7 @@ export function hostPlugin(options: HostPluginOptions = {}): Plugin {
     name: "expo-svelte-test-host",
     setup(builder) {
       // The vendored packages (`#vendor/<name>`, `vendor/`) are react-native-* packages the library carries: stood in for like the installed ones were, so their React Native imports are not bundled. `expo-video/…` is what `createVideoPlayer` requires by name, and `expo-constants` is what the foreign components read the build's libraries from, when a component is made (`fabric/foreign-libraries.ts`): empty unless a test gives it a stub.
-      builder.onResolve({ filter: /^(react-native|expo-modules-core|#vendor\/|expo-video\/|expo-constants$)/ }, (args) => (args.path.startsWith("react-native-gesture-handler") ? undefined : { path: args.path, namespace: "stub" }));
+      builder.onResolve({ filter: /^(react-native|expo-modules-core|#vendor\/|expo-video\/|expo-constants$|expo-crypto$|hermes-intl$)/ }, (args) => (args.path.startsWith("react-native-gesture-handler") ? undefined : { path: args.path, namespace: "stub" }));
       if (named.length) builder.onResolve({ filter: new RegExp(`^(${named.map(escapeRegExp).join("|")})$`) }, (args) => ({ path: args.path, namespace: "stub" }));
       // `#vendor/react-native-reanimated` is the stub of `react-native-reanimated`: the stubs are written for the packages' names, which Metro resolves to the same copies.
       builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: options.openStubs ? "module.exports = new Proxy({}, { get: () => () => {} });" : stubs[args.path] ?? stubs[args.path.replace(/^#vendor\//, "")] ?? "export {};", loader: "js", resolveDir: tests }));

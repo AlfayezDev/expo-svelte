@@ -29,7 +29,7 @@ export const appDependencies: Readonly<Record<string, string>> = {
  * Packages whose patch every app needs; the others are declared when the app has the package (SvelteKit). The packages the library carries itself (`vendored.ts`: gesture handler, Reanimated,
  * Worklets, svg, the view libraries, ...) are not here and not in `appDependencies`: their patches are in the library's own copies of them (`vendor-patches/`), and the app lists none of them and declares nothing for them.
  */
-const alwaysPatched = ["expo-modules-core"];
+const alwaysPatched: readonly string[] = [];
 // The package's own name: Expo finds the package's `app.plugin.js`, the same plugin as `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the file's name, which a hand-written entry may have: init keeps it and adds no second one).
 const plugin = "expo-svelte";
 const pluginNames: readonly string[] = [plugin, `${plugin}/app.plugin`, `${plugin}/app.plugin.js`];
@@ -238,6 +238,7 @@ export function mergeWorkspaceYaml(
   }
   let separated = false;
   for (const [block, wanted] of Object.entries(blocks)) {
+    if (Object.keys(wanted).length === 0) continue;
     const start = lines.findIndex((line) => new RegExp(`^${block}:\\s*(?:#.*)?$`).test(line));
     if (start < 0) {
       if (lines.some((line) => new RegExp(`^${block}:\\s*\\S`).test(line))) {
@@ -510,24 +511,22 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   const names = appNames(pkg.name, options);
   const manifest = JSON.parse(manifestText) as Manifest;
 
-  // The patches this app needs (`expo-modules-core`; SvelteKit no longer needs a patch because `expoSvelte()` filters mobile routes at runtime).
+  // Consumer apps need zero patches (`@sveltejs/kit` routes are filtered at runtime; `expo-modules-core` runs unpatched).
   const needed: PatchFile[] = patches.filter((patch) => alwaysPatched.includes(patch.package));
 
   // pnpm-workspace.yaml: allowBuilds, overrides, patchedDependencies.
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
-  // Packages that come with another one and are asked for by a range, so a fresh install takes the newest: pinned for the whole install, as `overrides`.
-  // `expo-modules-core` (the patch is for one version) and `@react-native/metro-config` (the tools around React Native ask for it by a range or for any version, so a fresh
-  // install may take another one than React Native 0.88.1's; the pin is the React Native version, as in this repository's lockfile).
   const overrides: Record<string, string> = {};
-  const expoModules = patches.find((patch) => patch.package === "expo-modules-core");
-  if (expoModules) overrides["expo-modules-core"] = expoModules.version;
   const reactNative = appDependencies["react-native"];
   if (reactNative !== undefined) overrides["@react-native/metro-config"] = reactNative;
   const patched: Record<string, string> = Object.fromEntries(needed.map((patch) => [patchKey(patch), `patches/expo-svelte/${patch.file}`]));
-  // `virtualStoreDirMaxLength` (see its constant): the library's folder is `expo-svelte@<version>_<peers>_patch_hash=<hash>` cut at `limit - 33` characters and hashed, and Android's prefab tool, which
-  // the native libraries the library carries are built with, takes a package path with an "=" in it for an option. At 60 the cut is before the "=".
-  const merged = mergeWorkspaceYaml(workspaceText ?? "", { allowBuilds: { esbuild: "true" }, overrides, patchedDependencies: patched }, { virtualStoreDirMaxLength: virtualStoreDirMaxLength });
+  const workspaceBlocks: Record<string, Readonly<Record<string, string>>> = {
+    allowBuilds: { esbuild: "true" },
+    overrides,
+    ...(Object.keys(patched).length > 0 ? { patchedDependencies: patched } : {}),
+  };
+  const merged = mergeWorkspaceYaml(workspaceText ?? "", workspaceBlocks, { virtualStoreDirMaxLength: virtualStoreDirMaxLength });
   // What init can edit is written (a block next to one in flow style, the limit), and what it cannot is listed: the entries of a block written in flow style, and everything for a file that is one flow mapping.
   if (merged.changes.length > 0) plan.changes.push({ path: "pnpm-workspace.yaml", action: workspaceText === undefined ? "create" : "edit", summary: merged.changes.join("; "), text: merged.text });
   if (merged.manual.length > 0) {
@@ -547,23 +546,28 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
         plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, which is no longer needed (expoSvelte() filters mobile routes at runtime): you can remove that entry and patches/expo-svelte/@sveltejs__kit@*.patch.`);
         continue;
       }
+      if (pkgName === "expo-modules-core") {
+        plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, which is no longer needed: you can remove that entry and patches/expo-svelte/expo-modules-core@*.patch.`);
+        continue;
+      }
       const same = needed.find((patch) => patch.package === pkgName && patch.version !== key.slice(at + 1));
       if (same) plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, and the library's is for ${same.version}: remove the entry, or pnpm stops with ERR_PNPM_UNUSED_PATCH.`);
     }
   }
 
-  // The patch files, copied into the project: pnpm reads them from there, and before anything is fetched.
-  const copied: string[] = [];
-  const replaced: string[] = [];
-  for (const patch of needed) {
-    const target = join(root, "patches/expo-svelte", patch.file);
-    const content = readFileSync(patch.path);
-    const current = existsSync(target) ? readFileSync(target) : undefined;
-    if (current?.equals(content)) continue;
-    plan.changes.push({ path: relative(root, target), action: current === undefined ? "create" : "edit", summary: current === undefined ? "the library's patch" : "differs from the installed library's copy: replaced", text: content });
-    (current === undefined ? copied : replaced).push(patch.file);
+  if (needed.length > 0) {
+    const copied: string[] = [];
+    const replaced: string[] = [];
+    for (const patch of needed) {
+      const target = join(root, "patches/expo-svelte", patch.file);
+      const content = readFileSync(patch.path);
+      const current = existsSync(target) ? readFileSync(target) : undefined;
+      if (current?.equals(content)) continue;
+      plan.changes.push({ path: relative(root, target), action: current === undefined ? "create" : "edit", summary: current === undefined ? "the library's patch" : "differs from the installed library's copy: replaced", text: content });
+      (current === undefined ? copied : replaced).push(patch.file);
+    }
+    if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
   }
-  if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
 
   // Warn if a legacy metro.config.* exists — Expo Svelte bundles natively with Vite 8 via vite.config.
   const metroName = ["metro.config.cjs", "metro.config.js", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"].find((file) => existsSync(join(root, file)));

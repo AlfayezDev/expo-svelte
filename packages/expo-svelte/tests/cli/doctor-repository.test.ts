@@ -18,9 +18,10 @@ const packagePatches = "packages/expo-svelte/patches";
 
 test("every patch file of the package is one the doctor knows, and every entry of the doctor has its file", () => {
   expect(patchesDirectory).toBe(join(repository, packagePatches));
-  // The libraries the package carries (`vendored: true`) are patched in their copies (`vendor-patches/`), which no app declares: they have a spec and no file here.
-  expect(patchFiles().map((patch) => patch.package)).toEqual(patchSpecs.filter((spec) => spec.vendored !== true).map((spec) => spec.package));
-  expect(readdirSync(patchesDirectory).filter((file) => !file.endsWith(".patch"))).toEqual([]);
+  // Consumer apps need zero patches (`patches/` is absent); the libraries the package carries (`vendored: true`) are patched in their copies (`vendor-patches/`).
+  expect(patchFiles()).toEqual([]);
+  expect(patchSpecs.filter((spec) => spec.vendored !== true)).toEqual([]);
+  expect(existsSync(patchesDirectory)).toBe(false);
 });
 
 test("the repository declares each of them from the package, with the lockfile's hash of the file, and no copy is left at the root", () => {

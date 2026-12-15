@@ -20,6 +20,7 @@ minimumReleaseAgeExclude:
   - '@sveltejs/load-config@0.2.4'
   - svelte-check@4.8.0
   - svelte2tsx@0.7.65
+  - react-native-quick-crypto@1.1.11
 peerDependencyRules:
   allowedVersions:
     "@sveltejs/kit": 3.5.2
@@ -55,6 +56,5 @@ overrides:
   "shell-quote@1.8.4": 1.11.0
   "source-map-js@1.2.1": 1.2.2
 patchedDependencies:
-  expo-modules-core@59.0.1: packages/expo-svelte/patches/expo-modules-core@59.0.1.patch
   react-native-live-direction@0.1.1: patches/react-native-live-direction@0.1.1.patch
   svelte@5.61.0: patches/svelte@5.61.0.patch
