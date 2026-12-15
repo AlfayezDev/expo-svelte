@@ -26,7 +26,7 @@ video: svg
 </Screen>
 ```
 
-Expo Svelte carries react-native-svg (version 15.16.0) itself, so every app has it and none installs it: it is not a dependency of your app, and `expo-svelte doctor` checks the copy. Unlike the other [native views](native-views), it needs no separate install.
+`react-native-svg` (version 15.16.2) is a direct dependency of `expo-svelte` and autolinks on Android and iOS. Unlike the optional [native views](native-views), you don't need to install or enable it separately.
 
 ## Elements
 
@@ -43,6 +43,31 @@ Expo Svelte carries react-native-svg (version 15.16.0) itself, so every app has 
 react-native-svg calls its text and image elements `Text` and `Image`, which are the names of the [`Text`](text) and [`Image`](image) views. Here they are `SvgText` and `SvgImage`. Two more get an `Svg` prefix because [`expo-svelte/foreign`](native-views) has components of the same names (expo-linear-gradient's `LinearGradient` and the map's `Marker`): react-native-svg's are `SvgLinearGradient` and `SvgMarker`. Every other element keeps its name.
 
 Inside a `Text` or `TextPath`, a string is a text span of its own. Whitespace between elements counts as text, as in HTML.
+
+## Inline HTML `<svg>` and icon libraries
+
+In any file where [HTML lowering](html-elements) runs, you can write standard lowercase `<svg>` markup directly without importing `Svg` or `Path`:
+
+```svelte
+<button class="flex-row items-center gap-2 text-zinc-900 dark:text-zinc-100">
+	<svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2">
+		<path d="M20 6 9 17l-5-5" />
+	</svg>
+	<span>Save</span>
+</button>
+```
+
+Kebab-case SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`) convert to `react-native-svg` props at build time, `class` handles sizing (`size-4`, `w-5 h-5`), and `currentColor` inherits the enclosing HTML element's text color (falling back to the system text ink when no color is set). Dynamic `<svelte:element this={tag}>` nodes inside an `<svg>` lower to the matching native SVG primitive too.
+
+To use an icon package such as `@lucide/svelte` from `node_modules` inside shared web and native components, add it to `lowerPackages` in `vite.config.ts`:
+
+```ts
+/// file: vite.config.ts
+expoSvelte({
+	css: 'src/routes/layout.css',
+	lowerPackages: ['@lucide/svelte']
+});
+```
 
 ## Drawing a document
 

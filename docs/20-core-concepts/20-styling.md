@@ -43,7 +43,7 @@ To share styles across screens, export the objects from a module in `src/lib`.
 
 ## Classes
 
-`class` takes Tailwind's utilities and classes of your own. Expo Svelte compiles your CSS file to React Native styles when Metro starts: no CSS runs on the device, and a class becomes the same style object you'd write by hand. Without the setup below, `class` does nothing, and a warning in development says so.
+`class` takes Tailwind's utilities and classes of your own. Expo Svelte compiles your CSS file to React Native styles when Vite starts: no CSS runs on the device, and a class becomes the same style object you'd write by hand. Without the setup below, `class` does nothing, and a warning in development says so.
 
 ```svelte
 <View class="flex-row items-center gap-3 rounded-2xl bg-white p-4 dark:bg-zinc-900">
@@ -84,8 +84,11 @@ There is nothing to import. Vite compiles the classes to `.expo-svelte/` when it
 ### Writing classes
 
 - `class` takes what it takes on a DOM element in Svelte: a string, an array or an object (`class={['card', selected && 'border-4']}`). On `View`, `Text`, `ScrollView`, `Image`, `ActivityIndicator` and `Pressable`, which a page compiles to native elements, `class:name={condition}` works too; Svelte allows no directive on other components, so write `class={{ name: condition }}` there.
-- `dark:` follows the system's light or dark mode (both `@media (prefers-color-scheme: dark)` and class-based `.dark` / `@custom-variant dark (&:where(.dark, .dark *));` theme variables), and `rtl:` / `ltr:` follow the app's live layout direction (`direction.current`). Breakpoints (`sm:`, `md:`, `max-md:`, ...) follow the window's width, so they change when the device turns. For a condition in script, such as a different layout and not only different styles, `new MediaQuery('(min-width: 600px)')` from `svelte/reactivity` reads the same window and scheme ([Media queries](sveltekit-modules#media-queries)).
-- Interactive & text utilities: `active:`, `disabled:`, `focus:` / `focus-visible:`, `placeholder:text-*` (sets `placeholderTextColor` on `<input>`/`<textarea>`), `truncate`, and `line-clamp-*` (sets `numberOfLines` / `ellipsizeMode` on text) all map directly to native props and states.
+- `dark:` follows the system's light or dark mode, whether your stylesheet uses `@media (prefers-color-scheme: dark)` or class-based dark selectors (`.dark`, `html.dark`, `:root.dark`, `[data-theme="dark"]`, and `@custom-variant dark (&:where(.dark, .dark *));`). Theme variables that differ between `:root` and `.dark` compile into light and dark rule pairs automatically, respecting W3C selector specificity even when `.dark` appears before `:root`.
+- `rtl:` and `ltr:` (and `[dir="rtl"]` selectors) read `direction.current` reactively. Flipping direction at runtime updates only the views that carry a direction-dependent class.
+- Breakpoints (`sm:`, `md:`, `max-md:`, ...) follow the window's width and re-evaluate when the device rotates. For a condition in script, `new MediaQuery('(min-width: 600px)')` from `svelte/reactivity` reads the same window and scheme ([Media queries](sveltekit-modules#media-queries)).
+- Interactive states (`active:`, `disabled:`, `focus:`, `focus-visible:`) resolve on the native host without creating animated worklets. Inline `style` and `!important` keep their CSS cascade order over state classes, and `null`-resets such as `disabled:shadow-none` strip the base property cleanly. On `<input>` and `<textarea>`, `readonly` sets `editable={false}` without activating `disabled:` styles, and `active:` on a plain `<div>` without a click handler does not make it steal touches.
+- `placeholder:text-*` maps to `placeholderTextColor` on inputs. `truncate`, `line-clamp-*`, and `line-clamp-none` map to `numberOfLines` and `ellipsizeMode` on text, and propagate from a block `<div>` to its direct text and `<span>` children.
 - `style` wins over the classes, as an inline style wins over a stylesheet on the web: `<View class="bg-zinc-400" style={{ backgroundColor: '#f97316' }} />` is orange.
 - Layout is React Native's: `flex` doesn't make a row, because a view is already a flex column. Add `flex-row` for a row.
 - Safe areas: `pt-[env(safe-area-inset-top)]` and the other `env(safe-area-inset-*)` values use the device's insets, the ones `<SafeAreaView>` adds.

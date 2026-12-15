@@ -9,7 +9,7 @@ The root of `tests/` holds directories, `tsconfig.json` (the type check of the h
 | Directory | What it checks |
 |---|---|
 | `renderer/` | The renderer and the Fabric host on the fake binding: nodes, payloads against React Native's, refs, view configs, surfaces and hot updates, `fork()`, the app registry |
-| `components/` | The components and the HTML elements the lowering turns into them: accessibility, HTML elements and their flow, lists, insets, the keyboard, text whitespace; the HTML differential test (`html-differential.test.ts`) |
+| `components/` | The components and the HTML elements the lowering turns into them: accessibility, HTML elements and their flow, lists, insets, the keyboard, text whitespace, the HTML differential test (`html-differential.test.ts`), and the mounted Fabric CSS runtime DST bisimulation suite (`css-runtime-dst.test.ts`, 2,000 seeded live transitions against a stateless `EvalSpec` with a 22-cell FSM coverage ledger) |
 | `animation/` | The animation layer (Reanimated's fakes), layout animations, transitions and keyframes |
 | `gestures/` | The gesture host against react-native-gesture-handler's own call sequences (golden vectors), lifecycle, guards, responders, HTML presses |
 | `foreign/` | The foreign components (maps, video, image, blur, gradients, Lottie, PDF, Rive, shadow, text, capture, ...), and `foreign/svg/`: the SVG components against react-native-svg's own classes |
@@ -18,7 +18,7 @@ The root of `tests/` holds directories, `tsconfig.json` (the type check of the h
 | `web-apis/` | `fetch`, `Blob`, `FormData`, `crypto` and storage, `navigator`, geolocation, `matchMedia`, window size, colour scheme, lazy globals |
 | `push/` | Push notifications: on the device, the client against a stand-in of the native module `SveltePush`, the `push` state and its hooks in the library's bundle, and a tapped notification through the real router; for a server, the sender (`/push/server`) against local stand-ins for FCM, Google's token endpoint and APNs (HTTP/2): the tokens, the message mapping, every provider answer, the connection |
 | `updates/` | The over-the-air updates client, its launch hook and the protocol |
-| `compiler/` | The lowering of the primitives and HTML, class resolution and the Tailwind table, Metro's integration, the transformer's options (runes, async mode), worklets, the file watcher |
+| `compiler/` | The lowering of the primitives and HTML, class resolution and the Tailwind table, the Chromium CDP CSS differential oracle (`css-oracle.test.ts`, 120 seeded grammar rulesets + Tailwind v4 `oklch()` tokens against headless Chromium with a 14-cell compiler coverage ledger), CSS mutation regressions (`css-mutations.test.ts`), the transformer's options (runes, async mode), worklets, the file watcher |
 | `cli/` | `expo-svelte` commands: sync, init, doctor, the Expo headless config, variants, capabilities |
 | `package/` | What the package ships: exports, `dist/`, declarations and their type budget, packing, the package run by plain Node, docs, and push's and location's place in the one native module (`push-native.test.ts`: the module lists, Firebase `compileOnly` at the plugin's pin, no manifest entry in svelte-core, one gated registration path, the plugin writing and taking away; `location-native.test.ts`: the module lists, no expo-location or Google library in the library or the example app, nothing registered at start-up, what packs, the plugin writing and taking away) |
 | `startup/` | What loads at boot, the platform lookups and the lite React Native shim |
@@ -34,6 +34,7 @@ In `packages/expo-svelte`:
 - A directory or a file: `bun test --timeout 60000 tests/renderer`, `bun test --timeout 60000 tests/navigation/screens-ios.test.ts`; `-t "<name>"` picks tests by name.
 - Async mode: `EXPO_SVELTE_TEST_ASYNC=1|microtask|frames bun test` compiles every component with Svelte's async mode (`support/async-mode-setup.ts`, preloaded by `bunfig.toml`, says what each value does); any other value is the default run. Tests that cannot hold in that mode skip themselves with `test.skipIf(asyncRun)`.
 - The Kotlin and C++ checks need `kotlinc`, `java` and `g++` (and an Android SDK `android.jar` and the `org.json` jar for the updates store): `eval "$(bash apps/qa/qa/ci/host-tools.sh)"` puts the pinned ones in the shell. Without a tool those tests skip; with `CI=1` `native-host/native-tools.test.ts` fails instead.
+- The Chromium CDP CSS differential oracle (`tests/compiler/css-oracle.test.ts`) talks to local Chromium over raw WebSocket CDP with zero extra npm dependencies. It skips automatically if no Chromium binary is installed; set `EXPO_SVELTE_ORACLE=1` in CI to fail instead of skipping.
 - `tsc -p tests/tsconfig.json` type-checks the harnesses that are imported outside the tests.
 
 ## Support

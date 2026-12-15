@@ -88,6 +88,7 @@ export default defineConfig({
 | Option | Default | What it does |
 | --- | --- | --- |
 | `css` | none | Your CSS file, relative to the project (`'src/global.css'`): its classes, Tailwind's included, become the styles of `class`. See [Classes](styling#classes). |
+| `lowerPackages` | `[]` | Third-party Svelte packages in `node_modules` whose HTML and inline `<svg>` markup should be lowered on native (for example `['@lucide/svelte']`). |
 | `runes` | `true` | Compile every component of the app in runes mode. Set `false` while you migrate legacy components: Svelte then decides per file. |
 | `async` | `false` | Experimental. Compile every Svelte file with Svelte's async mode, which [`router.prepare`](routing#preparing-a-screen-experimental) needs and which allows `await` in `$derived`, in the markup and at the top of a component. See [Preparing a screen](routing#preparing-a-screen-experimental) for what changes. |
 | `variant` | `APP_VARIANT` or `'app'` | The variant whose route and class tables the native build writes. |
@@ -97,6 +98,12 @@ export default defineConfig({
 ## tsconfig.json
 
 The library ships type declarations, and an app's type checker (`tsc`, `svelte-check`, the editor) reads them. They resolve with `moduleResolution: "bundler"`, which SvelteKit's generated `.svelte-kit/tsconfig.json` sets, so a SvelteKit project needs nothing. Under `node16` or `nodenext` a relative `./View.svelte` in a declaration resolves to a `View.d.svelte.ts` and not to the `View.svelte.d.ts` that is there, and the components lose their types (every library built with `svelte-package` has this limit): use `bundler`.
+
+`expo-svelte sync` also writes `.expo-svelte/tsconfig.json` for checking native files (`*.native.ts`, `*.native.svelte.ts`, `+mobile.svelte`). Extend it from a `tsconfig.native.json` with `"moduleSuffixes": [".native", ""]` to run `svelte-check --tsconfig ./tsconfig.native.json` alongside your web check. See [Sharing web and native code](sharing-code#type-checking-both-targets).
+
+### Platform file resolution
+
+In native builds, Vite resolves platform-specific files before generic ones: `.<platform>.*` (`.ios.*` or `.android.*`), then `.native.*`, then the base file. Compound Svelte rune extensions (`.ios.svelte.ts`, `.android.svelte.ts`, `.native.svelte.ts`) work alongside `.ts` and `.js`. Within each tier, `.ts` and `.js` come before `.svelte.ts` and `.svelte`, so an extensionless `import './foo'` picks `foo.ts` over a sibling `foo.svelte.ts`, while `import './foo.svelte'` stays inside the Svelte family and picks `foo.native.svelte.ts` or `foo.svelte.ts`.
 
 ## app.json
 
