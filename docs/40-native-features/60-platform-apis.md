@@ -3,7 +3,7 @@ title: Platform APIs
 video: safe-area-view
 ---
 
-The device is more than a screen. It has an operating system, a window size, a light and dark mode, a safe area around the notch, a keyboard, and links that open your app. This page covers how to read and use them. The web's own APIs on the device (`fetch`, `Blob`, `crypto`, `localStorage`) have a page of their own: [Web APIs](web-apis).
+The device is more than a screen. It has an operating system, a window size, a light and dark mode, a layout direction (LTR or RTL), a safe area around the notch, a keyboard, and links that open your app. This page covers how to read and use them. The web's own APIs on the device (`fetch`, `Blob`, `crypto`, `localStorage`) have a page of their own: [Web APIs](web-apis).
 
 `expo-svelte/platform` exports React Native's platform modules, typed, for an app without React. They are React Native's own objects, so a library that imports them from `react-native` sees the same state. Each one loads the first time you use it.
 
@@ -45,6 +45,29 @@ const shadow = Platform.OS === 'ios' ? { shadowOpacity: 0.2, shadowRadius: 8 } :
 ```
 
 [Styling](styling#light-and-dark-mode) shows how to build a theme on it. `Appearance` is the underlying React Native module, with `getColorScheme()` and `addChangeListener(listener)`, for code outside a component.
+
+## Layout direction
+
+`direction.current`, from the main entry, is `'ltr'` or `'rtl'` — reactive on read like [`colorScheme`](#light-and-dark-mode), and live on write. Assigning `direction.current = 'rtl'` (or calling `setDirection('rtl')`) flips Yoga layout, native headers, tab bars, and `I18nManager` **at runtime without restarting the app**, backed by `react-native-live-direction` (included and autolinked by `expo-svelte` automatically):
+
+```svelte
+<script lang="ts">
+	import { Pressable, Text, View, direction } from 'expo-svelte';
+
+	function toggle() {
+		direction.current = direction.current === 'rtl' ? 'ltr' : 'rtl';
+	}
+</script>
+
+<View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+	<Text>Current direction: {direction.current.toUpperCase()}</Text>
+	<Pressable onPress={toggle} accessibilityRole="button">
+		<Text>Flip</Text>
+	</Pressable>
+</View>
+```
+
+For code outside a component, `getDirection()`, `setDirection(next)` and `addDirectionListener((event) => ...)` are exported alongside `direction` (`event.direction` is `'ltr' | 'rtl'`, and the returned handle has `.remove()`). Calling `I18nManager.setDirection()` from libraries that read `react-native` goes through the same live bridge.
 
 ## Window size
 

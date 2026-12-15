@@ -33,6 +33,7 @@ The main entry: components, navigation, the app's state, animation, gestures and
 | `useHeader()`, `useToolbar()` | The height of the screen's header or toolbar, to pad content under a translucent bar. [Screen](screen) |
 | `inTabPane()` | Whether the caller is inside a tab pane. [Tabs](tabs) |
 | `colorScheme` | `colorScheme.current` is `'light'` or `'dark'`, as state. [Styling](styling#light-and-dark-mode) |
+| `direction`, `getDirection()`, `setDirection()`, `addDirectionListener()` | Live runtime layout direction (`'ltr'` or `'rtl'`) without restarting the app: `direction.current` is reactive (read and write), backed by `react-native-live-direction`. [Platform APIs](platform-apis#layout-direction) |
 | `windowSize` | The window's `width`, `height`, `scale`, `fontScale` and `screen`, as state. [Platform APIs](platform-apis#window-size) |
 | `insets` | The safe area and the keyboard, as state. [Platform APIs](platform-apis#safe-area-and-keyboard) |
 | `BlurView` | Expo Svelte's own blur. [BlurView](blur-view) |
@@ -40,7 +41,7 @@ The main entry: components, navigation, the app's state, animation, gestures and
 | `Router`, `createRouter` | The router's building blocks. The generated entry uses them; an app doesn't need to. |
 | `bootSummary()` | How long each phase of the app's start took, as one line of text, for profiling. |
 
-The types of the options are exported too: `ScreenOptions`, `HeaderOptions`, `SheetOptions`, `ToolbarOptions`, `ToolbarItem`, `TabItem`, `StatusBarOptions`, `NavigationBarOptions`, `SearchOptions`, `Presentation`, `Detent`, `BarStyle`, `ScreenAnimation`, `NavigateOptions`, `NativeLocation`, `NativeRouter` and `HostHandle`, and `MobileHooks`, the exports of [`src/hooks.mobile.ts`](hooks).
+The types of the options are exported too: `ScreenOptions`, `HeaderOptions`, `SheetOptions`, `ToolbarOptions`, `ToolbarItem`, `TabItem`, `StatusBarOptions`, `NavigationBarOptions`, `SearchOptions`, `Presentation`, `Detent`, `BarStyle`, `ScreenAnimation`, `NavigateOptions`, `NativeLocation`, `NativeRouter`, `HostHandle`, `LayoutDirection`, `DirectionChangeEvent`, `DirectionSubscription`, and `MobileHooks`, the exports of [`src/hooks.mobile.ts`](hooks).
 
 ### Animation
 
@@ -174,8 +175,7 @@ These entry points run in Node, in your build configuration, not in the app.
 
 | Entry | Export | Used in |
 | --- | --- | --- |
-| `expo-svelte/vite` | `expoSvelte(options)`: SvelteKit's Vite plugin, wrapped. | `vite.config.ts` |
-| `expo-svelte/metro` | `withExpoSvelte(config, options?)`: Expo's Metro config, extended to compile Svelte and find your routes. | `metro.config.cjs` |
+| `expo-svelte/vite` | `expoSvelte(options)`: peer Vite 8 plugin for web and native builds (Rolldown + Hermes). | `vite.config.ts` |
 | `expo-svelte` | The Expo config plugin, found through the package's `app.plugin.js`. `expo-svelte/app.plugin` is the same file. | `app.json` or `app.config.ts` |
 
 [Configuration](configuration) shows each one with its options. The `expo-svelte` command is the package's binary: see [Command line](cli).

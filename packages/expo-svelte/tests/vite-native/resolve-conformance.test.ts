@@ -124,8 +124,18 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
     const exampleRoot = resolve(import.meta.dirname, "../../../../apps/example");
     const exampleOpts = resolveNativeOptions({ root: exampleRoot, platform: "android", dev: false });
     expect(exampleOpts.expoCryptoShim).toBe(true);
+    expect(exampleOpts.liveDirectionRoot).toContain("react-native-live-direction");
     const { plugin: examplePlugin } = createNativeResolvePlugin(exampleOpts);
     expect(await viteResolve(examplePlugin, "expo-crypto", join(exampleRoot, "src/a.ts"))).toBe("\0expo-svelte:expo-crypto");
+    // Built-in live-direction shim activates automatically even when the app's own package.json does not declare `react-native-live-direction`.
+    const shimmedI18n = await viteResolve(examplePlugin, "react-native/Libraries/ReactNative/I18nManager", join(exampleRoot, "src/a.ts"));
+    expect(shimmedI18n).toEndWith("src/shims/I18nManager.js");
+    // Explicit `liveDirection: false` disables the shim cleanly.
+    const disabledLiveOpts = resolveNativeOptions({ root: exampleRoot, platform: "android", dev: false, liveDirection: false });
+    expect(disabledLiveOpts.liveDirectionRoot).toBeUndefined();
+    const { plugin: disabledLivePlugin } = createNativeResolvePlugin(disabledLiveOpts);
+    const stockI18n = await viteResolve(disabledLivePlugin, "react-native/Libraries/ReactNative/I18nManager", join(exampleRoot, "src/a.ts"));
+    expect(stockI18n).toEndWith("Libraries/ReactNative/I18nManager.js");
 
     const loadHook = typeof plugin.load === "function" ? plugin.load : plugin.load?.handler;
     const envCode = await (loadHook as (id: string) => Promise<string>).call({}, VIRTUAL_ENV_PUBLIC);

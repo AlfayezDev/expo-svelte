@@ -66,17 +66,20 @@ Create the CSS file. A SvelteKit app can use the same file for its web pages, wi
 @import 'tailwindcss';
 ```
 
-Give its path to Metro, and restart Metro:
+Give its path to `expoSvelte()` in `vite.config.ts`, and restart the dev server:
 
-```js
-/// file: metro.config.cjs
-const { getDefaultConfig } = require('expo/metro-config');
-const { withExpoSvelte } = require('expo-svelte/metro');
+```ts
+/// file: vite.config.ts
+import { sveltekit } from '@sveltejs/kit/vite';
+import { expoSvelte } from 'expo-svelte/vite';
+import { defineConfig } from 'vite';
 
-module.exports = withExpoSvelte(getDefaultConfig(__dirname), { css: 'src/global.css' });
+export default defineConfig({
+	plugins: [sveltekit(), expoSvelte({ css: 'src/global.css' })]
+});
 ```
 
-There is nothing to import. Metro writes the compiled classes to `.expo-svelte/` when it starts, and again when you save a file under `src/` or the CSS file, and the screens that use them change in place. `expo-svelte css src/global.css` runs the same compile by hand.
+There is nothing to import. Vite compiles the classes to `.expo-svelte/` when it starts, and again when you save a file under `src/` or the CSS file, and the screens that use them update in place. `expo-svelte css src/global.css` runs the same compile by hand.
 
 ### Writing classes
 

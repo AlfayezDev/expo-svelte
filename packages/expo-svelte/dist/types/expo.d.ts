@@ -79,6 +79,14 @@ export type ExpoSvelteOptions = {
      * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
      */
     sodiumEnabled?: boolean;
+    /**
+     * BCP-47 locale tags the app supports (for example `["en", "ar"]`). On iOS, sets `CFBundleLocalizations`
+     * (and ensures `CFBundleAllowMixedLocalizations` is `true`); on Android, writes `res/xml/locales_config.xml`,
+     * sets `android:localeConfig="@xml/locales_config"`, and keeps `locale|layoutDirection` in `android:configChanges`
+     * so runtime direction switches do not recreate the Activity. Android `android:supportsRtl` is enabled by default
+     * for every Expo Svelte app (unless explicitly set to `"false"`).
+     */
+    locales?: string[];
 };
 /**
  * The Android build is headless: no React host, so native boot is trimmed. AndroidX `EmojiCompatInitializer` is removed,
@@ -199,6 +207,19 @@ export declare function onDemandForLibraries(onDemand: Record<string, string[]> 
  * package is not installed, so Expo could not find the plugin, and its options belong to `libraries`.
  */
 export declare const withLibraries: ConfigPlugin<Libraries>;
+/** Validates BCP-47 locale tags for `locales` and removes duplicates while preserving order. */
+export declare function validateLocales(locales: unknown): string[];
+/** Android 13+ per-app language config XML (`res/xml/locales_config.xml`). */
+export declare function localesConfigXml(locales: readonly string[]): string;
+/**
+ * Enables Android RTL support (`android:supportsRtl="true"`) unless explicitly opted out, and wires Android's
+ * per-app locale config (`android:localeConfig`) and live `locale|layoutDirection` configChanges when `locales` are declared.
+ */
+export declare function applyAndroidDirectionConfig(manifest: AndroidConfig.Manifest.AndroidManifest, locales?: readonly string[]): void;
+/**
+ * Configures iOS `Info.plist` for live layout direction (`CFBundleAllowMixedLocalizations`) and optional declared `locales` (`CFBundleLocalizations`).
+ */
+export declare function applyIosDirectionConfig(infoPlist: Record<string, unknown>, locales?: readonly string[]): void;
 declare const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined>;
 /**
  * Idempotently configures Android Gradle `react { ... }` to bundle with `expo-svelte bundle` (Vite 8 / Rolldown)

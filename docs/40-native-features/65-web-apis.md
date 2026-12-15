@@ -3,7 +3,7 @@ title: Web APIs
 video: web-apis
 ---
 
-On the device, `fetch`, `Blob`, `crypto`, `localStorage` and `navigator`'s clipboard, share and geolocation are the web's own, with nothing to import. Code you share with a SvelteKit app runs unchanged, and underneath each one is native code: the bytes of a download, the hashing and the storage happen outside JavaScript.
+On the device, `fetch`, `Blob`, `crypto`, `localStorage`, `indexedDB`, `window` lifecycle events, and `navigator`'s clipboard, share and geolocation are the web's own, with nothing to import. Code you share with a SvelteKit app runs unchanged, and underneath each one is native code: the bytes of a download, the hashing and the storage happen outside JavaScript.
 
 ## fetch
 
@@ -110,6 +110,18 @@ localStorage.getItem('onboarded'); // null: localStorage reads strings
 ```
 
 react-native-mmkv comes with the library, together with react-native-nitro-modules: do not add either to the app's dependencies (the prebuild stops if you do).
+
+### IndexedDB
+
+`indexedDB` and `IDBKeyRange` implement the browser's IndexedDB API (`open`, `deleteDatabase`, `cmp`, `databases`, transactions, object stores, `keyPath`, `autoIncrement`, `getAll`/`getAllKeys`, range queries, and cursors) over MMKV. `Uint8Array` and `ArrayBuffer` values are persisted as raw native bytes without base64 overhead, so binary caches and offline snapshots written for the browser run unchanged on mobile.
+
+Nothing is opened until `indexedDB` is first read, so an app that never uses it pays no boot cost.
+
+## Window lifecycle and opening links
+
+`window.addEventListener` supports `focus`, `blur`, and `visibilitychange`, backed lazily by React Native's `AppState`: no native subscription is registered until a listener is attached, and it is released when the last listener is removed. A global `document` is intentionally not installed, so browser-DOM checks (`typeof document === 'undefined'`) stay honest.
+
+`window.open(url)` opens `http:` and `https:` URLs in `expo-web-browser` when installed (SFSafariViewController on iOS, Chrome Custom Tabs on Android), falling back to React Native's `Linking.openURL` for other schemes or when `expo-web-browser` is not installed.
 
 ## navigator
 

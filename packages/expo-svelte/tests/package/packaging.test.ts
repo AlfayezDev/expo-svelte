@@ -60,8 +60,8 @@ describe("the manifest holds nothing that only resolves inside this repository",
     expect([existsSync(join(root, "dist/node/expo.cjs")), existsSync(join(root, "src/expo.ts"))]).toEqual([true, true]);
   });
 
-  test("optional peers are SvelteKit, Vite, Tailwind, and Babel; all six unpatched core native libs are direct dependencies", () => {
-    for (const name of ["react-native-svg", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"]) {
+  test("optional peers are SvelteKit, Vite, Tailwind, and Babel; all eight unpatched core native libs are direct dependencies", () => {
+    for (const name of ["expo-constants", "react-native-live-direction", "react-native-svg", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"]) {
       expect([name, Boolean(manifest.dependencies[name]), manifest.peerDependencies[name]]).toEqual([name, true, undefined]);
     }
     for (const name of ["@sveltejs/kit", "vite", "tailwindcss", "@babel/core"]) {

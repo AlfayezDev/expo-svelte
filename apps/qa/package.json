@@ -83,7 +83,6 @@
 		"react-native-device-info": "^15.0.2",
 		"react-native-get-random-values": "~2.0.0",
 		"react-native-launch-arguments": "^4.1.0",
-		"react-native-live-direction": "0.1.1",
 		"react-native-ssl-public-key-pinning": "^1.2.4",
 		"valibot": "catalog:"
 	},

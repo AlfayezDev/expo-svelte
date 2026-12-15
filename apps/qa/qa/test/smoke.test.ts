@@ -284,7 +284,7 @@ const listed = [...smokeModules];
 const table = JSON.parse(readFileSync(join(platformDir, "qa/smoke-modules.json"), "utf8")) as { modules: { id: string; packages: string[]; link: string; shared: boolean; platforms: string[] }[] };
 const packageJson = JSON.parse(readFileSync(join(platformDir, "package.json"), "utf8")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
 /** The library's own package.json: the packages it carries itself (`libraryVendoredPackages`) are no one's dependency, and none is one of its peers. */
-const libraryPackageJson = JSON.parse(readFileSync(join(platformDir, "../../packages/expo-svelte/package.json"), "utf8")) as { peerDependencies: Record<string, string> };
+const libraryPackageJson = JSON.parse(readFileSync(join(platformDir, "../../packages/expo-svelte/package.json"), "utf8")) as { dependencies: Record<string, string>; peerDependencies: Record<string, string> };
 
 describe("the pinned list, the module table and the checks agree", () => {
 	test("gates.json pins exactly the modules the page checks, for both platforms, in the order they run", () => {
@@ -312,9 +312,10 @@ describe("the pinned list, the module table and the checks agree", () => {
 		for (const name of libraryVendoredPackages) {
 			expect([name, name in used, name in libraryPackageJson.peerDependencies, table.modules.some((entry) => entry.packages.includes(name))]).toEqual([name, false, false, false]);
 		}
-		expect(table.modules.filter((entry) => ["mmkv", "quick-crypto", "quick-base64", "nitro"].includes(entry.id)).map((entry) => [entry.id, entry.packages, entry.shared])).toEqual([["mmkv", [], true], ["quick-crypto", [], true], ["quick-base64", [], true], ["nitro", [], true]]);
+		expect(table.modules.filter((entry) => ["mmkv", "quick-crypto", "quick-base64", "nitro", "live-direction"].includes(entry.id)).map((entry) => [entry.id, entry.packages, entry.shared])).toEqual([["mmkv", [], true], ["quick-crypto", [], true], ["quick-base64", [], true], ["nitro", [], true], ["live-direction", [], true]]);
 		expect(used["react-native-get-random-values"]).toBe("~2.0.0");
-		expect(used["react-native-live-direction"]).toBe("0.1.1");
+		expect("react-native-live-direction" in used).toBe(false);
+		expect(libraryPackageJson.dependencies["react-native-live-direction"]).toBe("0.2.2");
 	});
 	test("the packages the product already links are not in the exclusion list; a module on one platform says so", () => {
 		for (const shared of ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-system-ui", "expo-splash-screen"]) expect(smokeOnlyPackages).not.toContain(shared);
@@ -404,7 +405,7 @@ describe("three apps: the product and the QA app link the product's native modul
 			expect([...smoke.all].filter((name) => !qa.all.has(name)).toSorted()).toEqual(smokeOnlyFor(platform).toSorted());
 			expect([...qa.all].filter((name) => !smoke.all.has(name))).toEqual([]);
 			// What the product (and so the QA app) keeps: Expo's own modules, the shared packages, and the library's native modules (one package, `expo-svelte`: the engine on Android, the screens pod on iOS) the app ships.
-			const kept = ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-splash-screen", "expo-system-ui", "expo-svelte"];
+			const kept = ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-splash-screen", "expo-system-ui", "expo-svelte", "react-native-live-direction"];
 			for (const name of kept) expect([name, qa.expo.includes(name)]).toEqual([name, true]);
 			for (const name of ["react-native-reanimated", "react-native-webview", "react-native-maps"]) expect([name, qa.rn.includes(name)]).toEqual([name, true]);
 			// Both the 3 vendored engine packages and the unvendored native dependencies (MMKV, Nitro, SVG, quick-crypto, quick-base64) are autolinked across every variant.

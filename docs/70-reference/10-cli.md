@@ -37,10 +37,10 @@ pnpm exec expo-svelte init [options]
 
 Turns a SvelteKit project (from `npx sv create`) into an Expo Svelte app. Run it after installing the library. It prints its plan, then:
 
-- adds the dependencies, `main` and the scripts to `package.json`, and pins Svelte and SvelteKit to the builds Expo Svelte needs;
-- adds pnpm's `overrides` and `patchedDependencies` to `pnpm-workspace.yaml`, and copies the patches into `patches/expo-svelte/`;
-- creates `metro.config.cjs` and `app.json`, or adds the library's plugin to the `app.json` you have (an `expo-svelte/expo` entry, which no longer resolves, becomes the package's name);
-- wraps SvelteKit's plugin in `vite.config.ts` with `expoSvelte()`;
+- adds the dependencies, `main` and the scripts to `package.json`, and pins Svelte and SvelteKit to the versions Expo Svelte needs;
+- adds `allowBuilds`, `overrides` and `virtualStoreDirMaxLength` to `pnpm-workspace.yaml` (no pnpm patches required);
+- creates `app.json`, or adds the library's plugin to the `app.json` you have (an `expo-svelte/expo` entry, which no longer resolves, becomes the package's name);
+- adds `expoSvelte()` from `expo-svelte/vite` to `vite.config.ts`;
 - creates a first app if `src/routes` has no native routes: a root layout, a home screen, a details screen and `src/lib/theme.ts`;
 - adds the generated folders to `.gitignore`;
 - runs `pnpm install` and then `expo-svelte doctor`.
@@ -79,29 +79,25 @@ environment
   pass  pnpm 12.3.4 (needs >=12.3.4)
 
 svelte
-  pass  svelte 5.59.1 has the ./renderer export and the customRenderer compiler option
+  pass  svelte 5.61.0 has the ./renderer export and the customRenderer compiler option
 
 peer dependencies
-  pass  react-native 0.88.1 satisfies 0.88.1
+  pass  react-native 0.89.0 satisfies 0.89.0
   …
-  FAIL  react 19.2.6 does not satisfy 19.3.0
-        fix: pnpm add react@19.3.0
+  FAIL  react 19.2.6 does not satisfy 19.3.1
+        fix: pnpm add react@19.3.1
 
 vendored packages
-  pass  react-native-mmkv 4.3.2 comes with expo-svelte (vendor/react-native-mmkv); the app does not list it
+  pass  react-native-gesture-handler 3.5.1 comes with expo-svelte (vendor/react-native-gesture-handler); the app does not list it
   …
-  pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and Metro stubs them
-
-patches
-  pass  expo-modules-core@58.1.0 applied: Expo modules register lazily and the common ones are prewarmed (Android start)
-  …
+  pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and the bundler stubs them
 
 build integration
-  pass  expo-svelte 0.4.0-rc.16 is a dependency of the app
-  pass  metro.config.cjs uses withExpoSvelte
+  pass  expo-svelte 0.4.0-rc.17 is a dependency of the app
+  pass  vite.config.ts uses expoSvelte (Vite 8 native bundler)
   pass  app.json lists the expo-svelte plugin
 
-21 passed, 1 failed, 0 could not tell, 1 skipped
+26 passed, 1 failed, 0 could not tell, 0 skipped
 ```
 
 | Status | Meaning |

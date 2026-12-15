@@ -12,7 +12,7 @@ On Android the mounting is the package's own engine: Fabric's C++ transaction go
 | iOS | iPhone SE 3rd generation (iOS 26.6, 60 Hz) | phones only; the Android-only engine pieces (view pool, overlay modal, foreign-view split) do not apply |
 | Web | the same app builds for browsers through SvelteKit | separate target: `+page.svelte` for browsers, `+mobile.svelte` for native |
 
-It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, and react-native-gesture-handler 3.5.1 vendored inside the package (patched for the native engine), and `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with zero extra installs in your app). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly. **Consumer apps need zero pnpm patches**: `@sveltejs/kit` routes are filtered at runtime by `expoSvelte()`, `expo-modules-core` runs unpatched, and the patches to gesture handler, Reanimated, and view libraries live inside `vendor/`. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the browser DOM, the Expo dev client, tvOS, and tablet layouts (not exercised). React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero bundle and runtime cost unless imported).
+It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes) with Reanimated 4.8.1, react-native-worklets 0.14.1, and react-native-gesture-handler 3.5.1 vendored inside the package (patched for the native engine), and `expo-constants`, `react-native-live-direction`, `react-native-svg`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with zero extra installs in your app). The Svelte compiler is Svelte's, from the registry: custom renderers came with Svelte 5.59.0, and the package names `svelte` 5.61.0 as a peer dependency, exactly. **Consumer apps need zero pnpm patches**: `@sveltejs/kit` routes are filtered at runtime by `expoSvelte()`, `expo-modules-core` runs unpatched, and the patches to gesture handler, Reanimated, and view libraries live inside `vendor/`. Svelte's compiler is not patched: it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, and the Vite native transform removes the two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements, on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Unsupported: libraries that need the browser DOM, the Expo dev client, tvOS, and tablet layouts (not exercised). React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero bundle and runtime cost unless imported).
 
 ## Install in an app
 
@@ -27,7 +27,7 @@ pnpm add expo-svelte@next svelte@5.61.0
 ```json
 {
   "dependencies": {
-    "expo-svelte": "0.4.0-rc.16",
+    "expo-svelte": "0.4.0-rc.17",
     "svelte": "5.61.0"
   }
 }
@@ -451,7 +451,7 @@ patches
         fix: copy node_modules/expo-svelte/patches/@sveltejs__kit@3.5.2.patch into your repository (patches/expo-svelte/), declare "@sveltejs/kit@3.5.2: patches/expo-svelte/@sveltejs__kit@3.5.2.patch" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")
 
 build integration
-  pass  expo-svelte 0.4.0-rc.16 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.17 is a dependency of the app
   ????  could not tell: metro.config.cjs does not mention withExpoSvelte (a config that applies it from a file it imports is fine)
         fix: module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("expo-svelte/metro")
   pass  app.json lists the expo-svelte plugin

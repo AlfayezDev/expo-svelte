@@ -806,6 +806,7 @@ var init_libraries = __esm({
 var expo_exports = {};
 __export(expo_exports, {
   androidFeatureFlagsFor: () => androidFeatureFlagsFor,
+  applyAndroidDirectionConfig: () => applyAndroidDirectionConfig,
   applyAppDelegate: () => applyAppDelegate,
   applyFeatureFlags: () => applyFeatureFlags,
   applyGradleCmakeFlags: () => applyGradleCmakeFlags,
@@ -813,6 +814,7 @@ __export(expo_exports, {
   applyGradleViteBundler: () => applyGradleViteBundler,
   applyHeadlessApplication: () => applyHeadlessApplication,
   applyHeadlessSettings: () => applyHeadlessSettings,
+  applyIosDirectionConfig: () => applyIosDirectionConfig,
   applyMainActivity: () => applyMainActivity,
   applyPodfileAutolinkingExclude: () => applyPodfileAutolinkingExclude,
   applyPodfileSodium: () => applyPodfileSodium,
@@ -827,8 +829,10 @@ __export(expo_exports, {
   headlessExcludedPackages: () => headlessExcludedPackages,
   headlessPackageSource: () => headlessPackageSource,
   leaveOutOfAutoPlugins: () => leaveOutOfAutoPlugins,
+  localesConfigXml: () => localesConfigXml,
   onDemandForLibraries: () => onDemandForLibraries,
   onDemandPackageSource: () => onDemandPackageSource,
+  validateLocales: () => validateLocales,
   withLibraries: () => withLibraries
 });
 module.exports = __toCommonJS(expo_exports);
@@ -1846,9 +1850,62 @@ var withLibraries = (config, libraries) => {
   const expoSvelte = config.extra?.[EXTRA_KEY] ?? {};
   return { ...config, extra: { ...config.extra, [EXTRA_KEY]: { ...expoSvelte, libraries: [...libraries.enabled] } } };
 };
+function validateLocales(locales) {
+  if (!Array.isArray(locales)) throw new Error(`Svelte native: locales must be an array of BCP-47 locale tags, not ${JSON.stringify(locales)}`);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of locales) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      throw new Error(`Svelte native: invalid locale ${JSON.stringify(entry)} (expected a BCP-47 tag like "en" or "ar")`);
+    }
+    try {
+      new Intl.Locale(entry);
+    } catch {
+      throw new Error(`Svelte native: invalid BCP-47 locale tag ${JSON.stringify(entry)}`);
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+function localesConfigXml(locales) {
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<locale-config xmlns:android="http://schemas.android.com/apk/res/android">',
+    ...locales.map((locale) => `  <locale android:name="${locale}"/>`),
+    "</locale-config>",
+    ""
+  ].join("\n");
+}
+function applyAndroidDirectionConfig(manifest, locales = []) {
+  const application = manifest.manifest.application?.[0];
+  if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  application.$ ??= {};
+  if (application.$["android:supportsRtl"] !== "false") application.$["android:supportsRtl"] = "true";
+  if (locales.length > 0) {
+    application.$["android:localeConfig"] = "@xml/locales_config";
+    const activities = application.activity ?? [];
+    const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+    if (mainActivity) {
+      mainActivity.$ ??= {};
+      const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);
+      for (const flag of ["locale", "layoutDirection"]) {
+        if (!parts.includes(flag)) parts.push(flag);
+      }
+      mainActivity.$["android:configChanges"] = parts.join("|");
+    }
+  }
+}
+function applyIosDirectionConfig(infoPlist, locales = []) {
+  if (infoPlist.CFBundleAllowMixedLocalizations === void 0) infoPlist.CFBundleAllowMixedLocalizations = true;
+  if (locales.length > 0) infoPlist.CFBundleLocalizations = [...locales];
+}
 var withExpoSvelte = (config, options) => {
   if (options?.sodiumEnabled !== void 0 && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   const sodium = options?.sodiumEnabled === true;
+  const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
   const links = libraryLinks(libraries.enabled);
   config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
@@ -1884,9 +1941,22 @@ var withExpoSvelte = (config, options) => {
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config2.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
+    applyAndroidDirectionConfig(config2.modResults, locales);
     applyUserInterfaceStyle(application, hasSystemUi(config2.modRequest.projectRoot) ? null : userInterfaceStyleOf(config2));
     return config2;
   });
+  config = (0, import_config_plugins3.withInfoPlist)(config, (config2) => {
+    applyIosDirectionConfig(config2.modResults, locales);
+    return config2;
+  });
+  if (locales.length > 0) {
+    config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
+      const xmlDir = (0, import_node_path7.join)(config2.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");
+      await (0, import_promises2.mkdir)(xmlDir, { recursive: true });
+      await (0, import_promises2.writeFile)((0, import_node_path7.join)(xmlDir, "locales_config.xml"), localesConfigXml(locales));
+      return config2;
+    }]);
+  }
   config = (0, import_config_plugins3.withSettingsGradle)(config, (config2) => {
     config2.modResults.contents = applyHeadlessSettings(config2.modResults.contents, options?.autolinkingExclude, links);
     return config2;
@@ -2062,6 +2132,7 @@ function baselineProfile() {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   androidFeatureFlagsFor,
+  applyAndroidDirectionConfig,
   applyAppDelegate,
   applyFeatureFlags,
   applyGradleCmakeFlags,
@@ -2069,6 +2140,7 @@ function baselineProfile() {
   applyGradleViteBundler,
   applyHeadlessApplication,
   applyHeadlessSettings,
+  applyIosDirectionConfig,
   applyMainActivity,
   applyPodfileAutolinkingExclude,
   applyPodfileSodium,
@@ -2082,7 +2154,9 @@ function baselineProfile() {
   headlessExcludedPackages,
   headlessPackageSource,
   leaveOutOfAutoPlugins,
+  localesConfigXml,
   onDemandForLibraries,
   onDemandPackageSource,
+  validateLocales,
   withLibraries
 });

@@ -19,7 +19,7 @@ import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-KKBLDBQJ.js";
+} from "./chunk-R2CCYX6J.js";
 import {
   buildClasses
 } from "./chunk-TE5UCKRZ.js";
@@ -352,7 +352,7 @@ function writeReleaseAssets(assets, destDir, platform) {
 }
 
 // src/vite-native/options.ts
-import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname as dirname2, join as join3, resolve as resolve2 } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -471,23 +471,39 @@ function readPackageJson(root) {
     return void 0;
   }
 }
+function resolveLiveDirectionShimDir(req, name) {
+  try {
+    const pkgDir = dirname2(req.resolve(`${name}/package.json`));
+    if (!existsSync3(join3(pkgDir, "src", "shims", "I18nManager.js"))) return void 0;
+    try {
+      return realpathSync2(pkgDir);
+    } catch {
+      return pkgDir;
+    }
+  } catch {
+    return void 0;
+  }
+}
 function detectLiveDirectionRoot(root, setting, stubbedPackages) {
   if (setting === false) return void 0;
-  const pkg = readPackageJson(root);
-  if (!pkg) return void 0;
   const stubbed = new Set(stubbedPackages);
-  const req = createRequire(join3(root, "package.json"));
-  const depNames = [
-    ...Object.keys(pkg.dependencies ?? {}),
-    ...Object.keys(pkg.devDependencies ?? {})
-  ];
-  for (const name of depNames) {
-    if (stubbed.has(name)) continue;
-    try {
-      const pkgDir = dirname2(req.resolve(`${name}/package.json`));
-      if (existsSync3(join3(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
-    } catch {
+  const pkg = readPackageJson(root);
+  if (pkg) {
+    const req = createRequire(join3(root, "package.json"));
+    const depNames = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {})
+    ];
+    for (const name of depNames) {
+      if (stubbed.has(name)) continue;
+      const dir = resolveLiveDirectionShimDir(req, name);
+      if (dir) return dir;
     }
+  }
+  if (!stubbed.has("react-native-live-direction")) {
+    const libraryReq = createRequire(join3(packageRoot, "package.json"));
+    const dir = resolveLiveDirectionShimDir(libraryReq, "react-native-live-direction");
+    if (dir) return dir;
   }
   return void 0;
 }
@@ -1134,6 +1150,8 @@ function createNativeResolvePlugin(options) {
     options.libraries !== void 0 ? libraryNames.filter((name) => !options.libraries.includes(name)) : []
   );
   const liveDirectionRedirects = /* @__PURE__ */ new Map();
+  const liveDirectionRealRoot = options.liveDirectionRoot ? realOr(options.liveDirectionRoot) : void 0;
+  const isInsideLiveDirection = (file) => Boolean(file && options.liveDirectionRoot && (file.startsWith(options.liveDirectionRoot) || liveDirectionRealRoot !== void 0 && realOr(file).startsWith(liveDirectionRealRoot)));
   if (options.liveDirectionRoot) {
     const shims = join5(options.liveDirectionRoot, "src", "shims");
     const i18nShim = join5(shims, "I18nManager.js");
@@ -1285,7 +1303,7 @@ function createNativeResolvePlugin(options) {
           const rewritten2 = rewriteResolvedFile(hit);
           if (rewritten2) return rewritten2;
           const liveRedirect2 = liveDirectionRedirects.get(realOr(hit));
-          if (liveRedirect2 && (!options.liveDirectionRoot || !effectiveImporter?.startsWith(options.liveDirectionRoot))) {
+          if (liveRedirect2 && !isInsideLiveDirection(effectiveImporter)) {
             return liveRedirect2;
           }
           return hit;
@@ -1406,7 +1424,7 @@ function createNativeResolvePlugin(options) {
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;
       const liveRedirect = liveDirectionRedirects.get(realOr(finalPath));
-      if (liveRedirect && (!options.liveDirectionRoot || !effectiveImporter?.startsWith(options.liveDirectionRoot))) {
+      if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
         return liveRedirect;
       }
       if (isServerOnlyFile(finalPath)) {
@@ -1461,7 +1479,7 @@ import { transformSync as esbuildTransformSync } from "esbuild";
 
 // src/svelte-compiler.ts
 import * as nodeModule from "node:module";
-import { readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
+import { readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
 import { basename as basename3, dirname as dirname5, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 var require2 = nodeModule.createRequire(import.meta.url);
@@ -1495,7 +1513,7 @@ function acceptDirectives(file, source) {
 var hookedFor;
 function acceptDirectivesIn(root) {
   if (hookedFor !== void 0) return;
-  const needed = Object.keys(REFUSALS).map((file) => realpathSync2(join6(root, VISITORS, file))).filter((path) => readFileSync4(path, "utf8").includes(REFUSAL));
+  const needed = Object.keys(REFUSALS).map((file) => realpathSync3(join6(root, VISITORS, file))).filter((path) => readFileSync4(path, "utf8").includes(REFUSAL));
   if (needed.length === 0) return;
   const register = nodeModule.registerHooks;
   if (typeof register !== "function") {
@@ -1509,7 +1527,7 @@ function acceptDirectivesIn(root) {
       if (!url.startsWith("file:") || result.source === void 0 || result.source === null) return result;
       let path;
       try {
-        path = realpathSync2(fileURLToPath(url));
+        path = realpathSync3(fileURLToPath(url));
       } catch {
         return result;
       }

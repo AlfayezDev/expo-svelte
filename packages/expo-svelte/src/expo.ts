@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withAndroidManifest, withAppBuildGradle, withAppDelegate, withDangerousMod, withGradleProperties, withMainActivity, withMainApplication, withPodfile, withSettingsGradle, type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
+import { withAndroidManifest, withAppBuildGradle, withAppDelegate, withDangerousMod, withGradleProperties, withInfoPlist, withMainActivity, withMainApplication, withPodfile, withSettingsGradle, type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
 import { syncNative } from "./build.ts";
 import { withCapabilities, type Capabilities } from "./capabilities.ts";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.ts";
@@ -81,6 +81,14 @@ export type ExpoSvelteOptions = {
    * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
    */
   sodiumEnabled?: boolean;
+  /**
+   * BCP-47 locale tags the app supports (for example `["en", "ar"]`). On iOS, sets `CFBundleLocalizations`
+   * (and ensures `CFBundleAllowMixedLocalizations` is `true`); on Android, writes `res/xml/locales_config.xml`,
+   * sets `android:localeConfig="@xml/locales_config"`, and keeps `locale|layoutDirection` in `android:configChanges`
+   * so runtime direction switches do not recreate the Activity. Android `android:supportsRtl` is enabled by default
+   * for every Expo Svelte app (unless explicitly set to `"false"`).
+   */
+  locales?: string[];
 };
 
 /**
@@ -686,9 +694,82 @@ export const withLibraries: ConfigPlugin<Libraries> = (config, libraries) => {
   return { ...config, extra: { ...config.extra, [EXTRA_KEY]: { ...expoSvelte, libraries: [...libraries.enabled] } } };
 };
 
+/** Validates BCP-47 locale tags for `locales` and removes duplicates while preserving order. */
+export function validateLocales(locales: unknown): string[] {
+  if (!Array.isArray(locales)) throw new Error(`Svelte native: locales must be an array of BCP-47 locale tags, not ${JSON.stringify(locales)}`);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of locales) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      throw new Error(`Svelte native: invalid locale ${JSON.stringify(entry)} (expected a BCP-47 tag like "en" or "ar")`);
+    }
+    try {
+      // Throws RangeError for malformed BCP-47 tags.
+      new Intl.Locale(entry);
+    } catch {
+      throw new Error(`Svelte native: invalid BCP-47 locale tag ${JSON.stringify(entry)}`);
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+/** Android 13+ per-app language config XML (`res/xml/locales_config.xml`). */
+export function localesConfigXml(locales: readonly string[]): string {
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<locale-config xmlns:android="http://schemas.android.com/apk/res/android">',
+    ...locales.map((locale) => `  <locale android:name="${locale}"/>`),
+    "</locale-config>",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Enables Android RTL support (`android:supportsRtl="true"`) unless explicitly opted out, and wires Android's
+ * per-app locale config (`android:localeConfig`) and live `locale|layoutDirection` configChanges when `locales` are declared.
+ */
+export function applyAndroidDirectionConfig(
+  manifest: AndroidConfig.Manifest.AndroidManifest,
+  locales: readonly string[] = [],
+): void {
+  const application = manifest.manifest.application?.[0] as (Record<string, unknown> & { $: Record<string, string>; activity?: { $: Record<string, string> }[] }) | undefined;
+  if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  application.$ ??= {};
+  if (application.$["android:supportsRtl"] !== "false") application.$["android:supportsRtl"] = "true";
+  if (locales.length > 0) {
+    application.$["android:localeConfig"] = "@xml/locales_config";
+    const activities = application.activity ?? [];
+    const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+    if (mainActivity) {
+      mainActivity.$ ??= {};
+      const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);
+      for (const flag of ["locale", "layoutDirection"]) {
+        if (!parts.includes(flag)) parts.push(flag);
+      }
+      mainActivity.$["android:configChanges"] = parts.join("|");
+    }
+  }
+}
+
+/**
+ * Configures iOS `Info.plist` for live layout direction (`CFBundleAllowMixedLocalizations`) and optional declared `locales` (`CFBundleLocalizations`).
+ */
+export function applyIosDirectionConfig(
+  infoPlist: Record<string, unknown>,
+  locales: readonly string[] = [],
+): void {
+  if (infoPlist.CFBundleAllowMixedLocalizations === undefined) infoPlist.CFBundleAllowMixedLocalizations = true;
+  if (locales.length > 0) infoPlist.CFBundleLocalizations = [...locales];
+}
+
 const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, options) => {
   if (options?.sodiumEnabled !== undefined && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   const sodium = options?.sodiumEnabled === true;
+  const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
   const links = libraryLinks(libraries.enabled);
   config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
@@ -725,9 +806,22 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
+    applyAndroidDirectionConfig(config.modResults, locales);
     applyUserInterfaceStyle(application as AndroidConfig.Manifest.ManifestApplication, hasSystemUi(config.modRequest.projectRoot) ? null : userInterfaceStyleOf(config));
     return config;
   });
+  config = withInfoPlist(config, (config) => {
+    applyIosDirectionConfig(config.modResults as Record<string, unknown>, locales);
+    return config;
+  });
+  if (locales.length > 0) {
+    config = withDangerousMod(config, ["android", async (config) => {
+      const xmlDir = join(config.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");
+      await mkdir(xmlDir, { recursive: true });
+      await writeFile(join(xmlDir, "locales_config.xml"), localesConfigXml(locales));
+      return config;
+    }]);
+  }
   config = withSettingsGradle(config, (config) => {
     config.modResults.contents = applyHeadlessSettings(config.modResults.contents, options?.autolinkingExclude, links);
     return config;

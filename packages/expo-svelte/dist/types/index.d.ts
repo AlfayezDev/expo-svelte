@@ -13,6 +13,7 @@ export { createRouter, openLaunchURL, useRouter, type NativeLocation, type Navig
 export { inTabPane, useHeader, useToolbar } from "./fabric/navigation.js";
 export { bootSummary } from "./boot-marks.js";
 export { colorScheme } from "./color-scheme.js";
+export { addDirectionListener, direction, getDirection, setDirection, type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection, } from "./direction.js";
 export { windowSize } from "./window-size.js";
 export type { HostHandle } from "./fabric/host.js";
 export type { BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions, ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions, } from "./fabric/navigation.js";

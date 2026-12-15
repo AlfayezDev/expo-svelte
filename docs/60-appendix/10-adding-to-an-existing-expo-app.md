@@ -47,7 +47,7 @@ pnpm exec expo-svelte init --dry-run    # see what it would change
 pnpm exec expo-svelte init
 ```
 
-It installs the Svelte build Expo Svelte needs and the native dependencies at the right versions, copies and declares the patches, writes `metro.config.cjs`, adds its plugin to your `app.json`, sets `"main"`, adds the scripts and writes a first screen. A `metro.config.cjs` or `"main"` of your own is left as it is, and the change is printed for you to make. [Configuration](configuration) shows every change, if you'd rather make them by hand.
+It installs the Svelte build Expo Svelte needs and the native dependencies at the right versions, writes `vite.config.ts` with `expoSvelte()`, adds its plugin to your `app.json`, sets `"main"`, adds the scripts and writes a first screen — with zero pnpm patches required. An existing `vite.config.ts` or `"main"` of your own is left as it is, and the change is printed for you to make. [Configuration](configuration) shows every change, if you'd rather make them by hand.
 
 ## 5. Generate the native project and run
 

@@ -34,6 +34,6 @@
 		{ "id": "mixpanel", "packages": ["mixpanel-react-native"], "link": "rn", "shared": false, "platforms": ["android", "ios"] },
 		{ "id": "adjust", "packages": ["react-native-adjust"], "link": "rn", "shared": false, "platforms": ["android", "ios"] },
 		{ "id": "check-installed-apps", "packages": ["expo-check-installed-apps"], "link": "expo", "shared": false, "platforms": ["android", "ios"] },
-		{ "id": "live-direction", "packages": ["react-native-live-direction"], "link": "expo", "shared": false, "platforms": ["android", "ios"] }
+		{ "id": "live-direction", "packages": [], "link": "expo", "shared": true, "platforms": ["android", "ios"] }
 	]
 }

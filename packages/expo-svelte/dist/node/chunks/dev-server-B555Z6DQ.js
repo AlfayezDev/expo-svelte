@@ -11,12 +11,12 @@ import {
   platformExtensions,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-LO7QENOR.js";
+} from "./chunk-SVFECCJR.js";
 import "./chunk-GKEXAJPV.js";
 import "./chunk-ERZLU5VE.js";
 import "./chunk-W4VUWICT.js";
 import "./chunk-N23SDFYC.js";
-import "./chunk-KKBLDBQJ.js";
+import "./chunk-R2CCYX6J.js";
 import "./chunk-TE5UCKRZ.js";
 import "./chunk-NWYXVPPQ.js";
 import "./chunk-N4LYWA6A.js";

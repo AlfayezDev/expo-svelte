@@ -4,12 +4,13 @@ import { mark } from "./boot-marks.ts";
 import "./expo-runtime.ts"; // Expo's WinterCG runtime: the standard `URL` the router needs
 import "./intl.ts"; // lazy: `mark("intl")` fires on the first Intl.PluralRules/RelativeTimeFormat/ListFormat/Locale access
 import { defineLazyGlobal } from "./lazy-global.ts";
+import { installDirectionBridge } from "./direction.ts";
+import { loadIndexedDB, PolyfillIDBKeyRange } from "./indexed-db.ts";
 import { loadLocalStorage } from "./local-storage.ts";
 import { installNavigator } from "./navigator.ts";
 import { loadCrypto } from "./web-crypto.ts";
 import { createStorage, memoryBackend } from "./web-storage.ts";
-import AppState from "react-native/Libraries/AppState/AppState";
-import type { EventSubscription as NativeEventSubscription } from "react-native/Libraries/vendor/emitter/EventEmitter";
+import { installWindowEvents } from "./window-events.ts";
 
 if (!("toSorted" in Array.prototype)) Object.defineProperty(Array.prototype, "toSorted", {
   value(this: unknown[], compare?: (a: unknown, b: unknown) => number) { return [...this].sort(compare); },
@@ -17,20 +18,8 @@ if (!("toSorted" in Array.prototype)) Object.defineProperty(Array.prototype, "to
   configurable: true,
 });
 
-// A data or query client's focus check (`window.addEventListener("focus", …)`) follows the native application's foreground lifecycle.
-if (typeof window.addEventListener !== "function") {
-  const subscriptions = new Map<unknown, NativeEventSubscription>();
-  Object.assign(window, {
-    addEventListener(type: string, listener: () => void) {
-      if (type !== "focus") return;
-      subscriptions.set(listener, AppState.addEventListener("change", (state) => { if (state === "active") listener(); }));
-    },
-    removeEventListener(_type: string, listener: () => void) {
-      subscriptions.get(listener)?.remove();
-      subscriptions.delete(listener);
-    },
-  });
-}
+// Window focus/blur/visibilitychange events (mapped lazily to AppState) and `window.open(url)`.
+installWindowEvents(window as unknown as Record<string, unknown>);
 // `window.matchMedia`, which Svelte's `MediaQuery` and `svelte/motion`'s `prefersReducedMotion` call and so does code shared with the web (React Native has none). What is installed is a function
 // that loads the implementation (`match-media.ts`: the query parser and the system sources) on its first call, so the boot reads nothing from the system and loads none of it.
 if (typeof window.matchMedia !== "function") {
@@ -73,7 +62,12 @@ for (const name of ["fetch", "Headers", "Request", "Response", "Blob", "File", "
 defineLazyGlobal(globalThis, "crypto", loadCrypto);
 defineLazyGlobal(globalThis, "localStorage", loadLocalStorage);
 defineLazyGlobal(globalThis, "sessionStorage", () => createStorage(memoryBackend()));
+defineLazyGlobal(globalThis, "indexedDB", loadIndexedDB);
+if (typeof (globalThis as { IDBKeyRange?: unknown }).IDBKeyRange === "undefined") {
+  Object.defineProperty(globalThis, "IDBKeyRange", { value: PolyfillIDBKeyRange, writable: true, configurable: true, enumerable: false });
+}
 // `navigator.clipboard` (and `ClipboardItem`), `share`, `canShare`, `vibrate`, `language`, `languages`, `geolocation` and `permissions` (`navigator.ts`): each loads what it is
 // made of on first use.
 installNavigator(globalThis as { navigator?: object });
+installDirectionBridge(globalThis as Record<string, unknown>);
 mark("polyfills");

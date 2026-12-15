@@ -213,7 +213,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-RABACA5L.js");
+  const { buildNativeBundle } = await import("./hermes-WL55WV72.js");
   const result = await buildNativeBundle({
     root,
     platform,

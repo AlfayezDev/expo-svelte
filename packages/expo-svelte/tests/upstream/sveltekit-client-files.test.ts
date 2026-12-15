@@ -103,11 +103,16 @@ describe("SvelteKit's client files", () => {
     expect(hash).toBe("249ac3ccb82d2125631a8fcae73a3f28757c7a356fd556e195ab2977a8a39696");
   });
 
-  test("the peer dependency on SvelteKit is the version that was reviewed, and Expo's constants are a peer", () => {
-    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as { peerDependenciesMeta?: Record<string, unknown> };
+  test("the peer dependency on SvelteKit is the version that was reviewed, and Expo's constants are a direct dependency", () => {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, unknown>;
+    };
     const version = (JSON.parse(readFileSync(join(kit, "package.json"), "utf8")) as { version: string }).version;
     expect(peerRange("@sveltejs/kit")).toBe(version);
-    expect(peerRange("expo-constants")).toBeDefined();
+    expect(manifest.dependencies?.["expo-constants"]).toBeDefined();
+    expect(manifest.peerDependencies?.["expo-constants"]).toBeUndefined();
     expect(manifest.peerDependenciesMeta?.["expo-constants"]).toBeUndefined();
   });
 

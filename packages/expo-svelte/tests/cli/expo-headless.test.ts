@@ -454,3 +454,50 @@ describe("the React Native flags every app gets", () => {
     expect(androidFeatureFlagsFor({ androidViewRecycling: true })).toMatchObject({ disableViewPreallocationAndroid: true, enableViewRecyclingForView: true });
   });
 });
+
+describe("built-in live direction & locales config plugin helpers", () => {
+  test("validateLocales deduplicates BCP-47 tags and rejects malformed values", async () => {
+    const { validateLocales, localesConfigXml } = await import("../../src/expo.ts");
+    expect(validateLocales(["en", "ar", "en", "ar-SA"])).toEqual(["en", "ar", "ar-SA"]);
+    expect(() => validateLocales("en")).toThrow(/must be an array/);
+    expect(() => validateLocales(["not_a_valid_locale_!!!"])).toThrow(/invalid BCP-47 locale tag/);
+    expect(localesConfigXml(["en", "ar"])).toBe(
+      '<?xml version="1.0" encoding="utf-8"?>\n<locale-config xmlns:android="http://schemas.android.com/apk/res/android">\n  <locale android:name="en"/>\n  <locale android:name="ar"/>\n</locale-config>\n',
+    );
+  });
+
+  test("applyAndroidDirectionConfig enables supportsRtl by default, respects explicit false, and wires localeConfig + configChanges", async () => {
+    const { applyAndroidDirectionConfig } = await import("../../src/expo.ts");
+    const manifest = {
+      manifest: {
+        $: {},
+        application: [{
+          $: { "android:name": ".MainApplication" },
+          activity: [{ $: { "android:name": ".MainActivity", "android:configChanges": "keyboard|orientation" } }],
+        }],
+      },
+    };
+    applyAndroidDirectionConfig(manifest as never, ["en", "ar"]);
+    const app = manifest.manifest.application[0];
+    expect(app.$["android:supportsRtl"]).toBe("true");
+    expect(app.$["android:localeConfig"]).toBe("@xml/locales_config");
+    expect(app.activity[0].$["android:configChanges"]).toBe("keyboard|orientation|locale|layoutDirection");
+
+    // Idempotent on re-run and respects explicit supportsRtl="false".
+    app.$["android:supportsRtl"] = "false";
+    applyAndroidDirectionConfig(manifest as never, ["en", "ar"]);
+    expect(app.$["android:supportsRtl"]).toBe("false");
+    expect(app.activity[0].$["android:configChanges"]).toBe("keyboard|orientation|locale|layoutDirection");
+  });
+
+  test("applyIosDirectionConfig enables mixed localizations without clobbering and writes CFBundleLocalizations", async () => {
+    const { applyIosDirectionConfig } = await import("../../src/expo.ts");
+    const plist: Record<string, unknown> = {};
+    applyIosDirectionConfig(plist, ["en", "ar"]);
+    expect(plist).toEqual({ CFBundleAllowMixedLocalizations: true, CFBundleLocalizations: ["en", "ar"] });
+
+    const optedOut: Record<string, unknown> = { CFBundleAllowMixedLocalizations: false };
+    applyIosDirectionConfig(optedOut, []);
+    expect(optedOut).toEqual({ CFBundleAllowMixedLocalizations: false });
+  });
+});

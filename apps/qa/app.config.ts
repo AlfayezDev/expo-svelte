@@ -37,7 +37,6 @@ const smokePlugins: NonNullable<ExpoConfig["plugins"]> = !smoke ? [] : [
   "./qa/smoke-personal-team.cjs",
   "expo-notifications",
   "@config-plugins/react-native-adjust",
-  ["react-native-live-direction", { locales: ["ar", "en"] }],
   // Firebase's iOS pods build as static frameworks (RNFirebase's requirement; a real app does the same). The HMS library resolves
   // `com.huawei.hms:location` from Huawei's repository, which only a real app's Huawei plugin (not used here) adds to the project.
   ["expo-build-properties", { ios: { useFrameworks: "static" }, android: { extraMavenRepos: [{ url: "https://developer.huawei.com/repo/" }] } }],

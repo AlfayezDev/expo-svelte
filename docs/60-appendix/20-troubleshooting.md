@@ -16,8 +16,7 @@ pnpm exec expo-svelte doctor
 | --- | --- |
 | `node 25.0.0 does not satisfy ^22.17.0 \|\| ^24.3.0 \|\| >=26.0.0` | Switch to Node 24 LTS (24.3 or newer), Node 22.17 or newer, or Node 26 or newer. See [below](#pnpm-stops-during-install) for why not Node 25. |
 | `svelte … has no custom renderers: it has no ./renderer export` | Your Svelte is older than 5.59.0. Run `pnpm exec expo-svelte init`, which installs the Svelte Expo Svelte needs. |
-| `react 19.2.6 does not satisfy 19.3.0`, or another version | Install the exact version it names. Each patch is made for one version. |
-| `… is not applied` | Run `pnpm exec expo-svelte init` again, which copies the current patches, then `pnpm install`. |
+| `react 19.2.6 does not satisfy 19.3.1`, or another version | Install the exact version it names. |
 | `vite.config.ts does not mention expoSvelte` | Add `expoSvelte()` from `expo-svelte/vite` to your Vite plugins ([Configuration](configuration#viteconfigts)). |
 
 ## pnpm stops during install
@@ -34,7 +33,7 @@ On Node 22 before 22.17, the package named is `@sveltejs/kit`. The fix is the sa
 
 ### ERR_PNPM_UNUSED_PATCH
 
-A patch is declared for a package that isn't installed, or is installed at another version. Remove its line from `patchedDependencies` in `pnpm-workspace.yaml`, or install the package at the version in the patch's name. For `expo-modules-core`, the usual cause is a missing `overrides` entry ([Configuration](configuration#pnpm-workspaceyaml)).
+A patch is declared in `pnpm-workspace.yaml` for a package that isn't installed or is installed at another version. Expo Svelte no longer needs any consumer pnpm patches, so remove any obsolete `expo-svelte` entries (`@sveltejs/kit`, `expo-modules-core`) from `patchedDependencies` in `pnpm-workspace.yaml` and run `pnpm install`.
 
 ### ERR_PNPM_IGNORED_BUILDS
 
@@ -64,7 +63,6 @@ pnpm reports `svelte` as an unmet peer. That's expected: the Svelte build Expo S
 It leaves a file alone, prints the change for you to make, and exits with status 1 when:
 
 - `vite.config.ts` doesn't look like the one `sv` writes. Make the change it prints: [Configuration](configuration#viteconfigts) shows the result.
-- `metro.config.cjs` exists and doesn't use `withExpoSvelte`. Wrap the config you export.
 - The app is configured in `app.config.ts`, or `pnpm-workspace.yaml` uses the inline style (`allowBuilds: { esbuild: true }`).
 
 A warning about `"main"`, a script or a patch means `init` kept what you had. `--force` replaces the `"main"`.

@@ -4,6 +4,17 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.17 - 2026-12-15
+
+### Added
+
+- **Built-in live RTL/LTR layout direction (`direction`, `getDirection`, `setDirection`, `addDirectionListener`).** Added `react-native-live-direction@0.2.2` and `expo-constants` as direct dependencies (autolinked automatically) and exported reactive `direction.current` (read and write) plus imperative helpers so apps flip Yoga, native headers, tab bars, and `I18nManager` at runtime without restarting.
+- **Built-in `indexedDB` (`IDBKeyRange`) and `window` lifecycle events / `window.open`.** Lazy MMKV-backed `indexedDB` with raw binary `Uint8Array`/`ArrayBuffer` storage, `window.addEventListener` (`focus`, `blur`, `visibilitychange` over `AppState`), and `window.open` (`expo-web-browser` with `Linking` fallback).
+
+### Changed
+
+- **Documentation refresh for Vite 8, zero patches, and built-in Web/Platform APIs.** Documented live layout direction (`Platform APIs`), `indexedDB` and `window` lifecycle (`Web APIs`), and updated all Getting Started, Routing, Styling, Troubleshooting, CLI, and Configuration docs to Vite 8 and zero consumer pnpm patches. Removed the legacy `react-native-live-direction@0.1.1` QA patch.
+
 ## 0.4.0-rc.16 - 2026-12-15
 
 ### Added

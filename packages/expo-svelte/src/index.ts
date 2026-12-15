@@ -17,6 +17,10 @@ export { createRouter, openLaunchURL, useRouter, type NativeLocation, type Navig
 export { inTabPane, useHeader, useToolbar } from "./fabric/navigation.ts";
 export { bootSummary } from "./boot-marks.ts";
 export { colorScheme } from "./color-scheme.ts";
+export {
+  addDirectionListener, direction, getDirection, setDirection,
+  type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection,
+} from "./direction.ts";
 export { windowSize } from "./window-size.ts";
 export type { HostHandle } from "./fabric/host.ts";
 export type {

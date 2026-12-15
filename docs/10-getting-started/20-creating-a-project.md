@@ -9,7 +9,7 @@ You start where every SvelteKit app starts, with `npx sv create`:
 npx sv create my-app
 ```
 
-Then you install Expo Svelte and run one command that sets the project up. Expo Svelte's patches are pnpm's, so from here on the commands are pnpm's:
+Then you install Expo Svelte and run one command that sets the project up:
 
 ```sh
 cd my-app
@@ -25,7 +25,7 @@ The first `pnpm android` builds the native app, installs it on your phone or emu
 ## Requirements
 
 - **Node 24 LTS (24.3 or newer)**, Node 22.17 or newer, or Node 26 or newer. Not Node 25: React Native's tools refuse it, and `pnpm add` stops with `ERR_PNPM_UNSUPPORTED_ENGINE` ([Troubleshooting](troubleshooting#pnpm-stops-during-install)).
-- **pnpm 12.3.4 or newer.** Expo Svelte's patches are applied by pnpm, so npm, Yarn and Bun won't do.
+- **pnpm 12.3.4 or newer.** Expo Svelte targets pnpm workspaces (`init` and `doctor` manage `pnpm-workspace.yaml`).
 - **For Android:** [Android Studio](https://developer.android.com/studio) with the Android SDK, a JDK 17, `ANDROID_HOME` set, and a phone with USB debugging or an emulator.
 - **For iOS:** a Mac with Xcode and CocoaPods, and a simulator or an iPhone.
 
@@ -50,12 +50,10 @@ Turns the SvelteKit project into an Expo Svelte one. It prints a plan, makes the
 ```
 expo-svelte init: /home/you/my-app
 
-  edit    package.json                       "main", svelte 5.59.1 (exact: …), @sveltejs/kit 3.4.0 (exact: …), 8 dependencies, scripts, …
-  edit    pnpm-workspace.yaml                overrides: expo-modules-core, @react-native/metro-config; patchedDependencies: @sveltejs/kit@3.4.0, …
-  create  patches/expo-svelte/             6 patch files from the installed library
-  create  metro.config.cjs                   withExpoSvelte(getDefaultConfig(__dirname))
+  edit    package.json                       "main", svelte 5.61.0 (exact: …), @sveltejs/kit 3.5.2 (exact: …), 5 dependencies, scripts, …
+  edit    pnpm-workspace.yaml                allowBuilds: esbuild, overrides: @react-native/metro-config, virtualStoreDirMaxLength: 60
   create  app.json                           my-app, dev.example.myapp
-  edit    vite.config.ts                     expoSvelte() around SvelteKit's plugin, as a function of the mode
+  edit    vite.config.ts                     expoSvelte() alongside SvelteKit's plugin
   create  src/lib/theme.ts                   light and dark colours for the native screens
   create  src/routes/+layout.mobile.svelte   the app shell
   create  src/routes/+mobile.svelte          a home screen
@@ -69,7 +67,7 @@ Run it as often as you like: a project that is set up gets `Nothing to change`. 
 
 ### pnpm android
 
-Builds the native app, installs it on the connected phone or emulator, starts the development server ([Metro](https://metrobundler.dev)) and opens the app. On a Mac, `pnpm ios` does the same for iOS.
+Builds the native app, installs it on the connected phone or emulator, starts the Vite 8 native development server and opens the app. On a Mac, `pnpm ios` does the same for iOS.
 
 The first build takes a while, because it compiles React Native and the library's native code. Later runs are faster, and most days you don't rebuild at all: [Development builds](development-builds) explains when you need to.
 
@@ -83,7 +81,7 @@ The web app is still there, and works as before:
 pnpm dev
 ```
 
-It now compiles with the same Svelte as the native app, and runs on SvelteKit 3.4.0.
+It now compiles with the same Svelte as the native app, and runs on SvelteKit 3.5.2.
 
 ## Next steps
 

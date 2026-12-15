@@ -20,13 +20,10 @@ my-app/
 │ ├ app.html
 │ └ hooks.mobile.ts
 ├ static/
-├ patches/
-│ └ expo-svelte/
 ├ .expo-svelte/
 ├ android/
 ├ ios/
 ├ app.json
-├ metro.config.cjs
 ├ package.json
 ├ pnpm-workspace.yaml
 ├ tsconfig.json
@@ -60,13 +57,9 @@ The native app's counterpart of `hooks.client.ts`, and optional: code that runs 
 
 The configuration of the native app: its name, the identifiers that name it on a device (`android.package`, `ios.bundleIdentifier`), its icon, permissions, and the config plugins that change the native projects. Expo Svelte's plugin is in `plugins`. An `app.config.ts` works in its place if you'd rather compute it.
 
-### metro.config.cjs
-
-[Metro](https://metrobundler.dev) bundles the native app, as Vite bundles the web one. `withExpoSvelte` teaches it to compile `.svelte` files and find your routes.
-
 ### vite.config.ts
 
-SvelteKit's plugin, wrapped by `expoSvelte()`. For `vite dev` and `vite build` it is the SvelteKit plugin you know, and it keeps the `.mobile.svelte` files out of the web build.
+Browser and native builds share one Vite 8 config: `expoSvelte()` sits alongside `sveltekit()` (no `metro.config.cjs` or `babel.config.js` needed). For `vite dev` and `vite build` it hides `.mobile.svelte` files from SvelteKit's route scanner, and for `expo-svelte dev` / `expo-svelte build` it compiles Svelte, Flow/JSX, and assets into Hermes bytecode.
 
 ### package.json
 
@@ -81,9 +74,9 @@ SvelteKit's plugin, wrapped by `expoSvelte()`. For `vite dev` and `vite build` i
 
 `dev`, `build`, `preview` and `check` stay the web app's.
 
-### pnpm-workspace.yaml and patches
+### pnpm-workspace.yaml
 
-Expo Svelte needs small changes to a few packages it depends on, such as SvelteKit (so that it ignores `.mobile.svelte` files) and `expo-modules-core`. They ship as pnpm patches. (Reanimated, worklets and gesture handler need changes too, and the library carries its own patched copies of them: there is nothing to declare for those.) pnpm applies a patch only from your own project, so `init` copies the patch files into `patches/expo-svelte/` and lists them in `pnpm-workspace.yaml`. Run `init` again after you upgrade Expo Svelte, so the copies stay current. [Configuration](configuration#patches) lists them.
+Consumer apps need zero pnpm patches (`expoSvelte()` handles SvelteKit route filtering at runtime, `expo-modules-core` runs unpatched, and the patched engine libraries live inside `expo-svelte`'s own `vendor/` folder). `init` only adds `allowBuilds` for `esbuild`, the `@react-native/metro-config` version override, and `virtualStoreDirMaxLength: 60` so Android's prefab tool never sees an `=` in a dependency path. See [Configuration](configuration#pnpm-workspaceyaml).
 
 ## Generated files
 

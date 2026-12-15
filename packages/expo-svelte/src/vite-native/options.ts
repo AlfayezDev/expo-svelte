@@ -4,12 +4,13 @@
  * Every option defaults to idiomatic Svelte + Vite auto-detection (app.config.ts plugins/libraries/push,
  * live direction shims, svelte.config.js compiler options, env vars) so apps never need Metro config.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { appPluginOptions, enabledLibraries, pushPlatformsOf } from "../libraries.ts";
 import type { NativePlatform } from "../native-resolution.ts";
+import { packageRoot } from "../package-root.ts";
 import { labIncludedFor, variantName } from "../variant.ts";
 import { withRequired } from "../vendored.ts";
 
@@ -242,25 +243,38 @@ function readPackageJson(root: string): { dependencies?: Record<string, string>;
   }
 }
 
+function resolveLiveDirectionShimDir(req: NodeRequire, name: string): string | undefined {
+  try {
+    const pkgDir = dirname(req.resolve(`${name}/package.json`));
+    if (!existsSync(join(pkgDir, "src", "shims", "I18nManager.js"))) return undefined;
+    try { return realpathSync(pkgDir); } catch { return pkgDir; }
+  } catch {
+    return undefined;
+  }
+}
+
 function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undefined, stubbedPackages: readonly string[]): string | undefined {
   if (setting === false) return undefined;
-  const pkg = readPackageJson(root);
-  if (!pkg) return undefined;
   const stubbed = new Set(stubbedPackages);
-  const req = createRequire(join(root, "package.json"));
-  const depNames = [
-    ...Object.keys(pkg.dependencies ?? {}),
-    ...Object.keys(pkg.devDependencies ?? {}),
-  ];
-  // Discover any installed dependency providing React Native I18nManager/Modal shims without hardcoding third-party package names.
-  for (const name of depNames) {
-    if (stubbed.has(name)) continue;
-    try {
-      const pkgDir = dirname(req.resolve(`${name}/package.json`));
-      if (existsSync(join(pkgDir, "src", "shims", "I18nManager.js"))) return pkgDir;
-    } catch {
-      // Unresolvable or non-exports package.json — skip.
+  const pkg = readPackageJson(root);
+  if (pkg) {
+    const req = createRequire(join(root, "package.json"));
+    const depNames = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {}),
+    ];
+    // Prefer an app-declared shim package when present so apps can override the version if needed.
+    for (const name of depNames) {
+      if (stubbed.has(name)) continue;
+      const dir = resolveLiveDirectionShimDir(req, name);
+      if (dir) return dir;
     }
+  }
+  // Fall back to `expo-svelte`'s direct `react-native-live-direction` dependency so every app gets live I18nManager/Modal shims automatically.
+  if (!stubbed.has("react-native-live-direction")) {
+    const libraryReq = createRequire(join(packageRoot, "package.json"));
+    const dir = resolveLiveDirectionShimDir(libraryReq, "react-native-live-direction");
+    if (dir) return dir;
   }
   return undefined;
 }

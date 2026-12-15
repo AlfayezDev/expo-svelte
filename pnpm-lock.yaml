@@ -140,7 +140,6 @@ overrides:
   source-map-js@1.2.1: 1.2.2
 
 patchedDependencies:
-  react-native-live-direction@0.1.1: e4d935feac7822fbeb120340e6e0f6127d6f51529ac8c797e4d39c3f56cb2354
   svelte@5.61.0: 50109a70c4edae3262e6d60218833881eefb961c56929685a141edb5ca5240ad
 
 importers:
@@ -430,9 +429,6 @@ importers:
       react-native-launch-arguments:
         specifier: ^4.1.0
         version: 4.1.1(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
-      react-native-live-direction:
-        specifier: 0.1.1
-        version: 0.1.1(patch_hash=e4d935feac7822fbeb120340e6e0f6127d6f51529ac8c797e4d39c3f56cb2354)(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))
       react-native-ssl-public-key-pinning:
         specifier: ^1.2.4
         version: 1.2.6(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
@@ -569,6 +565,9 @@ importers:
       react-native-is-edge-to-edge:
         specifier: ^1.3.1
         version: 1.3.1(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+      react-native-live-direction:
+        specifier: 0.2.2
+        version: 0.2.2(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))
       react-native-mmkv:
         specifier: 4.3.2
         version: 4.3.2(react-native-nitro-modules@0.37.2(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
@@ -4637,11 +4636,15 @@ packages:
       react: '>=16.8.1'
       react-native: '>=0.60.0-rc.0 <1.0.x'
 
-  react-native-live-direction@0.1.1:
-    resolution: {integrity: sha512-zPhr+lH3c41X/+yYk21TNMHX7nRCkuteGdVhZ4VcjfyLlE30hO/JssXgspv09euMcRJag4HD+Gn7MF9prkfa+g==}
+  react-native-live-direction@0.2.2:
+    resolution: {integrity: sha512-sC4Nb0GfbaTv8l2ro2TmaAyPXcNVGMYpnP+4s42WrgjQKVn1Nkf9K5RL0HmKmFB6I3eG+BD3oe3qki0zNtQpSw==}
     peerDependencies:
       expo: '>=52'
+      expo-router: '>=57.0.28'
       react-native: '>=0.80'
+    peerDependenciesMeta:
+      expo-router:
+        optional: true
 
   react-native-mmkv@4.3.2:
     resolution: {integrity: sha512-49OAyfkg0/TMWiWELZN6VuVQPZPhizwL4DTmp8b7B1md3dB/s3LH3mGfC3T+lp9W0y/rqxZMEnotLFTIbOAenQ==}
@@ -9788,7 +9791,7 @@ snapshots:
       react: 19.3.1
       react-native: 0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)
 
-  react-native-live-direction@0.1.1(patch_hash=e4d935feac7822fbeb120340e6e0f6127d6f51529ac8c797e4d39c3f56cb2354)(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)):
+  react-native-live-direction@0.2.2(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)):
     dependencies:
       expo: 59.0.1(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@59.0.0)(react-native-worklets@0.14.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)(typescript@6.0.3)
       react-native: 0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)

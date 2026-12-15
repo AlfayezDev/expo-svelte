@@ -431,8 +431,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     options.libraries !== undefined ? libraryNames.filter((name) => !options.libraries!.includes(name)) : [],
   );
 
-  // Optional live-direction shims (`I18nManager` and `Modal`) discovered from app dependencies.
+  // Built-in live-direction shims (`I18nManager` and `Modal`) from `react-native-live-direction`.
   const liveDirectionRedirects = new Map<string, string>();
+  const liveDirectionRealRoot = options.liveDirectionRoot ? realOr(options.liveDirectionRoot) : undefined;
+  const isInsideLiveDirection = (file: string | undefined): boolean =>
+    Boolean(file && options.liveDirectionRoot && (file.startsWith(options.liveDirectionRoot) || (liveDirectionRealRoot !== undefined && realOr(file).startsWith(liveDirectionRealRoot))));
   if (options.liveDirectionRoot) {
     const shims = join(options.liveDirectionRoot, "src", "shims");
     const i18nShim = join(shims, "I18nManager.js");
@@ -631,7 +634,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
           const rewritten = rewriteResolvedFile(hit);
           if (rewritten) return rewritten;
           const liveRedirect = liveDirectionRedirects.get(realOr(hit));
-          if (liveRedirect && (!options.liveDirectionRoot || !effectiveImporter?.startsWith(options.liveDirectionRoot))) {
+          if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
             return liveRedirect;
           }
           return hit;
@@ -793,7 +796,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
 
       // Live-direction shims (I18nManager / Modal), skipped when importer is inside the shim package itself.
       const liveRedirect = liveDirectionRedirects.get(realOr(finalPath));
-      if (liveRedirect && (!options.liveDirectionRoot || !effectiveImporter?.startsWith(options.liveDirectionRoot))) {
+      if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
         return liveRedirect;
       }
 

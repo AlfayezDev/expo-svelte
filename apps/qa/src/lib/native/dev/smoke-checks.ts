@@ -465,11 +465,12 @@ export const checks: Check[] = [
 		module: "live-direction",
 		path: "js",
 		run: () => {
-			// `auto` is what a real app loads: it patches I18nManager (with its pnpm patch) and reads the native direction.
-			const liveDirection = require("react-native-live-direction/auto") as { getDirection(): string; subscribe?: unknown };
-			const direction = liveDirection.getDirection();
+			// `expo-svelte` ships `react-native-live-direction` and installs the `I18nManager` live-direction shim automatically.
+			const { getDirection } = require("expo-svelte") as typeof import("expo-svelte");
+			const I18nManager = (require("react-native/Libraries/ReactNative/I18nManager") as { default: { subscribe?: unknown } }).default;
+			const direction = getDirection();
 			expect(direction === "ltr" || direction === "rtl", `getDirection gave ${String(direction)}`);
-			expect(typeof liveDirection.subscribe === "function", "auto did not install I18nManager.subscribe");
+			expect(typeof I18nManager.subscribe === "function", "live-direction shim did not install I18nManager.subscribe");
 			return `getDirection ${direction}, I18nManager.subscribe installed`;
 		},
 	},

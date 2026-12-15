@@ -36,20 +36,18 @@ test("the repository declares each of them from the package, with the lockfile's
   }
 });
 
-test("the patches left at the root are the repository's own: the example's, for a library the package does not use, and Svelte's compiler, for Bun", () => {
+test("the patches left at the root are the repository's own: Svelte's compiler, for Bun", () => {
   const declared = patchedDependenciesOfYaml(read("pnpm-workspace.yaml"));
   const others = [...declared].filter(([key]) => !patchFiles().some((patch) => patchKey(patch) === key));
   // The versions are whatever the repository installs: the keys name the packages, and each file is named after its key.
-  expect(others.map(([key]) => key.replace(/@[\w.-]+$/, ""))).toEqual(["react-native-live-direction", "svelte"]);
+  expect(others.map(([key]) => key.replace(/@[\w.-]+$/, ""))).toEqual(["svelte"]);
   for (const [key, file] of others) expect(file).toBe(`patches/${key}.patch`);
   expect(readdirSync(join(repository, "patches")).sort()).toEqual(others.map(([key]) => `${key}.patch`));
-  // Svelte's is not an app's: an app's Metro transformer removes the compiler's refusals itself (`svelte-compiler.ts`), so the package ships no patch of Svelte and the doctor asks for none. The patch is only
+  // Svelte's is not an app's: an app's Vite/Metro transformer removes the compiler's refusals itself (`svelte-compiler.ts`), so the package ships no patch of Svelte and the doctor asks for none. The patch is only
   // for this repository's tests, which run under Bun, where no Node hook runs.
   expect(patchFiles().map((patch) => patch.package)).not.toContain("svelte");
-  // Nothing of the library imports it or lists it: the patch fixes `I18nManager` for an app's use of the library, which the example's smoke app stands in for.
-  const sources = readdirSync(join(repository, "packages/expo-svelte/src"), { recursive: true, encoding: "utf8" }).filter((file) => /\.(ts|svelte)$/.test(file));
-  for (const file of sources) expect(read(`packages/expo-svelte/src/${file}`), file).not.toContain("react-native-live-direction");
-  expect(JSON.stringify(library)).not.toContain("react-native-live-direction");
+  // `react-native-live-direction` ships unpatched as a direct dependency of `expo-svelte` (`>=0.2.2`).
+  expect(library.dependencies["react-native-live-direction"]).toBeDefined();
 });
 
 test("the tools the doctor asks for are the ones the repository names", () => {

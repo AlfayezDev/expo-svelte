@@ -24,7 +24,6 @@ import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 var appDependencies = {
   expo: "59.0.1",
-  "expo-constants": "59.0.0",
   react: "19.3.1",
   "react-native": "0.89.0"
 };
