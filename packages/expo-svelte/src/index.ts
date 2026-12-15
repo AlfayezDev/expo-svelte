@@ -32,6 +32,13 @@ export {
 export { windowSize } from "./window-size.ts";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.ts";
+export {
+  attachUiDrive, interpolate, interpolateColor, keyboardHeight, scrollX, scrollY, uiDrive, uiState,
+  type UiAnimEasing, type UiAnimateOptions, type UiAnySignal, type UiAxis, type UiDriveAttachment,
+  type UiDriveColorKey, type UiDriveKey, type UiDriveScalarKey, type UiExtrapolate,
+  type UiInterpolatedColor, type UiInterpolatedNumber, type UiKeyboardSignal, type UiNumericSource,
+  type UiScrollSignal, type UiStateListener, type UiStateSignal, type UiStyleSpec, type UiTargetRef,
+} from "./ui-state.ts";
 export type {
   BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions,
   ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions,

@@ -17,6 +17,7 @@ import { stateStylesOf } from "../classes.ts";
 import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, parseColorArgb, viewConfigFor } from "./view-configs.ts";
 import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
 import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
+import { attachUiEntries, extractUiStyle, hasUiSignal, type UiDriveAttachment, type UiStyleEntry } from "../ui-state.ts";
 import { getLinkPrepareSink, setMountBooster } from "../router-hooks.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
@@ -375,6 +376,97 @@ export function saveStartupChrome(manifest: StartupChromeManifest | null): boole
 const visualAhead = new WeakMap<State, Record<string, unknown>>();
 /** Latest native `(text, eventCount)` echoed from `topChange` on TextInputs so verbatim JS `bind:value` keystrokes skip Fabric round-trips. */
 const nativeInputEcho = new WeakMap<State, { text: string; count: number }>();
+type UiDriveRecord = { rawKey: unknown; entries: readonly UiStyleEntry[]; handle: UiDriveAttachment | null; retries: number };
+const uiDriveRecords = new WeakMap<State, UiDriveRecord>();
+const pendingUiDrives = new Set<State>();
+let uiDriveCount = 0;
+
+function extractNodeUiEntries(node: NativeNode): { rawKey: unknown; entries: readonly UiStyleEntry[] } | null {
+  const peek = node.peekProps();
+  const drive = peek.nativeUiDrive;
+  const uiStyle = peek.nativeUiStyle;
+  const nativeStyle = peek.nativeStyle;
+  const plain = peek.style;
+  let hasAny = drive !== undefined || uiStyle !== undefined;
+  if (!hasAny && nativeStyle !== undefined && hasUiSignal(nativeStyle)) hasAny = true;
+  if (!hasAny && plain !== undefined && hasUiSignal(plain)) hasAny = true;
+  if (!hasAny) return null;
+  const entries: UiStyleEntry[] = [];
+  if (uiStyle !== undefined) entries.push(...extractUiStyle(uiStyle).entries);
+  else if (nativeStyle !== undefined && hasUiSignal(nativeStyle)) entries.push(...extractUiStyle(nativeStyle).entries);
+  else if (plain !== undefined && hasUiSignal(plain)) entries.push(...extractUiStyle(plain).entries);
+  if (drive !== undefined) entries.push(...extractUiStyle(drive).entries);
+  if (entries.length === 0) return null;
+  const rawKey = drive ?? uiStyle ?? nativeStyle ?? plain;
+  return { rawKey, entries };
+}
+
+function sameUiEntries(a: readonly UiStyleEntry[], b: readonly UiStyleEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]!.property !== b[i]!.property || a[i]!.signal !== b[i]!.signal) return false;
+  }
+  return true;
+}
+
+function disposeUiDrive(own: State): void {
+  const prev = uiDriveRecords.get(own);
+  if (!prev) return;
+  prev.handle?.dispose();
+  uiDriveRecords.delete(own);
+  pendingUiDrives.delete(own);
+  uiDriveCount--;
+}
+
+function syncUiDrive(own: State, node: NativeNode): boolean {
+  const extracted = extractNodeUiEntries(node);
+  const existing = uiDriveRecords.get(own);
+  if (!extracted) {
+    if (existing) disposeUiDrive(own);
+    return false;
+  }
+  if (existing && (existing.rawKey === extracted.rawKey || sameUiEntries(existing.entries, extracted.entries))) {
+    return true;
+  }
+  if (existing) {
+    existing.handle?.dispose();
+    existing.rawKey = extracted.rawKey;
+    existing.entries = extracted.entries;
+    existing.handle = null;
+    existing.retries = 0;
+  } else {
+    uiDriveRecords.set(own, { rawKey: extracted.rawKey, entries: extracted.entries, handle: null, retries: 0 });
+    uiDriveCount++;
+  }
+  pendingUiDrives.add(own);
+  return true;
+}
+
+function flushPendingUiDrives(): void {
+  if (pendingUiDrives.size === 0) return;
+  const batch = [...pendingUiDrives];
+  pendingUiDrives.clear();
+  for (let i = 0; i < batch.length; i++) {
+    const own = batch[i]!;
+    if ((own.flags & F_DEAD) !== 0) {
+      disposeUiDrive(own);
+      continue;
+    }
+    const rec = uiDriveRecords.get(own);
+    if (!rec) continue;
+    rec.handle?.dispose();
+    const attachment = attachUiEntries(own.tag, rec.entries);
+    rec.handle = attachment;
+    if (!attachment.resolvedAll && rec.retries < 2) {
+      rec.retries++;
+      queueMicrotask(() => {
+        if ((own.flags & F_DEAD) !== 0 || uiDriveRecords.get(own) !== rec) return;
+        pendingUiDrives.add(own);
+        flushPendingUiDrives();
+      });
+    }
+  }
+}
 type NativeInteractiveEntry = { active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean };
 const nativeInteractiveCache = new WeakMap<State, NativeInteractiveEntry>();
 const pendingInteractive: Array<{ tag: number; active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean }> = [];
@@ -685,6 +777,7 @@ function drainQueues(): void {
     if (entry.current.node) entry.operation();
     else if ((entry.current.flags & F_DEAD) === 0) waiting.push(entry);
   }
+  flushPendingUiDrives();
 }
 
 /**
@@ -1393,6 +1486,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   // `gesture` never reaches the payload either; the gesture host forces `collapsable: false` so the view keeps its tag.
   const gestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
   let rnProps = splitProps(node.name === "native-image" ? imageProps(gestured) : navigationTags.has(node.name) ? navigationProps(node.name, gestured) : gestured, current, navigationTags.has(node.name), node);
+  if (syncUiDrive(current, node)) rnProps.collapsable = false;
   if (viewName === "RCTText" || isTextInputView(viewName)) withInk(node, current, rnProps);
   if (needsInteractiveProbe) {
     syncNativeInteractive(node, current, rawAttributes, idleResolvedStyle, rnProps, config, isDisabled, html || (current.flags & F_HTML) !== 0, insideText);
@@ -1619,7 +1713,7 @@ function earlyRef(node: NativeNode): void {
 let refCount = 0;
 /** Nodes taken out of their parent since the last flush ended (`setUnlinkSink`): destroyed unless they were moved. */
 const unlinked = new Set<NativeNode>();
-function onUnlink(node: NativeNode): void { if (refCount > 0) unlinked.add(node); }
+function onUnlink(node: NativeNode): void { if (refCount > 0 || uiDriveCount > 0) unlinked.add(node); }
 
 /** `ref(null)` for the node and everything below it, parents first (as React detaches): the subtree is gone. */
 function releaseRefs(node: NativeNode): void {
@@ -1627,6 +1721,7 @@ function releaseRefs(node: NativeNode): void {
   if (own) {
     // What a handle was asked before its view was built is not done for a view that will never be: it would wait for good, once for each element that came and went in one flush.
     own.flags |= F_DEAD;
+    disposeUiDrive(own);
     visualAhead.delete(own);
     nativeInteractiveCache.delete(own);
     own.flags &= ~(F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE);
@@ -1770,6 +1865,7 @@ function tryVisualFastPath(node: NativeNode): boolean {
   if (rawAttributes.ref !== own.ref) return false;
   if (animation ? mayAnimate(rawAttributes) : wantsAnimation(rawAttributes)) return false;
   if (gestures || rawAttributes.gesture !== undefined) return false;
+  if (uiDriveRecords.has(own) || extractNodeUiEntries(node) !== null) return false;
 
   const prevFlags = own.flags;
   const prevHandlers = own.handlers;
@@ -1875,7 +1971,7 @@ function commit(): void {
     visualBatch.flushTo(flushVisualChunk);
     if (fallback === null) {
       flushPendingInteractive();
-      if (waiting.length > 0 || uncommitted.size > 0) drainQueues();
+      if (waiting.length > 0 || uncommitted.size > 0 || pendingUiDrives.size > 0) drainQueues();
       sweepRefs();
       stats.flushes++;
       stats.lastFlushMs = performance.now() - started;
@@ -1918,7 +2014,7 @@ function commit(): void {
     stats.lastCompleted++;
   }
   flushPendingInteractive();
-  if (waiting.length > 0 || uncommitted.size > 0) drainQueues();
+  if (waiting.length > 0 || uncommitted.size > 0 || pendingUiDrives.size > 0) drainQueues();
   // Tens of animated nodes attached at once are one long message on the UI thread and a cold RenderThread: the engine puts both on the big cores.
   if ((animation?.commitAnimations() ?? 0) >= BULK_ANIMATED_NODES && engineInstalled) engineModule?.animatedBatch?.();
   gestures?.commitGestures(isLive);

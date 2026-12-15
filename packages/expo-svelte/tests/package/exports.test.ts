@@ -161,8 +161,8 @@ describe("the web's `localStorage` entry", () => {
     expect(manifest.exports["./mmkv"]).toEqual({ "expo-svelte-source": "./src/mmkv.ts", types: "./dist/types/mmkv.d.ts", default: "./src/mmkv.ts" });
     expect(existsSync(join(root, "dist/types/mmkv.d.ts"))).toBe(true);
     const names = exportsOf(src("mmkv.ts"));
-    expect([...names.values].sort()).toEqual(["createMMKV", "localStorageMMKV"]);
-    expect([...names.types].sort()).toEqual(["Configuration", "MMKV", "Mode"]);
+    expect([...names.values].sort()).toEqual(["clearSnapshot", "createMMKV", "hydrateSync", "localStorageMMKV", "saveSnapshot"]);
+    expect([...names.types].sort()).toEqual(["Configuration", "HydrateOptions", "MMKV", "Mode"]);
     expect(readFileSync(src("mmkv.ts"), "utf8")).toContain('from "react-native-mmkv"');
     // The main entry and the primitives export nothing of it: an app that does not use MMKV directly does not load its types.
     expect(JSON.stringify(manifest.exports["."])).not.toContain("mmkv");

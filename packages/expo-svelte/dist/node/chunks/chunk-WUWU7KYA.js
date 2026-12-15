@@ -284,7 +284,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-3TDG3UJG.js");
+  const { buildNativeBundle } = await import("./hermes-TYBIST4D.js");
   const result = await buildNativeBundle({
     root,
     platform,

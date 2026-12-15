@@ -840,14 +840,38 @@ var PRESS_HANDLERS = /* @__PURE__ */ new Set(["onPress", "onPressIn", "onPressOu
 function fromPackage(source) {
   return typeof source === "string" && (source === PACKAGE2 || source.startsWith(`${PACKAGE2}/`));
 }
-function collectImports(program, locals, actions) {
+var UI_SIGNAL_IMPORTS = /* @__PURE__ */ new Set(["uiState", "scrollY", "scrollX", "keyboardHeight", "interpolate", "interpolateColor"]);
+function collectImports(program, locals, actions, uiSignals) {
   for (const statement of program?.body ?? []) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !fromPackage(statement.source?.value)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
       const imported = specifier.imported.name ?? specifier.imported.value;
       if (Object.hasOwn(LOWERED_TAGS, imported)) locals.set(specifier.local.name, imported);
-      if (imported === "gesture" && statement.source?.value === PACKAGE2) actions.add(specifier.local.name);
+      if ((imported === "gesture" || imported === "uiDrive") && statement.source?.value === PACKAGE2) actions.add(specifier.local.name);
+      if (UI_SIGNAL_IMPORTS.has(imported) && statement.source?.value === PACKAGE2) uiSignals.add(specifier.local.name);
+    }
+  }
+}
+function exprReferencesUiSignal(expr, uiBindings) {
+  if (!expr || uiBindings.size === 0) return false;
+  let found = false;
+  walk(expr, (node) => {
+    if (found) return;
+    if (node.type === "Identifier" && uiBindings.has(node.name)) {
+      found = true;
+    }
+  });
+  return found;
+}
+function collectUiBindings(program, uiBindings) {
+  if (!program || uiBindings.size === 0) return;
+  for (const statement of program.body ?? []) {
+    if (statement.type !== "VariableDeclaration") continue;
+    for (const decl of statement.declarations ?? []) {
+      if (decl.id?.type === "Identifier" && decl.init && exprReferencesUiSignal(decl.init, uiBindings)) {
+        uiBindings.add(decl.id.name);
+      }
     }
   }
 }
@@ -931,8 +955,11 @@ function lowerWithMap(content, options = {}) {
   }
   const locals = /* @__PURE__ */ new Map();
   const actions = /* @__PURE__ */ new Set();
-  collectImports(ast.instance?.content, locals, actions);
-  collectImports(ast.module?.content, locals, actions);
+  const uiBindings = /* @__PURE__ */ new Set();
+  collectImports(ast.instance?.content, locals, actions, uiBindings);
+  collectImports(ast.module?.content, locals, actions, uiBindings);
+  collectUiBindings(ast.module?.content, uiBindings);
+  collectUiBindings(ast.instance?.content, uiBindings);
   const warn = options.warn ?? ((message) => console.warn(message));
   const html = options.html ? lowerHtml(ast, content, options.filename, warn) : void 0;
   if (!locals.size && !html?.elements.size && !html?.edits.length) return unchanged();
@@ -1004,7 +1031,8 @@ function lowerWithMap(content, options = {}) {
         else edits.push({ start: attribute.start, end: attribute.start + attribute.name.length, text: renamed });
       }
       if (attribute.type === "Attribute" && attribute.name === "style" && content.startsWith("style", attribute.start)) {
-        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
+        const isUiStyle = uiBindings.size > 0 && attribute.value !== true && !Array.isArray(attribute.value) && attribute.value.type === "ExpressionTag" && exprReferencesUiSignal(attribute.value.expression, uiBindings);
+        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: isUiStyle ? "nativeUiStyle" : "nativeStyle" });
       }
       if (attribute.type === "Attribute" && attribute.value === true) {
         edits.push({ start: attribute.end, end: attribute.end, text: "={true}" });

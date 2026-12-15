@@ -69,7 +69,7 @@ test("sessionStorage is in memory: it creates no MMKV instance and shares no key
 });
 
 test("`expo-svelte/mmkv` exports createMMKV and localStorageMMKV, and localStorageMMKV is the instance behind localStorage (one instance, created once)", () => {
-  expect(seen.entry).toEqual({ names: ["createMMKV", "localStorageMMKV"], id: "svelte-native.local-storage", getString: "dark", sameInstance: true, created: 1, typed: ["custom", 2, 1] });
+  expect(seen.entry).toEqual({ names: ["clearSnapshot", "createMMKV", "hydrateSync", "localStorageMMKV", "saveSnapshot"], id: "svelte-native.local-storage", getString: "dark", sameInstance: true, created: 1, typed: ["custom", 2, 1] });
 });
 
 test("an app whose build lacks react-native-quick-crypto reads `crypto` as undefined (a feature probe works), is told once what to do, and the global stays an accessor for the next read", () => {

@@ -4,9 +4,10 @@
  */
 import { classStyle, stateStylesOf } from "./classes.ts";
 import { styleText } from "./html-style.ts";
+import { extractUiStyle, hasUiSignal, isUiSignal } from "./ui-state-core.ts";
 
 function plainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && !("_isReanimatedSharedValue" in value);
+  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && !("_isReanimatedSharedValue" in value) && !isUiSignal(value);
 }
 
 function retainStyle(value: unknown, previous: unknown): unknown {
@@ -82,7 +83,7 @@ function parseStrings(style: unknown): unknown {
 }
 
 function hidden(key: string): boolean {
-  return key === "nativeProps" || key === "nativeClass" || key === "nativeBase" || key === "nativeHtml" || key === "nativeForm" || key === "nativeButton" || key === "children" || key === "class" || key === "id" || key.startsWith("$$") || key.startsWith("data-");
+  return key === "nativeProps" || key === "nativeClass" || key === "nativeBase" || key === "nativeHtml" || key === "nativeForm" || key === "nativeButton" || key === "nativeUiDrive" || key === "nativeUiStyle" || key === "children" || key === "class" || key === "id" || key.startsWith("$$") || key.startsWith("data-");
 }
 
 /**
@@ -108,7 +109,13 @@ export function mergeHostProps(attributes: Readonly<Record<string, unknown>>): R
     merged[key] = value;
   }
   // A style that is text only when the app runs (`style={text}` of an HTML element, alone or beside `style:` directives, which makes an array of it) is parsed; one written in the source was converted when the file was built.
-  if (attributes.nativeStyle !== undefined) merged.style = parseStrings(attributes.nativeStyle);
+  const rawStyle = attributes.nativeUiStyle !== undefined ? attributes.nativeUiStyle : attributes.nativeStyle;
+  if (rawStyle !== undefined) {
+    const parsed = parseStrings(rawStyle);
+    merged.style = hasUiSignal(parsed) ? extractUiStyle(parsed).staticStyle : parsed;
+  } else if (merged.style !== undefined && hasUiSignal(merged.style)) {
+    merged.style = extractUiStyle(merged.style).staticStyle;
+  }
   // The style of a lowered tag's `class` (`hostClass`), under its own style as on a component.
   const fromClass = attributes.nativeClass;
   if (fromClass !== undefined && fromClass !== null) merged.style = merged.style === undefined || merged.style === null ? fromClass : [fromClass, merged.style];

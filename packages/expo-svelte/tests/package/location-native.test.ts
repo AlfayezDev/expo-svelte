@@ -51,7 +51,7 @@ describe("expo-module.config.json links location's module in svelte-core's proje
   test("iOS: SvelteLocationModule is in the SvelteCore pod's list, and its Swift is a folder of the pod; the pod has no subscriber of location's", () => {
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
     expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
-    expect(config.apple.modules).toEqual(["SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule"]);
+    expect(config.apple.modules).toEqual(["SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule"]);
     expect(config.apple.appDelegateSubscribers).toEqual(["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber"]);
     expect(read("native/svelte-core/ios/location/SvelteLocationModule.swift")).toContain("public final class SvelteLocationModule: Module");
     expect(read("native/svelte-core/ios/location/SvelteLocationModule.swift")).toContain('Name("SvelteLocation")');

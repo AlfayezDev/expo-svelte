@@ -20,6 +20,7 @@ export { addDirectionListener, direction, getDirection, setDirection, type Direc
 export { windowSize } from "./window-size.js";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.js";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";
+export { attachUiDrive, interpolate, interpolateColor, keyboardHeight, scrollX, scrollY, uiDrive, uiState, type UiAnimEasing, type UiAnimateOptions, type UiAnySignal, type UiAxis, type UiDriveAttachment, type UiDriveColorKey, type UiDriveKey, type UiDriveScalarKey, type UiExtrapolate, type UiInterpolatedColor, type UiInterpolatedNumber, type UiKeyboardSignal, type UiNumericSource, type UiScrollSignal, type UiStateListener, type UiStateSignal, type UiStyleSpec, type UiTargetRef, } from "./ui-state.js";
 export type { BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions, ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions, } from "./fabric/navigation.js";
 export type { StackDefaults } from "./navigator-context.js";
 export type { MobileHooks } from "./app-hooks.js";
