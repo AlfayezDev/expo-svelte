@@ -31,6 +31,7 @@ export {
 } from "./direction.ts";
 export { windowSize } from "./window-size.ts";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
+export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.ts";
 export type {
   BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions,
   ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions,

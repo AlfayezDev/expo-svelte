@@ -373,6 +373,8 @@ export function saveStartupChrome(manifest: StartupChromeManifest | null): boole
 }
 /** Latest displayed props for nodes whose paint-only updates bypassed Fabric (`F_VISUAL_AHEAD`); `State.props` always stays equal to Fabric's committed ShadowNode. */
 const visualAhead = new WeakMap<State, Record<string, unknown>>();
+/** Latest native `(text, eventCount)` echoed from `topChange` on TextInputs so verbatim JS `bind:value` keystrokes skip Fabric round-trips. */
+const nativeInputEcho = new WeakMap<State, { text: string; count: number }>();
 type NativeInteractiveEntry = { active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean };
 const nativeInteractiveCache = new WeakMap<State, NativeInteractiveEntry>();
 const pendingInteractive: Array<{ tag: number; active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean }> = [];
@@ -1520,7 +1522,14 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     // and so does the lone string turning into mixed content, which takes `content` away.
     const childrenDirty = (current.flags & F_CHILDREN_DIRTY) !== 0;
     const checkingProps = current.propsDirty || lone !== null || (current.flags & F_LONE) !== 0;
-    const payload = checkingProps ? diffPayload(current.props, rnProps, config) : null;
+    let payload = checkingProps ? diffPayload(current.props, rnProps, config) : null;
+    if (checkingProps && current.viewName === "AndroidTextInput" && (current.flags & F_VISUAL_AHEAD) !== 0) {
+      const echo = nativeInputEcho.get(current);
+      if (echo && rnProps.text !== echo.text) {
+        payload = { ...(payload ?? {}), text: rnProps.text ?? "", mostRecentEventCount: rnProps.mostRecentEventCount ?? current.eventCount };
+        nativeInputEcho.delete(current);
+      }
+    }
     if (checkingProps) propsSyncedToFabric = true;
     if (scroll && current.content && (childrenDirty || current.propsDirty)) {
       // The content container follows the scroll view's own attributes (`contentContainerStyle`, `horizontal`), which
@@ -1827,7 +1836,13 @@ function tryVisualFastPath(node: NativeNode): boolean {
       return false;
     }
   }
-  if (diff.payload !== null && !visualBatch.tryAppend(own.tag, diff.payload, diff.before, diff.after, own.viewName, flushVisualChunk)) {
+  const isEcho = diff.payload !== null && own.viewName === "AndroidTextInput" && rnProps.multiline !== true && (() => {
+    const echo = nativeInputEcho.get(own);
+    if (!echo || rnProps.text !== echo.text || rnProps.mostRecentEventCount !== echo.count) return false;
+    for (const key in diff.payload) if (key !== "text" && key !== "mostRecentEventCount") return false;
+    return true;
+  })();
+  if (!isEcho && diff.payload !== null && !visualBatch.tryAppend(own.tag, diff.payload, diff.before, diff.after, own.viewName, flushVisualChunk)) {
     pendingInteractive.length = prevPendingLen;
     if (prevCache === undefined) nativeInteractiveCache.delete(own); else nativeInteractiveCache.set(own, prevCache);
     own.flags = prevFlags; own.handlers = prevHandlers; own.ink = prevInk; own.textStyle = prevTextStyle;
@@ -2037,7 +2052,10 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
       // Component-level conveniences React Native's TextInput and Switch provide on top of the native `onChange`, after it, as there: a raw
       // `onChange` does not take them away (the bound value, `onChangeText`, `onValueChange`), and the edit's count is the one the next text is sent with.
       const event = nativeEvent as { text?: string; eventCount?: number; value?: boolean };
-      if (typeof event.eventCount === "number") own.eventCount = event.eventCount;
+      if (typeof event.eventCount === "number") {
+        own.eventCount = event.eventCount;
+        if (typeof event.text === "string") nativeInputEcho.set(own, { text: event.text, count: event.eventCount });
+      }
       const changeText = own.handlers.onChangeText as unknown as ((text: string) => void) | undefined;
       if (changeText && typeof event.text === "string") { changeText(event.text); return; }
       const valueChange = own.handlers.onValueChange as unknown as ((value: boolean) => void) | undefined;

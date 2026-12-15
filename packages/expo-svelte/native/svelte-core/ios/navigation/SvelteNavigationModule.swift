@@ -40,6 +40,17 @@ public final class SvelteNavigationModule: Module {
     Function("restored") { (outcome: String, reason: String) -> Void in
       NavigationStore.shared.finish(outcome: outcome, reason: reason)
     }
+
+    // Persists compact native first-frame chrome manifest (bg/header/tabs) matching Android StartupChrome.
+    Function("saveStartupChrome") { (encoded: String?) -> Bool in
+      let defaults = UserDefaults.standard
+      if let value = encoded, !value.isEmpty, value.utf8.count <= 2048 {
+        defaults.set(value, forKey: "svelte.startupChrome")
+      } else {
+        defaults.removeObject(forKey: "svelte.startupChrome")
+      }
+      return true
+    }
   }
 }
 

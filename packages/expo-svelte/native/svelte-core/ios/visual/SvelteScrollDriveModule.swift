@@ -1,0 +1,204 @@
+import ExpoModulesCore
+import UIKit
+
+/// UI-thread `UIScrollView` observer driving target `UIView`/`CALayer` transforms, opacity, and
+/// colors directly on iOS (parity with Android `SvelteEngine.scrollDrive`).
+public final class SvelteScrollDriveModule: Module {
+  private var driver: ScrollDriver?
+
+  public func definition() -> ModuleDefinition {
+    Name("SvelteScrollDrive")
+    Events("scrollThreshold")
+
+    OnCreate {
+      DispatchQueue.main.async {
+        self.driver = ScrollDriver { [weak self] scrollTag, targetTag, id, above in
+          self?.sendEvent("scrollThreshold", [
+            "scrollTag": scrollTag,
+            "targetTag": targetTag,
+            "id": id,
+            "above": above,
+          ])
+        }
+      }
+    }
+
+    Function("scrollDrive") { (scrollTag: Int, targetTag: Int, op: String, args: [Any]) -> Bool in
+      DispatchQueue.main.async {
+        self.driver?.command(scrollTag: scrollTag, targetTag: targetTag, op: op, args: args)
+      }
+      return true
+    }
+
+    OnDestroy {
+      DispatchQueue.main.async {
+        self.driver?.clear()
+        self.driver = nil
+      }
+    }
+  }
+}
+
+private final class ScrollDriver {
+  struct Binding {
+    let id: Int
+    let scrollTag: Int
+    let targetTag: Int
+    let op: String
+    let axis: Int
+    let prop: Int
+    let inputs: [Double]
+    let outputs: [Double]
+    let colors: [Int32]
+    let extrapLeft: Int
+    let extrapRight: Int
+    let p0: Double
+    let p1: Double
+    let flag: Bool
+    let hideState = SvelteScrollDriveRules.HideState()
+    let thresholdState = SvelteScrollDriveRules.ThresholdState()
+  }
+
+  private let onThreshold: (Int, Int, Int, Bool) -> Void
+  private var bindings: [Int: [Binding]] = [:]
+  private var observations: [Int: NSKeyValueObservation] = [:]
+
+  init(onThreshold: @escaping (Int, Int, Int, Bool) -> Void) {
+    self.onThreshold = onThreshold
+  }
+
+  func command(scrollTag: Int, targetTag: Int, op: String, args: [Any]) {
+    if op == "unbind" || op == "release" {
+      let id = (args.first as? NSNumber)?.intValue ?? -1
+      unbind(scrollTag: scrollTag, targetTag: targetTag, id: id)
+      return
+    }
+    guard let binding = parse(scrollTag: scrollTag, targetTag: targetTag, op: op, args: args) else { return }
+    var list = bindings[scrollTag] ?? []
+    list.removeAll { $0.id == binding.id }
+    guard list.count < SvelteScrollDriveRules.maxBindingsPerScroll else { return }
+    list.append(binding)
+    bindings[scrollTag] = list
+    ensureObserving(scrollTag: scrollTag)
+    if let sv = findScrollView(tag: scrollTag) {
+      evaluate(scrollTag: scrollTag, offset: sv.contentOffset)
+    }
+  }
+
+  func clear() {
+    observations.values.forEach { $0.invalidate() }
+    observations.removeAll()
+    bindings.removeAll()
+  }
+
+  private func unbind(scrollTag: Int, targetTag: Int, id: Int) {
+    guard var list = bindings[scrollTag] else { return }
+    list.removeAll { (targetTag <= 0 || $0.targetTag == targetTag) && (id < 0 || $0.id == id) }
+    if list.isEmpty {
+      bindings.removeValue(forKey: scrollTag)
+      observations.removeValue(forKey: scrollTag)?.invalidate()
+    } else {
+      bindings[scrollTag] = list
+    }
+  }
+
+  private func findScrollView(tag: Int) -> UIScrollView? {
+    guard let view = SvelteVisualApplier.shared.findView(tag: tag) else { return nil }
+    if let sv = view as? UIScrollView { return sv }
+    return view.subviews.first { $0 is UIScrollView } as? UIScrollView
+  }
+
+  private func ensureObserving(scrollTag: Int) {
+    if observations[scrollTag] != nil { return }
+    guard let sv = findScrollView(tag: scrollTag) else { return }
+    observations[scrollTag] = sv.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
+      guard let pt = change.newValue else { return }
+      self?.evaluate(scrollTag: scrollTag, offset: pt)
+    }
+  }
+
+  private func evaluate(scrollTag: Int, offset: CGPoint) {
+    guard let list = bindings[scrollTag], !list.isEmpty else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+
+    for b in list {
+      let scrollVal = b.axis == SvelteScrollDriveRules.axisX ? Double(offset.x) : Double(offset.y)
+      if b.op == "threshold" {
+        let cross = SvelteScrollDriveRules.stepThreshold(scrollPt: scrollVal, thresholdPt: b.p0, hysteresisPt: b.p1, state: b.thresholdState)
+        if cross != 0 { onThreshold(b.scrollTag, b.targetTag, b.id, cross > 0) }
+        continue
+      }
+      guard let target = SvelteVisualApplier.shared.findView(tag: b.targetTag) else { continue }
+      switch b.op {
+      case "interpolate":
+        let v = SvelteScrollDriveRules.interpolate(scrollVal, inputs: b.inputs, outputs: b.outputs, extrapLeft: b.extrapLeft, extrapRight: b.extrapRight)
+        applyScalar(target, prop: b.prop, value: CGFloat(v))
+      case "color":
+        let argb = SvelteScrollDriveRules.interpolateColor(scrollVal, inputs: b.inputs, colors: b.colors)
+        let c = SvelteVisualRules.argbComponents(argb)
+        let cg = UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a).cgColor
+        if b.prop == SvelteScrollDriveRules.propBorderColor { target.layer.borderColor = cg } else { target.layer.backgroundColor = cg }
+      case "sticky":
+        let off = CGFloat(SvelteScrollDriveRules.stickyOffset(scrollPt: scrollVal, startPt: b.p0, endPt: b.p1.isNaN ? nil : b.p1))
+        target.transform = b.axis == SvelteScrollDriveRules.axisX ? CGAffineTransform(translationX: off, y: 0) : CGAffineTransform(translationX: 0, y: off)
+      case "hide":
+        let off = CGFloat(SvelteScrollDriveRules.stepHide(scrollPt: scrollVal, heightPt: b.p0, thresholdPt: b.p1, hideUp: b.flag, state: b.hideState))
+        target.transform = CGAffineTransform(translationX: 0, y: off)
+      default:
+        break
+      }
+    }
+  }
+
+  private func applyScalar(_ view: UIView, prop: Int, value: CGFloat) {
+    switch prop {
+    case SvelteScrollDriveRules.propOpacity: view.alpha = max(0, min(1, value))
+    case SvelteScrollDriveRules.propTx: view.transform = CGAffineTransform(translationX: value, y: view.transform.ty)
+    case SvelteScrollDriveRules.propTy: view.transform = CGAffineTransform(translationX: view.transform.tx, y: value)
+    case SvelteScrollDriveRules.propSx: view.transform = CGAffineTransform(scaleX: value, y: 1)
+    case SvelteScrollDriveRules.propSy: view.transform = CGAffineTransform(scaleX: 1, y: value)
+    case SvelteScrollDriveRules.propRot: view.transform = CGAffineTransform(rotationAngle: value * .pi / 180.0)
+    case SvelteScrollDriveRules.propRadius: view.layer.cornerRadius = max(0, value)
+    default: break
+    }
+  }
+
+  private func parse(scrollTag: Int, targetTag: Int, op: String, args: [Any]) -> Binding? {
+    func intAt(_ i: Int, _ def: Int = 0) -> Int { i < args.count ? ((args[i] as? NSNumber)?.intValue ?? def) : def }
+    func dblAt(_ i: Int, _ def: Double = 0) -> Double { i < args.count ? ((args[i] as? NSNumber)?.doubleValue ?? def) : def }
+    func boolAt(_ i: Int, _ def: Bool = true) -> Bool { i < args.count ? ((args[i] as? Bool) ?? def) : def }
+    let id = intAt(0, -1)
+    if id < 0 { return nil }
+    let axis = intAt(1, 0) == SvelteScrollDriveRules.axisX ? SvelteScrollDriveRules.axisX : SvelteScrollDriveRules.axisY
+    switch op {
+    case "interpolate":
+      let prop = intAt(2, -1)
+      guard let rawIn = args.count > 3 ? args[3] as? [NSNumber] : nil,
+            let rawOut = args.count > 4 ? args[4] as? [NSNumber] : nil else { return nil }
+      let n = min(rawIn.count, rawOut.count, SvelteScrollDriveRules.maxStops)
+      let ins = rawIn.prefix(n).map { $0.doubleValue }
+      let outs = rawOut.prefix(n).map { $0.doubleValue }
+      guard SvelteScrollDriveRules.validInputs(ins) else { return nil }
+      return Binding(id: id, scrollTag: scrollTag, targetTag: targetTag, op: op, axis: axis, prop: prop, inputs: ins, outputs: outs, colors: [], extrapLeft: intAt(5, 0), extrapRight: intAt(6, 0), p0: 0, p1: 0, flag: false)
+    case "color":
+      let prop = intAt(2, SvelteScrollDriveRules.propBg)
+      guard let rawIn = args.count > 3 ? args[3] as? [NSNumber] : nil,
+            let rawCols = args.count > 4 ? args[4] as? [NSNumber] : nil else { return nil }
+      let n = min(rawIn.count, rawCols.count, SvelteScrollDriveRules.maxStops)
+      let ins = rawIn.prefix(n).map { $0.doubleValue }
+      let cols = rawCols.prefix(n).map { Int32(truncatingIfNeeded: $0.int64Value) }
+      guard SvelteScrollDriveRules.validInputs(ins) else { return nil }
+      return Binding(id: id, scrollTag: scrollTag, targetTag: targetTag, op: op, axis: axis, prop: prop, inputs: ins, outputs: [], colors: cols, extrapLeft: 0, extrapRight: 0, p0: 0, p1: 0, flag: false)
+    case "sticky":
+      return Binding(id: id, scrollTag: scrollTag, targetTag: targetTag, op: op, axis: axis, prop: SvelteScrollDriveRules.propTy, inputs: [], outputs: [], colors: [], extrapLeft: 0, extrapRight: 0, p0: dblAt(2, 0), p1: dblAt(3, .nan), flag: false)
+    case "hide":
+      return Binding(id: id, scrollTag: scrollTag, targetTag: targetTag, op: op, axis: axis, prop: SvelteScrollDriveRules.propTy, inputs: [], outputs: [], colors: [], extrapLeft: 0, extrapRight: 0, p0: dblAt(2, 0), p1: dblAt(3, 8), flag: boolAt(4, true))
+    case "threshold":
+      return Binding(id: id, scrollTag: scrollTag, targetTag: targetTag, op: op, axis: axis, prop: 0, inputs: [], outputs: [], colors: [], extrapLeft: 0, extrapRight: 0, p0: dblAt(2, 0), p1: dblAt(3, 4), flag: false)
+    default:
+      return nil
+    }
+  }
+}

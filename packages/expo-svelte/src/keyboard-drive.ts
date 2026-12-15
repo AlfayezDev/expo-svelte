@@ -13,7 +13,7 @@ type Engine = Partial<Emitter> & { keyboardDrive?: (tag: number, name: string, a
 let engine: Engine | null | undefined;
 let driven: boolean | undefined;
 
-const module = (): Engine | null => (engine ??= core.requireOptionalNativeModule?.<Engine>("SvelteEngine") ?? null);
+const module = (): Engine | null => (engine ??= core.requireOptionalNativeModule?.<Engine>("SvelteEngine") ?? core.requireOptionalNativeModule?.<Engine>("SvelteKeyboardDrive") ?? null);
 
 /** Sends the engine a keyboard command for the view of `tag`; false when the engine is not installed (see the file's comment). Lengths are dp. */
 export function driveKeyboard(tag: number, name: "follow" | "avoid" | "lift" | "aware" | "release" | "focus", args: unknown[] = []): boolean {

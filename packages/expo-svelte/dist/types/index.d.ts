@@ -19,6 +19,7 @@ export { colorScheme } from "./color-scheme.js";
 export { addDirectionListener, direction, getDirection, setDirection, type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection, } from "./direction.js";
 export { windowSize } from "./window-size.js";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.js";
+export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";
 export type { BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions, ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions, } from "./fabric/navigation.js";
 export type { StackDefaults } from "./navigator-context.js";
 export type { MobileHooks } from "./app-hooks.js";

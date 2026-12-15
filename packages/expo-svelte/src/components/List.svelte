@@ -5,6 +5,7 @@
   import ScrollView from "./ScrollView.svelte";
   import { Platform } from "../fabric/deps-rn.ts";
   import type { GestureProps } from "../gestures/types.ts";
+  import { assignRecycleSlots, computeOverscanSplit, type RecycleSlot } from "../list-window.ts";
 
   type Scroller = { dispatchCommand(name: string, args: unknown[]): void };
   type ViewToken<Item> = { item: Item; key: string | number; index: number; isViewable: boolean };
@@ -25,6 +26,7 @@
     initialScrollIndex,
     maintainVisibleContentPosition,
     recycle = false,
+    itemType,
     onEndReached,
     onEndReachedThreshold = 0.5,
     onViewableItemsChanged,
@@ -63,6 +65,8 @@
     maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
     /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
     recycle?: boolean;
+    /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type, avoiding cross-type subtree teardown. */
+    itemType?: (item: T, index: number) => string | number;
     onEndReached?: () => void;
     /** Distance from the end that triggers `onEndReached`, as a fraction of the viewport. */
     onEndReachedThreshold?: number;
@@ -187,6 +191,12 @@
   let overscanFrom = $state(false);
   const filled = $derived(count > 0);
   const reach = $derived(overscanFrom ? overscan : 0);
+  /** Velocity-derived travel direction (`1` forward, `-1` backward, `0` idle) for directional fling prefetch. */
+  let travelDir = $state<-1 | 0 | 1>(0);
+  let lastScrollSample = 0;
+  let lastScrollAt = 0;
+  let dirResetTimer: ReturnType<typeof setTimeout> | undefined;
+  const overscanSplit = $derived(computeOverscanSplit(reach, travelDir));
   $effect(() => {
     if (!filled) { overscanFrom = false; return; }
     if (overscanFrom) return;
@@ -214,7 +224,7 @@
   const first = $derived.by(() => {
     if (!viewport) return Math.max(0, Math.min(count - 1, start));
     const top = Math.max(0, windowAt - headerSize);
-    return Math.max(0, Math.min(count - 1, layout.indexAt(top) - reach));
+    return Math.max(0, Math.min(count - 1, layout.indexAt(top) - overscanSplit.before));
   });
   // Before the first layout the viewport is unknown. A list that says its size in its style gets the rows that fill it (the
   // rows below the fold arrive with the overscan once the layout is known); any other list gets `initialNumToRender` or 10.
@@ -232,7 +242,7 @@
   const last = $derived.by(() => {
     if (!viewport) return Math.min(count - 1, first + firstWindow - 1);
     const bottom = Math.max(0, windowAt - headerSize) + viewport;
-    return Math.min(count - 1, layout.endIndex(bottom) + reach);
+    return Math.min(count - 1, layout.endIndex(bottom) + overscanSplit.after);
   });
   const indices = $derived.by(() => {
     const out: number[] = [];
@@ -263,75 +273,23 @@
   });
 
   // Recycle pool: pin slots whose index stays in [first, last], recycle newly-freed slots directly
-  // (oldIdx -> newIdx, zero unmount/mount churn even when windowSize < poolSize), and leave idle (-1)
-  // slots untouched until windowSize actually grows.
-  let prevSlots: number[] = [];
+  // within matching `itemType` pools (zero unmount/mount churn even when windowSize < poolSize).
+  let prevSlots: RecycleSlot[] = [];
   const slotMap = $derived.by(() => {
     if (!recycle) {
       prevSlots = [];
-      return [] as number[];
-    }
-    const next = prevSlots.slice();
-    if (count === 0 || last < first) {
-      for (let s = 0; s < next.length; s++) next[s] = -1;
-      prevSlots = next;
-      return next;
-    }
-    const winLen = last - first + 1;
-    const covered = new Uint8Array(winLen);
-    const freed: number[] = [];
-    const idle: number[] = [];
-    for (let s = 0; s < next.length; s++) {
-      const idx = next[s];
-      if (idx >= first && idx <= last) {
-        const rel = idx - first;
-        if (!covered[rel]) {
-          covered[rel] = 1;
-        } else {
-          freed.push(s);
-          next[s] = -1;
-        }
-      } else if (idx >= 0) {
-        freed.push(s);
-        next[s] = -1;
-      } else {
-        idle.push(s);
-      }
-    }
-    let fi = 0;
-    let ii = 0;
-    for (let idx = first; idx <= last; idx++) {
-      if (covered[idx - first]) continue;
-      if (fi < freed.length) {
-        next[freed[fi++]] = idx;
-      } else if (ii < idle.length) {
-        next[idle[ii++]] = idx;
-      } else {
-        next.push(idx);
-      }
-    }
-    // Keep already-mounted freed slots warm on adjacent real indices inside [0, count - 1]
-    // instead of tearing them down to -1 when windowSize briefly shrinks by 1 across row boundaries.
-    let tail = last + 1;
-    let head = first - 1;
-    while (fi < freed.length) {
-      if (tail < count) {
-        next[freed[fi++]] = tail++;
-      } else if (head >= 0) {
-        next[freed[fi++]] = head--;
-      } else {
-        break;
-      }
+      return [] as RecycleSlot[];
     }
     const minPool = fixed && viewport ? Math.min(count, Math.ceil(viewport / (rowHeight as number)) + 1 + 2 * overscan) : 0;
-    while (next.length < minPool) next.push(-1);
+    const typeAt = itemType ? (idx: number) => itemType(items[idx], idx) : undefined;
+    const next = assignRecycleSlots(prevSlots, first, last, count, minPool, typeAt);
     prevSlots = next;
     return next;
   });
   const poolSize = $derived(slotMap.length);
   const slots = $derived(recycle ? Array.from({ length: poolSize }, (_, slot) => slot) : []);
   function indexOfSlot(slot: number) {
-    return slotMap[slot] ?? -1;
+    return slotMap[slot]?.index ?? -1;
   }
 
   // Rows that all have one size are placed by index times that size, which needs nothing of the item table: one derived for the list that
@@ -439,13 +397,30 @@
       if (changed.length) handler({ viewableItems: [...now.values()], changed });
     }, 50);
   }
-  onDestroy(() => { clearTimeout(viewableTimer); clearTimeout(frame); clearTimeout(fallback); });
+  onDestroy(() => { clearTimeout(viewableTimer); clearTimeout(frame); clearTimeout(fallback); clearTimeout(dirResetTimer); });
   // Re-evaluate once heights or items change under a stationary viewport.
   $effect(() => { void layout; void count; untrack(scheduleViewable); });
 
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentOffset } = event.nativeEvent;
-    scroll = horizontal ? contentOffset.x : contentOffset.y;
+    const nextPos = horizontal ? contentOffset.x : contentOffset.y;
+    const nowMs = performance.now();
+    if (lastScrollAt > 0) {
+      const dt = nowMs - lastScrollAt;
+      const delta = nextPos - lastScrollSample;
+      // Bias overscan ahead of travel only during sustained fast flings (>= 0.6 dp/ms) so stationary/step scrolling stays symmetric.
+      if (dt > 0 && dt < 120 && Math.abs(delta) / dt >= 0.6) {
+        const nextDir: -1 | 1 = delta > 0 ? 1 : -1;
+        if (travelDir !== nextDir) travelDir = nextDir;
+        clearTimeout(dirResetTimer);
+        dirResetTimer = setTimeout(() => { travelDir = 0; }, 180);
+      } else if (dt >= 120 && travelDir !== 0) {
+        travelDir = 0;
+      }
+    }
+    lastScrollSample = nextPos;
+    lastScrollAt = nowMs;
+    scroll = nextPos;
     checkEnd();
     scheduleViewable();
     onScroll?.(event);
