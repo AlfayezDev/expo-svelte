@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createContext, createElement, forwardRef, useContext, useEffect, useImperativeHandle, useRef, type ReactNode } from "react";
-  import { findNodeHandle } from "../../../src/fabric/renderer-stub.ts";
+  import { findNodeHandle, getNodeFromInternalInstanceHandle } from "../../../src/fabric/renderer-stub.ts";
   import { ReactView, sveltify } from "../../../src/react/index.ts";
 
   export type BridgeLog = {
@@ -12,6 +12,7 @@
     consumerDevices: string[];
     refHandles: unknown[];
     nodeHandleTags: Array<number | null>;
+    skiaShadowNodes: unknown[];
     lastLayoutWidth: number | null;
   };
 
@@ -65,7 +66,15 @@
       }
       return typeof item;
     });
-    return createElement("SkiaPictureView", { style }, children);
+    return createElement("SkiaPictureView", {
+      style,
+      ref: (instance: { __internalInstanceHandle?: unknown } | null) => {
+        if (!instance) return;
+        const internal = instance.__internalInstanceHandle;
+        const shadow = getNodeFromInternalInstanceHandle(internal);
+        log.skiaShadowNodes.push(shadow);
+      },
+    }, children);
   }
 
   function FakeSkiaGroup({ opacity, children }: { opacity: number; children?: ReactNode }) {

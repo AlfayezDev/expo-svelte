@@ -19,18 +19,31 @@ import { NativeNode } from "../renderer.js";
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
     readonly tag: number;
-    /** React Native public-instance tag alias for `findNodeHandle` interoperability. */
+    /** React Native public-instance tag aliases for `findNodeHandle` and `getNativeTagFromPublicInstance`. */
     readonly _nativeTag?: number;
-    /** React Native Fabric internal-instance shape for Reanimated `getShadowNodeWrapperFromRef`. */
+    readonly __nativeTag?: number;
+    /** React Native Fabric internal-instance shapes for Reanimated `getShadowNodeWrapperFromRef` and `ReactFabricPublicInstance`. */
     readonly _internalInstanceHandle?: {
         readonly stateNode: {
             readonly node: object | null;
+            readonly canonical?: {
+                readonly publicInstance: HostHandle;
+            };
+        };
+    };
+    readonly __internalInstanceHandle?: {
+        readonly stateNode: {
+            readonly node: object | null;
+            readonly canonical?: {
+                readonly publicInstance: HostHandle;
+            };
         };
     };
     measure(callback: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void): void;
     measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
     measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
     getBoundingClientRect?(): DOMRectReadOnly;
+    unstable_getBoundingClientRect?(): DOMRectReadOnly;
     dispatchCommand(name: string, args?: unknown[]): void;
     /**
      * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -99,6 +112,11 @@ export declare function microbench(count?: number): Record<string, number> | nul
 export declare function flush(): void;
 /** Mounts a Svelte component as the content of a Fabric surface and returns the component's exports. */
 export declare function startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown>;
+/**
+ * Synchronously commits the Fabric tree containing `node` when attached to a live surface.
+ * Used by `expo-svelte/react` in `resetAfterCommit` so shadow nodes exist before React layout effects and refs (e.g. Reanimated `useAnimatedRef`) run.
+ */
+export declare function flushHostNode(node: NativeNode): void;
 /**
  * Returns (creating `State` if needed) a live `HostHandle` for a host `NativeNode`.
  * Used by `expo-svelte/react` to satisfy React `ref` (`getPublicInstance`) with the same deferred-until-committed handle as Svelte refs.

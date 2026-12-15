@@ -123,7 +123,8 @@ export function createCollector(onChange: () => void): CollectorHandle {
         if (child.kind === "comment") continue;
         if (child.kind === "text") {
           watchTextNode(child, trigger);
-          if (child.textValue !== "") out.push(child.textValue);
+          const text = child.textValue;
+          if (text !== "" && (directChildren.size === 0 || text.trim() !== "")) out.push(text);
           continue;
         }
         const childSlot = directChildren.get(child);

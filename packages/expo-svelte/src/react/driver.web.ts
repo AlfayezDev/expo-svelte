@@ -120,7 +120,7 @@ export function createCollector(onChange: () => void): CollectorHandle {
         if (node.nodeType === 8) continue;
         if (node.nodeType === 3) {
           const text = node.textContent ?? "";
-          if (text !== "") out.push(text);
+          if (text !== "" && (directChildren.size === 0 || text.trim() !== "")) out.push(text);
           continue;
         }
         const childSlot = directChildren.get(node);

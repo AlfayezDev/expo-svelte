@@ -156,14 +156,17 @@ type Binding = {
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
   readonly tag: number;
-  /** React Native public-instance tag alias for `findNodeHandle` interoperability. */
+  /** React Native public-instance tag aliases for `findNodeHandle` and `getNativeTagFromPublicInstance`. */
   readonly _nativeTag?: number;
-  /** React Native Fabric internal-instance shape for Reanimated `getShadowNodeWrapperFromRef`. */
-  readonly _internalInstanceHandle?: { readonly stateNode: { readonly node: object | null } };
+  readonly __nativeTag?: number;
+  /** React Native Fabric internal-instance shapes for Reanimated `getShadowNodeWrapperFromRef` and `ReactFabricPublicInstance`. */
+  readonly _internalInstanceHandle?: { readonly stateNode: { readonly node: object | null; readonly canonical?: { readonly publicInstance: HostHandle } } };
+  readonly __internalInstanceHandle?: { readonly stateNode: { readonly node: object | null; readonly canonical?: { readonly publicInstance: HostHandle } } };
   measure(callback: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void): void;
   measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
   measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
   getBoundingClientRect?(): DOMRectReadOnly;
+  unstable_getBoundingClientRect?(): DOMRectReadOnly;
   dispatchCommand(name: string, args?: unknown[]): void;
   /**
    * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -225,7 +228,7 @@ type State = {
   /** Its node was made in this flush and is not committed until the flush ends (`completeRoot`): a view that is not on the screen yet, so what a handle is asked until then waits, as for a new element. */
   uncommitted?: boolean;
 };
-type Root = { rootTag: number; node: NativeNode; instance: Record<string, unknown> };
+type Root = { rootTag: number; node: NativeNode; instance: Record<string, unknown> | null };
 
 const raw = (globalThis as { nativeFabricUIManager?: Binding }).nativeFabricUIManager;
 const debug = (globalThis as { __svelteFabricTrace?: boolean }).__svelteFabricTrace === true; // set the flag before the first commit to log every binding call
@@ -483,13 +486,17 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     else if (!current.dead) waiting.push({ current, operation });
   };
   const handle = Object.create(handlePrototype) as HostHandle;
+  const internalHandle = () => {
+    if (!current.node && !flushing && node) flushHostNode(node);
+    return { stateNode: { node: current.node, canonical: { publicInstance: handle } } };
+  };
+  const readRect = () => node ? node.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, toJSON: () => ({}) } as DOMRectReadOnly;
   // The tag is the element's now, not the one it had when the handle was made: an element that is made again (`remake`) has another, and the handle it gave out still reaches it.
   Object.defineProperty(handle, "tag", { get: () => current.tag, enumerable: true });
   Object.defineProperty(handle, "_nativeTag", { get: () => current.tag, enumerable: false });
-  Object.defineProperty(handle, "_internalInstanceHandle", {
-    get: () => ({ stateNode: { node: current.node } }),
-    enumerable: false,
-  });
+  Object.defineProperty(handle, "__nativeTag", { get: () => current.tag, enumerable: false });
+  Object.defineProperty(handle, "_internalInstanceHandle", { get: internalHandle, enumerable: false });
+  Object.defineProperty(handle, "__internalInstanceHandle", { get: internalHandle, enumerable: false });
   return Object.assign(handle, {
     position: () => {
       const path: number[] = [];
@@ -505,8 +512,11 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     measureLayout: (relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void) => {
       later(() => {
         const fail = onFail ?? (() => {});
-        const targetNode = (relativeTo as { _internalInstanceHandle?: { stateNode?: { node?: FabricNode | null } } } | null)?.
-          _internalInstanceHandle?.stateNode?.node ?? null;
+        const target = relativeTo as {
+          __internalInstanceHandle?: { stateNode?: { node?: FabricNode | null } };
+          _internalInstanceHandle?: { stateNode?: { node?: FabricNode | null } };
+        } | null;
+        const targetNode = target?.__internalInstanceHandle?.stateNode?.node ?? target?._internalInstanceHandle?.stateNode?.node ?? null;
         if (current.node && targetNode && binding?.measureLayout) {
           binding.measureLayout(current.node, targetNode, fail, onSuccess);
           return;
@@ -524,7 +534,8 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
         fail();
       });
     },
-    getBoundingClientRect: () => node ? node.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, toJSON: () => ({}) } as DOMRectReadOnly,
+    getBoundingClientRect: readRect,
+    unstable_getBoundingClientRect: readRect,
     // Engine views take their commands from the engine; a foreign view's view is React Native's, so its commands go through Fabric.
     dispatchCommand: (name: string, args: unknown[] = []) => {
       later(() => {
@@ -1666,9 +1677,18 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   }
   const node = new NativeNode("fragment");
   node.surfaceRoot = true;
-  const instance = mount(App, { target: node, renderer, props }) as Record<string, unknown>;
-  roots.set(rootTag, { rootTag, node, instance });
+  const root: Root = { rootTag, node, instance: null };
+  roots.set(rootTag, root);
   dirty.add(node);
+  let instance: Record<string, unknown>;
+  try {
+    instance = mount(App, { target: node, renderer, props }) as Record<string, unknown>;
+    root.instance = instance;
+  } catch (error) {
+    roots.delete(rootTag);
+    dirty.delete(node);
+    throw error;
+  }
   flush();
   if (!bootLogged) {
     bootLogged = true;
@@ -1680,6 +1700,22 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   // React Native's Java mounting never reports content for engine surfaces, so Expo's splash screen would wait forever.
   if (engineInstalled) requireOptionalNativeModule<{ hide: () => void }>("ExpoSplashScreen")?.hide();
   return instance;
+}
+
+/**
+ * Synchronously commits the Fabric tree containing `node` when attached to a live surface.
+ * Used by `expo-svelte/react` in `resetAfterCommit` so shadow nodes exist before React layout effects and refs (e.g. Reanimated `useAnimatedRef`) run.
+ */
+export function flushHostNode(node: NativeNode): void {
+  if (flushing || !binding) return;
+  let top = node;
+  while (top.parent) top = top.parent;
+  if (!top.surfaceRoot) return;
+  dirty.add(node);
+  let ancestor: NativeNode | null = node;
+  while (ancestor && !ancestor.surfaceRoot && stateOf(ancestor) === null) ancestor = ancestor.parent;
+  if (ancestor) dirty.add(ancestor);
+  flush();
 }
 
 /**
@@ -1705,7 +1741,7 @@ export function hostHandleFor(node: NativeNode): HostHandle {
 export function stopSurface(rootTag: number): void {
   const root = roots.get(rootTag);
   if (!root || !binding) return;
-  void unmount(root.instance);
+  if (root.instance) void unmount(root.instance);
   roots.delete(rootTag);
   detachRemovedAnimations();
   sweepRefs();

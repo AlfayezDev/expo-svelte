@@ -13,8 +13,20 @@ export function dispatchCommand(handle: unknown, command: string, args: readonly
 }
 export const renderElement = unsupported("renderElement");
 export const sendAccessibilityEvent = unsupported("sendAccessibilityEvent");
-export const getNodeFromInternalInstanceHandle = unsupported("getNodeFromInternalInstanceHandle");
-export const getPublicInstanceFromInternalInstanceHandle = unsupported("getPublicInstanceFromInternalInstanceHandle");
+type InternalInstanceHandleLike = {
+  stateNode?: {
+    node?: unknown;
+    canonical?: { publicInstance?: unknown };
+  };
+};
+export const getNodeFromInternalInstanceHandle = (handle: unknown): unknown => {
+  if (handle === null || typeof handle !== "object") return null;
+  return (handle as InternalInstanceHandleLike).stateNode?.node ?? null;
+};
+export const getPublicInstanceFromInternalInstanceHandle = (handle: unknown): unknown => {
+  if (handle === null || typeof handle !== "object") return null;
+  return (handle as InternalInstanceHandleLike).stateNode?.canonical?.publicInstance ?? null;
+};
 export const getPublicInstanceFromRootTag = unsupported("getPublicInstanceFromRootTag");
 type TaggedHandle = { tag?: number; _nativeTag?: number };
 export const findHostInstance_DEPRECATED = (componentOrHandle: unknown): unknown => {

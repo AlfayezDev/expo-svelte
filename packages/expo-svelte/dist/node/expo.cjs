@@ -808,6 +808,7 @@ __export(expo_exports, {
   androidFeatureFlagsFor: () => androidFeatureFlagsFor,
   applyAppDelegate: () => applyAppDelegate,
   applyFeatureFlags: () => applyFeatureFlags,
+  applyGradleCmakeFlags: () => applyGradleCmakeFlags,
   applyGradleSodium: () => applyGradleSodium,
   applyGradleViteBundler: () => applyGradleViteBundler,
   applyHeadlessApplication: () => applyHeadlessApplication,
@@ -1948,7 +1949,7 @@ var withExpoSvelte = (config, options) => {
   }]);
   return (0, import_config_plugins3.withAppBuildGradle)(config, (config2) => {
     if (config2.modResults.language !== "groovy") throw new Error("Svelte native requires Expo's Groovy Android template");
-    config2.modResults.contents = applyGradleViteBundler(config2.modResults.contents, true);
+    config2.modResults.contents = applyGradleCmakeFlags(applyGradleViteBundler(config2.modResults.contents, true));
     if (!config2.modResults.contents.includes(bundleMarker)) {
       config2.modResults.contents += `
 ${bundleMarker}
@@ -2025,6 +2026,29 @@ function applyXcodeViteEnv(contents, enableVite) {
 ` : stripped;
   return `${prefix}${block}`;
 }
+function applyGradleCmakeFlags(contents) {
+  const begin = "        // Svelte native: CMake flags (generated, do not edit)";
+  const end = "        // Svelte native: end of CMake flags";
+  const stripped = contents.replace(blockPattern(begin, end), "");
+  const anchor = /^[ \t]*defaultConfig\s*\{[ \t]*$/m.exec(stripped);
+  if (!anchor) return stripped;
+  const openBrace = stripped.indexOf("{", anchor.index);
+  const closeBrace = findMatchingBrace(stripped, openBrace);
+  if (closeBrace < 0) return stripped;
+  const block = [
+    begin,
+    "        externalNativeBuild {",
+    "            cmake {",
+    '                cppFlags "-Wno-deprecated-declarations"',
+    "            }",
+    "        }",
+    end
+  ].join("\n");
+  const beforeClose = stripped.slice(0, closeBrace);
+  const sep3 = beforeClose.endsWith("\n") ? "" : "\n";
+  return `${beforeClose}${sep3}${block}
+${stripped.slice(closeBrace)}`;
+}
 var expo_default = withExpoSvelte;
 function baselineProfile() {
   return [
@@ -2040,6 +2064,7 @@ function baselineProfile() {
   androidFeatureFlagsFor,
   applyAppDelegate,
   applyFeatureFlags,
+  applyGradleCmakeFlags,
   applyGradleSodium,
   applyGradleViteBundler,
   applyHeadlessApplication,

@@ -39,6 +39,7 @@ describe("expo-svelte/react bridge (native reconciler + sveltify + portals)", ()
       consumerDevices: [],
       refHandles: [],
       nodeHandleTags: [],
+      skiaShadowNodes: [],
       lastLayoutWidth: null,
     };
 
@@ -87,7 +88,10 @@ describe("expo-svelte/react bridge (native reconciler + sveltify + portals)", ()
     expect(log.mounts).toBe(1);
     expect(log.unmounts).toBe(0);
 
-    // 4. Skia-style direct nested React components: ZERO host wrapper nodes inside `<react.FakeSkiaCanvas>`!
+    // 4. Skia-style direct nested React components: ZERO host wrapper nodes inside `<react.FakeSkiaCanvas>`,
+    //    AND Reanimated-style callback `ref` receives a live Fabric shadow node synchronously during mount!
+    expect(log.skiaShadowNodes.length).toBeGreaterThanOrEqual(1);
+    expect(log.skiaShadowNodes[0]).toBeTruthy();
     expect(log.directCanvasChildrenTypes).toEqual(["component:SlotBridge"]);
     expect(byTestId(host.roots[31] ?? [], "skia-group-0.9")).toBeDefined();
     expect(byTestId(host.roots[31] ?? [], "skia-circle-10-40")).toBeDefined();

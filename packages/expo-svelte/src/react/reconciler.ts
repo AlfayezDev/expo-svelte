@@ -12,7 +12,7 @@
 import { createContext, type ReactNode, type ReactPortal } from "react";
 import ReactReconciler from "react-reconciler";
 import { ConcurrentRoot, DefaultEventPriority } from "react-reconciler/constants";
-import { hostHandleFor, type HostHandle } from "../fabric/host.ts";
+import { flushHostNode, hostHandleFor, type HostHandle } from "../fabric/host.ts";
 import renderer, { NativeNode } from "../renderer.ts";
 
 /** Internal host type that mounts an existing Svelte `NativeNode` (`native-slot`) without a wrapper view. */
@@ -235,7 +235,9 @@ const nativeReconciler = ReactReconciler<
   },
 
   prepareForCommit: () => null,
-  resetAfterCommit: noop,
+  resetAfterCommit(container) {
+    flushHostNode(container.host);
+  },
   preparePortalMount: noop,
   getInstanceFromNode: () => null,
   beforeActiveInstanceBlur: noop,

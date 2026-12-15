@@ -209,6 +209,12 @@ declare const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined>;
 export declare function applyGradleViteBundler(contents: string, enableVite: boolean): string;
 /** Idempotently configures `ios/.xcode.env.local` for Xcode's `react-native-xcode.sh` to invoke `expo-svelte bundle` (Vite 8 / Rolldown). */
 export declare function applyXcodeViteEnv(contents: string, enableVite: boolean): string;
+/**
+ * Idempotently adds `-Wno-deprecated-declarations` to Android CMake `cppFlags` so pre-generated C++ TurboModule specs
+ * (such as `react-native-quick-base64@3.0.3` calling deprecated `invokeJavaMethod` overloads) compile cleanly under
+ * React Native 0.89's `-Wall -Werror`.
+ */
+export declare function applyGradleCmakeFlags(contents: string): string;
 export default withExpoSvelte;
 /** Baseline profile rules (the Android Gradle plugin's text format): every method of the engine and the updates module, hot + startup + post-startup. */
 export declare function baselineProfile(): string;

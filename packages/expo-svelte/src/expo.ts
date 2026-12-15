@@ -795,7 +795,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   }]);
   return withAppBuildGradle(config, (config) => {
     if (config.modResults.language !== "groovy") throw new Error("Svelte native requires Expo's Groovy Android template");
-    config.modResults.contents = applyGradleViteBundler(config.modResults.contents, true);
+    config.modResults.contents = applyGradleCmakeFlags(applyGradleViteBundler(config.modResults.contents, true));
     if (!config.modResults.contents.includes(bundleMarker)) {
       // React Native's Gradle input list omits Svelte files and workspace packages.
       config.modResults.contents += `\n${bundleMarker}\ntasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {\n    outputs.upToDateWhen { false }\n}\n`;
@@ -875,6 +875,34 @@ export function applyXcodeViteEnv(contents: string, enableVite: boolean): string
   ].join("\n");
   const prefix = stripped.length > 0 && !stripped.endsWith("\n") ? `${stripped}\n` : stripped;
   return `${prefix}${block}`;
+}
+
+/**
+ * Idempotently adds `-Wno-deprecated-declarations` to Android CMake `cppFlags` so pre-generated C++ TurboModule specs
+ * (such as `react-native-quick-base64@3.0.3` calling deprecated `invokeJavaMethod` overloads) compile cleanly under
+ * React Native 0.89's `-Wall -Werror`.
+ */
+export function applyGradleCmakeFlags(contents: string): string {
+  const begin = "        // Svelte native: CMake flags (generated, do not edit)";
+  const end = "        // Svelte native: end of CMake flags";
+  const stripped = contents.replace(blockPattern(begin, end), "");
+  const anchor = /^[ \t]*defaultConfig\s*\{[ \t]*$/m.exec(stripped);
+  if (!anchor) return stripped;
+  const openBrace = stripped.indexOf("{", anchor.index);
+  const closeBrace = findMatchingBrace(stripped, openBrace);
+  if (closeBrace < 0) return stripped;
+  const block = [
+    begin,
+    "        externalNativeBuild {",
+    "            cmake {",
+    '                cppFlags "-Wno-deprecated-declarations"',
+    "            }",
+    "        }",
+    end,
+  ].join("\n");
+  const beforeClose = stripped.slice(0, closeBrace);
+  const sep = beforeClose.endsWith("\n") ? "" : "\n";
+  return `${beforeClose}${sep}${block}\n${stripped.slice(closeBrace)}`;
 }
 
 export default withExpoSvelte;

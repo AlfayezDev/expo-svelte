@@ -53,6 +53,8 @@ export const RENDERER_STUBS: Record<string, string> = {
   "react-native/Libraries/Renderer/shims/createReactNativeComponentClass.js": "./fabric/component-class-stub.ts",
   "react-native/Libraries/ReactNative/AppRegistry.js": "./fabric/app-registry.ts",
   "react-native/Libraries/ReactNative/AppRegistryImpl.js": "./fabric/app-registry.ts",
+  "react-native/Libraries/Image/NativeImageLoaderAndroid.js": "./fabric/image-loader-stub.ts",
+  "react-native/src/private/specs_DEPRECATED/modules/NativeImageLoaderAndroid.js": "./fabric/image-loader-stub.ts",
 };
 
 /**
