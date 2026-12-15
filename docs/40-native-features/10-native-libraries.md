@@ -3,9 +3,9 @@ title: Native libraries
 video: native-views
 ---
 
-The Expo and React Native ecosystem has libraries for most of what a phone can do: sensors, notifications, location, secure storage, haptics. Expo Svelte can use the ones whose API is plain JavaScript functions. This page shows how to add one, and what to do when a library's API is React.
+The Expo and React Native ecosystem has libraries for most of what a phone can do: sensors, notifications, location, secure storage, haptics. Expo Svelte can use the ones whose API is plain JavaScript functions directly, and can mount React component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) through [`expo-svelte/react`](react-components).
 
-For libraries that draw a view (images, video, maps), see [Native views](native-views): Expo Svelte carries the common ones, and an app turns on the ones it uses.
+For libraries that draw a plain native view (images, video, maps), see [Native views](native-views): Expo Svelte carries the common ones, and an app turns on the ones it uses.
 
 ## Adding a library
 
@@ -43,7 +43,7 @@ For push notifications, [Push notifications](push-notifications) compares the th
 
 ## Functions work, hooks don't
 
-There is no React in an Expo Svelte app, so a library's React hooks can't run. Its plain functions can. For example, `expo-location`'s `getCurrentPositionAsync()` works, and its `useForegroundPermissions()` hook doesn't. Most Expo libraries offer both, and the hook is a thin wrapper around a function you can call yourself:
+Svelte screens run without React by default, so a library's React hooks can't be called directly inside a `.svelte` `<script>` (to use hook-driven or component libraries, see [React components](react-components)). Its plain functions work directly. For example, `expo-location`'s `getCurrentPositionAsync()` works, and its `useForegroundPermissions()` hook doesn't. Most Expo libraries offer both, and the hook is a thin wrapper around a function you can call yourself:
 
 ```svelte
 <!--- file: src/routes/location/+mobile.svelte --->
@@ -88,12 +88,10 @@ const fileSystem = requireNativeModule('ExpoFileSystem');
 
 The type argument describes the module's functions. Your own Expo modules go in the app's `modules/` directory, where Expo's autolinking finds them.
 
-## What you can't use
+## React component and hook libraries
 
-A library whose API is React components or hooks can't be imported: UI kits written for React, data libraries built on hooks, and anything that calls `useState`. You have three ways around it:
+When a library's API is React components, hooks, or a custom React reconciler — such as `@shopify/react-native-skia` or `react-native-webgpu` — mount it through [`expo-svelte/react`](react-components) (`sveltify` and `<ReactView>`). It loads React 19 on demand (zero cost unless imported), preserves React Context across Svelte views, and renders directly into Expo Svelte's Fabric tree with no wrapper views.
 
-- Call its native module directly, by name, as shown above. Many React wrappers are thin, and the native module does the real work.
-- Use a Svelte library that does the same job, as long as it doesn't touch the DOM.
-- Write the part you need yourself.
+If a React wrapper is thin and you want to avoid loading React altogether, you can also call its native module directly (as shown above), mount its native view with [Native views](native-views), or use a Svelte library that doesn't touch the DOM.
 
-Libraries that use the DOM don't apply either. Svelte's own `transition:` and `animate:` directives do work: see [Svelte transitions](animation#svelte-transitions).
+Libraries that require the browser DOM don't apply on native. Svelte's own `transition:` and `animate:` directives do work: see [Svelte transitions](animation#svelte-transitions).

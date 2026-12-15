@@ -5,6 +5,8 @@ video: native-views
 
 Some libraries give you a view that the platform draws: an image with a placeholder and a disk cache, a blur, a video player, a map. `expo-svelte/foreign` has Svelte components for the common ones. Each mounts the library's native view directly, with the library's own props, and none of them loads React.
 
+For React Native libraries that depend on a custom React reconciler or React hooks and Context (such as `@shopify/react-native-skia` and `react-native-webgpu`), see [React components](react-components).
+
 ```svelte
 <!--- file: src/routes/+mobile.svelte --->
 <script lang="ts">

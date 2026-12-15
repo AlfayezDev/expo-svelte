@@ -81,7 +81,7 @@ type Rendered = PageLink & {
 
 const sources = import.meta.glob("../../../../docs/**/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
-const LANGUAGES = ["sh", "svelte", "ts", "js", "json", "yaml", "kotlin", "css", "html"];
+const LANGUAGES = ["sh", "svelte", "ts", "tsx", "js", "json", "yaml", "kotlin", "css", "html"];
 const highlighter = await createHighlighter({ themes: ["github-light", "github-dark"], langs: LANGUAGES });
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

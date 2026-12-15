@@ -2,7 +2,7 @@
 title: Modules
 ---
 
-Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/foreign`, `/platform`, `/remote`, `/updates` and `/push` for the rest. This page lists each entry point and what it exports, with a link to the page that explains it.
+Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/foreign`, `/react`, `/platform`, `/remote`, `/updates` and `/push` for the rest. This page lists each entry point and what it exports, with a link to the page that explains it.
 
 ## expo-svelte
 
@@ -101,6 +101,17 @@ Native views of other libraries. [Native views](native-views). Each component ne
 | `ForeignView` | Any native component, by its Fabric name. |
 
 The handle and option types (`VideoHandle`, `LottieHandle`, `MapHandle`, `WebViewHandle`, `RiveHandle`, `PdfHandle`, `ExpoViewHandle`, `CaptureOptions`, ...) are exported with them.
+
+## expo-svelte/react
+
+Opt-in React 19 interoperability for React Native libraries such as `@shopify/react-native-skia` and `react-native-webgpu`. [React components](react-components). Zero bundle and runtime cost unless imported.
+
+| Export | Description |
+| --- | --- |
+| `sveltify(component)` / `sveltify(map)` | Adapts a React component (or a record of components) into typed Svelte 5 components, preserving prop unions, `ref` types, and React Context across Svelte views. |
+| `ReactView` | Mounts a single React component via `<ReactView component={Comp} props={{ ... }} />`. |
+
+The types `ReactComponentType`, `ReactViewProps`, `Sveltified`, `SveltifiedComponent` and `SveltifiedProps` are exported alongside them.
 
 ## expo-svelte/platform
 
