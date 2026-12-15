@@ -10,7 +10,7 @@ Expo Svelte is a way to write Android and iOS apps as Svelte 5 components that r
 
 - Node 24 LTS (24.3 or newer), Node 22.17 or newer, or Node 26 or newer, and pnpm 12.3.4 or newer. **Not Node 25**: a fresh install takes React Native tools that exclude it, and `pnpm add` stops with `ERR_PNPM_UNSUPPORTED_ENGINE` ([troubleshooting](docs/60-appendix/20-troubleshooting.md#pnpm-stops-during-install)). `expo-svelte doctor` checks both once the library is installed.
 - To run on Android: Android Studio's SDK (platform 36, NDK 27.1.12297006, CMake 3.22.1), a JDK 17, and a phone with USB debugging or an emulator. To run on iOS: a Mac with Xcode, and a simulator or an iPhone.
-- It builds your own native app (a debug build that loads its JavaScript from Metro), not Expo Go: Expo Go cannot load the library's native modules.
+- It builds your own native app (a debug build served by Expo Svelte's Vite 8 native dev server), not Expo Go: Expo Go cannot load the library's native modules.
 
 **Quick start**
 
@@ -22,9 +22,9 @@ pnpm exec expo-svelte init
 pnpm android        # or: pnpm ios
 ```
 
-`npx sv create` makes a SvelteKit project (minimal, TypeScript, pnpm). `pnpm add` installs the library from npm (`next` is the newest release candidate). `expo-svelte init` then turns the project into an Expo Svelte one: the dependencies, the patches, the Metro and Expo config, the Vite plugin and a first native screen, followed by `pnpm install` and the doctor. Run it with `--dry-run` first to see the plan, and again whenever you like: it changes nothing a second time. The first `pnpm android` / `pnpm ios` builds the native app, which can take ten minutes or more the first time. The web app is still there: `pnpm dev`.
+`npx sv create` makes a SvelteKit project (minimal, TypeScript, pnpm). `pnpm add` installs the library from npm (`next` is the newest release candidate). `expo-svelte init` then turns the project into an Expo Svelte one: the dependencies, the Expo plugin, the Vite 8 plugin and a first native screen (zero pnpm patches required), followed by `pnpm install` and the doctor. Run it with `--dry-run` first to see the plan, and again whenever you like: it changes nothing a second time. The first `pnpm android` / `pnpm ios` builds the native app, which can take ten minutes or more the first time. The web app is still there: `pnpm dev`.
 
-**The guide** is in [docs/](docs/10-getting-started/10-introduction.md), and published at <https://expo-svelte.alfayez.dev>. It has the shape of SvelteKit's: getting started (what it is, creating a project, project structure, coming from the web), core concepts (routing, styling, loading data, state), a page for every component, native features (native libraries and views, SVG, animation, gestures, platform APIs, updates), building and releasing, troubleshooting, and a reference for the command line, the configuration and every module. `apps/docs` is the site; [its README](apps/docs/README.md) says how to add a page.
+**The guide** is in [docs/](docs/10-getting-started/10-introduction.md), and published at <https://expo-svelte.alfayez.dev>. It has the shape of SvelteKit's: getting started (what it is, creating a project, project structure, coming from the web), core concepts (routing, styling, loading data, state), a page for every component, native features (native libraries and views, [React components](docs/40-native-features/25-react-components.md) such as Skia and WebGPU, SVG, animation, gestures, platform APIs including live RTL/LTR direction, Web APIs including IndexedDB, updates), building and releasing, troubleshooting, and a reference for the command line, the configuration and every module. `apps/docs` is the site; [its README](apps/docs/README.md) says how to add a page.
 
 **The showcase** is `apps/example`, one short screen per feature (its [README](apps/example/README.md) lists them). From a checkout: `pnpm install --frozen-lockfile`, then `pnpm --dir apps/example android` or `ios`. A [release](https://github.com/AlfayezDev/svelte-native/releases) may also have a prebuilt Android APK attached, when a release has one (`adb install -r <file>.apk`).
 
@@ -33,10 +33,10 @@ pnpm android        # or: pnpm ios
 - No Fast Refresh: a save remounts the app's root, and component state is lost.
 - Tried on one Android phone (a Samsung A16) and an Android emulator, and one iPhone (an SE, 3rd generation); phones only, no tablet or foldable layouts, no tvOS.
 - Screen readers (TalkBack, VoiceOver) are covered by automated checks, not yet by a person using them.
-- Not supported: Svelte's DOM transitions and DOM-based libraries, React widgets, and the Expo dev client.
+- Not supported: browser DOM libraries and the Expo dev client. React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero cost unless imported).
 - EAS Build on Expo's servers is not tried, and push notification delivery is not tested end to end.
-- Svelte and SvelteKit are pinned to one version each (Svelte 5.59.1, which has custom renderers, from the registry; SvelteKit 3.4.0, for the web side of the app); a version is reviewed before the pin moves.
-- Expo SDK 58 and React Native 0.88 only.
+- Svelte and SvelteKit are pinned to one version each (Svelte 5.61.0, which has custom renderers; SvelteKit 3.5.2, for the web side of the app); a version is reviewed before the pin moves.
+- Expo SDK 59, React Native 0.89, and Vite 8.
 
 **Found a bug?** [Open an issue](https://github.com/AlfayezDev/svelte-native/issues/new?template=bug.yml); the form asks for what is needed, including the output of `pnpm exec expo-svelte doctor`. If an install fails, start with [troubleshooting](docs/60-appendix/20-troubleshooting.md).
 

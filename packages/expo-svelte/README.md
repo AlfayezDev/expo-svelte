@@ -27,7 +27,7 @@ pnpm add expo-svelte@next svelte@5.61.0
 ```json
 {
   "dependencies": {
-    "expo-svelte": "0.4.0-rc.17",
+    "expo-svelte": "0.4.0-rc.18",
     "svelte": "5.61.0"
   }
 }
@@ -299,6 +299,37 @@ A touch inside a foreign view goes to the view and not to JavaScript, except on 
 
 On Android, React Native's event queue replaces an unread event of one name with the next one from the same view while JavaScript is busy, unless the event class opts out. Four of the libraries sent events that must not be replaced (a PDF's `onLoadComplete` was overwritten by the `onPageChanged` that follows it, so 28 of 182 row mounts on the emulator raised no load event), and the repository's pnpm patches make those events non-coalescable: pdf, video, Lottie and maps (progress, bandwidth and the other streams still coalesce). The package's copies of those four libraries carry the patches (`vendor-patches/<name>/`, applied by `scripts/vendor.ts`), so an app declares nothing; a test reads each copy and fails when it no longer has the shape the patch was written for, and the doctor looks for the same shape in the installed copy. Rive needs none (its events leave through React Native's interop emitter, which never coalesces), and iOS cannot lose them. SPEC "Foreign views", "Events on Android" has the mechanism and the lab checks that prove it both ways. Props, events, what is not ported and the verification of each library: SPEC "Foreign views" and [REFERENCE.md](REFERENCE.md#foreign-views).
 
+## React components (`expo-svelte/react`)
+
+Mount React Native libraries that depend on custom reconcilers, hooks, or React Context — such as `@shopify/react-native-skia` and `react-native-webgpu` — directly inside Svelte 5 screens without rewriting them. `expo-svelte/react` is strictly opt-in: apps that don't import it bundle zero bytes of `react` or `react-reconciler`.
+
+- **`sveltify(Component)` / `sveltify({ ... })`** wraps React components into fully typed Svelte 5 components (preserving prop unions, typed `ref`s, and mapping `children` to Svelte snippets).
+- **`<ReactView component={Comp} props={{ ... }} />`** mounts a single React component dynamically.
+- **Zero-wrapper nesting & Context across Svelte views:** pure React child trees (like Skia `<Canvas><Group><Circle /></Group></Canvas>`) pass straight into the inner reconciler with no wrapper views, and React Context (`<wgpu.GPUDeviceProvider><View><wgpu.WebGpuShader /></View></wgpu.GPUDeviceProvider>`) bridges intervening Svelte layouts via portals on a single Yoga tree.
+
+```svelte
+<script lang="ts">
+  import { BlurMask, Canvas, Circle, Group } from "@shopify/react-native-skia";
+  import { createSharedValue, withRepeat, withTiming } from "expo-svelte";
+  import { sveltify } from "expo-svelte/react";
+  import { onMount } from "svelte";
+
+  const skia = sveltify({ Canvas, Group, Circle, BlurMask });
+  const r = createSharedValue(28);
+  onMount(() => { r.value = withRepeat(withTiming(46, { duration: 1200 }), -1, true); });
+</script>
+
+<skia.Canvas style={{ height: 220 }}>
+  <skia.Group>
+    <skia.Circle cx={160} cy={110} {r} color="#22d3ee">
+      <skia.BlurMask blur={14} style="solid" />
+    </skia.Circle>
+  </skia.Group>
+</skia.Canvas>
+```
+
+For hook-driven libraries like `react-native-webgpu`, write a thin `.tsx` leaf component using `useCanvasRef` / `useMainDevice`, wrap `GPUDeviceProvider` + your component with `sveltify`, and pass `transparent` on Android `<Canvas>` when clipping inside rounded views. Full guide with complete Skia and WebGPU examples: [docs/40-native-features/25-react-components.md](../../docs/40-native-features/25-react-components.md) and [REFERENCE.md](REFERENCE.md#react-components).
+
 ## Native modules
 
 Use a native module the way React Native's JavaScript does, without React:
@@ -312,7 +343,7 @@ const legacy = nativeModule<{ ping(): void }>("MyLegacyModule");                
 const fileSystem = requireNativeModule("ExpoFileSystem");                          // Expo modules as usual
 ```
 
-Libraries whose own JavaScript needs React cannot be imported; call their native module by name, as the wrappers do. The example app proves that the native libraries a production app uses load under this host: a smoke app (`APP_VARIANT=smoke`, `dev.alfayez.exposvelte.qa.smoke`) loads 35 native libraries (the libraries of a real production app on Expo SDK 57; 34 on the Samsung phone, where the Huawei location module is skipped) and `pnpm native-qa smoke` fails when one stops loading. The example's production and QA variants link none of those libraries. SPEC "Native modules (smoke test)" lists each module and what it needed.
+For libraries whose API is React components or hooks (such as `@shopify/react-native-skia` or `react-native-webgpu`), use `expo-svelte/react` above; for plain native modules, call them directly by name. The example app proves that the native libraries a production app uses load under this host: a smoke app (`APP_VARIANT=smoke`, `dev.alfayez.exposvelte.qa.smoke`) loads 35 native libraries (the libraries of a real production app on Expo SDK 57; 34 on the Samsung phone, where the Huawei location module is skipped) and `pnpm native-qa smoke` fails when one stops loading. The example's production and QA variants link none of those libraries. SPEC "Native modules (smoke test)" lists each module and what it needed.
 
 ## Updates
 
@@ -451,7 +482,7 @@ patches
         fix: copy node_modules/expo-svelte/patches/@sveltejs__kit@3.5.2.patch into your repository (patches/expo-svelte/), declare "@sveltejs/kit@3.5.2: patches/expo-svelte/@sveltejs__kit@3.5.2.patch" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")
 
 build integration
-  pass  expo-svelte 0.4.0-rc.17 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.18 is a dependency of the app
   ????  could not tell: metro.config.cjs does not mention withExpoSvelte (a config that applies it from a file it imports is fine)
         fix: module.exports = withExpoSvelte(getDefaultConfig(__dirname)), with withExpoSvelte from require("expo-svelte/metro")
   pass  app.json lists the expo-svelte plugin

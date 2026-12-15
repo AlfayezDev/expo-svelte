@@ -33,7 +33,7 @@
 	<section class="hero">
 		<div class="hero-text">
 			<h1>Native Android and iOS apps, written in Svelte</h1>
-			<p class="lead">Expo Svelte turns Svelte 5 components into real native views, laid out and drawn by the platform. No web view, and no React in your code.</p>
+			<p class="lead">Expo Svelte turns Svelte 5 components into real native views, laid out and drawn by the platform. No web view, zero React overhead by default, and opt-in <code>expo-svelte/react</code> for Skia, WebGPU, and React Native libraries.</p>
 			<div class="cta">
 				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Get started<ArrowRight size={16} /></a>
 				<a class="button" href={resolve("/docs/[slug]", { slug: "introduction" })}>Introduction</a>
