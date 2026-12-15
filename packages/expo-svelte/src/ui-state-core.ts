@@ -80,6 +80,34 @@ export type UiAnySignal =
   | UiInterpolatedNumber
   | UiInterpolatedColor;
 
+export type UiNumericSignalValue = UiStateSignal<number> | UiInterpolatedNumber | UiScrollSignal | UiKeyboardSignal;
+export type UiColorSignalValue = UiStateSignal<string> | UiInterpolatedColor;
+export type UiTransformOp =
+  | { translateX: number | UiNumericSignalValue }
+  | { translateY: number | UiNumericSignalValue }
+  | { scale: number | UiNumericSignalValue }
+  | { scaleX: number | UiNumericSignalValue }
+  | { scaleY: number | UiNumericSignalValue }
+  | { rotate: string | UiNumericSignalValue };
+export type UiEnhancedStyle<Base> =
+  | Base
+  | (Omit<Base, "opacity" | "borderRadius" | "backgroundColor" | "borderColor" | "transform"> & {
+      opacity?: number | UiNumericSignalValue;
+      borderRadius?: number | UiNumericSignalValue;
+      backgroundColor?: string | number | UiColorSignalValue;
+      borderColor?: string | number | UiColorSignalValue;
+      transform?: ReadonlyArray<UiTransformOp | Record<string, unknown>> | string;
+    });
+export type UiStyleProp<Base, NativeProp = never> =
+  | NativeProp
+  | UiEnhancedStyle<Base>
+  | false
+  | null
+  | undefined
+  | void
+  | ""
+  | ReadonlyArray<UiStyleProp<Base, NativeProp>>;
+
 export type UiDriveScalarKey =
   | "opacity"
   | "borderRadius"
@@ -238,6 +266,9 @@ export function keyboardHeight(options?: { closedOffset?: number; openedOffset?:
 }
 
 /** Imperative UI-thread mutable value driving `flushVisualBatch` and `EngineAnimator` with zero Fabric clones. */
+export function uiState(initial: number): UiStateSignal<number>;
+export function uiState(initial: string): UiStateSignal<string>;
+export function uiState<T extends number | string>(initial: T): UiStateSignal<T>;
 export function uiState<T extends number | string>(initial: T): UiStateSignal<T> {
   let current = initial;
   const listeners = new Set<UiStateListener<T>>();

@@ -6,8 +6,10 @@
   import { createNativeProps } from "../native-props.ts";
   import type { PressableProps, ViewStyle } from "react-native";
   import type { GestureProps } from "../gestures/types.ts";
-  let { children, ref, ...attributes }: Omit<PressableProps, "children"> & PressConfig & GestureProps & {
+  import type { UiStyleProp } from "../ui-state-core.ts";
+  let { children, ref, ...attributes }: Omit<PressableProps, "children" | "style"> & PressConfig & GestureProps & {
     children?: Snippet;
+    style?: UiStyleProp<ViewStyle, PressableProps["style"]>;
     /** Receives the host handle (`HostHandle` in `fabric/host.ts`), or null on unmount. */
     ref?: (handle: HostHandle | null) => void;
     /** A Reanimated style worklet (or array of worklets) run directly on this pressable's native view. */

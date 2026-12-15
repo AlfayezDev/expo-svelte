@@ -386,7 +386,8 @@ function extractNodeUiEntries(node: NativeNode): { rawKey: unknown; entries: rea
   const drive = peek.nativeUiDrive;
   const uiStyle = peek.nativeUiStyle;
   const nativeStyle = peek.nativeStyle;
-  const plain = peek.style;
+  const legacyStyle = peek.nativeProps && typeof peek.nativeProps === "object" ? (peek.nativeProps as Record<string, unknown>).style : undefined;
+  const plain = peek.style !== undefined ? peek.style : legacyStyle;
   let hasAny = drive !== undefined || uiStyle !== undefined;
   if (!hasAny && nativeStyle !== undefined && hasUiSignal(nativeStyle)) hasAny = true;
   if (!hasAny && plain !== undefined && hasUiSignal(plain)) hasAny = true;

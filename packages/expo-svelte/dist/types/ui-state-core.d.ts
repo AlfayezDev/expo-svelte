@@ -55,6 +55,29 @@ export type UiInterpolatedColor = {
     eval(x: number): string;
 };
 export type UiAnySignal = UiScrollSignal | UiKeyboardSignal | UiStateSignal<number> | UiStateSignal<string> | UiInterpolatedNumber | UiInterpolatedColor;
+export type UiNumericSignalValue = UiStateSignal<number> | UiInterpolatedNumber | UiScrollSignal | UiKeyboardSignal;
+export type UiColorSignalValue = UiStateSignal<string> | UiInterpolatedColor;
+export type UiTransformOp = {
+    translateX: number | UiNumericSignalValue;
+} | {
+    translateY: number | UiNumericSignalValue;
+} | {
+    scale: number | UiNumericSignalValue;
+} | {
+    scaleX: number | UiNumericSignalValue;
+} | {
+    scaleY: number | UiNumericSignalValue;
+} | {
+    rotate: string | UiNumericSignalValue;
+};
+export type UiEnhancedStyle<Base> = Base | (Omit<Base, "opacity" | "borderRadius" | "backgroundColor" | "borderColor" | "transform"> & {
+    opacity?: number | UiNumericSignalValue;
+    borderRadius?: number | UiNumericSignalValue;
+    backgroundColor?: string | number | UiColorSignalValue;
+    borderColor?: string | number | UiColorSignalValue;
+    transform?: ReadonlyArray<UiTransformOp | Record<string, unknown>> | string;
+});
+export type UiStyleProp<Base, NativeProp = never> = NativeProp | UiEnhancedStyle<Base> | false | null | undefined | void | "" | ReadonlyArray<UiStyleProp<Base, NativeProp>>;
 export type UiDriveScalarKey = "opacity" | "borderRadius" | "translateX" | "translateY" | "scale" | "scaleX" | "scaleY" | "rotate";
 export type UiDriveColorKey = "backgroundColor" | "borderColor";
 export type UiDriveKey = UiDriveScalarKey | UiDriveColorKey;
@@ -88,6 +111,8 @@ export declare function keyboardHeight(options?: {
     enabled?: boolean;
 }): UiKeyboardSignal;
 /** Imperative UI-thread mutable value driving `flushVisualBatch` and `EngineAnimator` with zero Fabric clones. */
+export declare function uiState(initial: number): UiStateSignal<number>;
+export declare function uiState(initial: string): UiStateSignal<string>;
 export declare function uiState<T extends number | string>(initial: T): UiStateSignal<T>;
 /** Piecewise-linear UI-thread scalar interpolation backed by `ScrollDrive` or `uiState` visual batches. */
 export declare function interpolate(source: UiNumericSource, inputRange: readonly number[], outputRange: readonly number[], options?: {
