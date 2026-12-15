@@ -216,6 +216,14 @@ internal object BoxStyle {
     box.setFill(color)
   }
 
+  /** Direct uniform `borderColor` update on a view whose box is a [BoxDrawable]. */
+  fun setEngineBorderColor(box: BoxDrawable, st: NodeState, color: Int) {
+    st.borderColor = color
+    st.engineColors.fill(color)
+    st.style?.let { StyleRules.setBorderColor(it, color) }
+    box.setBorderColor(color)
+  }
+
   fun setEngineRadii(view: View, box: BoxDrawable, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
     val r = st.radii
     r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
@@ -230,6 +238,14 @@ internal object BoxStyle {
     st.bg = color
     st.boxBg = color
     BackgroundStyleApplicator.setBackgroundColor(view, color)
+  }
+
+  /** Direct uniform `borderColor` update on a view React Native's drawables draw. */
+  fun setBorderColor(view: View, st: NodeState, color: Int) {
+    st.borderColor = color
+    st.boxColors.fill(color)
+    st.style?.let { StyleRules.setBorderColor(it, color) }
+    writeColors(view, st.boxRtl, st.boxColors)
   }
 
   /** An animated corner radius (px, in the order of record 3) of a view React Native's drawables draw. */

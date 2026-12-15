@@ -13,6 +13,7 @@ import expo.modules.svelteengine.A11y
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.A11yRecords
 import expo.modules.svelteengine.GestureRules
+import expo.modules.svelteengine.InteractiveVisualState
 import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.StyleRecords
 import expo.modules.svelteengine.BoxDrawable
@@ -51,6 +52,9 @@ class NodeState {
   var expandedLocal = 0
   var a11yDelegate = false
   var transformed = false
+  /** Frame-0 UI-thread `active:`/`focus:` visual overrides (`InteractiveVisual.kt`); null for non-interactive views. */
+  var interactive: InteractiveVisualState? = null
+
   /** How far the keyboard's followers have moved the view (px, `KeyboardDrive`): added to the translation `Props.setTransform` writes, so a commit does not take it away. */
   var drivenY = 0f
   var outlineClip = false
@@ -122,6 +126,7 @@ class NodeState {
     expandedLocal = 0
     transformed = false
     drivenY = 0f
+    interactive = null
     bg = 0
     radii.fill(0f)
     border.fill(0f)

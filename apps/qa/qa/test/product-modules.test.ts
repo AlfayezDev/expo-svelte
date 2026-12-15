@@ -137,6 +137,8 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"holdMounts", "releaseMounts",
 		// the views that follow the keyboard, registered by tag (`KeyboardDrive`): a registration reads nothing of the app's
 		"keyboardDrive", "keyboardMotionNext",
+		// zero-clone visual batches (`AnimatedWire`) and frame-0 UI-thread `active:`/`focus:` visual deltas
+		"flushVisualBatch", "setInteractiveState",
 	];
 	const engineSource = () => readFileSync(resolve(libraryDirectory, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt"), "utf8");
 	/** Every `Function(...)` and `AsyncFunction(...)` the module defines, and the lab check it opens with (the first statement after the lambda's parameters), if any. */

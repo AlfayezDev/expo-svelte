@@ -17,8 +17,10 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.typedarray.Int32Array
 import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineRoot
+import java.nio.ByteOrder
 
 class SvelteEngineModule : Module() {
   private var native: SvelteEngineNative? = null
@@ -139,6 +141,33 @@ class SvelteEngineModule : Module() {
     Function("setNativeProps") { tag: Int, props: Map<String, Any?> ->
       val manager = mountingManager ?: return@Function false
       onMain { Commands.setNativeProps(manager, tag, props) }
+      true
+    }
+
+    // Batched paint-only visual updates (`AnimatedWire` int32 layout, dp & ARGB ints): skips Fabric shadow-tree cloning
+    // and Yoga while queueing in strict causal order inside MountingManager's TransactionOrder.
+    Function("flushVisualBatch") { ints: Int32Array, count: Int ->
+      val manager = mountingManager ?: return@Function false
+      val n = count.coerceIn(0, minOf(ints.length, AnimatedWire.BUFFER_INTS))
+      if (n == 0) return@Function true
+      val copy = IntArray(n)
+      ints.toDirectBuffer().order(ByteOrder.nativeOrder()).asIntBuffer().get(copy)
+      manager.submitVisualBatch(copy)
+      true
+    }
+
+    // Registers or clears frame-0 UI-thread `active:`/`focus:` visual deltas (`[recordCount, id, payload...]` per state)
+    // on an engine view so touch-down and input focus paint immediately on the main thread even while JS is busy.
+    Function("setInteractiveState") { tag: Int, active: Int32Array?, focus: Int32Array?, focusActive: Int32Array?, disabled: Boolean ->
+      val manager = mountingManager ?: return@Function false
+      fun copyDelta(arr: Int32Array?): IntArray? {
+        if (arr == null || arr.length == 0) return null
+        val n = arr.length.coerceAtMost(AnimatedWire.BUFFER_INTS)
+        val out = IntArray(n)
+        arr.toDirectBuffer().order(ByteOrder.nativeOrder()).asIntBuffer().get(out)
+        return out
+      }
+      manager.submitInteractiveState(tag, copyDelta(active), copyDelta(focus), copyDelta(focusActive), disabled)
       true
     }
 

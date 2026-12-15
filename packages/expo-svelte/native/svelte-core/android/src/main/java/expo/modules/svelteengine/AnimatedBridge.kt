@@ -148,6 +148,10 @@ object AnimatedBridge {
     override fun radius(topLeft: Float, topRight: Float, bottomRight: Float, bottomLeft: Float) =
       props.putDouble("borderRadius", topLeft.toDouble())
 
+    override fun borderColor(color: Int) = props.putInt("borderColor", color)
+
+    override fun textColor(color: Int) = props.putInt("color", color)
+
     // Only the operations that differ from the identity: `AnimatedProps.apply` starts from the identity and accumulates.
     override fun transform(tx: Float, ty: Float, sx: Float, sy: Float, rotation: Float) {
       val ops = JavaOnlyArray()

@@ -209,6 +209,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private var replayedWrites = 0
   private var expiredWrites = 0
   private var overflowWrites = 0
+  private var visualBatches = 0
+  private var visualViews = 0
+  private val visualWriter = AnimatedProps.TypedWriter(respectInteractive = true)
 
   /**
    * Live counts for the soak runner (`SvelteEngine.stats()`, `qa/soak`): engine views mounted under a React tag, views
@@ -227,6 +230,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     "replayedWrites" to replayedWrites,
     "expiredWrites" to expiredWrites,
     "overflowWrites" to overflowWrites,
+    "visualBatches" to visualBatches,
+    "visualViews" to visualViews,
     "earlyPending" to earlyAnimated.size(),
     "emitters" to (native?.emitterCount() ?: -1),
     "scrollStates" to (native?.scrollStateCount() ?: -1),
@@ -301,15 +306,93 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     A11y.clicks = { tag -> native.dispatchClick(tag) }
   }
 
-  /** What C++ hands over for one Fabric transaction. */
-  private class Transaction(val surfaceId: Int, val ops: IntArray, val strings: Array<String>, val objects: Array<Any?>)
+  /** What C++ or JS hands over in strict causal order through [TransactionOrder]. */
+  private sealed class Transaction {
+    class Mount(val surfaceId: Int, val ops: IntArray, val strings: Array<String>, val objects: Array<Any?>) : Transaction()
+    class VisualBatch(val ints: IntArray) : Transaction()
+    class InteractiveState(val tag: Int, val active: IntArray?, val focus: IntArray?, val focusActive: IntArray?, val disabled: Boolean) : Transaction()
+  }
 
   /** The transactions in the order Fabric pulled them, whichever thread pulled each (SPEC.md, "Transaction order"). */
   private val transactions = TransactionOrder<Transaction>(
     onMain = { Looper.myLooper() == Looper.getMainLooper() },
     post = { handler.post(it) },
-    apply = { apply(it.surfaceId, it.ops, it.strings, it.objects) },
+    apply = {
+      when (it) {
+        is Transaction.Mount -> apply(it.surfaceId, it.ops, it.strings, it.objects)
+        is Transaction.VisualBatch -> applyVisualBatch(it.ints)
+        is Transaction.InteractiveState -> applyInteractiveState(it)
+      }
+    },
   )
+
+  /**
+   * Queues a paint-only visual batch (`AnimatedWire` format) behind any Fabric transactions already committed,
+   * bypassing Fabric shadow-node cloning and Yoga while preserving causal ordering. Any thread.
+   */
+  fun submitVisualBatch(ints: IntArray) {
+    if (ints.isEmpty()) return
+    transactions.submit(Transaction.VisualBatch(ints))
+  }
+
+  /**
+   * Queues frame-0 UI-thread `active:`/`focus:` visual deltas for [tag] in causal order behind its mount. Any thread.
+   */
+  fun submitInteractiveState(tag: Int, active: IntArray?, focus: IntArray?, focusActive: IntArray?, disabled: Boolean) {
+    transactions.submit(Transaction.InteractiveState(tag, active, focus, focusActive, disabled))
+  }
+
+  private fun applyVisualBatch(ints: IntArray) {
+    if (ints.size < 1) return
+    val views = ints[0]
+    if (views <= 0) return
+    Trace.beginSection("SvelteEngine.visualBatch")
+    try {
+      var at = 1
+      var applied = 0
+      for (v in 0 until views) {
+        if (at + 2 > ints.size) break
+        val tag = ints[at]
+        val records = ints[at + 1]
+        val view = registry.get(tag)
+        val next = if (view != null && visualWriter.bind(view)) {
+          applied++
+          AnimatedWire.decodeRecords(ints, at + 2, records, visualWriter, ints.size)
+        } else {
+          // View deleted or unmounted: skip its records safely without failing the rest of the batch.
+          skipRecords(ints, at + 2, records)
+        }
+        if (next < 0) {
+          Log.w("SvelteEngine", "visualBatch: malformed wire at view $v tag=$tag")
+          break
+        }
+        at = next
+      }
+      visualBatches++
+      visualViews += applied
+    } finally {
+      visualWriter.release()
+      Trace.endSection()
+    }
+  }
+
+  private fun skipRecords(ints: IntArray, at: Int, count: Int): Int {
+    if (at < 0 || count < 0) return -1
+    var i = at
+    for (r in 0 until count) {
+      if (i >= ints.size) return -1
+      val size = AnimatedWire.recordSize(ints[i++])
+      if (size < 0 || i + size > ints.size) return -1
+      i += size
+    }
+    return i
+  }
+
+  private fun applyInteractiveState(tx: Transaction.InteractiveState) {
+    val view = registry.get(tx.tag) ?: return
+    val st = (view as? EngineNode)?.node ?: return
+    InteractiveVisual.configure(view, st, tx.active, tx.focus, tx.focusActive, tx.disabled)
+  }
 
   /**
    * JavaScript's word that the next commits belong together (the one a layout read needs, and the one that follows it): the queue is held until [releaseMounts], so that one message
@@ -336,7 +419,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   @DoNotStrip
   @Suppress("unused")
   fun onTransaction(surfaceId: Int, ops: IntArray, strings: Array<String>, objects: Array<Any?>) {
-    transactions.submit(Transaction(surfaceId, ops, strings, objects))
+    transactions.submit(Transaction.Mount(surfaceId, ops, strings, objects))
   }
 
   /** Views deleted while a screen's exit still showed them come back to the pool after the exit. */
@@ -387,6 +470,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             if (view is EngineScreen) dropPending(view)
             registry.remove(tag)
             if (view != null) {
+              root.forgetPress(view)
+              (view as? EngineNode)?.node?.interactive = null
               viewsDeleted++
               deletedTags[deletedNext] = tag
               deletedAt[deletedNext] = SystemClock.uptimeMillis()

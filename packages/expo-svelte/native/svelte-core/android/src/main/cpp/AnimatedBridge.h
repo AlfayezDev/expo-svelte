@@ -62,21 +62,24 @@ constexpr int32_t kUnitPercent = 203;
 }  // namespace stream
 
 // Record ids of the typed buffer: the engine's prop ids (PropsEncoder.cpp, PropId), same payload layout. Lengths are dp
-// here (Reanimated's unit; committed records carry pixels) and Kotlin applies the density.
+// here (Reanimated's unit and JS visual batches; committed records carry pixels) and Kotlin applies the density.
 namespace rec {
 constexpr int32_t kBackgroundColor = 1;  // ARGB int
 constexpr int32_t kOpacity = 2;          // float
 constexpr int32_t kBorderRadius = 3;     // topLeft, topRight, bottomRight, bottomLeft (float)
+constexpr int32_t kBorderColor = 5;      // ARGB int (uniform border color)
 constexpr int32_t kTransform = 6;        // tx, ty (dp), sx, sy, rotation (degrees) (float)
 constexpr int32_t kElevation = 9;        // zIndex, elevation (dp) (float); NaN = not animated
+constexpr int32_t kTextColor = 28;       // ARGB int (EngineText fragments / EngineInput textColor)
 }  // namespace rec
 
 // Typed buffer layout (int32 words, floats as raw bits):
 //   [0]  view count (on return from the Kotlin flush: the number of rejected views, their ordinals follow at [1..])
 //   then per view: tag, record count, then records `id, payload...`.
 constexpr size_t kBufferInts = 4096;
-// The most ints one view can take: tag + count + background 2 + opacity 2 + radius 5 + transform 6 + elevation 3.
-constexpr size_t kMaxViewInts = 2 + 2 + 2 + 5 + 6 + 3;
+// The most ints one view can take: tag + count + background 2 + opacity 2 + radius 5 + borderColor 2 + transform 6 + elevation 3 + textColor 2.
+constexpr size_t kMaxViewInts = 2 + 2 + 2 + 5 + 2 + 6 + 3 + 2;
+static_assert(kBufferInts >= 1 + kMaxViewInts, "kBufferInts must hold at least one full view");
 
 inline int32_t floatBits(float value) {
   int32_t bits;

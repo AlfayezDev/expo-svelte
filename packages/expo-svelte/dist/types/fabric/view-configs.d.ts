@@ -71,4 +71,11 @@ export declare function createPayload(props: Props, config: ViewConfig): Payload
 export declare function engineNativeProps(props: Props, platform: Platform): Props;
 /** The payload for a cloned node: the native props whose value changed, `null` for each one that went away; `null` when nothing did. */
 export declare function diffPayload(previous: Props, next: Props, config: ViewConfig): Payload | null;
+export type FlatDiff = {
+    payload: Payload | null;
+    before: Props;
+    after: Props;
+};
+/** Single-pass diff returning both the changed payload and the flattened encoded before/after props (for zero-clone visual wire encoding). */
+export declare function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig): FlatDiff | null;
 export {};

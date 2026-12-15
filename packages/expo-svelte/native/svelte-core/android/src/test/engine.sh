@@ -192,3 +192,10 @@ kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/TextHitRules.kt" \
   "$here/../main/java/expo/modules/svelteengine/TextTransform.kt" \
   "$here/kotlin/expo/modules/svelteengine/TextHitRulesCheck.kt" -include-runtime -d "$work/text-hit-check.jar"
 java -cp "$work/text-hit-check.jar" expo.modules.svelteengine.TextHitRulesCheckKt "$here/../main"
+
+# Frame-0 UI-thread interactive visual deltas (`active:`/`focus:`) and base-vs-override composition: unit checks, 2,000-step
+# adversarial oracle simulation, and source-level wiring pins across Props, EngineRoot, EngineInput, MountingManager, SvelteEngineModule.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/AnimatedWire.kt" \
+  "$here/../main/java/expo/modules/svelteengine/InteractiveVisualRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/InteractiveVisualRulesCheck.kt" -include-runtime -d "$work/interactive-visual-check.jar"
+java -cp "$work/interactive-visual-check.jar" expo.modules.svelteengine.InteractiveVisualRulesCheckKt "$here/../main/java/expo/modules/svelteengine"

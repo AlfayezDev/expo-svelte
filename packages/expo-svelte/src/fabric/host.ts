@@ -14,7 +14,8 @@ import { onFirstCommit } from "../updates/launch.ts";
 import { resolveAssetSource, Platform, pixelRatio, appearance } from "./deps-rn.ts";
 import { styleValue, textColor, type Scheme } from "../system-colors.ts";
 import { stateStylesOf } from "../classes.ts";
-import { createPayload, diffPayload, engineNativeProps, viewConfigFor } from "./view-configs.ts";
+import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, viewConfigFor } from "./view-configs.ts";
+import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
@@ -198,6 +199,10 @@ const F_DEAD = 1 << 9;
 const F_INK_RUNS = 1 << 10;
 const F_FLEX = 1 << 11;
 const F_UNCOMMITTED = 1 << 12;
+const F_VISUAL_AHEAD = 1 << 13;
+const F_NATIVE_ACTIVE = 1 << 14;
+const F_NATIVE_FOCUS = 1 << 15;
+const F_NATIVE_INTERACTIVE = 1 << 16;
 
 type Handler = (event: { nativeEvent: object; currentTarget?: unknown; target?: unknown }) => void;
 type State = {
@@ -296,7 +301,36 @@ let childrenInvalidated = false;
 let engineInstalled = false;
 let reanimatedAtInstall = false;
 let reanimatedAnnounced = false;
-let engineModule: { reanimatedLoaded?: () => void; animatedBatch?: () => void; holdMounts?: () => void; releaseMounts?: () => void; dispatchCommand?: (tag: number, name: string, args: unknown[]) => void; setNativeProps?: (tag: number, props: Record<string, unknown>) => void; registerForeign?: (name: string) => boolean; saveNavigation?: (json: string) => void; finishing?: () => boolean } | null = null;
+let engineModule: {
+  reanimatedLoaded?: () => void;
+  animatedBatch?: () => void;
+  holdMounts?: () => void;
+  releaseMounts?: () => void;
+  dispatchCommand?: (tag: number, name: string, args: unknown[]) => void;
+  setNativeProps?: (tag: number, props: Record<string, unknown>) => void;
+  flushVisualBatch?: (ints: Int32Array, count: number) => boolean;
+  setInteractiveState?: (tag: number, active: Int32Array | null, focus: Int32Array | null, focusActive: Int32Array | null, disabled: boolean) => boolean;
+  registerForeign?: (name: string) => boolean;
+  saveNavigation?: (json: string) => void;
+  finishing?: () => boolean;
+} | null = null;
+/** Latest displayed props for nodes whose paint-only updates bypassed Fabric (`F_VISUAL_AHEAD`); `State.props` always stays equal to Fabric's committed ShadowNode. */
+const visualAhead = new WeakMap<State, Record<string, unknown>>();
+type NativeInteractiveEntry = { active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean };
+const nativeInteractiveCache = new WeakMap<State, NativeInteractiveEntry>();
+const pendingInteractive: Array<{ tag: number; active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean }> = [];
+const visualBatch = new VisualBatchWriter();
+const displayedPropsOf = (own: State): Record<string, unknown> => ((own.flags & F_VISUAL_AHEAD) !== 0 ? (visualAhead.get(own) ?? own.props) : own.props);
+function flushVisualChunk(buf: Int32Array, count: number): void { engineModule?.flushVisualBatch?.(buf, count); }
+function flushPendingInteractive(): void {
+  if (pendingInteractive.length === 0) return;
+  const send = engineModule?.setInteractiveState;
+  for (let i = 0; i < pendingInteractive.length; i++) {
+    const item = pendingInteractive[i]!;
+    send?.(item.tag, item.active, item.focus, item.focusActive, item.disabled);
+  }
+  pendingInteractive.length = 0;
+}
 /** The foreign components the engine was told about: its mounting delegate must know a component's name before the first node of it is committed. */
 const foreignNames = new Set<string>();
 function registerForeign(viewName: string): void {
@@ -1006,7 +1040,9 @@ function remake(current: State, node: NativeNode): void {
   current.content = null;
   current.declaredFor = undefined;
   current.propsDirty = true;
-  current.flags = (current.flags & ~F_LONE) | F_CHILDREN_DIRTY;
+  visualAhead.delete(current);
+  nativeInteractiveCache.delete(current);
+  current.flags = (current.flags & ~(F_LONE | F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE)) | F_CHILDREN_DIRTY;
 }
 
 /** Scratch bitmask populated synchronously by `resolveStateStyles` (zero per-build flags object allocation). */
@@ -1040,12 +1076,161 @@ function resolveStateStyles(style: unknown, isDisabled: boolean, isFocused: bool
   return style;
 }
 
-/** Applies interactive CSS pseudo-state styles (`disabled:`, `focus:`, `active:`) in-place, preserving CSS cascade order relative to inline `style`. */
-function applyInteractiveStyle(node: NativeNode, current: State, attributes: Record<string, unknown>): Record<string, unknown> {
-  const isDisabled =
-    attributes.disabled === true
+function isDisabledAttrs(attributes: Record<string, unknown>): boolean {
+  return attributes.disabled === true
     || attributes.nativeDisabled === true
     || (attributes.editable === false && attributes.readOnly !== true && attributes.nativeReadOnly !== true);
+}
+
+function hasPressHandlerAttrs(attributes: Record<string, unknown>): boolean {
+  for (let i = 0; i < pressHandlerNames.length; i++) {
+    if (typeof attributes[pressHandlerNames[i] as string] === "function") return true;
+  }
+  return false;
+}
+
+function clearNativeInteractive(current: State, disabled: boolean): void {
+  current.flags &= ~(F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
+  if ((current.flags & F_NATIVE_INTERACTIVE) === 0) return;
+  current.flags &= ~F_NATIVE_INTERACTIVE;
+  nativeInteractiveCache.delete(current);
+  pendingInteractive.push({ tag: current.tag, active: null, focus: null, focusActive: null, disabled });
+}
+
+function buildStateRnProps(
+  node: NativeNode,
+  current: State,
+  rawAttributes: Record<string, unknown>,
+  stateStyle: unknown,
+  html: boolean,
+  insideText: boolean,
+): Record<string, unknown> {
+  let attrs: Record<string, unknown> = stateStyle === rawAttributes.style ? rawAttributes : { ...rawAttributes, style: stateStyle };
+  if (html) {
+    const above = textStyleAbove(node);
+    const copy: Record<string, unknown> = attrs === rawAttributes ? { ...attrs } : attrs;
+    copy.style = inheritedStyle(above, copy.style, !insideText && (isText(node) || node.name === "native-input"));
+    if (node.name === "native-input" && copy.multiline !== true) copy.style = withoutLineHeight(copy.style);
+    attrs = copy;
+  }
+  const savedHandlers = current.handlers;
+  const savedInk = current.ink;
+  const rnProps = splitProps(attrs, current, false, node);
+  if (current.viewName === "AndroidTextInput") withInk(node, current, rnProps);
+  current.handlers = savedHandlers;
+  current.ink = savedInk;
+  return rnProps;
+}
+
+/**
+ * Classifies and registers frame-0 UI-thread `active:`/`focus:` visual deltas on Android `SvelteEngine` when every
+ * changed property of the state fits `AnimatedWire` (zero JS round-trip, zero Fabric shadow-node clones on press/focus).
+ * Any layout-changing or text-inheriting state stays on Fabric seamlessly.
+ */
+function syncNativeInteractive(
+  node: NativeNode,
+  current: State,
+  rawAttributes: Record<string, unknown>,
+  idleStyle: unknown,
+  idleRnProps: Record<string, unknown>,
+  config: ReturnType<typeof viewConfig>,
+  isDisabled: boolean,
+  html: boolean,
+  insideText: boolean,
+): void {
+  if (!engineInstalled || !engineModule?.setInteractiveState) return;
+  const eligible =
+    (current.flags & (F_FOREIGN | F_ANIMATED | F_DEAD)) === 0
+    && !navigationTags.has(node.name)
+    && (current.viewName === "RCTView" || current.viewName === "AndroidTextInput");
+  const hasActive = (current.flags & F_HAS_ACTIVE) !== 0;
+  const hasFocus = (current.flags & F_HAS_FOCUS) !== 0;
+  if (!eligible || (!hasActive && !hasFocus)) {
+    clearNativeInteractive(current, isDisabled);
+    return;
+  }
+  if (isDisabled) {
+    clearNativeInteractive(current, true);
+    return;
+  }
+  const hasPressDelay =
+    (typeof rawAttributes.delayPressIn === "number" && rawAttributes.delayPressIn > 0)
+    || (typeof rawAttributes.unstable_pressDelay === "number" && rawAttributes.unstable_pressDelay > 0);
+  // Never take over `active:` mid-press while Fabric owns the active press (Android NativePressTracker only captures pointers on ACTION_DOWN):
+  // keep it on Fabric until release, then `onPressChange(false)` triggers one rebuild that promotes it to native for all future presses.
+  const midFabricPress = (current.flags & F_PRESSED) !== 0 && (current.flags & F_NATIVE_ACTIVE) === 0;
+  const canActive = hasActive && !hasPressDelay && !midFabricPress && (node.name === "native-pressable" || hasPressHandlerAttrs(rawAttributes));
+  const canFocus = hasFocus && current.viewName === "AndroidTextInput";
+  if (!canActive && !canFocus) {
+    clearNativeInteractive(current, false);
+    return;
+  }
+
+  const above = html ? textStyleAbove(node) : undefined;
+  // When `prevNativeFlags === 0` while currently pressed or focused, `idleRnProps` came from the active/focused style,
+  // so build the true idle base once before diffing state deltas against it.
+  const trueIdleStyle =
+    ((current.flags & F_PRESSED) !== 0 && (current.flags & F_NATIVE_ACTIVE) === 0)
+    || ((current.flags & F_FOCUSED) !== 0 && (current.flags & F_NATIVE_FOCUS) === 0)
+      ? resolveStateStyles(rawAttributes.style, false, false, false)
+      : idleStyle;
+  const trueIdleRnProps = trueIdleStyle === idleStyle ? idleRnProps : buildStateRnProps(node, current, rawAttributes, trueIdleStyle, html, insideText);
+  const idleTextStyle = html ? textStyleOf(above, trueIdleStyle, current.textStyle) : undefined;
+  const encodeFor = (focused: boolean, pressed: boolean): Int32Array | null => {
+    const stateStyle = resolveStateStyles(rawAttributes.style, false, focused, pressed);
+    // An HTML view whose `active:`/`focus:` changes inherited text style (`text-*`, `font-*`) must stay on Fabric so child text runs inherit it.
+    if (html && current.viewName === "RCTView" && textStyleOf(above, stateStyle, idleTextStyle) !== idleTextStyle) return null;
+    const stateRn = buildStateRnProps(node, current, rawAttributes, stateStyle, html, insideText);
+    const diff = diffPayloadFlat(trueIdleRnProps, stateRn, config);
+    if (diff === null) return null;
+    return encodeInteractiveDelta(diff.payload, diff.before, diff.after, current.viewName);
+  };
+
+  let activeDelta = canActive ? encodeFor(false, true) : null;
+  let focusDelta = canFocus ? encodeFor(true, false) : null;
+  let focusActiveDelta: Int32Array | null = null;
+  if (canActive && canFocus) {
+    focusActiveDelta = encodeFor(true, true);
+    // If combined `focus+active` needs layout, keep both states together on Fabric so cascade precedence never splits.
+    if (focusActiveDelta === null || activeDelta === null || focusDelta === null) {
+      activeDelta = null;
+      focusDelta = null;
+      focusActiveDelta = null;
+    }
+  } else if (hasFocus && !canFocus && activeDelta !== null) {
+    // Non-input view with both `focus:` and `active:`: keep coherent if `focus` is ever driven from JS.
+    if (encodeFor(true, true) === null) activeDelta = null;
+  }
+
+  const nativeActive = activeDelta !== null;
+  const nativeFocus = focusDelta !== null;
+  if (!nativeActive && !nativeFocus) {
+    clearNativeInteractive(current, false);
+    return;
+  }
+
+  if (nativeActive) current.flags |= F_NATIVE_ACTIVE; else current.flags &= ~F_NATIVE_ACTIVE;
+  if (nativeFocus) current.flags |= F_NATIVE_FOCUS; else current.flags &= ~F_NATIVE_FOCUS;
+  current.flags |= F_NATIVE_INTERACTIVE;
+
+  const wireActive = activeDelta;
+  const wireFocus = focusDelta;
+  const wireFocusActive = focusActiveDelta;
+  const prev = nativeInteractiveCache.get(current);
+  if (
+    prev !== undefined
+    && prev.disabled === false
+    && int32ArraysEqual(prev.active, wireActive)
+    && int32ArraysEqual(prev.focus, wireFocus)
+    && int32ArraysEqual(prev.focusActive, wireFocusActive)
+  ) return;
+  nativeInteractiveCache.set(current, { active: wireActive, focus: wireFocus, focusActive: wireFocusActive, disabled: false });
+  pendingInteractive.push({ tag: current.tag, active: wireActive, focus: wireFocus, focusActive: wireFocusActive, disabled: false });
+}
+
+/** Applies interactive CSS pseudo-state styles (`disabled:`, `focus:`, `active:`) in-place, preserving CSS cascade order relative to inline `style`. */
+function applyInteractiveStyle(node: NativeNode, current: State, attributes: Record<string, unknown>, nativeOwned = false): Record<string, unknown> {
+  const isDisabled = isDisabledAttrs(attributes);
   if (isDisabled) {
     current.flags &= ~F_PRESSED;
     const press = pressabilities.get(node);
@@ -1055,7 +1240,9 @@ function applyInteractiveStyle(node: NativeNode, current: State, attributes: Rec
     }
   }
   seenStateFlags = 0;
-  const nextStyle = resolveStateStyles(attributes.style, isDisabled, (current.flags & F_FOCUSED) !== 0, (current.flags & F_PRESSED) !== 0);
+  const useFocused = nativeOwned && (current.flags & F_NATIVE_FOCUS) !== 0 ? false : (current.flags & F_FOCUSED) !== 0;
+  const usePressed = nativeOwned && (current.flags & F_NATIVE_ACTIVE) !== 0 ? false : (current.flags & F_PRESSED) !== 0;
+  const nextStyle = resolveStateStyles(attributes.style, isDisabled, useFocused, usePressed);
   current.flags = (current.flags & ~(F_HAS_ACTIVE | F_HAS_FOCUS)) | seenStateFlags;
   if (nextStyle === attributes.style) return attributes;
   return { ...attributes, style: nextStyle };
@@ -1123,7 +1310,13 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   if (foreign) current.flags |= F_FOREIGN; else current.flags &= ~F_FOREIGN;
   if (current.ink !== undefined && current.ink !== inkScheme) current.propsDirty = true;
   const html = isHtml(node);
-  attributes = applyInteractiveStyle(node, current, attributes);
+  const rawAttributes = attributes;
+  const isDisabled = isDisabledAttrs(rawAttributes);
+  const needsInteractiveProbe = engineInstalled && engineModule?.setInteractiveState !== undefined && (fresh || current.propsDirty);
+  const prevNativeFlags = current.flags & (F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
+  // First pass resolves idle/disabled base when probing native offload so Fabric always commits pure base props for native-owned states.
+  attributes = applyInteractiveStyle(node, current, rawAttributes, needsInteractiveProbe ? true : true);
+  const idleResolvedStyle = attributes.style;
   if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
   if (html && typeof __DEV__ !== "undefined" && __DEV__ && isText(node)) warnTextLayout(node, attributes.style);
   const config = viewConfig(viewName);
@@ -1140,8 +1333,21 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   }
   // `gesture` never reaches the payload either; the gesture host forces `collapsable: false` so the view keeps its tag.
   const gestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
-  const rnProps = splitProps(node.name === "native-image" ? imageProps(gestured) : navigationTags.has(node.name) ? navigationProps(node.name, gestured) : gestured, current, navigationTags.has(node.name), node);
+  let rnProps = splitProps(node.name === "native-image" ? imageProps(gestured) : navigationTags.has(node.name) ? navigationProps(node.name, gestured) : gestured, current, navigationTags.has(node.name), node);
   if (viewName === "RCTText" || isTextInputView(viewName)) withInk(node, current, rnProps);
+  if (needsInteractiveProbe) {
+    syncNativeInteractive(node, current, rawAttributes, idleResolvedStyle, rnProps, config, isDisabled, html || (current.flags & F_HTML) !== 0, insideText);
+    // If native ownership flipped while the node is currently pressed or focused, re-resolve props once with the updated ownership flags.
+    const nextNativeFlags = current.flags & (F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
+    if (nextNativeFlags !== prevNativeFlags && (((current.flags & F_PRESSED) !== 0) || ((current.flags & F_FOCUSED) !== 0))) {
+      attributes = applyInteractiveStyle(node, current, rawAttributes, true);
+      if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
+      animated = (current.flags & F_ANIMATED) !== 0 ? loadAnimation().animationProps(node, current, attributes) : attributes;
+      const reGestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
+      rnProps = splitProps(node.name === "native-image" ? imageProps(reGestured) : navigationTags.has(node.name) ? navigationProps(node.name, reGestured) : reGestured, current, navigationTags.has(node.name), node);
+      if (viewName === "RCTText" || isTextInputView(viewName)) withInk(node, current, rnProps);
+    }
+  }
   const scroll = viewName === "RCTScrollView";
   const view = only === undefined && html && isViewTag(node);
   // A flex container's children are items: each element is one, and each run of text is an anonymous one. Which it is, is read from the style (`html-flow.ts`), and a change of it is a change of the children.
@@ -1235,6 +1441,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     else for (let child = node.firstChild; child; child = child.nextSibling) visit(child);
     endRun();
   };
+  let propsSyncedToFabric = fresh;
   if (!current.node) {
     const t0 = profile ? now() : 0;
     const payload = createPayload(rnProps, config);
@@ -1255,7 +1462,9 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     // The text of a span is one of its props: a change of it alone (the node's children changed, its attributes did not) still has to reach the payload,
     // and so does the lone string turning into mixed content, which takes `content` away.
     const childrenDirty = (current.flags & F_CHILDREN_DIRTY) !== 0;
-    const payload = current.propsDirty || lone !== null || (current.flags & F_LONE) !== 0 ? diffPayload(current.props, rnProps, config) : null;
+    const checkingProps = current.propsDirty || lone !== null || (current.flags & F_LONE) !== 0;
+    const payload = checkingProps ? diffPayload(current.props, rnProps, config) : null;
+    if (checkingProps) propsSyncedToFabric = true;
     if (scroll && current.content && (childrenDirty || current.propsDirty)) {
       // The content container follows the scroll view's own attributes (`contentContainerStyle`, `horizontal`), which
       // `splitProps` keeps out of the scroll view's payload: a change of them alone (a direction switch, a padding) is a
@@ -1287,7 +1496,13 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
       stats.lastCloned++;
     }
   }
-  current.props = rnProps;
+  if (propsSyncedToFabric || (current.flags & F_VISUAL_AHEAD) === 0) {
+    current.props = rnProps;
+    if ((current.flags & F_VISUAL_AHEAD) !== 0) {
+      current.flags &= ~F_VISUAL_AHEAD;
+      visualAhead.delete(current);
+    }
+  }
   current.propsDirty = false;
   current.flags = (current.flags & ~(F_CHILDREN_DIRTY | F_LONE)) | (lone !== null ? F_LONE : 0);
   if (fresh && typeof attributes.ref === "function" && attributes.ref !== current.ref) {
@@ -1346,6 +1561,9 @@ function releaseRefs(node: NativeNode): void {
   if (own) {
     // What a handle was asked before its view was built is not done for a view that will never be: it would wait for good, once for each element that came and went in one flush.
     own.flags |= F_DEAD;
+    visualAhead.delete(own);
+    nativeInteractiveCache.delete(own);
+    own.flags &= ~(F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE);
     if (waiting.length > 0) waiting = waiting.filter((entry) => entry.current !== own);
     if (typeof own.ref === "function") {
       const ref = own.ref as (handle: null) => void;
@@ -1465,20 +1683,152 @@ export function flush(): void {
   if (mountsHeld && ++heldCommits >= 2) releaseMounts();
 }
 
+/**
+ * Attempts to satisfy a mounted node's prop update purely through `SvelteEngine.flushVisualBatch` (0 Fabric shadow-node
+ * clones, 0 ancestor clones, 0 Yoga passes). Strictly fail-closed: restores every mutated field on `own` and returns
+ * `false` whenever any changed prop, HTML inheritance, flex/clamp mode, ref, handler flag, or animation requires Fabric.
+ */
+function tryVisualFastPath(node: NativeNode): boolean {
+  if (node.kind !== "element") return false;
+  const own = stateOf(node);
+  if (!own || !own.node || !own.propsDirty) return false;
+  if ((own.flags & (F_CHILDREN_DIRTY | F_FOREIGN | F_ANIMATED | F_LONE | F_DEAD)) !== 0) return false;
+  if (own.viewName !== "RCTView" && own.viewName !== "AndroidTextInput") return false;
+  if (navigationTags.has(node.name)) return false;
+
+  const entry = viewNames[node.name];
+  if (!entry) return false;
+  const rawAttributes = nativeProps(node, true);
+  const nextViewName = typeof entry === "function" ? entry(rawAttributes) : entry;
+  if (nextViewName !== own.viewName) return false;
+  if (rawAttributes.ref !== own.ref) return false;
+  if (animation ? mayAnimate(rawAttributes) : wantsAnimation(rawAttributes)) return false;
+  if (gestures || rawAttributes.gesture !== undefined) return false;
+
+  const prevFlags = own.flags;
+  const prevHandlers = own.handlers;
+  const prevInk = own.ink;
+  const prevTextStyle = own.textStyle;
+
+  const html = isHtml(node) || (own.flags & F_HTML) !== 0;
+  const isDisabled = isDisabledAttrs(rawAttributes);
+  let attrs = applyInteractiveStyle(node, own, rawAttributes, true);
+  const idleResolvedStyle = attrs.style;
+
+  if (html) {
+    if (node.name === "native-pressable" && attrs.disabled !== undefined && attrs["aria-disabled"] === undefined && attrs.accessibilityState === undefined) {
+      attrs = attrs === rawAttributes ? { ...attrs, "aria-disabled": Boolean(attrs.disabled) } : (attrs["aria-disabled"] = Boolean(attrs.disabled), attrs);
+    }
+    const above = textStyleAbove(node);
+    const nextTextStyle = textStyleOf(above, attrs.style, own.textStyle);
+    if (nextTextStyle !== own.textStyle) {
+      own.flags = prevFlags;
+      return false;
+    }
+    if (isViewTag(node)) {
+      const flex = isFlexContainer(attrs.style);
+      if (((own.flags & F_FLEX) !== 0) !== flex) {
+        own.flags = prevFlags;
+        return false;
+      }
+      const rawLines = styleValue(attrs.style, "numberOfLines");
+      const nextLines = typeof rawLines === "number" && rawLines > 0 ? rawLines : undefined;
+      const rawMode = nextLines !== undefined ? styleValue(attrs.style, "ellipsizeMode") : undefined;
+      const nextMode = typeof rawMode === "string" ? rawMode : undefined;
+      if (own.clampLines !== nextLines || own.clampMode !== nextMode) {
+        own.flags = prevFlags;
+        return false;
+      }
+    }
+    const copy: Record<string, unknown> = attrs === rawAttributes ? { ...attrs } : attrs;
+    copy.style = inheritedStyle(above, copy.style, node.name === "native-input");
+    if (node.name === "native-input" && copy.multiline !== true) copy.style = withoutLineHeight(copy.style);
+    attrs = copy;
+  }
+
+  const config = viewConfig(own.viewName);
+  const rnProps = splitProps(attrs, own, false, node);
+  if (own.viewName === "AndroidTextInput") withInk(node, own, rnProps);
+
+  const displayed = displayedPropsOf(own);
+  const diff = diffPayloadFlat(displayed, rnProps, config);
+  if (diff === null) {
+    own.flags = prevFlags; own.handlers = prevHandlers; own.ink = prevInk; own.textStyle = prevTextStyle;
+    return false;
+  }
+  const prevNativeFlags = prevFlags & (F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
+  const prevPendingLen = pendingInteractive.length;
+  const prevCache = nativeInteractiveCache.get(own);
+  // Check native interactive ownership BEFORE appending to visualBatch so any mid-press/focus ownership flip can cleanly bail out to Fabric.
+  if (engineModule?.setInteractiveState) {
+    syncNativeInteractive(node, own, rawAttributes, idleResolvedStyle, rnProps, config, isDisabled, html, false);
+    const nextNativeFlags = own.flags & (F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
+    if (nextNativeFlags !== prevNativeFlags && (((own.flags & F_PRESSED) !== 0) || ((own.flags & F_FOCUSED) !== 0))) {
+      pendingInteractive.length = prevPendingLen;
+      if (prevCache === undefined) nativeInteractiveCache.delete(own); else nativeInteractiveCache.set(own, prevCache);
+      own.flags = prevFlags; own.handlers = prevHandlers; own.ink = prevInk; own.textStyle = prevTextStyle;
+      return false;
+    }
+  }
+  if (diff.payload !== null && !visualBatch.tryAppend(own.tag, diff.payload, diff.before, diff.after, own.viewName, flushVisualChunk)) {
+    pendingInteractive.length = prevPendingLen;
+    if (prevCache === undefined) nativeInteractiveCache.delete(own); else nativeInteractiveCache.set(own, prevCache);
+    own.flags = prevFlags; own.handlers = prevHandlers; own.ink = prevInk; own.textStyle = prevTextStyle;
+    return false;
+  }
+
+  // Paint-only fast path succeeded! Keep `own.props` equal to Fabric's committed ShadowNode and track the latest
+  // displayed/logical props (`disabled`, `minPressDuration`, visual styles) in `visualAhead` for `pressabilityFor`.
+  visualAhead.set(own, rnProps);
+  own.flags |= F_VISUAL_AHEAD;
+  own.propsDirty = false;
+  return true;
+}
+
 function commit(): void {
   if (!binding) return;
   const started = performance.now();
   profile = profiling();
   stats.lastCreated = 0; stats.lastCloned = 0; stats.lastCompleted = 0; stats.payloadMs = 0; stats.createMs = 0; stats.appendMs = 0; stats.completeMs = 0;
-  for (const node of dirty) {
-    const own = stateOf(node);
-    if (own && node.kind === "text") own.propsDirty = true;
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      const ancestor = stateOf(parent);
-      if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
+  if (engineInstalled && engineModule?.flushVisualBatch && !childrenInvalidated && dirty.size > 0) {
+    visualBatch.reset();
+    let fallback: NativeNode[] | null = null;
+    for (const node of dirty) {
+      if (!tryVisualFastPath(node)) {
+        fallback ??= [];
+        fallback.push(node);
+      }
     }
+    dirty.clear();
+    visualBatch.flushTo(flushVisualChunk);
+    if (fallback === null) {
+      flushPendingInteractive();
+      if (waiting.length > 0 || uncommitted.size > 0) drainQueues();
+      sweepRefs();
+      stats.flushes++;
+      stats.lastFlushMs = performance.now() - started;
+      return;
+    }
+    for (let i = 0; i < fallback.length; i++) {
+      const node = fallback[i]!;
+      const own = stateOf(node);
+      if (own && node.kind === "text") own.propsDirty = true;
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        const ancestor = stateOf(parent);
+        if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
+      }
+    }
+  } else {
+    for (const node of dirty) {
+      const own = stateOf(node);
+      if (own && node.kind === "text") own.propsDirty = true;
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        const ancestor = stateOf(parent);
+        if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
+      }
+    }
+    dirty.clear();
   }
-  dirty.clear();
   for (const root of roots.values()) {
     const set = binding.createChildSet(root.rootTag);
     const appendRootChild = (child: NativeNode) => {
@@ -1495,6 +1845,7 @@ function commit(): void {
     if (profile) stats.completeMs += now() - t0;
     stats.lastCompleted++;
   }
+  flushPendingInteractive();
   if (waiting.length > 0 || uncommitted.size > 0) drainQueues();
   // Tens of animated nodes attached at once are one long message on the UI thread and a cold RenderThread: the engine puts both on the big cores.
   if ((animation?.commitAnimations() ?? 0) >= BULK_ANIMATED_NODES && engineInstalled) engineModule?.animatedBatch?.();
@@ -1541,11 +1892,12 @@ function pressabilityFor(node: NativeNode): ResponderHandlers | undefined {
   let press = pressabilities.get(node);
   if (!own || navigationTags.has(node.name) || (!((own.flags & F_HAS_ACTIVE) !== 0 && node.name === "native-pressable") && !pressHandlerNames.some((name) => own.handlers[name]))) {
     if (press) { press.reset(); pressabilities.delete(node); }
-    if (own && (own.flags & F_PRESSED) !== 0) { own.flags &= ~F_PRESSED; onInvalidate(node, "props"); }
+    if (own && (own.flags & F_PRESSED) !== 0) { own.flags &= ~F_PRESSED; if ((own.flags & F_NATIVE_ACTIVE) === 0) onInvalidate(node, "props"); }
     return undefined;
   }
   if (!press) { press = new Pressability({}, (callback) => measurePressRegion(own, node, callback)); pressabilities.set(node, press); }
-  const { handlers, props } = own;
+  const { handlers } = own;
+  const props = displayedPropsOf(own);
   // React Native's `Pressable` takes `pressRetentionOffset` and hands Pressability `pressRectOffset`; the host reads the props itself, so it maps the name.
   const { pressRectOffset, pressRetentionOffset } = props as PressabilityConfig & { pressRetentionOffset?: PressabilityConfig["pressRectOffset"] };
   const userPressChange = handlers.onPressChange as unknown as PressabilityConfig["onPressChange"];
@@ -1553,7 +1905,7 @@ function pressabilityFor(node: NativeNode): ResponderHandlers | undefined {
     ? (pressed) => {
         if (((own.flags & F_PRESSED) !== 0) !== pressed) {
           if (pressed) own.flags |= F_PRESSED; else own.flags &= ~F_PRESSED;
-          onInvalidate(node, "props");
+          if ((own.flags & F_NATIVE_ACTIVE) === 0) onInvalidate(node, "props");
         }
         userPressChange?.(pressed);
       }
@@ -1588,7 +1940,7 @@ const responder = createResponder<NativeNode>({
     const own = stateOf(node);
     if (own && (own.flags & F_PRESSED) !== 0) {
       own.flags &= ~F_PRESSED;
-      onInvalidate(node, "props");
+      if ((own.flags & F_NATIVE_ACTIVE) === 0) onInvalidate(node, "props");
     }
   },
 });
@@ -1604,10 +1956,10 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
     if (own) {
       if (name === "onFocus") {
         own.flags |= F_FOCUSED;
-        if ((own.flags & F_HAS_FOCUS) !== 0) onInvalidate(node, "props");
+        if ((own.flags & F_HAS_FOCUS) !== 0 && (own.flags & F_NATIVE_FOCUS) === 0) onInvalidate(node, "props");
       } else if (name === "onBlur") {
         own.flags &= ~F_FOCUSED;
-        if ((own.flags & F_HAS_FOCUS) !== 0) onInvalidate(node, "props");
+        if ((own.flags & F_HAS_FOCUS) !== 0 && (own.flags & F_NATIVE_FOCUS) === 0) onInvalidate(node, "props");
       }
     }
     const handler = own?.handlers[name];

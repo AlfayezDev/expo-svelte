@@ -23,11 +23,15 @@ private class Recorder : AnimatedWire.Target {
     text.append(";radius=").append(num(topLeft)).append(',').append(num(topRight)).append(',').append(num(bottomRight)).append(',').append(num(bottomLeft))
   }
 
+  override fun borderColor(color: Int) { text.append(";borderColor=").append(color) }
+
   override fun transform(tx: Float, ty: Float, sx: Float, sy: Float, rotation: Float) {
     text.append(";transform=").append(num(tx)).append(',').append(num(ty)).append(',').append(num(sx)).append(',').append(num(sy)).append(',').append(num(rotation))
   }
 
   override fun stacking(zIndex: Float, elevation: Float) { text.append(";stacking=").append(num(zIndex)).append(',').append(num(elevation)) }
+
+  override fun textColor(color: Int) { text.append(";textColor=").append(color) }
 }
 
 /** The view loop of AnimatedBridge.flush without the views: header, then records through the decoder. */
@@ -58,15 +62,43 @@ fun main(args: Array<String>) {
   }
 
   // An id this build does not know stops the decode instead of misreading what follows.
+  var extra = 0
   val corrupt = intArrayOf(1, 7, 1, 99, 0)
+  extra++
   if (AnimatedWire.decodeRecords(corrupt, 3, 1, Recorder()) != -1) {
     failures++
     System.err.println("FAIL unknown record id must return -1")
   }
 
+  // Border colour and text colour records decode cleanly.
+  val visualBuf = intArrayOf(1, 42, 2, AnimatedWire.REC_BORDER_COLOR, 0xFF2563EB.toInt(), AnimatedWire.REC_TEXT_COLOR, 0xFF111827.toInt())
+  extra++
+  val visualOut = render(visualBuf)
+  val visualExpected = "tag=42;borderColor=${0xFF2563EB.toInt()};textColor=${0xFF111827.toInt()}"
+  if (visualOut != visualExpected) {
+    failures++
+    System.err.println("FAIL visual records\n   got      $visualOut\n   expected $visualExpected")
+  }
+
+  // Truncated payloads (radius missing 2 floats, transform missing 1 float, borderColor missing int) must return -1 without throwing.
+  val truncatedCases = listOf(
+    intArrayOf(AnimatedWire.REC_RADIUS, 0, 0),
+    intArrayOf(AnimatedWire.REC_TRANSFORM, 0, 0, 0, 0),
+    intArrayOf(AnimatedWire.REC_BORDER_COLOR),
+    intArrayOf(AnimatedWire.REC_TEXT_COLOR),
+    intArrayOf(AnimatedWire.REC_ELEVATION, 0),
+  )
+  for (buf in truncatedCases) {
+    extra++
+    if (AnimatedWire.decodeRecords(buf, 0, 1, Recorder()) != -1) {
+      failures++
+      System.err.println("FAIL truncated record ${buf[0]} must return -1")
+    }
+  }
+
   if (failures > 0) {
-    System.err.println("$failures of ${lines.size + 1} check(s) failed")
+    System.err.println("$failures of ${lines.size + extra} check(s) failed")
     exitProcess(1)
   }
-  System.err.println("AnimatedWireCheck: ${lines.size + 1} checks passed")
+  System.err.println("AnimatedWireCheck: ${lines.size + extra} checks passed")
 }

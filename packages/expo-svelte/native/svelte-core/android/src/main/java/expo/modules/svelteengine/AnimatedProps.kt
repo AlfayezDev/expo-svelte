@@ -5,7 +5,9 @@ import android.view.View
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableType
+import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineNode
+import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.EngineText
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -44,6 +46,10 @@ object AnimatedProps {
       setRadius(view, st, (props.getDouble("borderRadius") * density).toFloat())
     }
 
+    if (props.hasKey("borderColor") && props.getType("borderColor") == ReadableType.Number) {
+      writeBorderColor(view, st, props.getDouble("borderColor").toLong().toInt())
+    }
+
     val hasZ = props.hasKey("zIndex")
     val hasElevation = props.hasKey("elevation")
     if (hasZ || hasElevation) {
@@ -53,14 +59,19 @@ object AnimatedProps {
     }
 
     if (view is EngineText) applyText(view, props, density)
+    else if (view is EngineInput && props.hasKey("color") && props.getType("color") == ReadableType.Number) {
+      writeTextColor(view, props.getDouble("color").toLong().toInt())
+    }
     return true
   }
 
   /**
    * Writes the decoded records of one view (AnimatedWire) through the same setters as [apply]. One instance serves
    * every view of every frame: [bind] points it at the next view, so decoding a frame allocates nothing.
+   * When [respectInteractive] is true (direct JS paint-only batches), base values are recorded on `st.interactive`
+   * without clobbering any currently active press/focus override field.
    */
-  class TypedWriter : AnimatedWire.Target {
+  class TypedWriter(private val respectInteractive: Boolean = false) : AnimatedWire.Target {
     private var view: View? = null
     private var st: expo.modules.svelteengine.views.NodeState? = null
     private var density = 1f
@@ -82,28 +93,90 @@ object AnimatedProps {
 
     override fun opacity(value: Float) {
       val v = view ?: return
-      if (v.alpha != value) v.alpha = value
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.opacity = value
+        if (iv.isOverridden(InteractiveVisualRules.MASK_OPACITY)) return
+      }
+      if (v !is EngineScreen && v.alpha != value) v.alpha = value
     }
 
     override fun background(color: Int) {
-      setBackground(view ?: return, st ?: return, color)
+      val v = view ?: return
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.bg = color
+        if (iv.isOverridden(InteractiveVisualRules.MASK_BG)) return
+      }
+      writeBackground(v, node, color)
     }
 
     override fun radius(topLeft: Float, topRight: Float, bottomRight: Float, bottomLeft: Float) {
-      setRadii(view ?: return, st ?: return, topLeft * density, topRight * density, bottomRight * density, bottomLeft * density)
+      val v = view ?: return
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.radii[0] = topLeft; iv.base.radii[1] = topRight
+        iv.base.radii[2] = bottomRight; iv.base.radii[3] = bottomLeft
+        if (iv.isOverridden(InteractiveVisualRules.MASK_RADIUS)) return
+      }
+      writeRadii(v, node, topLeft * density, topRight * density, bottomRight * density, bottomLeft * density)
+    }
+
+    override fun borderColor(color: Int) {
+      val v = view ?: return
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.borderColor = color
+        if (iv.isOverridden(InteractiveVisualRules.MASK_BORDER_COLOR)) return
+      }
+      writeBorderColor(v, node, color)
     }
 
     override fun transform(tx: Float, ty: Float, sx: Float, sy: Float, rotation: Float) {
-      Props.setTransform(view ?: return, st ?: return, tx * density, ty * density, sx, sy, rotation)
+      val v = view ?: return
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.tx = tx; iv.base.ty = ty; iv.base.sx = sx; iv.base.sy = sy; iv.base.rot = rotation
+        if (iv.isOverridden(InteractiveVisualRules.MASK_TRANSFORM)) return
+      }
+      if (v !is EngineScreen) Props.setTransform(v, node, tx * density, ty * density, sx, sy, rotation)
     }
 
     override fun stacking(zIndex: Float, elevation: Float) {
+      val v = view ?: return
       val node = st ?: return
-      Props.setStacking(
-        view ?: return, node,
-        if (zIndex.isNaN()) node.zIndex else zIndex,
-        if (elevation.isNaN()) node.elevation else elevation * density,
-      )
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        if (!zIndex.isNaN()) iv.base.zIndex = zIndex
+        if (!elevation.isNaN()) iv.base.elevation = elevation
+      }
+      val effZ = when {
+        zIndex.isNaN() -> node.zIndex
+        iv != null && iv.isOverridden(InteractiveVisualRules.MASK_Z_INDEX) -> node.zIndex
+        else -> zIndex
+      }
+      val effE = when {
+        elevation.isNaN() -> node.elevation
+        iv != null && iv.isOverridden(InteractiveVisualRules.MASK_ELEVATION) -> node.elevation
+        else -> elevation * density
+      }
+      Props.setStacking(v, node, effZ, effE)
+    }
+
+    override fun textColor(color: Int) {
+      val v = view ?: return
+      val node = st ?: return
+      val iv = if (respectInteractive) node.interactive else null
+      if (iv != null) {
+        iv.base.textColor = color
+        if (iv.isOverridden(InteractiveVisualRules.MASK_TEXT_COLOR)) return
+      }
+      writeTextColor(v, color)
     }
   }
 
@@ -174,7 +247,9 @@ object AnimatedProps {
     }
   }
 
-  private fun setBackground(view: View, st: expo.modules.svelteengine.views.NodeState, color: Int) {
+  private fun setBackground(view: View, st: expo.modules.svelteengine.views.NodeState, color: Int) = writeBackground(view, st, color)
+
+  internal fun writeBackground(view: View, st: expo.modules.svelteengine.views.NodeState, color: Int) {
     if (st.bg == color) return
     st.engineBox?.let { return BoxStyle.setEngineBackground(it, st, color) }
     if (st.boxStyle) return BoxStyle.setBackground(view, st, color)
@@ -190,10 +265,17 @@ object AnimatedProps {
     d.setColor(color)
   }
 
-  private fun setRadius(view: View, st: expo.modules.svelteengine.views.NodeState, px: Float) = setRadii(view, st, px, px, px, px)
+  internal fun writeBorderColor(view: View, st: expo.modules.svelteengine.views.NodeState, color: Int) {
+    if (st.borderColor == color) return
+    st.engineBox?.let { return BoxStyle.setEngineBorderColor(it, st, color) }
+    if (st.boxStyle) return BoxStyle.setBorderColor(view, st, color)
+    st.borderColor = color
+  }
+
+  private fun setRadius(view: View, st: expo.modules.svelteengine.views.NodeState, px: Float) = writeRadii(view, st, px, px, px, px)
 
   /** Corner radii in px, in the order of prop record 3: top-left, top-right, bottom-right, bottom-left. */
-  private fun setRadii(view: View, st: expo.modules.svelteengine.views.NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
+  internal fun writeRadii(view: View, st: expo.modules.svelteengine.views.NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
     val r = st.radii
     if (r[0] == tl && r[1] == tr && r[2] == br && r[3] == bl) return
     // A radius that makes another drawable draw the box (a divider that is given round corners) is a commit's work: the box is built again from what the node has.
@@ -204,6 +286,25 @@ object AnimatedProps {
     st.drawable?.let { applyRadii(it, r) }
     // An overflow-hidden view with a rounded outline clip re-reads st.radii here.
     if (st.outlineClip) view.invalidateOutline()
+  }
+
+  internal fun writeTextColor(view: View, color: Int) {
+    when (view) {
+      is EngineInput -> if (view.currentTextColor != color) view.setTextColor(color)
+      is EngineText -> {
+        val frags = view.spec?.fragments ?: return
+        if (frags.isEmpty() || view.spec?.prepared != null) return
+        var changed = false
+        for (i in 0 until frags.size) {
+          val f = frags[i]
+          if (f.color != color) {
+            frags[i] = f.restyled(f.size, color)
+            changed = true
+          }
+        }
+        if (changed) view.rebuild()
+      }
+    }
   }
 
   private fun applyRadii(d: GradientDrawable, r: FloatArray) {

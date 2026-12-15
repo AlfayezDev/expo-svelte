@@ -63,22 +63,128 @@ const registry = (): RegistryModule => require("react-native/Libraries/Renderer/
 const reactNativePayload = (): PayloadModule => require("react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload");
 /* eslint-enable @typescript-eslint/no-require-imports */
 
-const HEX = /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const NUMBER = "([-+]?\\d*\\.?\\d+)";
-const RGB = new RegExp(`^rgba?\\(\\s*${NUMBER}\\s*,\\s*${NUMBER}\\s*,\\s*${NUMBER}\\s*(?:,\\s*${NUMBER}\\s*)?\\)$`);
-const channel = (text: string): number => Math.min(255, Math.max(0, parseInt(text, 10)));
-const alpha = (text: string): number => { const number = parseFloat(text); return number < 0 ? 0 : number > 1 ? 255 : Math.round(number * 255); };
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
 
-/** `0xRRGGBBAA` for the colour spellings the app uses (hex, comma-separated `rgb()`/`rgba()`); React Native's normalizer handles every other. */
-function rgba(color: string): number | undefined {
-  const hex = HEX.exec(color);
-  if (hex) {
-    let digits = hex[1];
-    if (digits.length < 6) digits = digits.replace(/./g, "$&$&");
-    return parseInt(digits.length === 6 ? `${digits}ff` : digits, 16) >>> 0;
+const isSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+
+/** Scans one decimal number `[-+]?\d*\.?\d+` starting at `pos`; returns next index or `-1` on mismatch. Writes parsed float into `scanNum`. */
+let scanNum = 0;
+function scanDecimal(s: string, pos: number, end: number): number {
+  let i = pos;
+  let sign = 1;
+  if (i < end) {
+    const c = s.charCodeAt(i);
+    if (c === 45) { sign = -1; i++; }
+    else if (c === 43) i++;
   }
-  const rgb = RGB.exec(color);
-  if (rgb) return ((channel(rgb[1]) << 24) | (channel(rgb[2]) << 16) | (channel(rgb[3]) << 8) | (rgb[4] === undefined ? 255 : alpha(rgb[4]))) >>> 0;
+  let intPart = 0;
+  let digits = 0;
+  while (i < end) {
+    const d = s.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) break;
+    intPart = intPart * 10 + d;
+    digits++;
+    i++;
+  }
+  let fracPart = 0;
+  let fracScale = 1;
+  if (i < end && s.charCodeAt(i) === 46) {
+    i++;
+    while (i < end) {
+      const d = s.charCodeAt(i) - 48;
+      if (d < 0 || d > 9) break;
+      fracPart = fracPart * 10 + d;
+      fracScale *= 10;
+      digits++;
+      i++;
+    }
+  }
+  if (digits === 0) return -1;
+  scanNum = sign * (intPart + fracPart / fracScale);
+  return i;
+}
+
+const clampChannel = (n: number): number => {
+  const t = n | 0;
+  return t < 0 ? 0 : t > 255 ? 255 : t;
+};
+const clampAlpha = (n: number): number => (n < 0 ? 0 : n > 1 ? 255 : Math.round(n * 255));
+
+/** `0xRRGGBBAA` for the colour spellings the app uses (hex, comma-separated `rgb()`/`rgba()`) without regex or substring allocations; React Native's normalizer handles every other. */
+function rgba(color: string): number | undefined {
+  const len = color.length;
+  if (len < 4) return undefined;
+  const c0 = color.charCodeAt(0);
+  if (c0 === 35) {
+    if (len === 7) {
+      const r1 = hexNibble(color.charCodeAt(1)); const r2 = hexNibble(color.charCodeAt(2));
+      const g1 = hexNibble(color.charCodeAt(3)); const g2 = hexNibble(color.charCodeAt(4));
+      const b1 = hexNibble(color.charCodeAt(5)); const b2 = hexNibble(color.charCodeAt(6));
+      if ((r1 | r2 | g1 | g2 | b1 | b2) < 0) return undefined;
+      return (((r1 << 28) | (r2 << 24) | (g1 << 20) | (g2 << 16) | (b1 << 12) | (b2 << 8) | 0xff) >>> 0);
+    }
+    if (len === 9) {
+      const r1 = hexNibble(color.charCodeAt(1)); const r2 = hexNibble(color.charCodeAt(2));
+      const g1 = hexNibble(color.charCodeAt(3)); const g2 = hexNibble(color.charCodeAt(4));
+      const b1 = hexNibble(color.charCodeAt(5)); const b2 = hexNibble(color.charCodeAt(6));
+      const a1 = hexNibble(color.charCodeAt(7)); const a2 = hexNibble(color.charCodeAt(8));
+      if ((r1 | r2 | g1 | g2 | b1 | b2 | a1 | a2) < 0) return undefined;
+      return (((r1 << 28) | (r2 << 24) | (g1 << 20) | (g2 << 16) | (b1 << 12) | (b2 << 8) | (a1 << 4) | a2) >>> 0);
+    }
+    if (len === 4) {
+      const r = hexNibble(color.charCodeAt(1)); const g = hexNibble(color.charCodeAt(2)); const b = hexNibble(color.charCodeAt(3));
+      if ((r | g | b) < 0) return undefined;
+      return (((r * 0x11) << 24) | ((g * 0x11) << 16) | ((b * 0x11) << 8) | 0xff) >>> 0;
+    }
+    if (len === 5) {
+      const r = hexNibble(color.charCodeAt(1)); const g = hexNibble(color.charCodeAt(2));
+      const b = hexNibble(color.charCodeAt(3)); const a = hexNibble(color.charCodeAt(4));
+      if ((r | g | b | a) < 0) return undefined;
+      return (((r * 0x11) << 24) | ((g * 0x11) << 16) | ((b * 0x11) << 8) | (a * 0x11)) >>> 0;
+    }
+    return undefined;
+  }
+  if (len >= 10 && c0 === 114 && color.charCodeAt(1) === 103 && color.charCodeAt(2) === 98 && color.charCodeAt(len - 1) === 41) {
+    let i = color.charCodeAt(3) === 40 ? 4 : color.charCodeAt(3) === 97 && color.charCodeAt(4) === 40 ? 5 : -1;
+    if (i < 0) return undefined;
+    const end = len - 1;
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    i = scanDecimal(color, i, end);
+    if (i < 0) return undefined;
+    const r = clampChannel(scanNum);
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    if (i >= end || color.charCodeAt(i) !== 44) return undefined;
+    i++;
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    i = scanDecimal(color, i, end);
+    if (i < 0) return undefined;
+    const g = clampChannel(scanNum);
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    if (i >= end || color.charCodeAt(i) !== 44) return undefined;
+    i++;
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    i = scanDecimal(color, i, end);
+    if (i < 0) return undefined;
+    const b = clampChannel(scanNum);
+    while (i < end && isSpace(color.charCodeAt(i))) i++;
+    let a = 255;
+    if (i < end) {
+      if (color.charCodeAt(i) !== 44) return undefined;
+      i++;
+      while (i < end && isSpace(color.charCodeAt(i))) i++;
+      i = scanDecimal(color, i, end);
+      if (i < 0) return undefined;
+      a = clampAlpha(scanNum);
+      while (i < end && isSpace(color.charCodeAt(i))) i++;
+    }
+    if (i !== end) return undefined;
+    return ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+  }
   return undefined;
 }
 
@@ -92,7 +198,7 @@ const processColorFor = (platform: Platform): Converter => (color) => {
   return platform === "android" ? argb | 0 : argb;
 };
 
-const COLOR_CACHE_LIMIT = 256;
+const COLOR_CACHE_LIMIT = 1024;
 /** A text colour is converted by regular expressions and `parseInt`; a list repeats the same few strings on every row, so the answer for a string is kept (bounded, emptied when full). */
 const colorFor = (platform: Platform): Converter => {
   const convert = processColorFor(platform);
@@ -744,4 +850,24 @@ export function diffPayload(previous: Props, next: Props, config: ViewConfig): P
     if (before[key] !== undefined && after[key] === undefined) payload = put(payload, key, null);
   }
   return payload;
+}
+
+export type FlatDiff = { payload: Payload | null; before: Props; after: Props };
+
+/** Single-pass diff returning both the changed payload and the flattened encoded before/after props (for zero-clone visual wire encoding). */
+export function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig): FlatDiff | null {
+  if (config.foreign) return null;
+  const before: Props = {};
+  const after: Props = {};
+  flatten(previous, config.attributes, before);
+  flatten(next, config.attributes, after);
+  let payload: Payload | null = null;
+  for (const key in after) {
+    const value = after[key];
+    if (value !== undefined && value !== before[key] && changed(before[key], value)) payload = put(payload, key, value);
+  }
+  for (const key in before) {
+    if (before[key] !== undefined && after[key] === undefined) payload = put(payload, key, null);
+  }
+  return { payload, before, after };
 }

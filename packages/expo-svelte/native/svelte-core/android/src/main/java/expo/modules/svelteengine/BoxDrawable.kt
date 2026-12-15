@@ -99,6 +99,12 @@ class BoxDrawable : Drawable() {
     invalidateSelf()
   }
 
+  fun setBorderColor(color: Int) {
+    if (colors[0] == color && colors[1] == color && colors[2] == color && colors[3] == color) return
+    colors.fill(color)
+    invalidateSelf()
+  }
+
   fun setRadii(radii: FloatArray) {
     if (setRadiiQuietly(radii)) { needUpdatePath = true; invalidateSelf() }
   }

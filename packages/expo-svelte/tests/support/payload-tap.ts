@@ -36,5 +36,7 @@ export function diffPayload(previous: Record<string, unknown>, next: Record<stri
   return mine;
 }
 
+export const diffPayloadFlat = real.diffPayloadFlat;
+
 /** What `setNativeProps` hands the engine: not a payload of a node, so nothing is compared. */
 export const engineNativeProps = real.engineNativeProps;
