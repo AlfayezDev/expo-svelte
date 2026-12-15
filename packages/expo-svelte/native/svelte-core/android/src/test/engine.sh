@@ -212,3 +212,8 @@ kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ScrollRules.kt" \
   "$here/../main/java/expo/modules/svelteengine/AnimRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/AnimRulesCheck.kt" -include-runtime -d "$work/anim-rules-check.jar"
 java -cp "$work/anim-rules-check.jar" expo.modules.svelteengine.AnimRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native first-frame startup chrome shell manifest parsing, clamping, fail-closed rejections, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/StartupChromeRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/StartupChromeRulesCheck.kt" -include-runtime -d "$work/startup-chrome-check.jar"
+java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChromeRulesCheckKt "$here/../main/java/expo/modules/svelteengine"

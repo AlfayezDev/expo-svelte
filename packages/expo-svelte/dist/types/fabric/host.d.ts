@@ -66,6 +66,23 @@ export type HostHandle = {
     setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
 };
+/** Compact native first-frame chrome manifest painted while Hermes boots on the next cold start. */
+export type StartupChromeManifest = {
+    bgColor?: string | number;
+    headerBg?: string | number;
+    headerTextColor?: string | number;
+    headerHeightDp?: number;
+    headerTitle?: string;
+    tabBg?: string | number;
+    tabCount?: number;
+    activeTab?: number;
+    tabHeightDp?: number;
+    isRtl?: boolean;
+};
+/** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */
+export declare function encodeStartupChrome(manifest: StartupChromeManifest | null): string | null;
+/** Saves (or clears when `null`) the native startup chrome shell shown while Hermes boots. */
+export declare function saveStartupChrome(manifest: StartupChromeManifest | null): boolean;
 /** Hands the root router's navigation state to the host, which keeps it for a restart of the process (Android: the Activity's saved instance state; iOS: a file it writes when the app goes to the background). Nothing happens without either module. */
 export declare function saveNavigation(json: string): void;
 /**

@@ -83,6 +83,7 @@ class SvelteEngineModule : Module() {
         override fun onHostDestroy() {}
       })
       onMain {
+        manager.maybeShowStartupChrome()
         val tracker = Insets(manager.root, manager.keyboard) { sendEvent("insets", it) }
         insets = tracker
         tracker.install()
@@ -121,6 +122,20 @@ class SvelteEngineModule : Module() {
     // Activity is going away for good, so the next start does not adopt the state.
     Function("saveNavigation") { json: String? -> NavigationState.save(json) }
     Function("finishing") { NavigationState.finishing }
+
+    // Persists compact native first-frame chrome manifest (bg/header/tabs) painted while Hermes boots on next cold start.
+    Function("saveStartupChrome") { encoded: String? ->
+      val context = appContext.reactContext ?: return@Function false
+      StartupChrome.save(context, encoded)
+      true
+    }
+
+    // Frame-0 big-core CPU boost ahead of forward navigation / touch-down push.
+    Function("boostMount") {
+      val manager = mountingManager ?: return@Function false
+      manager.boostNow()
+      true
+    }
 
     // Safe-area and keyboard insets of the overlay (SPEC.md, "Insets and keyboard"); null before the overlay is attached to a window (or while the window has no insets).
     Function("getInsets") { onMainBlocking { insets?.read() } }

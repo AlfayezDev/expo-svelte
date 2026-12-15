@@ -7,6 +7,7 @@ import BackHandler from "react-native/Libraries/Utilities/BackHandler";
 import Linking from "react-native/Libraries/Linking/Linking";
 import { hmrState, type NavigationState, type StackSnapshot } from "./hmr-state.ts";
 import { linkRouter } from "./remote/router-link.ts";
+import { boostNavigationMount, setLinkPrepareSink } from "./router-hooks.ts";
 import { EXIT_REPORTED, EXIT_TIMEOUT_MS, type Presentation, type RouterScopeOptions } from "./fabric/navigation.ts";
 import {
   fillPath, locate, matchPath, plan, resolve,
@@ -26,8 +27,8 @@ export type NativeLocation = {
   /** The state of the navigator this entry is the screen of (navigator routes only); it lives and dies with the entry. */
   navigator?: NavigatorState;
 };
-/** One screen of a router's native stack: a live entry, or a popped one the stack is still taking away (`leaving`). */
-export type RouterScreen = { entry: NativeLocation; canGoBack: boolean; leaving: boolean };
+/** One screen of a router's native stack: a live entry, a popped one still leaving (`leaving`), or a keep-alive screen parked off-screen (`parked`). */
+export type RouterScreen = { entry: NativeLocation; canGoBack: boolean; leaving: boolean; parked?: boolean };
 
 /**
  * A navigation that is being got ready (`Router.prepare`). `commit()` does the navigation `goto(href, navigation)` does: when the screen was rendered in time and nothing has changed in the
@@ -101,8 +102,10 @@ export interface Router {
   openURL(href: string, navigation?: NavigateOptions): boolean;
   /** The user dismissed the screen natively (after its transition): it and the ones above it are dropped at once. */
   dismissed(key: number): void;
-  /** The native stack finished taking a popped screen away: its page unmounts now. */
+  /** The native stack finished taking a popped screen away: its page unmounts now (or parks into the LRU keep-alive pool when enabled). */
   exited(key: number): void;
+  /** Evicts all parked keep-alive screens in this navigator (and its children) immediately to reclaim memory. */
+  trimKeepAlive(): void;
 }
 type Slot = { pending: true } | { modules: RouteModules } | { error: unknown };
 type StackState = ReturnType<typeof createStack>;
@@ -148,17 +151,51 @@ let stackWrites = 0;
  * A screen can go back when another is below it, or when `baseBack` says the first one can: a nested stack navigator's first
  * screen goes back by popping its own screen from the stack above (a pane's base does not).
  */
-function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = [], baseBack = false) {
+const MAX_KEEP_ALIVE = 8;
+
+function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = [], baseBack = false, keepAliveLimit = 0) {
   const canGoBackAt = (index: number) => index > 0 || baseBack;
+  const maxParked = Math.max(0, Math.min(MAX_KEEP_ALIVE, Math.floor(keepAliveLimit)));
   let entries = $state.raw<readonly NativeLocation[]>(initial);
   let screens = $state.raw<readonly RouterScreen[]>(initial.map((entry, index) => ({ entry, canGoBack: canGoBackAt(index), leaving: false })));
+  /** Keys of leaving screens that should transition to parked keep-alive when their native exit finishes. */
+  const parkPending: number[] = [];
+  /** Exact LRU order of currently parked screen keys (index 0 = least recently used, evicted first). */
+  const parkOrder: number[] = [];
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  const parkable = (entry: NativeLocation) => maxParked > 0 && entry.presentation === "push" && entry.navigator === undefined;
+  const markParkPending = (key: number) => { if (!parkPending.includes(key)) parkPending.push(key); };
+  const takeParkPending = (key: number): boolean => {
+    const at = parkPending.indexOf(key);
+    if (at < 0) return false;
+    parkPending.splice(at, 1);
+    return true;
+  };
+  const touchParked = (key: number) => {
+    const at = parkOrder.indexOf(key);
+    if (at >= 0) parkOrder.splice(at, 1);
+    parkOrder.push(key);
+  };
+  const dropParkedKey = (key: number) => {
+    const at = parkOrder.indexOf(key);
+    if (at >= 0) parkOrder.splice(at, 1);
+  };
+  /** Enforces the bounded LRU keep-alive cap (oldest parked screen evicted first). */
+  function enforceParkedCap(list: RouterScreen[]): RouterScreen[] {
+    if (maxParked === 0) return list;
+    const victims: number[] = [];
+    while (parkOrder.length > maxParked) {
+      const oldest = parkOrder.shift();
+      if (oldest !== undefined) victims.push(oldest);
+    }
+    return victims.length === 0 ? list : list.filter((s) => !(s.parked && victims.includes(s.entry.key)));
+  }
   /** Makes `next` the screens, and frees the navigators of the entries that are gone. */
   function show(next: readonly RouterScreen[]) {
     stackWrites++;
     const gone = screens.filter((screen) => !next.some((kept) => kept.entry === screen.entry));
     screens = next;
-    for (const screen of gone) release(screen.entry);
+    for (const screen of gone) { takeParkPending(screen.entry.key); dropParkedKey(screen.entry.key); release(screen.entry); }
   }
   const stack = {
     /** Whether the first screen of this stack can go back. */
@@ -166,19 +203,51 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     /** The live stack, bottom first: what `back`, `goto` and `current` work on. */
     get entries() { return entries; },
     get screens() { return screens; },
-    /** Makes `next` the live stack. `retire` keeps what it removes on screen until it reports its exit; the user's own dismissal has happened natively already (no `retire`). */
-    set(next: readonly NativeLocation[], retire = reportsExit): void {
+    /** Reclaims a previously parked keep-alive entry matching `href`, preserving its `entry.key` and mounted component state. */
+    takeParked(href: string): NativeLocation | undefined {
+      if (maxParked === 0) return undefined;
+      for (let i = parkOrder.length - 1; i >= 0; i--) {
+        const key = parkOrder[i]!;
+        const s = screens.find((sc) => sc.parked && sc.entry.key === key);
+        if (s && hrefOf(s.entry) === href) {
+          dropParkedKey(key);
+          return s.entry;
+        }
+      }
+      return undefined;
+    },
+    /** Drops all parked keep-alive screens immediately (e.g. on reset or memory trim). */
+    trimKeepAlive(): void {
+      parkPending.length = 0;
+      parkOrder.length = 0;
+      if (!screens.some((screen) => screen.parked)) return;
+      show(screens.filter((screen) => !screen.parked));
+    },
+    /** Makes `next` the live stack. `retire` keeps what it removes on screen until it reports its exit; `park` retains popped push screens in the bounded keep-alive pool. */
+    set(next: readonly NativeLocation[], retire = reportsExit, park = false): void {
       navigations++;
       let retired = false;
       const list: RouterScreen[] = [];
       for (const screen of screens) {
         if (screen.leaving) list.push(screen);
         else if (next.includes(screen.entry)) {
+          dropParkedKey(screen.entry.key);
           const canGoBack = canGoBackAt(next.indexOf(screen.entry));
           // A kept entry can move down the stack (a reset keeps one screen): the first screen of a nested stack navigator goes back through its own screen.
           if (screen.entry.navigator?.kind === "stack") screen.entry.navigator.stack.setBaseBack(canGoBack);
-          list.push(canGoBack === screen.canGoBack ? screen : { ...screen, canGoBack });
-        } else if (retire) { list.push({ ...screen, leaving: true }); retired = true; }
+          list.push(canGoBack === screen.canGoBack && !screen.parked ? screen : { entry: screen.entry, canGoBack, leaving: false });
+        } else if (screen.parked) {
+          // Keep parked entries unless a reset clears them (`park` false with empty-history reset is handled by caller calling trimKeepAlive).
+          if (maxParked > 0 && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) list.push(screen);
+          else dropParkedKey(screen.entry.key);
+        } else if (retire) {
+          if (park && parkable(screen.entry)) markParkPending(screen.entry.key);
+          list.push({ ...screen, leaving: true });
+          retired = true;
+        } else if (park && parkable(screen.entry)) {
+          touchParked(screen.entry.key);
+          list.push({ entry: screen.entry, canGoBack: false, leaving: false, parked: true });
+        }
       }
       // A new entry goes right after the one below it in the stack, so a screen pushed while another leaves sits under it.
       next.forEach((entry, index) => {
@@ -186,7 +255,7 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
         list.splice(index === 0 ? 0 : list.findIndex((screen) => screen.entry === next[index - 1]) + 1, 0, { entry, canGoBack: canGoBackAt(index), leaving: false });
       });
       entries = next;
-      show(list);
+      show(enforceParkedCap(list));
       if (retired) {
         clearTimeout(exitTimer);
         exitTimer = setTimeout(() => {
@@ -202,32 +271,40 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
       stackWrites++;
       screens = screens.map((screen) => {
         const index = entries.indexOf(screen.entry);
-        if (screen.leaving || index < 0) return screen;
+        if (screen.leaving || screen.parked || index < 0) return screen;
         const canGoBack = canGoBackAt(index);
         if (screen.entry.navigator?.kind === "stack") screen.entry.navigator.stack.setBaseBack(canGoBack);
         return canGoBack === screen.canGoBack ? screen : { ...screen, canGoBack };
       });
     },
-    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once. */
+    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). */
     dismissed(key: number): void {
       const index = entries.findIndex((entry) => entry.key === key);
-      if (index > 0) stack.set(entries.slice(0, index), false);
+      if (index > 0) stack.set(entries.slice(0, index), false, true);
     },
     /** The stack is not on screen (its `<Router>` unmounted): the screens still leaving have no native stack to report their exit, so they go at once. */
     dropLeaving(): void {
+      parkPending.length = 0;
       if (!screens.some((screen) => screen.leaving)) return;
       show(screens.filter((screen) => !screen.leaving));
       clearTimeout(exitTimer);
     },
-    /** The native stack finished taking a popped screen away: its page unmounts now. */
+    /** The native stack finished taking a popped screen away: its page unmounts now, or transitions to parked keep-alive. */
     exited(key: number): void {
       if (!screens.some((screen) => screen.leaving && screen.entry.key === key)) return;
-      show(screens.filter((screen) => screen.entry.key !== key));
+      const shouldPark = takeParkPending(key);
+      if (shouldPark) touchParked(key);
+      const next = shouldPark
+        ? enforceParkedCap(screens.map((screen) => (screen.entry.key === key ? { entry: screen.entry, canGoBack: false, leaving: false, parked: true } : screen)))
+        : screens.filter((screen) => screen.entry.key !== key);
+      show(next);
       if (!screens.some((screen) => screen.leaving)) clearTimeout(exitTimer);
     },
     /** The stack's component is gone: its exit timer and those of the navigators it still holds stop. */
     dispose(): void {
       clearTimeout(exitTimer);
+      parkPending.length = 0;
+      parkOrder.length = 0;
       for (const screen of screens) release(screen.entry);
     },
   };
@@ -235,10 +312,10 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
 }
 
 /** The state of one tree: its root stack, the entries and navigators below it, and the loaded modules of its routes. */
-function createStore(tree: StackNode) {
+function createStore(tree: StackNode, keepAliveLimit = 0) {
   let nextKey = 0;
   const reportsExit = EXIT_REPORTED[Platform.OS === "ios" ? "ios" : "android"];
-  const root = createStack(reportsExit);
+  const root = createStack(reportsExit, [], false, keepAliveLimit);
   let disposed = false;
   /** The read of the launch link, once for the life of the router (`readLaunch`). */
   let launchURL: Promise<string | null> | undefined;
@@ -265,7 +342,7 @@ function createStore(tree: StackNode) {
   /** `canGoBack` is whether the entry's own screen will have one below it: a nested stack navigator's first screen takes it for its own. */
   function entryFor(route: PageRoute | RouteNode, href: string, params: Record<string, string>, presentation: Presentation, canGoBack: boolean): NativeLocation {
     const entry: NativeLocation = { key: ++nextKey, route, url: new SvelteURL(href, BASE), params, presentation };
-    if (route.kind === "stack") entry.navigator = { kind: "stack", stack: createStack(reportsExit, [], canGoBack) };
+    if (route.kind === "stack") entry.navigator = { kind: "stack", stack: createStack(reportsExit, [], canGoBack, keepAliveLimit) };
     else if (route.kind === "tabs") entry.navigator = tabsFor(route, params);
     return entry;
   }
@@ -275,7 +352,7 @@ function createStore(tree: StackNode) {
     const panes = new Map(node.panes.map(({ key, stack }) => {
       const page = indexPage(stack);
       const href = fillPath(stack.path, params);
-      return [key, createStack(reportsExit, page ? [entryFor(page, href, matchPath(page.path, href) ?? params, "push", false)] : [])];
+      return [key, createStack(reportsExit, page ? [entryFor(page, href, matchPath(page.path, href) ?? params, "push", false)] : [], false, keepAliveLimit)];
     }));
     return { kind: "tabs", get selected() { return selected; }, select(key) { if (panes.has(key)) { selected = key; navigations++; } }, panes };
   }
@@ -349,13 +426,14 @@ function createStore(tree: StackNode) {
       const { stack } = instance;
       if (operation.op === "popTo") {
         const index = lastIndexOfHref(stack.entries, operation.href);
-        if (index >= 0) stack.set(stack.entries.slice(0, index + 1), retire);
+        if (index >= 0) stack.set(stack.entries.slice(0, index + 1), retire, true);
         continue;
       }
       const owner = at === target.chain.length - 1;
       const route = owner ? target.page : target.chain[at + 1].node;
       const params = owner ? target.params : matchPath(route.path, new URL(operation.href, BASE).pathname) ?? target.params;
       const base = target.chain[at - 1]?.select === undefined ? undefined : stack.entries[0];
+      if (operation.op === "reset") stack.trimKeepAlive();
       if (operation.op === "reset" && base && hrefOf(base) === operation.href) {
         stack.set([base], retire);
         continue;
@@ -368,7 +446,8 @@ function createStore(tree: StackNode) {
       }
       const kept = stack.entries;
       const index = operation.op === "push" ? kept.length : operation.op === "replace" ? kept.length - 1 : base ? 1 : 0;
-      const next = entryFor(route, operation.href, params, operation.presentation, index > 0 || stack.baseBack);
+      const reused = operation.op === "push" && owner && operation.presentation === "push" ? stack.takeParked(operation.href) : undefined;
+      const next = reused ?? entryFor(route, operation.href, params, operation.presentation, index > 0 || stack.baseBack);
       if (eager) load(route);
       stack.set(operation.op === "push" ? [...kept, next] : operation.op === "replace" ? [...kept.slice(0, -1), next] : base ? [base, next] : [next], retire);
     }
@@ -481,8 +560,10 @@ function createStore(tree: StackNode) {
     return shown && shown.route === target.page && shown.url.pathname === new URL(target.href, BASE).pathname ? shown : undefined;
   }
 
-  /** Untracked, like `prepare`: an effect that navigates (`$effect(() => { if (!signedIn) goto("/sign-in") })`) must not depend on the stacks the navigation reads and writes. */
-  function navigate(href: string, navigation: Navigation): void {
+  let autoPrepared: { href: string; handle: PreparedNavigation } | undefined;
+
+  /** Core navigation implementation without consuming an auto-prepared touch-down handle (called by `PreparedNavigation.commit` fallback). */
+  function navigateRaw(href: string, navigation: Navigation): void {
     untrack(() => {
       const target = resolved(href);
       const shown = inPlace(target, navigation);
@@ -493,15 +574,29 @@ function createStore(tree: StackNode) {
         navigations++;
         return;
       }
+      boostNavigationMount();
       apply(plan(stateOf(target), target, navigation), target, true);
       // A navigation passes through the navigators of its chain: the layout of each is loaded if it is not, and again if its load failed (a pane's layout is no route of any stack, so nothing else would).
       for (const { node } of target.chain) if (node.layout) load(node);
     });
   }
 
+  /** Untracked, like `prepare`: an effect that navigates (`$effect(() => { if (!signedIn) goto("/sign-in") })`) must not depend on the stacks the navigation reads and writes. */
+  function navigate(href: string, navigation: Navigation): void {
+    if (autoPrepared && autoPrepared.href === href && Object.keys(navigation).length === 0) {
+      const handle = autoPrepared.handle;
+      autoPrepared = undefined;
+      handle.commit();
+      return;
+    }
+    autoPrepared = undefined;
+    navigateRaw(href, navigation);
+  }
+
   /** The navigation of this tree that is being prepared, if any. A newer `prepare` takes its screen (two forks on the one stack would each hold a stack the other has not seen); the router's disposal drops it. */
   let preparing: { supersede(): void; drop(): void } | undefined;
   let warnedAsync = false;
+  let asyncUnavailable = false;
   /** The base page of the pane a tabs navigator on the way shows: a pane mounts its stack on its first selection, and a fork that renders it needs the page's modules too. */
   const paneBases = (target: Resolution): PageRoute[] => target.chain.flatMap(({ node, select }) => {
     if (node.kind !== "tabs") return [];
@@ -509,7 +604,7 @@ function createStore(tree: StackNode) {
     const page = pane && indexPage(pane.stack);
     return page ? [page] : [];
   });
-  function prepare(href: string, navigation: Navigation = {}): PreparedNavigation {
+  function prepare(href: string, navigation: Navigation = {}, quiet = false): PreparedNavigation {
     if (disposed) return { ready: Promise.resolve(false), commit() {}, discard() {} };
     const target = resolved(href);
     preparing?.supersede();
@@ -572,13 +667,14 @@ function createStore(tree: StackNode) {
       settle();
       if (forked && navigations === base && stackWrites === writesAtFork) {
         // The counts were put back after the fork (a discarded one is no navigation), and are counted now.
+        boostNavigationMount();
         navigations++;
         stackWrites++;
         forked.commit().catch((error: unknown) => { console.error("[Svelte router] a prepared navigation failed to commit", error); });
       } else {
         // Not ready, or something changed since: the navigation is made from the stacks as they are now.
         forked?.discard();
-        navigate(href, navigation);
+        navigateRaw(href, navigation);
       }
       forked = undefined;
     }
@@ -588,17 +684,22 @@ function createStore(tree: StackNode) {
       // A task later: what the touch itself changed (a pressed state) reaches the screen before the JavaScript thread renders a screen.
       await new Promise<void>((done) => setTimeout(done, 0));
       if (disposed || settled || superseded || navigations !== base || !routes.every((route) => { const slot = slots.get(route); return slot !== undefined && "modules" in slot; })) return resolveReady(false);
+      if (asyncUnavailable) return resolveReady(false);
       try {
         const before = navigations;
         const writes = stackWrites;
-        try { forked = fork(() => navigate(href, navigation)); } finally { navigations = before; stackWrites = writes; }
+        try { forked = fork(() => navigateRaw(href, navigation)); } finally { navigations = before; stackWrites = writes; }
         writesAtFork = writes;
         resolveReady(true);
       } catch (error) {
-        if (!(error instanceof Error && error.message.includes("experimental_async_required"))) console.error("[Svelte router] a navigation could not be prepared", error);
-        else if (!warnedAsync) {
-          warnedAsync = true;
-          console.warn("[Svelte router] prepare() needs Svelte's async mode, which the app has not turned on (withExpoSvelte(config, { async: true }), see REFERENCE.md, Router: prepare); navigations are made when committed, as goto does");
+        if (error instanceof Error && error.message.includes("experimental_async_required")) {
+          asyncUnavailable = true;
+          if (!quiet && !warnedAsync) {
+            warnedAsync = true;
+            console.warn("[Svelte router] prepare() needs Svelte's async mode, which the app has not turned on (withExpoSvelte(config, { async: true }), see REFERENCE.md, Router: prepare); navigations are made when committed, as goto does");
+          }
+        } else {
+          console.error("[Svelte router] a navigation could not be prepared", error);
         }
         resolveReady(false);
       }
@@ -606,10 +707,25 @@ function createStore(tree: StackNode) {
     return { ready, commit, discard };
   }
 
+  /** Touch-down auto-prepare invoked by `host.ts` (`onPressIn` on `<a href>` / `<Pressable href>`). Fail-safe on unknown hrefs. */
+  function prepareLink(href: string): void {
+    if (disposed || !resolve(tree, href)) return;
+    try {
+      autoPrepared = { href, handle: prepare(href, {}, true) };
+    } catch {
+      autoPrepared = undefined;
+    }
+  }
+  function discardLink(href: string): void {
+    if (autoPrepared && autoPrepared.href === href) autoPrepared.handle.discard();
+  }
+
   return {
     tree, root, load, preload, modules, loading, snapshot: () => snapshot(root), state: (): NavigationState => ({ stack: snapshot(root), launch: launched }), resolved,
     navigate,
     prepare,
+    prepareLink,
+    discardLink,
     /**
      * Puts the first screen on the root stack (it loads when it renders, not here), from a saved state when there is one. Returns why the saved state was
      * refused (the app starts from `initial` then), or undefined when there was none or it was used.
@@ -728,7 +844,7 @@ function makeRouter({ store, node, scope, above, navigator, active, entry }: Spe
       for (let above = bindings.get(router)?.above; above; above = bindings.get(above)?.above) stacks.push(bindings.get(above)?.stack);
       const top = stacks.find((candidate) => candidate && candidate.entries.length > 1);
       if (!top) return false;
-      top.set(top.entries.slice(0, -1));
+      top.set(top.entries.slice(0, -1), undefined, true);
       return true;
     },
     replaceBase(href) {
@@ -738,6 +854,10 @@ function makeRouter({ store, node, scope, above, navigator, active, entry }: Spe
     openURL(href, navigation) { return store.openURL(router, href, navigation); },
     dismissed(key) { stack?.dismissed(key); },
     exited(key) { stack?.exited(key); },
+    trimKeepAlive() {
+      stack?.trimKeepAlive();
+      if (tabs) for (const pane of tabs.panes.values()) pane.trimKeepAlive();
+    },
   };
   bindings.set(router, { store, stack, tabs, above: above?.router, entry, inner: [] });
   setContext(contextKey, { router, scope, parent: above } satisfies RouterContext);
@@ -775,7 +895,9 @@ export function connectHost(router: Router): () => void {
   binding.store.openLaunchURL(router).catch((error: unknown) => { console.error("[Svelte router] the launch link could not be read", error); });
   // Remote functions follow a server `redirect()` through this router and send its current URL as the page's (`remote/link.ts`).
   const linked = linkRouter(router);
-  return () => { back.remove(); links.remove(); linked(); binding.store.markShown(false); };
+  const linkSink = { prepare: (href: string) => { if (router.active()) binding.store.prepareLink(href); }, discard: (href: string) => { binding.store.discardLink(href); } };
+  setLinkPrepareSink(linkSink);
+  return () => { back.remove(); links.remove(); linked(); setLinkPrepareSink(null); binding.store.markShown(false); };
 }
 
 /** How long the platform gets to answer for the launch link before the app starts as if it had none (an answer that comes later is still opened, see `readLaunch`). */
@@ -813,7 +935,7 @@ export function createRouter(tree: StackNode, initial = "/", options: RouterScop
   }
   const above = getContext<RouterContext | undefined>(contextKey);
   const scope = options.scope ?? (above ? undefined : "root");
-  const store = createStore(tree);
+  const store = createStore(tree, options.keepAlive ?? 0);
   onDestroy(store.dispose);
   // A surface that stops and another that starts (a development remount, a recreated Android Activity) hand the previous
   // router's navigation state over, so neither sends the app back to its first screen. The root router takes the state the

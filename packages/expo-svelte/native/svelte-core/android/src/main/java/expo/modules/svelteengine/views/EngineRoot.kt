@@ -12,6 +12,8 @@ import expo.modules.svelteengine.ClaimArbiter
 import expo.modules.svelteengine.ClaimOutcome
 import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NativePressTracker
+import expo.modules.svelteengine.StartupChrome
+import expo.modules.svelteengine.StartupChromeRules
 import expo.modules.svelteengine.SvelteEngineNative
 import expo.modules.svelteengine.TextHitRules
 
@@ -99,6 +101,21 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private var lastTime = 0.0
 
   private val layers = ArrayList<ModalLayer>(2)
+  /** Native first-frame chrome shell shown before Hermes finishes its first commit; removed atomically on mount. */
+  private var startupShell: View? = null
+
+  internal fun showStartupChrome(spec: StartupChromeRules.Spec?) {
+    if (startupShell != null || spec == null) return
+    val view = StartupChrome.buildShellView(context, spec)
+    startupShell = view
+    addView(view)
+  }
+
+  internal fun dismissStartupChrome() {
+    val view = startupShell ?: return
+    startupShell = null
+    removeView(view)
+  }
 
   private var onEngine = false
   /** Set when a native scroll took the gesture over: JavaScript got its cancel and hears nothing more until the next DOWN. */

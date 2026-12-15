@@ -98,7 +98,7 @@ export type TabHandle = { readonly key: string; readonly selected: boolean };
  * What `createRouter` takes to keep one stack per tab: the router answers `useRouter(scope)`, and handles back and links only while `active()`.
  * `restore` is for the root router: the state a process that died left (`parseNavigation(initialProps.navigation)`), adopted unless a stopped surface left a fresher one.
  */
-export type RouterScopeOptions = { scope?: string; active?: () => boolean; restore?: NavigationState };
+export type RouterScopeOptions = { scope?: string; active?: () => boolean; restore?: NavigationState; keepAlive?: number };
 
 // Layout constants shared by the encoders, the components and both native sides (dp on Android, pt on iOS).
 export type NavigationPlatform = "android" | "ios";

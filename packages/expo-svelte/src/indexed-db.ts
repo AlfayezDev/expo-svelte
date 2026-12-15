@@ -6,7 +6,6 @@
  * opens a database pays zero boot cost and never loads MMKV.
  */
 import type { MMKV } from "react-native-mmkv";
-import { mark } from "./boot-marks.ts";
 
 /** Raw binary key-value backend for one logical store (MMKV instance on native, `Map` in tests). */
 export interface IndexedDBStoreBackend {
@@ -804,16 +803,11 @@ export function mmkvIndexedDBBackend(): IndexedDBBackend {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on first indexedDB access
   const { createMMKV } = require("react-native-mmkv") as typeof import("react-native-mmkv");
   const instances = new Map<string, MMKV>();
-  let marked = false;
   const getInstance = (id: string): MMKV => {
     let inst = instances.get(id);
     if (!inst) {
       inst = createMMKV({ id });
       instances.set(id, inst);
-      if (!marked) {
-        marked = true;
-        mark("idb-mmkv");
-      }
     }
     return inst;
   };
@@ -964,10 +958,16 @@ export function createIndexedDB(backend: IndexedDBBackend): IDBFactory {
   } as IDBFactory;
 }
 
-/** Lazy factory for `globalThis.indexedDB`: instantiates the MMKV backend on first read. */
+/**
+ * Lazy factory for `globalThis.indexedDB`: verifies `react-native-mmkv` is present without opening any
+ * MMKV file or calling `getAllKeys()` synchronously during boot. Actual MMKV instances are created
+ * lazily inside async `open()` / `deleteDatabase()` / `databases()` tasks.
+ */
 export function loadIndexedDB(): IDBFactory {
-  const backend = mmkvIndexedDBBackend();
-  // Touch the meta store now so a binary without react-native-mmkv throws cleanly on probe (`defineLazyGlobal` returns undefined).
-  backend.openStore(META_STORE_ID).keys();
-  return createIndexedDB(backend);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy probe on first indexedDB access
+  const mod = require("react-native-mmkv") as { createMMKV?: unknown };
+  if (typeof mod?.createMMKV !== "function") {
+    throw new Error("react-native-mmkv is not available for indexedDB");
+  }
+  return createIndexedDB(mmkvIndexedDBBackend());
 }

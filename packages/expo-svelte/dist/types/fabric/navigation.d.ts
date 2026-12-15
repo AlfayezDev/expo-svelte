@@ -86,6 +86,7 @@ export type RouterScopeOptions = {
     scope?: string;
     active?: () => boolean;
     restore?: NavigationState;
+    keepAlive?: number;
 };
 export type NavigationPlatform = "android" | "ios";
 /** Bar height without the status bar inset: Material app bar height, UIKit navigation bar height. */

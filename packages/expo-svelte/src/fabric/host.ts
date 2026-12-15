@@ -14,9 +14,10 @@ import { onFirstCommit } from "../updates/launch.ts";
 import { resolveAssetSource, Platform, pixelRatio, appearance } from "./deps-rn.ts";
 import { styleValue, textColor, type Scheme } from "../system-colors.ts";
 import { stateStylesOf } from "../classes.ts";
-import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, viewConfigFor } from "./view-configs.ts";
+import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, parseColorArgb, viewConfigFor } from "./view-configs.ts";
 import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
 import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
+import { getLinkPrepareSink, setMountBooster } from "../router-hooks.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
@@ -314,8 +315,62 @@ let engineModule: (EngineAnimatorHost & {
   scrollDrive?: (scrollTag: number, targetTag: number, op: string, args: unknown[]) => boolean;
   registerForeign?: (name: string) => boolean;
   saveNavigation?: (json: string) => void;
+  saveStartupChrome?: (encoded: string | null) => boolean;
+  boostMount?: () => boolean;
   finishing?: () => boolean;
 }) | null = null;
+
+/** Compact native first-frame chrome manifest painted while Hermes boots on the next cold start. */
+export type StartupChromeManifest = {
+  bgColor?: string | number;
+  headerBg?: string | number;
+  headerTextColor?: string | number;
+  headerHeightDp?: number;
+  headerTitle?: string;
+  tabBg?: string | number;
+  tabCount?: number;
+  activeTab?: number;
+  tabHeightDp?: number;
+  isRtl?: boolean;
+};
+
+/** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */
+export function encodeStartupChrome(manifest: StartupChromeManifest | null): string | null {
+  if (!manifest) return null;
+  const bg = manifest.bgColor !== undefined ? parseColorArgb(manifest.bgColor) : 0;
+  const hbg = manifest.headerBg !== undefined ? parseColorArgb(manifest.headerBg) : 0;
+  const hfg = manifest.headerTextColor !== undefined ? parseColorArgb(manifest.headerTextColor) : 0;
+  const hh = Math.max(0, Math.min(160, Math.round(manifest.headerHeightDp ?? 0)));
+  const ht = (manifest.headerTitle ?? "").replace(/[\r\n\0]/g, "").slice(0, 80);
+  const tbg = manifest.tabBg !== undefined ? parseColorArgb(manifest.tabBg) : 0;
+  const tc = Math.max(0, Math.min(8, Math.round(manifest.tabCount ?? 0)));
+  const ta = tc > 0 ? Math.max(0, Math.min(tc - 1, Math.round(manifest.activeTab ?? 0))) : 0;
+  const th = Math.max(0, Math.min(160, Math.round(manifest.tabHeightDp ?? 0)));
+  if (((bg >>> 24) & 0xff) === 0 && hh === 0 && tc === 0) return null;
+  const lines = [
+    "v=1",
+    `bg=${bg}`,
+    `hbg=${hbg}`,
+    `hfg=${hfg}`,
+    `hh=${hh}`,
+    ...(ht ? [`ht=${ht}`] : []),
+    `tbg=${tbg}`,
+    `tc=${tc}`,
+    `ta=${ta}`,
+    `th=${th}`,
+    `rtl=${manifest.isRtl ? 1 : 0}`,
+  ];
+  return lines.join("\n");
+}
+
+/** Saves (or clears when `null`) the native startup chrome shell shown while Hermes boots. */
+export function saveStartupChrome(manifest: StartupChromeManifest | null): boolean {
+  const encoded = encodeStartupChrome(manifest);
+  const mod = engineModule ?? (probeEngine() as typeof engineModule);
+  if (mod?.saveStartupChrome) return mod.saveStartupChrome(encoded);
+  const nav = navigationModule() as { saveStartupChrome?: (encoded: string | null) => boolean } | null;
+  return nav?.saveStartupChrome?.(encoded) ?? false;
+}
 /** Latest displayed props for nodes whose paint-only updates bypassed Fabric (`F_VISUAL_AHEAD`); `State.props` always stays equal to Fabric's committed ShadowNode. */
 const visualAhead = new WeakMap<State, Record<string, unknown>>();
 type NativeInteractiveEntry = { active: Int32Array | null; focus: Int32Array | null; focusActive: Int32Array | null; disabled: boolean };
@@ -1912,10 +1967,21 @@ function pressabilityFor(node: NativeNode): ResponderHandlers | undefined {
         userPressChange?.(pressed);
       }
     : userPressChange;
+  const rawHrefVal = node.peekProps().href;
+  const rawHref = typeof rawHrefVal === "string" && rawHrefVal.startsWith("/") ? rawHrefVal : null;
+  const userPressIn = handlers.onPressIn;
+  const userPressOut = handlers.onPressOut;
+  const linkSink = rawHref ? getLinkPrepareSink() : null;
+  const onPressIn = rawHref && linkSink
+    ? (ev: Parameters<Handler>[0]) => { getLinkPrepareSink()?.prepare(rawHref); userPressIn?.(ev); }
+    : userPressIn;
+  const onPressOut = rawHref && linkSink
+    ? (ev: Parameters<Handler>[0]) => { getLinkPrepareSink()?.discard(rawHref); userPressOut?.(ev); }
+    : userPressOut;
   press.configure({
     ...(props as PressabilityConfig),
     pressRectOffset: pressRectOffset ?? pressRetentionOffset,
-    onPress: handlers.onPress, onPressIn: handlers.onPressIn, onPressOut: handlers.onPressOut, onPressMove: handlers.onPressMove, onLongPress: handlers.onLongPress,
+    onPress: handlers.onPress, onPressIn, onPressOut, onPressMove: handlers.onPressMove, onLongPress: handlers.onLongPress,
     onPressChange,
   });
   return press.getEventHandlers();
@@ -2197,6 +2263,7 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
     engineInstalled = engine ? engine.install(reanimatedAtInstall) : false;
     engineModule = engine as typeof engineModule;
     setEngineAnimatorHost(engineInstalled ? engineModule : null);
+    setMountBooster(engineInstalled && engineModule?.boostMount ? () => { engineModule?.boostMount?.(); } : null);
     // Now, when Reanimated is already loaded (a load that came before the engine did); at the load otherwise, whoever makes it.
     onReanimatedLoaded(announceReanimated);
     const published = (globalThis as { __svelteFabric?: { engine: boolean } }).__svelteFabric;

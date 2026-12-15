@@ -60,13 +60,14 @@
 
 <!-- A written element, not `<Host name="native-stack">`: the screens render inside it, and the children of a `<svelte:element>` that render with it lose their `animate:` (`Host.svelte`). -->
 <native-stack nativeProps={{ style: { flex: 1 } }}>
-  {#each router.screens as { entry, canGoBack, leaving } (entry.key)}
+  {#each router.screens as { entry, canGoBack, leaving, parked } (entry.key)}
     {#if shown(entry, leaving)}
     <Screen
       {...stack?.defaults}
       presentation={entry.presentation}
       {canGoBack}
-      activityState={leaving ? 0 : 2}
+      activityState={leaving ? 0 : parked ? 1 : 2}
+      style={parked ? [stack?.defaults?.style, { display: "none" }] : stack?.defaults?.style}
       animation={entry.presentation === "push" ? stack?.defaults.animation ?? "default" : "default"}
       onDismiss={() => router.dismissed(entry.key)}
       onExited={() => router.exited(entry.key)}

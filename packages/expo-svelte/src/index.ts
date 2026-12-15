@@ -30,7 +30,7 @@ export {
   type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection,
 } from "./direction.ts";
 export { windowSize } from "./window-size.ts";
-export type { HostHandle } from "./fabric/host.ts";
+export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
 export type {
   BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions,
   ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions,

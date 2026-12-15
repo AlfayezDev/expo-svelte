@@ -14,11 +14,12 @@ export type NativeLocation = {
     /** The state of the navigator this entry is the screen of (navigator routes only); it lives and dies with the entry. */
     navigator?: NavigatorState;
 };
-/** One screen of a router's native stack: a live entry, or a popped one the stack is still taking away (`leaving`). */
+/** One screen of a router's native stack: a live entry, a popped one still leaving (`leaving`), or a keep-alive screen parked off-screen (`parked`). */
 export type RouterScreen = {
     entry: NativeLocation;
     canGoBack: boolean;
     leaving: boolean;
+    parked?: boolean;
 };
 /**
  * A navigation that is being got ready (`Router.prepare`). `commit()` does the navigation `goto(href, navigation)` does: when the screen was rendered in time and nothing has changed in the
@@ -88,8 +89,10 @@ export interface Router {
     openURL(href: string, navigation?: NavigateOptions): boolean;
     /** The user dismissed the screen natively (after its transition): it and the ones above it are dropped at once. */
     dismissed(key: number): void;
-    /** The native stack finished taking a popped screen away: its page unmounts now. */
+    /** The native stack finished taking a popped screen away: its page unmounts now (or parks into the LRU keep-alive pool when enabled). */
     exited(key: number): void;
+    /** Evicts all parked keep-alive screens in this navigator (and its children) immediately to reclaim memory. */
+    trimKeepAlive(): void;
 }
 type StackState = ReturnType<typeof createStack>;
 type TabsState = {
@@ -102,29 +105,25 @@ type NavigatorState = {
     kind: "stack";
     stack: StackState;
 } | TabsState;
-/**
- * The native stack of one navigator. A popped entry stays in it, inactive, until the stack reports that its exit transition
- * ended (SPEC.md "Screen exit"), so the unmount of the page (the whole subtree) is not part of the transition's frames.
- * Platforms whose stack animates a removal itself (`EXIT_REPORTED` false) drop the entry at once. `screens` is what the router
- * renders: the entries and the ones on their way out, each at the place it had, so nothing moves in the native stack when one leaves.
- * A screen can go back when another is below it, or when `baseBack` says the first one can: a nested stack navigator's first
- * screen goes back by popping its own screen from the stack above (a pane's base does not).
- */
-declare function createStack(reportsExit: boolean, initial?: readonly NativeLocation[], baseBack?: boolean): {
+declare function createStack(reportsExit: boolean, initial?: readonly NativeLocation[], baseBack?: boolean, keepAliveLimit?: number): {
     /** Whether the first screen of this stack can go back. */
     readonly baseBack: boolean;
     /** The live stack, bottom first: what `back`, `goto` and `current` work on. */
     readonly entries: readonly NativeLocation[];
     readonly screens: readonly RouterScreen[];
-    /** Makes `next` the live stack. `retire` keeps what it removes on screen until it reports its exit; the user's own dismissal has happened natively already (no `retire`). */
-    set(next: readonly NativeLocation[], retire?: boolean): void;
+    /** Reclaims a previously parked keep-alive entry matching `href`, preserving its `entry.key` and mounted component state. */
+    takeParked(href: string): NativeLocation | undefined;
+    /** Drops all parked keep-alive screens immediately (e.g. on reset or memory trim). */
+    trimKeepAlive(): void;
+    /** Makes `next` the live stack. `retire` keeps what it removes on screen until it reports its exit; `park` retains popped push screens in the bounded keep-alive pool. */
+    set(next: readonly NativeLocation[], retire?: boolean, park?: boolean): void;
     /** Whether the first screen of this stack can go back changed: its own screen moved in the stack above (see `set`). */
     setBaseBack(value: boolean): void;
-    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once. */
+    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). */
     dismissed(key: number): void;
     /** The stack is not on screen (its `<Router>` unmounted): the screens still leaving have no native stack to report their exit, so they go at once. */
     dropLeaving(): void;
-    /** The native stack finished taking a popped screen away: its page unmounts now. */
+    /** The native stack finished taking a popped screen away: its page unmounts now, or transitions to parked keep-alive. */
     exited(key: number): void;
     /** The stack's component is gone: its exit timer and those of the navigators it still holds stop. */
     dispose(): void;

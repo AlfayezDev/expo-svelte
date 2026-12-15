@@ -175,6 +175,21 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     handler.post { if (root.isAttachedToWindow && root.windowVisibility == View.VISIBLE) boost.begin() }
   }
 
+  /** Frame-0 big-core boost triggered ahead of a forward navigation or touch-down screen push. Any thread. */
+  fun boostNow() {
+    if (!lab.animatedBoost) return
+    handler.post { if (root.isAttachedToWindow && root.windowVisibility == View.VISIBLE) boost.begin() }
+  }
+
+  private var firstMountApplied = false
+
+  /** Displays the persisted native startup chrome shell while Hermes boots, until the first Fabric commit arrives. Main thread only. */
+  fun maybeShowStartupChrome() {
+    if (firstMountApplied) return
+    val spec = StartupChrome.load(appContext)
+    if (StartupChromeRules.shouldShow(spec, firstMountApplied)) root.showStartupChrome(spec)
+  }
+
   /** The mounted view for a React tag (main thread only), or null. Used by Commands. */
   fun viewFor(tag: Int): View? = registry.get(tag)
 
@@ -466,6 +481,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   private fun apply(surfaceId: Int, ops: IntArray, strings: Array<String>, objects: Array<Any?>) {
+    if (!firstMountApplied) {
+      firstMountApplied = true
+      root.dismissStartupChrome()
+    }
     if (pool.hasHeld) pool.sweep()
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
     Trace.beginSection("SvelteEngine.mount")

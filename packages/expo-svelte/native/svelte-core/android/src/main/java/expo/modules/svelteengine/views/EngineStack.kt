@@ -411,7 +411,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     val out = ArrayList<EngineScreen>(childCount)
     for (i in 0 until childCount) {
       val s = getChildAt(i) as? EngineScreen ?: continue
-      if (!s.leaving) out.add(s)
+      if (!s.leaving && !(s.displayNone && s.activityState == 1)) out.add(s)
     }
     return out
   }
