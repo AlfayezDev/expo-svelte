@@ -13,7 +13,12 @@ import { type Spec } from "./keyframes.js";
 import type { HostHandle } from "./host.js";
 export type EngineAnimEasing = "linear" | "cubicOut" | "cubicInOut" | "quadOut";
 export type EngineAnimatorHost = {
-    engineAnimate?: (id: number, tag: number, delayMs: number, durationMs: number, fill: number, easing: number, trackMask: number, frames: number, opacities: number[] | null, transforms: number[] | null, bgs: number[] | null, radii: number[] | null, borderColors: number[] | null) => boolean;
+    /**
+     * Starts a native UI-thread animation packed into 5 positional arguments (Expo Modules DSL max arity is 8):
+     * `timing = [delayMs, durationMs]`, `meta = [fill, easing, trackMask, frames]`,
+     * `tracks = [opacities, transforms, bgs, radii, borderColors]`.
+     */
+    engineAnimate?: (id: number, tag: number, timing: [number, number], meta: [number, number, number, number], tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null]) => boolean;
     engineCancelAnim?: (id: number, tag: number) => boolean;
     engineArmFlip?: (tag: number, durationMs: number, easing: number) => boolean;
     addListener?: (event: string, listener: (payload: {

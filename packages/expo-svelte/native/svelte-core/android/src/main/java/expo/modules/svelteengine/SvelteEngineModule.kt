@@ -200,22 +200,38 @@ class SvelteEngineModule : Module() {
     }
 
     // Starts a UI-thread paint-only animation on `EngineAnimator` in causal transaction order (zero Reanimated startup, zero Fabric clone).
-    Function("engineAnimate") { id: Int, tag: Int, delayMs: Double, durationMs: Double, fill: Int, easing: Int, trackMask: Int, frames: Int, opacities: List<Double>?, transforms: List<Double>?, bgs: List<Int>?, radii: List<Double>?, borderColors: List<Int>? ->
+    // Packed into 5 positional arguments (Expo Modules DSL max arity is 8):
+    //   timing = [delayMs, durationMs], meta = [fill, easing, trackMask, frames],
+    //   tracks = [opacities, transforms, bgs, radii, borderColors].
+    Function("engineAnimate") { id: Int, tag: Int, timing: List<Double>, meta: List<Int>, tracks: List<Any?> ->
       val manager = mountingManager ?: return@Function false
+      if (timing.size < 2 || meta.size < 4) return@Function false
+      fun floatListAt(index: Int): FloatArray? {
+        val raw = tracks.getOrNull(index) as? List<*> ?: return null
+        val out = FloatArray(raw.size)
+        for (i in raw.indices) out[i] = (raw[i] as? Number)?.toFloat() ?: return null
+        return out
+      }
+      fun intListAt(index: Int): IntArray? {
+        val raw = tracks.getOrNull(index) as? List<*> ?: return null
+        val out = IntArray(raw.size)
+        for (i in raw.indices) out[i] = (raw[i] as? Number)?.toInt() ?: return null
+        return out
+      }
       val spec = AnimTrackSpec(
         id = id,
         tag = tag,
-        delayMs = delayMs.toFloat(),
-        durationMs = durationMs.toFloat(),
-        fill = fill,
-        easing = easing,
-        trackMask = trackMask,
-        frames = frames,
-        opacities = opacities?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
-        transforms = transforms?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
-        bgs = bgs?.toIntArray(),
-        radii = radii?.let { list -> FloatArray(list.size) { list[it].toFloat() } },
-        borderColors = borderColors?.toIntArray(),
+        delayMs = timing[0].toFloat(),
+        durationMs = timing[1].toFloat(),
+        fill = meta[0],
+        easing = meta[1],
+        trackMask = meta[2],
+        frames = meta[3],
+        opacities = floatListAt(0),
+        transforms = floatListAt(1),
+        bgs = intListAt(2),
+        radii = floatListAt(3),
+        borderColors = intListAt(4),
       )
       if (!AnimRules.validSpec(spec)) return@Function false
       manager.submitAnimStart(spec)

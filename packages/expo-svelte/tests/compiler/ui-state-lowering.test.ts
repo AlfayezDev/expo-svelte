@@ -169,17 +169,13 @@ describe("Phase 5: End-to-end mounted lowered uiState / ScrollDrive / KeyboardDr
       engineAnimate: (
         id: number,
         tag: number,
-        _delayMs: number,
-        durationMs: number,
-        _fill: number,
-        _easing: number,
-        trackMask: number,
-        frames: number,
-        opacities: number[] | null,
-        _transforms: number[] | null,
-        _bgs: number[] | null,
-        radii: number[] | null,
+        timing: [number, number],
+        meta: [number, number, number, number],
+        tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
       ) => {
+        const [, durationMs] = timing;
+        const [, , trackMask, frames] = meta;
+        const [opacities, , , radii] = tracks;
         animStarts.push({ id, tag, durationMs, trackMask, frames, opacities, radii });
         return true;
       },

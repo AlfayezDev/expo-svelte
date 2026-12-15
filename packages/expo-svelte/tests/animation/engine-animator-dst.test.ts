@@ -86,15 +86,13 @@ describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
       engineAnimate: (
         id: number,
         tag: number,
-        delayMs: number,
-        durationMs: number,
-        fill: number,
-        _easing: number,
-        trackMask: number,
-        _frames: number,
-        opacities: number[] | null,
-        transforms: number[] | null,
+        timing: [number, number],
+        meta: [number, number, number, number],
+        tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
       ) => {
+        const [delayMs, durationMs] = timing;
+        const [fill, , trackMask] = meta;
+        const [opacities, transforms] = tracks;
         animStarts.push({ id, tag, delayMs, durationMs, fill, trackMask, transforms, opacities });
         return true;
       },

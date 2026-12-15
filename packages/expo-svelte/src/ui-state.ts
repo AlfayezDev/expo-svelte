@@ -78,17 +78,9 @@ type NativeVisualModule = {
   engineAnimate?: (
     id: number,
     tag: number,
-    delayMs: number,
-    durationMs: number,
-    fill: number,
-    easing: number,
-    trackMask: number,
-    frames: number,
-    opacities: number[] | null,
-    transforms: number[] | null,
-    bgs: number[] | null,
-    radii: number[] | null,
-    borderColors: number[] | null,
+    timing: [number, number],
+    meta: [number, number, number, number],
+    tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
   ) => boolean;
 };
 
@@ -279,8 +271,11 @@ function tryAnimateProperty(
   }
 
   return mod.engineAnimate(
-    id, targetTag, options.delay, options.duration, FILL_FORWARDS, easingId,
-    trackMask, frames, opacities, transforms, bgs, radii, borderColors,
+    id,
+    targetTag,
+    [options.delay, options.duration],
+    [FILL_FORWARDS, easingId, trackMask, frames],
+    [opacities, transforms, bgs, radii, borderColors],
   );
 }
 
