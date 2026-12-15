@@ -147,6 +147,7 @@ type Binding = {
   registerEventHandler(handler: (target: unknown, type: string, nativeEvent: object) => void): void;
   measure?(node: FabricNode, callback: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void): void;
   measureInWindow?(node: FabricNode, callback: (x: number, y: number, width: number, height: number) => void): void;
+  measureLayout?(node: FabricNode, relativeTo: FabricNode, onFail: () => void, onSuccess: (x: number, y: number, width: number, height: number) => void): void;
   /** React Native's synchronous layout read of the committed tree: `[x, y, width, height]` in the window, `undefined` when the surface has no revision. */
   getBoundingClientRect?(node: FabricNode, includeTransform: boolean): readonly number[] | undefined;
   dispatchCommand?(node: FabricNode, name: string, args: unknown[]): void;
@@ -155,8 +156,14 @@ type Binding = {
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
   readonly tag: number;
+  /** React Native public-instance tag alias for `findNodeHandle` interoperability. */
+  readonly _nativeTag?: number;
+  /** React Native Fabric internal-instance shape for Reanimated `getShadowNodeWrapperFromRef`. */
+  readonly _internalInstanceHandle?: { readonly stateNode: { readonly node: object | null } };
   measure(callback: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void): void;
   measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
+  measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
+  getBoundingClientRect?(): DOMRectReadOnly;
   dispatchCommand(name: string, args?: unknown[]): void;
   /**
    * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -478,6 +485,11 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
   const handle = Object.create(handlePrototype) as HostHandle;
   // The tag is the element's now, not the one it had when the handle was made: an element that is made again (`remake`) has another, and the handle it gave out still reaches it.
   Object.defineProperty(handle, "tag", { get: () => current.tag, enumerable: true });
+  Object.defineProperty(handle, "_nativeTag", { get: () => current.tag, enumerable: false });
+  Object.defineProperty(handle, "_internalInstanceHandle", {
+    get: () => ({ stateNode: { node: current.node } }),
+    enumerable: false,
+  });
   return Object.assign(handle, {
     position: () => {
       const path: number[] = [];
@@ -490,6 +502,29 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     },
     measure: (callback: Parameters<HostHandle["measure"]>[0]) => { later(() => { if (current.node) binding?.measure?.(current.node, callback); }); },
     measureInWindow: (callback: Parameters<HostHandle["measureInWindow"]>[0]) => { later(() => { if (current.node) binding?.measureInWindow?.(current.node, callback); }); },
+    measureLayout: (relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void) => {
+      later(() => {
+        const fail = onFail ?? (() => {});
+        const targetNode = (relativeTo as { _internalInstanceHandle?: { stateNode?: { node?: FabricNode | null } } } | null)?.
+          _internalInstanceHandle?.stateNode?.node ?? null;
+        if (current.node && targetNode && binding?.measureLayout) {
+          binding.measureLayout(current.node, targetNode, fail, onSuccess);
+          return;
+        }
+        if (current.node && binding?.measureInWindow) {
+          binding.measureInWindow(current.node, (x, y, width, height) => {
+            if (targetNode && binding?.measureInWindow) {
+              binding.measureInWindow(targetNode, (rx, ry) => onSuccess(x - rx, y - ry, width, height));
+            } else {
+              onSuccess(x, y, width, height);
+            }
+          });
+          return;
+        }
+        fail();
+      });
+    },
+    getBoundingClientRect: () => node ? node.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, toJSON: () => ({}) } as DOMRectReadOnly,
     // Engine views take their commands from the engine; a foreign view's view is React Native's, so its commands go through Fabric.
     dispatchCommand: (name: string, args: unknown[] = []) => {
       later(() => {
@@ -746,6 +781,10 @@ function markInheritors(node: NativeNode): boolean {
       continue;
     }
     if (child.kind !== "element") continue;
+    if (child.name === "native-slot") {
+      if (markInheritors(child)) found = true;
+      continue;
+    }
     const own = stateOf(child);
     if (!own) continue;
     if (own.html) {
@@ -995,18 +1034,23 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   const childrenHost = (parent: FabricNode) => {
     // Not a marked view and not a run: each child is built in place, with no line to gather (a list of 300 rows of host tags pays nothing for HTML elements).
     if (!view && only === undefined) {
-      for (let child = node.firstChild; child; child = child.nextSibling) {
+      const visitDirect = (child: NativeNode) => {
+        if (child.kind === "element" && child.name === "native-slot") {
+          for (let inner = child.firstChild; inner; inner = inner.nextSibling) visitDirect(inner);
+          return;
+        }
         if (textMode && child.kind === "text" && text) {
-          if (child === lone || child.textValue === "") continue; // the text of `lone` is the `content` above
+          if (child === lone || child.textValue === "") return; // the text of `lone` is the `content` above
           binding.appendChild(parent, buildSpan(child, rootTag, text));
-          continue;
+          return;
         }
         const handle = build(child, rootTag, isText(node), foreign, undefined, edges);
-        if (!handle) continue;
+        if (!handle) return;
         const t0 = profile ? now() : 0;
         binding.appendChild(parent, handle);
         if (profile) stats.appendMs += now() - t0;
-      }
+      };
+      for (let child = node.firstChild; child; child = child.nextSibling) visitDirect(child);
       return;
     }
     // The children are the nodes of a run, for the text built for one, and otherwise what is linked in the node.
@@ -1024,6 +1068,10 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
       append(buildRun(node, members, rootTag, foreign));
     };
     const visit = (child: NativeNode) => {
+      if (child.kind === "element" && child.name === "native-slot") {
+        for (let inner = child.firstChild; inner; inner = inner.nextSibling) visit(inner);
+        return;
+      }
       if (textMode && child.kind === "text" && text) {
         if (child === lone || child.textValue === "") return; // the text of `lone` is the `content` above
         binding.appendChild(parent, buildSpan(child, rootTag, text));
@@ -1207,10 +1255,11 @@ function onInvalidate(node: NativeNode, reason: Invalidation): void {
     else current.propsDirty = true;
   } else if (!node.surfaceRoot) {
     // Not built yet. Under a parent that is not built either (a subtree Svelte is still putting together) there is nothing to mark: the
-    // change that attaches the subtree is reported on the parent it is attached to. Under a built parent it may matter (the lone string
-    // of a span is read by its parent without being a node of its own), and a surface's root has no state of its own and must be heard.
-    const parent = node.parent;
-    if (parent === null || stateOf(parent) === null) return;
+    // change that attaches the subtree is reported on the parent it is attached to. Transparent `native-slot` containers carry no state of
+    // their own, so walk past them to the nearest real host parent.
+    let parent = node.parent;
+    while (parent && parent.name === "native-slot") parent = parent.parent;
+    if (parent === null || (!parent.surfaceRoot && stateOf(parent) === null)) return;
   }
   if (reason === "children") childrenInvalidated = true;
   if (reason !== "animation") layoutPending = true;
@@ -1298,10 +1347,15 @@ function commit(): void {
   dirty.clear();
   for (const root of roots.values()) {
     const set = binding.createChildSet(root.rootTag);
-    for (let child = root.node.firstChild; child; child = child.nextSibling) {
+    const appendRootChild = (child: NativeNode) => {
+      if (child.kind === "element" && child.name === "native-slot") {
+        for (let inner = child.firstChild; inner; inner = inner.nextSibling) appendRootChild(inner);
+        return;
+      }
       const handle = build(child, root.rootTag, false);
       if (handle) binding.appendChildToSet(set, handle);
-    }
+    };
+    for (let child = root.node.firstChild; child; child = child.nextSibling) appendRootChild(child);
     const t0 = profile ? now() : 0;
     binding.completeRoot(root.rootTag, set);
     if (profile) stats.completeMs += now() - t0;
@@ -1626,6 +1680,26 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   // React Native's Java mounting never reports content for engine surfaces, so Expo's splash screen would wait forever.
   if (engineInstalled) requireOptionalNativeModule<{ hide: () => void }>("ExpoSplashScreen")?.hide();
   return instance;
+}
+
+/**
+ * Returns (creating `State` if needed) a live `HostHandle` for a host `NativeNode`.
+ * Used by `expo-svelte/react` to satisfy React `ref` (`getPublicInstance`) with the same deferred-until-committed handle as Svelte refs.
+ */
+export function hostHandleFor(node: NativeNode): HostHandle {
+  const existing = stateOf(node);
+  if (existing) return handleFor(existing, node);
+  const entry = viewNames[node.name];
+  let viewName = node.name;
+  if (entry !== undefined) {
+    try {
+      viewName = typeof entry === "function" ? entry(node.peekProps() as Record<string, unknown>) : entry;
+    } catch {
+      viewName = node.name;
+    }
+  }
+  if (node.name === "native-foreign" && viewName !== "native-foreign") registerForeign(viewName);
+  return handleFor(state(node, viewName), node);
 }
 
 export function stopSurface(rootTag: number): void {

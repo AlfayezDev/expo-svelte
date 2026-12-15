@@ -223,5 +223,7 @@ declare module "svelte/elements" {
     "native-foreign": NativeForeignProps;
     /** Draws nothing and has no native view: a place in the tree. Its `ref` gets a handle whose `position()` says where it is among its siblings (react-native-svg's `Stop` and `FeMergeNode`). */
     "native-anchor": { ref?: HostRef };
+    /** Transparent structural grouping node: has no native view or Yoga box; its children are flattened directly into the parent Fabric node (`expo-svelte/react`). */
+    "native-slot": { style?: string; "data-expo-svelte-react"?: string; children?: unknown };
   }
 }

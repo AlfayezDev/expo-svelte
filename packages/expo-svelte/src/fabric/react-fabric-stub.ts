@@ -1,4 +1,4 @@
-/** Replaces React Native's `ReactFabric` renderer for Reanimated on the Fabric entry: no React tree, so no host instances to find. */
-export const findHostInstance_DEPRECATED = (): null => null;
-export const findNodeHandle = (): null => null;
+/** Replaces React Native's `ReactFabric` renderer for Reanimated and React islands on the Fabric entry. */
+import { findHostInstance_DEPRECATED, findNodeHandle } from "./renderer-stub.ts";
+export { findHostInstance_DEPRECATED, findNodeHandle };
 export default { findHostInstance_DEPRECATED, findNodeHandle };

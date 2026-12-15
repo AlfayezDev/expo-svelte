@@ -16,7 +16,21 @@ export const sendAccessibilityEvent = unsupported("sendAccessibilityEvent");
 export const getNodeFromInternalInstanceHandle = unsupported("getNodeFromInternalInstanceHandle");
 export const getPublicInstanceFromInternalInstanceHandle = unsupported("getPublicInstanceFromInternalInstanceHandle");
 export const getPublicInstanceFromRootTag = unsupported("getPublicInstanceFromRootTag");
-export const findHostInstance_DEPRECATED = (): null => null;
-export const findNodeHandle = (): null => null;
+type TaggedHandle = { tag?: number; _nativeTag?: number };
+export const findHostInstance_DEPRECATED = (componentOrHandle: unknown): unknown => {
+  if (componentOrHandle !== null && typeof componentOrHandle === "object" && (typeof (componentOrHandle as TaggedHandle).tag === "number" || typeof (componentOrHandle as TaggedHandle)._nativeTag === "number")) {
+    return componentOrHandle;
+  }
+  return null;
+};
+export const findNodeHandle = (componentOrHandle: unknown): number | null => {
+  if (typeof componentOrHandle === "number") return componentOrHandle;
+  if (componentOrHandle !== null && typeof componentOrHandle === "object") {
+    const tagged = componentOrHandle as TaggedHandle;
+    if (typeof tagged.tag === "number") return tagged.tag;
+    if (typeof tagged._nativeTag === "number") return tagged._nativeTag;
+  }
+  return null;
+};
 export const isChildPublicInstance = (): boolean => false;
 export const isProfilingRenderer = (): boolean => false;

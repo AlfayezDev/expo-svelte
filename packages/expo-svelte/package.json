@@ -47,6 +47,11 @@
       "types": "./dist/types/foreign.d.ts",
       "default": "./src/foreign.ts"
     },
+    "./react": {
+      "expo-svelte-source": "./src/react/index.ts",
+      "types": "./dist/types/react/index.d.ts",
+      "default": "./src/react/index.ts"
+    },
     "./platform": {
       "expo-svelte-source": "./src/platform.ts",
       "types": "./dist/types/platform.d.ts",
@@ -195,6 +200,7 @@
     "react-native-quick-base64": "3.0.3",
     "react-native-quick-crypto": "1.1.11",
     "react-native-svg": "15.16.2",
+    "react-reconciler": "0.34.0",
     "semver": "^7.7.4",
     "whatwg-fetch": "^3.6.20"
   },
@@ -231,6 +237,7 @@
     "@sveltejs/kit": "3.5.2",
     "@types/node": "^26.1.1",
     "@types/react": "catalog:",
+    "@types/react-reconciler": "0.34.1",
     "babel-plugin-syntax-hermes-parser": "^0.36.0",
     "babel-plugin-transform-flow-enums": "^0.0.2",
     "eslint": "10.8.1",

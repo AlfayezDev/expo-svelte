@@ -19,7 +19,7 @@ import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-LGJLDXXW.js";
+} from "./chunk-MWRBZ36K.js";
 import {
   buildClasses
 } from "./chunk-TE5UCKRZ.js";
@@ -651,7 +651,7 @@ function kindOf(expression, imports) {
   const call = unwrap(expression);
   if (call.type !== "CallExpression") return void 0;
   const callee = unwrap(call.callee);
-  const named = (node) => {
+  const named2 = (node) => {
     const target = unwrap(node);
     if (target.type === "Identifier") return imports.functions.get(target.name);
     if (target.type === "MemberExpression" && unwrap(target.object).type === "Identifier" && imports.namespaces.has(unwrap(target.object).name)) {
@@ -662,9 +662,9 @@ function kindOf(expression, imports) {
   };
   if (callee.type === "MemberExpression") {
     const member = propertyName(callee);
-    if ((member === "batch" || member === "live") && named(callee.object) === "query") return member === "batch" ? "query_batch" : "query_live";
+    if ((member === "batch" || member === "live") && named2(callee.object) === "query") return member === "batch" ? "query_batch" : "query_live";
   }
-  return named(callee);
+  return named2(callee);
 }
 function remoteExports(source, filename) {
   const typescript = /\.[cm]?tsx?$/.test(filename);
@@ -1451,8 +1451,8 @@ import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync } from "node:fs";
 import { createRequire as createRequire4 } from "node:module";
 import { join as join7 } from "node:path";
-import { parse as babelParse } from "@babel/parser";
-import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast } from "@babel/types";
+import { parse as babelParse2 } from "@babel/parser";
+import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast as traverseFast2 } from "@babel/types";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
@@ -1517,6 +1517,223 @@ function acceptDirectivesIn(root) {
     }
   });
   hookedFor = root;
+}
+
+// src/vite-native/rn-imports.ts
+import { parse as babelParse } from "@babel/parser";
+import { traverseFast } from "@babel/types";
+var def = (path) => ({ path, exportKind: "default" });
+var ns = (path) => ({ path, exportKind: "namespace" });
+var named = (path, exportName) => ({ path, exportKind: exportName });
+var RN_SYMBOL_IMPORTS = {
+  // Components
+  ActivityIndicator: def("react-native/Libraries/Components/ActivityIndicator/ActivityIndicator"),
+  Button: def("react-native/Libraries/Components/Button"),
+  EventEmitter: def("react-native/Libraries/vendor/emitter/EventEmitter"),
+  FlatList: def("react-native/Libraries/Lists/FlatList"),
+  Image: def("react-native/Libraries/Image/Image"),
+  ImageBackground: def("react-native/Libraries/Image/ImageBackground"),
+  KeyboardAvoidingView: def("react-native/Libraries/Components/Keyboard/KeyboardAvoidingView"),
+  Modal: def("react-native/Libraries/Modal/Modal"),
+  Pressable: def("react-native/Libraries/Components/Pressable/Pressable"),
+  RefreshControl: def("react-native/Libraries/Components/RefreshControl/RefreshControl"),
+  SafeAreaView: def("react-native/Libraries/Components/SafeAreaView/SafeAreaView"),
+  ScrollView: def("react-native/Libraries/Components/ScrollView/ScrollView"),
+  SectionList: def("react-native/Libraries/Lists/SectionList"),
+  StatusBar: def("react-native/Libraries/Components/StatusBar/StatusBar"),
+  Switch: def("react-native/Libraries/Components/Switch/Switch"),
+  Text: def("react-native/Libraries/Text/Text"),
+  TextInput: def("react-native/Libraries/Components/TextInput/TextInput"),
+  TouchableHighlight: def("react-native/Libraries/Components/Touchable/TouchableHighlight"),
+  TouchableNativeFeedback: def("react-native/Libraries/Components/Touchable/TouchableNativeFeedback"),
+  TouchableOpacity: def("react-native/Libraries/Components/Touchable/TouchableOpacity"),
+  TouchableWithoutFeedback: def("react-native/Libraries/Components/Touchable/TouchableWithoutFeedback"),
+  View: def("react-native/Libraries/Components/View/View"),
+  VirtualizedList: def("react-native/Libraries/Lists/VirtualizedList"),
+  VirtualizedSectionList: def("react-native/Libraries/Lists/VirtualizedSectionList"),
+  unstable_NativeText: named("react-native/Libraries/Text/TextNativeComponent", "NativeText"),
+  unstable_NativeView: def("react-native/Libraries/Components/View/ViewNativeComponent"),
+  unstable_TextAncestorContext: def("react-native/Libraries/Text/TextAncestorContext"),
+  // APIs
+  AccessibilityInfo: def("react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo"),
+  ActionSheetIOS: def("react-native/Libraries/ActionSheetIOS/ActionSheetIOS"),
+  Alert: def("react-native/Libraries/Alert/Alert"),
+  Animated: def("react-native/Libraries/Animated/Animated"),
+  Appearance: ns("react-native/Libraries/Utilities/Appearance"),
+  AppRegistry: named("react-native/Libraries/ReactNative/AppRegistry", "AppRegistry"),
+  AppState: def("react-native/Libraries/AppState/AppState"),
+  AssetRegistry: named("react-native/src/private/assets/AssetRegistry", "AssetRegistry"),
+  BackHandler: def("react-native/Libraries/Utilities/BackHandler"),
+  codegenNativeCommands: def("react-native/Libraries/Utilities/codegenNativeCommands"),
+  codegenNativeComponent: def("react-native/Libraries/Utilities/codegenNativeComponent"),
+  DeviceEventEmitter: def("react-native/Libraries/EventEmitter/RCTDeviceEventEmitter"),
+  DeviceInfo: def("react-native/Libraries/Utilities/DeviceInfo"),
+  DevSettings: def("react-native/Libraries/Utilities/DevSettings"),
+  Dimensions: def("react-native/Libraries/Utilities/Dimensions"),
+  DynamicColorIOS: named("react-native/Libraries/StyleSheet/PlatformColorValueTypesIOS", "DynamicColorIOS"),
+  Easing: def("react-native/Libraries/Animated/Easing"),
+  findNodeHandle: named("react-native/Libraries/ReactNative/RendererProxy", "findNodeHandle"),
+  I18nManager: def("react-native/Libraries/ReactNative/I18nManager"),
+  Keyboard: def("react-native/Libraries/Components/Keyboard/Keyboard"),
+  LayoutAnimation: def("react-native/Libraries/LayoutAnimation/LayoutAnimation"),
+  Linking: def("react-native/Libraries/Linking/Linking"),
+  LogBox: def("react-native/Libraries/LogBox/LogBox"),
+  NativeAppEventEmitter: def("react-native/Libraries/EventEmitter/RCTNativeAppEventEmitter"),
+  NativeComponentRegistry: ns("react-native/Libraries/NativeComponent/NativeComponentRegistry"),
+  NativeEventEmitter: def("react-native/Libraries/EventEmitter/NativeEventEmitter"),
+  NativeModules: def("react-native/Libraries/BatchedBridge/NativeModules"),
+  Networking: def("react-native/Libraries/Network/RCTNetworking"),
+  PanResponder: def("react-native/Libraries/Interaction/PanResponder"),
+  PermissionsAndroid: def("react-native/Libraries/PermissionsAndroid/PermissionsAndroid"),
+  PixelRatio: def("react-native/Libraries/Utilities/PixelRatio"),
+  Platform: def("react-native/Libraries/Utilities/Platform"),
+  PlatformColor: named("react-native/Libraries/StyleSheet/PlatformColorValueTypes", "PlatformColor"),
+  processColor: def("react-native/Libraries/StyleSheet/processColor"),
+  registerCallableModule: def("react-native/Libraries/Core/registerCallableModule"),
+  requireNativeComponent: def("react-native/Libraries/ReactNative/requireNativeComponent"),
+  ReactNativeVersion: def("react-native/Libraries/Core/ReactNativeVersion"),
+  RootTagContext: named("react-native/Libraries/ReactNative/RootTag", "RootTagContext"),
+  Settings: def("react-native/Libraries/Settings/Settings"),
+  Share: def("react-native/Libraries/Share/Share"),
+  StyleSheet: def("react-native/Libraries/StyleSheet/StyleSheet"),
+  Systrace: ns("react-native/Libraries/Performance/Systrace"),
+  ToastAndroid: def("react-native/Libraries/Components/ToastAndroid/ToastAndroid"),
+  TurboModuleRegistry: ns("react-native/Libraries/TurboModule/TurboModuleRegistry"),
+  UIManager: def("react-native/Libraries/ReactNative/UIManager"),
+  useAnimatedColor: def("react-native/Libraries/Animated/useAnimatedColor"),
+  useAnimatedValue: def("react-native/Libraries/Animated/useAnimatedValue"),
+  useAnimatedValueXY: def("react-native/Libraries/Animated/useAnimatedValueXY"),
+  useAppState: def("react-native/Libraries/AppState/useAppState"),
+  useColorScheme: def("react-native/Libraries/Utilities/useColorScheme"),
+  usePressability: def("react-native/Libraries/Pressability/usePressability"),
+  useWindowDimensions: def("react-native/Libraries/Utilities/useWindowDimensions"),
+  Vibration: def("react-native/Libraries/Vibration/Vibration")
+};
+function esmImportLine(local, target) {
+  const path = JSON.stringify(target.path);
+  if (target.exportKind === "default") return `import ${local} from ${path};`;
+  if (target.exportKind === "namespace") return `import * as ${local} from ${path};`;
+  return target.exportKind === local ? `import { ${local} } from ${path};` : `import { ${target.exportKind} as ${local} } from ${path};`;
+}
+function esmReexportLine(exported, target) {
+  const path = JSON.stringify(target.path);
+  if (target.exportKind === "default") return `export { default as ${exported} } from ${path};`;
+  if (target.exportKind === "namespace") return `export * as ${exported} from ${path};`;
+  return target.exportKind === exported ? `export { ${exported} } from ${path};` : `export { ${target.exportKind} as ${exported} } from ${path};`;
+}
+function cjsRequireExpr(target) {
+  const req = `require(${JSON.stringify(target.path)})`;
+  if (target.exportKind === "namespace") return req;
+  if (target.exportKind === "default") {
+    return `((__m) => (__m && typeof __m === "object" && "default" in __m ? __m.default : __m))(${req})`;
+  }
+  return `${req}.${target.exportKind}`;
+}
+function rewriteImportDecl(stmt) {
+  if (stmt.source.value !== "react-native" || stmt.importKind === "type" || stmt.specifiers.length === 0) return null;
+  if (stmt.start == null || stmt.end == null) return null;
+  const lines = [];
+  for (const spec of stmt.specifiers) {
+    if (spec.type !== "ImportSpecifier") return null;
+    if (spec.importKind === "type") continue;
+    const importedName = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+    const target = RN_SYMBOL_IMPORTS[importedName];
+    if (!target) return null;
+    lines.push(esmImportLine(spec.local.name, target));
+  }
+  if (lines.length === 0) return null;
+  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+}
+function rewriteExportDecl(stmt) {
+  if (!stmt.source || stmt.source.value !== "react-native" || stmt.exportKind === "type" || stmt.specifiers.length === 0) return null;
+  if (stmt.start == null || stmt.end == null) return null;
+  const lines = [];
+  for (const spec of stmt.specifiers) {
+    if (spec.type !== "ExportSpecifier") return null;
+    if (spec.exportKind === "type") continue;
+    const importedName = spec.local.name;
+    const exportedName2 = spec.exported.type === "Identifier" ? spec.exported.name : spec.exported.value;
+    const target = RN_SYMBOL_IMPORTS[importedName];
+    if (!target) return null;
+    lines.push(esmReexportLine(exportedName2, target));
+  }
+  if (lines.length === 0) return null;
+  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+}
+function rewriteCjsDestructure(stmt) {
+  if (stmt.declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
+  const decl = stmt.declarations[0];
+  if (decl.id.type !== "ObjectPattern" || !decl.init || decl.init.type !== "CallExpression") return null;
+  const { callee, arguments: args } = decl.init;
+  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  const firstArg = args[0];
+  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
+  if (decl.id.properties.length === 0) return null;
+  const lines = [];
+  for (const prop of decl.id.properties) {
+    if (prop.type !== "ObjectProperty" || prop.computed) return null;
+    const keyName = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
+    if (!keyName || prop.value.type !== "Identifier") return null;
+    const target = RN_SYMBOL_IMPORTS[keyName];
+    if (!target) return null;
+    lines.push(`${stmt.kind} ${prop.value.name} = ${cjsRequireExpr(target)};`);
+  }
+  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+}
+function rewriteMemberRequire(expr) {
+  if (expr.computed || expr.property.type !== "Identifier") return null;
+  if (expr.object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
+  const { callee, arguments: args } = expr.object;
+  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  const firstArg = args[0];
+  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
+  const target = RN_SYMBOL_IMPORTS[expr.property.name];
+  if (!target) return null;
+  return { start: expr.start, end: expr.end, text: cjsRequireExpr(target) };
+}
+function rewriteReactNativeImports(code, id) {
+  if (!code.includes("react-native")) return null;
+  let ast;
+  try {
+    ast = babelParse(code, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      plugins: [
+        ...id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript"] : [],
+        "jsx",
+        "decorators-legacy",
+        "importAttributes"
+      ]
+    });
+  } catch {
+    return null;
+  }
+  const replacements = [];
+  traverseFast(ast, (node) => {
+    if (node.type === "ImportDeclaration") {
+      const rep = rewriteImportDecl(node);
+      if (rep) replacements.push(rep);
+    } else if (node.type === "ExportNamedDeclaration") {
+      const rep = rewriteExportDecl(node);
+      if (rep) replacements.push(rep);
+    } else if (node.type === "VariableDeclaration") {
+      const rep = rewriteCjsDestructure(node);
+      if (rep) replacements.push(rep);
+    } else if (node.type === "MemberExpression") {
+      const rep = rewriteMemberRequire(node);
+      if (rep) replacements.push(rep);
+    }
+  });
+  if (replacements.length === 0) return null;
+  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
+  let out = code;
+  let lastStart = Number.POSITIVE_INFINITY;
+  for (const rep of replacements) {
+    if (rep.end > lastStart) continue;
+    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
+    lastStart = rep.start;
+  }
+  return out;
 }
 
 // src/vite-native/transform.ts
@@ -1787,9 +2004,9 @@ function assertWorkletsReadNoState(filename, code, runes, rawSource = "", appRun
   if (!/["']worklet["']/.test(code)) return;
   const state = /* @__PURE__ */ new Set();
   let reached = false;
-  traverseFast(babelParse(code, { sourceType: "module" }), (node) => {
+  traverseFast2(babelParse2(code, { sourceType: "module" }), (node) => {
     if (!isFunction(node) || !isBlockStatement(node.body) || !node.body.directives.some((d) => d.value.value === "worklet")) return;
-    traverseFast(node.body, (inner) => {
+    traverseFast2(node.body, (inner) => {
       if (isMemberExpression(inner) && isIdentifier(inner.object, { name: "$" })) reached = true;
       if (isCallExpression(inner) && isMemberExpression(inner.callee) && isIdentifier(inner.callee.object, { name: "$" }) && isIdentifier(inner.arguments[0])) {
         state.add(inner.arguments[0].name);
@@ -1838,6 +2055,7 @@ function createNativeTransformPlugins(options) {
     flowFiles: 0,
     flowCacheHits: 0,
     svelteFiles: 0,
+    rnImportRewrites: 0,
     workletFiles: 0,
     workletCacheHits: 0,
     asyncGenFiles: 0,
@@ -2032,6 +2250,24 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  const rnImportsPlugin = {
+    name: "expo-svelte:transform-rn-imports",
+    transform: {
+      filter: {
+        id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]react-native[\\/]/] },
+        code: { include: /['"]react-native['"]/ }
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        const normalized = id.replaceAll("\\", "/");
+        if (isLiteOrigin(id) || normalized.includes("/expo-svelte/src/fabric/")) return null;
+        const rewritten = rewriteReactNativeImports(rawCode, id);
+        if (rewritten === null) return null;
+        stats.rnImportRewrites++;
+        return { code: rewritten, map: null };
+      }
+    }
+  };
   const workletsPlugin = {
     name: "expo-svelte:transform-worklets",
     transform: {
@@ -2128,7 +2364,7 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
-  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, workletsPlugin, hermesCompatPlugin], stats };
+  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, workletsPlugin, hermesCompatPlugin], stats };
 }
 
 export {

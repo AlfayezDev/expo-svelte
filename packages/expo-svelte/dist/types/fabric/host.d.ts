@@ -15,11 +15,22 @@ export declare function mayAnimate(attributes: Record<string, unknown>): boolean
  * first commit that can. One animated button, a row's icon or a handful of badges stay below it.
  */
 export declare const BULK_ANIMATED_NODES = 8;
+import { NativeNode } from "../renderer.js";
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
     readonly tag: number;
+    /** React Native public-instance tag alias for `findNodeHandle` interoperability. */
+    readonly _nativeTag?: number;
+    /** React Native Fabric internal-instance shape for Reanimated `getShadowNodeWrapperFromRef`. */
+    readonly _internalInstanceHandle?: {
+        readonly stateNode: {
+            readonly node: object | null;
+        };
+    };
     measure(callback: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void): void;
     measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
+    measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
+    getBoundingClientRect?(): DOMRectReadOnly;
     dispatchCommand(name: string, args?: unknown[]): void;
     /**
      * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -88,4 +99,9 @@ export declare function microbench(count?: number): Record<string, number> | nul
 export declare function flush(): void;
 /** Mounts a Svelte component as the content of a Fabric surface and returns the component's exports. */
 export declare function startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown>;
+/**
+ * Returns (creating `State` if needed) a live `HostHandle` for a host `NativeNode`.
+ * Used by `expo-svelte/react` to satisfy React `ref` (`getPublicInstance`) with the same deferred-until-committed handle as Svelte refs.
+ */
+export declare function hostHandleFor(node: NativeNode): HostHandle;
 export declare function stopSurface(rootTag: number): void;

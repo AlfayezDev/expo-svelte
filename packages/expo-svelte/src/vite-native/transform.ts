@@ -20,11 +20,13 @@ import { transformSync as esbuildTransformSync } from "esbuild";
 import type { Plugin } from "vite";
 import { componentOptions, lowersHtml, moduleOptions } from "../compile-options.ts";
 import { lowerWithMap } from "../lower.ts";
+import { isLiteOrigin } from "../native-resolution.ts";
 import { isRemoteModule, kitGlobalsImport, kitRoot, transformRemoteModule } from "../remote/transform.ts";
 import { assertCustomRenderer } from "../svelte-build.ts";
 import { svelteCompiler } from "../svelte-compiler.ts";
 import { vendoredRoot } from "../vendored.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
+import { rewriteReactNativeImports } from "./rn-imports.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -372,6 +374,7 @@ export type TransformStats = {
   flowFiles: number;
   flowCacheHits: number;
   svelteFiles: number;
+  rnImportRewrites: number;
   workletFiles: number;
   workletCacheHits: number;
   asyncGenFiles: number;
@@ -388,6 +391,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     flowFiles: 0,
     flowCacheHits: 0,
     svelteFiles: 0,
+    rnImportRewrites: 0,
     workletFiles: 0,
     workletCacheHits: 0,
     asyncGenFiles: 0,
@@ -597,6 +601,27 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
+  // 2.5. Compile-time `react-native` named-import tree-shaker: rewrites `import { Platform, View, ... } from "react-native"`
+  //      (and simple CJS destructuring) into direct RN subpath imports so third-party packages never drag in the full barrel.
+  const rnImportsPlugin: Plugin = {
+    name: "expo-svelte:transform-rn-imports",
+    transform: {
+      filter: {
+        id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]react-native[\\/]/] },
+        code: { include: /['"]react-native['"]/ },
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        const normalized = id.replaceAll("\\", "/");
+        if (isLiteOrigin(id) || normalized.includes("/expo-svelte/src/fabric/")) return null;
+        const rewritten = rewriteReactNativeImports(rawCode, id);
+        if (rewritten === null) return null;
+        stats.rnImportRewrites++;
+        return { code: rewritten, map: null };
+      },
+    },
+  };
+
   // 3. Selective Reanimated / Worklets Babel pass (runs ONLY on the ~3-5% of modules matching `WORKLET_TRIGGER_RE`).
   const workletsPlugin: Plugin = {
     name: "expo-svelte:transform-worklets",
@@ -704,5 +729,5 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, workletsPlugin, hermesCompatPlugin], stats };
+  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, workletsPlugin, hermesCompatPlugin], stats };
 }
