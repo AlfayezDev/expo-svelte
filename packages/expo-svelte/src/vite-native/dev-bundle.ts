@@ -396,7 +396,7 @@ export class NativeDevBundler {
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
 
     // 3. Wrap ESM/TS/JSX -> fast Hermes-ready CJS body via esbuild (~0.3 ms/file).
-    const loader = id.startsWith("\0") || id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : esbuildLoaderFor(id);
+    const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? (id.endsWith(".ts") ? "ts" : "js") : esbuildLoaderFor(id);
     const cjs = esbuildTransformSync(transformedCode, {
       loader,
       format: "cjs",

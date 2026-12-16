@@ -62,6 +62,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   private var dragX = 0f
   private var tracker: VelocityTracker? = null
   private var predictive = false
+  private var predictiveProgressed = false
   /** How far from its place the screen a predictive back took over was drawn when the gesture began, in px on each axis: a push it cut short had not brought it in yet ([TransitionRules.takenOver]). */
   private var takenX = 0f
   private var takenY = 0f
@@ -103,6 +104,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   private fun abandonPreview() {
     val screen = previewTarget.screen
     predictive = false
+    predictiveProgressed = false
     abandonedAt = SystemClock.uptimeMillis()
     previewTarget.abandon()
     releaseBelow()
@@ -177,6 +179,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       belowTakenX = belowX
       below?.translationX = belowX
       predictive = true
+      predictiveProgressed = false
       previewTarget.begin(top)
       holdGesture(top)
       refresh()
@@ -187,6 +190,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       if (!predictive || shown == null) return
       if (previewTarget.onStep(top()) != TransitionRules.Step.MOVE) { abandonPreview(); return }
       val p = backEvent.progress
+      if (p > 0f) predictiveProgressed = true
       belowTaken?.translationX = TransitionRules.takenAway(belowTakenX, p)
       if (shown is EngineSheet) {
         // A sheet follows the gesture downwards.
@@ -207,7 +211,9 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       systemGesture = false
       val previewed = previewTarget.screen
       val finish = previewTarget.onFinish(top(), committed = true, expired = abandonedFor() > ABANDONED_MS)
+      val hadProgress = predictiveProgressed
       predictive = false
+      predictiveProgressed = false
       previewTarget.end()
       // The screen the gesture previewed is not in front any more (JavaScript opened a route or popped it meanwhile): it goes back to its rest, and the back the gesture asked for is not applied to
       // what is in front now, which a second back would dismiss.
@@ -228,7 +234,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         return
       }
       // The screen below comes into place over the exit, from where the gesture left it, and is in place for good when the exit ends ([dismissTop]).
-      dismissTop()
+      dismissTop(dragged = hadProgress)
       releaseGesture()
     }
 
@@ -237,6 +243,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       val previewed = previewTarget.screen
       val finish = previewTarget.onFinish(top(), committed = false, expired = abandonedFor() > ABANDONED_MS)
       predictive = false
+      predictiveProgressed = false
       previewTarget.end()
       if (finish == TransitionRules.Finish.ABANDONED) return
       if (finish == TransitionRules.Finish.SPRING && previewed != null) {
@@ -467,7 +474,8 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       val visibility = if (s.displayNone) View.GONE else View.VISIBLE
       if (s.visibility != visibility) s.visibility = visibility
       // Inactive or covered screens are hidden through alpha, not INVISIBLE (see EngineScreen.setHidden).
-      s.setHidden(!s.displayNone && ((!s.leaving && (s.activityState == 0 || covered(screens, s))) || s.exited))
+      // Keep an outgoing screen driven as `under` by an entering replace/reset transition visible until `putBack`.
+      s.setHidden(!s.displayNone && ((!s.leaving && s.mover == null && (s.activityState == 0 || covered(screens, s))) || s.exited))
       s.touchable = !s.leaving && s === top
     }
     // Below a sheet that has no scrim the screens stay interactive, down to the first screen that blocks them.
@@ -621,7 +629,9 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         (child as? EngineSheet)?.snapToRest()
         refresh()
       }
-      if (TransitionRules.paired(kind)) system(child, others.lastOrNull { it.activityState == 2 }?.takeIf { movesUnder(it) }, true, kind, settled)
+      val under = others.lastOrNull { it.appeared && !it.leaving && !it.exited }
+        ?: others.lastOrNull { it.activityState == 2 }
+      if (TransitionRules.paired(kind)) system(child, under?.takeIf { movesUnder(it) }, true, kind, settled)
       else animate(child, 0f, child.restY, 1f, 1f, DURATION, settled)
     }
     refresh()
@@ -658,6 +668,9 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       child.visibility == View.VISIBLE && !child.hidden && child.appeared
     child.leaving = true
     if (!animate) {
+      // A replacing/resetting screen inserted in the same commit is actively animating this screen
+      // out as its `under`: defer marking `exited` and emitting `topExited` until `putBack()` runs.
+      if (child.mover != null) return
       // A screen still entering (popped within its push) stops where it is; hidden, it must not keep fading in.
       cancelRunning(child)
       child.transitioning = false
@@ -710,10 +723,15 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
 
   // Transitions ---------------------------------------------------------------------------------------------------
 
+  /** Mirror horizontal slide axis in RTL for the default and Android activity transitions. */
+  private fun horizontalSign(kind: Int, vertical: Boolean): Int =
+    if (!vertical && (kind == TransitionRules.KIND_DEFAULT || kind == TransitionRules.KIND_ACTIVITY) &&
+      layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+
   private fun enterFrom(s: EngineScreen, kind: Int) {
     val m = TransitionRules.motion(kind, true)
     if (m != null) {
-      val d = distance(m) * m.direction
+      val d = distance(m) * m.direction * horizontalSign(kind, m.vertical)
       if (m.vertical) s.translationY = d else s.translationX = d
       m.top?.let { s.alpha = it.from }
       return
@@ -777,7 +795,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     freeUnder(s)
     cancelRunning(s)
     val vertical = m.vertical
-    val distance = distance(m) * m.direction
+    val distance = distance(m) * m.direction * horizontalSign(kind, vertical)
     val from = if (vertical) s.translationY else s.translationX
     // A pop that takes over a push in its first 35 % brings the screen below back from where the push had faded it, not from nothing.
     val underFade = m.under?.let { if (entering) it else TransitionRules.resumedFade(it, from, distance) }
@@ -842,6 +860,14 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       under.veil = 0f
       under.veilOf = null
       under.translationX = 0f
+      var finishedDeferredExit = false
+      if (under.leaving && !under.exited && under.activityState == 0) {
+        under.exited = true
+        finishedDeferredExit = true
+        val exitingUnder = under
+        post { if (exitingUnder.parent === this && exitingUnder.exited) NavEvents.exited(exitingUnder.node.tag) }
+      }
+      if (finishedDeferredExit) refresh()
       // Whole again: a push's end has hidden it (refresh) and it stays so; anything else shows it.
       under.alpha = if (under.hidden) 0f else 1f
     }
@@ -949,14 +975,15 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   internal fun dismissTop(dragged: Boolean = false) {
     val s = top() ?: return
     var kind = s.transitionKind().let { if (it == 0) 2 else it }
-    // A gesture (predictive back, the edge swipe) has shown the screen below in place: the exit leaves it there, and goes the way the gesture moved the
-    // screen, to the right. A screen of the default or the activity transition moves on and fades out, unless the edge swipe ([dragged]) took it further
-    // than their 96 dp; any other screen slides off across the width (a slide_from_left screen would otherwise sweep left against the finger).
     val byGesture = s.gesturing
-    val small = kind == TransitionRules.KIND_DEFAULT || kind == TransitionRules.KIND_ACTIVITY
-    if (byGesture && TransitionRules.paired(kind) && (!small || (dragged && TransitionRules.exitsAcross(s.translationX, shift)))) kind = 2
+    // Android 14+ predictive back calls onBackStarted -> onBackInvoked even on a plain back key press (zero progress).
+    // Only a progressed gesture (`dragged`) has exposed the screen below: slide the top screen off opaquely across the
+    // width (`kind = 2`) and leave the screen below where the gesture showed it; plain back keys run the paired fade-through.
+    val gestured = byGesture && dragged
+    if (gestured && TransitionRules.paired(kind)) kind = 2
     freeUnder(s)
     cancelRunning(s)
+    if (!gestured) releaseBelow()
     s.leaving = true
     s.dismissed = true
     s.transitioning = true
@@ -966,7 +993,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     // A commit comes at the progress the finger let go at, often before 1: the screen below, which the preview was bringing into place, goes the rest of the way over the exit, from where it is
     // drawn (it jumped the whole of what was left at the commit), and is in place for good when the exit ends.
     belowTaken?.let { it.animate().translationX(0f).setDuration(duration).setInterpolator(interpolator).start() }
-    exitTo(s, kind, duration, moveUnder = !byGesture) {
+    exitTo(s, kind, duration, moveUnder = !gestured) {
       releaseBelow()
       s.transitioning = false
       if (s.parent !== this) return@exitTo

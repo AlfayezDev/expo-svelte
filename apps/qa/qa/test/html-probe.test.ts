@@ -164,7 +164,7 @@ describe("the HTML checks on the host: the real table, lowering, renderer and Fa
 	}, 60_000);
 
 	test("text style that does not reach the text (the host stops inheriting) fails the inheritance check and the heading's, whose size is twice the inherited one", async () => {
-		const reports = await ran(builtTable(), [{ file: host, from: "if (above?.html) return above.textStyle;", to: "if (above?.html && false) return above.textStyle;" }]);
+		const reports = await ran(builtTable(), [{ file: host, from: "if (above && (above.flags & F_HTML) !== 0) return above.textStyle;", to: "if (false && above && (above.flags & F_HTML) !== 0) return above.textStyle;" }]);
 		expect(failed(reports)).toEqual([inherit, heading]);
 	}, 60_000);
 

@@ -310,7 +310,7 @@ export function svgNativeProps(given: Props): { root: Props; group: Props } {
   const { style, opacity, viewBox, onLayout, preserveAspectRatio = "xMidYMid meet", ...extracted } = given;
   const stylesAndProps = { ...(Array.isArray(style) ? Object.assign({}, ...style) : (style as object | undefined)), ...extracted } as Props;
   let { width, height } = stylesAndProps as { width?: number | string; height?: number | string };
-  const { focusable, transform, font, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeOpacity, strokeDasharray, strokeDashoffset, strokeLinecap, strokeLinejoin, strokeMiterlimit, position } = stylesAndProps;
+  const { focusable, font, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeOpacity, strokeDasharray, strokeDashoffset, strokeLinecap, strokeLinejoin, strokeMiterlimit, position } = stylesAndProps;
   if (width === undefined && height === undefined && position !== "absolute") width = height = "100%";
 
   const props: Props = extracted;
@@ -342,12 +342,14 @@ export function svgNativeProps(given: Props): { root: Props; group: Props } {
   extractResponder(props, props, noTouchable);
 
   const gStyle: Props = Object.assign({}, flattenStyle(style));
-  if (transform) {
-    if (gStyle.transform) {
-      props.transform = gStyle.transform;
-      gStyle.transform = undefined;
-    }
-    props.transform = extractTransformSvgView(props);
+  if (gStyle.transform) {
+    // `props.style` already carries React Native `style.transform` (including CSS `rtl:rotate-180` / `scaleX`)
+    // to the outer view (`EngineForeign` on Android, `RNSVGSvgView` on iOS). Strip it from `<G>` and do not
+    // duplicate it onto `props.transform`, which would apply `rotate(180deg)` twice (`360deg = 0deg`) on Android.
+    gStyle.transform = undefined;
+  }
+  if (given.transform !== undefined) {
+    props.transform = extractTransformSvgView({ ...props, transform: given.transform });
   }
   Object.assign(props, extractViewBox({ viewBox: viewBox as string | undefined, preserveAspectRatio: preserveAspectRatio as string }));
   return {

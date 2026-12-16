@@ -42,10 +42,16 @@ export const sky900 = "#024a70";
 export const sky100 = "#dff2fe";
 
 export function builtOf(node: HtmlNode | undefined): Built | null {
-  const state = node?.hostState as { viewName?: unknown; flex?: unknown; props?: unknown } | null | undefined;
+  const state = node?.hostState as { viewName?: unknown; flex?: unknown; flags?: unknown; props?: unknown } | null | undefined;
   if (!state || typeof state.viewName !== "string" || state.props === null || typeof state.props !== "object") return null;
   const props = state.props as Record<string, unknown>;
-  return { viewName: state.viewName, flex: typeof state.flex === "boolean" ? state.flex : undefined, style: flattenStyle(props.style), props };
+  const flex =
+    typeof state.flex === "boolean"
+      ? state.flex
+      : typeof state.flags === "number" && (state.flags & (1 << 8)) !== 0
+        ? (state.flags & (1 << 11)) !== 0
+        : undefined;
+  return { viewName: state.viewName, flex, style: flattenStyle(props.style), props };
 }
 
 /** The children of a node that are drawn from: its elements and its text, with the places a block leaves (comments) taken out and fragments opened. */

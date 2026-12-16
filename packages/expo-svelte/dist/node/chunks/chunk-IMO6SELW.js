@@ -19,7 +19,7 @@ import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-WUWU7KYA.js";
+} from "./chunk-NSBI5EKC.js";
 import {
   buildClasses
 } from "./chunk-M3XCPBIH.js";
@@ -813,7 +813,7 @@ function remoteResolution(specifier, origin) {
 var VIRTUAL_ENTRY = "\0expo-svelte:entry";
 var VIRTUAL_ROUTES = "\0expo-svelte:routes";
 var VIRTUAL_HOOKS = "\0expo-svelte:hooks";
-var VIRTUAL_CLASSES = "\0expo-svelte:classes-table";
+var VIRTUAL_CLASSES = "\0expo-svelte:classes-table.ts";
 var VIRTUAL_ENV_PUBLIC = "\0expo-svelte:env-public";
 var VIRTUAL_EMPTY = "\0expo-svelte:empty";
 var VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";

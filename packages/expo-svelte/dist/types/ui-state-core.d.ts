@@ -70,14 +70,14 @@ export type UiTransformOp = {
 } | {
     rotate: string | UiNumericSignalValue;
 };
-export type UiEnhancedStyle<Base> = Base | (Omit<Base, "opacity" | "borderRadius" | "backgroundColor" | "borderColor" | "transform"> & {
+export type UiSignalStyle<Base> = Base | (Omit<Base, "opacity" | "borderRadius" | "backgroundColor" | "borderColor" | "transform"> & {
     opacity?: number | UiNumericSignalValue;
     borderRadius?: number | UiNumericSignalValue;
     backgroundColor?: string | number | UiColorSignalValue;
     borderColor?: string | number | UiColorSignalValue;
     transform?: ReadonlyArray<UiTransformOp | Record<string, unknown>> | string;
 });
-export type UiStyleProp<Base, NativeProp = never> = NativeProp | UiEnhancedStyle<Base> | false | null | undefined | void | "" | ReadonlyArray<UiStyleProp<Base, NativeProp>>;
+export type UiStyleProp<Base, NativeProp = never> = NativeProp | UiSignalStyle<Base> | false | null | undefined | void | "" | ReadonlyArray<UiStyleProp<Base, NativeProp>>;
 export type UiDriveScalarKey = "opacity" | "borderRadius" | "translateX" | "translateY" | "scale" | "scaleX" | "scaleY" | "rotate";
 export type UiDriveColorKey = "backgroundColor" | "borderColor";
 export type UiDriveKey = UiDriveScalarKey | UiDriveColorKey;

@@ -2,7 +2,7 @@ import { type Snippet } from "svelte";
 import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import type { GestureProps } from "../gestures/types.js";
 declare function $$render<T>(): {
-    props: Omit<ScrollViewProps, "children" | "onLayout" | "onScroll" | "horizontal" | "maintainVisibleContentPosition" | "ref"> & GestureProps & {
+    props: Omit<ScrollViewProps, "children" | "onLayout" | "onContentSizeChange" | "onScroll" | "horizontal" | "maintainVisibleContentPosition" | "ref"> & GestureProps & {
         items: readonly T[];
         /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
         rowHeight?: number;
@@ -54,6 +54,7 @@ declare function $$render<T>(): {
             minimumViewTime?: number;
         };
         horizontal?: boolean;
+        onContentSizeChange?: (width: number, height: number) => void;
         onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
         onLayout?: (event: LayoutChangeEvent) => void;
         ref?: (instance: NativeScrollView | null) => void;

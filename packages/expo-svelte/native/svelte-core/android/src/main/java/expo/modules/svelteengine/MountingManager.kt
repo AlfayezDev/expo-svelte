@@ -101,6 +101,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)
   private val pendingScreens = ArrayList<PendingScreen>(2)
+  /** Screens retired (`activityState: !=0 -> 0`) during the batch, flushed after [pendingScreens] so replace/reset pairs outgoing -> incoming. */
+  private val pendingExits = ArrayList<EngineScreen>(2)
 
   /** Tags deleted recently, newest overwrites oldest: an animated write to one of them is an expected late write. */
   private val deletedTags = IntArray(DELETED_TAGS) { -1 }
@@ -623,6 +625,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     } finally {
       dirtyTexts.clear()
       pendingScreens.clear()
+      pendingExits.clear()
       Trace.endSection()
     }
     val totalNs = System.nanoTime() - t0
@@ -678,7 +681,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
    * subtree; the stack then attaches it once and its transition starts from a complete tree.
    */
   private fun flushScreens() {
-    if (pendingScreens.isEmpty()) return
+    if (pendingScreens.isEmpty() && pendingExits.isEmpty()) return
     Trace.beginSection("SvelteEngine.screens")
     try {
       for (i in 0 until pendingScreens.size) {
@@ -686,8 +689,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         if (p.screen.node.hasFrame) Frames.place(p.screen)
         p.stack.insertScreen(p.screen, p.index)
       }
+      for (i in 0 until pendingExits.size) {
+        val s = pendingExits[i]
+        s.stack?.exitScreen(s)
+      }
     } finally {
       pendingScreens.clear()
+      pendingExits.clear()
       Trace.endSection()
     }
   }
@@ -777,7 +785,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       is EngineSpinner -> view.apply(p.views)
       is EngineImage -> view.apply(p.views)
       is EngineModal -> view.apply(p.views)
-      is EngineScreen -> view.apply(p.nav)
+      is EngineScreen -> view.apply(p.nav, if (create) null else pendingExits)
       is EngineHeader -> view.apply(p.nav)
       is EngineHeaderSlot -> view.apply(p.nav)
       is EngineTabs -> view.apply(p.nav)

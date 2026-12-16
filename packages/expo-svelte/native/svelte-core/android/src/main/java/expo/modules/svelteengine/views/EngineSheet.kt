@@ -110,8 +110,8 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
 
   override val dismissible: Boolean get() = dismissibleFlag
 
-  override fun apply(p: NavProps) {
-    super.apply(p)
+  override fun apply(p: NavProps, deferredExits: ArrayList<EngineScreen>?) {
+    super.apply(p, deferredExits)
     if (!p.sheetSeen || p.detents.isEmpty()) return
     val changed = !configured || !p.detents.contentEquals(detents) || p.initialDetent != initialIndex
     detents = p.detents

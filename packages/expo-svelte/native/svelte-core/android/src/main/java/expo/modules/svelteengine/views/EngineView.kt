@@ -3,6 +3,7 @@ package expo.modules.svelteengine.views
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -224,6 +225,12 @@ object Frames {
  */
 open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   override val node = NodeState()
+
+  init {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      defaultFocusHighlightEnabled = false
+    }
+  }
 
   /**
    * React Native's rule (`ReactViewGroup.hasOverlappingRendering`): a view's alpha is multiplied into each primitive it

@@ -236,11 +236,13 @@ internal object TransitionRules {
   // activity_open_enter: alpha 0 to 1, startOffset 50, duration 83, linear; activity_close_exit: 1 to 0, startOffset 35, duration 83.
   private val activityPush = Motion(DURATION_MS, EMPHASIZED, DP, SHIFT_DP, 1, false, true, Fade(0f, 1f, 50f, 83f), null, true)
   private val activityPop = Motion(DURATION_MS, EMPHASIZED, DP, SHIFT_DP, 1, false, true, Fade(1f, 0f, 35f, 83f), null, true)
-  // rns_fade_in / rns_fade_out: alpha over 150 ms, the screen coming in and the one going out at once (the same pair on a pop).
-  private val fadePush = Motion(150L, LINEAR, DP, 0f, 1, false, false,
-    Fade(0f, 1f, 0f, 150f, ACCELERATE_DECELERATE), Fade(1f, 0f, 0f, 150f, ACCELERATE_DECELERATE), false)
-  private val fadePop = Motion(150L, LINEAR, DP, 0f, 1, false, false,
-    Fade(1f, 0f, 0f, 150f, ACCELERATE_DECELERATE), Fade(0f, 1f, 0f, 150f, ACCELERATE_DECELERATE), false)
+  // Fade-through for KIND_FADE (200 ms): outgoing reaches alpha 0 at 35 % before incoming rises, so the two screens never cross-fade over each other.
+  private val fadePush = Motion(200L, LINEAR, DP, 0f, 1, false, false,
+    Fade(0f, 1f, FADE_THROUGH, 1f - FADE_THROUGH, onProgress = true),
+    Fade(1f, 0f, 0f, FADE_THROUGH, onProgress = true), false, fadeThrough = true)
+  private val fadePop = Motion(200L, LINEAR, DP, 0f, 1, false, false,
+    Fade(1f, 0f, 0f, FADE_THROUGH, onProgress = true),
+    Fade(0f, 1f, FADE_THROUGH, 1f - FADE_THROUGH, onProgress = true), false, fadeThrough = true)
   // rns_slide_in_from_right with rns_slide_out_to_left (a pop: rns_slide_in_from_left with rns_slide_out_to_right): 100 % of the width, config_mediumAnimTime.
   private val slideRight = Motion(400L, ACCELERATE_DECELERATE, WIDTH, 1f, 1, false, true, null, null, false)
   private val slideLeft = Motion(400L, ACCELERATE_DECELERATE, WIDTH, 1f, -1, false, true, null, null, false)

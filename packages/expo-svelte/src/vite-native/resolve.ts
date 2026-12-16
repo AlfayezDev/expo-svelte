@@ -36,7 +36,7 @@ import type { ResolvedNativeOptions } from "./options.ts";
 export const VIRTUAL_ENTRY = "\0expo-svelte:entry";
 export const VIRTUAL_ROUTES = "\0expo-svelte:routes";
 export const VIRTUAL_HOOKS = "\0expo-svelte:hooks";
-export const VIRTUAL_CLASSES = "\0expo-svelte:classes-table";
+export const VIRTUAL_CLASSES = "\0expo-svelte:classes-table.ts";
 export const VIRTUAL_ENV_PUBLIC = "\0expo-svelte:env-public";
 export const VIRTUAL_EMPTY = "\0expo-svelte:empty";
 const VIRTUAL_STUB_PREFIX = "\0expo-svelte:stub:";

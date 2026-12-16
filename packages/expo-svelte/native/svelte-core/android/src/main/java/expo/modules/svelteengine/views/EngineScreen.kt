@@ -219,7 +219,7 @@ open class EngineScreen(context: Context) : EngineView(context) {
   /** Whether the user may dismiss the screen (back key, swipe, scrim); sheets can opt out. */
   open val dismissible: Boolean get() = true
 
-  open fun apply(p: NavProps) {
+  open fun apply(p: NavProps, deferredExits: ArrayList<EngineScreen>? = null) {
     if (!p.seen) return
     val changed = activityState != p.activityState || presentation != p.presentation || gestureEnabled != p.gestureEnabled ||
       animation != p.animation || backDismissal != p.backDismissal
@@ -232,7 +232,12 @@ open class EngineScreen(context: Context) : EngineView(context) {
     bars = spec
     // The common props reset the accessibility flag on every update; the stack's choice is applied again.
     applyA11y()
-    if (exits && stack != null) stack?.exitScreen(this) else if (changed) stack?.refresh()
+    if (exits && stack != null) {
+      if (deferredExits != null) deferredExits.add(this)
+      else stack?.exitScreen(this)
+    } else if (changed) {
+      stack?.refresh()
+    }
     if (barsChanged) SystemBars.invalidate(this)
   }
 

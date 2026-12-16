@@ -4,6 +4,17 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.19 - 2026-12-16
+
+### Added
+
+- **UI-thread visual runtime (`uiState`, `ScrollDrive`, `EngineAnimator`) and `setColorScheme`.** Added UI-thread interactive visual state signals, scroll-driven animations, native `EngineAnimator` / FLIP support, `StartupChrome`, LRU keep-alive routing, and imperative `setColorScheme` overrides wired through `colorScheme` and `matchMedia`.
+- **List content-size tracking and Android static font resolution.** Added synthesized `onContentSizeChange` on `<List>` and static-weight bundled font registration (`TextLayouts`) so `ReactFontManager` and Yoga resolve bundled fonts without falling back to Roboto.
+
+### Fixed
+
+- **Android stack transitions, RTL transforms, inputs, and Hermes `Intl`.** Switched `KIND_FADE` to fade-through (200 ms), mirrored horizontal stack transitions in RTL, distinguished progressed predictive-back drags from plain back key presses, deferred retired screen exits until same-batch inserts flush, preserved signed axis-aligned mirror scales in `PropsEncoder` without double-applying transforms on `EngineForeign` / `<Svg>`, disabled API 26+ `defaultFocusHighlightEnabled` on `EngineView` / `EngineInput.blur()`, retried `showSoftInput` on the next looper turn after programmatic focus, and replaced self-deleting `Intl` getters with lazy constructor wrappers for Hermes.
+
 ## 0.4.0-rc.18 - 2026-12-15
 
 ### Added

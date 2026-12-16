@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-WUWU7KYA.js";
+} from "./chunks/chunk-NSBI5EKC.js";
 import {
   variantName
 } from "./chunks/chunk-N4LYWA6A.js";
@@ -76,7 +76,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-QNABKH6D.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-BIANU5FU.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 await syncNative(root);
@@ -115,7 +115,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-UZTPRIO4.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-OTYDWMBI.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-UZTPRIO4.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-OTYDWMBI.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

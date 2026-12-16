@@ -160,9 +160,26 @@ void encodeCommon(Records &r, const ShadowView &view, float scale) {
     const auto &m = t.matrix; // row-major, row-vector convention: translation in m[12], m[13]
     tx = static_cast<float>(m[12]) * scale;
     ty = static_cast<float>(m[13]) * scale;
-    sx = std::hypot(static_cast<float>(m[0]), static_cast<float>(m[1]));
-    sy = std::hypot(static_cast<float>(m[4]), static_cast<float>(m[5]));
-    rot = std::atan2(static_cast<float>(m[1]), static_cast<float>(m[0])) * 180.f / static_cast<float>(M_PI);
+    const float a = static_cast<float>(m[0]);
+    const float b = static_cast<float>(m[1]);
+    const float c = static_cast<float>(m[4]);
+    const float d = static_cast<float>(m[5]);
+    // Keep signed scales for axis-aligned mirrors (e.g. RTL `scaleX: -1` on directional icons);
+    // otherwise take the second scale from the determinant so reflections survive rotation (matches AnimatedBridge::decompose).
+    if (b == 0.f && c == 0.f) {
+      sx = a;
+      sy = d;
+      rot = 0.f;
+    } else {
+      sx = std::hypot(a, b);
+      if (sx == 0.f) {
+        sy = std::hypot(c, d);
+        rot = 0.f;
+      } else {
+        sy = (a * d - b * c) / sx;
+        rot = std::atan2(b, a) * 180.f / static_cast<float>(M_PI);
+      }
+    }
   }
   r.begin(kTransform);
   b.putFloat(sanitize(tx));

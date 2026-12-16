@@ -105,6 +105,7 @@ int32_t textAlignCode(const std::optional<TextAlignment> &a) {
     case TextAlignment::Center: return 1;
     case TextAlignment::Right: return 2;
     case TextAlignment::Justified: return 3;
+    case TextAlignment::Left: return 4;
     default: return 0;
   }
 }

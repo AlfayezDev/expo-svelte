@@ -102,7 +102,7 @@ private fun motions() {
   // two is out of sight whenever the other is part faded, at every point of the movement.
   for (kind in r.KIND_DEFAULT..r.KIND_FADE_FROM_BOTTOM) for (push in listOf(true, false)) {
     val m = r.motion(kind, push) ?: continue
-    expect("kind $kind ${if (push) "push" else "pop"} is a fade-through only for the default", m.fadeThrough, kind == r.KIND_DEFAULT)
+    expect("kind $kind ${if (push) "push" else "pop"} is a fade-through for default and fade", m.fadeThrough, kind == r.KIND_DEFAULT || kind == r.KIND_FADE)
     if (!m.fadeThrough) continue
     var overlap = 0
     for (i in 0..1000) {
@@ -111,7 +111,7 @@ private fun motions() {
       val under = m.under!!.at(p * m.durationMs, p)
       if (top > 0f && top < 1f && under > 0f || under > 0f && under < 1f && top > 0f) overlap++
     }
-    expect("the default ${if (push) "push" else "pop"} never shows one screen part faded while the other shows", overlap, 0)
+    expect("kind $kind ${if (push) "push" else "pop"} never shows one screen part faded while the other shows", overlap, 0)
   }
   // Curves: accelerate_decelerate (Android's default) is half way at half the time; decelerate_quint and accelerate_quint are 1-(1-t)^5 and t^5.
   near("accelerate_decelerate at 0.5", r.curve(r.ACCELERATE_DECELERATE, 0.5f), 0.5f)
@@ -138,12 +138,12 @@ private fun motions() {
   fadeAt("opaque at 133 ms", activity.top, 133f, 0f, 1f)
   fadeAt("its popped screen is opaque at 35 ms", r.motion(r.KIND_ACTIVITY, false)!!.top, 35f, 0f, 1f)
   fadeAt("and gone at 118 ms", r.motion(r.KIND_ACTIVITY, false)!!.top, 118f, 0f, 0f)
-  // react-native-screens: rns_fade_in / rns_fade_out (150 ms, both screens at once).
+  // Material fade-through for KIND_FADE (200 ms, sequential: outgoing gone at 35%, incoming rises 35%..100%).
   val fade = r.motion(r.KIND_FADE, true)!!
-  expect("fade lasts 150 ms and moves nothing", listOf(fade.durationMs, fade.amount, fade.moveUnder), listOf(150L, 0f, false))
-  fadeAt("the screen coming is half there at 75 ms", fade.top, 75f, 0f, 0.5f)
-  fadeAt("while the one below is half gone", fade.under, 75f, 0f, 0.5f)
-  fadeAt("on a pop the screen below comes back", r.motion(r.KIND_FADE, false)!!.under, 150f, 0f, 1f)
+  expect("fade lasts 200 ms and moves nothing", listOf(fade.durationMs, fade.amount, fade.moveUnder), listOf(200L, 0f, false))
+  fadeAt("the screen coming is still hidden at 35 %", fade.top, 70f, 0.35f, 0f)
+  fadeAt("while the one below is already gone at 35 %", fade.under, 70f, 0.35f, 0f)
+  fadeAt("on a pop the screen below comes back at 100 %", r.motion(r.KIND_FADE, false)!!.under, 200f, 1f, 1f)
   // rns_slide_in_from_right / rns_slide_out_to_left, and the mirror: the whole width over config_mediumAnimTime (400 ms), both screens.
   val right = r.motion(r.KIND_SLIDE_RIGHT, true)!!
   val left = r.motion(r.KIND_SLIDE_LEFT, true)!!
@@ -209,7 +209,7 @@ private fun resume() {
   expect("so is one cut after the screen on top began to fade in", r.resumedFade(pop, 0.5f * shift, shift), pop)
   expect("and so is one from the left (a negative shift) cut after that", r.resumedFade(pop, 0.5f * -1080f, -1080f), pop)
   val crossfade = r.motion(r.KIND_FADE, false)!!.under!!
-  expect("a crossfade is not touched", r.resumedFade(crossfade, 0.9f * shift, shift), crossfade)
+  near("a crossfade push cut short preserves the screen below via fade-through resume", r.resumedFade(crossfade, 0.9f * shift, shift).at(0f, 0f), r.fadeOut(0.1f))
   expect("a motion that does not move the screens is not touched", r.resumedFade(pop, 10f, 0f), pop)
   // A negative shift (the screens moving the other way) has the same share.
   near("a push cut at 10 % with a negative shift starts the screen below as the push left it", r.resumedFade(pop, -0.9f * 1080f, -1080f).at(0f, 0f), push.at(0f, 0.1f))
@@ -758,9 +758,11 @@ private fun sources(screen: String, stack: String) {
   expect("a screen with rounded corners is not taken as opaque", stack.contains("if (d is GradientDrawable && (d.cornerRadius > 0f || d.cornerRadii != null)) return false"), true)
   expect("a screen moved as the one below another's transition is freed first", system.contains("freeUnder(s)") && system.contains("freeUnder(under)"), true)
   val dismiss = stack.substringAfter("internal fun dismissTop(").substringBefore("\n  /** JavaScript did not remove")
-  expect("a gesture's exit goes right: across the width but for a default or activity screen, unless the edge swipe took it past 96 dp",
-    dismiss.contains("if (byGesture && TransitionRules.paired(kind) && (!small || (dragged && TransitionRules.exitsAcross("), true)
-  expect("a gesture's dismissal leaves the screen below where the gesture showed it", dismiss.contains("moveUnder = !byGesture"), true)
+  expect("a progressed gesture slides the screen off opaquely while plain back keys run paired fade-through",
+    dismiss.contains("val gestured = byGesture && dragged") && dismiss.contains("if (gestured && TransitionRules.paired(kind)) kind = 2"), true)
+  expect("a progressed gesture dismissal leaves the screen below where the gesture showed it", dismiss.contains("moveUnder = !gestured"), true)
+  expect("horizontal transitions mirror in RTL",
+    stack.contains("private fun horizontalSign(") && system.contains("horizontalSign(kind, vertical)"), true)
   expect("the edge swipe's dismissal says it was dragged", stack.contains("dismissTop(dragged = true)"), true)
   expect("the edge swipe does not start on a screen a transition is moving", stack.substringAfter("private fun swipesBack(").substringBefore("\n").contains("&& canDrag()"), true)
   val started = stack.substringAfter("override fun handleOnBackStarted(").substringBefore("override fun handleOnBackProgressed")
@@ -778,7 +780,7 @@ private fun sources(screen: String, stack: String) {
   // The screen a gesture began on is the one it moves and commits, captured at its start. The direction of the preview and of the exit is main's (a gesture from the right edge, or in a right-to-left layout, is a known gap: SPEC.md).
   val pressed = stack.substringAfter("override fun handleOnBackPressed()").substringBefore("override fun handleOnBackCancelled")
   expect("the screen below is not put in place at the commit: the exit brings it, from where it is drawn, over its duration, and it is in place for good when the exit ends",
-    !pressed.contains("releaseBelow()\n      dismissTop") && dismiss.contains("belowTaken?.let { it.animate().translationX(0f).setDuration(duration).setInterpolator(interpolator).start() }") && dismiss.contains("exitTo(s, kind, duration, moveUnder = !byGesture) {\n      releaseBelow()"), true)
+    !pressed.contains("releaseBelow()\n      dismissTop") && dismiss.contains("belowTaken?.let { it.animate().translationX(0f).setDuration(duration).setInterpolator(interpolator).start() }") && dismiss.contains("exitTo(s, kind, duration, moveUnder = !gestured) {\n      releaseBelow()"), true)
   val cancelled = stack.substringAfter("override fun handleOnBackCancelled()").substringBefore("private var backRegistered")
   expect("a cancel springs the previewed screen back and puts the one below in place with the spring's end", cancelled.contains("springBack = previewed") && cancelled.contains("{ springBack = null; releaseBelow(); refresh() }"), true)
   expect("whatever cancels the spring puts the screen below in place (a push, a pop, an edge swipe, a dismissal)", stack.substringAfter("private fun cancelRunning(").substringBefore("(s as? EngineSheet)").contains("if (s === springBack) { springBack = null; releaseBelow() }"), true)

@@ -16,6 +16,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import com.facebook.react.common.assets.ReactFontManager as CommonReactFontManager
 import com.facebook.react.views.text.ReactFontManager
 import java.lang.reflect.Method
 import java.util.Locale
@@ -35,9 +36,105 @@ class BuiltText(val layout: Layout, val verticalOffset: Float)
 object TextLayouts {
   private val typefaceCache = HashMap<String, Typeface>()
   private var assets: AssetManager? = null
+  private var bundledFontBases: Set<String> = emptySet()
+  private var bundledTypefaces: Map<String, Typeface> = emptyMap()
+
+  private fun splitCamelName(compact: String): String {
+    val out = StringBuilder(compact.length + 4)
+    for (i in compact.indices) {
+      val ch = compact[i]
+      if (i > 0 && ch.isUpperCase() && compact[i - 1].isLowerCase()) out.append(' ')
+      out.append(ch)
+    }
+    return out.toString()
+  }
+
+  private fun registerFontStyles(mgr: CommonReactFontManager, family: String, regular: Typeface, bold: Typeface) {
+    mgr.setTypeface(family, Typeface.NORMAL, regular)
+    mgr.setTypeface(family, Typeface.BOLD, bold)
+    mgr.setTypeface(family, Typeface.ITALIC, Typeface.create(regular, Typeface.ITALIC))
+    mgr.setTypeface(family, Typeface.BOLD_ITALIC, Typeface.create(bold, Typeface.ITALIC))
+  }
 
   fun init(assetManager: AssetManager) {
     assets = assetManager
+    val loaded = HashMap<String, Typeface>()
+    val roots = HashSet<String>()
+    try {
+      for (file in assetManager.list("fonts") ?: emptyArray()) {
+        val dot = file.lastIndexOf('.')
+        if (dot <= 0) continue
+        val ext = file.substring(dot + 1).lowercase(Locale.US)
+        if (ext != "ttf" && ext != "otf") continue
+        val base = file.substring(0, dot)
+        try {
+          val tf = Typeface.createFromAsset(assetManager, "fonts/$file")
+          loaded[base] = tf
+          val root = base
+            .removeSuffix("-Regular")
+            .removeSuffix("-Medium")
+            .removeSuffix("-SemiBold")
+            .removeSuffix("-Bold")
+          roots.add(root)
+        } catch (_: Throwable) {
+          // Ignore malformed font assets.
+        }
+      }
+    } catch (_: Throwable) {
+      // Ignore missing assets/fonts directory.
+    }
+    bundledTypefaces = loaded
+    bundledFontBases = loaded.keys
+    typefaceCache.clear()
+
+    // Register bundled static font stems and family roots (both compact like "GeistMono" and spaced like "Geist Mono")
+    // with React Native's ReactFontManager so Yoga's TextLayoutManager / PreparedLayout measures and draws the exact
+    // same bundled typefaces as TextLayouts without "Unrecognized font family" fallback to Roboto.
+    if (loaded.isNotEmpty()) {
+      val mgr = CommonReactFontManager.getInstance()
+      for ((base, tf) in loaded) {
+        registerFontStyles(mgr, base, tf, tf)
+      }
+      for (root in roots) {
+        val regular = loaded["$root-Regular"] ?: loaded[root] ?: loaded["$root-Medium"] ?: loaded["$root-SemiBold"] ?: loaded["$root-Bold"] ?: continue
+        val bold = loaded["$root-Bold"] ?: loaded["$root-SemiBold"] ?: loaded["$root-Medium"] ?: Typeface.create(regular, Typeface.BOLD)
+        registerFontStyles(mgr, root, regular, bold)
+        val spaced = splitCamelName(root)
+        if (spaced != root) {
+          registerFontStyles(mgr, spaced, regular, bold)
+        }
+      }
+    }
+  }
+
+  /**
+   * Resolves a CSS font family and numeric weight to a bundled static-weight font asset when present
+   * (e.g. `"ReadexPro"` + `600` -> `"ReadexPro-SemiBold"`, `"Geist Mono"` -> `"GeistMono-Regular"`)
+   * so `ReactFontManager` does not miss `*_bold.ttf` and fall back to system Roboto/Noto.
+   */
+  private fun resolveBundledFamily(family: String, weight: Int): String? {
+    if (bundledFontBases.isEmpty()) return null
+    val compact = family.replace(" ", "")
+    // Exact asset already requested at regular weight: keep as-is unless weight asks for a heavier static file.
+    if (weight < 500 && compact in bundledFontBases) return compact
+    val root = compact
+      .removeSuffix("-Regular")
+      .removeSuffix("-Medium")
+      .removeSuffix("-SemiBold")
+      .removeSuffix("-Bold")
+    val suffixes = when {
+      weight >= 700 -> arrayOf("-Bold", "-SemiBold", "-Medium", "-Regular")
+      weight >= 600 -> arrayOf("-SemiBold", "-Bold", "-Medium", "-Regular")
+      weight >= 500 -> arrayOf("-Medium", "-SemiBold", "-Regular")
+      else -> arrayOf("-Regular")
+    }
+    for (suffix in suffixes) {
+      val candidate = "$root$suffix"
+      if (candidate in bundledFontBases) return candidate
+    }
+    if (compact in bundledFontBases) return compact
+    if (root in bundledFontBases) return root
+    return null
   }
 
   internal fun typeface(family: String?, weight: Int, italic: Boolean): Typeface {
@@ -45,8 +142,14 @@ object TextLayouts {
     typefaceCache[key]?.let { return it }
     val w = if (weight <= 0) 400 else weight
     val tf: Typeface = if (family != null && assets != null) {
-      @Suppress("DEPRECATION")
-      ReactFontManager.getInstance().getTypeface(family, w, italic, assets!!)
+      val resolved = resolveBundledFamily(family, w)
+      val direct = if (resolved != null) bundledTypefaces[resolved] else null
+      if (direct != null) {
+        if (italic) Typeface.create(direct, Typeface.ITALIC) else direct
+      } else {
+        @Suppress("DEPRECATION")
+        ReactFontManager.getInstance().getTypeface(family, w, italic, assets!!)
+      }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       Typeface.create(Typeface.DEFAULT, w, italic)
     } else {

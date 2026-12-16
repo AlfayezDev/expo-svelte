@@ -11,12 +11,12 @@ import {
   platformExtensions,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-BHWES4ZM.js";
+} from "./chunk-IMO6SELW.js";
 import "./chunk-GKEXAJPV.js";
 import "./chunk-J3I7F5BI.js";
 import "./chunk-W4VUWICT.js";
 import "./chunk-QTNGPQX2.js";
-import "./chunk-WUWU7KYA.js";
+import "./chunk-NSBI5EKC.js";
 import "./chunk-M3XCPBIH.js";
 import "./chunk-7MPEBOUX.js";
 import "./chunk-N4LYWA6A.js";
@@ -345,7 +345,7 @@ var NativeDevBundler = class {
     }
     const rawCode = await this.runPluginLoad(id) ?? readFileSync(id, "utf8");
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
-    const loader = id.startsWith("\0") || id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : esbuildLoaderFor(id);
+    const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
     const cjs = esbuildTransformSync(transformedCode, {
       loader,
       format: "cjs",

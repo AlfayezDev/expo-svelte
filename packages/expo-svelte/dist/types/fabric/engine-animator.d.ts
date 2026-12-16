@@ -1,11 +1,9 @@
 /**
- * Native UI-thread engine animator bridge (`EngineAnimator.kt`).
+ * Native UI-thread animator bridge (`EngineAnimator.kt`).
  *
- * Plays standard paint-only Svelte transitions (`fade`, `fly`, `scale`, color/radius keyframes)
- * and `animate:flip` directly on Android's Choreographer without loading Reanimated's second
- * Hermes VM or performing Fabric shadow-tree clones.
- *
- * Intentionally imports ZERO modules from `#vendor/react-native-reanimated` or `#vendor/react-native-worklets`.
+ * Plays paint-only Svelte transitions (`fade`, `fly`, `scale`, color/radius keyframes) and
+ * `animate:flip` on Android's Choreographer without loading Reanimated or cloning Fabric shadow nodes.
+ * Imports nothing from `#vendor/react-native-reanimated` or `#vendor/react-native-worklets`.
  */
 import { type AnimationOptions, type Keyframe, type NativeAnimation, type NativeNode } from "../renderer.js";
 import { type TransformOp } from "./dom-style.js";

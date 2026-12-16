@@ -1,3 +1,4 @@
+import { evalUiInterpolate } from "./ui-state-core.js";
 import type { HostHandle } from "./fabric/host.js";
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
 export type ScrollAxis = "y" | "x";
@@ -55,8 +56,8 @@ export type ScrollDriveHandle = {
 /** Wire ids matching `ScrollRules.kt` and `SvelteScrollDriveRules.swift`. */
 export declare const SCROLL_PROP_IDS: Readonly<Record<ScrollDriveProperty | ScrollDriveColorProperty, number>>;
 export declare const SCROLL_EXTRAP_IDS: Readonly<Record<ScrollExtrapolate, number>>;
-/** Pure JS reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence tests. */
-export declare function evalScrollInterpolate(x: number, inputs: readonly number[], outputs: readonly number[], extrapLeft?: ScrollExtrapolate, extrapRight?: ScrollExtrapolate): number;
+/** Reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence checks. */
+export { evalUiInterpolate as evalScrollInterpolate };
 /** Pure JS reference evaluator matching `ScrollRules.stickyOffset`. */
 export declare function evalScrollSticky(scrollDp: number, startDp: number, endDp?: number): number;
 /** Convenience builder for scalar/transform scroll interpolation bindings. */

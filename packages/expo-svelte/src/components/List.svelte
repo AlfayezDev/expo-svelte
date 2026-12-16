@@ -34,11 +34,12 @@
     horizontal = false,
     scrollEventThrottle = 16,
     contentContainerStyle,
+    onContentSizeChange,
     onScroll,
     onLayout,
     ref,
     ...rest
-  }: Omit<ScrollViewProps, "children" | "horizontal" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & {
+  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & {
     items: readonly T[];
     /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
     rowHeight?: number;
@@ -74,6 +75,7 @@
     onViewableItemsChanged?: (info: { viewableItems: ViewToken<T>[]; changed: ViewToken<T>[] }) => void;
     viewabilityConfig?: { itemVisiblePercentThreshold?: number; minimumViewTime?: number };
     horizontal?: boolean;
+    onContentSizeChange?: (width: number, height: number) => void;
     onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
     onLayout?: (event: LayoutChangeEvent) => void;
     ref?: (instance: NativeScrollView | null) => void;
@@ -93,11 +95,12 @@
   let scroller: Scroller | null = null;
   let scroll = $state(0);
   let viewport = $state(0);
+  let viewportCross = $state(0);
   let headerSize = $state(0);
   let laidOut = false;
   let headerSeen = false;
-  /** The footer's size along the axis, as it was last laid out while the jump waited (0 before: the clamp of [reachable] is then lower than the platform's, never higher). */
-  let footerSize = 0;
+  /** The footer's size along the axis (reactive so `onContentSizeChange` reflects footer measurement). */
+  let footerSize = $state(0);
   /** The size along the axis the spacer (the content the rows are in) was last laid out at, -1 before its first layout. */
   let spacerSize = -1;
   /** `initialScrollIndex` is done with: its jump was sent, or the list had rows at its first layout with none to scroll to, or the app scrolled it itself. Reactive: the window follows the jump until then. */
@@ -504,6 +507,26 @@
     });
   });
 
+  $effect(() => {
+    if (footer) return;
+    untrack(() => { footerSize = 0; });
+  });
+  // `ScrollView` wraps `native-scroll`, which does not synthesize React Native's `onContentSizeChange`;
+  // emit it directly from the list's known header + items + footer + padding content extent.
+  let lastContentW = -1;
+  let lastContentH = -1;
+  $effect(() => {
+    const cb = onContentSizeChange;
+    if (!cb) return;
+    const main = axisPadding(contentContainerStyle) + headerSize + layout.total + footerSize;
+    const w = horizontal ? main : viewportCross;
+    const h = horizontal ? viewportCross : main;
+    if (w === lastContentW && h === lastContentH) return;
+    lastContentW = w;
+    lastContentH = h;
+    untrack(() => cb(w, h));
+  });
+
   function handleSpacerLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
     spacerSize = horizontal ? width : height;
@@ -515,6 +538,7 @@
   function handleLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
     viewport = horizontal ? width : height;
+    viewportCross = horizontal ? height : width;
     laidOut = true;
     // Every layout, not the first alone: a wake-up that was not enough then (the header was not seen, the rows were not there) may be now.
     sendInitial();
@@ -647,5 +671,5 @@
     {/if}
   </native-view>
   {#if count === 0 && empty}<native-view>{@render empty()}</native-view>{/if}
-  {#if footer}<native-view nativeProps={initialScrollIndex !== undefined && !initialSent ? footerProps : undefined}>{@render footer()}</native-view>{/if}
+  {#if footer}<native-view nativeProps={onContentSizeChange || (initialScrollIndex !== undefined && !initialSent) ? footerProps : undefined}>{@render footer()}</native-view>{/if}
 </ScrollView>

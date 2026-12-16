@@ -1,6 +1,7 @@
 import type * as ReactNative from "react-native";
 import { parseMediaQuery, type MediaSource, type MediaState, type ParsedMediaQuery } from "./media-query.ts";
 import { Appearance, Dimensions, Platform } from "./platform.ts";
+import { getColorSchemeOverride, onColorSchemeOverride } from "./color-scheme-state.ts";
 
 /**
  * `window.matchMedia` on the device (`polyfills.ts` installs a function that loads this file on its first call). A `MediaQueryList` answers `matches` from the system's current state, and tells its
@@ -139,7 +140,11 @@ const sources: Record<MediaSource, Source> = {
   }),
   appearance: new Source(() => {
     const subscription = Appearance.addChangeListener(() => sources.appearance.notify());
-    return () => subscription.remove();
+    const unsubOverride = onColorSchemeOverride(() => sources.appearance.notify());
+    return () => {
+      subscription.remove();
+      unsubOverride();
+    };
   }),
   motion: reducedMotion.source,
   contrast: highContrast.source,
@@ -168,6 +173,8 @@ const state: MediaState = {
     return Dimensions.get("window").scale;
   },
   get colorScheme() {
+    const override = getColorSchemeOverride();
+    if (override !== null) return override;
     return Appearance.getColorScheme() === "dark" ? "dark" : "light";
   },
   get reducedMotion() {

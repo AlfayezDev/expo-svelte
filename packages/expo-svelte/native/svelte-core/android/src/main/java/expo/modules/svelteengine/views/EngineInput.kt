@@ -244,9 +244,11 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     autoCorrect = InputRules.autoCorrectAfter(autoCorrect, v.autoCorrect)
     applyInputType(v)
 
+    // Explicit `left`/`right` map to physical Gravity.LEFT/RIGHT; unset/`auto` uses Gravity.START for RTL/LTR.
     val gravityH = when (v.textAlign) {
       1 -> Gravity.CENTER_HORIZONTAL
-      2 -> Gravity.END
+      2 -> Gravity.RIGHT
+      4 -> Gravity.LEFT
       else -> Gravity.START
     }
     val gravityV = if (v.multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
@@ -513,17 +515,34 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     // `showSoftInputOnFocus={false}` (`inputMode="none"`) keeps the keyboard closed for a focus from JavaScript too, as React Native's `requestFocusInternal` does.
     if (!showSoftInputOnFocus) return
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    if (imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) != true) {
+      // Programmatic focus called during an overlay/menu press runs before IMM binds the new served
+      // view's InputConnection (especially on Samsung HoneyBoard); retry on the next looper turn.
+      post {
+        if (isAttachedToWindow && isFocused && showSoftInputOnFocus) {
+          imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        }
+      }
+    }
   }
 
   fun blur() {
     // clearFocus alone hands the focus to the first focusable view, which is this one again.
+    // Disable API 26+ defaultFocusHighlight on the temporary parent host and restore touch-focusability
+    // so blurring an input never leaves a dark system focus rectangle painted over the form container.
     val host = parent as? ViewGroup
     if (host != null) {
+      val prevFocusable = host.isFocusableInTouchMode
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        host.defaultFocusHighlightEnabled = false
+      }
       host.isFocusableInTouchMode = true
       host.requestFocus()
+      clearFocus()
+      if (!prevFocusable) host.isFocusableInTouchMode = false
+    } else {
+      clearFocus()
     }
-    clearFocus()
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     imm?.hideSoftInputFromWindow(windowToken, 0)
   }

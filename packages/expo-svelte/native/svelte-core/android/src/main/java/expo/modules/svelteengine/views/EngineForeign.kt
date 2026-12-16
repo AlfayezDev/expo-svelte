@@ -36,7 +36,26 @@ class EngineForeign(context: Context) : EngineView(context) {
     (view.parent as? ViewGroup)?.removeView(view)
     content = view
     addView(view)
+    resetContentVisuals()
     requestLayout()
+  }
+
+  /**
+   * The frame owns the foreign root's transform and opacity (SPEC.md, "Foreign views"): React Native's Java mounting
+   * still receives the same `ViewProps` for that shadow node and applies them to [content] as well, which would
+   * double-apply transforms (for example `rotate(180deg)` cancelling back to `0°` on RTL icons) and opacity. Reset
+   * those visual properties on [content] after adoption and after every React Native mount batch.
+   */
+  fun resetContentVisuals() {
+    val view = content ?: return
+    if (view.translationX != 0f) view.translationX = 0f
+    if (view.translationY != 0f) view.translationY = 0f
+    if (view.scaleX != 1f) view.scaleX = 1f
+    if (view.scaleY != 1f) view.scaleY = 1f
+    if (view.rotation != 0f) view.rotation = 0f
+    if (view.rotationX != 0f) view.rotationX = 0f
+    if (view.rotationY != 0f) view.rotationY = 0f
+    if (view.alpha != 1f) view.alpha = 1f
   }
 
   /** Takes the view out of the frame. The view stays React Native's: it drops it when the node is deleted. */

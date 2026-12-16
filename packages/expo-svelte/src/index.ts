@@ -24,7 +24,7 @@ export { default as Tabs } from "./components/Tabs.svelte";
 export { createRouter, openLaunchURL, useRouter, type NativeLocation, type NavigateOptions, type Pane, type PageRoute, type PreparedNavigation, type RouteNode, type Router as NativeRouter, type StackNode, type TabsNode } from "./router.svelte.ts";
 export { inTabPane, useHeader, useToolbar } from "./fabric/navigation.ts";
 export { bootSummary } from "./boot-marks.ts";
-export { colorScheme } from "./color-scheme.ts";
+export { colorScheme, setColorScheme } from "./color-scheme.ts";
 export {
   addDirectionListener, direction, getDirection, setDirection,
   type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection,

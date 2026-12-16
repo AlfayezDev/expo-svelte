@@ -113,6 +113,9 @@ class ForeignViews : UIManagerListener {
         i--
       }
     }
+    // React Native's updateProps mount items reapply ViewProps (transform, opacity) onto adopted foreign content views;
+    // keep the EngineForeign frame as the single owner of those properties before the next draw.
+    for (i in 0 until live.size()) live.valueAt(i).resetContentVisuals()
   }
 
   override fun willDispatchViewUpdates(uiManager: UIManager) {}
