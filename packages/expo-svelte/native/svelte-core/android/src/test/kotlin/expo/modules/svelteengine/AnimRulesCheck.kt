@@ -66,7 +66,6 @@ private fun unitChecks() {
   val tl = AnimTimeline()
   val sink = RecordingSink()
 
-  // 1. Delay + backwards fill + forwards fill
   val fadeIn = AnimTrackSpec(
     id = 1, tag = 10, delayMs = 50f, durationMs = 100f,
     fill = AnimRules.FILL_BOTH, easing = AnimRules.EASE_LINEAR,
@@ -90,7 +89,6 @@ private fun unitChecks() {
   near("restored base opacity", sink.view(10).opacity, 0.7f)
   expect("timeline empty", tl.activeCount(), 0)
 
-  // 2. FILL_NONE restores base automatically on finish
   val flyNone = AnimTrackSpec(
     id = 2, tag = 11, delayMs = 0f, durationMs = 100f,
     fill = AnimRules.FILL_NONE, easing = AnimRules.EASE_LINEAR,
@@ -107,21 +105,17 @@ private fun unitChecks() {
   near("FILL_NONE restores base tx=5", sink.view(11).tx, 5f)
   expect("FILL_NONE removed from timeline", tl.activeCount(), 0)
 
-  // 3. Single-commit native FLIP + mid-flight interruption continuity
   tl.armFlip(20, 200f, AnimRules.EASE_LINEAR)
-  // Move from y=0 to y=200 (density=2 -> 100 dp)
   expect("flip started", tl.onLayoutChanged(20, 0, 0, 100, 100, 0, 200, 100, 100, 2f, 3000L, sink), true)
   near("flip frame 0 inverse ty=-100dp", sink.view(20).ty, -100f)
-  // Advance halfway: visual y is 200 + (-50*2) = 100 px
   tl.tick(3100L, sink)
   near("flip mid ty=-50dp", sink.view(20).ty, -50f)
-  // Mid-flight layout jump back to y=0! Visual y was 100 px -> new inverse offset must be +50 dp (ZERO jump!)
+  // Mid-flight layout jump back to y=0: visual y was 100 px, so the new inverse offset is +50 dp.
   expect("interrupted flip started", tl.onLayoutChanged(20, 0, 200, 100, 100, 0, 0, 100, 100, 2f, 3100L, sink), true)
-  near("interrupted flip starts seamlessly at +50dp", sink.view(20).ty, 50f)
+  near("interrupted flip starts at +50dp", sink.view(20).ty, 50f)
   tl.tick(3300L, sink)
   near("interrupted flip settles at 0", sink.view(20).ty, 0f)
 
-  // 4. Reject invalid specs fail-closed
   val bad = AnimTrackSpec(99, 10, -5f, 100f, 0, 0, AnimRules.TRACK_OPACITY, 2, opacities = floatArrayOf(0f, 1f))
   expect("reject negative delay", tl.start(bad, 4000L, sink), false)
   val missingArr = AnimTrackSpec(100, 10, 0f, 100f, 0, 0, AnimRules.TRACK_OPACITY, 2, opacities = null)

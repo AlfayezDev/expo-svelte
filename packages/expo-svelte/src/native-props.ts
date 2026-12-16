@@ -23,7 +23,7 @@ function retainStyle(value: unknown, previous: unknown): unknown {
     return same && Array.isArray(previous) ? previous : next;
   }
   if (plainRecord(value)) {
-    // Cached class styles with out-of-band interactive state maps are already plain, immutable, and referentially stable — never clone them or drop their WeakMap identity.
+    // Cached class styles with out-of-band interactive state maps are immutable; keep their WeakMap identity.
     if (stateStylesOf(value) !== undefined) return value;
     const old = plainRecord(previous) ? previous : {};
     const next: Record<string, unknown> = {};

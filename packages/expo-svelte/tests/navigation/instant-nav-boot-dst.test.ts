@@ -10,8 +10,8 @@ beforeAll(() => {
 });
 afterAll(() => { globals.restore(); });
 
-describe("Phase 3B: lazy IndexedDB, sync MMKV hydration, and StartupChrome encoding", () => {
-  test("loadIndexedDB performs ZERO createMMKV / getAllKeys calls until indexedDB.open() executes", async () => {
+describe("lazy IndexedDB, sync MMKV hydration, and StartupChrome encoding", () => {
+  test("loadIndexedDB skips createMMKV and getAllKeys until indexedDB.open() runs", async () => {
     let createCalls = 0;
     let getAllKeysCalls = 0;
     const storeMap = new Map<string, Map<string, ArrayBuffer>>();
@@ -47,7 +47,6 @@ describe("Phase 3B: lazy IndexedDB, sync MMKV hydration, and StartupChrome encod
     try {
       const { loadIndexedDB } = await evaluate<{ loadIndexedDB: () => IDBFactory }>(built.code);
       const idb = loadIndexedDB();
-      // Feature probe / initial global read must do ZERO synchronous MMKV disk I/O!
       expect(createCalls).toBe(0);
       expect(getAllKeysCalls).toBe(0);
 
@@ -139,7 +138,7 @@ describe("Phase 3B: lazy IndexedDB, sync MMKV hydration, and StartupChrome encod
   });
 });
 
-describe("Phase 3A: bounded LRU keep-alive pool & auto touch-down router.prepare()", () => {
+describe("bounded LRU keep-alive pool and touch-down router.prepare()", () => {
   test("keepAlive preserves component state & entry.key across pop/re-push, evicts LRU beyond cap, and clears on trimKeepAlive/reset", async () => {
     const detailMounts: string[] = [];
     const detailUnmounts: string[] = [];
@@ -261,7 +260,6 @@ describe("Phase 3A: bounded LRU keep-alive pool & auto touch-down router.prepare
       const { router } = mod.startSurface(21, mod.App, { tree });
       await new Promise((r) => setTimeout(r, 10));
 
-      // 1. Touch-down onPressIn on `<native-pressable href="/detail/1">` preloads Detail route chunks BEFORE goto!
       const pressable = host.nodes(21).find((n) => n.props.href === "/detail/1");
       expect(pressable).toBeDefined();
       expect(detailLoadCount).toBe(0);
@@ -270,7 +268,6 @@ describe("Phase 3A: bounded LRU keep-alive pool & auto touch-down router.prepare
       expect(detailLoadCount).toBe(1);
       host.emit(pressable!.target, "topTouchCancel", { identifier: 1, pageX: 10, pageY: 10, locationX: 10, locationY: 10, timestamp: 110 });
 
-      // 2. Push /detail/1 -> bump local component state -> pop (exited) -> re-push /detail/1 preserves state & entry.key!
       router.goto("/detail/1");
       expect(boostCount).toBeGreaterThanOrEqual(1);
       await new Promise((r) => setTimeout(r, 10));
@@ -281,17 +278,16 @@ describe("Phase 3A: bounded LRU keep-alive pool & auto touch-down router.prepare
       router.back();
       router.exited(key1);
       await new Promise((r) => setTimeout(r, 5));
-      // Still mounted (parked in keep-alive), NOT unmounted!
       expect(detailUnmounts).toEqual([]);
       expect(router.screens.some((s) => s.entry.key === key1 && s.parked === true)).toBe(true);
 
       router.goto("/detail/1");
       await new Promise((r) => setTimeout(r, 5));
-      expect(router.current.key).toBe(key1); // exact entry.key reused!
-      expect(detailMounts).toEqual(["1"]); // never remounted!
-      expect(bumps.get("1")!()).toBe(2); // local $state survived intact!
+      expect(router.current.key).toBe(key1);
+      expect(detailMounts).toEqual(["1"]);
+      expect(bumps.get("1")!()).toBe(2);
 
-      // 3. Pop 1, push & pop 2, push & pop 3 -> cap is 2 so LRU ("1") is evicted!
+      // Cap is 2, so pushing and popping 2 and 3 evicts the LRU entry ("1").
       router.back(); router.exited(key1);
       router.goto("/detail/2"); await new Promise((r) => setTimeout(r, 5));
       const key2 = router.current.key;
@@ -304,7 +300,6 @@ describe("Phase 3A: bounded LRU keep-alive pool & auto touch-down router.prepare
       expect(detailUnmounts).toEqual(["1"]);
       expect(router.screens.filter((s) => s.parked).map((s) => s.entry.url.pathname).toSorted()).toEqual(["/detail/2", "/detail/3"]);
 
-      // 4. trimKeepAlive() evicts remaining parked screens immediately
       router.trimKeepAlive();
       await new Promise((r) => setTimeout(r, 5));
       expect(detailUnmounts.toSorted()).toEqual(["1", "2", "3"]);

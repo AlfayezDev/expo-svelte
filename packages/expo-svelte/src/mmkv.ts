@@ -54,6 +54,6 @@ export function clearSnapshot(key: string, store?: MMKV): void {
     const target = store ?? localStorageMMKV();
     target.remove(`${SNAPSHOT_PREFIX}${key}`);
   } catch {
-    // Best-effort cleanup.
+    // Missing native MMKV or storage error during cleanup.
   }
 }

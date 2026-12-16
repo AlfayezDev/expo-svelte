@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => { globals.restore(); });
 
-describe("Phase 2 pure spec packing & scroll reference math", () => {
+describe("EngineAnimator spec packing and scroll interpolation", () => {
   test("packEngineSpec packs paint-only opacity/transform/color/radius tracks and rejects layout/3D/%", () => {
     const paint = parseKeyframes([
       { opacity: "0", transform: "translate(12px, -8px) scale(0.9) rotate(15deg)", backgroundColor: "#ff0000", borderRadius: "4px", borderColor: "#00ff00" },
@@ -63,7 +63,7 @@ describe("Phase 2 pure spec packing & scroll reference math", () => {
   });
 });
 
-describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
+describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
   async function mountHarness() {
     const animStarts: Array<{ id: number; tag: number; delayMs: number; durationMs: number; fill: number; trackMask: number; transforms: number[] | null; opacities: number[] | null }> = [];
     const animCancels: Array<{ id: number; tag: number }> = [];
@@ -216,7 +216,7 @@ describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
     };
   }
 
-  test("paint-only transitions & FLIP run natively with ZERO Reanimated loads and ZERO extra Fabric commits", async () => {
+  test("paint-only transitions and FLIP run natively without loading Reanimated or extra Fabric commits", async () => {
     const h = await mountHarness();
     try {
       const { boxRef } = h.instance.refs();
@@ -226,7 +226,6 @@ describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
       const commitsBefore = h.host.calls.filter((c) => c === "completeRoot").length;
       const clonesBefore = h.host.calls.filter((c) => c.startsWith("cloneProps")).length;
 
-      // 1. layoutOf / getBoundingClientRect must NOT load Reanimated when EngineAnimator is present
       h.layoutBoxes.set(boxRef!.tag, [10, 20, 100, 40]);
       const r0 = boxNode.getBoundingClientRect();
       expect(r0.x).toBe(10);
@@ -234,7 +233,6 @@ describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
       expect(h.reanimatedLoads()).toBe(0);
       expect(h.mod.fabricStats().animationLoaded).toBe(false);
 
-      // 2. Start a Svelte-style FLIP + fade animation
       let finished = false;
       const anim = boxNode.animate(
         [
@@ -253,28 +251,23 @@ describe("Phase 2 mounted Fabric + EngineAnimator & ScrollDrive DST", () => {
       expect(h.animStarts[0]!.transforms).toEqual([0, -80, 0.9, 0.9, 0, 0, 0, 1, 1, 0]);
       expect(boxNode.getAnimations().length).toBe(1);
 
-      // Wait microtasks so holdMounts releases cleanly with zero extra Fabric commits
       await new Promise((r) => setTimeout(r, 5));
       expect(h.host.calls.filter((c) => c === "completeRoot").length).toBe(commitsBefore);
       expect(h.host.calls.filter((c) => c.startsWith("cloneProps")).length).toBe(clonesBefore);
       expect(h.counts().releaseCount).toBeGreaterThanOrEqual(1);
 
-      // 3. Mid-flight getBoundingClientRect reflects drawnTransform from EngineAnimator without Reanimated
       const rMid = boxNode.getBoundingClientRect();
       expect(rMid.y).toBeLessThan(20);
       expect(h.reanimatedLoads()).toBe(0);
 
-      // 4. Native animFinish delivers onfinish cleanly; forwards hold stays until cancel
       h.fakeEngine.emit("animFinish", { id: h.animStarts[0]!.id, finished: true });
       expect(finished).toBe(true);
       expect(anim.playState).toBe("finished");
 
-      // 5. Cancel sends engineCancelAnim and clears getAnimations
       anim.cancel();
       expect(h.animCancels).toEqual([{ id: h.animStarts[0]!.id, tag: boxRef!.tag }]);
       expect(boxNode.getAnimations().length).toBe(0);
 
-      // 6. Single-commit native FLIP arming
       expect(h.instance.armNativeFlip(boxRef as never, 220, "cubicOut")).toBe(true);
       expect(h.flipArms).toEqual([{ tag: boxRef!.tag, durationMs: 220, easing: 1 }]);
 

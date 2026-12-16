@@ -8,6 +8,7 @@
  */
 import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
 import { parseColorArgb } from "./fabric/view-configs.ts";
+import { evalUiInterpolate } from "./ui-state-core.ts";
 import type { HostHandle } from "./fabric/host.ts";
 
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
@@ -139,43 +140,8 @@ function argbInt(color: string | number): number {
   return parseColorArgb(color);
 }
 
-/** Pure JS reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence tests. */
-export function evalScrollInterpolate(
-  x: number,
-  inputs: readonly number[],
-  outputs: readonly number[],
-  extrapLeft: ScrollExtrapolate = "clamp",
-  extrapRight: ScrollExtrapolate = "clamp",
-): number {
-  const count = Math.min(inputs.length, outputs.length, MAX_STOPS);
-  if (count <= 0 || Number.isNaN(x)) return 0;
-  if (count === 1) {
-    if (x < inputs[0]! && extrapLeft === "identity") return x;
-    if (x > inputs[0]! && extrapRight === "identity") return x;
-    return outputs[0]!;
-  }
-  const firstIn = inputs[0]!;
-  if (x <= firstIn) {
-    if (x === firstIn || extrapLeft === "clamp") return outputs[0]!;
-    if (extrapLeft === "identity") return x;
-    const span = inputs[1]! - firstIn;
-    return span <= 0 ? outputs[0]! : outputs[0]! + ((x - firstIn) / span) * (outputs[1]! - outputs[0]!);
-  }
-  const last = count - 1;
-  const lastIn = inputs[last]!;
-  if (x >= lastIn) {
-    if (x === lastIn || extrapRight === "clamp") return outputs[last]!;
-    if (extrapRight === "identity") return x;
-    const span = lastIn - inputs[last - 1]!;
-    return span <= 0 ? outputs[last]! : outputs[last]! + ((x - lastIn) / span) * (outputs[last]! - outputs[last - 1]!);
-  }
-  let i = 0;
-  while (i < last - 1 && x > inputs[i + 1]!) i++;
-  const span = inputs[i + 1]! - inputs[i]!;
-  if (span <= 0) return outputs[i + 1]!;
-  const t = Math.min(1, Math.max(0, (x - inputs[i]!) / span));
-  return outputs[i]! + (outputs[i + 1]! - outputs[i]!) * t;
-}
+/** Reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence checks. */
+export { evalUiInterpolate as evalScrollInterpolate };
 
 /** Pure JS reference evaluator matching `ScrollRules.stickyOffset`. */
 export function evalScrollSticky(scrollDp: number, startDp: number, endDp?: number): number {

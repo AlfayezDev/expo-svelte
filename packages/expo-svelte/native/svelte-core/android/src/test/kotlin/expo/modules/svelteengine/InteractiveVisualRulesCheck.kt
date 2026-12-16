@@ -54,7 +54,6 @@ private const val ALL_MASK =
     InteractiveVisualRules.MASK_TEXT_COLOR
 
 private fun unitChecks() {
-  // 1. Retention rect geometry matches 20 dp slop boundaries and rejects empty frames.
   expect("inside center", InteractiveVisualRules.isInsideRetention(50f, 20f, 100f, 40f, 60f), true)
   expect("inside negative retention slop", InteractiveVisualRules.isInsideRetention(-60f, -60f, 100f, 40f, 60f), true)
   expect("inside positive retention slop", InteractiveVisualRules.isInsideRetention(160f, 100f, 100f, 40f, 60f), true)
@@ -62,13 +61,12 @@ private fun unitChecks() {
   expect("outside bottom", InteractiveVisualRules.isInsideRetention(10f, 100.1f, 100f, 40f, 60f), false)
   expect("zero width rejected", InteractiveVisualRules.isInsideRetention(0f, 0f, 0f, 40f, 60f), false)
 
-  // 2. Wire decoding + malformed rejection leaves output untouched.
   val snap = VisualSnapshot()
   snap.bg = 0x11223344
   expect("null delta rejected", InteractiveVisualRules.decodeDelta(null, snap), false)
   expect("empty delta rejected", InteractiveVisualRules.decodeDelta(IntArray(0), snap), false)
   expect("truncated delta rejected", InteractiveVisualRules.decodeDelta(intArrayOf(1, AnimatedWire.REC_RADIUS, 0, 0), snap), false)
-  expect("trailing garbage rejected", InteractiveVisualRules.decodeDelta(intArrayOf(1, AnimatedWire.REC_BG_UNUSED_CHECK_DUMMY()), snap), false)
+  expect("unknown record rejected", InteractiveVisualRules.decodeDelta(intArrayOf(1, 99), snap), false)
   expect("target untouched on failed decode", snap.bg, 0x11223344)
 
   val valid = encodeDelta(
@@ -88,7 +86,6 @@ private fun unitChecks() {
   expect("valid delta elevation bit set", snap.mask and InteractiveVisualRules.MASK_ELEVATION, InteractiveVisualRules.MASK_ELEVATION)
   expect("valid delta textColor", snap.textColor, 0xFF0F172A.toInt())
 
-  // 3. Base commit mid-press: overridden field stays active while non-overridden field updates, and release restores NEW base.
   val st = InteractiveVisualState()
   st.base.bg = 0xFFFFFFFF.toInt()
   st.base.opacity = 1f
@@ -111,13 +108,12 @@ private fun unitChecks() {
   expect("bg still overridden during press", st.isOverridden(InteractiveVisualRules.MASK_BG), true)
   expect("borderColor not overridden during press", st.isOverridden(InteractiveVisualRules.MASK_BORDER_COLOR), false)
 
-  // Release must restore NEW base bg (#FEF3C7), NOT old #FFFFFF.
+  // Release restores the updated base (#FEF3C7), not the original #FFFFFF.
   val releaseDirty = st.setPressed(false)
   st.resolve(releaseDirty, out)
   expect("release restores updated base bg", out.bg, 0xFFFEF3C7.toInt())
   expect("release restores base opacity", out.opacity, 1f)
 
-  // 4. Disabled clears press immediately and blocks future press/focus overrides.
   st.setPressed(true)
   val disableDirty = st.configure(active, null, null, disabled = true)
   st.resolve(disableDirty, out)
@@ -126,8 +122,6 @@ private fun unitChecks() {
   expect("press ignored while disabled", st.setPressed(true), 0)
   expect("selectDelta null while disabled", st.selectDelta(), null)
 }
-
-private fun AnimatedWire.REC_BG_UNUSED_CHECK_DUMMY(): Int = 99
 
 /**
  * 2,000-step seeded adversarial simulation comparing incremental [InteractiveVisualState] + simulated View fields

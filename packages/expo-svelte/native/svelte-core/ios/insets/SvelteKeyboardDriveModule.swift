@@ -3,7 +3,7 @@ import UIKit
 
 /// Frame-synchronized UI-thread keyboard follower on iOS (parity with Android `KeyboardDrive`).
 /// Syncs sticky follower `UIView` transforms directly to `UIKeyboardWillChangeFrameNotification`'s
-/// exact animation duration & curve on UIKit's main thread — replacing JS `withTiming(250ms)` guesses.
+/// animation duration and curve on UIKit's main thread instead of JS timing estimates.
 public final class SvelteKeyboardDriveModule: Module {
   private var drive: IOSKeyboardDrive?
 

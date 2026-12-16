@@ -1,9 +1,9 @@
 /**
- * Pure, zero-native-dependency UI-thread signal descriptors & math (`uiState`, `scrollY`, `scrollX`,
- * `keyboardHeight`, `interpolate`, `interpolateColor`) for Phase 5 compiler lowering and runtime binding.
+ * Pure UI-thread signal descriptors and interpolation math (`uiState`, `scrollY`, `scrollX`,
+ * `keyboardHeight`, `interpolate`, `interpolateColor`).
  *
- * Intentionally imports ZERO modules from `react-native`, `expo-modules-core`, or Reanimated so it
- * can be imported by `native-props.ts`, `renderer.ts`, compiler passes, and deterministic offline tests.
+ * Imports nothing from `react-native`, `expo-modules-core`, or Reanimated so `native-props.ts`,
+ * `renderer.ts`, compiler passes, and host tests can share it without native bindings.
  */
 import { parseColorArgb } from "./fabric/color-parse.ts";
 
@@ -89,7 +89,7 @@ export type UiTransformOp =
   | { scaleX: number | UiNumericSignalValue }
   | { scaleY: number | UiNumericSignalValue }
   | { rotate: string | UiNumericSignalValue };
-export type UiEnhancedStyle<Base> =
+export type UiSignalStyle<Base> =
   | Base
   | (Omit<Base, "opacity" | "borderRadius" | "backgroundColor" | "borderColor" | "transform"> & {
       opacity?: number | UiNumericSignalValue;
@@ -100,7 +100,7 @@ export type UiEnhancedStyle<Base> =
     });
 export type UiStyleProp<Base, NativeProp = never> =
   | NativeProp
-  | UiEnhancedStyle<Base>
+  | UiSignalStyle<Base>
   | false
   | null
   | undefined

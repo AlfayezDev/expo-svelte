@@ -1,6 +1,6 @@
 /**
- * Lightweight zero-dependency hook bridge between `fabric/host.ts` and `router.svelte.ts`.
- * Avoids importing `fabric/host.ts` (and React Native internals) from standalone router tests.
+ * Hook bridge between `fabric/host.ts` and `router.svelte.ts` so standalone router tests
+ * do not import React Native bindings.
  */
 export type LinkPrepareSink = {
   prepare(href: string): void;

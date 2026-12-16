@@ -26,7 +26,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-describe("Phase 4A: List windowing & multi-type recycle DST", () => {
+describe("List windowing and multi-type recycling", () => {
   test("computeOverscanSplit is symmetric when idle and 1.5x directionally biased on flings while preserving budget", () => {
     expect(computeOverscanSplit(0, 0)).toEqual({ before: 0, after: 0 });
     expect(computeOverscanSplit(1, 1)).toEqual({ before: 1, after: 1 });
@@ -71,12 +71,10 @@ describe("Phase 4A: List windowing & multi-type recycle DST", () => {
       const prevTypes = slots.map((s) => s.type);
       const next = assignRecycleSlots(slots, first, last, count, 0, (idx) => itemTypes[idx]!);
 
-      // Invariant 1: existing slots NEVER change their itemType (zero cross-type subtree teardown)
       for (let s = 0; s < prevTypes.length; s++) {
         expect(next[s]!.type).toBe(prevTypes[s]);
       }
 
-      // Invariant 2: zero duplicate active indices across all slots; every active slot matches itemTypes[index]
       const seen = new Set<number>();
       for (const slot of next) {
         if (slot.index >= 0) {
@@ -87,19 +85,17 @@ describe("Phase 4A: List windowing & multi-type recycle DST", () => {
         }
       }
 
-      // Invariant 3: 100% coverage of [first, last]
       for (let idx = first; idx <= last; idx++) {
         expect(seen.has(idx)).toBe(true);
       }
 
-      // Invariant 4: pool stays bounded (at most sum of max per-type window sizes <= types.length * maxWin)
       expect(next.length).toBeLessThanOrEqual(types.length * 18);
       slots = next;
     }
   });
 });
 
-describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invariant", () => {
+describe("single-line typing echo skip and programmatic clear", () => {
   test("single-line verbatim typing echoes skip Fabric + visualBatch; programmatic clear and transforms commit to Fabric", async () => {
     const visualFlushes: Int32Array[] = [];
     const fakeEngine = {
@@ -218,7 +214,6 @@ describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invari
       visualFlushes.length = 0;
       clonedPayloads.length = 0;
 
-      // 1. Type 5 characters verbatim ("h" -> "hello"): MUST produce ZERO Fabric clones, ZERO completeRoot, ZERO visualBatch!
       const keys = ["h", "he", "hel", "hell", "hello"];
       for (let i = 0; i < keys.length; i++) {
         host.emit(single.target, "topChange", { text: keys[i], eventCount: i + 1 });
@@ -230,8 +225,7 @@ describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invari
       expect(completeRootCount).toBe(0);
       expect(visualFlushes.length).toBe(0);
 
-      // 2. Programmatic clear back to "" (which matches initial committed own.props.text === ""!):
-      // MUST force Fabric commit with { text: "", mostRecentEventCount: 5 } so Android clears the EditText!
+      // Programmatic clear back to "" matches initial own.props.text, so F_VISUAL_AHEAD forces Fabric to commit it.
       instance.setVal("");
       mod.flushSync();
       await mod.tick();
@@ -242,7 +236,6 @@ describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invari
       expect(clearCommit!.payload.text).toBe("");
       expect(clearCommit!.payload.mostRecentEventCount).toBe(5);
 
-      // 3. Programmatic transform (uppercase on keystroke): native sends "a" (count 6), JS transforms to "A" -> MUST commit to Fabric!
       clonePropsCount = 0;
       completeRootCount = 0;
       clonedPayloads.length = 0;
@@ -257,7 +250,7 @@ describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invari
       expect(upperCommit!.payload.text).toBe("A");
       expect(upperCommit!.payload.mostRecentEventCount).toBe(6);
 
-      // 4. Multiline input MUST NOT echo-skip (stays on Fabric for Yoga height measurement)
+      // Multiline inputs stay on Fabric so Yoga remeasures height.
       clonePropsCount = 0;
       completeRootCount = 0;
       clonedPayloads.length = 0;
@@ -275,7 +268,7 @@ describe("Phase 4B: Zero-round-trip typing echo skip & programmatic clear invari
   });
 });
 
-describe("Phase 4C: createVsyncBatch coalescing, deduplication & overflow bounds", () => {
+describe("createVsyncBatch coalescing, deduplication, and overflow bounds", () => {
   const scope = globalThis as {
     requestAnimationFrame?: (cb: () => void) => number;
     cancelAnimationFrame?: (id: number) => void;
@@ -388,7 +381,7 @@ describe("Phase 4C: createVsyncBatch coalescing, deduplication & overflow bounds
   });
 });
 
-describe("Phase 4D: iOS svelte-core UI-thread module parity", () => {
+describe("iOS svelte-core visual, scroll, and keyboard modules", () => {
   const pkgRoot = resolve(import.meta.dirname, "../..");
 
   test("expo-module.config.json registers iOS visual, scroll-drive, and keyboard-drive modules matching Swift definitions", () => {

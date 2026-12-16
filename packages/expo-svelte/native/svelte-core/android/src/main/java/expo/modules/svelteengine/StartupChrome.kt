@@ -2,20 +2,17 @@ package expo.modules.svelteengine
 
 import android.content.Context
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * Persists and renders a lightweight native first-frame chrome shell (background, header bar,
- * bottom tab bar skeleton) before Hermes finishes cold boot. Dismissed atomically on the very
- * first non-empty Fabric commit inside [MountingManager].
+ * Persists and renders a native first-frame chrome shell (background, header bar, bottom tab bar)
+ * before Hermes finishes cold boot. Dismissed atomically on the first non-empty Fabric commit.
  */
 object StartupChrome {
   private const val PREFS = "svelte_startup_chrome"
@@ -69,28 +66,9 @@ object StartupChrome {
     }
 
     if (spec.tabCount > 0 && spec.tabHeightDp > 0) {
-      val bar = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+      val bar = View(context).apply {
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(spec.tabHeightDp), Gravity.BOTTOM)
         if ((spec.tabBg ushr 24) != 0) setBackgroundColor(spec.tabBg)
-      }
-      val fg = if ((spec.headerTextColor ushr 24) != 0) spec.headerTextColor else 0xFF888888.toInt()
-      for (i in 0 until spec.tabCount) {
-        val active = i == spec.activeTab
-        val pill = View(context).apply {
-          val d = GradientDrawable()
-          d.cornerRadius = dp(6).toFloat()
-          val alpha = if (active) 0x55 else 0x22
-          d.setColor((alpha shl 24) or (fg and 0x00FFFFFF))
-          background = d
-          layoutParams = LinearLayout.LayoutParams(dp(28), dp(20)).apply { gravity = Gravity.CENTER }
-        }
-        val slot = FrameLayout(context).apply {
-          layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-          addView(pill, FrameLayout.LayoutParams(dp(28), dp(20), Gravity.CENTER))
-        }
-        bar.addView(slot)
       }
       shell.addView(bar)
     }

@@ -196,8 +196,8 @@ const DEFAULT_INPUT_TEXT_COLOR = 0xff000000 | 0;
 
 /**
  * Encodes all keys of `payload` into `AnimatedWire` records starting at `dst[at]`.
- * Returns `{ records, nextAt }` on success, or `null` if ANY key in `payload` is outside the visual allowlist
- * (guaranteed zero partial writes when returning `null` — the caller can safely fall back to Fabric).
+ * Returns `{ records, nextAt }` on success, or `null` if any key is outside the visual allowlist
+ * (writes nothing to `dst` when returning `null` so the caller can fall back to Fabric).
  */
 export function encodeVisualRecords(
   payload: Record<string, unknown>,

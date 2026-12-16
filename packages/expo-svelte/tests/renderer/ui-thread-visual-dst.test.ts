@@ -25,20 +25,9 @@ import { random } from "../support/random.ts";
 import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 /**
- * Phase 1 UI-Thread Visual Fast Path & Frame-0 Native `active:`/`focus:` DST Suite:
- *
- * 1. Exact `visual-wire.ts` encoding, 2D affine decomposition, strict fail-closed rejection of layout/3D/shear/per-side props,
- *    and >4096-int multi-chunk flushing.
- * 2. Mounted Fabric host + simulated Android `SvelteEngine` (`AnimatedWire` + `InteractiveVisualState` + `TransactionOrder`)
- *    verifying:
- *    - 0 Fabric clones & 0 `completeRoot` on 40-row paint-only updates,
- *    - `F_VISUAL_AHEAD` shadow-tree sync invariant (visual update -> child-only clone -> layout update never clobbers visual props),
- *    - Frame-0 native `active:`/`focus:` offload with 0 Fabric clones on press/focus while firing user callbacks,
- *    - Strict ordering (`completeRoot` always precedes `setInteractiveState` for newly created tags),
- *    - HTML text-inheritance fallback (`active:text-white` on `<button>` stays on Fabric),
- *    - Decorative `<div>` guard (non-pressable `active:` never registers),
- *    - Mid-press ownership flips (`active:opacity-70` <-> `active:p-8`) and disable-mid-press,
- *    - 2,000-step (20 seeds x 100 steps) adversarial bisimulation DST matching a stateless from-scratch visual oracle.
+ * UI-thread visual batch and frame-0 native `active:`/`focus:` simulation suite.
+ * Covers `visual-wire.ts` encoding, `F_VISUAL_AHEAD` Fabric sync, press/focus offload
+ * and fallback, and a 2,000-step bisimulation against a stateless visual oracle.
  */
 
 type VisualState = {
@@ -430,7 +419,7 @@ describe("visual-wire.ts encoder & 2D affine decomposition", () => {
   });
 });
 
-describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", () => {
+describe("mounted Fabric with SvelteEngine visual batch and interactive deltas", () => {
   let globalsSnapshot: GlobalSnapshot;
   beforeAll(() => { globalsSnapshot = snapshotGlobals(); });
   afterAll(() => globalsSnapshot.restore());
@@ -534,7 +523,6 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
       mod.flush();
       countFabric();
 
-      // 1. Paint-only update across all 40 rows -> 0 Fabric clones, 0 completeRoot!
       for (let i = 0; i < 40; i++) {
         rows[i].setProp("style", { backgroundColor: "#dbeafe", opacity: 0.85, borderRadius: 12, borderWidth: 1, borderColor: "#2563eb", height: 48 });
       }
@@ -552,7 +540,7 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
       expect(engine.views.get(row0Tag)!.drawn.radii).toEqual([12, 12, 12, 12]);
       expect(engine.views.get(row0Tag)!.drawn.borderColor).toBe(0xff2563eb | 0);
 
-      // 2. Child-only mutation on row[0] (`F_CHILDREN_DIRTY` with `propsDirty=false`): Fabric clones children without props; MUST NOT clobber `#dbeafe` or forget `F_VISUAL_AHEAD`!
+      // Child-only mutation (F_CHILDREN_DIRTY, propsDirty=false) keeps #dbeafe and F_VISUAL_AHEAD.
       const badge = new mod.NativeNode("element", "native-view");
       badge.setProp("style", { width: 8, height: 8 });
       mod.renderer.insert(rows[0], badge, null);
@@ -560,7 +548,7 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
       expect(engine.views.get(row0Tag)!.drawn.bg).toBe(0xffdbeafe | 0);
       countFabric();
 
-      // 3. Layout change on row[0] (`height: 64`) keeping `bg: "#dbeafe"`: Fabric `cloneNodeWithNewProps` MUST include `backgroundColor: #dbeafe` so Fabric doesn't revert to `#ffffff`!
+      // Layout change keeping bg="#dbeafe" sends backgroundColor in the Fabric clone so it does not revert to #ffffff.
       rows[0].setProp("style", { backgroundColor: "#dbeafe", opacity: 0.85, borderRadius: 12, borderWidth: 1, borderColor: "#2563eb", height: 64 });
       mod.flush();
       const layoutCalls = countFabric();
@@ -601,7 +589,7 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
         active: { backgroundColor: "#000000", opacity: 0.5 },
       });
 
-      // HTML `<button>` whose `active:` changes inherited text colour (`color` on RCTView -> inherited by child text run): MUST stay on Fabric!
+      // HTML `<button>` whose `active:` changes inherited text colour stays on Fabric.
       const htmlBtnBase = { backgroundColor: "#ffffff", color: "#000000" };
       mod.attachStateStyles(htmlBtnBase, {
         active: { backgroundColor: "#111827", color: "#ffffff" },
@@ -643,11 +631,9 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
 
       expect(engine.views.get(btnTag)!.active).not.toBeNull();
       expect(engine.views.get(inpTag)!.focus).not.toBeNull();
-      // Decorative div & HTML text-inheriting button MUST NOT offload!
       expect(engine.views.get(decoTag)!.active).toBeNull();
       expect(engine.views.get(htmlTag)!.active).toBeNull();
 
-      // Frame-0 native press & focus: 0 Fabric clones, 0 completeRoot, yet UI-thread drawn state updates AND JS callbacks fire!
       const sendTouch = touchSender(host.emit);
       engine.uiPress(btnTag, true);
       expect(engine.views.get(btnTag)!.drawn.bg).toBe(0xffe2e8f0 | 0);
@@ -685,7 +671,6 @@ describe("mounted Fabric + SvelteEngine Phase 1 invariants & 2,000-step DST", ()
       });
       btn.setProp("style", layoutBtnBase);
       mod.flush();
-      // Native active was cleared and Fabric immediately committed the layout-changing `padding: 24` active style!
       expect(engine.views.get(btnTag)!.active).toBeNull();
       expect(engine.views.get(btnTag)!.drawn.padding).toBe(24);
       expect(engine.views.get(btnTag)!.drawn.bg).toBe(0xfffef08a | 0);

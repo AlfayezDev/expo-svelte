@@ -33,7 +33,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-describe("Phase 5: uiState / ScrollSignal compiler lowering", () => {
+describe("uiState and scroll signal compiler lowering", () => {
   test("lowers declarative UI-signal styles to nativeUiStyle and allowlists use:uiDrive with zero warnings or line shifts", () => {
     const warnings: string[] = [];
     const source = [
@@ -90,7 +90,7 @@ describe("Phase 5: uiState / ScrollSignal compiler lowering", () => {
   });
 });
 
-describe("Phase 5: 1,000-sample interpolation & premultiplied ARGB equivalence DST", () => {
+describe("interpolation and premultiplied ARGB equivalence", () => {
   test("evalUiInterpolate matches ScrollDrive reference math across 1,000 random samples and all extrapolation modes", async () => {
     const built = await bundle({
       entry: `export { evalScrollInterpolate } from ${JSON.stringify(src("scroll-drive.ts"))};`,
@@ -126,7 +126,7 @@ describe("Phase 5: 1,000-sample interpolation & premultiplied ARGB equivalence D
     const transparentBlack = 0x00000000;
     const opaqueWhite = 0xffffffff | 0;
     const mid = blendArgb(transparentBlack, opaqueWhite, 0.5);
-    // Premultiplied blend from transparent black -> opaque white at t=0.5 MUST stay pure white rgb(255,255,255) at ~50% alpha (NOT grey!)
+    // Premultiplied blend from transparent black to opaque white at t=0.5 stays rgb(255,255,255) at ~50% alpha, not grey.
     const u = mid >>> 0;
     expect((u >>> 16) & 0xff).toBe(255);
     expect((u >>> 8) & 0xff).toBe(255);
@@ -142,7 +142,7 @@ describe("Phase 5: 1,000-sample interpolation & premultiplied ARGB equivalence D
   });
 });
 
-describe("Phase 5: End-to-end mounted lowered uiState / ScrollDrive / KeyboardDrive DST (0 Reanimated loads)", () => {
+describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanimated", () => {
   test("lowered component binds ScrollDrive, KeyboardDrive, VisualBatch & EngineAnimator natively and cleans up on unmount", async () => {
     const scrollCmds: Array<{ scrollTag: number; targetTag: number; op: string; args: unknown[] }> = [];
     const kbCmds: Array<{ tag: number; name: string; args: unknown[] }> = [];
@@ -218,7 +218,6 @@ describe("Phase 5: End-to-end mounted lowered uiState / ScrollDrive / KeyboardDr
       </View>
     `;
 
-    // Run real Phase 5 compiler lowering on the Svelte component source!
     const loweredSource = lowerPrimitives(rawAppSource, { filename: "/virtual/Phase5App.svelte", warn: () => {} });
     expect(loweredSource).toContain("nativeUiStyle=");
     expect(loweredSource).toContain("use:uiDrive=");
@@ -296,43 +295,37 @@ describe("Phase 5: End-to-end mounted lowered uiState / ScrollDrive / KeyboardDr
       const bar = findByTestID("bar");
       const badge = findByTestID("badge");
 
-      // 1. ZERO Reanimated loads!
       expect((globalThis as { __phase5ReanimatedLoads?: number }).__phase5ReanimatedLoads).toBe(0);
       expect(mod.fabricStats().animationLoaded).toBe(false);
 
-      // 2. Driven nodes force collapsable: false and carry clean Frame-0 static props
       expect(header.props.collapsable).toBe(false);
       expect(header.props.padding).toBe(16);
       expect(header.props.opacity).toBe(1);
 
-      // 3. ScrollDrive bindings attached from scroller.tag -> header.tag (even though header appeared BEFORE scroller!)
+      // header appears before scroller in markup; retry microtask resolves the binding after mount.
       const headerScrollOps = scrollCmds.filter((c) => c.scrollTag === scroller.tag && c.targetTag === header.tag);
-      expect(headerScrollOps.filter((c) => c.op === "interpolate")).toHaveLength(4); // opacity, translateY, scaleX, scaleY
-      expect(headerScrollOps.filter((c) => c.op === "color")).toHaveLength(1); // backgroundColor
+      expect(headerScrollOps.filter((c) => c.op === "interpolate")).toHaveLength(4);
+      expect(headerScrollOps.filter((c) => c.op === "color")).toHaveLength(1);
 
-      // 4. KeyboardDrive bound via use:uiDrive
       expect(kbCmds.some((c) => c.tag === bar.tag && c.name === "follow" && c.args[1] === 12)).toBe(true);
 
-      // 5. Imperative uiState.value update bypasses Fabric (0 clones, 0 completeRoot, flushes visualBatch!)
       cloneCount = 0;
       completeCount = 0;
       visualFlushes.length = 0;
       app.setAlpha(0.8);
       expect(cloneCount).toBe(0);
       expect(completeCount).toBe(0);
-      expect(visualFlushes.length).toBeGreaterThanOrEqual(2); // opacity + borderRadius
+      expect(visualFlushes.length).toBeGreaterThanOrEqual(2);
 
-      // 6. Imperative uiState.animateTo drives EngineAnimator natively on Choreographer (0 Fabric, 0 Reanimated!)
       animStarts.length = 0;
       app.animateAlpha(1);
       expect(cloneCount).toBe(0);
       expect(completeCount).toBe(0);
-      expect(animStarts.filter((a) => a.tag === badge.tag)).toHaveLength(2); // opacity track + borderRadius track
+      expect(animStarts.filter((a) => a.tag === badge.tag)).toHaveLength(2);
       expect(animStarts[0]!.durationMs).toBe(240);
       expect(animStarts[0]!.frames).toBe(16);
       expect((globalThis as { __phase5ReanimatedLoads?: number }).__phase5ReanimatedLoads).toBe(0);
 
-      // 7. Unmounting disposes ScrollDrive + KeyboardDrive + uiState subscriptions cleanly (zero leaks!)
       app.setShow(false);
       mod.flushSync();
       await mod.tick();

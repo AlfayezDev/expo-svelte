@@ -24,6 +24,7 @@ import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
 import { inheritedStyle, textStyleOf, type TextStyle } from "./text-inherit.ts";
+import { getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme-state.ts";
 import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "./html-flow.ts";
 // The animation layer (Reanimated + worklets, ≈ 90 ms of bundle evaluation and a second Hermes runtime on a mid-range
 // phone) loads on the first node that needs it; a plain first screen boots without it.
@@ -888,6 +889,8 @@ let inkScheme: Scheme | null = null;
 const inkStyles = new Map<Scheme, { color: string }>();
 
 function schemeNow(): Scheme {
+  const override = getColorSchemeOverride();
+  if (override !== null) return override;
   return appearance().getColorScheme() === "dark" ? "dark" : "light";
 }
 
@@ -898,12 +901,14 @@ function schemeNow(): Scheme {
 function currentInkScheme(): Scheme {
   if (inkScheme === null) {
     inkScheme = schemeNow();
-    appearance().addChangeListener(() => {
+    const syncInk = () => {
       const next = schemeNow();
       if (next === inkScheme) return;
       inkScheme = next;
       for (const root of roots.values()) invalidateInk(root.node);
-    });
+    };
+    appearance().addChangeListener(syncInk);
+    onColorSchemeOverride(syncInk);
   }
   return inkScheme;
 }
@@ -1277,8 +1282,8 @@ function buildStateRnProps(
 
 /**
  * Classifies and registers frame-0 UI-thread `active:`/`focus:` visual deltas on Android `SvelteEngine` when every
- * changed property of the state fits `AnimatedWire` (zero JS round-trip, zero Fabric shadow-node clones on press/focus).
- * Any layout-changing or text-inheriting state stays on Fabric seamlessly.
+ * changed property of the state fits `AnimatedWire` (no JS round-trip or Fabric clone on press/focus).
+ * Layout-changing or text-inheriting states stay on Fabric.
  */
 function syncNativeInteractive(
   node: NativeNode,
@@ -1946,7 +1951,7 @@ function tryVisualFastPath(node: NativeNode): boolean {
     return false;
   }
 
-  // Paint-only fast path succeeded! Keep `own.props` equal to Fabric's committed ShadowNode and track the latest
+  // Keep `own.props` equal to Fabric's committed ShadowNode and track the latest
   // displayed/logical props (`disabled`, `minPressDuration`, visual styles) in `visualAhead` for `pressabilityFor`.
   visualAhead.set(own, rnProps);
   own.flags |= F_VISUAL_AHEAD;

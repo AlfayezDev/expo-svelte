@@ -1,14 +1,9 @@
 /**
- * Native UI-thread runtime binder for Phase 5 `uiState`, `scrollY`/`scrollX`, `keyboardHeight`,
- * `interpolate`, `interpolateColor`, and the `use:uiDrive` Svelte action.
+ * Native UI-thread runtime binder for `uiState`, `scrollY`/`scrollX`, `keyboardHeight`,
+ * `interpolate`, `interpolateColor`, and the `use:uiDrive` action.
  *
- * Routes declarative UI-thread styles directly to:
- * - `ScrollDrive` (`SvelteEngine.scrollDrive` on Android, `SvelteScrollDrive` on iOS)
- * - `KeyboardDrive` (`SvelteEngine.keyboardDrive` on Android, `SvelteKeyboardDrive` on iOS)
- * - `VisualBatchWriter` (`SvelteEngine.flushVisualBatch` / `SvelteVisual.flushVisualBatch`)
- * - `EngineAnimator` (`SvelteEngine.engineAnimate`) for `uiState.animateTo()`
- *
- * Intentionally imports ZERO modules from Reanimated or Worklets.
+ * Routes signal bindings to `ScrollDrive`, `KeyboardDrive`, `VisualBatchWriter`, and `EngineAnimator`.
+ * Imports nothing from Reanimated or Worklets.
  */
 import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
 import { parseColorArgb } from "./fabric/view-configs.ts";
@@ -55,7 +50,6 @@ export {
   type UiDriveColorKey,
   type UiDriveKey,
   type UiDriveScalarKey,
-  type UiEnhancedStyle,
   type UiExtrapolate,
   type UiInterpolatedColor,
   type UiInterpolatedNumber,
@@ -63,6 +57,7 @@ export {
   type UiNumericSignalValue,
   type UiNumericSource,
   type UiScrollSignal,
+  type UiSignalStyle,
   type UiStateListener,
   type UiStateSignal,
   type UiStyleEntry,
@@ -145,48 +140,18 @@ function applyVisualEntry(
       payload.borderColor = typeof value === "number" ? value : parseColorArgb(value);
       break;
     case "translateX":
-      txState.tx = Number(value);
-      payload.transform = [
-        { translateX: txState.tx },
-        { translateY: txState.ty },
-        { scaleX: txState.sx },
-        { scaleY: txState.sy },
-        { rotate: `${txState.rot}deg` },
-      ];
-      break;
     case "translateY":
-      txState.ty = Number(value);
-      payload.transform = [
-        { translateX: txState.tx },
-        { translateY: txState.ty },
-        { scaleX: txState.sx },
-        { scaleY: txState.sy },
-        { rotate: `${txState.rot}deg` },
-      ];
-      break;
     case "scale":
-      txState.sx = Number(value);
-      txState.sy = Number(value);
-      payload.transform = [
-        { translateX: txState.tx },
-        { translateY: txState.ty },
-        { scaleX: txState.sx },
-        { scaleY: txState.sy },
-        { rotate: `${txState.rot}deg` },
-      ];
-      break;
     case "scaleX":
-      txState.sx = Number(value);
-      payload.transform = [
-        { translateX: txState.tx },
-        { translateY: txState.ty },
-        { scaleX: txState.sx },
-        { scaleY: txState.sy },
-        { rotate: `${txState.rot}deg` },
-      ];
-      break;
     case "scaleY":
-      txState.sy = Number(value);
+    case "rotate": {
+      const n = Number(value);
+      if (property === "translateX") txState.tx = n;
+      else if (property === "translateY") txState.ty = n;
+      else if (property === "scale") { txState.sx = n; txState.sy = n; }
+      else if (property === "scaleX") txState.sx = n;
+      else if (property === "scaleY") txState.sy = n;
+      else txState.rot = n;
       payload.transform = [
         { translateX: txState.tx },
         { translateY: txState.ty },
@@ -195,16 +160,7 @@ function applyVisualEntry(
         { rotate: `${txState.rot}deg` },
       ];
       break;
-    case "rotate":
-      txState.rot = Number(value);
-      payload.transform = [
-        { translateX: txState.tx },
-        { translateY: txState.ty },
-        { scaleX: txState.sx },
-        { scaleY: txState.sy },
-        { rotate: `${txState.rot}deg` },
-      ];
-      break;
+    }
   }
   stateBatch.reset();
   const ok = stateBatch.tryAppend(targetTag, payload, {}, payload, "RCTView", (buf, count) => {

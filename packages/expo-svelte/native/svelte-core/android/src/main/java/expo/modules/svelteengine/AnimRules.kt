@@ -134,7 +134,7 @@ object AnimRules {
    * Computes single-commit native FLIP start transform `(txDp, tyDp, sx, sy, rotDeg)` in [out5]
    * when a view moves from `(oldL, oldT, oldW, oldH)` to `(newL, newT, newW, newH)` (in px).
    * Composes with any currently running FLIP visual offset `(curTxPx, curTyPx, curSx, curSy)`
-   * so mid-flight reorders interpolate seamlessly from the exact current on-screen position.
+   * so mid-flight reorders interpolate from the current on-screen position without a jump.
    * Returns `false` if the layout change is sub-pixel / no-op.
    */
   fun computeFlipStart(
@@ -359,7 +359,7 @@ class AnimTimeline {
   /**
    * Called on `OP_UPDATE_LAYOUT` when an already-placed view receives a new Yoga frame.
    * If FLIP-armed and geometry changed, starts an inverse-transform native FLIP immediately
-   * in the same frame, composing seamlessly with any in-flight FLIP on [tag].
+   * in the same frame, composing with any in-flight FLIP on [tag].
    */
   fun onLayoutChanged(
     tag: Int,
