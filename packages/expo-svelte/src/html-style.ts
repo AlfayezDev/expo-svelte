@@ -91,3 +91,16 @@ export function styleText(text: string): Record<string, unknown> {
   }
   return style;
 }
+
+/** A style with the CSS text in it (a string, or one in an array of styles) parsed; returns the input unchanged when there is none. */
+export function parseStyleStrings(style: unknown): unknown {
+  if (typeof style === "string") return styleText(style);
+  if (!Array.isArray(style)) return style;
+  let changed = false;
+  const items = style.map((item) => {
+    const parsed = parseStyleStrings(item);
+    if (parsed !== item) changed = true;
+    return parsed;
+  });
+  return changed ? items : style;
+}

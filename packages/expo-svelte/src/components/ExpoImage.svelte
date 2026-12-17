@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {} from "../elements.d.ts";
   import { mergeClass, type ClassProps } from "../classes.ts";
-  import { styleText } from "../html-style.ts";
+  import { parseStyleStrings } from "../html-style.ts";
   import { createNativeProps } from "../native-props.ts";
   import { resolveAssetSource } from "../fabric/deps-rn.ts";
   import { expoViewName } from "../fabric/foreign.ts";
@@ -41,7 +41,7 @@
   const handlers = $derived(expoImageHandlers({ onLoadStart, onLoad, onProgress, onError, onLoadEnd, onDisplay }));
   const preparedAttributes = $derived.by(() => {
     const merged = mergeClass(attributes);
-    const rawStyle = typeof merged.style === "string" ? styleText(merged.style) : merged.style;
+    const rawStyle = parseStyleStrings(merged.style);
     const baseDims = width !== undefined || height !== undefined
       ? { ...(width !== undefined ? { width } : null), ...(height !== undefined ? { height } : null) }
       : undefined;

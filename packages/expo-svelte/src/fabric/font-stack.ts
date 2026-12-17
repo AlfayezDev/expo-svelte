@@ -1,11 +1,6 @@
 /**
- * Multi-font CSS `font-family` fallback stack resolution (`#160`):
- *
- * - Single-font strings (`"Inter"`, `"System"`, `"monospace"`) return untouched on a single `includes(",")` check (0 allocs).
- * - Multi-font stacks (`"Inter, IBM Plex Sans Arabic"`) fast-skip pure Latin/ASCII text (`ch <= 0x024F`) to the primary font.
- * - For non-Latin scripts (Arabic, Hebrew, CJK, Hangul, Devanagari, Cyrillic, Greek, Thai), selects the first font in the
- *   stack whose `@font-face` `unicode-range` covers the character, else a script-matching family name in the stack, else the
- *   first declared fallback family.
+ * Multi-font CSS `font-family` fallback stack resolution for React Native, which takes one family name per text node.
+ * Matches `@font-face` `unicode-range` metadata first, then script-family hints, then the first fallback family.
  */
 
 type UnicodeRange = readonly [number, number];
@@ -52,8 +47,7 @@ export function setFontRanges(ranges: Readonly<Record<string, string>> | undefin
 function coversCodePoint(family: string, cp: number): boolean {
   const ranges = fontRanges.get(family.toLowerCase());
   if (ranges === undefined) return false;
-  for (let i = 0; i < ranges.length; i++) {
-    const [lo, hi] = ranges[i]!;
+  for (const [lo, hi] of ranges) {
     if (cp >= lo && cp <= hi) return true;
   }
   return false;
@@ -97,10 +91,7 @@ const SCRIPT_HINTS: Record<ScriptTag, RegExp | null> = {
   other: null,
 };
 
-/**
- * Selects the single React Native `fontFamily` name for `text` from a CSS font stack (`"Inter, IBM Plex Sans Arabic"`).
- * Zero-cost for single-font strings and pure Latin/ASCII strings.
- */
+/** Selects the single React Native `fontFamily` name for `text` from a CSS font stack (`"Inter, IBM Plex Sans Arabic"`). */
 export function resolveFontForText(fontFamily: string, text: string): string {
   if (!fontFamily.includes(",")) return fontFamily;
   const families = splitFontStack(fontFamily);
@@ -108,7 +99,7 @@ export function resolveFontForText(fontFamily: string, text: string): string {
   if (primary === undefined) return fontFamily;
   if (families.length === 1 || text.length === 0) return primary;
 
-  // Fast skip: find the first non-Latin letter/symbol (> 0x024F, ignoring common punctuation/spaces 0x2000..0x206F).
+  // Find the first non-Latin letter/symbol (> 0x024F, ignoring common punctuation/spaces 0x2000..0x206F).
   let firstNonLatin = -1;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -118,24 +109,19 @@ export function resolveFontForText(fontFamily: string, text: string): string {
   }
   if (firstNonLatin < 0) return primary;
 
-  // 1. Exact `@font-face` `unicode-range` match in declared stack order.
   if (fontRanges.size > 0) {
-    for (let i = 0; i < families.length; i++) {
-      const fam = families[i]!;
+    for (const fam of families) {
       if (coversCodePoint(fam, firstNonLatin)) return fam;
     }
   }
 
-  // 2. Script-name hint match among declared stack entries (checks fallbacks first so primary Latin doesn't steal).
   const script = scriptOfCodePoint(firstNonLatin);
   const hint = SCRIPT_HINTS[script];
   if (hint !== null) {
-    for (let i = 0; i < families.length; i++) {
-      const fam = families[i]!;
+    for (const fam of families) {
       if (hint.test(fam)) return fam;
     }
   }
 
-  // 3. Fallback to the first declared fallback family for non-Latin text when primary has no covering range.
   return families[1] ?? primary;
 }

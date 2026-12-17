@@ -269,8 +269,8 @@ function expoImageModule(): ExpoImageNativeModule | null {
 }
 
 /**
- * Prefetches one or more image URLs into `expo-image`'s disk/memory cache (`#165`).
- * Automatically applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
+ * Prefetches one or more image URLs into `expo-image`'s disk/memory cache.
+ * Applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
  */
 export async function prefetchImage(
   urls: string | readonly string[],
@@ -291,8 +291,8 @@ export async function prefetchImage(
   let resolvedHeaders: Record<string, string> | undefined;
   for (const raw of list) {
     const mapped = resolveSourceObject(raw);
-    if (mapped && typeof mapped === "object" && "uri" in mapped && typeof (mapped as { uri?: unknown }).uri === "string") {
-      const obj = mapped as { uri: string; headers?: Record<string, string> };
+    const obj = mapped !== null && typeof mapped === "object" ? (mapped as { uri?: unknown; headers?: Record<string, string> }) : null;
+    if (typeof obj?.uri === "string") {
       resolvedUrls.push(obj.uri);
       if (!resolvedHeaders && obj.headers) resolvedHeaders = obj.headers;
     } else {
@@ -304,14 +304,14 @@ export async function prefetchImage(
   return Boolean(await mod.prefetch(resolvedUrls, cachePolicy, headers));
 }
 
-/** Clears `expo-image`'s native disk cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+/** Clears `expo-image`'s native disk cache; resolves to `false` when `expo-image` is unavailable. */
 export async function clearImageDiskCache(): Promise<boolean> {
   const mod = expoImageModule();
   if (!mod || typeof mod.clearDiskCache !== "function") return false;
   return Boolean(await mod.clearDiskCache());
 }
 
-/** Clears `expo-image`'s native memory cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+/** Clears `expo-image`'s native memory cache; resolves to `false` when `expo-image` is unavailable. */
 export async function clearImageMemoryCache(): Promise<boolean> {
   const mod = expoImageModule();
   if (!mod || typeof mod.clearMemoryCache !== "function") return false;

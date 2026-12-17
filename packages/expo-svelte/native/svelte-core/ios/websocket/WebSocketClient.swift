@@ -17,16 +17,16 @@ protocol WebSocketEventSink: AnyObject {
   func onClose(id: Int, code: Int, reason: String, wasClean: Bool)
 }
 
-/// Shared `URLSession` hosting all active `URLSessionWebSocketTask` connections for `SvelteWebSocketModule` (`#167`).
+/// Shared `URLSession` hosting all active `URLSessionWebSocketTask` connections for `SvelteWebSocketModule`.
 ///
-/// Refuses HTTP upgrade redirects explicitly in `willPerformHTTPRedirection` (`completionHandler(nil)`) so
+/// Refuses HTTP upgrade redirects in `willPerformHTTPRedirection` (`completionHandler(nil)`) so
 /// `Authorization`/`Cookie` headers can never leak across origins, delivers binary frames as raw `Data` (zero Base64),
-/// and uses weak socket table entries so abandoned JS sockets release cleanly.
+/// and uses weak socket table entries so abandoned JS sockets release on GC.
 final class WebSocketSession: NSObject, URLSessionWebSocketDelegate, URLSessionTaskDelegate, @unchecked Sendable {
   private var session: URLSession?
   private let lock = NSLock()
   private var tasks: [Int: WeakSocket] = [:]
-  private weak var sink: WebSocketEventSink?
+  weak var sink: WebSocketEventSink?
 
   private struct WeakSocket {
     weak var value: ManagedWebSocket?
@@ -114,26 +114,6 @@ final class WebSocketSession: NSObject, URLSessionWebSocketDelegate, URLSessionT
   ) {
     let reasonText = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
     owner(for: webSocketTask)?.handlePeerClose(code: closeCode.rawValue, reason: reasonText)
-  }
-
-  func emitOpen(id: Int, protocolName: String, extensions: String) {
-    sink?.onOpen(id: id, protocol: protocolName, extensions: extensions)
-  }
-
-  func emitText(id: Int, text: String) {
-    sink?.onText(id: id, text: text)
-  }
-
-  func emitBinary(id: Int, data: Data) {
-    sink?.onBinary(id: id, data: data)
-  }
-
-  func emitError(id: Int, message: String) {
-    sink?.onError(id: id, message: message)
-  }
-
-  func emitClose(id: Int, code: Int, reason: String, wasClean: Bool) {
-    sink?.onClose(id: id, code: code, reason: reason, wasClean: wasClean)
   }
 }
 
@@ -236,7 +216,7 @@ final class ManagedWebSocket: @unchecked Sendable {
       active.cancel()
     }
     if shouldEmit {
-      manager?.emitClose(id: id, code: 1006, reason: "", wasClean: false)
+      manager?.sink?.onClose(id: id, code: 1006, reason: "", wasClean: false)
     }
   }
 
@@ -263,7 +243,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     let alive = !closed
     lock.unlock()
     guard alive else { return }
-    manager?.emitOpen(id: id, protocolName: protocolName, extensions: extensions)
+    manager?.sink?.onOpen(id: id, protocol: protocolName, extensions: extensions)
     receiveNext()
   }
 
@@ -276,7 +256,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     lock.unlock()
     if let active { manager?.removeTask(active) }
     if shouldEmit {
-      manager?.emitClose(id: id, code: code, reason: reason, wasClean: true)
+      manager?.sink?.onClose(id: id, code: code, reason: reason, wasClean: true)
     }
   }
 
@@ -290,16 +270,16 @@ final class ManagedWebSocket: @unchecked Sendable {
     guard shouldEmit else { return }
     if let status = refusedRedirect {
       let msg = "HTTP \(status) redirect refused on WebSocket upgrade"
-      manager?.emitError(id: id, message: msg)
-      manager?.emitClose(id: id, code: 1006, reason: msg, wasClean: false)
+      manager?.sink?.onError(id: id, message: msg)
+      manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
       return
     }
     if let error {
       let msg = error.localizedDescription
-      manager?.emitError(id: id, message: msg)
-      manager?.emitClose(id: id, code: 1006, reason: msg, wasClean: false)
+      manager?.sink?.onError(id: id, message: msg)
+      manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
     } else {
-      manager?.emitClose(id: id, code: 1000, reason: "", wasClean: true)
+      manager?.sink?.onClose(id: id, code: 1000, reason: "", wasClean: true)
     }
   }
 
@@ -311,9 +291,9 @@ final class ManagedWebSocket: @unchecked Sendable {
       case .success(let message):
         switch message {
         case .string(let text):
-          self.manager?.emitText(id: self.id, text: text)
+          self.manager?.sink?.onText(id: self.id, text: text)
         case .data(let data):
-          self.manager?.emitBinary(id: self.id, data: data)
+          self.manager?.sink?.onBinary(id: self.id, data: data)
         @unknown default:
           break
         }
@@ -335,8 +315,8 @@ final class ManagedWebSocket: @unchecked Sendable {
     if let active { manager?.removeTask(active) }
     guard shouldEmit else { return }
     let msg = refusedRedirect.map { "HTTP \($0) redirect refused on WebSocket upgrade" } ?? error.localizedDescription
-    manager?.emitError(id: id, message: msg)
-    manager?.emitClose(id: id, code: 1006, reason: msg, wasClean: false)
+    manager?.sink?.onError(id: id, message: msg)
+    manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
   }
 
   private func failAndClose(message: String) {
@@ -346,8 +326,8 @@ final class ManagedWebSocket: @unchecked Sendable {
     task = nil
     lock.unlock()
     guard shouldEmit else { return }
-    manager?.emitError(id: id, message: message)
-    manager?.emitClose(id: id, code: 1006, reason: message, wasClean: false)
+    manager?.sink?.onError(id: id, message: message)
+    manager?.sink?.onClose(id: id, code: 1006, reason: message, wasClean: false)
   }
 
   private func currentTask() -> URLSessionWebSocketTask? {

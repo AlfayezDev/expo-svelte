@@ -57,8 +57,8 @@ for (const name of ["fetch", "Headers", "Request", "Response", "Blob", "File", "
   });
 }
 
-// `WebSocket`: Expo Svelte's zero-copy binary `SvelteWebSocket` (`websocket/`), lazily resolved on first read when the
-// native `SvelteWebSocket` module is linked, falling back to React Native's built-in `WebSocket` otherwise (`#167`).
+// `WebSocket`: Expo Svelte's `SvelteWebSocket` (`websocket/`), resolved on first read when the native `SvelteWebSocket`
+// module is linked, else React Native's built-in `WebSocket`.
 {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
   if (!previous || previous.configurable) {

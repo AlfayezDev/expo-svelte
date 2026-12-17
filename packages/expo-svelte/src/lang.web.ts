@@ -64,7 +64,6 @@ export function resetLang(): void {
   notifyReactive();
 }
 
-/** Subscribes to runtime language changes. */
 export function addLangListener(listener: (event: LangChangeEvent) => void): LangSubscription {
   localListeners.add(listener);
   return {

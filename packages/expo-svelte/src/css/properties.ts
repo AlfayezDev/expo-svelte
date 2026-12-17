@@ -324,7 +324,7 @@ handlers.overflow = (d, text) => {
   d.keyword("overflow", values[0] ?? "", { visible: "visible", hidden: "hidden", clip: "hidden", scroll: "scroll", auto: "scroll" });
 };
 // CSS `object-fit` (`object-cover`, `object-contain`, `object-fill`, `object-none`, `object-scale-down`) maps to
-// React Native `resizeMode` on `<native-image>` and `contentFit` on `<ExpoImage>` (`#165`).
+// React Native `resizeMode` on `<native-image>` and `contentFit` on `<ExpoImage>`.
 handlers["object-fit"] = (d, text) =>
   void d.keyword("resizeMode", text, { cover: "cover", contain: "contain", fill: "stretch", none: "center", "scale-down": "center" });
 handlers.opacity = (d, text) => void d.number("opacity", text, { percent: true });
@@ -365,7 +365,7 @@ handlers["align-content"] = (d, text) => {
 handlers["justify-content"] = (d, text) => {
   d.keyword("justifyContent", text, { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" });
 };
-// Pragmatic CSS Grid subset (`#168`): single-column `grid gap-*`, equal-column `grid-cols-1..24`, `col-span-*` / `col-span-full`, and `place-items` / `place-content`.
+// CSS Grid subset: single-column `grid gap-*`, equal-column `grid-cols-1..24`, `col-span-*` / `col-span-full`, and `place-items` / `place-content`.
 const PLACE_ITEM_MAP: Record<string, string> = { "flex-start": "flex-start", start: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", normal: "stretch", baseline: "baseline" };
 const PLACE_CONTENT_MAP: Record<string, string> = { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" };
 handlers["place-items"] = (d, text) => {

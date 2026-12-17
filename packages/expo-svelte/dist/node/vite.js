@@ -1,22 +1,27 @@
 import {
+  withoutJsComments
+} from "./chunks/chunk-TO5WWAKK.js";
+import {
   kitMissingMessage,
+  splitCompoundExt,
   withWebAsync,
   withWebRunes
-} from "./chunks/chunk-ZG44QSEJ.js";
+} from "./chunks/chunk-BPAS5ZQT.js";
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-XEZ4HHBO.js";
+} from "./chunks/chunk-GV77XFN2.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer
 } from "./chunks/chunk-G2WOYHQL.js";
+import "./chunks/chunk-MWM7LIBP.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 
 // src/vite.ts
 import fs, { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 // src/web-env.ts
 var MODULE = /^\$app\/env(?:ironment)?$|[\\/]@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]app[\\/]env(?:ironment)?(?:[\\/]index\.js)?$/;
@@ -57,13 +62,6 @@ async function loadSvelteKit() {
   }
 }
 var webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.svelte", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".svelte", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
-var WEB_COMPOUND_SVELTE_RE = /\.svelte\.[cm]?[jt]s$/;
-function splitWebExt(filePath) {
-  const match = WEB_COMPOUND_SVELTE_RE.exec(filePath);
-  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
-  const ext = extname(filePath);
-  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
-}
 function isExactWebFile(candidate, dirCache) {
   const dir = dirname(candidate);
   const name = basename(candidate);
@@ -89,9 +87,9 @@ function upgradeToWebVariant(rawPath, importer, dirCache = /* @__PURE__ */ new M
   const clean = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
   const query = qIdx >= 0 ? rawPath.slice(qIdx) : "";
   if (!isAbsolute(clean)) return void 0;
-  const { stem, ext } = splitWebExt(clean);
+  const { stem, ext } = splitCompoundExt(clean);
   if (!ext || stem.endsWith(".web")) return void 0;
-  const importerClean = importer ? importer.split("?")[0] ?? importer : "";
+  const importerClean = importer ? importer.split("?")[0] : "";
   let candidates;
   if (ext === ".svelte") {
     candidates = [`${stem}.web.svelte`];
@@ -113,7 +111,7 @@ function viteConfigCallsSvelteKit(cwd) {
     const file = join(cwd, name);
     if (!existsSync(file)) continue;
     try {
-      const code = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+      const code = withoutJsComments(readFileSync(file, "utf8"));
       return /\bsveltekit\s*\(/.test(code);
     } catch {
       return false;
@@ -204,7 +202,7 @@ function expoSvelte(options = {}) {
     },
     load(id) {
       if (!hasSvelteKitPlugin) return null;
-      const clean = (id.split("?")[0] ?? id).replaceAll("\\", "/");
+      const clean = id.split("?")[0].replaceAll("\\", "/");
       if (clean.endsWith("/expo-svelte/src/web-kit-nav.ts")) {
         return `export { goto as kitGoto, preloadCode as kitPreloadCode } from "$app/navigation";
 `;
@@ -213,11 +211,10 @@ function expoSvelte(options = {}) {
     }
   };
   if (options.target !== "native") {
-    const peerMode = options.kit === false || options.target === void 0 && options.kit === void 0 && viteConfigCallsSvelteKit(process.cwd());
-    if (peerMode) {
+    if (options.kit === false || options.target === void 0 && options.kit === void 0 && viteConfigCallsSvelteKit(process.cwd())) {
       return [mobileFlag(), webCompatPlugin];
     }
-    const kitOpts = options.kit === false ? void 0 : options.kit;
+    const kitOpts = options.kit;
     return loadSvelteKit().then((kit) => [
       mobileFlag(),
       webCompatPlugin,

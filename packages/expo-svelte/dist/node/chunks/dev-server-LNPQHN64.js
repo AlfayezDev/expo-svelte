@@ -4,24 +4,29 @@ import {
   VIRTUAL_ENTRY,
   VIRTUAL_HOOKS,
   VIRTUAL_ROUTES,
+  buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   discoverAsset,
   loadUserViteNativeConfig,
-  platformExtensions,
+  loadVite,
+  mergeUserViteConfig,
+  patchCopyPropsForHermes,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-44IPPSFZ.js";
+} from "./chunk-6HHJZB3H.js";
 import "./chunk-GKEXAJPV.js";
-import "./chunk-WC2JOSSA.js";
+import "./chunk-TLVXHDIZ.js";
 import "./chunk-W4VUWICT.js";
-import "./chunk-ZG44QSEJ.js";
-import "./chunk-XEZ4HHBO.js";
-import "./chunk-MUSPWYYU.js";
-import "./chunk-JU34VD7Y.js";
+import {
+  platformExtensions
+} from "./chunk-BPAS5ZQT.js";
+import "./chunk-GV77XFN2.js";
+import "./chunk-TAHCMR5L.js";
+import "./chunk-M52FZQHB.js";
 import "./chunk-N4LYWA6A.js";
-import "./chunk-MWM7LIBP.js";
 import "./chunk-G2WOYHQL.js";
+import "./chunk-MWM7LIBP.js";
 import "./chunk-RAGXMI4K.js";
 import "./chunk-VV3FTVYI.js";
 
@@ -29,7 +34,6 @@ import "./chunk-VV3FTVYI.js";
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { extname as extname2, join, resolve as resolve2 } from "node:path";
-import { pathToFileURL } from "node:url";
 
 // src/vite-native/dev-bundle.ts
 import { existsSync, readFileSync } from "node:fs";
@@ -222,22 +226,15 @@ function countLines(text) {
   }
   return count;
 }
-var ESBUILD_COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,240}?get:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-var UNSAFE_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,240}?get:\s*\(\)\s*=>/;
 function patchEsbuildCopyPropsForHermes(code) {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(ESBUILD_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error("expo-svelte: failed to patch esbuild __copyProps for Hermes block-scoping safety");
-  }
-  return patched;
+  return patchCopyPropsForHermes(code, "esbuild");
 }
 var NativeDevBundler = class {
   options;
   env;
   resolveCtx;
   modules = /* @__PURE__ */ new Map();
-  /** Reverse graph: module id -> Set of importer module ids (for instant HMR ancestor invalidation). */
+  /** Reverse graph: module id -> Set of importer module ids (for HMR ancestor invalidation). */
   importers = /* @__PURE__ */ new Map();
   lastBundle = null;
   define;
@@ -246,20 +243,9 @@ var NativeDevBundler = class {
     this.env = env;
     this.resolveCtx = resolveCtx;
     this.define = {
-      ...extraDefine,
-      __DEV__: JSON.stringify(options.dev),
-      "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
-      "process.env.EXPO_OS": JSON.stringify(options.platform),
-      "global": "globalThis",
-      "import.meta.hot": "module.hot",
-      "import.meta.env.DEV": JSON.stringify(options.dev),
-      "import.meta.env.PROD": JSON.stringify(!options.dev),
-      "import.meta.env.MODE": JSON.stringify(options.dev ? "development" : "production")
+      ...buildNativeDefines(options, extraDefine),
+      "import.meta.hot": "module.hot"
     };
-    for (const [key, value] of Object.entries(options.publicEnv)) {
-      this.define[`process.env.${key}`] = JSON.stringify(value);
-      this.define[`import.meta.env.${key}`] = JSON.stringify(value);
-    }
   }
   get assets() {
     return this.resolveCtx.assets;
@@ -269,7 +255,7 @@ var NativeDevBundler = class {
     if (!resolved) {
       throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
-    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    const clean = resolved.id.split("?")[0];
     if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
       return VIRTUAL_EMPTY;
     }
@@ -354,7 +340,7 @@ var NativeDevBundler = class {
       sourcemap: "external",
       sourcefile: id,
       define: this.define,
-      // Keep original names in dev for clean stack traces.
+      // Keep original names in dev for readable stack traces.
       keepNames: true
     });
     const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
@@ -461,8 +447,8 @@ var NativeDevBundler = class {
     return out;
   }
   /**
-   * Handles a file change from Vite's watcher: invalidates ONLY affected modules, recompiles them + any
-   * newly added dependencies, and returns the exact incremental WS patch and ancestor invalidation chain.
+   * Handles a file change from Vite's watcher: invalidates only affected modules, recompiles them and any
+   * newly added dependencies, and returns the incremental WS patch and ancestor invalidation chain.
    */
   async handleFileChange(changedFile) {
     const t0 = performance.now();
@@ -470,7 +456,7 @@ var NativeDevBundler = class {
     const targets = /* @__PURE__ */ new Set();
     if (this.modules.has(abs)) targets.add(abs);
     const norm = abs.replaceAll("\\", "/");
-    if (norm.includes("/src/routes/") && /\+(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
+    if (norm.includes("/src/routes/") && /(?:^|\/)\+?(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
       targets.add(VIRTUAL_ROUTES);
     }
     if (/\/src\/hooks\.mobile\.[jt]s$/.test(norm) && this.modules.has(VIRTUAL_HOOKS)) {
@@ -698,25 +684,7 @@ async function startNativeDevServer(input = {}) {
   const allPlugins = [];
   const environments = {};
   for (const platform of platforms) {
-    const resolved = resolveNativeOptions({
-      ...input,
-      root,
-      platform,
-      dev: true,
-      css: input.css ?? userConfig.css,
-      continuousCorners: input.continuousCorners ?? userConfig.continuousCorners,
-      runes: input.runes ?? userConfig.runes,
-      async: input.async ?? userConfig.async,
-      variant: input.variant ?? userConfig.variant,
-      lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
-      rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
-      rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
-      htmlImage: input.htmlImage ?? userConfig.htmlImage,
-      stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
-      stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
-      stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
-      liveDirection: input.liveDirection ?? userConfig.liveDirection
-    });
+    const resolved = resolveNativeOptions(mergeUserViteConfig({ ...input, root, platform, dev: true }, userConfig));
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
@@ -885,7 +853,7 @@ ${err.message}`);
           if (discovered) {
             const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
             const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-            fileToServe = discovered.filesByScale.get(wantedScale) ?? discovered.filesByScale.get(discovered.scales[0]) ?? [...discovered.filesByScale.values()][0];
+            fileToServe = discovered.filesByScale.get(wantedScale) ?? discovered.filesByScale.get(discovered.scales[0]);
           } else if (existsSync2(candidate)) {
             fileToServe = candidate;
           }
@@ -931,13 +899,7 @@ ${err.message}`);
     }
   };
   const server = await withViteSafeErrorCapture(async () => {
-    let loaded;
-    try {
-      const viteEntry = createRequire(join(root, "package.json")).resolve("vite");
-      loaded = await import(pathToFileURL(viteEntry).href);
-    } catch {
-      loaded = await import("vite");
-    }
+    const loaded = await loadVite(root);
     return loaded.createServer({
       root,
       configFile: false,

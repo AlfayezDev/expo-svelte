@@ -1,6 +1,6 @@
 /**
- * SSR-safe web counterpart of `src/back-handler.svelte.ts` (`#166`).
- * Web has no Android hardware Back button, so all registrations are zero-cost no-ops with zero React Native imports.
+ * SSR-safe web counterpart of `src/back-handler.svelte.ts`.
+ * Web has no Android hardware Back button, so all registrations are no-ops with zero React Native imports.
  */
 export type BackHandlerCallback = () => boolean | void;
 

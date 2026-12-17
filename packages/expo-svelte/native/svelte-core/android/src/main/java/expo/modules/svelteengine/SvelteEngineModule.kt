@@ -139,7 +139,7 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Best-effort OS chrome locale sync for `setLang()` (`#156`): aligns Android system dialogs/menus/pickers with app locale.
+    // Aligns Android system dialogs, menus, and pickers with the app locale (`setLang()`).
     Function("setApplicationLocale") { tag: String ->
       val trimmed = tag.trim()
       if (trimmed.isEmpty()) return@Function false

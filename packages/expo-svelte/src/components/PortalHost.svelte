@@ -5,9 +5,9 @@
   import { getPortalEntries, isActivePortalHost, registerPortalHost, topModalPortalIndex, type PortalEntry } from "../portal.svelte.ts";
 
   /**
-   * Root container for in-tree `<Portal>` overlays (`#166`).
+   * Root container for in-tree `<Portal>` overlays.
    *
-   * Mounted automatically around `<Shell><Router /></Shell>` inside `Root.svelte` (and also composable directly
+   * Mounted around `<Shell><Router /></Shell>` inside `Root.svelte` (and also composable directly
    * in standalone trees). Applies `importantForAccessibility="no-hide-descendants"` and `accessibilityElementsHidden`
    * to underlying content and lower layers whenever any `<Portal modal={true}>` is active, and renders nothing
    * extra for overlays when no portals are open.

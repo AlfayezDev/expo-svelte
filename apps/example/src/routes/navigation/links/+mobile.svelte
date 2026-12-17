@@ -21,9 +21,9 @@
   // `?demo`: open the link to a stack item (it pushes the screen), come back, then try the link that matches nothing.
   let { url }: { url: URL } = $props();
   useDemo(() => url, [
-    [() => open(links[0] as string), 1800],
+    [() => open(links[0]), 1800],
     [() => router.back(), 1500],
-    [() => open(links[2] as string), 1800],
+    [() => open(links[2]), 1800],
   ]);
 
   onMount(() => {

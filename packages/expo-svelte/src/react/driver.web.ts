@@ -20,12 +20,9 @@ export type MountedReactRoot = {
   unmount(): void;
 };
 
-type ReactDomRoot = { render(node: ReactNode): void; unmount(): void };
-
 export type CollectorHandle = {
   readonly node: HTMLElement;
   isDirectChild(slotElement: unknown): boolean;
-  hasSvelteElements(): boolean;
   registerDirectChild(marker: unknown, slot: ReactSlot): () => void;
   collect(): ReactNode | readonly ReactNode[] | undefined;
   dispose(): void;
@@ -45,7 +42,7 @@ function WebSvelteHost({ container }: { container: HTMLElement }): ReactNode {
 }
 
 export function createRoot(hostElement: unknown): MountedReactRoot {
-  const root = (reactDomCreateRoot as (container: Element) => ReactDomRoot)(hostElement as HTMLElement);
+  const root = (reactDomCreateRoot as (container: Element) => MountedReactRoot)(hostElement as HTMLElement);
   return {
     render(element) {
       root.render(element);
@@ -92,7 +89,6 @@ export function createCollector(onChange: () => void): CollectorHandle {
     isDirectChild(slotElement: unknown): boolean {
       return (slotElement as Node | null)?.parentNode === container;
     },
-    hasSvelteElements: scanHasSvelte,
     registerDirectChild(marker: unknown, slot: ReactSlot): () => void {
       directChildren.set(marker, slot);
       trigger();

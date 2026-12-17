@@ -1,17 +1,22 @@
 import {
   VIRTUAL_ENTRY,
+  buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   loadUserViteNativeConfig,
-  platformExtensions,
+  mergeUserViteConfig,
+  patchCopyPropsForHermes,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-44IPPSFZ.js";
+} from "./chunk-6HHJZB3H.js";
+import {
+  platformExtensions
+} from "./chunk-BPAS5ZQT.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -35,7 +40,6 @@ function findHermesc(projectRoot) {
 }
 function compileToHermesBytecode(params) {
   const hermesc = findHermesc(params.projectRoot);
-  const rawHbcMap = `${params.hbcPath}.raw.map`;
   const args = [
     "-emit-binary",
     ...params.optimize ? ["-O"] : ["-Og"],
@@ -61,19 +65,11 @@ ${res.stderr || res.stdout}`);
     } else if (emittedMapPath !== params.hbcMapPath) {
       writeFileSync(params.hbcMapPath, readFileSync(emittedMapPath));
     }
-    if (existsSync(rawHbcMap)) writeFileSync(rawHbcMap, "");
   }
   return { hermescMs, hbcBytes: statSync(params.hbcPath).size };
 }
-var ROLLDOWN_COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-var UNSAFE_ROLLDOWN_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
 function patchRolldownCopyPropsForHermes(code) {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(ROLLDOWN_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
-  if (UNSAFE_ROLLDOWN_COPY_PROPS_RE.test(patched)) {
-    throw new Error("expo-svelte: failed to patch Rolldown __copyProps for Hermes block-scoping safety");
-  }
-  return patched;
+  return patchCopyPropsForHermes(code, "Rolldown");
 }
 async function loadRolldown(projectRoot) {
   const tryLoadFrom = async (anchor) => {
@@ -104,23 +100,7 @@ async function buildNativeBundle(input) {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
   const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
-  const options = resolveNativeOptions({
-    ...input,
-    root: rootDir,
-    css: input.css ?? userConfig.css,
-    continuousCorners: input.continuousCorners ?? userConfig.continuousCorners,
-    runes: input.runes ?? userConfig.runes,
-    async: input.async ?? userConfig.async,
-    variant: input.variant ?? userConfig.variant,
-    lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
-    rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
-    rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
-    htmlImage: input.htmlImage ?? userConfig.htmlImage,
-    stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
-    stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
-    stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
-    liveDirection: input.liveDirection ?? userConfig.liveDirection
-  });
+  const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });
   const useBytecode = input.bytecode ?? !options.dev;
@@ -132,20 +112,7 @@ async function buildNativeBundle(input) {
   mkdirSync(dirname(sourcemapPath), { recursive: true });
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
-  const define = {
-    ...userConfig.define,
-    __DEV__: JSON.stringify(options.dev),
-    "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
-    "process.env.EXPO_OS": JSON.stringify(options.platform),
-    "global": "globalThis"
-  };
-  for (const [key, value] of Object.entries(options.publicEnv)) {
-    define[`process.env.${key}`] = JSON.stringify(value);
-    define[`import.meta.env.${key}`] = JSON.stringify(value);
-  }
-  define["import.meta.env.DEV"] = JSON.stringify(options.dev);
-  define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
-  define["import.meta.env.MODE"] = JSON.stringify(options.dev ? "development" : "production");
+  const define = buildNativeDefines(options, userConfig.define);
   const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const entryInput = options.entryFile ? resolve(options.root, options.entryFile) : VIRTUAL_ENTRY;
   const minify = input.minify ?? !options.dev;
@@ -225,8 +192,6 @@ async function buildNativeBundle(input) {
     hermescMs = compiled.hermescMs;
     hbcBytes = compiled.hbcBytes;
     if (!input.keepJs && existsSync(jsPath)) {
-      writeFileSync(jsPath, "");
-      const { rmSync } = await import("node:fs");
       rmSync(jsPath, { force: true });
     }
   } else {

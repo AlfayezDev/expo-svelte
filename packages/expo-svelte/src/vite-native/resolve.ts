@@ -1,15 +1,13 @@
 /**
- * Vite 8 / Rolldown resolution & virtual-module plugin for `expo-svelte` native environments (`ios`, `android`).
- *
- * Consumes `native-resolution.ts` (shared single-source-of-truth with `metro.ts`) so resolution stays 1:1 with Metro
- * while fixing Metro's CJS/ESM dual-package split, RN 0.89 private exports warnings, and manual `metro.config` shims.
+ * Vite 8 / Rolldown resolution and virtual-module plugin for `expo-svelte` native environments (`ios`, `android`).
+ * Consumes `native-resolution.ts` for redirects, stubs, vendored packages, and server-only guards.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
-import { buildTree, type PageRoute, type RouteNode } from "../route-tree.ts";
-import { findRootLayoutFile, hooksFile, routeFilesSync } from "../build.ts";
+import { buildTree } from "../route-tree.ts";
+import { findRootLayoutFile, hooksFile, routeFilesSync, serializeRouteTree } from "../build.ts";
 import { buildClasses } from "../css/build.ts";
 import { kitResolution } from "../kit/modules.ts";
 import { enableMessage, libraryNames } from "../libraries.ts";
@@ -25,6 +23,7 @@ import {
   realOr,
   redirectVendoredNodeModule,
   rewriteResolvedFile,
+  splitCompoundExt,
   type NativePlatform,
 } from "../native-resolution.ts";
 import { packageRoot, sourceFile } from "../package-root.ts";
@@ -79,16 +78,6 @@ function platformSpecificExtensions(platform: NativePlatform): string[] {
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
 
-const COMPOUND_SVELTE_EXT_RE = /\.svelte\.[cm]?[jt]s$/;
-
-/** Splits a file path into `{ stem, ext }`, keeping Svelte 5 compound rune-module extensions (`.svelte.ts`, `.svelte.js`) intact so `foo.svelte.ts` upgrades to `foo.native.svelte.ts`. */
-function splitCompoundExt(filePath: string): { stem: string; ext: string } {
-  const match = COMPOUND_SVELTE_EXT_RE.exec(filePath);
-  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
-  const ext = extname(filePath);
-  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
-}
-
 /** Resolves a file path with platform-first exact-case extension probing (matching Metro's `resolveFile`), guarding against self-loops when `importer` is passed. */
 export function resolveWithPlatformExtensions(
   basePath: string,
@@ -103,7 +92,7 @@ export function resolveWithPlatformExtensions(
   const { stem, ext } = splitCompoundExt(basePath);
   if (ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js") {
     // Explicit `.svelte` / `.svelte.ts` / `.svelte.js` specifiers stay inside the Svelte family so an unrelated sibling `foo.native.ts`
-    // can never hijack `import "./foo.svelte"`, while `foo.native.svelte` / `foo.native.svelte.ts` overrides work cleanly.
+    // can never hijack `import "./foo.svelte"`, while `foo.native.svelte` / `foo.native.svelte.ts` overrides still apply.
     const svelteOrder = ext === ".svelte" ? [".svelte", ".svelte.ts", ".svelte.js"] : [ext, ext === ".svelte.ts" ? ".svelte.js" : ".svelte.ts"];
     if (!stem.endsWith(`.${platform}`) && !stem.endsWith(".native")) {
       for (const sExt of svelteOrder) {
@@ -283,7 +272,7 @@ function lookupPackageAliasField(
 
 /**
  * Fallback for bare npm packages whose `main`/`react-native`/`module` or subpath points at a base file
- * (e.g. `build/index.js` or `pkg/Button.js`) that ONLY ships as `.ios.*` + `.android.*` with no generic base file.
+ * (e.g. `build/index.js` or `pkg/Button.js`) that ships only as `.ios.*` + `.android.*` with no generic base file.
  */
 function resolvePackageWithPlatformVariants(
   specifier: string,
@@ -335,34 +324,9 @@ function resolvePackageWithPlatformVariants(
 function generateVirtualRoutes(options: ResolvedNativeOptions): string {
   const routesRoot = resolve(options.root, "src/routes");
   const tree = buildTree(routeFilesSync(routesRoot, { lab: options.lab }));
-  const json = (v: unknown) => JSON.stringify(v);
-  // Keep function-scoped `require(absPath)` so Rolldown emits lazy `__esmMin` factories (never eager boot!).
-  const code = (file: string) => `require(${json(resolve(routesRoot, file))}).default`;
-  const loader = (file: string, layouts: readonly string[] = []) =>
-    `async () => ({ component: ${code(file)}, layouts: [${layouts.map(code).join(", ")}] })`;
-  const routeOf = (route: PageRoute | RouteNode, indent: string): string => {
-    if (route.kind === "page") {
-      const { file = "", layouts = [] } = route;
-      return `${indent}{\n${indent}  kind: "page", id: ${json(route.id)}, path: ${json(route.path)}, presentation: ${json(route.presentation)},\n${indent}  file: ${json(file)}, layouts: ${json(layouts)},\n${indent}  load: ${loader(file, layouts)},\n${indent}}`;
-    }
-    return nodeOf(route, indent);
-  };
-  const nodeOf = (node: RouteNode, indent: string): string => {
-    const inner = `${indent}  `;
-    const lines = [`kind: ${json(node.kind)}, id: ${json(node.id)}, path: ${json(node.path)},`];
-    if (node.layoutFile !== undefined) {
-      lines.push(`layoutFile: ${json(node.layoutFile)},${node.layouts ? ` layouts: ${json(node.layouts)},` : ""}`);
-      lines.push(`layout: ${loader(node.layoutFile, node.layouts)},`);
-    }
-    if (node.kind === "stack") {
-      if (node.shellFile !== undefined) lines.push(`shellFile: ${json(node.shellFile)},`);
-      lines.push(`routes: [\n${node.routes.map((r) => `${routeOf(r, `${inner}  `)},`).join("\n")}\n${inner}],`);
-    } else {
-      lines.push(`panes: [\n${node.panes.map((p) => `${inner}  { key: ${json(p.key)}, stack: ${nodeOf(p.stack, `${inner}  `).trimStart()} },`).join("\n")}\n${inner}],`);
-    }
-    return `${indent}{\n${lines.map((l) => `${inner}${l}`).join("\n")}\n${indent}}`;
-  };
-  return `export const variant = ${json(options.variant)};\nexport const lab = ${options.lab};\nexport const tree = ${nodeOf(tree, "").trimStart()};\n`;
+  // Keep function-scoped `require(absPath)` so Rolldown emits lazy `__esmMin` factories instead of eager boot imports.
+  const code = (file: string) => `require(${JSON.stringify(resolve(routesRoot, file))}).default`;
+  return `export const variant = ${JSON.stringify(options.variant)};\nexport const lab = ${options.lab};\nexport const tree = ${serializeRouteTree(tree, code)};\n`;
 }
 
 function generateVirtualHooks(options: ResolvedNativeOptions): string {
@@ -374,8 +338,7 @@ function generateVirtualHooks(options: ResolvedNativeOptions): string {
 }
 
 function generateVirtualEntry(options: ResolvedNativeOptions): string {
-  // Match Metro's `getPolyfills()` (`@react-native/js-polyfills`): install native console hook and
-  // `globalThis.ErrorUtils` BEFORE `expo-svelte/app` (`init.ts`) runs.
+  // Install React Native's console hook and `globalThis.ErrorUtils` before `expo-svelte/app` (`init.ts`) runs.
   const polyfills =
     `import "@react-native/js-polyfills/console.js";\n`
     + `import "@react-native/js-polyfills/error-guard.js";\n`;
@@ -440,6 +403,8 @@ export type NativeResolverContext = {
 export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plugin: Plugin; context: NativeResolverContext } {
   const requireFromApp = createRequire(join(options.root, "package.json"));
   const reactNativeRoot = dirname(requireFromApp.resolve("react-native/package.json"));
+  const requireFromRn = createRequire(join(reactNativeRoot, "package.json"));
+  const requireFromPkg = createRequire(join(packageRoot, "package.json"));
   const svelteRoot = dirname((() => {
     try { return requireFromApp.resolve("svelte/package.json"); }
     catch { return createRequire(import.meta.url).resolve("svelte/package.json"); }
@@ -457,8 +422,9 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     prefix: resolve(dir).replace(/[\\/]+$/, "") + sep,
     label: `${relative(options.root, resolve(dir))}/`,
   }));
+  const enabledLibs = options.libraries;
   const disabledLibraries = new Set<string>(
-    options.libraries !== undefined ? libraryNames.filter((name) => !options.libraries!.includes(name)) : [],
+    enabledLibs !== undefined ? libraryNames.filter((name) => !enabledLibs.includes(name)) : [],
   );
 
   // Built-in live-direction shims (`I18nManager` and `Modal`) from `react-native-live-direction`.
@@ -487,46 +453,32 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     return id;
   };
 
+  const pickExportTarget = (baseDir: string, node: unknown, conditions: readonly string[]): string | undefined => {
+    if (typeof node === "string") return join(baseDir, node);
+    if (node && typeof node === "object") {
+      const rec = node as Record<string, unknown>;
+      for (const cond of conditions) {
+        if (cond in rec) {
+          const hit = pickExportTarget(baseDir, rec[cond], conditions);
+          if (hit) return hit;
+        }
+      }
+    }
+    return undefined;
+  };
+
   /** Resolves `expo-svelte` / `expo-svelte/*` directly from `packageRoot` (so `node_modules/@sveltejs/kit` can import `expo-svelte/remote/globals`). */
   const expoSvelteExports = (JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { exports?: Record<string, unknown> }).exports ?? {};
   const resolveExpoSvelteExport = (specifier: string): string | undefined => {
     const sub = specifier === "expo-svelte" ? "." : `./${specifier.slice("expo-svelte/".length)}`;
-    const entry = expoSvelteExports[sub];
-    const pick = (node: unknown): string | undefined => {
-      if (typeof node === "string") return join(packageRoot, node);
-      if (node && typeof node === "object") {
-        const rec = node as Record<string, unknown>;
-        for (const cond of ["expo-svelte-source", "default", "import"]) {
-          if (cond in rec) {
-            const hit = pick(rec[cond]);
-            if (hit) return hit;
-          }
-        }
-      }
-      return undefined;
-    };
-    return pick(entry);
+    return pickExportTarget(packageRoot, expoSvelteExports[sub], ["expo-svelte-source", "default", "import"]);
   };
 
   /** Resolves a Svelte subpath using `"browser"` condition (never SSR `index-server.js`). */
+  const svelteExports = (JSON.parse(readFileSync(join(svelteRoot, "package.json"), "utf8")) as { exports?: Record<string, unknown> }).exports ?? {};
   const resolveSvelteImport = (specifier: string): string | undefined => {
-    const pkg = JSON.parse(readFileSync(join(svelteRoot, "package.json"), "utf8")) as { exports?: Record<string, unknown> };
     const sub = specifier === "svelte" ? "." : `./${specifier.slice("svelte/".length)}`;
-    const entry = pkg.exports?.[sub];
-    const pick = (node: unknown): string | undefined => {
-      if (typeof node === "string") return join(svelteRoot, node);
-      if (node && typeof node === "object") {
-        const rec = node as Record<string, unknown>;
-        for (const cond of ["browser", "import", "default", "require"]) {
-          if (cond in rec) {
-            const hit = pick(rec[cond]);
-            if (hit) return hit;
-          }
-        }
-      }
-      return undefined;
-    };
-    return pick(entry);
+    return pickExportTarget(svelteRoot, svelteExports[sub], ["browser", "import", "default", "require"]);
   };
 
   const dirEntriesCache = new Map<string, Set<string> | null>();
@@ -632,7 +584,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
       if (moduleName === "esm-env") return sourceFile("environment.ts");
 
-      // Under Vite dev, replace RN/Expo Metro HMRClient with our lightweight zero-metro-runtime Vite HMR client.
+      // Under Vite dev, replace RN/Expo Metro HMRClient with Vite's HMR client.
       if (
         options.dev
         && (moduleName === "react-native/Libraries/Utilities/HMRClient"
@@ -646,13 +598,12 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       // `@react-native/js-polyfills/*` (console.js, error-guard.js) is a dependency of `react-native`:
       // resolve from `react-native/package.json` so strict pnpm layouts always find it.
       if (moduleName.startsWith("@react-native/js-polyfills/")) {
-        const rnReq = createRequire(join(reactNativeRoot, "package.json"));
-        try { return rnReq.resolve(moduleName); }
+        try { return requireFromRn.resolve(moduleName); }
         catch { return requireFromApp.resolve(moduleName); }
       }
 
       // Direct React Native deep paths (`react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`):
-      // resolve with platform extensions first AND avoid RN 0.89 private `exports` fallback warnings.
+      // resolve with platform extensions first and avoid RN 0.89 private `exports` fallback warnings.
       if (moduleName === "react-native/asset-registry") {
         const hit = resolveWithPlatformExtensions(join(reactNativeRoot, "src/asset-registry"), options.platform);
         if (hit) return hit;
@@ -726,7 +677,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
       if (!resolved) {
         // Fallback when an import names an explicit extension (e.g. `./Foo.js`) or npm package `main`
-        // (e.g. `build/index.js`) whose generic base file does NOT exist because only `.ios.*` / `.android.*` ship.
+        // (e.g. `build/index.js`) whose generic base file does not exist because only `.ios.*` / `.android.*` ship.
         if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
           const base = isAbsolute(moduleName)
             ? moduleName
@@ -744,12 +695,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         // Vite's `consumer: "server"` marks Node builtin names (`string_decoder`, `events`, `util`) as `external: true`.
         // On Hermes there are no Node builtins: resolve the npm polyfill package (trailing `/` bypasses Node builtins).
         if (isBare) {
-          const pkgReqFromPkg = createRequire(join(packageRoot, "package.json"));
           for (const candidate of [`${moduleName}/`, moduleName]) {
             for (const req of [
               ...(effectiveImporter && !effectiveImporter.startsWith("\0") ? [createRequire(effectiveImporter)] : []),
               requireFromApp,
-              pkgReqFromPkg,
+              requireFromPkg,
             ]) {
               try {
                 const hit = req.resolve(candidate);
@@ -765,7 +715,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
       if (!resolved || resolved.external) return resolved;
 
-      let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
+      let cleanPath = resolved.id.split("?")[0];
       if (cleanPath.startsWith("\0")) return resolved;
 
       // Guard against macOS APFS / Windows NTFS case-insensitive hijacking (e.g. `./text` matching `Text.svelte`

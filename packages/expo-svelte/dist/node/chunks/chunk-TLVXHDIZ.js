@@ -6,7 +6,7 @@ import {
   emptyResult,
   parseCss,
   splitTop
-} from "./chunk-JU34VD7Y.js";
+} from "./chunk-M52FZQHB.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
@@ -1249,7 +1249,7 @@ function lowerWithMap(content, options = {}) {
       continuousCorners: options.continuousCorners
     });
     for (const u of scoped.unsupported) {
-      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
+      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property}: ${u.reason}`);
     }
   }
   const html = options.html ? lowerHtml(ast, content, options.filename, warn, options.htmlImage) : void 0;

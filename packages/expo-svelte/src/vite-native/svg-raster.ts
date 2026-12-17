@@ -1,11 +1,11 @@
 /**
- * Opt-in build-time monochrome SVG icon rasterizer & barrel import rewriter (`#162`).
+ * Opt-in build-time monochrome SVG icon rasterizer & barrel import rewriter.
  *
  * For `.svelte` components inside configured `rasterizeSvgPackages` (e.g. `["@lucide/svelte"]`) whose
- * geometry is static and monochrome, rasterizes a single crisp `@3x` (default `72×72` = `24dp @3x`)
+ * geometry is static and monochrome, rasterizes a `@3x` (default `72×72` = `24dp @3x`)
  * white-on-transparent RGBA PNG cached by content hash under `<cacheDir>/icons/<hash>@3x.png` and emits
- * a lightweight `<RasterIcon>` wrapper rendering `<native-image tintColor>` with zero `RNSVG` Fabric views
- * and automatic synchronous fallback to `react-native-svg` for custom `strokeWidth`, multi-color fills,
+ * a `<RasterIcon>` wrapper rendering `<native-image tintColor>` instead of `RNSVG` Fabric views,
+ * with automatic synchronous fallback to `react-native-svg` for custom `strokeWidth`, multi-color fills,
  * animated SVG props, or children snippets.
  */
 import { createHash } from "node:crypto";
@@ -40,8 +40,6 @@ const MAX_ICON_PIXEL_SIZE = 256;
 const SUPERSAMPLE = 4;
 const MAX_FLATTEN_STEPS = 256;
 
-// --- CRC32 & zero-dependency RGBA PNG encoder ---
-
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -55,7 +53,7 @@ const CRC_TABLE = (() => {
 function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
-    crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -81,7 +79,7 @@ export function encodeAlphaPng(width: number, height: number, alpha: Float32Arra
     const rowOff = y * stride;
     raw[rowOff] = 0; // PNG filter type 0 (None)
     for (let x = 0; x < width; x++) {
-      const a = Math.max(0, Math.min(255, Math.round((alpha[y * width + x] ?? 0) * 255)));
+      const a = Math.max(0, Math.min(255, Math.round(alpha[y * width + x] * 255)));
       const p = rowOff + 1 + x * 4;
       if (a > 0) {
         raw[p] = 255;
@@ -110,8 +108,6 @@ export function encodeAlphaPng(width: number, height: number, alpha: Float32Arra
   }
   return out;
 }
-
-// --- 2D affine transforms ---
 
 type Mat2D = readonly [number, number, number, number, number, number];
 const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
@@ -142,31 +138,31 @@ function parseSvgTransform(raw: string | number | undefined): Mat2D | null {
   while ((match = re.exec(text)) !== null) {
     if (text.slice(lastIndex, match.index).trim() !== "") return null;
     lastIndex = re.lastIndex;
-    const fn = match[1]!.toLowerCase();
-    const nums = match[2]!.trim().split(/[\s,]+/).filter(Boolean).map(Number);
+    const fn = match[1].toLowerCase();
+    const nums = match[2].trim().split(/[\s,]+/).filter(Boolean).map(Number);
     if (nums.some((n) => !Number.isFinite(n))) return null;
     let m: Mat2D;
     if (fn === "translate" && (nums.length === 1 || nums.length === 2)) {
-      m = [1, 0, 0, 1, nums[0]!, nums[1] ?? 0];
+      m = [1, 0, 0, 1, nums[0], nums[1] ?? 0];
     } else if (fn === "scale" && (nums.length === 1 || nums.length === 2)) {
-      m = [nums[0]!, 0, 0, nums[1] ?? nums[0]!, 0, 0];
+      m = [nums[0], 0, 0, nums[1] ?? nums[0], 0, 0];
     } else if (fn === "rotate" && (nums.length === 1 || nums.length === 3)) {
-      const rad = (nums[0]! * Math.PI) / 180;
+      const rad = (nums[0] * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       if (nums.length === 3) {
-        const cx = nums[1]!;
-        const cy = nums[2]!;
+        const cx = nums[1];
+        const cy = nums[2];
         m = mulMat(mulMat([1, 0, 0, 1, cx, cy], [cos, sin, -sin, cos, 0, 0]), [1, 0, 0, 1, -cx, -cy]);
       } else {
         m = [cos, sin, -sin, cos, 0, 0];
       }
     } else if (fn === "skewx" && nums.length === 1) {
-      m = [1, 0, Math.tan((nums[0]! * Math.PI) / 180), 1, 0, 0];
+      m = [1, 0, Math.tan((nums[0] * Math.PI) / 180), 1, 0, 0];
     } else if (fn === "skewy" && nums.length === 1) {
-      m = [1, Math.tan((nums[0]! * Math.PI) / 180), 0, 1, 0, 0];
+      m = [1, Math.tan((nums[0] * Math.PI) / 180), 0, 1, 0, 0];
     } else if (fn === "matrix" && nums.length === 6) {
-      m = [nums[0]!, nums[1]!, nums[2]!, nums[3]!, nums[4]!, nums[5]!];
+      m = [nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]];
     } else {
       return null;
     }
@@ -175,8 +171,6 @@ function parseSvgTransform(raw: string | number | undefined): Mat2D | null {
   if (text.slice(lastIndex).trim() !== "") return null;
   return cur;
 }
-
-// --- SVG path parser & curve flattener ---
 
 type Subpath = { points: Array<[number, number]>; closed: boolean };
 
@@ -374,7 +368,7 @@ export function parseSvgPath(d: string, tol = 0.08): Subpath[] | null {
     if (pos >= len) break;
     const ch = d.charCodeAt(pos);
     if (isCommandChar(ch)) {
-      cmd = d[pos]!;
+      cmd = d[pos];
       pos++;
     } else if (!cmd) {
       return null;
@@ -519,8 +513,6 @@ export function parseSvgPath(d: string, tol = 0.08): Subpath[] | null {
   return subpaths;
 }
 
-// --- Geometry conversion to subpaths + 4×4 supersampled rasterizer ---
-
 type Segment = {
   ax: number; ay: number; bx: number; by: number;
   dx: number; dy: number; lenSq: number; len: number;
@@ -534,7 +526,7 @@ function buildSegments(subpaths: readonly Subpath[], halfStroke: number): Segmen
     const pts = sp.points;
     if (pts.length === 0) continue;
     if (pts.length === 1) {
-      const [x, y] = pts[0]!;
+      const [x, y] = pts[0];
       segs.push({
         ax: x, ay: y, bx: x, by: y, dx: 0, dy: 0, lenSq: 0, len: 0,
         minX: x - halfStroke, maxX: x + halfStroke, minY: y - halfStroke, maxY: y + halfStroke,
@@ -544,8 +536,8 @@ function buildSegments(subpaths: readonly Subpath[], halfStroke: number): Segmen
     }
     const count = sp.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < count; i++) {
-      const [ax, ay] = pts[i]!;
-      const [bx, by] = pts[(i + 1) % pts.length]!;
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[(i + 1) % pts.length];
       const dx = bx - ax;
       const dy = by - ay;
       const lenSq = dx * dx + dy * dy;
@@ -567,7 +559,7 @@ function buildSegments(subpaths: readonly Subpath[], halfStroke: number): Segmen
 
 function pointHitsStroke(px: number, py: number, segs: readonly Segment[], halfStroke: number, halfSq: number, linecap: "butt" | "round" | "square"): boolean {
   for (let i = 0; i < segs.length; i++) {
-    const s = segs[i]!;
+    const s = segs[i];
     if (px < s.minX || px > s.maxX || py < s.minY || py > s.maxY) continue;
     if (s.lenSq < 1e-12) {
       const ex = px - s.ax;
@@ -608,12 +600,12 @@ function pointInSubpaths(px: number, py: number, subpaths: readonly Subpath[], e
   let winding = 0;
   let crossings = 0;
   for (let s = 0; s < subpaths.length; s++) {
-    const pts = subpaths[s]!.points;
+    const pts = subpaths[s].points;
     const n = pts.length;
     if (n < 3) continue;
     for (let i = 0; i < n; i++) {
-      const [x1, y1] = pts[i]!;
-      const [x2, y2] = pts[(i + 1) % n]!;
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % n];
       if (evenOdd) {
         if ((y1 > py) !== (y2 > py)) {
           const xInt = x1 + ((py - y1) * (x2 - x1)) / (y2 - y1);
@@ -700,7 +692,7 @@ function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | num
     const nums = parseNumberTokens(raw);
     if (nums.length < 2 || nums.length % 2 !== 0) return null;
     const points: Array<[number, number]> = [];
-    for (let i = 0; i < nums.length; i += 2) points.push([nums[i]!, nums[i + 1]!]);
+    for (let i = 0; i < nums.length; i += 2) points.push([nums[i], nums[i + 1]]);
     subpaths = [{ points, closed: tag === "polygon" }];
   } else {
     return null;
@@ -711,7 +703,7 @@ function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | num
   if (mat !== IDENTITY) {
     for (const sp of subpaths) {
       for (let i = 0; i < sp.points.length; i++) {
-        const [x, y] = sp.points[i]!;
+        const [x, y] = sp.points[i];
         sp.points[i] = applyMat(mat, x, y);
       }
     }
@@ -719,7 +711,7 @@ function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | num
   return subpaths;
 }
 
-/** Rasterizes a `StaticMonochromeIcon` into a crisp 4×4 supersampled white-RGB RGBA PNG buffer. */
+/** Rasterizes a `StaticMonochromeIcon` into a 4×4 supersampled white-RGB RGBA PNG buffer. */
 export function rasterizeMonochromeIcon(icon: StaticMonochromeIcon, targetPixelSize = DEFAULT_ICON_PIXEL_SIZE): { png: Uint8Array; pixelWidth: number; pixelHeight: number } {
   const maxPx = Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(targetPixelSize)));
   const [vbX, vbY, vbW, vbH] = icon.viewBox;
@@ -779,15 +771,15 @@ export function rasterizeMonochromeIcon(icon: StaticMonochromeIcon, targetPixelS
         let fillHits = 0;
         let strokeHits = 0;
         for (let sy = 0; sy < SUPERSAMPLE; sy++) {
-          const vy = vbY + (py + subOffsets[sy]!) * scaleY;
+          const vy = vbY + (py + subOffsets[sy]) * scaleY;
           for (let sx = 0; sx < SUPERSAMPLE; sx++) {
-            const vx = vbX + (px + subOffsets[sx]!) * scaleX;
+            const vx = vbX + (px + subOffsets[sx]) * scaleX;
             if (hasFill && pointInSubpaths(vx, vy, subpaths, evenOdd)) fillHits++;
             if (hasStroke && pointHitsStroke(vx, vy, segs, halfStroke, halfSq, linecap)) strokeHits++;
           }
         }
         const idx = py * pixelWidth + px;
-        let dst = alpha[idx]!;
+        let dst = alpha[idx];
         if (fillHits > 0) {
           const srcA = fillHits * invSamples * fillOpacity;
           dst = srcA + dst * (1 - srcA);
@@ -804,8 +796,6 @@ export function rasterizeMonochromeIcon(icon: StaticMonochromeIcon, targetPixelS
   return { png: encodeAlphaPng(pixelWidth, pixelHeight, alpha), pixelWidth, pixelHeight };
 }
 
-// --- Static monochrome icon detection (Lucide icons + generic monochrome `<svg>` components) ---
-
 function isMonochromePaint(value: string | number | undefined, seenColor: { value?: string }): boolean {
   if (value === undefined) return true;
   const norm = String(value).trim().toLowerCase();
@@ -821,8 +811,8 @@ function isMonochromePaint(value: string | number | undefined, seenColor: { valu
 function parseViewBox(raw: string | undefined): readonly [number, number, number, number] | null {
   if (!raw) return null;
   const nums = parseNumberTokens(raw);
-  if (nums.length !== 4 || nums[2]! <= 0 || nums[3]! <= 0) return null;
-  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+  if (nums.length !== 4 || nums[2] <= 0 || nums[3] <= 0) return null;
+  return [nums[0], nums[1], nums[2], nums[3]];
 }
 
 function normalizeLinecap(raw: unknown): "butt" | "round" | "square" {
@@ -901,17 +891,16 @@ function staticTextAttr(attr: SvelteAstNode): string | null {
 
 /**
  * Inspects a `.svelte` icon component source and returns a `StaticMonochromeIcon` descriptor if and only if
- * the component is 100% static monochrome SVG geometry; returns `null` for dynamic, multi-color, gradient,
- * filtered, or unsupported components so they safely fall through to `react-native-svg`.
+ * the component is static monochrome SVG geometry; returns `null` for dynamic, multi-color, gradient,
+ * filtered, or unsupported components so they fall through to `react-native-svg`.
  */
 export function extractStaticMonochromeIcon(code: string, filename: string): StaticMonochromeIcon | null {
-  // Fast path A: `@lucide/svelte` / `lucide-svelte` wrapper `<Icon name="..." {...props} iconNode={iconNode} />`
+  // `@lucide/svelte` / `lucide-svelte` wrapper `<Icon name="..." {...props} iconNode={iconNode} />`
   if (code.includes("iconNode") && /<Icon\b/.test(code) && !code.includes("<svg")) {
     const scriptMatch = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/.exec(code);
     if (!scriptMatch) return null;
-    const nodes = extractStaticLucideNodeArray(scriptMatch[1]!);
+    const nodes = extractStaticLucideNodeArray(scriptMatch[1]);
     if (!nodes) return null;
-    // Ensure all primitives parse cleanly before committing to rasterization.
     for (const [tag, attrs] of nodes) {
       if (nodeToSubpaths(tag, attrs) === null) return null;
     }
@@ -930,7 +919,7 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
     };
   }
 
-  // Fast path B: inline static monochrome `<svg viewBox="...">...</svg>` component
+  // Inline static monochrome `<svg viewBox="...">...</svg>` component
   if (!code.includes("<svg") || code.includes("<style")) return null;
   let ast: SvelteAstNode;
   try {
@@ -942,7 +931,7 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
     (n: SvelteAstNode) => n.type !== "Comment" && !(n.type === "Text" && String(n.data).trim() === ""),
   );
   if (topNodes.length !== 1 || topNodes[0]?.type !== "RegularElement" || topNodes[0]?.name !== "svg") return null;
-  const svgEl = topNodes[0]!;
+  const svgEl = topNodes[0];
   const rootAttrs: Record<string, string> = {};
   for (const attr of svgEl.attributes ?? []) {
     if (attr.type === "SpreadAttribute") continue;
@@ -1016,16 +1005,14 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
   };
 }
 
-// --- Deterministic disk-cached PNG emission + Svelte wrapper generation ---
-
 export type RasterizedIconResult = {
-  /** Generated lightweight `.svelte` wrapper importing `<RasterIcon>` + the cached `@3x.png` asset. */
+  /** Generated `.svelte` wrapper importing `<RasterIcon>` and the cached `@3x.png` asset. */
   readonly code: string;
   /** Absolute path to the cached `@3x.png` file on disk. */
   readonly assetPath: string;
   /** Deterministic content hash key. */
   readonly hash: string;
-  /** Whether the PNG was already cached on disk (zero re-rasterization). */
+  /** Whether the PNG was already cached on disk. */
   readonly cacheHit: boolean;
 };
 
@@ -1094,8 +1081,6 @@ export function tryRasterizeIconComponent(
   return { code: generated, assetPath, hash, cacheHit };
 }
 
-// --- `@lucide/svelte` barrel import rewriter (prevents crawling ~1,763 unused icons in dev/release) ---
-
 const LUCIDE_NON_ICON_EXPORTS = new Set([
   "Icon",
   "icons",
@@ -1107,7 +1092,8 @@ const LUCIDE_NON_ICON_EXPORTS = new Set([
 const lucideMapCache = new Map<string, ReadonlyMap<string, string> | null>();
 
 function loadLucideExportMap(projectRoot: string): ReadonlyMap<string, string> | null {
-  if (lucideMapCache.has(projectRoot)) return lucideMapCache.get(projectRoot)!;
+  const cached = lucideMapCache.get(projectRoot);
+  if (cached !== undefined) return cached;
   let pkgDist: string | undefined;
   try {
     const req = createRequire(join(projectRoot, "package.json"));
@@ -1126,7 +1112,7 @@ function loadLucideExportMap(projectRoot: string): ReadonlyMap<string, string> |
       const content = readFileSync(file, "utf8");
       let m: RegExpExecArray | null;
       while ((m = exportRe.exec(content)) !== null) {
-        map.set(m[1]!, m[2]!);
+        map.set(m[1], m[2]);
       }
     } catch { /* ignore unreadable index */ }
   }
@@ -1138,7 +1124,7 @@ function loadLucideExportMap(projectRoot: string): ReadonlyMap<string, string> |
 function fallbackLucideSlug(name: string): string | null {
   if (LUCIDE_NON_ICON_EXPORTS.has(name) || !/^[A-Z]/.test(name)) return null;
   let stem = name;
-  if (stem.startsWith("Lucide") && stem.length > 6 && /^[A-Z]/.test(stem[6]!)) stem = stem.slice(6);
+  if (stem.startsWith("Lucide") && stem.length > 6 && /^[A-Z]/.test(stem[6])) stem = stem.slice(6);
   else if (stem.endsWith("Icon") && stem.length > 4) stem = stem.slice(0, -4);
   return stem
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")

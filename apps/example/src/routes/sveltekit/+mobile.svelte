@@ -12,7 +12,7 @@
   import { scroller, typeInto, useDemo } from "#lib/demo.ts";
   import { text, theme } from "#lib/theme.svelte.ts";
 
-  // The same imports a SvelteKit page makes. Metro answers each one with the library's file for the device (packages/expo-svelte/src/kit), so
+  // The same imports a SvelteKit page makes. Expo Svelte answers each one with its native module (packages/expo-svelte/src/kit), so
   // nothing here asks which platform it runs on. `goto` to this screen with another search changes its `url` prop in place: the screen is not built
   // again, and a screen reads its own data from `url` and `params` (`page` is the screen on top, for the whole app).
   const row = { flexDirection: "row", justifyContent: "space-between" } as const;
@@ -46,7 +46,7 @@
   ], { hold: 1000 });
 </script>
 
-<Page title="SvelteKit modules" scrollRef={view.ref} intro="A page written for SvelteKit imports goto, page, resolve and spring from SvelteKit's modules. On the device Metro answers each import with a version that reads the app's router and the system.">
+<Page title="SvelteKit modules" scrollRef={view.ref} intro="A page written for SvelteKit imports goto, page, resolve and spring from SvelteKit's modules. On the device Expo Svelte answers each import with a version that reads the app's router and the system.">
   <Section title="Environment" note="$app/env: browser is false on a phone, and mobile, which the library adds, is true. The two media queries are new MediaQuery(...) from svelte/reactivity.">
     {#each environment as [name, value] (name)}
       <View style={row}><Text style={text.body}>{name}</Text><Text style={text.body}>{String(value)}</Text></View>

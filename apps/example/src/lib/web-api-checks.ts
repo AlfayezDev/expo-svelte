@@ -62,18 +62,18 @@ export function sha256(bytes: Uint8Array): string {
   for (let block = 0; block < padded.length; block += 64) {
     for (let i = 0; i < 16; i++) w[i] = view.getUint32(block + i * 4);
     for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15]!, 7) ^ rotr(w[i - 15]!, 18) ^ (w[i - 15]! >>> 3);
-      const s1 = rotr(w[i - 2]!, 17) ^ rotr(w[i - 2]!, 19) ^ (w[i - 2]! >>> 10);
-      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
     }
-    let [a, b, c, d, e, f, g, hh] = h as unknown as number[] as [number, number, number, number, number, number, number, number];
+    let [a, b, c, d, e, f, g, hh] = h;
     for (let i = 0; i < 64; i++) {
-      const t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i]! + w[i]!) >>> 0;
+      const t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i]) >>> 0;
       const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
       hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
     }
-    h[0] = (h[0]! + a) >>> 0; h[1] = (h[1]! + b) >>> 0; h[2] = (h[2]! + c) >>> 0; h[3] = (h[3]! + d) >>> 0;
-    h[4] = (h[4]! + e) >>> 0; h[5] = (h[5]! + f) >>> 0; h[6] = (h[6]! + g) >>> 0; h[7] = (h[7]! + hh) >>> 0;
+    h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
   }
   const out = new DataView(new ArrayBuffer(32));
   h.forEach((word, i) => out.setUint32(i * 4, word));
@@ -147,8 +147,8 @@ const checks: [name: string, run: (origin: string) => Promise<string>][] = [
     form.append("file", new Blob([file], { type: "application/octet-stream" }), "f.bin");
     const { parts } = (await (await fetch(`${o}/multipart`, { method: "POST", body: form })).json()) as { parts: { name: string; filename: string | null; type: string | null; sha256: string; text: string | null }[] };
     expect(parts.length === 2, `${parts.length} parts`);
-    expect(parts[0]!.name === "a" && parts[0]!.text === "1", JSON.stringify(parts[0]));
-    expect(parts[1]!.name === "file" && parts[1]!.filename === "f.bin" && parts[1]!.sha256 === sha256(file), JSON.stringify({ ...parts[1], text: undefined }));
+    expect(parts[0].name === "a" && parts[0].text === "1", JSON.stringify(parts[0]));
+    expect(parts[1].name === "file" && parts[1].filename === "f.bin" && parts[1].sha256 === sha256(file), JSON.stringify({ ...parts[1], text: undefined }));
     return "2 parts";
   }],
   ["POST bytes: not typed as a form", async (o) => {
@@ -172,8 +172,8 @@ const checks: [name: string, run: (origin: string) => Promise<string>][] = [
     form.append("doc", { uri, name: "doc.bin", type: "application/octet-stream" } as unknown as Blob);
     const { parts } = (await (await fetch(`${o}/multipart`, { method: "POST", body: form })).json()) as { parts: { name: string; filename: string | null; type: string | null; sha256: string; length: number }[] };
     URL.revokeObjectURL(uri);
-    expect(parts.length === 1 && parts[0]!.filename === "doc.bin" && parts[0]!.type === "application/octet-stream" && parts[0]!.sha256 === sha256(file), JSON.stringify(parts));
-    return `${parts[0]!.length} bytes`;
+    expect(parts.length === 1 && parts[0].filename === "doc.bin" && parts[0].type === "application/octet-stream" && parts[0].sha256 === sha256(file), JSON.stringify(parts));
+    return `${parts[0].length} bytes`;
   }],
   ["URLSearchParams body", async (o) => {
     const body = await echo(o, { method: "POST", body: new URLSearchParams({ x: "1", y: "é" }) });
@@ -347,7 +347,7 @@ const checks: [name: string, run: (origin: string) => Promise<string>][] = [
     expect(/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(navigator.language), `language ${navigator.language}`);
     expect(navigator.languages[0] === navigator.language, "languages[0]");
     expect(navigator.canShare({ url: "https://svelte.dev" }) && !navigator.canShare({ url: "relative" }), "canShare");
-    expect(navigator.vibrate(0) === true, "vibrate(0)");
+    expect(navigator.vibrate(0), "vibrate(0)");
     return `language ${navigator.language}`;
   }],
   // The location capability (`capabilities.location` in app.config.ts: the library's own native module, nothing to install). The permission is asked for on the first call: grant it ahead

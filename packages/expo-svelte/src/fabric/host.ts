@@ -217,11 +217,11 @@ const F_GRID_MEASURE = 1 << 21;
 
 type GridContext = { readonly cols: number; readonly colGap: number; readonly innerWidth: number };
 const EMPTY_NODES: readonly NativeNode[] = [];
-/** Focused nodes currently tracked for `:focus-within` ancestor refcounts (0 overhead when none are focused). */
+/** Focused nodes currently tracked for `:focus-within` ancestor refcounts. */
 let focusedNodesCount = 0;
 const focusWithinCounts = new WeakMap<NativeNode, number>();
 const focusedAncestors = new WeakMap<NativeNode, readonly NativeNode[]>();
-/** Measured outer widths of multi-column CSS Grid containers with non-zero column gap (`#168`). */
+/** Measured outer widths of multi-column CSS Grid containers with non-zero column gap. */
 const gridWidths = new WeakMap<NativeNode, number>();
 const gridSnapshots = new WeakMap<State, string>();
 
@@ -249,8 +249,7 @@ function applyFocusWithinDelta(target: NativeNode, focused: boolean): void {
   if (list === undefined) return;
   focusedAncestors.delete(target);
   focusedNodesCount = Math.max(0, focusedNodesCount - 1);
-  for (let i = 0; i < list.length; i++) {
-    const anc = list[i] as NativeNode;
+  for (const anc of list) {
     const next = Math.max(0, (focusWithinCounts.get(anc) ?? 1) - 1);
     focusWithinCounts.set(anc, next);
     if (next === 0) {
@@ -1222,26 +1221,30 @@ function changedSince(member: NativeNode, handle: unknown): boolean {
 
 type BidiSpan = { prefix?: string; suffix?: string; first?: NativeNode; last?: NativeNode };
 
+function pushReversedChildren(stack: NativeNode[], node: NativeNode): void {
+  const rev: NativeNode[] = [];
+  for (let c = node.firstChild; c; c = c.nextSibling) rev.push(c);
+  for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]);
+}
+
+function initTextWalkStack(node: NativeNode, only?: readonly NativeNode[]): NativeNode[] {
+  const stack: NativeNode[] = [];
+  if (only) {
+    for (let i = only.length - 1; i >= 0; i--) stack.push(only[i]);
+  } else {
+    pushReversedChildren(stack, node);
+  }
+  return stack;
+}
+
 /** Collects raw text beneath `node` (or `only` run items) with a hard cap; only invoked for `dir="auto"` or comma-separated `fontFamily` stacks. */
 function collectNodeText(node: NativeNode, only?: readonly NativeNode[]): string {
   let out = "";
-  const stack: NativeNode[] = [];
-  if (only) {
-    for (let i = only.length - 1; i >= 0; i--) stack.push(only[i]!);
-  } else {
-    const rev: NativeNode[] = [];
-    for (let c = node.firstChild; c; c = c.nextSibling) rev.push(c);
-    for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
-  }
-  while (stack.length > 0 && out.length < 4096) {
-    const cur = stack.pop()!;
-    if (cur.kind === "text") {
-      out += cur.textValue;
-    } else if (cur.kind === "element") {
-      const rev: NativeNode[] = [];
-      for (let c = cur.firstChild; c; c = c.nextSibling) rev.push(c);
-      for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
-    }
+  const stack = initTextWalkStack(node, only);
+  let cur: NativeNode | undefined;
+  while (out.length < 4096 && (cur = stack.pop()) !== undefined) {
+    if (cur.kind === "text") out += cur.textValue;
+    else if (cur.kind === "element") pushReversedChildren(stack, cur);
   }
   return out;
 }
@@ -1250,31 +1253,22 @@ function collectNodeText(node: NativeNode, only?: readonly NativeNode[]): string
 function findTextBounds(node: NativeNode, only?: readonly NativeNode[]): { first?: NativeNode; last?: NativeNode } {
   let first: NativeNode | undefined;
   let last: NativeNode | undefined;
-  const stack: NativeNode[] = [];
-  if (only) {
-    for (let i = only.length - 1; i >= 0; i--) stack.push(only[i]!);
-  } else {
-    const rev: NativeNode[] = [];
-    for (let c = node.firstChild; c; c = c.nextSibling) rev.push(c);
-    for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
-  }
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
+  const stack = initTextWalkStack(node, only);
+  let cur: NativeNode | undefined;
+  while ((cur = stack.pop()) !== undefined) {
     if (cur.kind === "text") {
       if (cur.textValue !== "") {
         first ??= cur;
         last = cur;
       }
     } else if (cur.kind === "element") {
-      const rev: NativeNode[] = [];
-      for (let c = cur.firstChild; c; c = c.nextSibling) rev.push(c);
-      for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
+      pushReversedChildren(stack, cur);
     }
   }
   return { first, last };
 }
 
-/** Replaces a comma-separated CSS `fontFamily` fallback stack with the single resolved native font for `text`. Zero-cost on single-font strings. */
+/** Replaces a comma-separated CSS `fontFamily` fallback stack with the single resolved native font for `text`. */
 function replaceFontFamilyInStyle(style: unknown, family: string): unknown {
   if (Array.isArray(style)) {
     let out: unknown[] | undefined;
@@ -1333,10 +1327,8 @@ function inheritTextStyle(
   const htmlDir = normalizeHtmlDir(attributes.dir);
   let resolvedDir: HtmlDir | undefined;
   if (htmlDir !== undefined) {
-    if ("dir" in attributes) {
-      attributes = { ...attributes };
-      delete attributes.dir;
-    }
+    attributes = { ...attributes };
+    delete attributes.dir;
     if (htmlDir === "auto") {
       current.flags |= F_TEXT_CONTENT_SENSITIVE;
       resolvedDir = detectFirstStrongDir(collectNodeText(node, only)) ?? "auto";
@@ -1369,7 +1361,7 @@ function inheritTextStyle(
     }
     return { attributes, htmlDir, resolvedDir };
   }
-  // A rasterized monochrome SVG icon (`<RasterIcon>`, `#162`) draws as `<native-image>` with `tintColor`:
+  // A rasterized monochrome SVG icon (`<RasterIcon>`) draws as `<native-image>` with `tintColor`:
   // resolve `tintColor` from own `tintColor`/`color`/CSS `text-*`, else inherited HTML text color, else reactive system ink.
   if (node.name === "native-image" && node.getProp("nativeRasterIcon") === true) {
     const ownColor = attributes.tintColor ?? attributes.color ?? styleValue(attributes.style, "color");
@@ -1515,7 +1507,7 @@ function clearNativeInteractive(current: State, disabled: boolean): void {
 
 /**
  * Resolves CSS `"currentColor"` in `outlineColor` and `boxShadow` strings (e.g. `ring-2` without an explicit ring color, `outline-current`)
- * against the element's own color, inherited HTML text color, or system ink. Returns `style` untouched with zero allocations on the common path.
+ * against the element's own color, inherited HTML text color, or system ink.
  */
 function resolveCurrentColors(style: unknown, getColor: () => string): unknown {
   if (Array.isArray(style)) {

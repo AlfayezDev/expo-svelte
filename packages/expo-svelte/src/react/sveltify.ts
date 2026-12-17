@@ -46,7 +46,7 @@ export function sveltify(input: ReactComponentType | Record<string, ReactCompone
   }
   const adapted: Record<string, unknown> = {};
   for (const key of Object.keys(input)) {
-    adapted[key] = wrapReactComponent(input[key]!);
+    adapted[key] = wrapReactComponent(input[key]);
   }
   return adapted;
 }

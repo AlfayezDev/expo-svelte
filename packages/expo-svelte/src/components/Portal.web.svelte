@@ -3,7 +3,7 @@
   import { allocPortalId, allocPortalOrder, hasMountedPortalHost, removePortal, upsertPortal } from "../portal.web.svelte.ts";
 
   /**
-   * SSR-safe web counterpart of `<Portal>` (`#166`).
+   * SSR-safe web counterpart of `<Portal>`.
    *
    * When a `<PortalHost>` is mounted on web, registers into it so portals render in deterministic `(layer, order)`
    * z-order with modal `inert`/`aria-hidden` isolation. When no `<PortalHost>` is present, mounts directly into
@@ -61,7 +61,7 @@
   });
 
   function teleportToBody(node: HTMLElement): { destroy(): void } {
-    if (typeof document !== "undefined" && document.body && node.parentNode !== document.body) {
+    if (document.body && node.parentNode !== document.body) {
       document.body.appendChild(node);
     }
     return {

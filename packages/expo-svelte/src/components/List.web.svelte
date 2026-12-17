@@ -55,6 +55,7 @@
 </script>
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
+  import type { ClassValue } from "svelte/elements";
 
   interface Props {
     items: readonly T[];
@@ -73,7 +74,7 @@
     horizontal?: boolean;
     onEndReached?: () => void;
     onEndReachedThreshold?: number;
-    class?: string | readonly unknown[] | Record<string, boolean> | null;
+    class?: ClassValue;
     style?: unknown;
     contentContainerStyle?: unknown;
     onScroll?: (event: Event) => void;
@@ -110,10 +111,7 @@
   let firedForCount = -1;
 
   const keyFn = $derived(keyOf ?? keyExtractor);
-  const keyAt = (index: number): string | number => {
-    const fn = keyFn;
-    return fn ? fn(items[index] as T, index) : index;
-  };
+  const keyAt = (index: number): string | number => (keyFn ? keyFn(items[index], index) : index);
 
   $effect(() => {
     ref?.(scrollerEl);
@@ -136,7 +134,7 @@
     return () => window.removeEventListener("resize", measure);
   });
 
-  // Reset end-reached gate whenever list grows or shrinks.
+  // Reset end-reached gate when the list shrinks.
   $effect(() => {
     if (items.length < firedForCount) firedForCount = -1;
   });
@@ -201,7 +199,7 @@
 
 <div
   bind:this={scrollerEl}
-  class={cls as string | undefined}
+  class={cls}
   style={mergedStyle}
   data-testid={testID}
   onscroll={handleScroll}
@@ -215,7 +213,7 @@
         <div aria-hidden="true" style={horizontal ? `width:${virtualWindow.lead}px;flex-shrink:0` : `height:${virtualWindow.lead}px;flex-shrink:0`}></div>
       {/if}
       {#each visibleIndices as index (keyAt(index))}
-        {@render row(items[index] as T, index)}
+        {@render row(items[index], index)}
       {/each}
       {#if virtualWindow.trail > 0}
         <div aria-hidden="true" style={horizontal ? `width:${virtualWindow.trail}px;flex-shrink:0` : `height:${virtualWindow.trail}px;flex-shrink:0`}></div>

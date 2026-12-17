@@ -1,4 +1,4 @@
-// Web counterpart of `src/index.ts` (`#164`): SSR-safe universal primitives with zero React Native imports.
+// Web counterpart of `src/index.ts`: SSR-safe universal primitives with zero React Native imports.
 export * from "./core.web.ts";
 export { colorScheme, getColorSchemeOverride, onColorSchemeOverride, setColorScheme } from "./color-scheme.web.ts";
 export {

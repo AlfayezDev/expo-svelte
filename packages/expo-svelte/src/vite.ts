@@ -3,10 +3,12 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./kit/modules.d.ts" />
 import fs, { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Plugin, PluginOption, ResolvedConfig } from "vite";
 import { exportNative, syncNative } from "./build.ts";
 import { withWebAsync, withWebRunes } from "./compile-options.ts";
+import { withoutJsComments } from "./doctor/integration.ts";
+import { splitCompoundExt } from "./native-resolution.ts";
 import { mobileFlag } from "./web-env.ts";
 import { kitMissingMessage } from "./remote/kit.ts";
 import { assertCustomRenderer } from "./svelte-build.ts";
@@ -32,15 +34,6 @@ async function loadSvelteKit(): Promise<typeof sveltekit> {
  * `react-native`, which Vite cannot parse) unless its `createMMKV.web.js` is the file found, and that one keeps its data in the browser's `localStorage`.
  */
 const webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.svelte", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".svelte", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
-
-const WEB_COMPOUND_SVELTE_RE = /\.svelte\.[cm]?[jt]s$/;
-
-function splitWebExt(filePath: string): { stem: string; ext: string } {
-  const match = WEB_COMPOUND_SVELTE_RE.exec(filePath);
-  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
-  const ext = extname(filePath);
-  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
-}
 
 function isExactWebFile(candidate: string, dirCache: Map<string, Set<string> | null>): boolean {
   const dir = dirname(candidate);
@@ -78,9 +71,9 @@ export function upgradeToWebVariant(
   const query = qIdx >= 0 ? rawPath.slice(qIdx) : "";
   if (!isAbsolute(clean)) return undefined;
 
-  const { stem, ext } = splitWebExt(clean);
+  const { stem, ext } = splitCompoundExt(clean);
   if (!ext || stem.endsWith(".web")) return undefined;
-  const importerClean = importer ? (importer.split("?")[0] ?? importer) : "";
+  const importerClean = importer ? importer.split("?")[0] : "";
 
   let candidates: string[];
   if (ext === ".svelte") {
@@ -106,9 +99,7 @@ function viteConfigCallsSvelteKit(cwd: string): boolean {
     const file = join(cwd, name);
     if (!existsSync(file)) continue;
     try {
-      const code = readFileSync(file, "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+      const code = withoutJsComments(readFileSync(file, "utf8"));
       return /\bsveltekit\s*\(/.test(code);
     } catch {
       return false;
@@ -122,7 +113,7 @@ export type ExpoSvelteViteOptions = {
   platform?: "android" | "ios";
   /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
   css?: string;
-  /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+  /** Emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
   continuousCorners?: boolean;
   /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
   variant?: string;
@@ -134,11 +125,11 @@ export type ExpoSvelteViteOptions = {
   stubbedDirectories?: readonly string[];
   /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
   lowerPackages?: readonly string[];
-  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>` (`#162`). */
+  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>`. */
   rasterizeSvgPackages?: readonly string[];
   /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
   rasterizeIconSize?: number;
-  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"` (`#165`). */
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"`. */
   htmlImage?: "native" | "expo-image";
   /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
   liveDirection?: boolean | "auto";
@@ -158,13 +149,6 @@ export type ExpoSvelteViteOptions = {
   kit?: Parameters<typeof sveltekit>[0] | false;
 };
 
-/**
- * Vite plugin for `expo-svelte`.
- *
- * Works cleanly as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
- * with zero `mode === "native"` branching and zero `metro.config.*`, while remaining 100% backwards-compatible with
- * `expoSvelte({ kit })` and `expoSvelte({ target: "native", platform })`.
- */
 const KIT_MOBILE_ROUTE_FILE = /^\+(?:mobile\.|(?:layout|error)\.mobile\.)/;
 let kitReaddirFilterInstalled = false;
 const wrappedWarningPreprocessors = new WeakSet<object>();
@@ -243,6 +227,13 @@ export function patchSvelteKitWarningPreprocessor(plugins: ResolvedConfig["plugi
   }
 }
 
+/**
+ * Vite plugin for `expo-svelte`.
+ *
+ * Runs as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
+ * with no `mode === "native"` branching or `metro.config.*`, and supports `expoSvelte({ kit })` and
+ * `expoSvelte({ target: "native", platform })`.
+ */
 export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
   installKitMobileRouteFilter();
   const webDirCache = new Map<string, Set<string> | null>();
@@ -273,7 +264,7 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
     },
     load(id) {
       if (!hasSvelteKitPlugin) return null;
-      const clean = (id.split("?")[0] ?? id).replaceAll("\\", "/");
+      const clean = id.split("?")[0].replaceAll("\\", "/");
       if (clean.endsWith("/expo-svelte/src/web-kit-nav.ts")) {
         return `export { goto as kitGoto, preloadCode as kitPreloadCode } from "$app/navigation";\n`;
       }
@@ -282,11 +273,10 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
   };
 
   if (options.target !== "native") {
-    const peerMode = options.kit === false || (options.target === undefined && options.kit === undefined && viteConfigCallsSvelteKit(process.cwd()));
-    if (peerMode) {
+    if (options.kit === false || (options.target === undefined && options.kit === undefined && viteConfigCallsSvelteKit(process.cwd()))) {
       return [mobileFlag(), webCompatPlugin];
     }
-    const kitOpts = options.kit === false ? undefined : options.kit;
+    const kitOpts = options.kit;
     return loadSvelteKit().then((kit) => [
       mobileFlag(),
       webCompatPlugin,

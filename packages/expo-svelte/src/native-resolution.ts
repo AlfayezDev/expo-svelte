@@ -1,11 +1,9 @@
 /**
- * Bundler-agnostic native module resolution policy shared by both Metro (`metro.ts`) and Vite (`vite-native/resolve.ts`).
- *
- * Keeping every redirect, stub, vendored rewrite, renderer shim, and server-only guard in one pure module guarantees
- * Metro and Vite resolve the exact same graph without drift.
+ * Native module resolution policy for `vite-native/resolve.ts`: redirects, stubs, vendored rewrites,
+ * renderer shims, and server-only guards kept in one pure module.
  */
 import { existsSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { sourceFile } from "./package-root.ts";
 import { vendoredFileAs, vendoredImport, vendoredRoot } from "./vendored.ts";
 
@@ -25,7 +23,7 @@ export const QUICK_CRYPTO = "react-native-quick-crypto";
 const NODE_MODULES_SEGMENT = "/node_modules/";
 
 /**
- * A vendored package reached through `node_modules` instead of `vendor/` — e.g. via a dependency's `"react-native"` browser-field alias
+ * A vendored package reached through `node_modules` instead of `vendor/`, e.g. via a dependency's `"react-native"` browser-field alias
  * (`@craftzdog/react-native-buffer` mapping `"base64-js"` to `"react-native-quick-base64"`).
  */
 export function vendoredFromNodeModules(filePath: string): ReturnType<typeof vendoredImport> {
@@ -128,9 +126,9 @@ export function platformExtensions(platform: NativePlatform): readonly string[] 
   ];
 }
 
-/** The code every stub shares: throws `<name> is not in this app (APP_VARIANT=…)` on anything but `__esModule`, a call or a construction. */
 /**
- * Self-contained ESM stub module used by Vite virtual stubs (no `_core.js` file needed on disk).
+ * Self-contained ESM stub module used by Vite virtual stubs: throws `<name> is not in this app (APP_VARIANT=…)`
+ * on any property access (other than `__esModule`/`default`/symbols), call, or construction.
  */
 export function esmStubSource(name: string, variant: string, message?: string): string {
   const errorText = message || `${name} is not in this app (APP_VARIANT=${variant})`;
@@ -156,6 +154,16 @@ export function rewriteResolvedFile(filePath: string): string | undefined {
   if (stub) return sourceFile(stub[1]);
   if (INITIALIZE_CORE.test(normalized)) return sourceFile("init.ts");
   return undefined;
+}
+
+const COMPOUND_SVELTE_EXT_RE = /\.svelte\.[cm]?[jt]s$/;
+
+/** Splits a file path into `{ stem, ext }`, keeping Svelte 5 compound rune-module extensions (`.svelte.ts`, `.svelte.js`) intact so `foo.svelte.ts` upgrades to `foo.native.svelte.ts`. */
+export function splitCompoundExt(filePath: string): { stem: string; ext: string } {
+  const match = COMPOUND_SVELTE_EXT_RE.exec(filePath);
+  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
+  const ext = extname(filePath);
+  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
 }
 
 /** Checks whether a resolved node_modules file belongs to a vendored package and returns its vendor path (or root when entry differs). */

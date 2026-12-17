@@ -1,4 +1,4 @@
-/* Tailwind for the native app: Expo Svelte compiles it to React Native styles when Metro starts (metro.config.cjs, `css`).
+/* Tailwind for the native app: Expo Svelte compiles it to React Native styles via Vite (vite.config.ts, `css`).
    Tailwind finds the classes in the source files under src/, the .svelte ones included. */
 @import "tailwindcss";
 

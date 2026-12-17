@@ -3,7 +3,7 @@
   import { getPortalEntries, isActivePortalHost, registerPortalHost, topModalPortalIndex } from "../portal.web.svelte.ts";
 
   /**
-   * SSR-safe web counterpart of `<PortalHost>` (`#166`).
+   * SSR-safe web counterpart of `<PortalHost>`.
    * Renders registered `<Portal>` layers in `(layer, order)` z-order and marks obscured content `aria-hidden` + `inert`.
    */
   let { children }: { children?: Snippet } = $props();

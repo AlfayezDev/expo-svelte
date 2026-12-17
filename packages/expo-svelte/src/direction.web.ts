@@ -45,7 +45,6 @@ export function setDirection(next: LayoutDirection): void {
   notifyAll(next);
 }
 
-/** Subscribes to runtime layout direction changes. */
 export function addDirectionListener(listener: (event: DirectionChangeEvent) => void): DirectionSubscription {
   localListeners.add(listener);
   return {

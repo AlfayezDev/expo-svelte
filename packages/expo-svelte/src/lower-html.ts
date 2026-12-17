@@ -691,7 +691,7 @@ export function lowerHtml(
     if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + node.name.length, text: alias });
   };
 
-  /** Lowers `<img>` onto `ExpoImage` from `expo-svelte/foreign` when `htmlImage: "expo-image"` is enabled (`#165`). */
+  /** Lowers `<img>` onto `ExpoImage` from `expo-svelte/foreign` when `htmlImage: "expo-image"` is enabled. */
   const lowerExpoImage = (node: Node): void => {
     foreignComponents.add("ExpoImage");
     const generated: string[] = [];

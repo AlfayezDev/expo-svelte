@@ -244,6 +244,11 @@ describe("#167: native zero-copy binary WebSocket", () => {
     expect(rec.sent[1]).toEqual({ kind: "text", text: "after-blob" });
     expect(rec.sent[2]!.kind === "binary" && Array.from(rec.sent[2]!.bytes)).toEqual([42]);
 
+    // Once the async Blob queue drains, subsequent sends return to the synchronous path immediately.
+    ws.send("sync-after-drain");
+    expect(rec.sent.length).toBe(4);
+    expect(rec.sent[3]).toEqual({ kind: "text", text: "sync-after-drain" });
+
     // Incoming binary delivered as Blob when binaryType === "blob".
     let gotBlob: Blob | undefined;
     ws.onmessage = (e) => { gotBlob = e.data as Blob; };

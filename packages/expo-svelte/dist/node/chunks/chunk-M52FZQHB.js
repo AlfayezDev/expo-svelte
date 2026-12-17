@@ -2653,14 +2653,6 @@ var RING_CUSTOM_PROPS = /* @__PURE__ */ new Set(["--tw-ring-color", "--tw-ring-i
 var RING_AUX_PROPS = /* @__PURE__ */ new Set(["--tw-ring-offset-shadow"]);
 var RADIUS_KEY_RE = /^border.*Radius$/;
 var Converter = class {
-  constructor(remPx, continuousCorners = false, skipVars = false) {
-    this.remPx = remPx;
-    this.continuousCorners = continuousCorners;
-    this.skipVars = skipVars;
-  }
-  remPx;
-  continuousCorners;
-  skipVars;
   layers = /* @__PURE__ */ new Map();
   themeVars = /* @__PURE__ */ new Map();
   propertyDefaults = /* @__PURE__ */ new Map();
@@ -2671,6 +2663,14 @@ var Converter = class {
   unsupported = [];
   seen = /* @__PURE__ */ new Set();
   seq = 0;
+  remPx;
+  continuousCorners;
+  skipVars;
+  constructor(remPx, continuousCorners = false, skipVars = false) {
+    this.remPx = remPx;
+    this.continuousCorners = continuousCorners;
+    this.skipVars = skipVars;
+  }
   run(css, prefixCss) {
     if (prefixCss) {
       const prefixItems = parseCss(prefixCss);

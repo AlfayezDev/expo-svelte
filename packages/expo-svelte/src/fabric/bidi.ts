@@ -1,10 +1,6 @@
 /**
- * Pure Unicode BiDi helpers for HTML `dir="auto" | "ltr" | "rtl"` lowering on iOS and Android (`#160`).
- *
- * - Fast ASCII path: Latin letters (`< 0x0590`) return `"ltr"` at index 0 with zero allocations.
- * - Properly skips nested BiDi isolate scopes (`LRI`/`RLI`/`FSI` ... `PDI`) per UAX #9 rule P2/P3.
- * - Android isolation: wraps inline spans carrying `dir` in `LRI`/`RLI`/`FSI` + `PDI`, and prefixes
- *   paragraph runs with `LRM`/`RLM` whenever Android's `FIRSTSTRONG_LTR` heuristic would disagree.
+ * Unicode BiDi helpers for HTML `dir="auto" | "ltr" | "rtl"` lowering on iOS and Android.
+ * Implements UAX #9 P2/P3 first-strong detection (skipping isolate scopes) and Android isolate/mark placement.
  */
 
 export type HtmlDir = "ltr" | "rtl" | "auto";

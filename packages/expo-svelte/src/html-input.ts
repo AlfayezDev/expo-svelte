@@ -22,7 +22,7 @@ export const INPUT_TYPES: Readonly<Record<string, Readonly<Record<string, string
   tel: { keyboardType: "phone-pad", autoComplete: "tel" },
 };
 
-// Pre-allocated frozen base styles (`inherited < nativeBase < class < inline style`) — zero allocations per render.
+// Frozen base styles (`inherited < nativeBase < class < inline style`), shared across renders.
 const BASE_LTR = Object.freeze({ writingDirection: "ltr", textAlign: "left" });
 const BASE_RTL = Object.freeze({ writingDirection: "rtl", textAlign: "right" });
 const BASE_ANDROID_SINGLE = Object.freeze({ textAlignVertical: "center", includeFontPadding: false });
@@ -85,9 +85,8 @@ export function htmlTextInput(
     if (rest[native] === undefined) props[native] = props[web];
     delete props[web];
   }
-  // HTML `autocapitalize="off"` (valid web token) normalizes to React Native's `"none"`.
+  // React Native expects "none" for HTML's autocapitalize="off".
   if (typeof props.autoCapitalize === "string" && props.autoCapitalize.trim().toLowerCase() === "off") props.autoCapitalize = "none";
-  // HTML `spellcheck={false}|"false"|true|"true"` maps to `autoCorrect` when `autoCorrect` was not explicitly passed.
   if (spellcheck !== undefined && rest.autoCorrect === undefined) {
     if (spellcheck === false || (typeof spellcheck === "string" && spellcheck.trim().toLowerCase() === "false")) props.autoCorrect = false;
     else if (spellcheck === true || (typeof spellcheck === "string" && spellcheck.trim().toLowerCase() === "true")) props.autoCorrect = true;

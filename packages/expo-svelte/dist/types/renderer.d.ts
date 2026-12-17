@@ -43,12 +43,12 @@ export declare function hostWebClickSpread<T extends object>(props: T, toggles?:
 /** `hostClass` for a lowered HTML element: the font-relative values of a class (a `leading-6`'s line height) stay in the style for the host, which knows the font size the element inherits (`fabric/text-inherit.ts`). */
 export declare function hostHtmlClass(value: unknown, style?: unknown): unknown;
 /**
- * Resolves dynamic `class` expressions on components with a scoped `<style>` block (`#163`):
+ * Resolves dynamic `class` expressions on components with a scoped `<style>` block:
  * const-hoisted static styles resolve via O(1) dictionary lookup (`staticMap`) while dynamic/conditional
  * scoped rules resolve through `registerScopedTable(scopeId, ...)` alongside global Tailwind classes.
  */
 export declare function hostScopedClass(value: unknown, style: unknown, defer: boolean, scopeId: string, staticMap?: Readonly<Record<string, Readonly<Record<string, unknown>>>>, dynamicNames?: Readonly<Record<string, 1>>, elementClass?: string): unknown;
-/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`, `#165`). */
+/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`). */
 export type ImageSourceResolver = (src: string) => unknown;
 /**
  * Registers a global resolver invoked for string `src` values on lowered HTML `<img>` elements (and string URIs
@@ -59,7 +59,7 @@ export type ImageSourceResolver = (src: string) => unknown;
 export declare function setImageSourceResolver(resolver: ImageSourceResolver | null): void;
 /** Resolves a string URI through the registered resolver (memoized), or returns `undefined` when no resolver is registered. */
 export declare function resolveImageSource(uri: string): unknown;
-/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. Zero-cost when no resolver is set. */
+/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. */
 export declare function resolveSourceObject(source: unknown): unknown;
 /** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri` (or the registered resolver's output); a source object and an asset module already are one. */
 export declare function hostSource(value: unknown): unknown;

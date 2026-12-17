@@ -1,6 +1,5 @@
 package expo.modules.sveltecore
 
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -27,19 +26,6 @@ fun main(args: Array<String>) {
   check(WebSocketRules.parseUpgradeUrl("wss://example.com/chat")?.scheme == "https", "wss -> https")
   check(WebSocketRules.parseUpgradeUrl("ws://127.0.0.1/a#frag") == null, "fragment rejected")
   check(WebSocketRules.parseUpgradeUrl("http://127.0.0.1/a") == null, "http scheme rejected")
-  check(WebSocketRules.hasSensitiveHeaders(listOf("Authorization" to "Bearer x")), "detects Authorization")
-  check(WebSocketRules.hasSensitiveHeaders(listOf("cookie" to "s=1")), "detects Cookie")
-  check(!WebSocketRules.hasSensitiveHeaders(listOf("X-Custom" to "1")), "non-sensitive header")
-  check(WebSocketRules.isSameOrigin("https://a.test:443/x".toHttpUrl(), "https://A.TEST/y".toHttpUrl()), "same origin")
-  check(!WebSocketRules.isSameOrigin("https://a.test/x".toHttpUrl(), "https://b.test/x".toHttpUrl()), "cross origin")
-  check(
-    WebSocketRules.shouldRefuseRedirect(
-      "https://a.test/ws".toHttpUrl(),
-      "https://b.test/ws".toHttpUrl(),
-      listOf("Authorization" to "Bearer secret")
-    ),
-    "cross-origin auth redirect refused"
-  )
   check(WebSocketRules.isValidClientCloseCode(1000), "1000 valid")
   check(WebSocketRules.isValidClientCloseCode(3000), "3000 valid")
   check(!WebSocketRules.isValidClientCloseCode(1001), "1001 invalid")
@@ -134,7 +120,7 @@ fun main(args: Array<String>) {
     check(closedLatch.await(5, TimeUnit.SECONDS), "clean close completed")
     check(closeCode.get() == 1000 && closeReason.get() == "bye" && closeClean.get(), "clean close metadata mismatch")
 
-    // 3. HTTP 302 redirect on WebSocket upgrade must be refused cleanly without forwarding Authorization!
+    // 3. HTTP 302 redirect on WebSocket upgrade must be refused without forwarding Authorization.
     val redirErr = AtomicReference("")
     val redirErrLatch = CountDownLatch(1)
     val redirCloseLatch = CountDownLatch(1)

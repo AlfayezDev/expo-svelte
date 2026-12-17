@@ -44,10 +44,7 @@ if (command === "push") {
 if (command === "android-autolinking") {
   // Not a command for people: settings.gradle runs it around React Native's autolinking config command (`autolinking.ts`). Before the sync: it needs no routes.
   const { runAndroidAutolinking } = await import("./autolinking.ts");
-  const status = runAndroidAutolinking(args);
-  // A pipe takes the JSON in pieces: exit once all of it is written.
-  await new Promise<void>((flushed) => process.stdout.write("", () => flushed()));
-  process.exit(status);
+  await exitAfterFlush(runAndroidAutolinking(args));
 }
 if (command === "ios-autolinking") {
   // Not a command for people either: the Podfile runs it around React Native's autolinking config command, as settings.gradle runs the Android one. Before the sync: it needs no routes.
@@ -55,7 +52,7 @@ if (command === "ios-autolinking") {
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
-  // What the Metro integration runs in a process of its own (`buildClassesSync`), and a way to see what a CSS file compiles to. Before the sync: it needs no routes.
+  // Compiles an app's CSS file into the native class table (also run standalone to inspect output). Before the sync: needs no routes.
   const { buildClasses } = await import("./css/build.ts");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
@@ -78,6 +75,9 @@ if (command === "bundle") {
   const { runBundleCli } = await import("./vite-native/bundle-cli.ts");
   await exitAfterFlush(await runBundleCli(root, args));
 }
+if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
+  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
+}
 await syncNative(root);
 const flagValue = (name: string): string | undefined => {
   const idx = args.indexOf(name);
@@ -88,7 +88,7 @@ const flagValue = (name: string): string | undefined => {
 const stripCliFlags = (rawArgs: readonly string[]): string[] => {
   const out: string[] = [];
   for (let i = 0; i < rawArgs.length; i++) {
-    const a = rawArgs[i]!;
+    const a = rawArgs[i];
     if (a === "--css" || a === "--variant") { i++; continue; }
     if (a.startsWith("--css=") || a.startsWith("--variant=")) continue;
     out.push(a);
@@ -129,10 +129,9 @@ if (command === "build") {
     if (code !== 0) void viteServer?.close();
   });
 } else if (command === "dev") {
-  await syncNative(root);
   let syncing = Promise.resolve();
   const watcher = watch(resolve(root, "src/routes"), { recursive: true }, (_event, file) => {
-    if (file && /\+(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
+    if (file && /(?:^|[/\\])\+?(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
       syncing = syncing.then(() => syncNative(root)).catch((error: unknown) => { console.error(error); });
     }
   });
@@ -166,6 +165,4 @@ if (command === "build") {
     });
   }
   await new Promise(() => {});
-} else if (command !== "sync") {
-  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
 }

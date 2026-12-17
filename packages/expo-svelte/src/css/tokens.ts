@@ -1,11 +1,11 @@
 /**
- * Reactive CSS custom properties (`#158`): O(1) lookups into the build-time resolved `table.vars` table
- * (pre-converted `oklch`/`color-mix` colors and dp lengths, zero runtime CSS parsing).
+ * Reactive CSS custom properties: O(1) lookups into the build-time resolved `table.vars` table
+ * (pre-converted `oklch`/`color-mix` colors and dp lengths, no runtime CSS parsing).
  *
- * - `cssVar(name)`: reactive Svelte read (tracks `colorScheme` and `lang` ONLY when `name` varies on them).
+ * - `cssVar(name)`: reactive Svelte read (tracks `colorScheme` and `lang` only when `name` varies on them).
  * - `getCssVar(name)`: non-reactive snapshot read for imperative APIs (`StatusBar`, `expo-system-ui`, callbacks).
  * - `tokens.current`: reactive frozen snapshot of all active tokens for the current `(scheme, lang)`.
- * - `cssVarShared(name)`: lazy singleton Reanimated `SharedValue` per token name — Reanimated is NEVER loaded unless called.
+ * - `cssVarShared(name)`: lazy singleton Reanimated `SharedValue` per token name; Reanimated loads only if called.
  */
 import type { SharedValue } from "#vendor/react-native-reanimated";
 import { colorScheme, getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme.ts";
@@ -52,7 +52,7 @@ function lookupRaw(vars: CssVarTable, key: string, scheme: "light" | "dark", cur
   let value: CssVarValue | undefined = Object.hasOwn(vars.light, key) ? vars.light[key] : undefined;
   if (scheme === "dark" && vars.dark !== undefined && Object.hasOwn(vars.dark, key)) value = vars.dark[key];
   if (vars.lang !== undefined && currentLang !== "") {
-    // Tags are ordered shortest-first (e.g. "ar" before "ar-sa") so more-specific subtags win cleanly.
+    // Tags are ordered shortest-first (e.g. "ar" before "ar-sa") so more-specific subtags win.
     for (const tag in vars.lang) {
       if (!matchesLang(currentLang, tag)) continue;
       const entry = vars.lang[tag];
@@ -72,7 +72,7 @@ function materialize(value: CssVarValue | undefined, track: boolean): ResolvedCs
 
 /**
  * Reads a build-time resolved CSS custom property (`"--primary"` or `"primary"`).
- * Tracks `colorScheme` and `lang` only if the token actually varies by scheme or language.
+ * Tracks `colorScheme` and `lang` only if the token varies by scheme or language.
  */
 export function cssVar(name: string): ResolvedCssVar | undefined;
 export function cssVar<T extends ResolvedCssVar>(name: string, fallback: T): ResolvedCssVar;
@@ -138,8 +138,6 @@ export const tokens = {
     return frozen;
   },
 };
-
-// --- Lazy singleton Reanimated SharedValue bridge (0 ms boot cost unless called) ---------------------------------------------
 
 const sharedTokens = new Map<string, { sv: SharedValue<ResolvedCssVar>; fallback: ResolvedCssVar }>();
 let sharedListenersInstalled = false;

@@ -203,11 +203,15 @@ class Converter {
   private readonly seen = new Set<string>();
   private seq = 0;
 
-  constructor(
-    private readonly remPx: number,
-    private readonly continuousCorners = false,
-    private readonly skipVars = false,
-  ) {}
+  private readonly remPx: number;
+  private readonly continuousCorners: boolean;
+  private readonly skipVars: boolean;
+
+  constructor(remPx: number, continuousCorners = false, skipVars = false) {
+    this.remPx = remPx;
+    this.continuousCorners = continuousCorners;
+    this.skipVars = skipVars;
+  }
 
   run(css: string, prefixCss?: string): { table: ClassTable; unsupported: Unsupported[] } {
     if (prefixCss) {
@@ -460,7 +464,7 @@ class Converter {
     const own = new Map(inherited);
     for (const item of items) if (item.kind === "decl" && item.property.startsWith("--")) own.set(item.property, item.value);
     // A class that only sets custom properties (`shadow-sky-500`, `from-red-500`) works through another class's declaration,
-    // which a table cannot compose — except Tailwind v4's `ring-*` modifiers (`--tw-ring-color`, `--tw-ring-inset`, `--tw-ring-offset-*`),
+    // which a table cannot compose, except Tailwind v4's `ring-*` modifiers (`--tw-ring-color`, `--tw-ring-inset`, `--tw-ring-offset-*`),
     // which map directly onto composable `ring:*` slots resolved alongside `boxShadow` at runtime.
     if (items.length > 0 && items.every((item) => item.kind === "decl" && item.property.startsWith("--"))) {
       const ringByProp = new Map<string, Declaration>();

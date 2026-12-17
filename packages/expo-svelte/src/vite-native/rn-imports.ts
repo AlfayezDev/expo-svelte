@@ -5,7 +5,7 @@
  * `import { Platform, View } from "react-native"` from any third-party package forces Rolldown to
  * bundle FlatList, DrawerLayoutAndroid, Animated, Modal, Alert, Share, etc. Rewriting statically
  * known named imports/destructuring directly to React Native's deep subpath modules lets Rolldown
- * bundle only the exact symbols used with zero runtime cost and no manual package allowlist.
+ * bundle only the symbols used without a manual package allowlist.
  */
 import { parse as babelParse } from "@babel/parser";
 import { traverseFast, type ExportNamedDeclaration, type ImportDeclaration, type MemberExpression, type Node, type VariableDeclaration } from "@babel/types";
@@ -13,7 +13,7 @@ import { traverseFast, type ExportNamedDeclaration, type ImportDeclaration, type
 export type RnSymbolTarget = {
   readonly path: string;
   /** `"default"` imports `default`, `"namespace"` imports `* as`, otherwise imports the named export. */
-  readonly exportKind: "default" | "namespace" | string;
+  readonly exportKind: "default" | "namespace" | (string & {});
 };
 
 const def = (path: string): RnSymbolTarget => ({ path, exportKind: "default" });
@@ -175,11 +175,11 @@ function rewriteExportDecl(stmt: ExportNamedDeclaration): Replacement | null {
 
 function rewriteCjsDestructure(stmt: VariableDeclaration): Replacement | null {
   if (stmt.declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
-  const decl = stmt.declarations[0]!;
+  const decl = stmt.declarations[0];
   if (decl.id.type !== "ObjectPattern" || !decl.init || decl.init.type !== "CallExpression") return null;
   const { callee, arguments: args } = decl.init;
   if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0]!;
+  const firstArg = args[0];
   if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
   if (decl.id.properties.length === 0) return null;
 
@@ -200,7 +200,7 @@ function rewriteMemberRequire(expr: MemberExpression): Replacement | null {
   if (expr.object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
   const { callee, arguments: args } = expr.object;
   if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0]!;
+  const firstArg = args[0];
   if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
   const target = RN_SYMBOL_IMPORTS[expr.property.name];
   if (!target) return null;

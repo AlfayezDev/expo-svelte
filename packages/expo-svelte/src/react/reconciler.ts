@@ -1,11 +1,10 @@
 /**
- * Native React 19 reconciler targeting `expo-svelte`'s `NativeNode` tree directly.
- *
- * Zero native Android/iOS code, zero `ReactFabric`, and zero secondary Fabric surfaces:
+ * Native React 19 reconciler targeting `expo-svelte`'s `NativeNode` tree directly,
+ * without secondary Fabric surfaces or custom native bridge code:
  * - `"RCTView"` maps to `native-view` (`SvelteEngine` fast path on Android).
  * - `"RCTText"` / `"RCTVirtualText"` map to `native-text` (`SvelteEngine` fast path).
  * - Third-party Fabric views (`"WebGPUView"`, `"SkiaPictureView"`, `"CameraView"`, `"RCTScrollView"`, ...)
- *   map to `native-foreign` so `ForeignSplit` routes them to React Native's native mounting automatically.
+ *   map to `native-foreign` so `ForeignSplit` routes them to React Native's native mounting.
  * - `isPrimaryRenderer: true` ensures nested secondary reconcilers (`@shopify/react-native-skia`,
  *   `@react-three/fiber`) keep their own context slot (`_currentValue2`) without colliding with outer React Context.
  */
@@ -164,7 +163,7 @@ const nativeReconciler = ReactReconciler<
   isPrimaryRenderer: true,
   warnsIfNotActing: false,
 
-  rendererVersion: "0.4.0",
+  rendererVersion: "0.4.0-rc.19",
   rendererPackageName: "expo-svelte/react",
   extraDevToolsConfig: null,
   bindToConsole(methodName, args, badgeName) {

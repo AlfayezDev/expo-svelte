@@ -260,7 +260,7 @@ function dynamicDeps(value: DynamicValue): number {
   return mask;
 }
 
-/** Crisp physical hairline thickness in dp matching `<hr>` (`host.ts:646`), lazy on `PixelRatio` so non-hairline CSS pays zero cost. */
+/** Physical hairline thickness in dp matching `<hr>` (`host.ts`), lazy on `PixelRatio`. */
 function hairlineDp(): number {
   try {
     const ratio = PixelRatio.get();
@@ -386,8 +386,8 @@ export function onClassTableChange(listener: () => void): () => void {
 }
 
 /**
- * Registers a component's scoped `<style>` rules (`#163`). Only invoked when a component has conditional, stateful,
- * or device-dynamic scoped rules (unconditional static `<style>` rules are const-hoisted at compile time with zero runtime call).
+ * Registers a component's scoped `<style>` rules when it has conditional, stateful,
+ * or device-dynamic rules (unconditional static rules are const-hoisted at compile time).
  */
 export function registerScopedTable(scopeId: string, scoped: ClassTable): void {
   const replacing = scopedTables.has(scopeId);
@@ -629,7 +629,7 @@ function merge(rules: readonly ClassRule[]): Variant {
     delete style[key];
   }
   if (transform.length > 0) style.transform = [...transform, ...(Array.isArray(style.transform) ? (style.transform as typeof transform) : [])];
-  // Pragmatic CSS Grid (`#168`): `grid-cols-2..24` defaults to a wrapping row container; `grid-cols-1` stacks vertically.
+  // CSS Grid: `grid-cols-2..24` defaults to a wrapping row container; `grid-cols-1` stacks vertically.
   if (typeof style.gridCols === "number") {
     if (style.gridCols >= 2) {
       if (style.flexDirection === undefined) style.flexDirection = "row";
@@ -832,7 +832,7 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
     variant.resolved.set(key, style);
     return style;
   }
-  // Fast path 2: lowered HTML (`defer === true`) with no device-dynamic values anywhere — fully cacheable in one slot (0 allocs on hit).
+  // Fast path 2: lowered HTML (`defer === true`) with no device-dynamic values anywhere, cached in one slot.
   if (defer && variant.dynamic === undefined && !variant.statesDynamic) {
     if (variant.deferredStyle !== undefined) return variant.deferredStyle;
     const style: Style = variant.relative !== undefined ? { ...variant.style, fontRelative: variant.relative } : { ...variant.style };
@@ -848,7 +848,7 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
     variant.deferredStyle = style;
     return style;
   }
-  // Fast path 3: non-deferred static stateful style (no dynamic or font-relative values in base or states) — 0 allocs on hit.
+  // Fast path 3: non-deferred static stateful style (no dynamic or font-relative values in base or states).
   if (!defer && variant.dynamic === undefined && variant.relative === undefined && !variant.statesDynamic && !variant.statesRelative) {
     if (variant.staticStyle !== undefined) return variant.staticStyle;
     const stateMap: StateStyleMap = {};

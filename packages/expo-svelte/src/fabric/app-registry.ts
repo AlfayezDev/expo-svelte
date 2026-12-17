@@ -3,7 +3,7 @@
  * host calls in bridgeless mode), and headless tasks (`registerHeadlessTask`, `startHeadlessTask`: what Android's `HeadlessJsTaskContext`
  * calls, for a background task, a push handler or Expo's task service). No component providers and no `renderApplication`, so no React.
  *
- * Metro resolves `react-native/Libraries/ReactNative/AppRegistry.js` and `AppRegistryImpl.js` to this module (`RENDERER_STUBS` in `metro.ts`),
+ * The native resolver maps `react-native/Libraries/ReactNative/AppRegistry.js` and `AppRegistryImpl.js` to this module (`RENDERER_STUBS` in `native-resolution.ts`),
  * so a library that imports `AppRegistry` from `react-native` (expo-task-manager registers a headless task with it) registers here: React
  * Native's own would bring React's renderer into the bundle and take `RN$AppRegistry` over, while native code calls this one.
  */

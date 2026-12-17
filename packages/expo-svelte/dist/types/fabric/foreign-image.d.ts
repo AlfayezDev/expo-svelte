@@ -113,12 +113,12 @@ export type ImagePrefetchOptions = {
     headers?: Record<string, string>;
 };
 /**
- * Prefetches one or more image URLs into `expo-image`'s disk/memory cache (`#165`).
- * Automatically applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
+ * Prefetches one or more image URLs into `expo-image`'s disk/memory cache.
+ * Applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
  */
 export declare function prefetchImage(urls: string | readonly string[], options?: ImagePrefetchCachePolicy | ImagePrefetchOptions): Promise<boolean>;
-/** Clears `expo-image`'s native disk cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+/** Clears `expo-image`'s native disk cache; resolves to `false` when `expo-image` is unavailable. */
 export declare function clearImageDiskCache(): Promise<boolean>;
-/** Clears `expo-image`'s native memory cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+/** Clears `expo-image`'s native memory cache; resolves to `false` when `expo-image` is unavailable. */
 export declare function clearImageMemoryCache(): Promise<boolean>;
 export {};

@@ -1,5 +1,5 @@
 /**
- * SSR-safe web counterpart of `src/portal.svelte.ts` (`#166`) with zero React Native imports.
+ * SSR-safe web counterpart of `src/portal.svelte.ts` with zero React Native imports.
  * Coordinates portal ordering, `hasActiveModalPortal()`, and browser Escape-key dismissal for topmost closable portals.
  */
 import type { Snippet } from "svelte";
@@ -28,7 +28,7 @@ let activeHostId = $state.raw<number | null>(null);
 function onKeyDown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
   for (let i = backing.length - 1; i >= 0; i--) {
-    const entry = backing[i] as PortalEntry;
+    const entry = backing[i];
     if (entry.onRequestClose !== undefined) {
       event.preventDefault();
       entry.onRequestClose();
@@ -109,7 +109,7 @@ export function getPortalEntries(): readonly PortalEntry[] {
 export function topModalPortalIndex(): number {
   const list = entriesSnapshot;
   for (let i = list.length - 1; i >= 0; i--) {
-    if ((list[i] as PortalEntry).modal) return i;
+    if (list[i].modal) return i;
   }
   return -1;
 }

@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-XEZ4HHBO.js";
+} from "./chunks/chunk-GV77XFN2.js";
 import {
   variantName
 } from "./chunks/chunk-N4LYWA6A.js";
@@ -31,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-BW445UV6.js");
+  const { runInit } = await import("./chunks/init-app-IZKGZOVX.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {
@@ -39,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-LVV2JOWU.js");
+  const { runDoctor } = await import("./chunks/doctor-2QLUG62W.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -48,16 +48,14 @@ if (command === "push") {
 }
 if (command === "android-autolinking") {
   const { runAndroidAutolinking } = await import("./chunks/autolinking-VTBL6EFL.js");
-  const status = runAndroidAutolinking(args);
-  await new Promise((flushed) => process.stdout.write("", () => flushed()));
-  process.exit(status);
+  await exitAfterFlush(runAndroidAutolinking(args));
 }
 if (command === "ios-autolinking") {
   const { runIosAutolinking } = await import("./chunks/autolinking-VTBL6EFL.js");
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
-  const { buildClasses } = await import("./chunks/build-FNEDBEZ4.js");
+  const { buildClasses } = await import("./chunks/build-I7DXDEUW.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
   if (file === void 0) throw new Error("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
@@ -76,8 +74,11 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-7GSDVKNA.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-FMAAV5G2.js");
   await exitAfterFlush(await runBundleCli(root, args));
+}
+if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
+  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
 }
 await syncNative(root);
 var flagValue = (name) => {
@@ -115,7 +116,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-XCDLVJXD.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-LNPQHN64.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -143,16 +144,15 @@ if (command === "build") {
     if (code !== 0) void viteServer?.close();
   });
 } else if (command === "dev") {
-  await syncNative(root);
   let syncing = Promise.resolve();
   const watcher = watch(resolve(root, "src/routes"), { recursive: true }, (_event, file) => {
-    if (file && /\+(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
+    if (file && /(?:^|[/\\])\+?(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
       syncing = syncing.then(() => syncNative(root)).catch((error) => {
         console.error(error);
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-XCDLVJXD.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-LNPQHN64.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({
@@ -190,6 +190,4 @@ if (command === "build") {
   }
   await new Promise(() => {
   });
-} else if (command !== "sync") {
-  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
 }

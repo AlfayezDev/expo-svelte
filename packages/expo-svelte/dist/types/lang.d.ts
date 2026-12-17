@@ -8,11 +8,10 @@ export type LangSubscription = {
 export declare function matchesLang(current: string, target: string): boolean;
 /** Reads the app's current BCP-47 language tag, defaulting lazily to the device locale. */
 export declare function getLang(): string;
-/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.), syncs OS locale best-effort, and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). */
+/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.), syncs OS locale when supported, and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). */
 export declare function setLang(next: string): void;
 /** Resets cached language to device default (for tests). */
 export declare function resetLang(): void;
-/** Subscribes to runtime language changes. */
 export declare function addLangListener(listener: (event: LangChangeEvent) => void): LangSubscription;
 /**
  * The app's live BCP-47 language tag, reactive like `direction` and `colorScheme`: a template, `$derived`, `$effect`,

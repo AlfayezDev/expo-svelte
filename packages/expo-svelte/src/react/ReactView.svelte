@@ -3,8 +3,8 @@
   import ReactIsland from "./ReactIsland.svelte";
 
   /**
-   * Renders any React component inside a Svelte tree with full prop and `ref` type inference.
-   * Zero-cost unless imported; prefers `sveltify({ ... })` when composing multiple React components.
+   * Renders a React component inside a Svelte tree with prop and `ref` type inference.
+   * Prefer `sveltify({ ... })` when composing multiple React components.
    */
   let { component, props, children }: ReactViewProps<T> = $props();
 </script>

@@ -15,12 +15,12 @@
     if (cachedSvg) return cachedSvg;
     // Lazy synchronous load: apps whose icons all take the `<native-image tintColor>` fast path never initialize `react-native-svg`.
     // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any
-    const svgMod = require("./svg/Svg.svelte") as { default?: Component<any> } | Component<any>;
+    const svgMod = require("./svg/Svg.svelte") as { default: Component<any> } | Component<any>;
     // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any
-    const elMod = require("./svg/SvgElement.svelte") as { default?: Component<any> } | Component<any>;
+    const elMod = require("./svg/SvgElement.svelte") as { default: Component<any> } | Component<any>;
     cachedSvg = {
-      Svg: typeof svgMod === "function" ? svgMod : svgMod.default!,
-      SvgElement: typeof elMod === "function" ? elMod : elMod.default!,
+      Svg: typeof svgMod === "function" ? svgMod : svgMod.default,
+      SvgElement: typeof elMod === "function" ? elMod : elMod.default,
     };
     return cachedSvg;
   }
@@ -33,35 +33,14 @@
     }
     return undefined;
   }
-
-  function styleProp(style: unknown, key: string): unknown {
-    if (Array.isArray(style)) {
-      let found: unknown;
-      for (let i = 0; i < style.length; i++) {
-        const v = styleProp(style[i], key);
-        if (v !== undefined) found = v;
-      }
-      return found;
-    }
-    if (style !== null && typeof style === "object") return (style as Record<string, unknown>)[key];
-    return undefined;
-  }
-
-  const RESERVED_PROPS = new Set([
-    "asset", "iconNode", "name", "viewBox", "xmlns",
-    "defaultWidth", "defaultHeight", "defaultFill", "defaultStroke",
-    "defaultStrokeWidth", "defaultStrokeLinecap", "defaultStrokeLinejoin",
-    "size", "width", "height", "color", "stroke", "fill",
-    "strokeWidth", "stroke-width", "strokeLinecap", "stroke-linecap",
-    "strokeLinejoin", "stroke-linejoin", "absoluteStrokeWidth",
-    "class", "style", "onclick", "onPress", "animatedProps", "ref", "children",
-  ]);
 </script>
 <script lang="ts">
+  import type { ImageProps } from "react-native";
   import type { Snippet } from "svelte";
   import type {} from "../elements.d.ts";
   import { classStyle, type ClassValue } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
+  import { styleValue } from "../system-colors.ts";
 
   interface Props {
     /** Rasterized `@3x` white-on-transparent PNG asset handle (number from `AssetRegistry` or `{ uri, width, height }`). */
@@ -91,7 +70,7 @@
     "stroke-linejoin"?: string;
     absoluteStrokeWidth?: boolean;
     class?: ClassValue;
-    style?: unknown;
+    style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;
     onPress?: (event: unknown) => void;
     animatedProps?: unknown;
@@ -135,14 +114,14 @@
     ...rest
   }: Props = $props();
 
-  const resolvedClass = $derived(cls !== undefined && cls !== null && cls !== "" ? classStyle(cls, style) : undefined);
+  const resolvedClass = $derived(cls ? classStyle(cls, style) : undefined);
   const resolvedSizeW = $derived(toNumber(width) ?? toNumber(size) ?? defaultWidth);
   const resolvedSizeH = $derived(toNumber(height) ?? toNumber(size) ?? defaultHeight);
 
   const rawStrokeWidth = $derived(strokeWidth ?? strokeWidthAttr);
-  const cssFill = $derived(styleProp(resolvedClass, "fill"));
-  const cssStroke = $derived(styleProp(resolvedClass, "stroke"));
-  const cssStrokeWidth = $derived(styleProp(resolvedClass, "strokeWidth"));
+  const cssFill = $derived(styleValue(resolvedClass, "fill"));
+  const cssStroke = $derived(styleValue(resolvedClass, "stroke"));
+  const cssStrokeWidth = $derived(styleValue(resolvedClass, "strokeWidth"));
 
   const strokeOnly = $derived(defaultFill.toLowerCase() === "none" && defaultStroke.toLowerCase() !== "none");
   const fillOnly = $derived(defaultStroke.toLowerCase() === "none" && defaultFill.toLowerCase() !== "none");
@@ -200,7 +179,7 @@
     if (pressHandler !== undefined) out.onPress = pressHandler;
     let hasLabel = false;
     for (const key in rest) {
-      if (RESERVED_PROPS.has(key)) continue;
+      if (key === "xmlns") continue;
       if (key === "aria-label" || key === "aria-labelledby" || key === "accessibilityLabel" || key === "alt" || key === "title") hasLabel = true;
       out[key] = rest[key];
     }
@@ -246,7 +225,7 @@
     nativeRasterIcon={true}
     nativeBase={baseStyle}
     nativeClass={resolvedClass}
-    nativeStyle={style as never}
+    nativeStyle={style}
     nativeProps={imageNativeProps}
   ></native-image>
 {/if}

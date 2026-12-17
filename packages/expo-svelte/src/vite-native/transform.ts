@@ -1,11 +1,12 @@
 /**
  * Vite 8 / Rolldown transform pipeline for `expo-svelte` native environments.
  *
- * Splits transforms into 4 focused plugins with native Rust `filter` hooks so ~80%+ of plain JS/TS modules
- * never cross the Rust↔JS bridge. Babel is invoked ONLY for:
- *   1. Flow-typed React Native internals (disk-cached by content hash),
- *   2. Files matching `vendor/react-native-worklets/plugin` auto-workletizer triggers (disk-cached), and
- *   3. Files containing ES2018 async generators (`async function*` / `for await`), which `hermesc` rejects.
+ * Uses Rolldown's native `filter` hooks so plain JS/TS modules stay on the Rust side.
+ * Babel runs only for:
+ *   - React Native Fabric `codegenNativeComponent` specs (disk-cached),
+ *   - Flow-typed React Native internals (disk-cached),
+ *   - Modules matching `vendor/react-native-worklets/plugin` triggers (disk-cached), and
+ *   - Modules needing Hermes compatibility transforms (async generators or loop block-scoping, disk-cached).
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -52,12 +53,11 @@ const SVELTE_OR_SPECIAL_ID_RE =
   /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
 
 /**
- * Exact, conservative linear-scan detector for loop-scoped `let`/`const` captured by a closure inside that loop
- * (the exact case where Hermes without `-Xes6-block-scoping` shares one environment slot across iterations).
+ * Linear-scan detector for loop-scoped `let`/`const` captured by a closure inside that loop
+ * (the case where Hermes without `-Xes6-block-scoping` shares one slot across iterations).
  *
- * Skips comments/strings and inspects each `for`/`while`/`do` loop's header + body: returns `true` ONLY when
- * a loop itself contains both a `let`/`const` declaration and a `=>` or `function` closure (~0.02 ms/file,
- * avoiding Babel on ~90% of plain modules that only have non-loop `const`/`=>`).
+ * Skips comments and strings, returning `true` only when a loop header or body declares
+ * `let`/`const` and its body contains a `=>` or `function` closure.
  */
 export function needsLoopBlockScoping(code: string): boolean {
   if (!LOOP_KEYWORD_RE.test(code) || !LEXICAL_DECL_RE.test(code) || !CLOSURE_RE.test(code)) return false;
@@ -193,9 +193,6 @@ export function needsLoopBlockScoping(code: string): boolean {
 /** Detects Flow-typed JS files (with or without `@flow` pragma) that Oxc/Rolldown cannot parse directly. */
 export function isFlowFile(id: string, code: string): boolean {
   const normalized = id.replaceAll("\\", "/");
-  if (normalized.endsWith(".ts") || normalized.endsWith(".tsx") || normalized.endsWith(".svelte") || normalized.endsWith(".json")) {
-    return false;
-  }
   if (!/\.[cm]?jsx?$/.test(normalized)) return false;
   if (/@flow\b/.test(code.slice(0, 2048))) return true;
   if (normalized.includes("/node_modules/react-native/") || normalized.includes("/node_modules/@react-native/")) {
@@ -219,15 +216,18 @@ function workletsPluginInfo(): { path: string; hash: string } {
   return { path: cachedWorkletsPluginPath, hash: cachedWorkletsPluginHash };
 }
 
-function resolveFlowPlugins(projectRoot: string): unknown[] {
+function createBabelPluginResolver(projectRoot: string): (name: string) => string | undefined {
   const req = createRequire(join(projectRoot, "package.json"));
-  const tryResolve = (name: string): string | undefined => {
+  return (name: string): string | undefined => {
     try { return req.resolve(name); }
     catch {
       try { return require.resolve(name); }
       catch { return undefined; }
     }
   };
+}
+
+function resolveFlowPlugins(tryResolve: (name: string) => string | undefined): unknown[] {
   const plugins: unknown[] = [];
   const flowParser = tryResolve("flow-parser/babel-plugin");
   if (flowParser) {
@@ -304,13 +304,13 @@ function writeDiskCache(dir: string, key: string, entry: CachedTransform): void 
   try {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${key}.json`), JSON.stringify(entry));
-  } catch { /* disk cache is best-effort */ }
+  } catch { /* ignore read-only or full cache dirs */ }
 }
 
 function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): SourceMapInput | null {
   const present = maps.filter((m): m is SourceMapInput => m != null);
   if (present.length === 0) return null;
-  if (present.length === 1) return present[0]!;
+  if (present.length === 1) return present[0];
   return remapping(present.slice().reverse(), () => null) as SourceMapInput;
 }
 
@@ -363,11 +363,12 @@ function formatSvelteError(error: unknown, filename: string, source: string, loc
   const { start, code } = error as SvelteDiagnostic;
   const at = start ? locate(start.line, start.column) : undefined;
   const header = at ? `${filename}:${at.line}:${at.column + 1}: ${error.message}` : `${filename}: ${error.message}`;
-  const fullMessage = at ? `${header}\n${frameOf(source, at.line, at.column)}` : header;
+  const frame = at ? frameOf(source, at.line, at.column) : undefined;
+  const fullMessage = frame ? `${header}\n${frame}` : header;
   return Object.assign(new Error(fullMessage), {
     name: error.name,
     ...(code === undefined ? {} : { code }),
-    ...(at ? { loc: { file: filename, line: at.line, column: at.column }, frame: frameOf(source, at.line, at.column) } : {}),
+    ...(at ? { loc: { file: filename, line: at.line, column: at.column }, frame } : {}),
   });
 }
 
@@ -409,15 +410,8 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
   // Track `.svelte` / `.svelte.ts` / already-stripped TS files so downstream passes don't re-strip TS.
   const strippedIds = new Set<string>();
 
-  const flowPlugins = resolveFlowPlugins(options.root);
-  const tryResolveBabelPlugin = (name: string): string | undefined => {
-    const req = createRequire(join(options.root, "package.json"));
-    try { return req.resolve(name); }
-    catch {
-      try { return require.resolve(name); }
-      catch { return undefined; }
-    }
-  };
+  const tryResolveBabelPlugin = createBabelPluginResolver(options.root);
+  const flowPlugins = resolveFlowPlugins(tryResolveBabelPlugin);
   const resolveBabelPlugin = (name: string): string => {
     const found = tryResolveBabelPlugin(name);
     if (!found) throw new Error(`expo-svelte: required Babel plugin ${name} not found`);
@@ -441,48 +435,49 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     return { code: stripped.code, map: stripped.map };
   };
 
-  // 0. Selective React Native Fabric ViewConfig codegen (`codegenNativeComponent(...)`), disk-cached.
-  //    Must run BEFORE Flow/TS stripping so `@react-native/babel-plugin-codegen` can read `NativeProps` types.
-  const codegenPlugin: Plugin = {
-    name: "expo-svelte:transform-codegen",
-    enforce: "pre",
-    transform: {
-      filter: {
-        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/, /\.svelte/, /codegenNativeComponent\./] },
-        code: { include: /\bcodegenNativeComponent\b/ },
-      },
-      handler(rawCode, rawId) {
-        if (!rnCodegenPlugin) return null;
-        const id = rawId.split("?")[0] ?? rawId;
-        if (!CODEGEN_CALL_RE.test(rawCode)) return null;
-        const isTs = /\.tsx?$/.test(id);
-        const key = sha256Short("codegen-v1", id, rawCode);
-        const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
-        if (hit) {
-          strippedIds.add(id);
-          return { code: hit.code, map: hit.map as never, moduleType: "jsx" as const };
-        }
-        const plugins: unknown[] = isTs
-          ? [rnCodegenPlugin, ...(tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : [])]
-          : [rnCodegenPlugin, ...flowPlugins];
-        const result = runBabelTransform(options.root, rawCode, {
-          filename: id,
-          babelrc: false,
-          configFile: false,
-          sourceMaps: true,
-          ...(isTs ? { parserOpts: { plugins: ["typescript", "jsx"] } } : {}),
-          plugins: plugins as never,
-        });
-        if (result?.code == null) throw new Error(`expo-svelte: RN codegen returned null output for ${id}`);
-        const entry: CachedTransform = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
-        writeDiskCache(codegenCacheDir, key, entry);
-        strippedIds.add(id);
-        return { code: entry.code, map: entry.map as never, moduleType: "jsx" as const };
-      },
-    },
-  };
+  // Selective React Native Fabric ViewConfig codegen (`codegenNativeComponent(...)`), disk-cached.
+  // Runs before Flow/TS stripping so `@react-native/babel-plugin-codegen` can read `NativeProps` types.
+  const codegenPlugin: Plugin | null = rnCodegenPlugin
+    ? {
+        name: "expo-svelte:transform-codegen",
+        enforce: "pre",
+        transform: {
+          filter: {
+            id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/, /\.svelte/, /codegenNativeComponent\./] },
+            code: { include: /\bcodegenNativeComponent\b/ },
+          },
+          handler(rawCode, rawId) {
+            const id = rawId.split("?")[0];
+            if (!CODEGEN_CALL_RE.test(rawCode)) return null;
+            const isTs = /\.tsx?$/.test(id);
+            const key = sha256Short("codegen-v1", id, rawCode);
+            const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
+            if (hit) {
+              strippedIds.add(id);
+              return { code: hit.code, map: hit.map as never, moduleType: "jsx" as const };
+            }
+            const plugins: unknown[] = isTs
+              ? [rnCodegenPlugin, ...(tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : [])]
+              : [rnCodegenPlugin, ...flowPlugins];
+            const result = runBabelTransform(options.root, rawCode, {
+              filename: id,
+              babelrc: false,
+              configFile: false,
+              sourceMaps: true,
+              ...(isTs ? { parserOpts: { plugins: ["typescript", "jsx"] } } : {}),
+              plugins: plugins as never,
+            });
+            if (result?.code == null) throw new Error(`expo-svelte: RN codegen returned null output for ${id}`);
+            const entry: CachedTransform = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
+            writeDiskCache(codegenCacheDir, key, entry);
+            strippedIds.add(id);
+            return { code: entry.code, map: entry.map as never, moduleType: "jsx" as const };
+          },
+        },
+      }
+    : null;
 
-  // 1. Selective Flow stripping for `node_modules/react-native` & `@react-native/*`.
+  // Selective Flow stripping for `node_modules/react-native` & `@react-native/*`.
   const flowPlugin: Plugin = {
     name: "expo-svelte:transform-flow",
     enforce: "pre",
@@ -492,7 +487,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         code: { include: FLOW_CODE_RE },
       },
       handler(rawCode, rawId) {
-        const id = rawId.split("?")[0] ?? rawId;
+        const id = rawId.split("?")[0];
         if (!isFlowFile(id, rawCode)) return null;
         stats.flowFiles++;
         const key = sha256Short("flow-v3", id, rawCode);
@@ -516,7 +511,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  // Cached global app CSS preamble (`options.css`) shared with component scoped `<style>` blocks (`#163`).
+  // Cached global app CSS preamble (`options.css`) shared with component scoped `<style>` blocks.
   let cachedPrefixCss: string | undefined;
   let cachedPrefixMtime = -1;
   const readPrefixCss = (): string | undefined => {
@@ -534,7 +529,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     }
   };
 
-  // 2. Svelte 5 compilation (`.svelte`, `.svelte.ts`), `*.remote.ts` stubs, SvelteKit remote globals, and quick-crypto ESM cleanup.
+  // Svelte 5 compilation (`.svelte`, `.svelte.ts`), `*.remote.ts` stubs, SvelteKit remote globals, and quick-crypto ESM cleanup.
   const sveltePlugin: Plugin = {
     name: "expo-svelte:transform-svelte",
     enforce: "pre",
@@ -543,7 +538,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         id: { include: SVELTE_OR_SPECIAL_ID_RE, exclude: [/^\0/] },
       },
       handler(rawCode, rawId) {
-        const id = rawId.split("?")[0] ?? rawId;
+        const id = rawId.split("?")[0];
         let code = rawCode;
         const maps: (SourceMapInput | null | undefined)[] = [];
         let changed = false;
@@ -653,8 +648,8 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  // 2.5. Compile-time `react-native` named-import tree-shaker: rewrites `import { Platform, View, ... } from "react-native"`
-  //      (and simple CJS destructuring) into direct RN subpath imports so third-party packages never drag in the full barrel.
+  // Compile-time `react-native` named-import tree-shaker: rewrites `import { Platform, View, ... } from "react-native"`
+  // (and simple CJS destructuring) into direct RN subpath imports so third-party packages do not pull in the full barrel.
   const rnImportsPlugin: Plugin = {
     name: "expo-svelte:transform-rn-imports",
     transform: {
@@ -663,7 +658,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         code: { include: /['"]react-native['"]/ },
       },
       handler(rawCode, rawId) {
-        const id = rawId.split("?")[0] ?? rawId;
+        const id = rawId.split("?")[0];
         const normalized = id.replaceAll("\\", "/");
         if (isLiteOrigin(id) || normalized.includes("/expo-svelte/src/fabric/")) return null;
         const rewritten = rewriteReactNativeImports(rawCode, id);
@@ -674,29 +669,30 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  // 2.6. Compile-time `@lucide/svelte` named barrel import tree-shaker: rewrites `import { Check } from "@lucide/svelte"`
-  //      into direct subpath imports `@lucide/svelte/icons/check` whenever `@lucide/svelte` is in `rasterizeSvgPackages` or `lowerPackages`.
+  // Compile-time `@lucide/svelte` named barrel import tree-shaker: rewrites `import { Check } from "@lucide/svelte"`
+  // into direct subpath imports `@lucide/svelte/icons/check` whenever `@lucide/svelte` is in `rasterizeSvgPackages` or `lowerPackages`.
   const rewriteLucideEnabled =
     options.rasterizeSvgPackages.includes("@lucide/svelte") || options.lowerPackages.includes("@lucide/svelte");
-  const lucideBarrelPlugin: Plugin = {
-    name: "expo-svelte:transform-lucide-imports",
-    transform: {
-      filter: {
-        id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]@lucide[\\/]svelte[\\/]/] },
-        code: { include: /@lucide\/svelte/ },
-      },
-      handler(rawCode, rawId) {
-        if (!rewriteLucideEnabled) return null;
-        const id = rawId.split("?")[0] ?? rawId;
-        const rewritten = rewriteLucideBarrelImports(rawCode, id, options.root);
-        if (rewritten === null) return null;
-        stats.lucideImportRewrites++;
-        return { code: rewritten, map: null };
-      },
-    },
-  };
+  const lucideBarrelPlugin: Plugin | null = rewriteLucideEnabled
+    ? {
+        name: "expo-svelte:transform-lucide-imports",
+        transform: {
+          filter: {
+            id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]@lucide[\\/]svelte[\\/]/] },
+            code: { include: /@lucide\/svelte/ },
+          },
+          handler(rawCode, rawId) {
+            const id = rawId.split("?")[0];
+            const rewritten = rewriteLucideBarrelImports(rawCode, id, options.root);
+            if (rewritten === null) return null;
+            stats.lucideImportRewrites++;
+            return { code: rewritten, map: null };
+          },
+        },
+      }
+    : null;
 
-  // 3. Selective Reanimated / Worklets Babel pass (runs ONLY on the ~3-5% of modules matching `WORKLET_TRIGGER_RE`).
+  // Selective Reanimated / Worklets Babel pass (runs only on modules matching `WORKLET_TRIGGER_RE`).
   const workletsPlugin: Plugin = {
     name: "expo-svelte:transform-worklets",
     transform: {
@@ -705,7 +701,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         code: { include: WORKLET_TRIGGER_RE },
       },
       handler(rawCode, rawId) {
-        const id = rawId.split("?")[0] ?? rawId;
+        const id = rawId.split("?")[0];
         stats.workletFiles++;
         const maps: (SourceMapInput | null | undefined)[] = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
@@ -744,10 +740,10 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  // 4. Selective Hermes compatibility pass:
-  //    - ES2018 async generators (`async function*` / `for await`), which `hermesc` rejects.
-  //    - Loop block-scoping (`@babel/plugin-transform-block-scoping`) when a file has loops + `let`/`const` + closures,
-  //      since Hermes without `-Xes6-block-scoping` shares one slot across loop iterations!
+  // Selective Hermes compatibility pass:
+  // - ES2018 async generators (`async function*` / `for await`), which `hermesc` rejects.
+  // - Loop block-scoping (`@babel/plugin-transform-block-scoping`) when a file has loops + `let`/`const` + closures,
+  //   since Hermes without `-Xes6-block-scoping` shares one slot across loop iterations.
   const hermesCompatPlugin: Plugin = {
     name: "expo-svelte:transform-hermes-compat",
     transform: {
@@ -756,7 +752,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         code: { include: HERMES_COMPAT_PREFILTER_RE },
       },
       handler(rawCode, rawId) {
-        const id = rawId.split("?")[0] ?? rawId;
+        const id = rawId.split("?")[0];
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
         const doBlockScoping = needsLoopBlockScoping(rawCode);
         if (!doAsyncGen && !doBlockScoping) return null;
@@ -803,5 +799,14 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, lucideBarrelPlugin, workletsPlugin, hermesCompatPlugin], stats };
+  const plugins: Plugin[] = [
+    ...(codegenPlugin ? [codegenPlugin] : []),
+    flowPlugin,
+    sveltePlugin,
+    rnImportsPlugin,
+    ...(lucideBarrelPlugin ? [lucideBarrelPlugin] : []),
+    workletsPlugin,
+    hermesCompatPlugin,
+  ];
+  return { plugins, stats };
 }

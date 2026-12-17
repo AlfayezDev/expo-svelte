@@ -1,5 +1,6 @@
 import type { Component } from "svelte";
 export type RasterIconNode = readonly (readonly [string, Readonly<Record<string, string | number>>])[];
+import type { ImageProps } from "react-native";
 import type { Snippet } from "svelte";
 import { type ClassValue } from "../classes.js";
 interface Props {
@@ -30,7 +31,7 @@ interface Props {
     "stroke-linejoin"?: string;
     absoluteStrokeWidth?: boolean;
     class?: ClassValue;
-    style?: unknown;
+    style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;
     onPress?: (event: unknown) => void;
     animatedProps?: unknown;

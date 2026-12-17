@@ -4,8 +4,8 @@ let loaded: SvelteWebSocketModule | null | undefined;
 
 /**
  * Returns the optional `SvelteWebSocket` Expo native module, or `null` when running on a binary that predates it
- * (in which case `websocket/install.ts` falls back cleanly to React Native's built-in `WebSocket`).
- * Looked up once on first `WebSocket` access — zero boot cost when unused.
+ * (in which case `websocket/install.ts` falls back to React Native's built-in `WebSocket`).
+ * Looked up once on first `WebSocket` access.
  */
 export function optionalNative(): SvelteWebSocketModule | null {
   if (loaded === undefined) {

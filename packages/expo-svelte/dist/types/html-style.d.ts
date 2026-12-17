@@ -8,3 +8,5 @@
 export declare function hostStyleProps(props: Record<string, unknown>): Record<string, unknown>;
 /** The style of a CSS declaration list known only when the app runs (`padding: 4px; color: red !important`): the same values as the directives take. */
 export declare function styleText(text: string): Record<string, unknown>;
+/** A style with the CSS text in it (a string, or one in an array of styles) parsed; returns the input unchanged when there is none. */
+export declare function parseStyleStrings(style: unknown): unknown;

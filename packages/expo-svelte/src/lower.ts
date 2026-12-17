@@ -175,13 +175,13 @@ export type LowerOptions = {
    * web build) never does, since a file must still mean HTML there.
    */
   html?: boolean;
-  /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true` when `<style>` parses cleanly). */
+  /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true`). */
   scopedStyles?: boolean;
-  /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks (`#163`). */
+  /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks. */
   prefixCss?: string;
   /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
   continuousCorners?: boolean;
-  /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`, `#165`). */
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`). */
   htmlImage?: "native" | "expo-image";
 };
 
@@ -240,7 +240,7 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
       continuousCorners: options.continuousCorners,
     });
     for (const u of scoped.unsupported) {
-      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
+      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property}: ${u.reason}`);
     }
   }
   const html = options.html ? lowerHtml(ast, content, options.filename, warn, options.htmlImage) : undefined;
@@ -276,7 +276,7 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
     const elKey = hasScopedRules && node.type === "RegularElement" ? scoped!.elementClasses[node.name] : undefined;
     if (node.type === "RegularElement" ? !lowered : !primitive || mustStayComponent(node, primitive)) {
       // Lowered HTML components (`<input>`, `<textarea>`, `<svg>`, `<dialog>`) or kept native components (`<View>`):
-      // rewrite matching scoped class names so `<style>` works seamlessly on them too without leaking across components.
+      // rewrite matching scoped class names so `<style>` stays isolated to this component.
       if (hasScopedRules && scoped) {
         const classAttr = (node.attributes as Node[]).find((a) => a.type === "Attribute" && a.name === "class");
         const staticLit = classAttr && !overlapsEdit(classAttr.start, classAttr.end) ? staticClassLiteral(classAttr) : undefined;

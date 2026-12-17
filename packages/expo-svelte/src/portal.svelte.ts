@@ -1,5 +1,5 @@
 /**
- * Reactive registry for in-tree `<Portal>` overlays (`#166`).
+ * Reactive registry for in-tree `<Portal>` overlays.
  *
  * Uses a synchronous plain backing array paired with a `$state.raw` snapshot so simultaneous teardown + mount inside
  * a Svelte 5 `{#key}` flush can never overwrite or lose a newly registered portal entry, and coordinates closable
@@ -19,8 +19,6 @@ export type PortalEntry = {
   readonly children: Snippet;
 };
 
-// Synchronous backing storage: mutated directly by `upsertPortal` / `removePortal` without reading reactive state,
-// preventing Svelte 5 `{#key}` teardown+mount races from losing newly mounted portal entries.
 const backing: PortalEntry[] = [];
 const backUnsubscribers: Record<number, () => void> = Object.create(null);
 const hostIds: number[] = [];
@@ -51,7 +49,7 @@ function syncPortalBack(id: number, layer: number, closable: boolean): void {
     () => {
       const current = backing.find((item) => item.id === id);
       if (current?.onRequestClose === undefined) return false;
-      if (current.dismissKeyboardOnBack === true && keyboard().isVisible()) {
+      if (current.dismissKeyboardOnBack && keyboard().isVisible()) {
         keyboard().dismiss();
         return true;
       }
@@ -86,7 +84,6 @@ export function upsertPortal(entry: PortalEntry): void {
   publish();
 }
 
-/** Removes a portal entry synchronously by its unique instance id. */
 export function removePortal(id: number): void {
   const unsub = backUnsubscribers[id];
   if (unsub !== undefined) {
@@ -117,7 +114,6 @@ export function registerPortalHost(): { readonly id: number; readonly release: (
   };
 }
 
-/** Whether the given `<PortalHost>` id is the active root portal owner. */
 export function isActivePortalHost(id: number): boolean {
   return activeHostId === id;
 }
@@ -131,13 +127,13 @@ export function getPortalEntries(): readonly PortalEntry[] {
 export function topModalPortalIndex(): number {
   const list = entriesSnapshot;
   for (let i = list.length - 1; i >= 0; i--) {
-    if ((list[i] as PortalEntry).modal) return i;
+    if (list[i].modal) return i;
   }
   return -1;
 }
 
 /**
- * Reactive boolean reporting whether any open `<Portal modal={true}>` is currently mounted (`#166`).
+ * Reactive boolean reporting whether any open `<Portal modal={true}>` is currently mounted.
  * Useful for disabling background swipe-back gestures or hiding underlying content from accessibility.
  */
 export function hasActiveModalPortal(): boolean {

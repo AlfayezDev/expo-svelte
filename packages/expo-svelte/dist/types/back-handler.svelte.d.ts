@@ -1,5 +1,5 @@
 /**
- * Coordinated LIFO Android hardware Back button stack (`#166`).
+ * Coordinated LIFO Android hardware Back button stack.
  *
  * Uses a single native `BackHandler.addEventListener("hardwareBackPress", ...)` listener (lazily required and attached
  * only while at least one handler is registered, removed when empty) so `<Portal onRequestClose>` overlays,
@@ -31,12 +31,12 @@ export declare const PORTAL_BACK_PRIORITY = 1000;
 export declare function dispatchBackPress(): boolean;
 /**
  * Imperatively registers a hardware Back handler in the coordinated stack and returns an unsubscribe function.
- * Prefer `useBackHandler` inside Svelte components so cleanup runs automatically on unmount.
+ * Prefer `useBackHandler` inside Svelte components so cleanup runs on unmount.
  */
 export declare function registerBackHandler(handler: BackHandlerCallback, options?: BackHandlerOptions): () => void;
 /**
- * Component-scoped LIFO Android hardware Back interceptor (`#166`).
- * Registers while mounted and automatically unregisters on destroy (or when reactive options change).
+ * Component-scoped LIFO Android hardware Back interceptor.
+ * Registers while mounted and unregisters on destroy.
  */
 export declare function useBackHandler(handler: BackHandlerCallback, options?: BackHandlerOptions): void;
 export {};

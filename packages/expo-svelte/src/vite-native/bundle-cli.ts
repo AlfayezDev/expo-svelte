@@ -8,7 +8,7 @@ import { buildNativeBundle } from "./hermes.ts";
 
 function readFlagValue(args: readonly string[], name: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
+    const arg = args[i];
     if (arg === name) return args[i + 1];
     if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
   }
@@ -17,7 +17,7 @@ function readFlagValue(args: readonly string[], name: string): string | undefine
 
 function readBoolFlag(args: readonly string[], name: string, defaultValue: boolean): boolean {
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
+    const arg = args[i];
     if (arg === name) {
       const next = args[i + 1];
       if (next === "true") return true;

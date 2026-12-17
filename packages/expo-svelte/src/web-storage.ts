@@ -68,8 +68,8 @@ export function createStorage(backend: StorageBackend): Storage {
   };
   // The members live on a prototype of their own, as a browser's live on `Storage.prototype`, so the object's own properties are only what a
   // program put there: its items (in the backend) and its symbols (on the target, ordinary properties). Every trap below then forwards a symbol
-  // to the target as it is, and the proxy's invariants hold whatever a symbol's descriptor says (issue #62: a non-configurable symbol left out of
-  // `ownKeys` made `Object.keys` and `JSON.stringify` throw).
+  // to the target as it is, and the proxy's invariants hold whatever a symbol's descriptor says (leaving a non-configurable symbol out of
+  // `ownKeys` would make `Object.keys` and `JSON.stringify` throw).
   const prototype: object = Object.create(Object.prototype, {
     ...Object.fromEntries(Object.entries(members).map(([name, value]) => [name, { value, writable: true, configurable: true }])),
     length: { get: () => backend.length, configurable: true },

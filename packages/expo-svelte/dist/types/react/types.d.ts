@@ -7,7 +7,7 @@ type DistributeSveltifiedProps<P> = P extends unknown ? "children" extends keyof
 } : Omit<P, "key"> : never;
 /**
  * Extracts a React component's props (preserving typed `ref` from `forwardRef` and React 19 `ref` props,
- * and distributing cleanly over discriminated-union props such as Skia's `CircleProps`),
+ * and distributing over discriminated-union props such as Skia's `CircleProps`),
  * omits React's `key`, and maps React's `children` to a Svelte 5 `Snippet`.
  */
 export type SveltifiedProps<T extends ReactComponentType> = DistributeSveltifiedProps<ComponentProps<T>>;
@@ -17,13 +17,9 @@ export type SveltifiedComponent<T extends ReactComponentType> = SvelteComponent<
 export type Sveltified<T extends Record<string, ReactComponentType>> = {
     [K in keyof T]: SveltifiedComponent<T[K]>;
 };
-/** Props for the `<ReactView>` helper component. */
 export type ReactViewProps<T extends ReactComponentType = ReactComponentType> = {
-    /** The React component to mount. */
     component: T;
-    /** Props forwarded to the React component (fully typed from `T`). */
     props?: Omit<SveltifiedProps<T>, "children">;
-    /** Optional Svelte children rendered inside the React component. */
     children?: Snippet;
 };
 export {};

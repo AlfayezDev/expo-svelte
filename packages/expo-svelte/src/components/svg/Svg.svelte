@@ -27,7 +27,7 @@
   const hostRef = $derived(rootRef(ref));
   const merged = $derived(mergeClass(props as Record<string, unknown>));
   const prepared = $derived(nativeHtml ? normalizeHtmlSvgProps(merged, true) : merged);
-  const parts = $derived(svgNativeProps(prepared, nativeHtml === true));
+  const parts = $derived(svgNativeProps(prepared, nativeHtml));
   const component = svgRootName();
 </script>
 <native-foreign {component} nativeHtml={nativeHtml} nativeProps={resolveProps({ ...parts.root, ref: hostRef })}><G {...parts.group}>{@render children?.()}</G></native-foreign>

@@ -14,12 +14,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
-import { pathToFileURL } from "node:url";
-import type { Plugin, ViteDevServer } from "vite";
+import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { discoverAsset } from "./assets.ts";
 import { NativeDevBundler } from "./dev-bundle.ts";
-import { loadUserViteNativeConfig, resolveNativeOptions, withViteSafeErrorCapture, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { loadUserViteNativeConfig, loadVite, mergeUserViteConfig, resolveNativeOptions, withViteSafeErrorCapture, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
 import { createNativeTransformPlugins } from "./transform.ts";
 
@@ -176,28 +175,10 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   const optsByPlatform = new Map<NativePlatform, ResolvedNativeOptions>();
   const ctxByPlatform = new Map<NativePlatform, NativeResolverContext>();
   const allPlugins: Plugin[] = [];
-  const environments: Record<string, object> = {};
+  const environments: Record<string, EnvironmentOptions> = {};
 
   for (const platform of platforms) {
-    const resolved = resolveNativeOptions({
-      ...input,
-      root,
-      platform,
-      dev: true,
-      css: input.css ?? userConfig.css,
-      continuousCorners: input.continuousCorners ?? userConfig.continuousCorners,
-      runes: input.runes ?? userConfig.runes,
-      async: input.async ?? userConfig.async,
-      variant: input.variant ?? userConfig.variant,
-      lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
-      rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
-      rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
-      htmlImage: input.htmlImage ?? userConfig.htmlImage,
-      stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
-      stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
-      stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,
-      liveDirection: input.liveDirection ?? userConfig.liveDirection,
-    });
+    const resolved = resolveNativeOptions(mergeUserViteConfig({ ...input, root, platform, dev: true }, userConfig));
     optsByPlatform.set(platform, resolved);
     const { plugins, resolveCtx } = makePlatformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
@@ -257,7 +238,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           devMiddlewareEndpoints = dm.websocketEndpoints ?? {};
           server.middlewares.use(dm.middleware);
         } catch {
-          // Best-effort: core bundling & HMR still work if dev-middleware cannot bind.
+          // Core bundling and HMR still work if dev-middleware cannot bind.
         }
       }
 
@@ -339,7 +320,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
         const parsed = new URL(req.url ?? "/", `http://localhost:${port}`);
         const pathname = parsed.pathname;
 
-        // 1. Health check (`GET /status`).
+        // Health check (`GET /status`).
         if (pathname === "/status") {
           res.statusCode = 200;
           res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -347,7 +328,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           return;
         }
 
-        // 2. Manual full reload (`POST /reload` or `GET /reload`).
+        // Manual full reload (`POST /reload` or `GET /reload`).
         if (pathname === "/reload") {
           for (const platform of platforms) broadcast(platform, { type: "reload" });
           res.statusCode = 200;
@@ -355,7 +336,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           return;
         }
 
-        // 3. Stack symbolication (`POST /symbolicate`).
+        // Stack symbolication (`POST /symbolicate`).
         if (pathname === "/symbolicate" && req.method === "POST") {
           try {
             const body = JSON.parse(await readBody(req)) as {
@@ -380,7 +361,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           return;
         }
 
-        // 4. Static assets (`GET /assets/<path>?platform=android|ios`).
+        // Static assets (`GET /assets/<path>?platform=android|ios`).
         if (pathname.startsWith("/assets/")) {
           const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
           const relPart = decodeURIComponent(pathname.slice("/assets/".length))
@@ -389,15 +370,13 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
             .join("/");
           const candidate = resolve(root, relPart);
           let fileToServe: string | undefined;
-          // Resolve via `discoverAsset` FIRST so `.android`/`.ios` > `.native` > generic overrides win
+          // Resolve via `discoverAsset` first so `.android`/`.ios` > `.native` > generic overrides win
           // even when an unprefixed 1x base file also exists on disk.
           const discovered = discoverAsset(candidate, root, platform);
           if (discovered) {
             const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
             const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-            fileToServe = discovered.filesByScale.get(wantedScale)
-              ?? discovered.filesByScale.get(discovered.scales[0]!)
-              ?? [...discovered.filesByScale.values()][0];
+            fileToServe = discovered.filesByScale.get(wantedScale) ?? discovered.filesByScale.get(discovered.scales[0]);
           } else if (existsSync(candidate)) {
             fileToServe = candidate;
           }
@@ -414,7 +393,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           return;
         }
 
-        // 5. Dev JS bundle (`GET /*.bundle?platform=android|ios`) and source map (`GET /*.map`).
+        // Dev JS bundle (`GET /*.bundle?platform=android|ios`) and source map (`GET /*.map`).
         if (pathname.endsWith(".bundle") || pathname.endsWith(".map")) {
           const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
           try {
@@ -445,16 +424,10 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
     },
   };
 
-  // Guard `Error.captureStackTrace` / `Error.prepareStackTrace` across BOTH `import("vite")` and `createServer(...)`
+  // Guard `Error.captureStackTrace` / `Error.prepareStackTrace` across both `import("vite")` and `createServer(...)`
   // (Vite's lazy CJS `http-proxy-3` initializes `CustomError` inside `createServer` and trips Bun after `@babel/core`).
   const server: ViteDevServer = await withViteSafeErrorCapture(async () => {
-    let loaded: typeof import("vite") | undefined;
-    try {
-      const viteEntry = createRequire(join(root, "package.json")).resolve("vite");
-      loaded = (await import(pathToFileURL(viteEntry).href)) as typeof import("vite");
-    } catch {
-      loaded = await import("vite");
-    }
+    const loaded = await loadVite(root);
     return loaded.createServer({
       root,
       configFile: false,
@@ -468,7 +441,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
           ignored: ["**/.expo-svelte/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"],
         },
       },
-      environments: environments as never,
+      environments,
       plugins: [...allPlugins, devProtocolPlugin],
     });
   });

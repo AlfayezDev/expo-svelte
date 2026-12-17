@@ -39,7 +39,7 @@ function layoutOf(style: unknown, into: Layout = { keyword: undefined, flexKeys:
   return into;
 }
 
-/** A view that lays its children out as a flex container: an explicit `display: flex` (`flex`, `inline-flex`), or a key only a flex container has (a direction, a gap, an alignment). */
+/** A view that lays its children out as a flex or grid container: an explicit `display` (`flex`, `inline-flex`, `grid`, `inline-grid`), or a key only a flex container has (a direction, a gap, an alignment). */
 export function isFlexContainer(style: unknown): boolean {
   const layout = layoutOf(style);
   return layout.keyword === "flex" || layout.keyword === "inline-flex" || layout.keyword === "grid" || layout.keyword === "inline-grid" || (layout.flexKeys?.size ?? 0) > 0;

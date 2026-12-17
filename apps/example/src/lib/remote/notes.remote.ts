@@ -1,5 +1,5 @@
 // The server half of the Remote functions screen: SvelteKit remote functions, written exactly as in a web app. This module runs on the SvelteKit
-// server (it imports `$app/server`); the phone never loads it. Metro replaces it with a stub that calls the server over HTTP, so the screen
+// server (it imports `$app/server`); the phone never loads it. Expo Svelte replaces it with a stub that calls the server over HTTP, so the screen
 // imports `hello`, `visit` and `addNote` and calls them like local functions.
 //
 // To try it, put this file in a SvelteKit app at the same path (`src/lib/remote/notes.remote.ts` from that app's root: the function ids are a hash

@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import Foundation
 
-/// One native WebSocket handle (`SharedObject`) on iOS; releasing on JS GC cleanly cancels the `URLSessionWebSocketTask`.
+/// One native WebSocket handle (`SharedObject`) on iOS; releasing on JS GC cancels the `URLSessionWebSocketTask`.
 final class NativeSocket: SharedObject, @unchecked Sendable {
   let managed: ManagedWebSocket
 
@@ -19,10 +19,10 @@ final class NativeSocket: SharedObject, @unchecked Sendable {
   }
 }
 
-/// `SvelteWebSocket`: native zero-copy binary WebSocket module on iOS (`#167`, sibling to `SvelteFetchModule`).
+/// `SvelteWebSocket`: native zero-copy binary WebSocket module on iOS (sibling to `SvelteFetchModule`).
 ///
 /// Uses `URLSessionWebSocketTask`, transfers binary frames directly as `Data` / `Uint8Array` via JSI (zero Base64),
-/// refuses HTTP upgrade redirects cleanly, and tears down all active sockets in `OnDestroy`.
+/// refuses HTTP upgrade redirects, and tears down all active sockets in `OnDestroy`.
 public final class SvelteWebSocketModule: Module, WebSocketEventSink {
   private var session: WebSocketSession?
 

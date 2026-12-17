@@ -6,8 +6,6 @@ import Platform from "react-native/Libraries/Utilities/Platform";
 import BackHandler from "react-native/Libraries/Utilities/BackHandler";
 import Linking from "react-native/Libraries/Linking/Linking";
 import { registerBackHandler, ROUTER_BACK_PRIORITY, setNativeBackHandler } from "./back-handler.svelte.ts";
-
-setNativeBackHandler(BackHandler);
 import { hmrState, type NavigationState, type StackSnapshot } from "./hmr-state.ts";
 import { linkRouter } from "./remote/router-link.ts";
 import { boostNavigationMount, setLinkPrepareSink } from "./router-hooks.ts";
@@ -16,6 +14,8 @@ import {
   fillPath, locate, matchPath, plan, resolve,
   type Navigation, type Operation, type PageRoute, type Resolution, type RouteModules, type RouteNode, type StackNode, type State, type TabsNode,
 } from "./route-tree.ts";
+
+setNativeBackHandler(BackHandler);
 
 export type { Pane, PageRoute, RouteModules, RouteNode, StackNode, TabsNode } from "./route-tree.ts";
 export type NavigateOptions = Navigation;

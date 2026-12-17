@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host checks of the pure-Kotlin WebSocket logic behind `SvelteWebSocketModule` (`#167`):
+# Host checks of the pure-Kotlin WebSocket logic behind `SvelteWebSocketModule`:
 # binary & UTF-8 roundtrips, subprotocol negotiation, Authorization header forwarding, HTTP 302 redirect refusal
 # (verifying zero redirect-target hits / zero Authorization leaks), clean close, and rapid abort/shutdown.
 # No device, no Android SDK. Needs kotlinc, java, bun, and OkHttp/Okio jars from the Gradle cache.
@@ -89,6 +89,6 @@ java -cp "$work/ws-check.jar:$okhttp:$okio" expo.modules.sveltecore.WebSocketChe
   "ws://127.0.0.1:$port" "http://127.0.0.1:$port/leaked"
 
 if [ -f "$work/leaked.txt" ]; then
-  echo "websocket.sh: FAIL — redirect target was contacted ($(cat "$work/leaked.txt") hits)" >&2
+  echo "websocket.sh: FAIL: redirect target was contacted ($(cat "$work/leaked.txt") hits)" >&2
   exit 1
 fi

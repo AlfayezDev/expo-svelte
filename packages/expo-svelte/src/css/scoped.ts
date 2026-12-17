@@ -1,13 +1,11 @@
 /**
- * Compiles scoped Svelte `<style>` blocks for native (`#163`):
+ * Compiles scoped Svelte `<style>` blocks for native:
  *
  * - Strips `:global(...)` wrappers on ancestor/root selectors (e.g. `:global(.dark) .card`) and normalizes bare HTML element
  *   selectors (`button`, `p`, `div:active`) to synthetic scoped classes (`__el_button`) so they run through `convertCss()`.
  * - Shares `:root` / `.dark` / `@theme` / `@keyframes` definitions from the app's global CSS via `prefixCss`.
- * - Splits compiled scoped classes into:
- *   1. `staticStyles`: unconditional single-pass static styles const-hoisted directly in the component module (zero runtime lookup,
- *      zero `registerScopedTable` call, 100% tree-shakeable).
- *   2. `dynamicTable`: conditional/stateful/dynamic/animated rules registered once per module via `registerScopedTable(scopeId, ...)`.
+ * - Splits compiled scoped classes into `staticStyles` (const-hoisted in the component module) and `dynamicTable`
+ *   (conditional/stateful/dynamic/animated rules registered once per module via `registerScopedTable`).
  * - Reports unsupported web-only rules (`:hover`, `grid`, `cursor`, combinators) as dev warnings without failing the build.
  */
 import { convertCss } from "./convert.ts";
@@ -66,11 +64,10 @@ const TRANSFORM_PREFIX = "transform:";
  * (e.g. `button`, `p:active`, `.dark button`) to synthetic `.__el_<tag>` class selectors before `convertCss()`.
  */
 function preprocessScopedCss(rawCss: string, elementTags: Set<string>): string {
-  // Unwrap `:global(...)` wrappers (non-nested) cleanly so `:global(.dark) .card` -> `.dark .card` and `:global(:root[lang="ar"]) .card` -> `:root[lang="ar"] .card`.
+  // Unwrap non-nested `:global(...)` wrappers (`:global(.dark) .card` -> `.dark .card`).
   const css = rawCss.replace(/:global\(\s*([^()]+(?:\([^()]*\)[^()]*)*)\s*\)/g, "$1");
 
-  // Rewrite bare HTML tag selectors at rule headers (outside `@` at-rules and declaration blocks).
-  // Walk top-level + nested rule selectors safely while skipping strings & comments.
+  // Rewrite bare HTML tag selectors at rule headers while skipping strings and comments.
   let out = "";
   let i = 0;
   const len = css.length;
@@ -83,7 +80,7 @@ function preprocessScopedCss(rawCss: string, elementTags: Set<string>): string {
   };
   const skipString = () => {
     const start = i;
-    const q = css[i]!;
+    const q = css[i];
     i++;
     while (i < len) {
       if (css[i] === "\\") i += 2;
@@ -102,12 +99,12 @@ function preprocessScopedCss(rawCss: string, elementTags: Set<string>): string {
         }
         // Check trailing simple selector after optional ancestor prefix (e.g. `.dark button:active` or bare `button:active`).
         const ancestorMatch = /^((?:\.(?:dark|light)|\[(?:dir|data-theme|lang)[^\]]*\]|:root(?:\.(?:dark|light)|\[[^\]]*\])*|:lang\([^)]+\))\s+)(.+)$/i.exec(trimmed);
-        const prefix = ancestorMatch ? (ancestorMatch[1] as string) : "";
-        const target = ancestorMatch ? (ancestorMatch[2] as string).trim() : trimmed;
+        const prefix = ancestorMatch ? ancestorMatch[1] : "";
+        const target = ancestorMatch ? ancestorMatch[2].trim() : trimmed;
         if (target.startsWith(".") || target.startsWith(":") || target.startsWith("[") || target.startsWith("&") || target.startsWith("#")) return part;
         const tagMatch = ELEMENT_TAG_PREFIX_RE.exec(target);
         if (!tagMatch) return part;
-        const tag = (tagMatch[1] as string).toLowerCase();
+        const tag = tagMatch[1].toLowerCase();
         const suffix = tagMatch[2] ?? "";
         if (tag === "html" || tag === "body" || tag === "from" || tag === "to") return part;
         elementTags.add(tag);
@@ -122,7 +119,7 @@ function preprocessScopedCss(rawCss: string, elementTags: Set<string>): string {
   const flushBuf = () => { out += buf; buf = ""; };
 
   while (i < len) {
-    const ch = css[i]!;
+    const ch = css[i];
     if (ch === "/" && css[i + 1] === "*") {
       buf += skipComment();
       continue;
@@ -139,7 +136,7 @@ function preprocessScopedCss(rawCss: string, elementTags: Set<string>): string {
         stack.push(atName === "keyframes" || atName === "-webkit-keyframes" ? "kf" : "at");
         flushBuf();
       } else if (top === "kf" || top === "rule") {
-        // Inside @keyframes or nested CSS rule — keep header untouched unless it's a nested selector.
+        // Inside @keyframes or nested CSS rule: keep header untouched.
         stack.push("rule");
         flushBuf();
       } else {
@@ -183,7 +180,7 @@ function tryBuildStaticStyle(rules: readonly ClassRule[]): Record<string, unknow
       else if (val !== undefined) merged[key] = val;
     }
   }
-  // Compose `transform:*` into a static `transform` array so static transform classes (`rotate-45`, `scale-95`) stay zero-cost!
+  // Compose `transform:*` into a static `transform` array so static transform classes stay const-hoisted.
   const transforms: Record<string, string | number>[] = [];
   for (const key of TRANSFORM_KEYS) {
     if (!(key in merged)) continue;

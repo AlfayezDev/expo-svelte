@@ -133,8 +133,8 @@ export const direction = {
 };
 
 /**
- * Installs the zero-cost lazy `globalThis.__RTL_SET_DIRECTION__` bridge consumed by the shimmed `I18nManager.setDirection()`.
- * Called from `polyfills.ts` on device startup; loads no native module until `I18nManager.setDirection()` is actually invoked.
+ * Installs the lazy `globalThis.__RTL_SET_DIRECTION__` bridge consumed by the shimmed `I18nManager.setDirection()`.
+ * Called from `polyfills.ts` on device startup; loads no native module until `I18nManager.setDirection()` is invoked.
  */
 export function installDirectionBridge(scope: Record<string, unknown> = globalThis as Record<string, unknown>): void {
   if (typeof scope.__RTL_SET_DIRECTION__ === "function") return;

@@ -18,7 +18,6 @@ export type MountedReactRoot = {
 export type CollectorHandle = {
   readonly node: NativeNode;
   isDirectChild(slotElement: unknown): boolean;
-  hasSvelteElements(): boolean;
   registerDirectChild(marker: unknown, slot: ReactSlot): () => void;
   collect(): ReactNode | readonly ReactNode[] | undefined;
   dispose(): void;
@@ -62,7 +61,6 @@ export function createPortal(element: ReactNode, hostElement: unknown, key: stri
 
 export function createCollector(onChange: () => void): CollectorHandle {
   const directChildren = new Map<unknown, ReactSlot>();
-  let modeHasSvelte = false;
   let disposed = false;
 
   const trigger = () => {
@@ -86,10 +84,6 @@ export function createCollector(onChange: () => void): CollectorHandle {
     isDirectChild(slotElement: unknown): boolean {
       return slotElement instanceof NativeNode && slotElement.parent === collector;
     },
-    hasSvelteElements(): boolean {
-      modeHasSvelte = scanHasSvelte();
-      return modeHasSvelte;
-    },
     registerDirectChild(marker: unknown, slot: ReactSlot): () => void {
       directChildren.set(marker, slot);
       trigger();
@@ -99,8 +93,7 @@ export function createCollector(onChange: () => void): CollectorHandle {
       };
     },
     collect(): ReactNode | readonly ReactNode[] | undefined {
-      modeHasSvelte = scanHasSvelte();
-      if (modeHasSvelte) {
+      if (scanHasSvelte()) {
         // Mode 2: Svelte elements live inside `collector` (`native-slot`). Mount `collector` directly
         // via SVELTE_PASSTHROUGH (0 wrapper Yoga nodes); any direct React siblings inside `collector`
         // portal into their own `native-slot` markers, preserving exact Svelte DOM order and Context.

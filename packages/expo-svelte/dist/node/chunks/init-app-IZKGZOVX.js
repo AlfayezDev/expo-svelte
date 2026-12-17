@@ -1,14 +1,14 @@
 import {
   patchFiles,
   patchKey
-} from "./chunk-FRJ4FLV6.js";
+} from "./chunk-4M7N7QIE.js";
+import {
+  requiredSvelte
+} from "./chunk-G2WOYHQL.js";
 import {
   collisionMessage,
   vendoredNames
 } from "./chunk-MWM7LIBP.js";
-import {
-  requiredSvelte
-} from "./chunk-G2WOYHQL.js";
 import {
   isMobileLayoutFile,
   isMobilePageFile
@@ -246,7 +246,7 @@ function expoSvelteViteConfig(text) {
   const isMultiline = /^[ \t]*(?:\/\/[^\n]*)?\r?\n/.test(restAfterComma);
   const insertion = isMultiline ? `,
 ${indent}expoSvelte()` : ", expoSvelte()";
-  let edited = trailingComma ? `${text.slice(0, close + 1)}${insertion}${afterClose.slice(trailingComma[0].length)}` : `${text.slice(0, close + 1)}${insertion}${afterClose}`;
+  let edited = `${text.slice(0, close + 1)}${insertion}${restAfterComma}`;
   const semi = importMatch[0].endsWith(";") ? ";" : "";
   const importInsert = `import { expoSvelte } from ${quote}expo-svelte/vite${quote}${semi}`;
   if (!/\bexpoSvelte\b/.test(text)) {
@@ -453,7 +453,7 @@ ${merged.manual.map((line) => `  ${line}`).join("\n")}`
       path: metroName,
       action: "manual",
       summary: "legacy Metro config is no longer used",
-      instructions: `Delete ${metroName} — Expo Svelte bundles natively with Vite 8 via expoSvelte() in vite.config.ts.`
+      instructions: `Delete ${metroName}: Expo Svelte bundles natively with Vite 8 via expoSvelte() in vite.config.ts.`
     });
   }
   planAppJson(root, names, plan);

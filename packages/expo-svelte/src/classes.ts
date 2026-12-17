@@ -32,12 +32,12 @@ const pendingScopedTables = new Map<string, unknown>();
 /** Installs the scoped `<style>` table registry (`css/runtime.ts`, via `css/load-table.ts`) and flushes any early component registrations. */
 export function setScopedTableSink(sink: ScopedTableSink | undefined): void {
   scopedSink = sink;
-  if (sink !== undefined && pendingScopedTables.size > 0) {
+  if (sink !== undefined) {
     for (const [id, scoped] of pendingScopedTables) sink.register(id, scoped);
   }
 }
 
-/** Registers a component's compiled scoped `<style>` table (buffered safely if called before `css/load-table.ts` runs). */
+/** Registers a component's compiled scoped `<style>` table (buffered if called before `css/load-table.ts` runs). */
 export function registerScopedTable(scopeId: string, table: unknown): void {
   pendingScopedTables.set(scopeId, table);
   scopedSink?.register(scopeId, table);
@@ -55,8 +55,7 @@ export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";
 export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown>>>;
 
 /**
- * Element-attribute and negated-state style resolver attached out-of-band ONLY to cached class styles that use
- * `[aria-*]`, `[data-*]`, or `:not(...)` selectors (0 cost for standard classes).
+ * Out-of-band style resolver attached to cached class styles that use `[aria-*]`, `[data-*]`, or `:not(...)` selectors.
  */
 export type DynamicStyleSpec = {
   readonly hasActive: boolean;

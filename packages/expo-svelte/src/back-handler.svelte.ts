@@ -1,5 +1,5 @@
 /**
- * Coordinated LIFO Android hardware Back button stack (`#166`).
+ * Coordinated LIFO Android hardware Back button stack.
  *
  * Uses a single native `BackHandler.addEventListener("hardwareBackPress", ...)` listener (lazily required and attached
  * only while at least one handler is registered, removed when empty) so `<Portal onRequestClose>` overlays,
@@ -21,7 +21,7 @@ function nativeBackHandler(): NativeBackHandler | null {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- required lazily on first registration
       const mod = require("react-native/Libraries/Utilities/BackHandler") as { default?: NativeBackHandler };
-      backHandlerModule = mod.default ?? null;
+      backHandlerModule = typeof mod.default?.addEventListener === "function" ? mod.default : null;
     } catch {
       backHandlerModule = null;
     }
@@ -58,7 +58,7 @@ function insertSorted(entry: Entry): void {
   // Ordered by descending `priority`, then descending `id` (most recently registered first).
   let index = entries.length;
   for (let i = 0; i < entries.length; i++) {
-    const cur = entries[i] as Entry;
+    const cur = entries[i];
     if (entry.priority > cur.priority || (entry.priority === cur.priority && entry.id > cur.id)) {
       index = i;
       break;
@@ -70,7 +70,7 @@ function insertSorted(entry: Entry): void {
 function attachNative(): void {
   if (nativeSubscription !== null) return;
   const mod = nativeBackHandler();
-  if (mod && typeof mod.addEventListener === "function") {
+  if (mod) {
     nativeSubscription = mod.addEventListener("hardwareBackPress", dispatchBackPress);
   }
 }
@@ -89,8 +89,7 @@ function detachNative(): void {
 export function dispatchBackPress(): boolean {
   // Snapshot so handlers that unmount/unregister entries during dispatch never skip siblings.
   const snapshot = entries.slice();
-  for (let i = 0; i < snapshot.length; i++) {
-    const entry = snapshot[i] as Entry;
+  for (const entry of snapshot) {
     if (!entries.includes(entry)) continue;
     if (entry.enabled !== undefined && !entry.enabled()) continue;
     if (entry.handler() === true) return true;
@@ -100,7 +99,7 @@ export function dispatchBackPress(): boolean {
 
 /**
  * Imperatively registers a hardware Back handler in the coordinated stack and returns an unsubscribe function.
- * Prefer `useBackHandler` inside Svelte components so cleanup runs automatically on unmount.
+ * Prefer `useBackHandler` inside Svelte components so cleanup runs on unmount.
  */
 export function registerBackHandler(handler: BackHandlerCallback, options?: BackHandlerOptions): () => void {
   const entry: Entry = {
@@ -122,8 +121,8 @@ export function registerBackHandler(handler: BackHandlerCallback, options?: Back
 }
 
 /**
- * Component-scoped LIFO Android hardware Back interceptor (`#166`).
- * Registers while mounted and automatically unregisters on destroy (or when reactive options change).
+ * Component-scoped LIFO Android hardware Back interceptor.
+ * Registers while mounted and unregisters on destroy.
  */
 export function useBackHandler(handler: BackHandlerCallback, options?: BackHandlerOptions): void {
   $effect(() => registerBackHandler(handler, options));

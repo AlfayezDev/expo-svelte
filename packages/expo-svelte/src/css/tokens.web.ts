@@ -1,5 +1,5 @@
 /**
- * Web counterpart of `cssVar` / `getCssVar` / `tokens` / `cssVarShared` (`#158`, `#164`).
+ * Web counterpart of `cssVar` / `getCssVar` / `tokens` / `cssVarShared`.
  *
  * SSR-safe (returns `fallback` / `{}` on the server); in the browser reads live resolved custom properties
  * from `getComputedStyle(document.documentElement)` and re-runs reactively when `colorScheme` or `lang` changes.
@@ -93,7 +93,7 @@ export const tokens = {
 export function cssVarShared<T extends ResolvedCssVar = string>(name: string, fallback?: T): { value: T } {
   return {
     get value(): T {
-      return (getCssVar(name, fallback as ResolvedCssVar) ?? (fallback ?? "")) as T;
+      return (getCssVar(name) ?? fallback ?? "") as T;
     },
     set value(_next: T) {
       // Read-only on web; CSS owns `:root` custom properties.

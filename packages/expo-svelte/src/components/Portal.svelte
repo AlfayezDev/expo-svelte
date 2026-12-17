@@ -3,10 +3,10 @@
   import { allocPortalId, allocPortalOrder, removePortal, upsertPortal } from "../portal.svelte.ts";
 
   /**
-   * Unopinionated in-tree overlay portal (`#166`).
+   * In-tree overlay portal.
    *
    * Renders `children` into the root `<PortalHost>` above the navigator/tab bar without spawning an OS `<Modal>`
-   * window, sorted stably by `(layer, registrationOrder)`, with automatic Android Back stack participation
+   * window, sorted stably by `(layer, registrationOrder)`, with Android Back stack participation
    * (`onRequestClose`) and TalkBack/VoiceOver accessibility isolation for `modal={true}` overlays.
    */
   let {

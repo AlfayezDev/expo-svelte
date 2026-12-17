@@ -27,16 +27,16 @@ internal interface WebSocketCallbacks {
 }
 
 /**
- * Pure-Kotlin OkHttp WebSocket manager behind `SvelteWebSocketModule` (`#167`).
+ * Pure-Kotlin OkHttp WebSocket manager behind `SvelteWebSocketModule`.
  *
  * Delivers incoming binary frames directly as `ByteArray` (zero Base64), sends outgoing binary frames as `ByteString`,
- * explicitly disables HTTP redirect following (`followRedirects(false)` & `followSslRedirects(false)`) so upgrade
+ * disables HTTP redirect following (`followRedirects(false)` & `followSslRedirects(false)`) so upgrade
  * `Authorization`/`Cookie` headers can never be forwarded across redirects, enforces `maxMessageSize`, and tears down
- * cleanly on `close`, `abort`, GC release, or module `OnDestroy`.
+ * on `close`, `abort`, GC release, or module `OnDestroy`.
  */
 internal class WebSocketManager(
   private val baseClient: () -> OkHttpClient,
-  private val callbacks: WebSocketCallbacks
+  internal val callbacks: WebSocketCallbacks
 ) {
   private val sockets = ConcurrentHashMap<Int, ManagedSocket>()
 
@@ -54,10 +54,6 @@ internal class WebSocketManager(
       .readTimeout(0, TimeUnit.MILLISECONDS)
       .build()
 
-  internal fun emitOpen(id: Int, protocol: String, extensions: String) = callbacks.onOpen(id, protocol, extensions)
-  internal fun emitText(id: Int, text: String) = callbacks.onText(id, text)
-  internal fun emitBinary(id: Int, bytes: ByteArray) = callbacks.onBinary(id, bytes)
-  internal fun emitError(id: Int, message: String) = callbacks.onError(id, message)
   internal fun emitClose(id: Int, code: Int, reason: String, wasClean: Boolean) {
     sockets.remove(id)
     callbacks.onClose(id, code, reason, wasClean)
@@ -123,7 +119,7 @@ internal class ManagedSocket(
         }
         val protocol = WebSocketRules.negotiatedProtocol(spec.protocols, response.header("Sec-WebSocket-Protocol"))
         val extensions = response.header("Sec-WebSocket-Extensions").orEmpty()
-        manager.emitOpen(id, protocol, extensions)
+        manager.callbacks.onOpen(id, protocol, extensions)
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
@@ -135,7 +131,7 @@ internal class ManagedSocket(
           webSocket.close(WebSocketRules.CLOSE_MESSAGE_TOO_BIG, "Message exceeds maxMessageSize")
           return
         }
-        manager.emitText(id, text)
+        manager.callbacks.onText(id, text)
       }
 
       override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -147,8 +143,7 @@ internal class ManagedSocket(
           webSocket.close(WebSocketRules.CLOSE_MESSAGE_TOO_BIG, "Message exceeds maxMessageSize")
           return
         }
-        // Zero Base64: deliver raw bytes directly across JSI as a Uint8Array.
-        manager.emitBinary(id, bytes.toByteArray())
+        manager.callbacks.onBinary(id, bytes.toByteArray())
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -156,32 +151,18 @@ internal class ManagedSocket(
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        val shouldEmit = synchronized(lock) {
-          if (closed) false else {
-            closed = true
-            ws = null
-            true
-          }
-        }
-        if (shouldEmit) manager.emitClose(id, code, reason, true)
+        if (markClosed()) manager.emitClose(id, code, reason, true)
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        val shouldEmit = synchronized(lock) {
-          if (closed) false else {
-            closed = true
-            ws = null
-            true
-          }
-        }
-        if (!shouldEmit) return
+        if (!markClosed()) return
         val status = response?.code
         val msg = if (status != null && status in 300..399) {
           "HTTP $status redirect refused on WebSocket upgrade"
         } else {
           t.message ?: t.javaClass.simpleName
         }
-        manager.emitError(id, msg)
+        manager.callbacks.onError(id, msg)
         manager.emitClose(id, WebSocketRules.CLOSE_ABNORMAL, msg, false)
       }
     }
@@ -241,16 +222,18 @@ internal class ManagedSocket(
     prev?.cancel()
   }
 
-  private fun failAndClose(message: String) {
-    val shouldEmit = synchronized(lock) {
+  private fun markClosed(): Boolean =
+    synchronized(lock) {
       if (closed) false else {
         closed = true
         ws = null
         true
       }
     }
-    if (!shouldEmit) return
-    manager.emitError(id, message)
+
+  private fun failAndClose(message: String) {
+    if (!markClosed()) return
+    manager.callbacks.onError(id, message)
     manager.emitClose(id, WebSocketRules.CLOSE_ABNORMAL, message, false)
   }
 }

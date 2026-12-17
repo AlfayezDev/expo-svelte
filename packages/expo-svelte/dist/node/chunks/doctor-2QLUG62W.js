@@ -9,6 +9,17 @@ import {
   createFcm
 } from "./chunk-BIZYUYN2.js";
 import {
+  appJson,
+  codeConfig,
+  expoPluginFinding,
+  findPackage,
+  findUp,
+  readJson,
+  readerFor,
+  record,
+  viteFinding
+} from "./chunk-TO5WWAKK.js";
+import {
   LibrariesConfigError,
   appPluginOptions,
   apsEnvironmentEntitlement,
@@ -26,7 +37,10 @@ import {
   patchFiles,
   patchKey,
   patchSpecs
-} from "./chunk-FRJ4FLV6.js";
+} from "./chunk-4M7N7QIE.js";
+import {
+  requiredSvelte
+} from "./chunk-G2WOYHQL.js";
 import {
   collisionMessage,
   declaredVendored,
@@ -34,70 +48,21 @@ import {
   vendoredRoot
 } from "./chunk-MWM7LIBP.js";
 import {
-  requiredSvelte
-} from "./chunk-G2WOYHQL.js";
-import {
   packageRoot
 } from "./chunk-VV3FTVYI.js";
 
 // src/doctor/index.ts
 import { spawnSync } from "node:child_process";
-import { existsSync as existsSync4, realpathSync as realpathSync3 } from "node:fs";
-import { basename as basename2, dirname as dirname3, join as join6, resolve as resolve3 } from "node:path";
+import { realpathSync as realpathSync2 } from "node:fs";
+import { basename, dirname as dirname2, resolve as resolve2 } from "node:path";
 
 // src/doctor/checks.ts
-import { existsSync as existsSync3, readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync, readFileSync as readFileSync2, realpathSync } from "node:fs";
+import { join as join3 } from "node:path";
 
 // src/doctor/declared.ts
-import { readFileSync as readFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
-
-// src/doctor/resolve.ts
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-function readerFor(directory) {
-  return {
-    read(path) {
-      try {
-        return readFileSync(join(directory, path), "utf8");
-      } catch {
-        return void 0;
-      }
-    },
-    list(path) {
-      try {
-        return readdirSync(join(directory, path));
-      } catch {
-        return [];
-      }
-    }
-  };
-}
-function readJson(file) {
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function findPackage(name, from) {
-  for (let directory = resolve(from); ; directory = dirname(directory)) {
-    const candidate = join(basename(directory) === "node_modules" ? directory : join(directory, "node_modules"), name);
-    const json = readJson(join(candidate, "package.json"));
-    if (json && typeof json.version === "string") return { name, version: json.version, directory: realpathSync(candidate), json };
-    if (dirname(directory) === directory) return void 0;
-  }
-}
-function findUp(file, from) {
-  for (let directory = resolve(from); ; directory = dirname(directory)) {
-    if (existsSync(join(directory, file))) return directory;
-    if (dirname(directory) === directory) return void 0;
-  }
-}
-
-// src/doctor/declared.ts
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 function patchedDependenciesOfYaml(text3) {
   const entries = /* @__PURE__ */ new Map();
   let inside = false;
@@ -116,7 +81,7 @@ function patchedDependenciesOfYaml(text3) {
 function declaredPatches(appRoot) {
   const declared = /* @__PURE__ */ new Map();
   const add = (entries, base, source) => {
-    for (const [key, path] of entries) if (!declared.has(key)) declared.set(key, { path, file: resolve2(base, path), source });
+    for (const [key, path] of entries) if (!declared.has(key)) declared.set(key, { path, file: resolve(base, path), source });
   };
   const fromJson = (json) => {
     const pnpm = json?.pnpm;
@@ -126,66 +91,17 @@ function declaredPatches(appRoot) {
   const workspace = findUp("pnpm-workspace.yaml", appRoot);
   if (workspace) {
     try {
-      add(patchedDependenciesOfYaml(readFileSync2(join2(workspace, "pnpm-workspace.yaml"), "utf8")), workspace, "pnpm-workspace.yaml");
+      add(patchedDependenciesOfYaml(readFileSync(join(workspace, "pnpm-workspace.yaml"), "utf8")), workspace, "pnpm-workspace.yaml");
     } catch {
     }
   }
-  const top = workspace ?? resolve2(appRoot);
-  for (let directory = resolve2(appRoot); ; directory = dirname2(directory)) {
-    add(fromJson(readJson(join2(directory, "package.json"))), directory, "package.json");
-    if (directory === top || dirname2(directory) === directory) break;
+  const top = workspace ?? resolve(appRoot);
+  for (let directory = resolve(appRoot); ; directory = dirname(directory)) {
+    add(fromJson(readJson(join(directory, "package.json"))), directory, "package.json");
+    if (directory === top || dirname(directory) === directory) break;
   }
   return declared;
 }
-
-// src/doctor/integration.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
-import { join as join3 } from "node:path";
-var VITE_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"];
-var APP_CONFIG_FILES = ["app.config.ts", "app.config.js", "app.config.cjs", "app.config.mjs", "app.config.mts", "app.config.cts"];
-function withoutJsComments(text3) {
-  return text3.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
-}
-var firstExisting = (root, names) => names.find((name) => existsSync2(join3(root, name)));
-function viteFinding(appRoot) {
-  const file = firstExisting(appRoot, VITE_FILES);
-  if (!file) return { state: "no-file" };
-  const code = withoutJsComments(readFileSync3(join3(appRoot, file), "utf8"));
-  return { state: /\bexpoSvelte\b/.test(code) ? "found" : "unclear", file };
-}
-var pluginName = (entry) => typeof entry === "string" ? entry : Array.isArray(entry) && typeof entry[0] === "string" ? entry[0] : void 0;
-function expoPluginFinding(appRoot, library2) {
-  const names = [library2, `${library2}/app.plugin`, `${library2}/app.plugin.js`];
-  const removed = `${library2}/expo`;
-  const json = firstExisting(appRoot, ["app.json"]);
-  const code = firstExisting(appRoot, APP_CONFIG_FILES);
-  const parsed = json ? readJson(join3(appRoot, json)) : void 0;
-  const expo = parsed?.expo ?? parsed;
-  const plugins = Array.isArray(expo?.plugins) ? expo.plugins : [];
-  const listedInJson = (name) => plugins.some((entry) => pluginName(entry) === name);
-  const source = code ? withoutJsComments(readFileSync3(join3(appRoot, code), "utf8")) : "";
-  const namedInCode = (name) => ['"', "'", "`"].some((quote) => source.includes(`${quote}${name}${quote}`));
-  if (json && listedInJson(removed)) return { state: "removed", file: json, name: removed };
-  if (code && namedInCode(removed)) return { state: "removed", file: code, name: removed };
-  const listed = json ? names.find(listedInJson) : void 0;
-  if (listed) return { state: "found", file: json, name: listed };
-  if (code) {
-    const named = names.find(namedInCode);
-    return named ? { state: "found", file: code, name: named } : { state: "unclear", file: code };
-  }
-  return json ? { state: "absent", file: json } : { state: "no-file" };
-}
-var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-function appJson(appRoot, library2) {
-  const file = firstExisting(appRoot, ["app.json"]);
-  const parsed = file ? readJson(join3(appRoot, file)) : void 0;
-  if (!file || !parsed) return void 0;
-  const expo = record(parsed.expo ?? parsed);
-  const names = [library2, `${library2}/app.plugin`, `${library2}/app.plugin.js`];
-  const entry = (Array.isArray(expo.plugins) ? expo.plugins : []).find((candidate) => names.includes(pluginName(candidate) ?? ""));
-  return { file, expo, plugin: entry === void 0 ? void 0 : record(Array.isArray(entry) ? entry[1] : void 0) };
-}
-var codeConfig = (appRoot) => firstExisting(appRoot, APP_CONFIG_FILES);
 
 // src/doctor/hunks.ts
 function parsePatch(text3) {
@@ -256,7 +172,7 @@ function missingFromPackage(patch, installed) {
 }
 
 // src/doctor/push.ts
-import { join as join4 } from "node:path";
+import { join as join2 } from "node:path";
 var ANDROID_PUSH_FLAG = "expo.modules.sveltepush.enabled";
 var IOS_PUSH_FLAG = "SveltePushEnabled";
 var group = "push";
@@ -346,7 +262,7 @@ function androidChecks(context, config, code, reader) {
   }
   const contents = reader.read(file);
   if (contents === void 0) {
-    return [{ group, status: "fail", message: `${file} does not exist (${join4(context.appRoot, file)}), and ${config?.file ?? "the app's config"} names it as the Google services file`, fix: FIREBASE_FIX }];
+    return [{ group, status: "fail", message: `${file} does not exist (${join2(context.appRoot, file)}), and ${config?.file ?? "the app's config"} names it as the Google services file`, fix: FIREBASE_FIX }];
   }
   const secret = findPushSecret(contents, file);
   if (secret) {
@@ -480,7 +396,7 @@ var requirements = {
 };
 var nodeAdvice = {
   repository: "install Node 25.0.0 or newer (the repository pins 25.0.0) and put it on the PATH",
-  app: "install Node 24 LTS (24.3 or newer; Node 22.17 or newer and Node 26 or newer work too) and put it on the PATH. Node 25 is not supported: React Native 0.88 and its tools exclude it, and pnpm stops with ERR_PNPM_UNSUPPORTED_ENGINE (docs/60-appendix/20-troubleshooting.md)"
+  app: "install Node 24 LTS (24.3 or newer; Node 22.17 or newer and Node 26 or newer work too) and put it on the PATH. Node 25 is not supported: React Native 0.89 and its tools exclude it, and pnpm stops with ERR_PNPM_UNSUPPORTED_ENGINE (docs/60-appendix/20-troubleshooting.md)"
 };
 
 // src/doctor/semver.ts
@@ -593,7 +509,7 @@ function environment(context) {
 }
 function library(context, name, version, appPackage) {
   const dependencies = { ...record(appPackage.dependencies), ...record(appPackage.devDependencies), ...record(appPackage.optionalDependencies) };
-  return name in dependencies ? { group: "build integration", status: "pass", message: `${name} ${version} is a dependency of the app` } : { group: "build integration", status: "fail", message: `${name} is not a dependency of the app (${join5(context.appRoot, "package.json")})`, fix: `add it to the app's dependencies (README: "Install in an app"), or run \`pnpm exec expo-svelte init\`` };
+  return name in dependencies ? { group: "build integration", status: "pass", message: `${name} ${version} is a dependency of the app` } : { group: "build integration", status: "fail", message: `${name} is not a dependency of the app (${join3(context.appRoot, "package.json")})`, fix: `add it to the app's dependencies (README: "Install in an app"), or run \`pnpm exec expo-svelte init\`` };
 }
 function svelte(context, peers) {
   const installed = findPackage("svelte", context.appRoot);
@@ -601,10 +517,10 @@ function svelte(context, peers) {
   if (!installed) return { group: "svelte", status: "fail", message: "svelte is not installed", fix };
   const entry = record(installed.json.exports)["./renderer"];
   const target = text2(entry) ?? text2(record(entry).default);
-  const exported = target !== void 0 && existsSync3(join5(installed.directory, target));
+  const exported = target !== void 0 && existsSync(join3(installed.directory, target));
   const compiler = ["src/compiler/validate-options.js", "compiler/index.js"].some((file) => {
     try {
-      return readFileSync4(join5(installed.directory, file), "utf8").includes("customRenderer");
+      return readFileSync2(join3(installed.directory, file), "utf8").includes("customRenderer");
     } catch {
       return false;
     }
@@ -647,7 +563,7 @@ var EXPO_RUNTIME_FILES = ["src/winter/index.ts", "src/winter/runtime.native.ts"]
 function expoRuntime(context) {
   const expo = findPackage("expo", context.appRoot);
   if (!expo) return [];
-  const missing = EXPO_RUNTIME_FILES.filter((file) => !existsSync3(join5(expo.directory, file)));
+  const missing = EXPO_RUNTIME_FILES.filter((file) => !existsSync(join3(expo.directory, file)));
   if (missing.length === 0) return [{ group: "peer dependencies", status: "pass", message: `expo ${expo.version} has src/winter, the runtime (URL, fetch, TextDecoder) that the library's polyfills import` }];
   return [{
     group: "peer dependencies",
@@ -662,7 +578,7 @@ function vendored(context, libraryName) {
   const optionalCopies = [];
   for (const { name, version, optional } of vendoredPackages) {
     const directory = vendoredRoot(name, context.packageRoot);
-    const copy = readJson(join5(directory, "package.json"));
+    const copy = readJson(join3(directory, "package.json"));
     if (copy === void 0 || copy.version !== version) {
       checks.push({
         group: "vendored packages",
@@ -671,7 +587,7 @@ function vendored(context, libraryName) {
         fix: `install ${libraryName} again (a package manager that dropped the library's vendor/ folder, or a stale cache, leaves it incomplete)`
       });
     } else if (declared.has(name)) {
-      checks.push({ group: "vendored packages", status: "fail", message: `${name} is a dependency of the app (${join5(context.appRoot, "package.json")}): ${collisionMessage([name], libraryName)}`, fix: `pnpm remove ${name}, then npx expo prebuild` });
+      checks.push({ group: "vendored packages", status: "fail", message: `${name} is a dependency of the app (${join3(context.appRoot, "package.json")}): ${collisionMessage([name], libraryName)}`, fix: `pnpm remove ${name}, then npx expo prebuild` });
     } else if (optional === void 0) {
       checks.push({ group: "vendored packages", status: "pass", message: `${name} ${version} comes with ${libraryName} (vendor/${name}); the app does not list it` });
     } else optionalCopies.push(name);
@@ -683,7 +599,7 @@ function vendored(context, libraryName) {
 function libraries(context, libraryName) {
   const group3 = "vendored packages";
   const fix = `fix \`libraries\` in the ${libraryName} plugin's options (app.json or app.config.*), then prebuild again`;
-  const read = appPluginOptions(context.appRoot, join5(context.appRoot, "package.json"));
+  const read = appPluginOptions(context.appRoot, join3(context.appRoot, "package.json"));
   if ("error" in read && read.error instanceof Error && read.error.name === "LibrariesConfigError") {
     return { group: group3, status: "fail", message: read.error.message, fix };
   }
@@ -703,7 +619,7 @@ function vendoredPatches(context, libraryName) {
   for (const spec of patchSpecs) {
     if (!spec.vendored) continue;
     const directory = vendoredRoot(spec.package, context.packageRoot);
-    if (readJson(join5(directory, "package.json")) === void 0) continue;
+    if (readJson(join3(directory, "package.json")) === void 0) continue;
     const problems = spec.inspect(readerFor(directory), "");
     checks.push(problems.length === 0 ? { group: "vendored packages", status: "pass", message: `${spec.package}: ${spec.does} (in ${libraryName}'s copy)` } : { group: "vendored packages", status: "fail", message: `${spec.package} in ${libraryName}'s copy is not patched: ${spec.does}`, details: problems.slice(0, 4), fix: `install ${libraryName} again: the copy in vendor/${spec.package} is not the one the library was built with` });
   }
@@ -712,7 +628,7 @@ function vendoredPatches(context, libraryName) {
 function patches(context, libraryName, optional) {
   const declared = declaredPatches(context.appRoot);
   const checks = [];
-  for (const patch of patchFiles(join5(context.packageRoot, "patches"))) {
+  for (const patch of patchFiles(join3(context.packageRoot, "patches"))) {
     const key = patchKey(patch);
     const spec = patchSpecs.find((candidate) => candidate.package === patch.package);
     if (!spec) continue;
@@ -728,7 +644,7 @@ function patches(context, libraryName, optional) {
       continue;
     }
     const reader = readerFor(installed.directory);
-    const patchText = readFileSync4(patch.path, "utf8");
+    const patchText = readFileSync2(patch.path, "utf8");
     const changed = spec.inspect(reader, patchText);
     const differing = changed.length === 0 ? missingFromPackage(patchText, reader) : [];
     if (changed.length === 0 && differing.length === 0) {
@@ -737,7 +653,7 @@ function patches(context, libraryName, optional) {
     }
     const entry = declared.get(key);
     const copy = `node_modules/${libraryName}/patches/${patch.file}`;
-    const fix = !entry ? `copy ${copy} into your repository (patches/expo-svelte/), declare "${key}: patches/expo-svelte/${patch.file}" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")` : !existsSync3(entry.file) ? `${entry.source} declares ${key} at ${entry.path}, which does not exist: copy ${copy} there, then pnpm install` : `${entry.source} declares ${key} (${entry.path}); run pnpm install, and if the package is still not patched copy ${copy} over that file (an older copy of the patch does not match this version of the library)`;
+    const fix = !entry ? `copy ${copy} into your repository (patches/expo-svelte/), declare "${key}: patches/expo-svelte/${patch.file}" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")` : !existsSync(entry.file) ? `${entry.source} declares ${key} at ${entry.path}, which does not exist: copy ${copy} there, then pnpm install` : `${entry.source} declares ${key} (${entry.path}); run pnpm install, and if the package is still not patched copy ${copy} over that file (an older copy of the patch does not match this version of the library)`;
     const problems = changed.length > 0 ? changed : differing;
     checks.push({
       group: "patches",
@@ -781,14 +697,14 @@ function integration(context, name) {
   return [bundler(viteFinding(context.appRoot)), plugin(expoPluginFinding(context.appRoot, name))];
 }
 function targetsAndroid(appRoot) {
-  const expo = readJson(join5(appRoot, "app.json"))?.expo;
+  const expo = readJson(join3(appRoot, "app.json"))?.expo;
   const platforms = typeof expo === "object" && expo !== null ? expo.platforms : void 0;
   return !Array.isArray(platforms) || platforms.includes("android");
 }
 function storePath(context, name) {
   let path;
   try {
-    path = realpathSync2(context.packageRoot);
+    path = realpathSync(context.packageRoot);
   } catch {
     return [];
   }
@@ -817,9 +733,9 @@ function storePath(context, name) {
   }];
 }
 function runChecks(context) {
-  const own = readJson(join5(context.packageRoot, "package.json")) ?? {};
+  const own = readJson(join3(context.packageRoot, "package.json")) ?? {};
   const name = text2(own.name) ?? "expo-svelte";
-  const appPackage = readJson(join5(context.appRoot, "package.json"));
+  const appPackage = readJson(join3(context.appRoot, "package.json"));
   if (!appPackage) {
     return [{ group: "environment", status: "fail", message: `${context.appRoot} has no package.json: this is not an app directory`, fix: "run expo-svelte doctor from the app's directory" }];
   }
@@ -988,18 +904,12 @@ function nodeVersion() {
   const version = result.status === 0 ? result.stdout.trim().replace(/^v/, "") : void 0;
   return version && /^\d+\.\d+\.\d+/.test(version) ? version : void 0;
 }
-function workspaceRoot(directory) {
-  for (let current = directory; ; current = dirname3(current)) {
-    if (existsSync4(join6(current, "pnpm-workspace.yaml"))) return current;
-    if (dirname3(current) === current) return void 0;
-  }
-}
 function isRepositoryApp(appRoot, packageRoot2) {
-  const packages = dirname3(packageRoot2);
-  if (basename2(packages) !== "packages") return false;
+  const packages = dirname2(packageRoot2);
+  if (basename(packages) !== "packages") return false;
   try {
-    const root = workspaceRoot(realpathSync3(appRoot));
-    return root !== void 0 && root === realpathSync3(dirname3(packages));
+    const root = findUp("pnpm-workspace.yaml", realpathSync2(appRoot));
+    return root !== void 0 && root === realpathSync2(dirname2(packages));
   } catch {
     return false;
   }
@@ -1037,7 +947,7 @@ function runDoctor(root, args, out = process.stdout, context = {}, server = {}) 
 ${USAGE}`);
     return 2;
   }
-  const appRoot = resolve3(root);
+  const appRoot = resolve2(root);
   const report = (checks, options) => {
     const failed = checks.some((check) => check.status === "fail");
     if (parsed.json) out.write(`${JSON.stringify({ ok: !failed, ...options.appRoot ? { appRoot: options.appRoot } : { server: true }, checks }, null, 2)}

@@ -3,7 +3,7 @@
  * (`native/svelte-core`, Expo module `SvelteWebSocket`: Swift on `URLSessionWebSocketTask`, Kotlin on `OkHttp` `WebSocket`).
  *
  * Binary frames cross JSI directly as `Uint8Array` / `ArrayBuffer` (`Data` on iOS, `ByteArray` / `TypedArray` on Android)
- * with zero Base64 encoding/decoding. HTTP upgrade redirects are refused cleanly so `Authorization` / `Cookie` headers
+ * with zero Base64 encoding/decoding. HTTP upgrade redirects are refused so `Authorization` / `Cookie` headers
  * can never be forwarded to a different origin.
  */
 import type { SharedObject } from "expo-modules-core";

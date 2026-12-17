@@ -1,12 +1,12 @@
 /**
  * Incremental Hermes dev module graph & HMR patch engine powered by Vite 8's `DevEnvironment`.
  *
- * Cold device load: walks the graph from `virtual:expo-svelte/entry` using the exact same `resolve.ts` and
- * `transform.ts` plugins as release builds, wraps each module via fast `esbuild` CJS factories (`__es_define`),
- * and emits ONE Hermes-ready JS script + line-offset source map.
+ * Cold device load: walks the graph from `virtual:expo-svelte/entry` using the same `resolve.ts` and
+ * `transform.ts` plugins as release builds, wraps each module via `esbuild` CJS factories (`__es_define`),
+ * and emits a single Hermes-ready JS script + line-offset source map.
  *
- * File edit (HMR): invalidates ONLY the edited module (or virtual routes/hooks/classes), re-transforms just that
- * single module (~15-40 ms), discovers any newly added deps, and produces a tiny WebSocket patch + ancestor
+ * File edit (HMR): invalidates only the edited module (or virtual routes/hooks/classes), re-transforms just that
+ * module, discovers any newly added deps, and produces a WebSocket patch + ancestor
  * invalidation list for `fabric/vite-hmr-client.ts`.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync, type Loader } from "esbuild";
 import type { DevEnvironment } from "vite";
 import type { DiscoveredAsset } from "./assets.ts";
-import type { ResolvedNativeOptions } from "./options.ts";
+import { buildNativeDefines, patchCopyPropsForHermes, type ResolvedNativeOptions } from "./options.ts";
 import { VIRTUAL_CLASSES, VIRTUAL_EMPTY, VIRTUAL_ENTRY, VIRTUAL_HOOKS, VIRTUAL_ROUTES, type NativeResolverContext } from "./resolve.ts";
 
 export { VIRTUAL_EMPTY };
@@ -31,7 +31,7 @@ export type CompiledDevModule = {
   /** Composed source map back to original `.svelte` / `.ts` / `.js` file (if available). */
   map: TraceMap | null;
   /** Raw Source Map v3 object for O(N) ECMA-426 index source map assembly (`GET /*.map`). */
-  rawMap: Record<string, unknown> | null;
+  rawMap: SourceMapInput | null;
   /** Number of lines in `code` (used to map bundle line offsets for `/symbolicate`). */
   lineCount: number;
 };
@@ -245,25 +245,13 @@ function countLines(text: string): number {
   return count;
 }
 
-const ESBUILD_COPY_PROPS_RE =
-  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,240}?get:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-const UNSAFE_COPY_PROPS_RE =
-  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,240}?get:\s*\(\)\s*=>/;
-
 /**
- * Hermes without `-Xes6-block-scoping` allocates a single environment slot for `for (let key of ...)`,
- * so esbuild's `get: () => from[key]` helper (including renamed variants like `key2`, `from2`) makes
- * every named export return the LAST key in the loop!
- * Replacing it in-place with an immediately-invoked parameter binding creates a per-key closure on the
- * exact same line (zero line shift -> source maps stay exact).
+ * Patches esbuild's `__copyProps` helper in-place so Hermes (without `-Xes6-block-scoping`)
+ * captures each export key in its own function scope instead of sharing one `let key` slot,
+ * preserving line numbers so source maps stay aligned.
  */
 export function patchEsbuildCopyPropsForHermes(code: string): string {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(ESBUILD_COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error("expo-svelte: failed to patch esbuild __copyProps for Hermes block-scoping safety");
-  }
-  return patched;
+  return patchCopyPropsForHermes(code, "esbuild");
 }
 
 export class NativeDevBundler {
@@ -271,7 +259,7 @@ export class NativeDevBundler {
   private readonly env: DevEnvironment;
   private readonly resolveCtx: NativeResolverContext;
   private readonly modules = new Map<string, CompiledDevModule>();
-  /** Reverse graph: module id -> Set of importer module ids (for instant HMR ancestor invalidation). */
+  /** Reverse graph: module id -> Set of importer module ids (for HMR ancestor invalidation). */
   private readonly importers = new Map<string, Set<string>>();
   private lastBundle: DevBundleOutput | null = null;
   private readonly define: Record<string, string>;
@@ -286,20 +274,9 @@ export class NativeDevBundler {
     this.env = env;
     this.resolveCtx = resolveCtx;
     this.define = {
-      ...extraDefine,
-      __DEV__: JSON.stringify(options.dev),
-      "process.env.NODE_ENV": JSON.stringify(options.dev ? "development" : "production"),
-      "process.env.EXPO_OS": JSON.stringify(options.platform),
-      "global": "globalThis",
+      ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot",
-      "import.meta.env.DEV": JSON.stringify(options.dev),
-      "import.meta.env.PROD": JSON.stringify(!options.dev),
-      "import.meta.env.MODE": JSON.stringify(options.dev ? "development" : "production"),
     };
-    for (const [key, value] of Object.entries(options.publicEnv)) {
-      this.define[`process.env.${key}`] = JSON.stringify(value);
-      this.define[`import.meta.env.${key}`] = JSON.stringify(value);
-    }
   }
 
   get assets(): Map<string, DiscoveredAsset> {
@@ -311,7 +288,7 @@ export class NativeDevBundler {
     if (!resolved) {
       throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
-    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    const clean = resolved.id.split("?")[0];
     if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
       return VIRTUAL_EMPTY;
     }
@@ -364,7 +341,7 @@ export class NativeDevBundler {
         }
       }
     }
-    const composed = maps.length === 0 ? null : maps.length === 1 ? maps[0]! : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
+    const composed = maps.length === 0 ? null : maps.length === 1 ? maps[0] : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
     return { code, map: composed };
   }
 
@@ -389,13 +366,13 @@ export class NativeDevBundler {
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
 
-    // 1. Load via non-browser Vite plugins (virtual modules, assets, user plugins) or read from disk.
+    // Load via non-browser Vite plugins (virtual modules, assets, user plugins) or read from disk.
     const rawCode = (await this.runPluginLoad(id)) ?? readFileSync(id, "utf8");
 
-    // 2. Transform via non-browser Vite plugins (Flow strip, Svelte 5, Worklets, AsyncGen, user plugins) — skipping Vite's browser URL rewriters.
+    // Transform via non-browser Vite plugins (Flow strip, Svelte 5, Worklets, AsyncGen, user plugins), skipping Vite's browser URL rewriters.
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
 
-    // 3. Wrap ESM/TS/JSX -> fast Hermes-ready CJS body via esbuild (~0.3 ms/file).
+    // Wrap ESM/TS/JSX into a Hermes-ready CJS body via esbuild.
     const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? (id.endsWith(".ts") ? "ts" : "js") : esbuildLoaderFor(id);
     const cjs = esbuildTransformSync(transformedCode, {
       loader,
@@ -405,21 +382,21 @@ export class NativeDevBundler {
       sourcemap: "external",
       sourcefile: id,
       define: this.define,
-      // Keep original names in dev for clean stack traces.
+      // Keep original names in dev for readable stack traces.
       keepNames: true,
     });
 
     const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
 
-    let rawMap: Record<string, unknown> | null = null;
+    let rawMap: SourceMapInput | null = null;
     if (transformMap && cjs.map) {
-      rawMap = remapping([cjs.map, transformMap], () => null) as unknown as Record<string, unknown>;
+      rawMap = remapping([cjs.map, transformMap], () => null) as SourceMapInput;
     } else if (cjs.map) {
-      rawMap = JSON.parse(cjs.map) as Record<string, unknown>;
+      rawMap = JSON.parse(cjs.map) as SourceMapInput;
     }
-    const composedMap = rawMap ? new TraceMap(rawMap as never) : null;
+    const composedMap = rawMap ? new TraceMap(rawMap) : null;
 
-    // 4. Resolve all static `require("...")` dependencies through Vite's pluginContainer.
+    // Resolve all static `require("...")` dependencies through Vite's pluginContainer.
     const specs = extractStaticRequires(cjsCode);
     const deps: Record<string, string> = {};
     const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)] as const));
@@ -491,7 +468,7 @@ export class NativeDevBundler {
     const prelude = devRuntimePrelude(this.options.dev, entryId);
     const parts: string[] = [prelude];
     const lineTable: Array<{ id: string; startLine: number; endLine: number }> = [];
-    const sections: Array<{ offset: { line: number; column: number }; map: Record<string, unknown> }> = [];
+    const sections: Array<{ offset: { line: number; column: number }; map: SourceMapInput }> = [];
     let currentLine = countLines(prelude);
 
     for (const mod of this.modules.values()) {
@@ -525,8 +502,8 @@ export class NativeDevBundler {
   }
 
   /**
-   * Handles a file change from Vite's watcher: invalidates ONLY affected modules, recompiles them + any
-   * newly added dependencies, and returns the exact incremental WS patch and ancestor invalidation chain.
+   * Handles a file change from Vite's watcher: invalidates only affected modules, recompiles them and any
+   * newly added dependencies, and returns the incremental WS patch and ancestor invalidation chain.
    */
   async handleFileChange(changedFile: string): Promise<HmrPatchResult | null> {
     const t0 = performance.now();
@@ -536,7 +513,7 @@ export class NativeDevBundler {
     if (this.modules.has(abs)) targets.add(abs);
     // Route / hook / CSS changes refresh their virtual modules automatically.
     const norm = abs.replaceAll("\\", "/");
-    if (norm.includes("/src/routes/") && /\+(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
+    if (norm.includes("/src/routes/") && /(?:^|\/)\+?(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
       targets.add(VIRTUAL_ROUTES);
     }
     if (/\/src\/hooks\.mobile\.[jt]s$/.test(norm) && this.modules.has(VIRTUAL_HOOKS)) {
@@ -586,7 +563,7 @@ export class NativeDevBundler {
     const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
     for (const dep of newDeps) patches.push(dep);
 
-    // Collect every transitive importer up to the entry so `apply()` clears stale module exports cleanly.
+    // Collect every transitive importer up to the entry so `apply()` clears stale module exports.
     const invalidated = new Set<string>(targets);
     const walk = [...targets];
     while (walk.length > 0) {
@@ -639,12 +616,12 @@ export class NativeDevBundler {
           };
         }
       }
-      // Case 2: Initial bundle URL — binary search `lineTable` to locate the enclosing module.
+      // Case 2: Initial bundle URL: binary search `lineTable` to locate the enclosing module.
       let lo = 0;
       let hi = table.length - 1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        const span = table[mid]!;
+        const span = table[mid];
         if (line < span.startLine) hi = mid - 1;
         else if (line > span.endLine) lo = mid + 1;
         else {

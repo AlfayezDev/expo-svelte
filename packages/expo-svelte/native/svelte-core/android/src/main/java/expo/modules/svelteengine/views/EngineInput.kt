@@ -133,7 +133,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   private var family: String? = null
   /** The line height the props asked for, in px (0 for none). */
   private var lineHeightPx = 0f
-  /** Last raw placeholder string + line-height px applied to `hint` so empty hint and typed text share identical baseline metrics (`#159`). */
+  /** Last raw placeholder string + line-height px applied to `hint` so empty hint and typed text share identical baseline metrics. */
   private var rawPlaceholder: String? = null
   private var hintLineHeightPx = -1f
   /** The size, letter spacing and line height as the props gave them (dp times the density), and whether the field scales them with the system's font (and to what cap): kept to scale them again when the font scale changes. */
@@ -419,7 +419,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     return InputRules.effectivePx(true, px, scaled)
   }
 
-  /** Applies the same `TextLayouts.LineHeight` span to `hint` so empty placeholder and typed text never jump vertically on Android (`#159`). */
+  /** Applies the same `TextLayouts.LineHeight` span to `hint` so empty placeholder and typed text never jump vertically on Android. */
   private fun syncHintLineHeight() {
     val text = rawPlaceholder
     if (text.isNullOrEmpty()) {
@@ -440,7 +440,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   }
 
   /**
-   * `CustomLineHeightSpan` over all of the text, as React Native's text updates have it, and none on an empty field (its text is null there, and the hint is laid out plain).
+   * `CustomLineHeightSpan` over all of the text, as React Native's text updates have it, and none on an empty field (its text is empty there; the hint carries its own span via `syncHintLineHeight`).
    * An empty span would be a line the cursor is placed by while the hint is what the field is centred on.
    */
   private fun syncLineHeight() {

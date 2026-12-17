@@ -60,36 +60,26 @@
     let unregisterDirect: (() => void) | null = null;
     let registeredPortal = false;
 
-    const syncChildren = () => {
-      if (!collector) return;
-      slot.updateChildren(collector.collect());
-    };
-
-    const ensureChildrenMounted = () => {
-      if (collector || !readChildren()) return;
-      collector = createCollector(syncChildren);
+    // Mount children into the virtual collector before committing this component to React so
+    // initial mount resolves nested children/portals in a single synchronous React pass.
+    if (readChildren()) {
+      const col = createCollector(() => slot.updateChildren(col.collect()));
+      collector = col;
       const childCtx: ReactBridgeContext = {
         slot,
-        collector: collector.node,
-        isDirectChild: (el) => collector?.isDirectChild(el) ?? false,
-        hasSvelteElements: () => collector?.hasSvelteElements() ?? false,
-        registerDirectChild: (marker, childSlot) => collector?.registerDirectChild(marker, childSlot) ?? (() => {}),
-        refreshChildren: syncChildren,
+        isDirectChild: (el) => col.isDirectChild(el),
+        registerDirectChild: (marker, childSlot) => col.registerDirectChild(marker, childSlot),
       };
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- static context map handed to `mount()`
       const ctxMap = new Map<unknown, unknown>(inheritedContexts);
       ctxMap.set(REACT_BRIDGE_CTX, childCtx);
-      unmountChildren = mountChildrenHost(ChildrenHost, collector, ctxMap, {
+      unmountChildren = mountChildrenHost(ChildrenHost, col, ctxMap, {
         get children() {
           return readChildren();
         },
       });
-      syncChildren();
-    };
-
-    // Mount children into the virtual collector BEFORE committing this component to React so
-    // initial mount resolves nested children/portals in a single synchronous React pass.
-    ensureChildrenMounted();
+      slot.updateChildren(col.collect());
+    }
 
     if (parentCtx && parentCtx.isDirectChild(hostElement)) {
       // Direct child of an enclosing React component (`<react.Canvas><react.Circle /></react.Canvas>`):

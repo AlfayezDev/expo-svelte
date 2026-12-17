@@ -1,5 +1,5 @@
 /**
- * Standards-compliant WHATWG `WebSocket` backed by `SvelteWebSocket` (`native/svelte-core`, `#167`).
+ * WHATWG `WebSocket` backed by `SvelteWebSocket` (`native/svelte-core`).
  *
  * Transfers binary frames directly as `Uint8Array` / `ArrayBuffer` without Base64 encoding or redundant JS copies,
  * supports React Native's 3rd-argument `{ headers, maxMessageSize }` options bag, preserves FIFO ordering across
@@ -47,6 +47,9 @@ export type WebSocketCloseEvent = WebSocketEvent & {
   readonly wasClean: boolean;
 };
 
+export type AnyWebSocketEvent = WebSocketEvent | WebSocketMessageEvent | WebSocketErrorEvent | WebSocketCloseEvent;
+
+// `never` parameter keeps narrowed listeners (e.g. `(e: WebSocketMessageEvent) => void`) assignable under `strictFunctionTypes`.
 type EventListenerFn = ((event: never) => void) | { handleEvent(event: never): void };
 type ListenerEntry = { readonly listener: EventListenerFn; readonly once: boolean };
 
@@ -216,7 +219,7 @@ export class SvelteWebSocket {
   onerror: ((event: WebSocketErrorEvent) => void) | null = null;
   onclose: ((event: WebSocketCloseEvent) => void) | null = null;
 
-  constructor(url: string | URL, protocols?: string | readonly string[] | WebSocketOptions, options?: WebSocketOptions) {
+  constructor(url: string | URL, protocols?: string | readonly string[] | WebSocketOptions | null, options?: WebSocketOptions) {
     const parsed = parseWebSocketUrl(url);
     this.url = parsed.url;
     this._origin = parsed.origin;
@@ -278,26 +281,26 @@ export class SvelteWebSocket {
   }
 
   addEventListener(type: string, listener: EventListenerFn | null, options?: boolean | { once?: boolean }): void {
-    if (listener === null || listener === undefined) return;
+    if (!listener) return;
     let list = this._listeners.get(type);
     if (!list) {
       list = [];
       this._listeners.set(type, list);
     }
     if (list.some((entry) => entry.listener === listener)) return;
-    const once = typeof options === "object" && options !== null && options.once === true;
+    const once = Boolean(typeof options === "object" && options !== null && options.once);
     list.push({ listener, once });
   }
 
   removeEventListener(type: string, listener: EventListenerFn | null): void {
-    if (listener === null || listener === undefined) return;
+    if (!listener) return;
     const list = this._listeners.get(type);
     if (!list) return;
     const idx = list.findIndex((entry) => entry.listener === listener);
     if (idx !== -1) list.splice(idx, 1);
   }
 
-  dispatchEvent(event: WebSocketEvent): boolean {
+  dispatchEvent(event: AnyWebSocketEvent): boolean {
     const type = event.type;
     const propHandler =
       type === "open"
@@ -309,13 +312,13 @@ export class SvelteWebSocket {
             : type === "close"
               ? this.onclose
               : null;
-    if (typeof propHandler === "function") (propHandler as (e: WebSocketEvent) => void).call(this, event);
+    if (typeof propHandler === "function") (propHandler as (e: AnyWebSocketEvent) => void).call(this, event);
     const list = this._listeners.get(type);
     if (list && list.length > 0) {
       const snapshot = list.slice();
       for (const entry of snapshot) {
         if (entry.once) this.removeEventListener(type, entry.listener);
-        if (typeof entry.listener === "function") (entry.listener as (e: WebSocketEvent) => void).call(this, event);
+        if (typeof entry.listener === "function") (entry.listener as (e: AnyWebSocketEvent) => void).call(this, event);
         else entry.listener.handleEvent(event as never);
       }
     }
@@ -342,9 +345,10 @@ export class SvelteWebSocket {
           this._bufferedAmount = Math.max(0, this._bufferedAmount - size);
         }
       });
-      this._pendingSendChain = next.finally(() => {
-        if (this._pendingSendChain === next) this._pendingSendChain = null;
+      const settled = next.finally(() => {
+        if (this._pendingSendChain === settled) this._pendingSendChain = null;
       });
+      this._pendingSendChain = settled;
       return;
     }
 
@@ -380,9 +384,10 @@ export class SvelteWebSocket {
           this._bufferedAmount = Math.max(0, this._bufferedAmount - byteSize);
         }
       });
-      this._pendingSendChain = next.finally(() => {
-        if (this._pendingSendChain === next) this._pendingSendChain = null;
+      const settled = next.finally(() => {
+        if (this._pendingSendChain === settled) this._pendingSendChain = null;
       });
+      this._pendingSendChain = settled;
       return;
     }
 
@@ -427,7 +432,7 @@ export class SvelteWebSocket {
       currentTarget: this,
       data: event.data,
       origin: this._origin,
-    } as WebSocketMessageEvent);
+    });
   }
 
   /** @internal */
@@ -436,14 +441,14 @@ export class SvelteWebSocket {
     const data: ArrayBuffer | Blob =
       this._binaryType === "arraybuffer"
         ? toExactArrayBuffer(event.data)
-        : new Blob([event.data instanceof ArrayBuffer ? event.data : toExactArrayBuffer(event.data)]);
+        : new Blob([toExactArrayBuffer(event.data)]);
     this.dispatchEvent({
       type: "message",
       target: this,
       currentTarget: this,
       data,
       origin: this._origin,
-    } as WebSocketMessageEvent);
+    });
   }
 
   /** @internal */
@@ -454,7 +459,7 @@ export class SvelteWebSocket {
       target: this,
       currentTarget: this,
       message: event.message ?? "WebSocket error",
-    } as WebSocketErrorEvent);
+    });
   }
 
   /** @internal */
@@ -471,6 +476,6 @@ export class SvelteWebSocket {
       code: typeof event.code === "number" ? event.code : 1006,
       reason: event.reason ?? "",
       wasClean: Boolean(event.wasClean),
-    } as WebSocketCloseEvent);
+    });
   }
 }

@@ -2,7 +2,7 @@
  * React Native asset handling for Vite 8 / Rolldown (`import icon from "./icon.png"` and `require("./icon.png")`).
  *
  * Discovers `@1x`/`@1.5x`/`@2x`/`@3x`/`@4x` and `.android`/`.ios` variants, parses image dimensions directly from
- * binary headers (zero native deps), emits `AssetRegistry.registerAsset(...)`, and copies assets to Android
+ * binary headers, emits `AssetRegistry.registerAsset(...)`, and copies assets to Android
  * `drawable-*` / `raw/` or iOS `assets/` layouts during release builds.
  */
 import { createHash } from "node:crypto";
@@ -52,7 +52,7 @@ export type DiscoveredAsset = {
 };
 
 export function isAssetPath(filePath: string): boolean {
-  const clean = filePath.split("?")[0] ?? filePath;
+  const clean = filePath.split("?")[0];
   return ASSET_EXTENSIONS.has(extname(clean).toLowerCase());
 }
 
@@ -69,7 +69,7 @@ export function readImageDimensions(buffer: Buffer, ext: string): { width: numbe
     let offset = 2;
     while (offset + 8 < buffer.length) {
       if (buffer[offset] !== 0xff) { offset++; continue; }
-      const marker = buffer[offset + 1] ?? 0;
+      const marker = buffer[offset + 1];
       if (marker === 0xd9 || marker === 0xda) break;
       const length = buffer.readUInt16BE(offset + 2);
       if (length < 2) break;
@@ -84,16 +84,16 @@ export function readImageDimensions(buffer: Buffer, ext: string): { width: numbe
   }
   if (lower === ".webp" && buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
     const chunk = buffer.toString("ascii", 12, 16);
-    if (chunk === "VP8 " && buffer.length >= 30) {
+    if (chunk === "VP8 ") {
       return { width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
     }
-    if (chunk === "VP8L" && buffer.length >= 25) {
+    if (chunk === "VP8L") {
       const bits = buffer.readUInt32LE(21);
       return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
     }
-    if (chunk === "VP8X" && buffer.length >= 30) {
-      const width = 1 + (buffer[24]! | (buffer[25]! << 8) | (buffer[26]! << 16));
-      const height = 1 + (buffer[27]! | (buffer[28]! << 8) | (buffer[29]! << 16));
+    if (chunk === "VP8X") {
+      const width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+      const height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
       return { width, height };
     }
   }
@@ -107,7 +107,7 @@ const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g
  * Returns `undefined` when no matching file exists on disk.
  */
 export function discoverAsset(requestedPath: string, projectRoot: string, platform: NativePlatform): DiscoveredAsset | undefined {
-  const abs = resolve(requestedPath.split("?")[0] ?? requestedPath);
+  const abs = resolve(requestedPath.split("?")[0]);
   const dir = dirname(abs);
   if (!existsSync(dir)) return undefined;
   const ext = extname(abs);
@@ -172,8 +172,8 @@ export function discoverAsset(requestedPath: string, projectRoot: string, platfo
 
 /**
  * Generates a CommonJS module registering an asset with React Native's `AssetRegistry`.
- * Emitting `module.exports = ...` guarantees BOTH CJS `require("./icon.png")` (used across third-party
- * RN/Expo npm packages) and ESM `import icon from "./icon.png"` receive the exact numeric asset ID.
+ * Emitting `module.exports = ...` gives both CJS `require("./icon.png")` (used across third-party
+ * RN/Expo npm packages) and ESM `import icon from "./icon.png"` the exact numeric asset ID.
  */
 export function assetModuleSource(asset: DiscoveredAsset): string {
   const descriptor: Record<string, unknown> = {
@@ -191,7 +191,7 @@ export function assetModuleSource(asset: DiscoveredAsset): string {
 
 /**
  * Formats an Android resource identifier matching `@react-native/asset-utils`'s `getAndroidResourceIdentifier` 1:1.
- * Strips ONLY the leading `/assets_` server mount prefix — never a project's own `assets/` folder segment.
+ * Strips only the leading `/assets_` server mount prefix, never a project's own `assets/` folder segment.
  */
 export function androidResourceIdentifier(asset: DiscoveredAsset): string {
   const basePath = asset.httpServerLocation.startsWith("/")

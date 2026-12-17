@@ -9,13 +9,13 @@ export type LowerOptions = {
      * web build) never does, since a file must still mean HTML there.
      */
     html?: boolean;
-    /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true` when `<style>` parses cleanly). */
+    /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true`). */
     scopedStyles?: boolean;
-    /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks (`#163`). */
+    /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks. */
     prefixCss?: string;
     /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
     continuousCorners?: boolean;
-    /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`, `#165`). */
+    /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`). */
     htmlImage?: "native" | "expo-image";
 };
 /**

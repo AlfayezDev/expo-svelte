@@ -118,7 +118,7 @@ export function hostHtmlClass(value: unknown, style?: unknown): unknown {
 }
 
 /**
- * Resolves dynamic `class` expressions on components with a scoped `<style>` block (`#163`):
+ * Resolves dynamic `class` expressions on components with a scoped `<style>` block:
  * const-hoisted static styles resolve via O(1) dictionary lookup (`staticMap`) while dynamic/conditional
  * scoped rules resolve through `registerScopedTable(scopeId, ...)` alongside global Tailwind classes.
  */
@@ -140,10 +140,9 @@ export function hostScopedClass(
     if (staticMap !== undefined && Object.hasOwn(staticMap, elementClass)) elStatic = staticMap[elementClass];
     else if (dynamicNames !== undefined && Object.hasOwn(dynamicNames, elementClass)) globalOrDyn.push(`__sc:${scopeId}:${elementClass}`);
   }
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i]!;
+  for (const tok of tokens) {
     if (tok === "") continue;
-    if (staticMap !== undefined && Object.hasOwn(staticMap, tok)) staticHits.push(staticMap[tok]!);
+    if (staticMap !== undefined && Object.hasOwn(staticMap, tok)) staticHits.push(staticMap[tok]);
     else if (dynamicNames !== undefined && Object.hasOwn(dynamicNames, tok)) globalOrDyn.push(`__sc:${scopeId}:${tok}`);
     else globalOrDyn.push(tok);
   }
@@ -156,7 +155,7 @@ export function hostScopedClass(
   return parts.length === 1 ? parts[0] : parts;
 }
 
-/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`, `#165`). */
+/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`). */
 export type ImageSourceResolver = (src: string) => unknown;
 
 let imageSourceResolver: ImageSourceResolver | null = null;
@@ -188,7 +187,7 @@ export function resolveImageSource(uri: string): unknown {
   return resolved;
 }
 
-/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. Zero-cost when no resolver is set. */
+/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. */
 export function resolveSourceObject(source: unknown): unknown {
   if (imageSourceResolver === null) return source;
   if (typeof source === "string") return resolveImageSource(source) ?? { uri: source };
@@ -200,7 +199,7 @@ export function resolveSourceObject(source: unknown): unknown {
         if (next !== null && typeof next === "object") {
           const keys = Object.keys(rec);
           if (keys.length === 1) return next;
-          const merged = { ...rec, ...(next as Record<string, unknown>) };
+          const merged = Object.assign({}, rec, next);
           resolvedSourceObjects.add(merged);
           return merged;
         }

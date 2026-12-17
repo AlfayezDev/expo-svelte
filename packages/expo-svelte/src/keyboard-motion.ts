@@ -51,7 +51,7 @@ export function createKeyboardMotion(): KeyboardMotion {
   keyboardMotionNext();
   let edgeToEdge: boolean;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy so stubbed test harnesses and non-Android targets stay zero-cost
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy for stubbed test harnesses and non-Android targets
     edgeToEdge = (require("react-native-is-edge-to-edge") as { isEdgeToEdge?: () => boolean }).isEdgeToEdge?.() === true;
   } catch {
     edgeToEdge = false;

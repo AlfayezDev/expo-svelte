@@ -24,7 +24,7 @@ export type CssEasingSpec = {
 export type KeyframePropValue = string | number | CssEasingSpec | readonly (string | number | CssEasingSpec | Record<string, string | number>)[];
 export type KeyframeBlock = Record<string, KeyframePropValue>;
 export type KeyframeMap = Record<string, KeyframeBlock>;
-/** A resolved CSS custom property value exported for JS and Reanimated worklets (`#158`). */
+/** A resolved CSS custom property value exported for JS and Reanimated worklets. */
 export type CssVarValue = string | number | DynamicValue;
 /** Pre-resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties. */
 export type CssVarTable = {
@@ -121,7 +121,7 @@ export type ClassTable = {
     keyframes?: Record<string, KeyframeMap>;
     /** Resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties (`cssVar` / `cssVarShared`). Absent when empty. */
     vars?: CssVarTable;
-    /** Optional `@font-face` `unicode-range` specs keyed by font-family name for script-based multi-font fallbacks (`#160`). Absent when empty. */
+    /** Optional `@font-face` `unicode-range` specs keyed by font-family name for script-based multi-font fallbacks. Absent when empty. */
     fontRanges?: Record<string, string>;
     /**
      * The classes the source mentions that the converter could not express (`hover:bg-sky-600`, `grid`, `transition`), each with a one-line reason; they are

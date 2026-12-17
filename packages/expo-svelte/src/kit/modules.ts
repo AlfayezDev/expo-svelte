@@ -1,8 +1,8 @@
 import { sourceFile } from "../package-root.ts";
 
 /**
- * SvelteKit's built-in modules on the device: which import Metro resolves to which file of the library (`withExpoSvelte`, `metro.ts`), and which it refuses. Pure data, so that the
- * Node side (Metro's config, the tests) can read it without loading the React Native runtime the files themselves need.
+ * SvelteKit's built-in modules on the device: which imports the native resolver maps to files of the library (`vite-native/resolve.ts`), and which it refuses. Pure data, so that the
+ * Node side (Vite config, tests) can read it without loading the React Native runtime the files themselves need.
  */
 
 /** The imports the library answers on the device, to the file (relative to `src/`) that does. */
@@ -24,7 +24,7 @@ export const KIT_UNAVAILABLE: Readonly<Record<string, string>> = {
 };
 
 /**
- * What Metro resolves an import of SvelteKit's `$app/*` modules to, as an absolute path, or `undefined` for any other import; throws for a module that is not available on the device.
+ * What the native resolver maps an import of SvelteKit's `$app/*` modules to, as an absolute path, or `undefined` for any other import; throws for a module that is not available on the device.
  * (`svelte/motion` is Svelte's own: it builds `prefersReducedMotion` from `window.matchMedia`, which the polyfills install before any screen loads.)
  */
 export function kitResolution(moduleName: string): string | undefined {

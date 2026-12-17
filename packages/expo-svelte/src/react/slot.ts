@@ -21,19 +21,13 @@ export type PortalFactory = (element: ReactNode, target: unknown, key: string) =
 export type ReactBridgeContext = {
   /** Enclosing React component's slot (receives portals from nested React islands inside Svelte children). */
   readonly slot: ReactSlot;
-  /** Collector container holding the enclosing React component's Svelte children. */
-  readonly collector: unknown;
-  /** Returns whether `slotElement` is a direct child of `collector` (no Svelte wrapper elements in between). */
+  /** Returns whether `slotElement` is a direct child of the enclosing collector (no Svelte wrapper elements in between). */
   isDirectChild(slotElement: unknown): boolean;
-  /** True when `collector` contains Svelte host elements (Mode 2: portals preserve exact Svelte DOM order). */
-  hasSvelteElements(): boolean;
-  /** Registers a direct-child `ReactSlot` for its marker element inside `collector`. */
+  /** Registers a direct-child `ReactSlot` for its marker element inside the enclosing collector. */
   registerDirectChild(marker: unknown, childSlot: ReactSlot): () => void;
-  /** Requests an immediate rescan of `collector` (called when a direct child registers or unregisters). */
-  refreshChildren(): void;
 };
 
-/** Reactive portal registry owned by a `ReactSlot`; portals render INSIDE the slot's component so React Context propagates. */
+/** Reactive portal registry owned by a `ReactSlot`; portals render inside the slot's component so React Context propagates. */
 export class PortalRegistry {
   private readonly items = new Map<number, { element: ReactNode; target: unknown }>();
   private version = 0;
@@ -65,6 +59,7 @@ export class PortalRegistry {
   };
 
   getSnapshot = (): number => this.version;
+  getHasPortals = (): boolean => this.items.size > 0;
 
   private notify(): void {
     this.version++;
@@ -119,8 +114,7 @@ function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): b
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i++) {
-    const key = keysA[i]!;
+  for (const key of keysA) {
     if (!Object.hasOwn(b, key) || !Object.is(a[key], b[key])) return false;
   }
   return true;
@@ -157,12 +151,11 @@ function PortalOutlet({ registry, createPortal }: { registry: PortalRegistry; cr
  */
 export function SlotBridge({ slot, createPortal }: { slot: ReactSlot; createPortal: PortalFactory }): ReactNode {
   useSyncExternalStore(slot.subscribe, slot.getSnapshot, slot.getSnapshot);
-  useSyncExternalStore(slot.portals.subscribe, slot.portals.getSnapshot, slot.portals.getSnapshot);
+  const hasPortals = useSyncExternalStore(slot.portals.subscribe, slot.portals.getHasPortals, slot.portals.getHasPortals);
 
   const Comp = slot.component;
   const props = slot.props;
   const direct = slot.children;
-  const hasPortals = slot.portals.size > 0;
 
   if (direct === undefined && !hasPortals) {
     return createElement(Comp, props);

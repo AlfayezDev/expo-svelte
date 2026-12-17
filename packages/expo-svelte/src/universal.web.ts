@@ -1,5 +1,5 @@
 /**
- * Web counterpart of `expo-svelte/universal` (`#164`): SSR-safe browser implementations with zero React Native imports.
+ * Web counterpart of `expo-svelte/universal`: SSR-safe browser implementations with zero React Native imports.
  */
 export { default as List } from "./components/List.web.svelte";
 export { default as Portal } from "./components/Portal.web.svelte";

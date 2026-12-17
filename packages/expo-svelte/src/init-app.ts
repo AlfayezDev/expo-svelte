@@ -164,7 +164,7 @@ function planPackageJson(original: string, options: InitOptions): PackagePlan {
     summary.push(`svelte ${requiredSvelte.version} (exact: the version the library compiles with)`);
   }
 
-  // SvelteKit: kept at the exact peer version the library's remote runtime was reviewed against (no patch required — expoSvelte() filters mobile routes at runtime).
+  // SvelteKit: kept at the exact peer version the library's remote runtime was reviewed against (no patch required: expoSvelte() filters mobile routes at runtime).
   const hasKit = has("@sveltejs/kit");
   const kitVersion = hasKit ? requiredKitVersion() : undefined;
   if (hasKit && kitVersion !== undefined && setDependency("@sveltejs/kit", kitVersion, "devDependencies")) {
@@ -340,9 +340,7 @@ export function expoSvelteViteConfig(text: string): string | undefined {
   const restAfterComma = trailingComma ? afterClose.slice(trailingComma[0].length) : afterClose;
   const isMultiline = /^[ \t]*(?:\/\/[^\n]*)?\r?\n/.test(restAfterComma);
   const insertion = isMultiline ? `,\n${indent}expoSvelte()` : ", expoSvelte()";
-  let edited = trailingComma
-    ? `${text.slice(0, close + 1)}${insertion}${afterClose.slice(trailingComma[0].length)}`
-    : `${text.slice(0, close + 1)}${insertion}${afterClose}`;
+  let edited = `${text.slice(0, close + 1)}${insertion}${restAfterComma}`;
   const semi = importMatch[0].endsWith(";") ? ";" : "";
   const importInsert = `import { expoSvelte } from ${quote}expo-svelte/vite${quote}${semi}`;
   if (!/\bexpoSvelte\b/.test(text)) {
@@ -568,14 +566,14 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
     if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
   }
 
-  // Warn if a legacy metro.config.* exists — Expo Svelte bundles natively with Vite 8 via vite.config.
+  // Warn if a legacy metro.config.* exists: Expo Svelte bundles natively with Vite 8 via vite.config.
   const metroName = ["metro.config.cjs", "metro.config.js", "metro.config.mjs", "metro.config.ts", "metro.config.mts", "metro.config.cts"].find((file) => existsSync(join(root, file)));
   if (metroName !== undefined) {
     plan.changes.push({
       path: metroName,
       action: "manual",
       summary: "legacy Metro config is no longer used",
-      instructions: `Delete ${metroName} — Expo Svelte bundles natively with Vite 8 via expoSvelte() in vite.config.ts.`,
+      instructions: `Delete ${metroName}: Expo Svelte bundles natively with Vite 8 via expoSvelte() in vite.config.ts.`,
     });
   }
 
@@ -751,7 +749,7 @@ pnpm install and \`expo-svelte doctor\`. Running it again changes nothing. A fil
 export type InitIo = { out(text: string): void; err(text: string): void };
 const processIo: InitIo = { out: (text) => process.stdout.write(`${text}\n`), err: (text) => process.stderr.write(`${text}\n`) };
 
-/** Parses the flags; undefined (with a message) when one is wrong. */
+/** Parses the flags; returns an error message string when one is invalid. */
 export function parseInitArguments(args: readonly string[]): InitOptions | string {
   const options: InitOptions = {};
   for (let index = 0; index < args.length; index++) {

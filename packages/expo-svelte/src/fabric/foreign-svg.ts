@@ -7,7 +7,7 @@
  */
 import { alignEnum, extract, extractBrush, extractOpacity, extractPolyPoints, extractProps, extractResponder, extractTransform, extractTransformSvgView, extractViewBox, idPattern, maskType, meetOrSliceTypes, propsAndStyles, units, withoutXY } from "./svg-library.js";
 import { mergeClass } from "../classes.ts";
-import { styleText } from "../html-style.ts";
+import { parseStyleStrings } from "../html-style.ts";
 import { Platform, resolveAssetSource } from "./deps-rn.ts";
 import { flattenStyle, turboModule, type Commandable } from "./foreign.ts";
 import { setForeignText } from "./foreign-text.ts";
@@ -106,18 +106,6 @@ function parseViewBoxAspect(viewBox: unknown): number | null {
   return w > 0 && h > 0 ? w / h : null;
 }
 
-function parseSvgStyleStrings(style: unknown): unknown {
-  if (typeof style === "string") return styleText(style);
-  if (!Array.isArray(style)) return style;
-  let changed = false;
-  const next = style.map((item) => {
-    const parsed = parseSvgStyleStrings(item);
-    if (parsed !== item) changed = true;
-    return parsed;
-  });
-  return changed ? next : style;
-}
-
 /**
  * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, `class`, dynamic string `style`, ...)
  * into react-native-svg props. On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height`/`fill`/`stroke`/`strokeWidth`/`color`
@@ -127,14 +115,14 @@ export function normalizeHtmlSvgProps(props: Props, isRoot = false): Props {
   let out: Props = props;
   if ("class" in out) out = mergeClass(out);
   if (out.style !== undefined) {
-    const parsedStyle = parseSvgStyleStrings(out.style);
+    const parsedStyle = parseStyleStrings(out.style);
     if (parsedStyle !== out.style) out = out === props ? { ...out, style: parsedStyle } : ((out.style = parsedStyle), out);
   }
   if (hasWebSvgAttr(out)) {
     const mappedObj: Props = {};
     for (const key in out) {
       if (IGNORED_HTML_SVG_ATTRS.has(key)) continue;
-      const mapped = Object.hasOwn(HTML_SVG_ATTR_MAP, key) ? HTML_SVG_ATTR_MAP[key]! : key;
+      const mapped = Object.hasOwn(HTML_SVG_ATTR_MAP, key) ? HTML_SVG_ATTR_MAP[key] : key;
       if (mapped !== key && out[mapped] !== undefined) continue;
       mappedObj[mapped] = out[key];
     }

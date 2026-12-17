@@ -31,17 +31,17 @@ export type ViteNativeOptions = {
   async?: boolean;
   /** App CSS entry file for Tailwind 4 native class table (relative to `root`). */
   css?: string;
-  /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+  /** Emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
   continuousCorners?: boolean;
   /** Optional vendored libraries explicitly enabled (defaults to reading `app.config.ts`). */
   libraries?: readonly string[];
   /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
   lowerPackages?: readonly string[];
-  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>` (`#162`). */
+  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>`. */
   rasterizeSvgPackages?: readonly string[];
   /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
   rasterizeIconSize?: number;
-  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"` (`#165`). */
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"`. */
   htmlImage?: "native" | "expo-image";
   /** Packages replaced with runtime-throwing stubs (e.g. for variant exclusions). */
   stubbedPackages?: readonly string[];
@@ -132,9 +132,84 @@ export async function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise
   }
 }
 
+/** Loads `vite` from the target project's `node_modules` first (falls back to `expo-svelte`'s own `vite`). */
+export async function loadVite(root: string): Promise<typeof import("vite")> {
+  try {
+    const viteEntry = createRequire(join(resolve(root), "package.json")).resolve("vite");
+    return (await import(pathToFileURL(viteEntry).href)) as typeof import("vite");
+  } catch {
+    return await import("vite");
+  }
+}
+
+const USER_OPTION_KEYS = [
+  "css", "continuousCorners", "runes", "async", "variant", "lowerPackages",
+  "rasterizeSvgPackages", "rasterizeIconSize", "htmlImage",
+  "stubbedPackages", "stubbedFiles", "stubbedDirectories", "liveDirection",
+] as const;
+
+type SharedUserOptionKey = (typeof USER_OPTION_KEYS)[number];
+type SharedUserOptions = Pick<UserViteNativeConfig, SharedUserOptionKey>;
+
+/** Merges explicit native build/dev options over values extracted from `expoSvelte(...)` in `vite.config.*`. */
+export function mergeUserViteConfig<T extends Partial<SharedUserOptions>>(
+  input: T,
+  userConfig: Partial<SharedUserOptions>,
+): T & SharedUserOptions {
+  const merged = { ...input } as T & SharedUserOptions;
+  for (const key of USER_OPTION_KEYS) {
+    if (merged[key] === undefined && userConfig[key] !== undefined) {
+      (merged as Record<string, unknown>)[key] = userConfig[key];
+    }
+  }
+  return merged;
+}
+
+/** Builds the standard React Native / Vite compile-time `define` table for dev and release bundles. */
+export function buildNativeDefines(
+  options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">,
+  extraDefine?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const mode = options.dev ? "development" : "production";
+  const define: Record<string, string> = {
+    ...extraDefine,
+    __DEV__: JSON.stringify(options.dev),
+    "process.env.NODE_ENV": JSON.stringify(mode),
+    "process.env.EXPO_OS": JSON.stringify(options.platform),
+    global: "globalThis",
+  };
+  for (const [key, value] of Object.entries(options.publicEnv)) {
+    const serialized = JSON.stringify(value);
+    define[`process.env.${key}`] = serialized;
+    define[`import.meta.env.${key}`] = serialized;
+  }
+  define["import.meta.env.DEV"] = JSON.stringify(options.dev);
+  define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
+  define["import.meta.env.MODE"] = JSON.stringify(mode);
+  return define;
+}
+
+const COPY_PROPS_RE =
+  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+const UNSAFE_COPY_PROPS_RE =
+  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
+
 /**
- * Reads `expoSvelte({ css, runes, async, variant })`, `resolve.alias`, and `define` from the project's
- * `vite.config.*` using Vite's own config loader so native dev/build/bundle stay 1:1 with `vite.config.ts`.
+ * Patches esbuild/Rolldown's `__copyProps` helper so Hermes (without `-Xes6-block-scoping`)
+ * captures each export key in its own function scope instead of sharing one `let key` slot.
+ */
+export function patchCopyPropsForHermes(code: string, bundler: string): string {
+  if (!code.includes("var __copyProps")) return code;
+  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
+    throw new Error(`expo-svelte: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
+  }
+  return patched;
+}
+
+/**
+ * Loads the user's `vite.config.*` in `serve` or `build` mode and extracts `resolve.alias`, `define`,
+ * and any options passed to `expoSvelte(...)`. Returns empty config if absent or unloadable.
  */
 export async function loadUserViteNativeConfig(
   root: string,
@@ -146,15 +221,7 @@ export async function loadUserViteNativeConfig(
 
   try {
     return await withViteSafeErrorCapture(async () => {
-      let loadConfigFromFile: typeof import("vite").loadConfigFromFile | undefined;
-      try {
-        const viteEntry = createRequire(join(absRoot, "package.json")).resolve("vite");
-        const loaded = (await import(pathToFileURL(viteEntry).href)) as { loadConfigFromFile?: typeof import("vite").loadConfigFromFile };
-        loadConfigFromFile = loaded.loadConfigFromFile;
-      } catch {
-        const loaded = await import("vite");
-        loadConfigFromFile = loaded.loadConfigFromFile;
-      }
+      const { loadConfigFromFile } = await loadVite(absRoot);
       if (!loadConfigFromFile) return empty;
       const result = await loadConfigFromFile(
         { command, mode: command === "serve" ? "development" : "production" },
@@ -186,54 +253,18 @@ export async function loadUserViteNativeConfig(
         }
       }
 
-      let css: string | undefined;
-      let continuousCorners: boolean | undefined;
-      let runes: boolean | undefined;
-      let asyncMode: boolean | undefined;
-      let variant: string | undefined;
-      let lowerPackages: readonly string[] | undefined;
-      let rasterizeSvgPackages: readonly string[] | undefined;
-      let rasterizeIconSize: number | undefined;
-      let htmlImage: "native" | "expo-image" | undefined;
-      let stubbedPackages: readonly string[] | undefined;
-      let stubbedFiles: readonly string[] | undefined;
-      let stubbedDirectories: readonly string[] | undefined;
-      let liveDirection: boolean | "auto" | undefined;
+      const extracted: Partial<SharedUserOptions> = {};
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
-        const opts = plugin._expoSvelteOptions as {
-          css?: string;
-          continuousCorners?: boolean;
-          runes?: boolean;
-          async?: boolean;
-          variant?: string;
-          lowerPackages?: readonly string[];
-          rasterizeSvgPackages?: readonly string[];
-          rasterizeIconSize?: number;
-          htmlImage?: "native" | "expo-image";
-          stubbedPackages?: readonly string[];
-          stubbedFiles?: readonly string[];
-          stubbedDirectories?: readonly string[];
-          liveDirection?: boolean | "auto";
-        } | undefined;
+        const opts = plugin._expoSvelteOptions as Partial<SharedUserOptions> | undefined;
         if (opts && typeof opts === "object") {
-          if (opts.css !== undefined) css = opts.css;
-          if (opts.continuousCorners !== undefined) continuousCorners = opts.continuousCorners;
-          if (opts.runes !== undefined) runes = opts.runes;
-          if (opts.async !== undefined) asyncMode = opts.async;
-          if (opts.variant !== undefined) variant = opts.variant;
-          if (opts.lowerPackages !== undefined) lowerPackages = opts.lowerPackages;
-          if (opts.rasterizeSvgPackages !== undefined) rasterizeSvgPackages = opts.rasterizeSvgPackages;
-          if (opts.rasterizeIconSize !== undefined) rasterizeIconSize = opts.rasterizeIconSize;
-          if (opts.htmlImage !== undefined) htmlImage = opts.htmlImage;
-          if (opts.stubbedPackages !== undefined) stubbedPackages = opts.stubbedPackages;
-          if (opts.stubbedFiles !== undefined) stubbedFiles = opts.stubbedFiles;
-          if (opts.stubbedDirectories !== undefined) stubbedDirectories = opts.stubbedDirectories;
-          if (opts.liveDirection !== undefined) liveDirection = opts.liveDirection;
+          for (const key of USER_OPTION_KEYS) {
+            if (opts[key] !== undefined) (extracted as Record<string, unknown>)[key] = opts[key];
+          }
         }
       }
 
-      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, htmlImage, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { ...extracted, alias, define };
     });
   } catch {
     return empty;
@@ -268,11 +299,17 @@ export type ResolvedNativeOptions = {
   entryFile?: string;
 };
 
-function readPackageJson(root: string): { dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined {
+type PackageManifest = {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+};
+
+function readPackageJson(root: string): PackageManifest | undefined {
   const manifest = join(root, "package.json");
   if (!existsSync(manifest)) return undefined;
   try {
-    return JSON.parse(readFileSync(manifest, "utf8")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    return JSON.parse(readFileSync(manifest, "utf8")) as PackageManifest;
   } catch {
     return undefined;
   }
@@ -305,7 +342,7 @@ function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undef
       if (dir) return dir;
     }
   }
-  // Fall back to `expo-svelte`'s direct `react-native-live-direction` dependency so every app gets live I18nManager/Modal shims automatically.
+  // Fall back to `expo-svelte`'s direct `react-native-live-direction` dependency so apps get live I18nManager/Modal shims.
   if (!stubbed.has("react-native-live-direction")) {
     const libraryReq = createRequire(join(packageRoot, "package.json"));
     const dir = resolveLiveDirectionShimDir(libraryReq, "react-native-live-direction");
@@ -315,11 +352,7 @@ function detectLiveDirectionRoot(root: string, setting: boolean | "auto" | undef
 }
 
 function hasDeclaredDependency(root: string, name: string): boolean {
-  const pkg = readPackageJson(root) as {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    optionalDependencies?: Record<string, string>;
-  } | undefined;
+  const pkg = readPackageJson(root);
   if (!pkg) return false;
   return Boolean(pkg.dependencies?.[name] || pkg.devDependencies?.[name] || pkg.optionalDependencies?.[name]);
 }
@@ -386,8 +419,8 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
       ? undefined
       : enabledLibraries(read.options)?.enabled;
 
-  // Auto-shim `expo-crypto` onto fast C++ `react-native-quick-crypto` unless the app explicitly declares `expo-crypto` in its own `package.json`.
-  const expoCryptoShim = options.expoCrypto === true || (options.expoCrypto !== false && !hasDeclaredDependency(root, "expo-crypto"));
+  // Auto-shim `expo-crypto` onto C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
+  const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
 
   const stubbedPackages = options.stubbedPackages ?? [];
 
@@ -400,7 +433,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     runes: options.runes ?? true,
     async: options.async ?? false,
     css: options.css,
-    continuousCorners: options.continuousCorners === true,
+    continuousCorners: options.continuousCorners ?? false,
     libraries,
     pushOff,
     lowerPackages: options.lowerPackages ?? [],

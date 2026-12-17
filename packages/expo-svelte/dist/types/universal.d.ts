@@ -1,6 +1,6 @@
 /**
- * `expo-svelte/universal` (`#164`): the cross-platform reactive primitives that run identically on
- * native (iOS & Android) and web (SvelteKit SSR + browser via `.web.*` resolution with zero React Native imports).
+ * `expo-svelte/universal`: cross-platform reactive primitives that run on native (iOS & Android)
+ * and web (SvelteKit SSR + browser via `.web.*` resolution with zero React Native imports).
  */
 export { default as List } from "./components/List.svelte";
 export { default as Portal } from "./components/Portal.svelte";

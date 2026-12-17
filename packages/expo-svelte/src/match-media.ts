@@ -8,8 +8,6 @@ import { accessibilityInfo, AccessibilitySetting, MediaEventSource, reducedMotio
  * listeners when the answer flips. What a query reads is in `media-query.ts`; this file is where the device's state comes from and where the listening happens.
  */
 
-const reducedMotion = reducedMotionSetting;
-
 // iOS's Increase Contrast ("darker system colors") and Android's high contrast text are the two contrast settings React Native exposes; they are `prefers-contrast: more`.
 const highContrast = new AccessibilitySetting(
   () => (Platform.OS === "android" ? accessibilityInfo()?.isHighTextContrastEnabled() : accessibilityInfo()?.isDarkerSystemColorsEnabled()) ?? Promise.resolve(false),
@@ -43,14 +41,14 @@ const sources: Record<MediaSource, MediaEventSource> = {
       unsubOverride();
     };
   }),
-  motion: reducedMotion.source,
+  motion: reducedMotionSetting.source,
   contrast: highContrast.source,
   inverted: invertedColors.source,
   transparency: reducedTransparency.source,
 };
 
 /** The settings a query may read, by source: one is asked about when a list for a query that reads it is made. */
-const settings: Partial<Record<MediaSource, AccessibilitySetting>> = { motion: reducedMotion, contrast: highContrast, inverted: invertedColors, transparency: reducedTransparency };
+const settings: Partial<Record<MediaSource, AccessibilitySetting>> = { motion: reducedMotionSetting, contrast: highContrast, inverted: invertedColors, transparency: reducedTransparency };
 
 /** The device's state, read when a query asks for a field and not before. The window's `scale` is `PixelRatio.get()`: that reads it from `Dimensions`, as does the screen's size. */
 const state: MediaState = {
@@ -75,7 +73,7 @@ const state: MediaState = {
     return Appearance.getColorScheme() === "dark" ? "dark" : "light";
   },
   get reducedMotion() {
-    return reducedMotion.read();
+    return reducedMotionSetting.read();
   },
   get highContrast() {
     return highContrast.read();

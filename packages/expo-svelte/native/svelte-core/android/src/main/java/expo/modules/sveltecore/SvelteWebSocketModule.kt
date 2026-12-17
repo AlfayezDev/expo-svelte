@@ -16,7 +16,7 @@ internal data class NativeWebSocketOptionsRecord(
   @Field val maxMessageSize: Int = WebSocketRules.DEFAULT_MAX_MESSAGE_SIZE
 ) : Record
 
-/** One native WebSocket connection (`SharedObject`); GC release automatically cancels any abandoned socket. */
+/** One native WebSocket connection (`SharedObject`); GC release cancels any abandoned socket. */
 internal class NativeSocket(val managed: ManagedSocket) : SharedObject() {
   override fun sharedObjectDidRelease() {
     managed.release()
@@ -24,7 +24,7 @@ internal class NativeSocket(val managed: ManagedSocket) : SharedObject() {
 }
 
 /**
- * `SvelteWebSocket`: native zero-copy binary WebSocket module on Android (`#167`, sibling to `SvelteFetchModule`).
+ * `SvelteWebSocket`: native zero-copy binary WebSocket module on Android (sibling to `SvelteFetchModule`).
  *
  * Uses React Native's shared OkHttpClient (derived with `followRedirects(false)` and `readTimeout(0)`) and transfers
  * binary frames directly as `TypedArray` / `ByteArray` across JSI with zero Base64 encoding.

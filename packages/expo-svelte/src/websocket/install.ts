@@ -1,13 +1,10 @@
 import { optionalNative } from "./module.ts";
 
 /**
- * Lazy resolver called by `src/polyfills.ts` on the first read of `globalThis.WebSocket` (`#167`).
- *
- * Uses Expo Svelte's native zero-copy binary `SvelteWebSocket` when the app binary includes the `SvelteWebSocket`
- * Expo module, and falls back seamlessly to React Native's built-in `WebSocket` when unlinked — zero startup cost
- * when `WebSocket` is never accessed.
+ * Lazy resolver called by `src/polyfills.ts` on the first read of `globalThis.WebSocket`.
+ * Uses `SvelteWebSocket` when the native `SvelteWebSocket` module is linked, else React Native's built-in `WebSocket`.
  */
-let resolved: unknown | undefined;
+let resolved: unknown;
 
 export function resolveGlobal(previous: PropertyDescriptor | undefined): unknown {
   if (resolved === undefined) {

@@ -34,7 +34,7 @@
     handle?.measureInWindow((_x, y, _width, height) => {
       const avoiding = untrack(() => applied);
       // The height the view has when nothing is taken off it: the one measured while it is not avoiding the keyboard, so a view resized while the keyboard is closed
-      // (the window, a split screen) shrinks from its new height the next time the keyboard opens, not from the first one it had (#117).
+      // (the window, a split screen) shrinks from its new height the next time the keyboard opens, not from the first one it had.
       if (!untrack(() => initialHeight) || avoiding === 0) initialHeight = height;
       const changed = !frame || frame.y !== y || frame.height !== height;
       if (changed) frame = { y, height };

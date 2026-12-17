@@ -24,7 +24,7 @@ export type Check = {
 };
 
 export type Context = {
-  /** The app's directory: where its package.json, node_modules, Metro and Expo configs are. */
+  /** The app's directory: where its package.json, node_modules, Vite and Expo configs are. */
   appRoot: string;
   /** The library's directory: its package.json (the peers) and its `patches/`. */
   packageRoot: string;
@@ -123,7 +123,7 @@ function peerDependencies(context: Context, peers: Record<string, unknown>, opti
 /**
  * What `polyfills.ts` imports from `expo` by path: `expo/src/winter`, Expo's WinterCG runtime (a standard `URL` and `URLSearchParams`, `fetch`, `TextDecoder`, ...). The router builds
  * every location as a `SvelteURL`, which React Native's own `URL` cannot construct, so without the runtime an app starts blank with `TypeError: undefined is not a function`. `expo`'s
- * `exports` map serves that path from `build/winter` (the sources here under the `expo-source` condition), and the package ships both; Metro picks `runtime.native` on a device.
+ * `exports` map serves that path from `build/winter` (the sources here under the `expo-source` condition), and the package ships both; the native bundler picks `runtime.native` on a device.
  */
 const EXPO_RUNTIME_FILES = ["src/winter/index.ts", "src/winter/runtime.native.ts"] as const;
 

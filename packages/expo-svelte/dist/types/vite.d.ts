@@ -12,7 +12,7 @@ export type ExpoSvelteViteOptions = {
     platform?: "android" | "ios";
     /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
     css?: string;
-    /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+    /** Emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
     continuousCorners?: boolean;
     /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
     variant?: string;
@@ -24,11 +24,11 @@ export type ExpoSvelteViteOptions = {
     stubbedDirectories?: readonly string[];
     /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
     lowerPackages?: readonly string[];
-    /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>` (`#162`). */
+    /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>`. */
     rasterizeSvgPackages?: readonly string[];
     /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
     rasterizeIconSize?: number;
-    /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"` (`#165`). */
+    /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"`. */
     htmlImage?: "native" | "expo-image";
     /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
     liveDirection?: boolean | "auto";
@@ -57,4 +57,11 @@ export type ExpoSvelteViteOptions = {
 export declare function installKitMobileRouteFilter(): void;
 /** Skips SvelteKit's `sveltekit:warnings` preprocessor on `*.mobile.svelte` files without patching `@sveltejs/kit`. */
 export declare function patchSvelteKitWarningPreprocessor(plugins: ResolvedConfig["plugins"]): void;
+/**
+ * Vite plugin for `expo-svelte`.
+ *
+ * Runs as a peer plugin alongside `tailwindcss()` and `sveltekit()` (`plugins: [tailwindcss(), sveltekit(), expoSvelte()]`)
+ * with no `mode === "native"` branching or `metro.config.*`, and supports `expoSvelte({ kit })` and
+ * `expoSvelte({ target: "native", platform })`.
+ */
 export declare function expoSvelte(options?: ExpoSvelteViteOptions): PluginOption;
