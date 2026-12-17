@@ -6,9 +6,10 @@
   import ScrollView from "./ScrollView.svelte";
   import { Platform } from "../fabric/deps-rn.ts";
   import type { GestureProps } from "../gestures/types.ts";
-  import { assignRecycleSlots, computeOverscanSplit, type RecycleSlot } from "../list-window.ts";
+  import { assignRecycleSlots, computeOverscanSplit, computeViewportHoldBounds, type RecycleSlot } from "../list-window.ts";
+  import { clearNativeViewportHold, setNativeViewportHold } from "../viewport-hold.ts";
 
-  type Scroller = { dispatchCommand(name: string, args: unknown[]): void };
+  type Scroller = { readonly tag?: number; dispatchCommand(name: string, args: unknown[]): void };
   type ViewToken<Item> = { item: Item; key: string | number; index: number; isViewable: boolean };
 
   let {
@@ -27,6 +28,7 @@
     initialScrollIndex,
     maintainVisibleContentPosition,
     recycle = false,
+    preventBlankFrames,
     itemType,
     onEndReached,
     onEndReachedThreshold = 0.5,
@@ -67,6 +69,8 @@
     maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
     /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
     recycle?: boolean;
+    /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings (#169). Defaults to `true` when `recycle` is enabled. */
+    preventBlankFrames?: boolean;
     /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type, avoiding cross-type subtree teardown. */
     itemType?: (item: T, index: number) => string | number;
     onEndReached?: () => void;
@@ -195,12 +199,16 @@
   let overscanFrom = $state(false);
   const filled = $derived(count > 0);
   const reach = $derived(overscanFrom ? overscan : 0);
-  /** Velocity-derived travel direction (`1` forward, `-1` backward, `0` idle) for directional fling prefetch. */
+  /** Velocity-derived travel direction (`1` forward, `-1` backward, `0` idle) and speed (dp/ms) for directional fling prefetch. */
   let travelDir = $state<-1 | 0 | 1>(0);
+  let travelVelocity = $state(0);
   let lastScrollSample = 0;
   let lastScrollAt = 0;
   let dirResetTimer: ReturnType<typeof setTimeout> | undefined;
-  const overscanSplit = $derived(computeOverscanSplit(reach, travelDir));
+  const overscanSplit = $derived(computeOverscanSplit(reach, travelDir, travelVelocity));
+  const holdEnabled = $derived(preventBlankFrames ?? recycle);
+  let holdGeneration = 0;
+  let lastHoldKey = "";
   $effect(() => {
     if (!filled) { overscanFrom = false; return; }
     if (overscanFrom) return;
@@ -401,9 +409,43 @@
       if (changed.length) handler({ viewableItems: [...now.values()], changed });
     }, 50);
   }
-  onDestroy(() => { clearTimeout(viewableTimer); clearTimeout(frame); clearTimeout(fallback); clearTimeout(dirResetTimer); });
+  onDestroy(() => {
+    clearTimeout(viewableTimer); clearTimeout(frame); clearTimeout(fallback); clearTimeout(dirResetTimer);
+    if (scroller?.tag) clearNativeViewportHold(scroller.tag);
+  });
   // Re-evaluate once heights or items change under a stationary viewport.
   $effect(() => { void layout; void count; untrack(scheduleViewable); });
+  // Push committed window bounds to native ScrollView viewport-hold after each window/layout commit (#169).
+  $effect(() => {
+    const enabled = holdEnabled;
+    const tag = scroller?.tag ?? 0;
+    const isHoriz = horizontal;
+    const bounds = computeViewportHoldBounds({
+      enabled,
+      waiting,
+      count,
+      viewport,
+      reach,
+      headerSize,
+      first,
+      last,
+      firstOffset: count > 0 ? layout.offsetOf(first) : 0,
+      lastEndOffset: count > 0 && last >= first ? layout.offsetOf(last) + sizeAt(last) : 0,
+    });
+    if (tag <= 0) return;
+    if (!bounds.active) {
+      if (lastHoldKey !== "") {
+        lastHoldKey = "";
+        clearNativeViewportHold(tag);
+      }
+      return;
+    }
+    const key = `${tag}:${Math.round(bounds.minOffsetDp)}:${Math.round(bounds.maxOffsetDp)}:${isHoriz ? 1 : 0}`;
+    if (key === lastHoldKey) return;
+    lastHoldKey = key;
+    holdGeneration++;
+    setNativeViewportHold(tag, bounds.minOffsetDp, bounds.maxOffsetDp, holdGeneration, isHoriz);
+  });
 
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentOffset } = event.nativeEvent;
@@ -413,13 +455,16 @@
       const dt = nowMs - lastScrollAt;
       const delta = nextPos - lastScrollSample;
       // Bias overscan ahead of travel only during sustained fast flings (>= 0.6 dp/ms) so stationary/step scrolling stays symmetric.
-      if (dt > 0 && dt < 120 && Math.abs(delta) / dt >= 0.6) {
+      const speed = dt > 0 ? Math.abs(delta) / dt : 0;
+      if (dt > 0 && dt < 120 && speed >= 0.6) {
         const nextDir: -1 | 1 = delta > 0 ? 1 : -1;
         if (travelDir !== nextDir) travelDir = nextDir;
+        travelVelocity = speed;
         clearTimeout(dirResetTimer);
-        dirResetTimer = setTimeout(() => { travelDir = 0; }, 180);
+        dirResetTimer = setTimeout(() => { travelDir = 0; travelVelocity = 0; }, 180);
       } else if (dt >= 120 && travelDir !== 0) {
         travelDir = 0;
+        travelVelocity = 0;
       }
     }
     lastScrollSample = nextPos;
@@ -583,6 +628,10 @@
     send();
   }
   function scrollTo(position: number, animated: boolean) {
+    if (scroller?.tag) {
+      lastHoldKey = "";
+      clearNativeViewportHold(scroller.tag);
+    }
     const x = horizontal ? position : 0;
     const y = horizontal ? 0 : position;
     scroller?.dispatchCommand("scrollTo", [x, y, animated]);

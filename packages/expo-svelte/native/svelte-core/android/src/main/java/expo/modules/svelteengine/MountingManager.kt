@@ -337,6 +337,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     class AnimStart(val spec: AnimTrackSpec) : Transaction()
     class AnimCancel(val id: Int, val tag: Int) : Transaction()
     class ArmFlip(val tag: Int, val durationMs: Float, val easing: Int) : Transaction()
+    class ViewportHold(val tag: Int, val minDp: Float, val maxDp: Float, val generation: Int, val timeoutMs: Int, val clear: Boolean) : Transaction()
   }
 
   /** The transactions in the order Fabric pulled them, whichever thread pulled each (SPEC.md, "Transaction order"). */
@@ -351,6 +352,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         is Transaction.AnimStart -> animator.start(it.spec)
         is Transaction.AnimCancel -> animator.cancel(it.id, it.tag)
         is Transaction.ArmFlip -> animator.armFlip(it.tag, it.durationMs, it.easing)
+        is Transaction.ViewportHold -> applyViewportHold(it)
       }
     },
   )
@@ -368,6 +370,22 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Arms or disarms single-commit native FLIP on [tag] in causal order. Any thread. */
   fun submitArmFlip(tag: Int, durationMs: Float, easing: Int) {
     transactions.submit(Transaction.ArmFlip(tag, durationMs, easing))
+  }
+
+  /** Queues a `<List>` viewport-hold range update in strict causal order behind the Fabric mount that attaches the rows (#169). Any thread. */
+  fun submitViewportHold(tag: Int, minDp: Float, maxDp: Float, generation: Int, timeoutMs: Int, clear: Boolean = false) {
+    transactions.submit(Transaction.ViewportHold(tag, minDp, maxDp, generation, timeoutMs, clear))
+  }
+
+  private fun applyViewportHold(tx: Transaction.ViewportHold) {
+    val view = registry.get(tx.tag) ?: return
+    val bridge = when (view) {
+      is EngineScroll -> view.bridge
+      is EngineHScroll -> view.bridge
+      else -> return
+    }
+    if (tx.clear) bridge.clearViewportHold()
+    else bridge.setViewportHold(tx.minDp, tx.maxDp, tx.generation, tx.timeoutMs)
   }
 
   /**

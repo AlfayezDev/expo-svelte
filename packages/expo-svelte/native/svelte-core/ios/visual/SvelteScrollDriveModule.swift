@@ -30,6 +30,21 @@ public final class SvelteScrollDriveModule: Module {
       return true
     }
 
+    // Native `<List>` viewport-hold bounds on iOS `UIScrollView` (#169): bounded clamp with fail-safe timeout.
+    Function("setViewportHold") { (scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int, horizontal: Bool) -> Bool in
+      DispatchQueue.main.async {
+        self.driver?.setViewportHold(scrollTag: scrollTag, minPt: minPt, maxPt: maxPt, generation: generation, timeoutMs: timeoutMs, horizontal: horizontal)
+      }
+      return true
+    }
+
+    Function("clearViewportHold") { (scrollTag: Int) -> Bool in
+      DispatchQueue.main.async {
+        self.driver?.clearViewportHold(scrollTag: scrollTag)
+      }
+      return true
+    }
+
     OnDestroy {
       DispatchQueue.main.async {
         self.driver?.clear()
@@ -59,8 +74,21 @@ private final class ScrollDriver {
     let thresholdState = SvelteScrollDriveRules.ThresholdState()
   }
 
+  private final class HoldEntry {
+    var active = false
+    var minPt: Double = -1
+    var maxPt: Double = -1
+    var generation = 0
+    var timeoutSec: TimeInterval = 0.048
+    var horizontal = false
+    var holdStartedAt: TimeInterval = 0
+    var clampedEdge = 0 // -1 min, +1 max, 0 unclamped
+  }
+
   private let onThreshold: (Int, Int, Int, Bool) -> Void
   private var bindings: [Int: [Binding]] = [:]
+  private var holds: [Int: HoldEntry] = [:]
+  private var clampingTags = Set<Int>()
   private var observations: [Int: NSKeyValueObservation] = [:]
 
   init(onThreshold: @escaping (Int, Int, Int, Bool) -> Void) {
@@ -85,10 +113,48 @@ private final class ScrollDriver {
     }
   }
 
+  func setViewportHold(scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int, horizontal: Bool) {
+    let entry = holds[scrollTag] ?? HoldEntry()
+    if generation < entry.generation { return }
+    let prevMin = entry.minPt
+    let prevMax = entry.maxPt
+    let widened: Bool
+    if entry.clampedEdge == -1 {
+      widened = !(minPt.isFinite && minPt >= 0) || (prevMin.isFinite && prevMin >= 0 && minPt < prevMin)
+    } else if entry.clampedEdge == 1 {
+      widened = !(maxPt.isFinite && maxPt >= 0) || (prevMax.isFinite && prevMax >= 0 && maxPt > prevMax)
+    } else {
+      widened = true
+    }
+    entry.generation = generation
+    entry.minPt = minPt
+    entry.maxPt = maxPt
+    entry.horizontal = horizontal
+    entry.timeoutSec = min(0.080, max(0.016, Double(timeoutMs) / 1000.0))
+    if widened {
+      entry.holdStartedAt = 0
+      entry.clampedEdge = 0
+    }
+    let hasMin = minPt.isFinite && minPt >= 0
+    let hasMax = maxPt.isFinite && maxPt >= 0
+    entry.active = (hasMin || hasMax) && !(hasMin && hasMax && minPt > maxPt)
+    holds[scrollTag] = entry
+    if entry.active { ensureObserving(scrollTag: scrollTag) }
+  }
+
+  func clearViewportHold(scrollTag: Int) {
+    holds.removeValue(forKey: scrollTag)
+    if bindings[scrollTag]?.isEmpty ?? true {
+      observations.removeValue(forKey: scrollTag)?.invalidate()
+    }
+  }
+
   func clear() {
     observations.values.forEach { $0.invalidate() }
     observations.removeAll()
     bindings.removeAll()
+    holds.removeAll()
+    clampingTags.removeAll()
   }
 
   private func unbind(scrollTag: Int, targetTag: Int, id: Int) {
@@ -96,7 +162,9 @@ private final class ScrollDriver {
     list.removeAll { (targetTag <= 0 || $0.targetTag == targetTag) && (id < 0 || $0.id == id) }
     if list.isEmpty {
       bindings.removeValue(forKey: scrollTag)
-      observations.removeValue(forKey: scrollTag)?.invalidate()
+      if holds[scrollTag]?.active != true {
+        observations.removeValue(forKey: scrollTag)?.invalidate()
+      }
     } else {
       bindings[scrollTag] = list
     }
@@ -111,10 +179,41 @@ private final class ScrollDriver {
   private func ensureObserving(scrollTag: Int) {
     if observations[scrollTag] != nil { return }
     guard let sv = findScrollView(tag: scrollTag) else { return }
-    observations[scrollTag] = sv.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
-      guard let pt = change.newValue else { return }
-      self?.evaluate(scrollTag: scrollTag, offset: pt)
+    observations[scrollTag] = sv.observe(\.contentOffset, options: [.new]) { [weak self, weak sv] _, change in
+      guard let self = self, let pt = change.newValue else { return }
+      if let sv = sv { self.enforceHold(scrollTag: scrollTag, sv: sv, offset: pt) }
+      self.evaluate(scrollTag: scrollTag, offset: sv?.contentOffset ?? pt)
     }
+  }
+
+  private func enforceHold(scrollTag: Int, sv: UIScrollView, offset: CGPoint) {
+    guard !clampingTags.contains(scrollTag), let hold = holds[scrollTag], hold.active else { return }
+    let desired = Double(hold.horizontal ? offset.x : offset.y)
+    var bounded = desired
+    if hold.minPt.isFinite && hold.minPt >= 0 && bounded < hold.minPt { bounded = hold.minPt }
+    if hold.maxPt.isFinite && hold.maxPt >= 0 && bounded > hold.maxPt { bounded = hold.maxPt }
+    if bounded == desired {
+      hold.holdStartedAt = 0
+      hold.clampedEdge = 0
+      return
+    }
+    let edge = desired < bounded ? -1 : 1
+    let now = CACurrentMediaTime()
+    if hold.holdStartedAt == 0 {
+      hold.holdStartedAt = now
+      hold.clampedEdge = edge
+    } else if now - hold.holdStartedAt >= hold.timeoutSec {
+      hold.active = false
+      hold.holdStartedAt = 0
+      hold.clampedEdge = 0
+      return
+    } else {
+      hold.clampedEdge = edge
+    }
+    clampingTags.insert(scrollTag)
+    defer { clampingTags.remove(scrollTag) }
+    let clampedPt = hold.horizontal ? CGPoint(x: CGFloat(bounded), y: offset.y) : CGPoint(x: offset.x, y: CGFloat(bounded))
+    sv.setContentOffset(clampedPt, animated: false)
   }
 
   private func evaluate(scrollTag: Int, offset: CGPoint) {

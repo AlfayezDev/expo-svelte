@@ -209,6 +209,19 @@ class SvelteEngineModule : Module() {
       true
     }
 
+    // Native `<List>` viewport-hold bounds queued in causal TransactionOrder behind the Fabric mount that creates the rows (#169).
+    Function("setViewportHold") { scrollTag: Int, minDp: Double, maxDp: Double, generation: Int, timeoutMs: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.submitViewportHold(scrollTag, minDp.toFloat(), maxDp.toFloat(), generation, timeoutMs, clear = false)
+      true
+    }
+
+    Function("clearViewportHold") { scrollTag: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.submitViewportHold(scrollTag, -1f, -1f, 0, 0, clear = true)
+      true
+    }
+
     // Starts a UI-thread paint-only animation on `EngineAnimator` in causal transaction order (zero Reanimated startup, zero Fabric clone).
     // Packed into 5 positional arguments (Expo Modules DSL max arity is 8):
     //   timing = [delayMs, durationMs], meta = [fill, easing, trackMask, frames],

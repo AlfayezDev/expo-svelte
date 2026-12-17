@@ -5,6 +5,9 @@
  */
 
 export const MAX_DIRECTIONAL_MULTIPLIER = 1.5;
+/** High-velocity fling threshold (dp/ms) that biases overscan even further ahead of travel (#169). */
+export const FAST_FLING_VELOCITY_DP_MS = 1.8;
+export const FAST_FLING_MULTIPLIER = 1.85;
 
 export type OverscanSplit = {
   readonly before: number;
@@ -16,14 +19,63 @@ export type OverscanSplit = {
  * of rapid travel (`dir`: +1 scrolling toward higher indices, -1 toward lower indices, 0 idle).
  * Preserves total overscan count (`before + after <= 2 * overscan`) and returns exact symmetric
  * `[overscan, overscan]` when idle (`dir === 0`) or `overscan <= 1`.
+ * When `velocityDpMs >= FAST_FLING_VELOCITY_DP_MS`, shifts even more of the overscan budget
+ * ahead of travel so native viewport-hold rarely has to trigger during fast flings.
  */
-export function computeOverscanSplit(overscan: number, dir: -1 | 0 | 1): OverscanSplit {
+export function computeOverscanSplit(overscan: number, dir: -1 | 0 | 1, velocityDpMs = 0): OverscanSplit {
   const reach = Math.max(0, Math.floor(overscan));
   if (reach <= 1 || dir === 0) return { before: reach, after: reach };
   const total = reach * 2;
-  const lead = Math.min(total - 1, Math.ceil(reach * MAX_DIRECTIONAL_MULTIPLIER));
+  const multiplier = velocityDpMs >= FAST_FLING_VELOCITY_DP_MS ? FAST_FLING_MULTIPLIER : MAX_DIRECTIONAL_MULTIPLIER;
+  const lead = Math.min(total - 1, Math.ceil(reach * multiplier));
   const trail = Math.max(1, total - lead);
   return dir > 0 ? { before: trail, after: lead } : { before: lead, after: trail };
+}
+
+export type ViewportHoldBounds =
+  | { readonly active: false }
+  | {
+    readonly active: true;
+    /** Minimum allowed scroll offset in dp, or `-1` when unbounded at the start edge (`first === 0`). */
+    readonly minOffsetDp: number;
+    /** Maximum allowed scroll offset in dp, or `-1` when unbounded at the end edge (`last >= count - 1`). */
+    readonly maxOffsetDp: number;
+  };
+
+export type ViewportHoldInput = {
+  readonly enabled: boolean;
+  readonly waiting: boolean;
+  readonly count: number;
+  readonly viewport: number;
+  readonly reach: number;
+  readonly headerSize: number;
+  readonly first: number;
+  readonly last: number;
+  readonly firstOffset: number;
+  readonly lastEndOffset: number;
+};
+
+/**
+ * Computes the safe native `ScrollView` viewport-hold range `[minOffsetDp, maxOffsetDp]` for the
+ * currently committed row window `[first, last]` (#169).
+ *
+ * Returns `{ active: false }` whenever holding could self-deadlock or isn't needed:
+ * - disabled, waiting for `initialScrollIndex`, empty list, unmeasured viewport, or `reach === 0` (initial 4-rAF warmup).
+ * - both ends of the list are already mounted (`first === 0 && last >= count - 1`).
+ */
+export function computeViewportHoldBounds(input: ViewportHoldInput): ViewportHoldBounds {
+  if (!input.enabled || input.waiting || input.count <= 0 || input.viewport <= 0 || input.reach <= 0 || input.last < input.first) {
+    return { active: false };
+  }
+  const atStart = input.first <= 0;
+  const atEnd = input.last >= input.count - 1;
+  if (atStart && atEnd) return { active: false };
+  const minOffsetDp = atStart ? -1 : Math.max(0, input.headerSize + input.firstOffset);
+  const maxOffsetDp = atEnd ? -1 : Math.max(0, input.headerSize + input.lastEndOffset - input.viewport);
+  if (minOffsetDp >= 0 && maxOffsetDp >= 0 && minOffsetDp > maxOffsetDp) {
+    return { active: false };
+  }
+  return { active: true, minOffsetDp, maxOffsetDp };
 }
 
 export type RecycleSlot = {

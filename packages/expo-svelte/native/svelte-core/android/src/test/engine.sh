@@ -222,3 +222,8 @@ java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChrom
 kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/SheetVelocity.kt" \
   "$here/kotlin/expo/modules/svelteengine/SheetVelocityCheck.kt" -include-runtime -d "$work/sheet-velocity-check.jar"
 java -cp "$work/sheet-velocity-check.jar" expo.modules.svelteengine.SheetVelocityCheckKt "$views/EngineSheet.kt"
+
+# Native ScrollView viewport-hold state machine, bounded timeout DST, and wiring pins (#169).
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ViewportHoldRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/ViewportHoldRulesCheck.kt" -include-runtime -d "$work/viewport-hold-check.jar"
+java -cp "$work/viewport-hold-check.jar" expo.modules.svelteengine.ViewportHoldRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
