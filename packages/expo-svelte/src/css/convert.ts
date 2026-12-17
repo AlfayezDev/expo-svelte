@@ -182,9 +182,9 @@ function inlineSupports(items: Item[]): Item[] {
 /** At-rules with no class selectors inside: skipped without a word. */
 const SILENT_AT_RULES = new Set(["property", "keyframes", "font-face", "import", "charset", "namespace", "page", "counter-style", "font-palette-values", "font-feature-values", "view-transition"]);
 
-/** Tailwind v4 ring custom properties that compose with `ring-*` via `ring:*` runtime slots instead of being dropped. */
-const RING_CUSTOM_PROPS = new Set(["--tw-ring-color", "--tw-ring-inset", "--tw-ring-offset-width", "--tw-ring-offset-color"]);
-const RING_AUX_PROPS = new Set(["--tw-ring-offset-shadow"]);
+/** Tailwind v4 ring & filter custom properties that compose via runtime slots instead of being dropped. */
+const COMPOSABLE_CUSTOM_PROPS = new Set(["--tw-ring-color", "--tw-ring-inset", "--tw-ring-offset-width", "--tw-ring-offset-color", "--tw-drop-shadow-color"]);
+const COMPOSABLE_AUX_PROPS = new Set(["--tw-ring-offset-shadow", "--tw-drop-shadow", "--tw-drop-shadow-alpha", "--tw-drop-shadow-size"]);
 
 /** Radius style keys that opt into iOS `borderCurve: "continuous"` when `continuousCorners: true` is configured. */
 const RADIUS_KEY_RE = /^border.*Radius$/;
@@ -467,15 +467,15 @@ class Converter {
     // which a table cannot compose, except Tailwind v4's `ring-*` modifiers (`--tw-ring-color`, `--tw-ring-inset`, `--tw-ring-offset-*`),
     // which map directly onto composable `ring:*` slots resolved alongside `boxShadow` at runtime.
     if (items.length > 0 && items.every((item) => item.kind === "decl" && item.property.startsWith("--"))) {
-      const ringByProp = new Map<string, Declaration>();
+      const composableByProp = new Map<string, Declaration>();
       const otherProps = new Set<string>();
       for (const item of items) {
         const decl = item as Declaration;
-        if (RING_CUSTOM_PROPS.has(decl.property)) ringByProp.set(decl.property, decl);
-        else if (!RING_AUX_PROPS.has(decl.property)) otherProps.add(decl.property);
+        if (COMPOSABLE_CUSTOM_PROPS.has(decl.property)) composableByProp.set(decl.property, decl);
+        else if (!COMPOSABLE_AUX_PROPS.has(decl.property)) otherProps.add(decl.property);
       }
-      if (ringByProp.size > 0) {
-        this.emitDeclarations(className, [...ringByProp.values()], ctx, own);
+      if (composableByProp.size > 0) {
+        this.emitDeclarations(className, [...composableByProp.values()], ctx, own);
         if (otherProps.size > 0) {
           this.report(className, [...otherProps].join(", "), "sets only custom properties, which another class's declaration would read; a class table does not compose classes");
         }

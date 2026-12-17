@@ -13,6 +13,8 @@ class StyleRecords {
   var touched = false
   /** Record 140 as it came: [SHADOW_INTS] ints per layer, null when the view has no shadow. */
   var shadows: IntArray? = null
+  /** Record 143 as it came: [FILTER_INTS] ints per op, null when the view has no CSS filter. */
+  var filters: IntArray? = null
   /** Record 141 came: the sides do not all have one colour, or the border is not solid. */
   var hasSides = false
   /** 0 solid, 1 dashed, 2 dotted. */
@@ -28,6 +30,7 @@ class StyleRecords {
   fun reset() {
     touched = false
     shadows = null
+    filters = null
     hasSides = false; borderStyle = 0; sideMask = 0
     sideColors.fill(0)
     originXUnit = 0; originX = 0f; originYUnit = 0; originY = 0f
@@ -35,10 +38,11 @@ class StyleRecords {
 
   /** Nothing set: the view has none of these styles. */
   val isEmpty: Boolean
-    get() = shadows == null && !hasSides && originXUnit == 0 && originYUnit == 0
+    get() = shadows == null && filters == null && !hasSides && originXUnit == 0 && originYUnit == 0
 
   fun copyFrom(other: StyleRecords) {
     shadows = other.shadows
+    filters = other.filters
     hasSides = other.hasSides; borderStyle = other.borderStyle; sideMask = other.sideMask
     other.sideColors.copyInto(sideColors)
     originXUnit = other.originXUnit; originX = other.originX; originYUnit = other.originYUnit; originY = other.originY
@@ -65,6 +69,11 @@ class StyleRecords {
         originYUnit = ops[i + 2]; originY = Float.fromBits(ops[i + 3])
         i += 4
       }
+      FILTER -> {
+        val n = ops[i++]
+        filters = ops.copyOfRange(i, i + n * FILTER_INTS)
+        i += n * FILTER_INTS
+      }
       else -> throw IllegalStateException("SvelteEngine: unknown style record $id")
     }
     return i
@@ -74,6 +83,18 @@ class StyleRecords {
     const val BOX_SHADOW = 140
     const val BORDER_SIDES = 141
     const val TRANSFORM_ORIGIN = 142
+    const val FILTER = 143
     const val SHADOW_INTS = 6
+    const val FILTER_INTS = 5
+    const val FILTER_BLUR = 0
+    const val FILTER_BRIGHTNESS = 1
+    const val FILTER_CONTRAST = 2
+    const val FILTER_GRAYSCALE = 3
+    const val FILTER_HUE_ROTATE = 4
+    const val FILTER_INVERT = 5
+    const val FILTER_OPACITY = 6
+    const val FILTER_SATURATE = 7
+    const val FILTER_SEPIA = 8
+    const val FILTER_DROP_SHADOW = 9
   }
 }

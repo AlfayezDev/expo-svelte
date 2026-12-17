@@ -217,6 +217,38 @@ void encodeCommon(Records &r, const ShadowView &view, float scale) {
     stylewire::encodeShadows(style, shadows.data(), static_cast<int32_t>(shadows.size()));
   }
 
+  // `filter`: CSS filter chain (`blur`, `brightness`, `contrast`, `grayscale`, `hueRotate`, `invert`, `opacity`, `saturate`, `sepia`, `dropShadow`).
+  if (!p.filter.empty()) {
+    std::vector<stylewire::FilterItem> filters;
+    filters.reserve(p.filter.size());
+    for (const auto &fn : p.filter) {
+      stylewire::FilterItem item;
+      switch (fn.type) {
+        case FilterType::Blur: item.op = stylewire::kFilterBlur; break;
+        case FilterType::Brightness: item.op = stylewire::kFilterBrightness; break;
+        case FilterType::Contrast: item.op = stylewire::kFilterContrast; break;
+        case FilterType::Grayscale: item.op = stylewire::kFilterGrayscale; break;
+        case FilterType::HueRotate: item.op = stylewire::kFilterHueRotate; break;
+        case FilterType::Invert: item.op = stylewire::kFilterInvert; break;
+        case FilterType::Opacity: item.op = stylewire::kFilterOpacity; break;
+        case FilterType::Saturate: item.op = stylewire::kFilterSaturate; break;
+        case FilterType::Sepia: item.op = stylewire::kFilterSepia; break;
+        case FilterType::DropShadow: item.op = stylewire::kFilterDropShadow; break;
+      }
+      if (std::holds_alternative<Float>(fn.parameters)) {
+        item.a = sanitize(static_cast<float>(std::get<Float>(fn.parameters)));
+      } else if (std::holds_alternative<DropShadowParams>(fn.parameters)) {
+        const auto &ds = std::get<DropShadowParams>(fn.parameters);
+        item.a = sanitize(static_cast<float>(ds.offsetX));
+        item.b = sanitize(static_cast<float>(ds.offsetY));
+        item.c = sanitize(static_cast<float>(ds.standardDeviation));
+        item.color = ds.color ? colorInt(ds.color) : stylewire::kBlack;
+      }
+      filters.push_back(item);
+    }
+    stylewire::encodeFilters(style, filters.data(), static_cast<int32_t>(filters.size()));
+  }
+
   r.begin(kOverflow);
   b.putInt(p.getClipsContentToBounds() ? 1 : 0);
 

@@ -6,7 +6,7 @@
  */
 import { colorAlpha, convertColor } from "./color.ts";
 import { splitTop } from "./parse.ts";
-import { type CssEasingSpec, type DynamicValue, type StyleValue, TRANSFORM_KEYS } from "./table.ts";
+import { FILTER_KEYS, type CssEasingSpec, type DropShadowFilter, type DynamicValue, type FilterEntry, type StyleValue, TRANSFORM_KEYS } from "./table.ts";
 import { clean, evaluate, evaluateLength, type Quantity, soleVar, substituteVars, toAngle, toLength, toNumber, type VarLookup } from "./values.ts";
 
 export type Env = { remPx: number; lookup: VarLookup; inKeyframe?: boolean; hasKeyframe?: (name: string) => boolean };
@@ -603,6 +603,7 @@ handlers["--tw-ring-inset"] = (d, text) => {
 };
 handlers["--tw-ring-offset-width"] = (d, text) => void d.length("ring:offsetWidth", text);
 handlers["--tw-ring-offset-color"] = (d, text) => void d.color(["ring:offsetColor"], text, { allowCurrentColor: true });
+handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text, { allowCurrentColor: true });
 
 handlers.fill = (d, text) => {
   if (text.trim().toLowerCase() === "none") return d.set("fill", "none");
@@ -683,6 +684,7 @@ const TRANSITION_PROP_MAP: Record<string, readonly string[]> = {
   color: ["color"],
   "background-color": ["backgroundColor"],
   "box-shadow": ["boxShadow"],
+  filter: ["filter"],
   transform: ["transform"],
   translate: ["transform"],
   scale: ["transform"],
@@ -1092,7 +1094,213 @@ const rawHandlers: Record<string, Handler> = {
     // Every layer transparent (`shadow-none` is `0 0 #0000` all the way) is no shadow: the key is taken away.
     d.set("boxShadow", layers.length > 0 ? layers.join(", ") : null);
   },
+  filter(d, rawText) {
+    // Tailwind v4 filter utilities (`blur-*`, `grayscale`, `brightness-*`, `drop-shadow-*`, etc.) emit
+    // `filter: var(--tw-blur, ) var(--tw-brightness, ) ...` while declaring only their own `--tw-*` variable.
+    // Store each filter primitive in its own composable `filter:*` slot so multi-utility chains compose cleanly in `css/runtime.ts`.
+    if (rawText.includes("var(--tw-blur")) {
+      let handledOwn = false;
+      for (const [cssVar, slot] of TW_FILTER_SCALAR_SLOTS) {
+        const def = d.env.lookup(cssVar);
+        if (def?.source !== "own") continue;
+        handledOwn = true;
+        const resolved = substituteVars(def.value, d.env.lookup);
+        if ("error" in resolved) return d.fail(resolved.error);
+        const text = resolved.text.trim();
+        if (text === "") {
+          d.set(slot, null);
+          continue;
+        }
+        const parsed = parseFilterList(d, text);
+        if (parsed === null || parsed.length === 0) return d.fail(`filter ${text} is not supported`);
+        const first = parsed[0] as FilterEntry;
+        const val = Object.values(first)[0];
+        if (typeof val !== "number") return d.fail(`filter ${text} is not supported`);
+        d.set(slot, val);
+      }
+      const dsSizeDef = d.env.lookup("--tw-drop-shadow-size");
+      const dsDef = d.env.lookup("--tw-drop-shadow");
+      if (dsSizeDef?.source === "own" || dsDef?.source === "own") {
+        handledOwn = true;
+        const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef;
+        const resolved = substituteVars(preferred!.value, d.env.lookup);
+        if ("error" in resolved) return d.fail(resolved.error);
+        const text = resolved.text.trim();
+        if (text === "") {
+          d.set("filter:dropShadow", null);
+        } else {
+          const parsed = parseFilterList(d, text);
+          if (parsed === null || parsed.length === 0) return d.fail(`filter ${text} is not supported`);
+          const shadows: DropShadowFilter[] = [];
+          for (const entry of parsed) {
+            if ("dropShadow" in entry) shadows.push(entry.dropShadow);
+          }
+          d.set("filter:dropShadow", shadows.length > 0 ? shadows : null);
+        }
+      }
+      // Bare `.filter` utility sets no own `--tw-*` custom property: keep as a clean no-op instead of failing "empty value".
+      if (handledOwn || rawText.trim().startsWith("var(--tw-")) return;
+    }
+    const resolved = substituteVars(rawText, d.env.lookup);
+    if ("error" in resolved) return d.fail(resolved.error);
+    const text = resolved.text.trim();
+    if (text === "" || text.toLowerCase() === "none") {
+      for (const key of FILTER_KEYS) d.set(key, null);
+      d.set("filter", null);
+      return;
+    }
+    const parsed = parseFilterList(d, text);
+    if (parsed === null || parsed.length === 0) return d.fail(`filter ${text} is not supported`);
+    d.set("filter", parsed);
+  },
 };
+
+const TW_FILTER_SCALAR_SLOTS = [
+  ["--tw-blur", "filter:blur"],
+  ["--tw-brightness", "filter:brightness"],
+  ["--tw-contrast", "filter:contrast"],
+  ["--tw-grayscale", "filter:grayscale"],
+  ["--tw-hue-rotate", "filter:hueRotate"],
+  ["--tw-invert", "filter:invert"],
+  ["--tw-opacity", "filter:opacity"],
+  ["--tw-saturate", "filter:saturate"],
+  ["--tw-sepia", "filter:sepia"],
+] as const;
+
+/** Parses a CSS `filter` function list (handling nested parens like `calc(...)` and `rgb(...)`) into RN `FilterEntry[]`. */
+function parseFilterList(d: Declaration, text: string): FilterEntry[] | null {
+  const list: FilterEntry[] = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    while (i < n && /\s/.test(text[i] as string)) i++;
+    if (i >= n) break;
+    const nameStart = i;
+    while (i < n && /[a-z0-9-]/i.test(text[i] as string)) i++;
+    const fn = text.slice(nameStart, i).toLowerCase();
+    if (!fn || text[i] !== "(") return null;
+    let depth = 0;
+    const argStart = i + 1;
+    for (; i < n; i++) {
+      const ch = text[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    if (depth !== 0) return null;
+    const rawArg = text.slice(argStart, i).trim();
+    i++; // consume ')'
+
+    const entry = parseSingleFilter(d, fn, rawArg);
+    if (entry === null) return null;
+    if (Array.isArray(entry)) list.push(...entry);
+    else list.push(entry);
+  }
+  return list;
+}
+
+function parseFilterAmount(d: Declaration, rawArg: string): number | null {
+  if (rawArg === "") return 1;
+  const q = evaluate(rawArg, d.env.remPx);
+  if ("error" in q) return null;
+  const n = toNumber(q.q, { percent: true });
+  if (!("value" in n) || n.value < 0) return null;
+  return n.value;
+}
+
+function parseAngleDegrees(d: Declaration, rawArg: string): number | null {
+  if (rawArg === "") return 0;
+  const q = evaluate(rawArg, d.env.remPx);
+  if ("error" in q) return null;
+  const a = toAngle(q.q);
+  if (!("value" in a)) return null;
+  const deg = Number(a.value.slice(0, -3));
+  return Number.isFinite(deg) ? deg : null;
+}
+
+function parseSingleFilter(d: Declaration, fn: string, rawArg: string): FilterEntry | FilterEntry[] | null {
+  switch (fn) {
+    case "blur": {
+      if (rawArg === "") return { blur: 0 };
+      const q = evaluate(rawArg, d.env.remPx);
+      if ("error" in q) return null;
+      const len = toLength(q.q, { percent: false });
+      if (!("value" in len) || typeof len.value !== "number" || len.value < 0) return null;
+      return { blur: len.value };
+    }
+    case "brightness": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { brightness: v };
+    }
+    case "contrast": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { contrast: v };
+    }
+    case "grayscale": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { grayscale: Math.min(1, v) };
+    }
+    case "hue-rotate": {
+      const deg = parseAngleDegrees(d, rawArg);
+      return deg === null ? null : { hueRotate: deg };
+    }
+    case "invert": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { invert: Math.min(1, v) };
+    }
+    case "opacity": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { opacity: Math.min(1, v) };
+    }
+    case "saturate": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { saturate: v };
+    }
+    case "sepia": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { sepia: Math.min(1, v) };
+    }
+    case "drop-shadow": {
+      const tokens = splitTop(rawArg, " ");
+      const lengths: number[] = [];
+      let colorText: string | undefined;
+      for (const token of tokens) {
+        if (token === "") continue;
+        const q = evaluate(token, d.env.remPx);
+        if ("q" in q) {
+          const len = toLength(q.q, { percent: false });
+          if (!("value" in len) || typeof len.value !== "number") return null;
+          lengths.push(len.value);
+        } else {
+          if (colorText !== undefined) return null;
+          colorText = token;
+        }
+      }
+      if (lengths.length < 2 || lengths.length > 3) return null;
+      const offsetX = lengths[0] as number;
+      const offsetY = lengths[1] as number;
+      const stdDev = lengths[2];
+      if (stdDev !== undefined && stdDev < 0) return null;
+      let color: string | undefined;
+      if (colorText !== undefined) {
+        const c = convertColor(colorText, { allowCurrentColor: true });
+        if ("error" in c) return null;
+        color = c.color;
+      }
+      const shadow: DropShadowFilter = {
+        offsetX,
+        offsetY,
+        ...(stdDev !== undefined ? { standardDeviation: stdDev } : {}),
+        ...(color !== undefined ? { color } : {}),
+      };
+      return { dropShadow: shadow };
+    }
+    default:
+      return null;
+  }
+}
 
 function parseTransformList(d: Declaration, text: string): Record<string, string | number>[] | null {
   const list: Record<string, string | number>[] = [];

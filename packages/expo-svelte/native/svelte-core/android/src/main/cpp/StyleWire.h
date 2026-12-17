@@ -14,7 +14,42 @@ enum Record : int32_t {
   kBoxShadow = 140,
   kBorderSides = 141,
   kTransformOrigin = 142,
+  kFilter = 143,
 };
+
+enum FilterOp : int32_t {
+  kFilterBlur = 0,
+  kFilterBrightness = 1,
+  kFilterContrast = 2,
+  kFilterGrayscale = 3,
+  kFilterHueRotate = 4,
+  kFilterInvert = 5,
+  kFilterOpacity = 6,
+  kFilterSaturate = 7,
+  kFilterSepia = 8,
+  kFilterDropShadow = 9,
+};
+
+struct FilterItem {
+  int32_t op = 0;
+  float a = 0, b = 0, c = 0;
+  int32_t color = 0;
+};
+
+// kFilter: item count, then 5 ints per item: op, aBits, bBits, cBits, color (ARGB int). Absent when empty.
+template <class Out>
+void encodeFilters(Out &out, const FilterItem *items, int32_t count) {
+  if (count <= 0) return;
+  out.begin(kFilter);
+  out.putInt(count);
+  for (int32_t i = 0; i < count; ++i) {
+    out.putInt(items[i].op);
+    out.putFloat(items[i].a);
+    out.putFloat(items[i].b);
+    out.putFloat(items[i].c);
+    out.putInt(items[i].color);
+  }
+}
 
 constexpr int32_t kBlack = static_cast<int32_t>(0xFF000000);
 

@@ -25,4 +25,5 @@ export {
   cssVar, getCssVar, tokens,
   type ResolvedCssVar,
 } from "./css/tokens.ts";
+export { ResizeObserver } from "./resize-observer.ts";
 export { useRouter } from "./router.svelte.ts";

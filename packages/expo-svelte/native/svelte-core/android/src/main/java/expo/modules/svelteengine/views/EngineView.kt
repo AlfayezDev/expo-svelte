@@ -2,6 +2,7 @@ package expo.modules.svelteengine.views
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.MotionEvent
@@ -115,6 +116,10 @@ class NodeState {
   var boxBg = 0
   /** An outset shadow is among [boxShadows]: it draws outside the view, so the view's own outline must not clip it. */
   var boxOutset = false
+  /** Last applied CSS `filter` wire payload (record 143); null when no filter is active. */
+  var appliedFilters: IntArray? = null
+  /** Pre-API 31 fallback color-matrix paint when CSS filters are active on a view. */
+  var filterLayerPaint: Paint? = null
 
   val w get() = r - l
   val h get() = b - t
@@ -155,6 +160,8 @@ class NodeState {
     border.fill(0f)
     borderColor = 0
     style = null
+    appliedFilters = null
+    filterLayerPaint = null
   }
 }
 

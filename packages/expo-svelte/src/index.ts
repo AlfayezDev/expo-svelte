@@ -44,7 +44,8 @@ export {
   type BackHandlerCallback, type BackHandlerOptions,
 } from "./back-handler.svelte.ts";
 export { setImageSourceResolver, type ImageSourceResolver } from "./renderer.ts";
-export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
+export { saveStartupChrome, type HostHandle, type StartupChromeManifest, type TextLayoutLine, type TextLayoutMetrics } from "./fabric/host.ts";
+export { ResizeObserver as NativeResizeObserver, type ResizeObserverEntryLike, type ResizeObserverSizeLike } from "./resize-observer.ts";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.ts";
 export {
   attachUiDrive, interpolate, interpolateColor, keyboardHeight, scrollX, scrollY, uiDrive, uiState,

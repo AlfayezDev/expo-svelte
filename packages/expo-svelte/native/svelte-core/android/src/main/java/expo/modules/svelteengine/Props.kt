@@ -386,6 +386,7 @@ object Props {
       A11y.setClickable(view, p.viewFlags and VIEW_FLAG_CLICKABLE != 0)
     }
     A11y.apply(view, st, p)
+    FilterStyle.apply(view, st, p.style.filters)
     if (st.interactive != null) InteractiveVisual.onBaseCommon(view, st, p)
   }
 

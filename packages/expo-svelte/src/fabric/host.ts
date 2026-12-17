@@ -158,9 +158,28 @@ type Binding = {
   measureLayout?(node: FabricNode, relativeTo: FabricNode, onFail: () => void, onSuccess: (x: number, y: number, width: number, height: number) => void): void;
   /** React Native's synchronous layout read of the committed tree: `[x, y, width, height]` in the window, `undefined` when the surface has no revision. */
   getBoundingClientRect?(node: FabricNode, includeTransform: boolean): readonly number[] | undefined;
+  /** RN-next synchronous text layout query (optional: present on RN versions implementing getTextLayout). */
+  getTextLayout?(node: FabricNode): TextLayoutMetrics | undefined;
   dispatchCommand?(node: FabricNode, name: string, args: unknown[]): void;
   setNativeProps?(node: FabricNode, props: object): void;
 };
+/** Synchronous line metrics returned by RN-next `<Text>` `getTextLayout()`. */
+export type TextLayoutLine = {
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly ascender: number;
+  readonly descender: number;
+  readonly capHeight: number;
+  readonly xHeight: number;
+};
+
+export type TextLayoutMetrics = {
+  readonly lines: readonly TextLayoutLine[];
+};
+
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
   readonly tag: number;
@@ -175,6 +194,8 @@ export type HostHandle = {
   measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
   getBoundingClientRect?(): DOMRectReadOnly;
   unstable_getBoundingClientRect?(): DOMRectReadOnly;
+  /** Synchronous text layout metrics on RN-next `<Text>` hosts; returns `undefined` on RN versions without `getTextLayout`. */
+  getTextLayout?(): TextLayoutMetrics | undefined;
   dispatchCommand(name: string, args?: unknown[]): void;
   /**
    * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -782,6 +803,44 @@ const handlePrototype = Object.create(Object.prototype) as object;
  * `ref` for a Fabric element: the shadow node handle is read at call time, so it is always the latest committed clone. The handle is given when the element is made (`earlyRef`),
  * before there is a view: what is asked of it until then (`focus()` in `onMount`, a measurement) waits, in order, and is done as soon as the view is on the screen.
  */
+export type HostResizeRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+type HostResizeListener = (rect: HostResizeRect) => void;
+const handleTargets = new WeakMap<object, { current: State; node: NativeNode | null }>();
+const resizeSubscribers = new Map<State, Set<HostResizeListener>>();
+
+/**
+ * Subscribes a `ResizeObserver` callback directly to a `HostHandle` (or `NativeNode`) layout stream with zero
+ * overhead on unobserved views. Returns an unsubscribe function.
+ */
+export function observeHostResize(target: unknown, listener: HostResizeListener): () => void {
+  if (!target || typeof target !== "object") return () => {};
+  const mapped = handleTargets.get(target);
+  const current = mapped?.current ?? stateOf(target as NativeNode);
+  const node = mapped?.node ?? (stateOf(target as NativeNode) ? (target as NativeNode) : null);
+  if (!current) return () => {};
+  let set = resizeSubscribers.get(current);
+  const first = !set;
+  if (!set) {
+    set = new Set();
+    resizeSubscribers.set(current, set);
+  }
+  set.add(listener);
+  if (first && node && (current.flags & F_DEAD) === 0) onInvalidate(node, "props");
+  // Emit initial measurement synchronously when the node already has a non-empty layout box.
+  if (node) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) {
+      listener({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    }
+  }
+  return () => {
+    const currentSet = resizeSubscribers.get(current);
+    if (!currentSet) return;
+    currentSet.delete(listener);
+    if (currentSet.size === 0) resizeSubscribers.delete(current);
+  };
+}
+
 function handleFor(current: State, node: NativeNode | null = null): HostHandle {
   const later = (operation: () => void): void => {
     if (current.node && (current.flags & F_UNCOMMITTED) === 0) operation();
@@ -789,6 +848,7 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     else if ((current.flags & F_DEAD) === 0) waiting.push({ current, operation });
   };
   const handle = Object.create(handlePrototype) as HostHandle;
+  handleTargets.set(handle, { current, node });
   const internalHandle = () => {
     if (!current.node && !flushing && node) flushHostNode(node);
     return { stateNode: { node: current.node, canonical: { publicInstance: handle } } };
@@ -839,6 +899,7 @@ function handleFor(current: State, node: NativeNode | null = null): HostHandle {
     },
     getBoundingClientRect: readRect,
     unstable_getBoundingClientRect: readRect,
+    getTextLayout: () => (current.node && binding?.getTextLayout ? binding.getTextLayout(current.node) : undefined),
     // Engine views take their commands from the engine; a foreign view's view is React Native's, so its commands go through Fabric.
     dispatchCommand: (name: string, args: unknown[] = []) => {
       later(() => {
@@ -1898,6 +1959,7 @@ function build(
       }
     }
   }
+  if (resizeSubscribers.has(current)) rnProps.onLayout = true;
   const view = only === undefined && html && isViewTag(node);
   // A flex container's children are items: each element is one, and each run of text is an anonymous one. Which it is, is read from the style (`html-flow.ts`), and a change of it is a change of the children.
   const flex = view && isFlexContainer(attributes.style);
@@ -2559,14 +2621,26 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
         own.flags &= ~F_FOCUSED;
         if (wasFocused) applyFocusWithinDelta(node, false);
         if ((own.flags & F_HAS_FOCUS) !== 0 && (own.flags & F_NATIVE_FOCUS) === 0) onInvalidate(node, "props");
-      } else if (name === "onLayout" && (own.flags & F_GRID_MEASURE) !== 0) {
-        const layout = (nativeEvent as { layout?: { width?: unknown } }).layout;
-        if (layout && typeof layout.width === "number" && layout.width > 0) {
+      } else if (name === "onLayout") {
+        const layout = (nativeEvent as { layout?: { x?: unknown; y?: unknown; width?: unknown; height?: unknown } }).layout;
+        if ((own.flags & F_GRID_MEASURE) !== 0 && layout && typeof layout.width === "number" && layout.width > 0) {
           const prev = gridWidths.get(node) ?? 0;
           if (Math.abs(layout.width - prev) > 0.5) {
             gridWidths.set(node, layout.width);
             markDirectChildrenPropsDirty(node);
             onInvalidate(node, "children");
+          }
+        }
+        if (resizeSubscribers.size > 0 && layout && typeof layout.width === "number" && typeof layout.height === "number") {
+          const listeners = resizeSubscribers.get(own);
+          if (listeners) {
+            const rect: HostResizeRect = {
+              x: typeof layout.x === "number" ? layout.x : 0,
+              y: typeof layout.y === "number" ? layout.y : 0,
+              width: layout.width,
+              height: layout.height,
+            };
+            for (const listener of listeners) listener(rect);
           }
         }
       }

@@ -8,6 +8,7 @@ import { installDirectionBridge } from "./direction.ts";
 import { loadIndexedDB, PolyfillIDBKeyRange } from "./indexed-db.ts";
 import { loadLocalStorage } from "./local-storage.ts";
 import { installNavigator } from "./navigator.ts";
+import { loadResizeObserver } from "./resize-observer.ts";
 import { loadCrypto } from "./web-crypto.ts";
 import { createStorage, memoryBackend } from "./web-storage.ts";
 import { installWindowEvents } from "./window-events.ts";
@@ -83,6 +84,7 @@ defineLazyGlobal(globalThis, "crypto", loadCrypto);
 defineLazyGlobal(globalThis, "localStorage", loadLocalStorage);
 defineLazyGlobal(globalThis, "sessionStorage", () => createStorage(memoryBackend()));
 defineLazyGlobal(globalThis, "indexedDB", loadIndexedDB);
+defineLazyGlobal(globalThis, "ResizeObserver", loadResizeObserver);
 if (typeof (globalThis as { IDBKeyRange?: unknown }).IDBKeyRange === "undefined") {
   Object.defineProperty(globalThis, "IDBKeyRange", { value: PolyfillIDBKeyRange, writable: true, configurable: true, enumerable: false });
 }

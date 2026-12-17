@@ -39,6 +39,18 @@ private fun render(r: StyleRecords): String {
   }
   if (r.hasSides) parts.add("sides style=${r.borderStyle} mask=${r.sideMask} colors=[${r.sideColors.joinToString(" ") { color(it) }}]")
   if (r.originXUnit != 0 || r.originYUnit != 0) parts.add("origin x=${r.originXUnit}:${r.originX} y=${r.originYUnit}:${r.originY}")
+  val filters = r.filters
+  if (filters != null) {
+    val count = filters.size / StyleRecords.FILTER_INTS
+    val items = (0 until count).joinToString(" ") { k ->
+      val at = k * StyleRecords.FILTER_INTS
+      val op = filters[at]
+      val f = { i: Int -> number(Float.fromBits(filters[at + i])) }
+      if (op == StyleRecords.FILTER_DROP_SHADOW) "$op:${f(1)},${f(2)},${f(3)},${color(filters[at + 4])}"
+      else "$op:${f(1)}"
+    }
+    parts.add("filters=$count [$items]")
+  }
   return parts.joinToString(" ")
 }
 

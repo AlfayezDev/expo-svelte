@@ -287,6 +287,32 @@ int main(int argc, char **argv) {
         "shadows=1 [1 2 3 4 #80ffffff inset] sides style=2 mask=4 colors=[#00000000 #00000000 #ff123456 #00000000] origin x=2:100.0 y=2:0.0");
   }
 
+  // CSS filters (record 143): empty omitted, blur + grayscale + dropShadow chain encoded with 5 ints per item.
+  {
+    Out emptyF;
+    encodeFilters(emptyF, nullptr, 0);
+    run("filters-empty", emptyF, {0}, "");
+
+    FilterItem chain[3];
+    chain[0].op = kFilterBlur;
+    chain[0].a = 4.0f;
+    chain[1].op = kFilterGrayscale;
+    chain[1].a = 1.0f;
+    chain[2].op = kFilterDropShadow;
+    chain[2].a = 0.0f;
+    chain[2].b = 2.0f;
+    chain[2].c = 3.5f;
+    chain[2].color = static_cast<int32_t>(0x40000000);
+    Out fOut;
+    encodeFilters(fOut, chain, 3);
+    run("filters-chain", fOut,
+        {1, 143, 3,
+         kFilterBlur, bits(4.f), 0, 0, 0,
+         kFilterGrayscale, bits(1.f), 0, 0, 0,
+         kFilterDropShadow, 0, bits(2.f), bits(3.5f), static_cast<int32_t>(0x40000000)},
+        "filters=3 [0:4 3:1 9:0,2,3.5,#40000000]");
+  }
+
   fixture.close();
   if (failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
