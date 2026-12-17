@@ -11,12 +11,14 @@
  * resize that crosses no breakpoint gives back the very same object, and so does every other view with the same classes.
  */
 import { createSubscriber } from "svelte/reactivity";
-import { attachStateStyles, stateStylesOf, type StateStyleKey, type StateStyleMap } from "../classes.ts";
+import { attachDynamicStyle, attachStateStyles, stateStylesOf, type DynamicStyleSpec, type StateStyleKey, type StateStyleMap } from "../classes.ts";
 import { colorScheme } from "../color-scheme.ts";
 import { direction } from "../direction.ts";
 import { subscribeInsets } from "../fabric/insets.ts";
+import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, Platform } from "../platform.ts";
-import { TRANSFORM_KEYS, type ClassRule, type ClassTable, type DynamicValue, type InteractiveState } from "./table.ts";
+import { readReducedMotion } from "../reduced-motion.ts";
+import { RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type CssEasingSpec, type DynamicValue, type InteractiveState, type KeyframeBlock, type KeyframeMap } from "./table.ts";
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -38,11 +40,15 @@ type StateKey = StateStyleKey;
 const INTERACTIVE_STATES: readonly InteractiveState[] = ["disabled", "focus", "active"];
 const ALL_STATE_KEYS: readonly StateKey[] = ["disabled", "focus", "active", "focus+active"];
 
-// Packed bitmask for Analysis dependency flags (avoids 4 separate boolean slots per Analysis).
+// Packed bitmask for Analysis dependency flags (avoids separate boolean slots per Analysis).
 const A_SCHEME = 1 << 0;
 const A_WIDTH = 1 << 1;
 const A_DIR = 1 << 2;
 const A_STATE = 1 << 3;
+const A_MOTION = 1 << 4;
+const A_LANG = 1 << 5;
+const A_ATTR = 1 << 6;
+const A_SLOW = A_WIDTH | A_MOTION | A_LANG;
 
 type Style = Record<string, unknown>;
 /** Shared empty style sentinel for state variants that remove all base properties (e.g. `disabled:shadow-none`), preserving `===` identity. */
@@ -60,6 +66,8 @@ type Variant = {
   statesDynamic: boolean;
   /** True when any interactive state sub-variant has font-relative values (`lineHeight`/`letterSpacing`). */
   statesRelative: boolean;
+  /** Environmentally-active rules retained only when `A_ATTR` is set (own-element `[aria-*]`/`[data-*]` or `:not(...)` selectors). */
+  attrRules: readonly ClassRule[] | undefined;
   /** Monomorphic O(1) cache for static non-deferred stateful styles (`dynamic === undefined && relative === undefined && !statesDynamic && !statesRelative`). */
   staticStyle: Style | undefined;
   /** Monomorphic O(1) cache for deferred HTML styles with no device-dynamic values (`defer && dynamic === undefined && !statesDynamic`). */
@@ -83,6 +91,194 @@ type Analysis = {
 let table: ClassTable = { version: 1, classes: {} };
 let empty = true;
 const analyses = new Map<string, Analysis>();
+const hydratedKeyframes = new Map<string, KeyframeMap>();
+
+// --- Reanimated CSS easing & keyframe hydration (cached per table/variant for O(1) shallowEqual) -----------------------------
+
+function isEasingSpec(value: unknown): value is CssEasingSpec {
+  return value !== null && typeof value === "object" && "__easing" in value;
+}
+
+function normalizeSteps(stepsNumber: number, modifier: Extract<CssEasingSpec, { __easing: "steps" }>["modifier"]) {
+  if (modifier === "jump-none" && stepsNumber === 1) return "linear" as const;
+  const points: { x: number; y: number }[] = [];
+  if (modifier === "jump-start" || modifier === "start") {
+    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: (i + 1) / stepsNumber });
+  } else if (modifier === "jump-both") {
+    const div = stepsNumber + 1;
+    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: (i + 1) / div });
+    points.push({ x: 1, y: 1 });
+  } else if (modifier === "jump-none") {
+    const div = stepsNumber - 1;
+    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: i / div });
+  } else {
+    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: i / stepsNumber });
+    points.push({ x: 1, y: 1 });
+  }
+  return { name: "steps" as const, points };
+}
+
+function extrapolateLinear(x: number, p1: { x: number; y: number }, p2: { x: number; y: number }): number {
+  if (p1.x === p2.x) return x <= p1.x ? p1.y : p2.y;
+  return p1.y + ((p2.y - p1.y) / (p2.x - p1.x)) * (x - p1.x);
+}
+
+function normalizeLinear(rawPoints: readonly (number | readonly [number, string])[]) {
+  const result: { x?: number; y: number }[] = [];
+  for (let i = 0; i < rawPoints.length; i++) {
+    const pt = rawPoints[i]!;
+    if (Array.isArray(pt)) {
+      const pct = Number.parseFloat(pt[1]) / 100;
+      result.push({ x: pct, y: pt[0] });
+    } else {
+      result.push({ y: pt as number });
+    }
+  }
+  if (result.length === 0) return { name: "linear" as const, points: [] as { x: number; y: number }[] };
+  if (result[0]!.x === undefined) result[0]!.x = 0;
+  if (result[result.length - 1]!.x === undefined) result[result.length - 1]!.x = 1;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < result.length; i++) {
+    const x = result[i]!.x;
+    if (x !== undefined) {
+      if (x < maxX) result[i]!.x = maxX;
+      else maxX = x;
+    }
+  }
+  let prevX = result[0]!.x as number;
+  let missing = 0;
+  for (let i = 1; i < result.length; i++) {
+    const x = result[i]!.x;
+    if (x === undefined) {
+      missing++;
+      continue;
+    }
+    if (missing > 0) {
+      const span = x - prevX;
+      for (let j = 0; j < missing; j++) result[i - missing + j]!.x = prevX + (span * (j + 1)) / (missing + 1);
+    }
+    prevX = x;
+    missing = 0;
+  }
+  const points = result as { x: number; y: number }[];
+  if (points.length >= 2) {
+    if (points[0]!.x > 0) points.unshift({ x: 0, y: extrapolateLinear(0, points[0]!, points[1]!) });
+    if (points[points.length - 1]!.x < 1) {
+      points.push({ x: 1, y: extrapolateLinear(1, points[points.length - 2]!, points[points.length - 1]!) });
+    }
+  }
+  return { name: "linear" as const, points };
+}
+
+/**
+ * Hydrates a serialized `CssEasingSpec` into a frozen object satisfying Reanimated's `ParametrizedTimingFunction` protocol:
+ * enumerable parameter keys (so `CSSAnimationsManager`'s `JSON.stringify` cache never collides) plus a non-enumerable `.normalize()`.
+ */
+function hydrateEasing(spec: CssEasingSpec): object {
+  if (spec.__easing === "cubicBezier") {
+    const { x1, y1, x2, y2 } = spec;
+    const obj = { x1, y1, x2, y2 };
+    Object.defineProperties(obj, {
+      normalize: { value: () => ({ name: "cubicBezier", x1, y1, x2, y2 }) },
+      toString: { value: () => `cubicBezier(${x1}, ${y1}, ${x2}, ${y2})` },
+    });
+    return Object.freeze(obj);
+  }
+  if (spec.__easing === "steps") {
+    const { stepsNumber, modifier } = spec;
+    const obj = { stepsNumber, modifier };
+    Object.defineProperties(obj, {
+      normalize: { value: () => normalizeSteps(stepsNumber, modifier) },
+      toString: { value: () => `steps(${stepsNumber}, ${modifier})` },
+    });
+    return Object.freeze(obj);
+  }
+  const points = spec.points;
+  const obj = { points };
+  Object.defineProperties(obj, {
+    normalize: { value: () => normalizeLinear(points) },
+    toString: { value: () => `linear(${points.map((p) => (Array.isArray(p) ? `[${p[0]}, "${p[1]}"]` : String(p))).join(", ")})` },
+  });
+  return Object.freeze(obj);
+}
+
+function hydrateTimingValue(value: unknown): unknown {
+  if (isEasingSpec(value)) return hydrateEasing(value);
+  if (Array.isArray(value) && value.some(isEasingSpec)) return value.map((item) => (isEasingSpec(item) ? hydrateEasing(item) : item));
+  return value;
+}
+
+function resolveKeyframeRef(ref: unknown): unknown {
+  if (typeof ref !== "string" || !ref.startsWith("@kf:")) return ref;
+  const name = ref.slice(4);
+  const cached = hydratedKeyframes.get(name);
+  if (cached !== undefined) return cached;
+  const raw = table.keyframes?.[name];
+  if (raw === undefined) return "none";
+  const hydrated: KeyframeMap = {};
+  for (const stop in raw) {
+    const src = raw[stop] as KeyframeBlock;
+    const next: KeyframeBlock = { ...src };
+    if ("animationTimingFunction" in next) next.animationTimingFunction = hydrateTimingValue(next.animationTimingFunction) as KeyframeBlock[string];
+    hydrated[stop] = Object.freeze(next);
+  }
+  const frozen = Object.freeze(hydrated);
+  hydratedKeyframes.set(name, frozen);
+  return frozen;
+}
+
+const TRANSITION_KEYS = ["transitionProperty", "transitionDuration", "transitionTimingFunction", "transitionDelay", "transitionBehavior"] as const;
+const ANIMATION_KEYS = ["animationName", "animationDuration", "animationDelay", "animationTimingFunction", "animationIterationCount", "animationDirection", "animationFillMode", "animationPlayState"] as const;
+
+// --- Dynamic length evaluation (`min`/`max`/`clamp` + multi-device `calc`) ---------------------------------------------------
+
+const D_WINDOW = 1 << 0;
+const D_INSET = 1 << 1;
+
+function dynamicDeps(value: DynamicValue): number {
+  if ("inset" in value) return D_INSET;
+  if ("window" in value) return D_WINDOW;
+  if ("px" in value) return 0;
+  if ("terms" in value) {
+    let mask = 0;
+    for (let i = 0; i < value.terms.length; i++) mask |= dynamicDeps(value.terms[i] as DynamicValue);
+    return mask;
+  }
+  let mask = 0;
+  for (let i = 0; i < value.args.length; i++) mask |= dynamicDeps(value.args[i] as DynamicValue);
+  return mask;
+}
+
+function evalDynamic(value: DynamicValue, size: { width: number; height: number } | undefined, area: typeof insets | undefined): number {
+  if ("px" in value) return value.px;
+  if ("inset" in value) return (area![value.inset] * (value.scale ?? 1)) + (value.add ?? 0);
+  if ("window" in value) return (size![value.window] * value.scale) + (value.add ?? 0);
+  if ("terms" in value) {
+    let total = value.add ?? 0;
+    for (let i = 0; i < value.terms.length; i++) total += evalDynamic(value.terms[i] as DynamicValue, size, area);
+    return total;
+  }
+  if (value.op === "min") {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < value.args.length; i++) {
+      const v = evalDynamic(value.args[i] as DynamicValue, size, area);
+      if (v < best) best = v;
+    }
+    return best;
+  }
+  if (value.op === "max") {
+    let best = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < value.args.length; i++) {
+      const v = evalDynamic(value.args[i] as DynamicValue, size, area);
+      if (v > best) best = v;
+    }
+    return best;
+  }
+  const lo = evalDynamic(value.args[0] as DynamicValue, size, area);
+  const mid = evalDynamic(value.args[1] as DynamicValue, size, area);
+  const hi = evalDynamic(value.args[2] as DynamicValue, size, area);
+  return Math.max(lo, Math.min(mid, hi));
+}
 
 // --- The state a rule can depend on ---
 
@@ -138,6 +334,34 @@ const subscribeTable = createSubscriber((update) => {
   return () => tableListeners.delete(update);
 });
 
+/** Evaluates a `DynamicValue` against the current window and safe-area insets; subscribes reactively only when `track` is true. */
+export function resolveDynamicValue(value: DynamicValue, track: boolean): number {
+  const deps = dynamicDeps(value);
+  let size: { width: number; height: number } | undefined;
+  let area: typeof insets | undefined;
+  if ((deps & D_WINDOW) !== 0) size = track ? windowSize() : Dimensions.get("window");
+  if ((deps & D_INSET) !== 0) area = track ? safeArea() : insets;
+  return evalDynamic(value, size, area);
+}
+
+/** Returns the active class table (for `css/tokens.ts` reactive CSS custom property reads). */
+export function getClassTable(): ClassTable {
+  return table;
+}
+
+/** Subscribes the active Svelte tracking scope to class table HMR updates in development. */
+export function subscribeClassTable(): void {
+  if (dev()) subscribeTable();
+}
+
+const tableChangeListeners = new Set<() => void>();
+
+/** Imperative listener notified whenever `setClassTable()` replaces the table (used lazily by `cssVarShared`). */
+export function onClassTableChange(listener: () => void): () => void {
+  tableChangeListeners.add(listener);
+  return () => tableChangeListeners.delete(listener);
+}
+
 /**
  * Replaces the class table: the lists are worked out again, and the views that read a class draw again (in development, where a table can change
  * while the app runs).
@@ -146,7 +370,9 @@ export function setClassTable(next: ClassTable): void {
   table = next;
   empty = Object.keys(next.classes).length === 0;
   analyses.clear();
+  hydratedKeyframes.clear();
   for (const update of [...tableListeners]) update();
+  for (const listener of [...tableChangeListeners]) listener();
 }
 
 // --- Warnings (development) ---
@@ -217,27 +443,32 @@ function analyze(className: string): Analysis {
     if (when.scheme !== undefined) { flags |= A_SCHEME; isCond = true; }
     if (when.dir !== undefined) { flags |= A_DIR; isCond = true; }
     if (isWidthCondition(rule)) { flags |= A_WIDTH; isCond = true; }
+    if (when.reducedMotion !== undefined) { flags |= A_MOTION; isCond = true; }
+    if (when.lang !== undefined) { flags |= A_LANG; isCond = true; }
     if (when.state !== undefined) flags |= A_STATE;
+    if (when.attrs !== undefined || when.notStates !== undefined) flags |= A_ATTR;
     if (isCond) conditional.push(rule);
   }
-  const hasWidth = (flags & A_WIDTH) !== 0;
+  const slow = (flags & A_SLOW) !== 0;
   return {
     flags,
     rules,
     conditional,
-    fast: hasWidth ? undefined : [undefined, undefined, undefined, undefined],
-    variants: hasWidth ? new Map() : undefined,
+    fast: slow ? undefined : [undefined, undefined, undefined, undefined],
+    variants: slow ? new Map() : undefined,
   };
 }
 
-/** Whether a conditional rule's environmental conditions (scheme, width, dir) apply. */
-function applies(rule: ClassRule, scheme: string, width: number, dir: "ltr" | "rtl"): boolean {
+/** Whether a conditional rule's environmental conditions (scheme, width, dir, motion, lang) apply. */
+function applies(rule: ClassRule, scheme: string, width: number, dir: "ltr" | "rtl", reducedMotion: boolean, currentLang: string): boolean {
   const when = rule.when;
   if (when === undefined) return true;
   if (when.scheme !== undefined && when.scheme !== scheme) return false;
   if (when.dir !== undefined && when.dir !== dir) return false;
   if (when.minWidth !== undefined && width < when.minWidth) return false;
   if (when.maxWidth !== undefined && width >= when.maxWidth) return false;
+  if (when.reducedMotion !== undefined && when.reducedMotion !== reducedMotion) return false;
+  if (when.lang !== undefined && !matchesLang(currentLang, when.lang)) return false;
   return true;
 }
 
@@ -276,6 +507,55 @@ function merge(rules: readonly ClassRule[]): Variant {
     }
   }
   if (Platform.OS === "ios" && typeof style.fontFamily === "string" && Object.hasOwn(IOS_FONTS, style.fontFamily)) style.fontFamily = IOS_FONTS[style.fontFamily];
+  // CSS `visibility: hidden|collapse` hides the view and disables touches while preserving layout box; `visible` restores underlying `opacity`/`pointerEvents`.
+  if ("visibility" in style) {
+    const vis = style.visibility;
+    delete style.visibility;
+    if (vis === "hidden" || vis === "collapse") {
+      style.opacity = 0;
+      style.pointerEvents = "none";
+    }
+  }
+  // Compose Tailwind v4 `ring-*` slots (`ring:width`, `ring:color`, `ring:inset`, `ring:offset*`) alongside `boxShadow` without leaking internal keys.
+  const ringWidth = style["ring:width"];
+  const ringColor = style["ring:color"];
+  const ringInset = style["ring:inset"];
+  const ringOffsetWidth = style["ring:offsetWidth"];
+  const ringOffsetColor = style["ring:offsetColor"];
+  for (let i = 0; i < RING_KEYS.length; i++) delete style[RING_KEYS[i] as string];
+  if (typeof ringWidth === "number" && ringWidth > 0) {
+    const insetPrefix = ringInset === "inset" ? "inset " : "";
+    const color = typeof ringColor === "string" ? ringColor : "currentColor";
+    const layers: string[] = [];
+    if (typeof ringOffsetWidth === "number" && ringOffsetWidth > 0) {
+      const offsetColor = typeof ringOffsetColor === "string" ? ringOffsetColor : "#ffffff";
+      layers.push(`${insetPrefix}0px 0px 0px ${ringOffsetWidth}px ${offsetColor}`);
+      layers.push(`${insetPrefix}0px 0px 0px ${ringWidth + ringOffsetWidth}px ${color}`);
+    } else {
+      layers.push(`${insetPrefix}0px 0px 0px ${ringWidth}px ${color}`);
+    }
+    if (typeof style.boxShadow === "string" && style.boxShadow !== "") layers.push(style.boxShadow);
+    style.boxShadow = layers.join(", ");
+  }
+  // Strip orphan transition settings when no `transitionProperty` is active (or `"none"`) so stray `duration-*`/`ease-*` never boot Reanimated.
+  if (style.transitionProperty === undefined || style.transitionProperty === "none") {
+    for (let i = 0; i < TRANSITION_KEYS.length; i++) delete style[TRANSITION_KEYS[i] as string];
+  } else if ("transitionTimingFunction" in style) {
+    style.transitionTimingFunction = hydrateTimingValue(style.transitionTimingFunction);
+  }
+  // Resolve `@kf:<name>` keyframe references and strip `animation*` when `animationName` is absent or `"none"`.
+  if (style.animationName === undefined || style.animationName === "none") {
+    for (let i = 0; i < ANIMATION_KEYS.length; i++) delete style[ANIMATION_KEYS[i] as string];
+  } else {
+    const resolvedName = Array.isArray(style.animationName) ? style.animationName.map(resolveKeyframeRef) : resolveKeyframeRef(style.animationName);
+    const allNone = Array.isArray(resolvedName) ? resolvedName.every((n) => n === "none") : resolvedName === "none";
+    if (allNone) {
+      for (let i = 0; i < ANIMATION_KEYS.length; i++) delete style[ANIMATION_KEYS[i] as string];
+    } else {
+      style.animationName = resolvedName;
+      if ("animationTimingFunction" in style) style.animationTimingFunction = hydrateTimingValue(style.animationTimingFunction);
+    }
+  }
   // CSS's `translate`, `rotate` and `scale` are properties of their own, applied in that order before `transform`: React Native has the one list.
   const transform: Record<string, string | number>[] = [];
   for (const key of TRANSFORM_KEYS) {
@@ -291,6 +571,7 @@ function merge(rules: readonly ClassRule[]): Variant {
     states: undefined,
     statesDynamic: false,
     statesRelative: false,
+    attrRules: undefined,
     staticStyle: undefined,
     deferredStyle: undefined,
     resolved: undefined,
@@ -318,13 +599,158 @@ function sameStateMap(a: StateStyleMap | undefined, b: StateStyleMap | undefined
   return true;
 }
 
+function isElementRule(rule: ClassRule): boolean {
+  const when = rule.when;
+  return when !== undefined && (when.state !== undefined || when.notStates !== undefined || when.attrs !== undefined);
+}
+
+function matchesAttrPredicate(
+  pred: AttrPredicate,
+  effectiveDisabled: boolean,
+  attributes: Readonly<Record<string, unknown>>,
+  rawProps?: Readonly<Record<string, unknown>>,
+): boolean {
+  let raw = attributes[pred.name];
+  if (raw === undefined && rawProps !== undefined) raw = rawProps[pred.name];
+  if (raw === undefined && pred.name === "aria-disabled" && effectiveDisabled) raw = true;
+  let matched: boolean;
+  if (pred.value === undefined) {
+    matched = raw !== undefined && raw !== null && raw !== false;
+  } else if (typeof raw === "boolean") {
+    matched = (raw ? "true" : "false") === pred.value;
+  } else if (typeof raw === "number") {
+    matched = String(raw) === pred.value;
+  } else if (typeof raw === "string") {
+    matched = raw === pred.value;
+  } else {
+    matched = false;
+  }
+  return pred.negated ? !matched : matched;
+}
+
+function matchesElementRule(
+  rule: ClassRule,
+  effectiveDisabled: boolean,
+  isFocused: boolean,
+  isPressed: boolean,
+  attributes: Readonly<Record<string, unknown>>,
+  rawProps?: Readonly<Record<string, unknown>>,
+): boolean {
+  const when = rule.when;
+  if (when === undefined) return true;
+  if (when.state !== undefined) {
+    if (when.state === "disabled" && !effectiveDisabled) return false;
+    if (when.state === "focus" && (effectiveDisabled || !isFocused)) return false;
+    if (when.state === "active" && (effectiveDisabled || !isPressed)) return false;
+  }
+  if (when.notStates !== undefined) {
+    for (let i = 0; i < when.notStates.length; i++) {
+      const st = when.notStates[i] as InteractiveState;
+      if (st === "disabled" && effectiveDisabled) return false;
+      if (st === "focus" && !effectiveDisabled && isFocused) return false;
+      if (st === "active" && !effectiveDisabled && isPressed) return false;
+    }
+  }
+  if (when.attrs !== undefined) {
+    for (let i = 0; i < when.attrs.length; i++) {
+      if (!matchesAttrPredicate(when.attrs[i] as AttrPredicate, effectiveDisabled, attributes, rawProps)) return false;
+    }
+  }
+  return true;
+}
+
+/** Creates an O(1) bitmask-cached resolver for classes containing own-element `[aria-*]`/`[data-*]` or `:not(...)` rules. */
+function makeDynamicSpec(activeRules: readonly ClassRule[], elementStyle: unknown, defer: boolean): DynamicStyleSpec {
+  const predRules: ClassRule[] = [];
+  let hasActive = false;
+  let hasFocus = false;
+  let hasDataAttr = false;
+  for (let i = 0; i < activeRules.length; i++) {
+    const rule = activeRules[i] as ClassRule;
+    if (!isElementRule(rule)) continue;
+    predRules.push(rule);
+    const when = rule.when!;
+    if (when.state === "active" || when.notStates?.includes("active")) hasActive = true;
+    if (when.state === "focus" || when.notStates?.includes("focus")) hasFocus = true;
+    if (when.attrs?.some((a) => a.name.startsWith("data-"))) hasDataAttr = true;
+  }
+  const cache = new Map<number | string, Style>();
+  const useMask = predRules.length <= 30;
+  return {
+    hasActive,
+    hasFocus,
+    hasDataAttr,
+    resolve(isDisabled, isFocused, isPressed, attributes, rawProps) {
+      const ariaDisabled = attributes["aria-disabled"];
+      const effectiveDisabled = isDisabled || ariaDisabled === true || ariaDisabled === "true";
+      let key: number | string;
+      if (useMask) {
+        let mask = 0;
+        for (let i = 0; i < predRules.length; i++) {
+          if (matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, attributes, rawProps)) mask |= 1 << i;
+        }
+        key = mask;
+      } else {
+        let bits = "";
+        for (let i = 0; i < predRules.length; i++) {
+          bits += matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, attributes, rawProps) ? "1" : "0";
+        }
+        key = bits;
+      }
+      const cached = cache.get(key);
+      if (cached !== undefined) return cached;
+      if (cache.size >= MAX_RESOLVED) cache.clear();
+      const matched: ClassRule[] = [];
+      let pIdx = 0;
+      for (let i = 0; i < activeRules.length; i++) {
+        const rule = activeRules[i] as ClassRule;
+        if (!isElementRule(rule)) {
+          matched.push(rule);
+        } else {
+          const hit = useMask ? ((key as number) & (1 << pIdx)) !== 0 : (key as string)[pIdx] === "1";
+          pIdx++;
+          if (hit) matched.push(rule);
+        }
+      }
+      const resolved = finish(merge(matched), elementStyle, defer) ?? EMPTY_STYLE;
+      cache.set(key, resolved);
+      return resolved;
+    },
+  };
+}
+
 /**
  * The variant's style with what only the element or the device knows filled in: the values of the safe area and the window, and the line height and letter
  * spacing that are relative to the font size (the element's own style's, else the classes', else 14). The same object while those are the same.
  */
 function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style | undefined {
-  // Fast path 1: completely static style with no interactive states.
-  if (variant.dynamic === undefined && variant.relative === undefined && variant.states === undefined) return variant.style;
+  // Fast path 1: completely static style with no interactive states or own-element predicates.
+  if (variant.dynamic === undefined && variant.relative === undefined && variant.states === undefined && variant.attrRules === undefined) return variant.style;
+  if (variant.attrRules !== undefined) {
+    let key = defer ? "attr:d" : `attr:f${fontSizeOf(elementStyle) ?? ""}`;
+    let deps = 0;
+    for (let i = 0; i < variant.attrRules.length; i++) {
+      const dyn = variant.attrRules[i]?.dynamic;
+      if (dyn === undefined) continue;
+      for (const prop in dyn) deps |= dynamicDeps(dyn[prop] as DynamicValue);
+    }
+    if ((deps & D_WINDOW) !== 0) {
+      const sz = windowSize();
+      key += `|w${sz.width}x${sz.height}`;
+    }
+    if ((deps & D_INSET) !== 0) {
+      const ar = safeArea();
+      key += `|i${ar.top},${ar.right},${ar.bottom},${ar.left}`;
+    }
+    const known = variant.resolved?.get(key);
+    if (known !== undefined) return known;
+    const style: Style = variant.style ? { ...variant.style } : {};
+    attachDynamicStyle(style, makeDynamicSpec(variant.attrRules, elementStyle, defer));
+    variant.resolved ??= new Map();
+    if (variant.resolved.size >= MAX_RESOLVED) variant.resolved.clear();
+    variant.resolved.set(key, style);
+    return style;
+  }
   // Fast path 2: lowered HTML (`defer === true`) with no device-dynamic values anywhere — fully cacheable in one slot (0 allocs on hit).
   if (defer && variant.dynamic === undefined && !variant.statesDynamic) {
     if (variant.deferredStyle !== undefined) return variant.deferredStyle;
@@ -368,20 +794,15 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
   }
   const values: Record<string, unknown> = {};
   let key = "";
-  // Each source is read once, so a view listens to it once.
+  // Each source is read once, so a view listens to it once (only subscribing to window or insets when referenced in the dynamic AST).
   let size: { width: number; height: number } | undefined;
   let area: typeof insets | undefined;
   for (const property in variant.dynamic) {
     const value = variant.dynamic[property] as DynamicValue;
-    let base: number;
-    if ("inset" in value) {
-      area ??= safeArea();
-      base = area[value.inset] * (value.scale ?? 1);
-    } else {
-      size ??= windowSize();
-      base = size[value.window] * value.scale;
-    }
-    values[property] = base + (value.add ?? 0);
+    const deps = dynamicDeps(value);
+    if ((deps & D_WINDOW) !== 0) size ??= windowSize();
+    if ((deps & D_INSET) !== 0) area ??= safeArea();
+    values[property] = evalDynamic(value, size, area);
     key += `${values[property]},`;
   }
   if (variant.relative !== undefined && defer) {
@@ -410,8 +831,13 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
   return style;
 }
 
-function buildVariant(analysis: Analysis, scheme: string, width: number, dir: "ltr" | "rtl"): Variant {
-  const activeRules = analysis.rules.filter((rule) => applies(rule, scheme, width, dir));
+function buildVariant(analysis: Analysis, scheme: string, width: number, dir: "ltr" | "rtl", reducedMotion: boolean, currentLang: string): Variant {
+  const activeRules = analysis.rules.filter((rule) => applies(rule, scheme, width, dir, reducedMotion, currentLang));
+  if ((analysis.flags & A_ATTR) !== 0 && activeRules.some((rule) => rule.when?.attrs !== undefined || rule.when?.notStates !== undefined)) {
+    const base = merge(activeRules.filter((rule) => !isElementRule(rule)));
+    base.attrRules = activeRules;
+    return base;
+  }
   if ((analysis.flags & A_STATE) === 0) return merge(activeRules);
   const base = merge(activeRules.filter((rule) => rule.when?.state === undefined));
   const states: Partial<Record<StateKey, Variant>> = {};
@@ -441,14 +867,21 @@ function buildVariant(analysis: Analysis, scheme: string, width: number, dir: "l
   return base;
 }
 
-function conditionKey(conditional: readonly ClassRule[], scheme: string, width: number, dir: "ltr" | "rtl"): number | string {
+function conditionKey(
+  conditional: readonly ClassRule[],
+  scheme: string,
+  width: number,
+  dir: "ltr" | "rtl",
+  reducedMotion: boolean,
+  currentLang: string,
+): number | string {
   if (conditional.length <= 30) {
     let mask = 0;
-    for (let i = 0; i < conditional.length; i++) mask = (mask << 1) | (applies(conditional[i] as ClassRule, scheme, width, dir) ? 1 : 0);
+    for (let i = 0; i < conditional.length; i++) mask = (mask << 1) | (applies(conditional[i] as ClassRule, scheme, width, dir, reducedMotion, currentLang) ? 1 : 0);
     return mask;
   }
   let key = "";
-  for (let i = 0; i < conditional.length; i++) key += applies(conditional[i] as ClassRule, scheme, width, dir) ? "1" : "0";
+  for (let i = 0; i < conditional.length; i++) key += applies(conditional[i] as ClassRule, scheme, width, dir, reducedMotion, currentLang) ? "1" : "0";
   return key;
 }
 
@@ -480,16 +913,18 @@ export function resolveClasses(className: string, style?: unknown, defer?: boole
     const slot = (scheme === "dark" ? 1 : 0) | (dir === "rtl" ? 2 : 0);
     variant = analysis.fast[slot];
     if (variant === undefined) {
-      variant = buildVariant(analysis, scheme, 0, dir);
+      variant = buildVariant(analysis, scheme, 0, dir, false, "");
       analysis.fast[slot] = variant;
     }
   } else {
-    const width = windowSize().width;
-    const key = conditionKey(analysis.conditional, scheme, width, dir);
+    const width = (flags & A_WIDTH) !== 0 ? windowSize().width : 0;
+    const motion = (flags & A_MOTION) !== 0 ? readReducedMotion() : false;
+    const currentLang = (flags & A_LANG) !== 0 ? appLang.current : "";
+    const key = conditionKey(analysis.conditional, scheme, width, dir, motion, currentLang);
     const map = analysis.variants!;
     variant = map.get(key);
     if (variant === undefined) {
-      variant = buildVariant(analysis, scheme, width, dir);
+      variant = buildVariant(analysis, scheme, width, dir, motion, currentLang);
       map.set(key, variant);
     }
   }

@@ -13,7 +13,7 @@ import { loadReanimated, onReanimatedLoaded } from "./reanimated-load.ts";
 import { onFirstCommit } from "../updates/launch.ts";
 import { resolveAssetSource, Platform, pixelRatio, appearance } from "./deps-rn.ts";
 import { styleValue, textColor, type Scheme } from "../system-colors.ts";
-import { stateStylesOf } from "../classes.ts";
+import { dynamicStyleOf, stateStylesOf } from "../classes.ts";
 import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, parseColorArgb, viewConfigFor } from "./view-configs.ts";
 import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
 import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
@@ -1205,14 +1205,22 @@ function remake(current: State, node: NativeNode): void {
 
 /** Scratch bitmask populated synchronously by `resolveStateStyles` (zero per-build flags object allocation). */
 let seenStateFlags = 0;
+let seenDynamicStyle = false;
 
-/** Resolves out-of-band interactive state styles (`stateStylesOf`) in-place within `style` (preserving inline `style` precedence) with zero copies when idle. */
-function resolveStateStyles(style: unknown, isDisabled: boolean, isFocused: boolean, isPressed: boolean): unknown {
+/** Resolves out-of-band interactive/attribute state styles (`stateStylesOf` / `dynamicStyleOf`) in-place within `style` (preserving inline `style` precedence) with zero copies when idle. */
+function resolveStateStyles(
+  style: unknown,
+  isDisabled: boolean,
+  isFocused: boolean,
+  isPressed: boolean,
+  attributes: Readonly<Record<string, unknown>>,
+  node: NativeNode,
+): unknown {
   if (Array.isArray(style)) {
     let out: unknown[] | undefined;
     for (let i = 0; i < style.length; i++) {
       const item = style[i];
-      const next = resolveStateStyles(item, isDisabled, isFocused, isPressed);
+      const next = resolveStateStyles(item, isDisabled, isFocused, isPressed, attributes, node);
       if (next !== item) {
         if (out === undefined) out = style.slice();
         out[i] = next;
@@ -1221,6 +1229,13 @@ function resolveStateStyles(style: unknown, isDisabled: boolean, isFocused: bool
     return out ?? style;
   }
   if (style === null || typeof style !== "object") return style;
+  const dynamicSpec = dynamicStyleOf(style);
+  if (dynamicSpec !== undefined) {
+    seenDynamicStyle = true;
+    if (dynamicSpec.hasActive) seenStateFlags |= F_HAS_ACTIVE;
+    if (dynamicSpec.hasFocus) seenStateFlags |= F_HAS_FOCUS;
+    return dynamicSpec.resolve(isDisabled, isFocused, isPressed, attributes, dynamicSpec.hasDataAttr ? node.peekProps() : undefined);
+  }
   const map = stateStylesOf(style);
   if (map === undefined) return style;
   if (map.active !== undefined || map["focus+active"] !== undefined) seenStateFlags |= F_HAS_ACTIVE;
@@ -1255,6 +1270,52 @@ function clearNativeInteractive(current: State, disabled: boolean): void {
   pendingInteractive.push({ tag: current.tag, active: null, focus: null, focusActive: null, disabled });
 }
 
+/**
+ * Resolves CSS `"currentColor"` in `outlineColor` and `boxShadow` strings (e.g. `ring-2` without an explicit ring color, `outline-current`)
+ * against the element's own color, inherited HTML text color, or system ink. Returns `style` untouched with zero allocations on the common path.
+ */
+function resolveCurrentColors(style: unknown, getColor: () => string): unknown {
+  if (Array.isArray(style)) {
+    let out: unknown[] | undefined;
+    for (let i = 0; i < style.length; i++) {
+      const item = style[i];
+      const next = resolveCurrentColors(item, getColor);
+      if (next !== item) {
+        if (out === undefined) out = style.slice();
+        out[i] = next;
+      }
+    }
+    return out ?? style;
+  }
+  if (style === null || typeof style !== "object") return style;
+  const obj = style as Record<string, unknown>;
+  const hasOutline = obj.outlineColor === "currentColor";
+  const hasShadow = typeof obj.boxShadow === "string" && obj.boxShadow.includes("currentColor");
+  if (!hasOutline && !hasShadow) return style;
+  const resolved = getColor();
+  const copy: Record<string, unknown> = { ...obj };
+  if (hasOutline) copy.outlineColor = resolved;
+  if (hasShadow) copy.boxShadow = (obj.boxShadow as string).replaceAll("currentColor", resolved);
+  return copy;
+}
+
+function applyCurrentColor(node: NativeNode, current: State, attributes: Record<string, unknown>): Record<string, unknown> {
+  if ((current.flags & F_FOREIGN) !== 0 || attributes.style === undefined) return attributes;
+  let cached: string | undefined;
+  const getColor = (): string => {
+    if (cached !== undefined) return cached;
+    const own = styleValue(attributes.style, "color");
+    if (typeof own === "string" && own !== "currentColor") return (cached = own);
+    const inherited = current.textStyle?.color ?? textStyleAbove(node)?.color;
+    if (typeof inherited === "string" && inherited !== "currentColor") return (cached = inherited);
+    const scheme = currentInkScheme();
+    current.ink = scheme;
+    return (cached = textColor(scheme, Platform.OS));
+  };
+  const nextStyle = resolveCurrentColors(attributes.style, getColor);
+  return nextStyle === attributes.style ? attributes : { ...attributes, style: nextStyle };
+}
+
 function buildStateRnProps(
   node: NativeNode,
   current: State,
@@ -1271,6 +1332,7 @@ function buildStateRnProps(
     if (node.name === "native-input" && copy.multiline !== true) copy.style = withoutLineHeight(copy.style);
     attrs = copy;
   }
+  attrs = applyCurrentColor(node, current, attrs);
   const savedHandlers = current.handlers;
   const savedInk = current.ink;
   const rnProps = splitProps(attrs, current, false, node);
@@ -1303,7 +1365,7 @@ function syncNativeInteractive(
     && (current.viewName === "RCTView" || current.viewName === "AndroidTextInput");
   const hasActive = (current.flags & F_HAS_ACTIVE) !== 0;
   const hasFocus = (current.flags & F_HAS_FOCUS) !== 0;
-  if (!eligible || (!hasActive && !hasFocus)) {
+  if (!eligible || seenDynamicStyle || (!hasActive && !hasFocus)) {
     clearNativeInteractive(current, isDisabled);
     return;
   }
@@ -1330,12 +1392,12 @@ function syncNativeInteractive(
   const trueIdleStyle =
     ((current.flags & F_PRESSED) !== 0 && (current.flags & F_NATIVE_ACTIVE) === 0)
     || ((current.flags & F_FOCUSED) !== 0 && (current.flags & F_NATIVE_FOCUS) === 0)
-      ? resolveStateStyles(rawAttributes.style, false, false, false)
+      ? resolveStateStyles(rawAttributes.style, false, false, false, rawAttributes, node)
       : idleStyle;
   const trueIdleRnProps = trueIdleStyle === idleStyle ? idleRnProps : buildStateRnProps(node, current, rawAttributes, trueIdleStyle, html, insideText);
   const idleTextStyle = html ? textStyleOf(above, trueIdleStyle, current.textStyle) : undefined;
   const encodeFor = (focused: boolean, pressed: boolean): Int32Array | null => {
-    const stateStyle = resolveStateStyles(rawAttributes.style, false, focused, pressed);
+    const stateStyle = resolveStateStyles(rawAttributes.style, false, focused, pressed, rawAttributes, node);
     // An HTML view whose `active:`/`focus:` changes inherited text style (`text-*`, `font-*`) must stay on Fabric so child text runs inherit it.
     if (html && current.viewName === "RCTView" && textStyleOf(above, stateStyle, idleTextStyle) !== idleTextStyle) return null;
     const stateRn = buildStateRnProps(node, current, rawAttributes, stateStyle, html, insideText);
@@ -1398,9 +1460,10 @@ function applyInteractiveStyle(node: NativeNode, current: State, attributes: Rec
     }
   }
   seenStateFlags = 0;
+  seenDynamicStyle = false;
   const useFocused = nativeOwned && (current.flags & F_NATIVE_FOCUS) !== 0 ? false : (current.flags & F_FOCUSED) !== 0;
   const usePressed = nativeOwned && (current.flags & F_NATIVE_ACTIVE) !== 0 ? false : (current.flags & F_PRESSED) !== 0;
-  const nextStyle = resolveStateStyles(attributes.style, isDisabled, useFocused, usePressed);
+  const nextStyle = resolveStateStyles(attributes.style, isDisabled, useFocused, usePressed, attributes, node);
   current.flags = (current.flags & ~(F_HAS_ACTIVE | F_HAS_FOCUS)) | seenStateFlags;
   if (nextStyle === attributes.style) return attributes;
   return { ...attributes, style: nextStyle };
@@ -1476,6 +1539,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   attributes = applyInteractiveStyle(node, current, rawAttributes, needsInteractiveProbe ? true : true);
   const idleResolvedStyle = attributes.style;
   if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
+  attributes = applyCurrentColor(node, current, attributes);
   if (html && typeof __DEV__ !== "undefined" && __DEV__ && isText(node)) warnTextLayout(node, attributes.style);
   const config = viewConfig(viewName);
   if (current.declaredFor !== config) {
@@ -1501,6 +1565,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     if (nextNativeFlags !== prevNativeFlags && (((current.flags & F_PRESSED) !== 0) || ((current.flags & F_FOCUSED) !== 0))) {
       attributes = applyInteractiveStyle(node, current, rawAttributes, true);
       if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
+      attributes = applyCurrentColor(node, current, attributes);
       animated = (current.flags & F_ANIMATED) !== 0 ? loadAnimation().animationProps(node, current, attributes) : attributes;
       const reGestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
       rnProps = splitProps(node.name === "native-image" ? imageProps(reGestured) : navigationTags.has(node.name) ? navigationProps(node.name, reGestured) : reGestured, current, navigationTags.has(node.name), node);

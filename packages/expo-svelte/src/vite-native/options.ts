@@ -31,6 +31,8 @@ export type ViteNativeOptions = {
   async?: boolean;
   /** App CSS entry file for Tailwind 4 native class table (relative to `root`). */
   css?: string;
+  /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+  continuousCorners?: boolean;
   /** Optional vendored libraries explicitly enabled (defaults to reading `app.config.ts`). */
   libraries?: readonly string[];
   /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
@@ -61,6 +63,7 @@ export type ViteNativeOptions = {
 
 export type UserViteNativeConfig = {
   css?: string;
+  continuousCorners?: boolean;
   runes?: boolean;
   async?: boolean;
   variant?: string;
@@ -175,6 +178,7 @@ export async function loadUserViteNativeConfig(
       }
 
       let css: string | undefined;
+      let continuousCorners: boolean | undefined;
       let runes: boolean | undefined;
       let asyncMode: boolean | undefined;
       let variant: string | undefined;
@@ -187,6 +191,7 @@ export async function loadUserViteNativeConfig(
       for (const plugin of plugins) {
         const opts = plugin._expoSvelteOptions as {
           css?: string;
+          continuousCorners?: boolean;
           runes?: boolean;
           async?: boolean;
           variant?: string;
@@ -198,6 +203,7 @@ export async function loadUserViteNativeConfig(
         } | undefined;
         if (opts && typeof opts === "object") {
           if (opts.css !== undefined) css = opts.css;
+          if (opts.continuousCorners !== undefined) continuousCorners = opts.continuousCorners;
           if (opts.runes !== undefined) runes = opts.runes;
           if (opts.async !== undefined) asyncMode = opts.async;
           if (opts.variant !== undefined) variant = opts.variant;
@@ -209,7 +215,7 @@ export async function loadUserViteNativeConfig(
         }
       }
 
-      return { css, runes, async: asyncMode, variant, lowerPackages, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -225,6 +231,7 @@ export type ResolvedNativeOptions = {
   runes: boolean;
   async: boolean;
   css?: string;
+  continuousCorners: boolean;
   libraries?: readonly string[];
   pushOff: boolean;
   lowerPackages: readonly string[];
@@ -372,6 +379,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     runes: options.runes ?? true,
     async: options.async ?? false,
     css: options.css,
+    continuousCorners: options.continuousCorners === true,
     libraries,
     pushOff,
     lowerPackages: options.lowerPackages ?? [],

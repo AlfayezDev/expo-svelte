@@ -1,144 +1,41 @@
-import type * as ReactNative from "react-native";
 import { parseMediaQuery, type MediaSource, type MediaState, type ParsedMediaQuery } from "./media-query.ts";
 import { Appearance, Dimensions, Platform } from "./platform.ts";
 import { getColorSchemeOverride, onColorSchemeOverride } from "./color-scheme-state.ts";
+import { accessibilityInfo, AccessibilitySetting, MediaEventSource, reducedMotionSetting } from "./reduced-motion.ts";
 
 /**
  * `window.matchMedia` on the device (`polyfills.ts` installs a function that loads this file on its first call). A `MediaQueryList` answers `matches` from the system's current state, and tells its
  * listeners when the answer flips. What a query reads is in `media-query.ts`; this file is where the device's state comes from and where the listening happens.
  */
 
-/** A change of a system source, shared by every list that listens: the native listener is added with the first and removed with the last. */
-class Source {
-  readonly #listeners = new Set<() => void>();
-  #stop: (() => void) | undefined;
-  readonly #start: () => () => void;
-
-  constructor(start: () => () => void) {
-    this.#start = start;
-  }
-
-  get active(): boolean {
-    return this.#listeners.size > 0;
-  }
-
-  add(listener: () => void): () => void {
-    this.#listeners.add(listener);
-    if (this.#listeners.size === 1) this.#stop = this.#start();
-    return () => {
-      if (!this.#listeners.delete(listener) || this.#listeners.size > 0) return;
-      this.#stop?.();
-      this.#stop = undefined;
-    };
-  }
-
-  notify(): void {
-    for (const listener of [...this.#listeners]) listener();
-  }
-}
-
-/** React Native's accessibility info, loaded on first use. */
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- required on first use
-const accessibility = () => (require("react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo") as { default: typeof ReactNative.AccessibilityInfo }).default;
-
-/**
- * An accessibility setting React Native only answers asynchronously (`isReduceMotionEnabled()` is a promise). It is `false` until the system has answered, and then the answer, kept current by the
- * setting's change event while a list listens. It asks when a query that reads it is made (so the first read in a screen has an answer), when a list starts to listen (the setting may have changed
- * while nothing listened), and when a list reads it with nobody listening; an answer that differs is a change, which the lists that listen hear.
- */
-class Setting {
-  value = false;
-  readonly source: Source;
-  readonly #ask: () => Promise<boolean>;
-  #pending: number | undefined;
-  /** Queries, native events and listener lifetimes share an order: only the newest may publish. */
-  #version = 0;
-
-  constructor(ask: () => Promise<boolean>, listen: (changed: (value: boolean) => void) => { remove(): void }) {
-    this.#ask = ask;
-    this.source = new Source(() => {
-      // A read made while nothing listened may still be pending (or never settle).
-      // Do not let it suppress the fresh query for this subscription.
-      this.#invalidate();
-      let active = true;
-      const subscription = listen((value) => {
-        if (!active) return; // A native event may already have been queued before removal.
-        this.#invalidate();
-        this.#set(value);
-      });
-      this.refresh();
-      return () => {
-        active = false;
-        this.#invalidate();
-        subscription.remove();
-      };
-    });
-  }
-
-  #invalidate(): void {
-    this.#version++;
-    this.#pending = undefined;
-  }
-
-  #set(value: boolean): void {
-    if (value === this.value) return;
-    this.value = value;
-    this.source.notify();
-  }
-
-  refresh(): void {
-    if (this.#pending !== undefined) return;
-    const version = ++this.#version;
-    let answer: Promise<boolean>;
-    try {
-      answer = this.#ask();
-    } catch {
-      return;
-    }
-    this.#pending = version;
-    answer.then(
-      (value) => {
-        if (this.#pending === version) this.#pending = undefined;
-        if (version === this.#version) this.#set(value === true);
-      },
-      () => { if (this.#pending === version) this.#pending = undefined; },
-    );
-  }
-
-  read(): boolean {
-    if (!this.source.active) this.refresh();
-    return this.value;
-  }
-}
-
-const reducedMotion = new Setting(
-  () => accessibility().isReduceMotionEnabled(),
-  (changed) => accessibility().addEventListener("reduceMotionChanged", changed),
-);
+const reducedMotion = reducedMotionSetting;
 
 // iOS's Increase Contrast ("darker system colors") and Android's high contrast text are the two contrast settings React Native exposes; they are `prefers-contrast: more`.
-const highContrast = new Setting(
-  () => (Platform.OS === "android" ? accessibility().isHighTextContrastEnabled() : accessibility().isDarkerSystemColorsEnabled()),
-  (changed) => (Platform.OS === "android" ? accessibility().addEventListener("highTextContrastChanged", changed) : accessibility().addEventListener("darkerSystemColorsChanged", changed)),
+const highContrast = new AccessibilitySetting(
+  () => (Platform.OS === "android" ? accessibilityInfo()?.isHighTextContrastEnabled() : accessibilityInfo()?.isDarkerSystemColorsEnabled()) ?? Promise.resolve(false),
+  (changed) =>
+    (Platform.OS === "android"
+      ? accessibilityInfo()?.addEventListener("highTextContrastChanged", changed)
+      : accessibilityInfo()?.addEventListener("darkerSystemColorsChanged", changed)) ?? { remove() {} },
 );
 
 // iOS's Smart Invert and Android's color inversion, and iOS's Reduce Transparency (Android has no such setting: React Native answers `false`, and the event never comes).
-const invertedColors = new Setting(
-  () => accessibility().isInvertColorsEnabled(),
-  (changed) => accessibility().addEventListener("invertColorsChanged", changed),
+const invertedColors = new AccessibilitySetting(
+  () => accessibilityInfo()?.isInvertColorsEnabled() ?? Promise.resolve(false),
+  (changed) => accessibilityInfo()?.addEventListener("invertColorsChanged", changed) ?? { remove() {} },
 );
 
-const reducedTransparency = new Setting(
-  () => accessibility().isReduceTransparencyEnabled(),
-  (changed) => accessibility().addEventListener("reduceTransparencyChanged", changed),
+const reducedTransparency = new AccessibilitySetting(
+  () => accessibilityInfo()?.isReduceTransparencyEnabled() ?? Promise.resolve(false),
+  (changed) => accessibilityInfo()?.addEventListener("reduceTransparencyChanged", changed) ?? { remove() {} },
 );
 
-const sources: Record<MediaSource, Source> = {
-  window: new Source(() => {
+const sources: Record<MediaSource, MediaEventSource> = {
+  window: new MediaEventSource(() => {
     const subscription = Dimensions.addEventListener("change", () => sources.window.notify());
     return () => subscription.remove();
   }),
-  appearance: new Source(() => {
+  appearance: new MediaEventSource(() => {
     const subscription = Appearance.addChangeListener(() => sources.appearance.notify());
     const unsubOverride = onColorSchemeOverride(() => sources.appearance.notify());
     return () => {
@@ -153,7 +50,7 @@ const sources: Record<MediaSource, Source> = {
 };
 
 /** The settings a query may read, by source: one is asked about when a list for a query that reads it is made. */
-const settings: Partial<Record<MediaSource, Setting>> = { motion: reducedMotion, contrast: highContrast, inverted: invertedColors, transparency: reducedTransparency };
+const settings: Partial<Record<MediaSource, AccessibilitySetting>> = { motion: reducedMotion, contrast: highContrast, inverted: invertedColors, transparency: reducedTransparency };
 
 /** The device's state, read when a query asks for a field and not before. The window's `scale` is `PixelRatio.get()`: that reads it from `Dimensions`, as does the screen's size. */
 const state: MediaState = {

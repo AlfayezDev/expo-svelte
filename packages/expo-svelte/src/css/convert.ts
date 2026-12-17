@@ -7,16 +7,18 @@
  * `@layer` names first appear, `!important` above all of them), then source order. A rule nested in a rule (`@media` inside `.card`)
  * is its own rule after its parent's, and declarations after a nested block come after it.
  */
+import { matchesLang } from "../lang.ts";
+import { convertColor } from "./color.ts";
 import { classifySelector, type Declaration, type Item, parseCss, type SelectorKind, splitTop } from "./parse.ts";
 import { convertDeclaration, emptyResult, isEmptyResult, type Result } from "./properties.ts";
-import type { ClassCondition, ClassRule, ClassTable, Unsupported } from "./table.ts";
-import { evaluate, type VarLookup } from "./values.ts";
+import { TRANSFORM_KEYS, type AttrPredicate, type ClassCondition, type ClassRule, type ClassTable, type CssVarTable, type CssVarValue, type InteractiveState, type KeyframeBlock, type KeyframeMap, type KeyframePropValue, type StyleValue, type Unsupported } from "./table.ts";
+import { evaluate, evaluateLength, substituteVars, type VarLookup } from "./values.ts";
 
 type Scheme = "light" | "dark";
 type Cond = ClassCondition;
 
-/** A theme variable's definition on `:root`/`:host`/`.dark`: its value, scheme, layer rank, W3C selector specificity, and source order. */
-type VarDef = { value: string; scheme?: Scheme; rank: number; spec: number; seq: number };
+/** A theme variable's definition on `:root`/`:host`/`.dark`/`:root[lang=...]`: its value, scheme, lang, layer rank, W3C selector specificity, and source order. */
+type VarDef = { value: string; scheme?: Scheme; lang?: string; rank: number; spec: number; seq: number };
 
 /** A rule before `order` is assigned. `rank`, `spec` and `seq` sort it; the light and dark twin of a scheme-dependent rule share all three. */
 type Pending = { className: string; rank: number; spec: number; seq: number; rule: Omit<ClassRule, "order"> };
@@ -28,7 +30,30 @@ type Ctx = { layer: string | null; when: Cond; blocked: Blocked | null; placehol
 
 // --- At-rule conditions ------------------------------------------------------------------------------------------------------
 
-/** Both conditions at once, or null when no width, scheme, direction or state can satisfy both. */
+function mergeLang(a: string, b: string): string | null {
+  if (matchesLang(a, b)) return a;
+  if (matchesLang(b, a)) return b;
+  return null;
+}
+
+function mergeAttrs(a: readonly AttrPredicate[] | undefined, b: readonly AttrPredicate[] | undefined): readonly AttrPredicate[] | null | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  const merged: AttrPredicate[] = [...a];
+  for (const pred of b) {
+    for (const existing of merged) {
+      if (existing.name === pred.name && existing.value === pred.value) {
+        if (Boolean(existing.negated) !== Boolean(pred.negated)) return null;
+      }
+    }
+    if (!merged.some((e) => e.name === pred.name && e.value === pred.value && Boolean(e.negated) === Boolean(pred.negated))) {
+      merged.push(pred);
+    }
+  }
+  return merged;
+}
+
+/** Both conditions at once, or null when no width, scheme, direction, motion, lang, attribute or state can satisfy both. */
 function combine(a: Cond, b: Cond): Cond | null {
   const out: Cond = { ...a };
   if (b.scheme !== undefined) {
@@ -43,10 +68,32 @@ function combine(a: Cond, b: Cond): Cond | null {
     if (out.dir !== undefined && out.dir !== b.dir) return null;
     out.dir = b.dir;
   }
+  if (b.reducedMotion !== undefined) {
+    if (out.reducedMotion !== undefined && out.reducedMotion !== b.reducedMotion) return null;
+    out.reducedMotion = b.reducedMotion;
+  }
+  if (b.lang !== undefined) {
+    if (out.lang !== undefined) {
+      const merged = mergeLang(out.lang, b.lang);
+      if (merged === null) return null;
+      out.lang = merged;
+    } else {
+      out.lang = b.lang;
+    }
+  }
   if (b.state !== undefined) {
     if (out.state !== undefined && out.state !== b.state) return null;
     out.state = b.state;
   }
+  if (b.notStates !== undefined) {
+    const merged: InteractiveState[] = out.notStates ? [...out.notStates] : [];
+    for (const st of b.notStates) if (!merged.includes(st)) merged.push(st);
+    out.notStates = merged;
+  }
+  if (out.state !== undefined && out.notStates?.includes(out.state)) return null;
+  const attrs = mergeAttrs(out.attrs, b.attrs);
+  if (attrs === null) return null;
+  if (attrs !== undefined) out.attrs = attrs;
   if (b.minWidth !== undefined) out.minWidth = Math.max(out.minWidth ?? 0, b.minWidth);
   if (b.maxWidth !== undefined) out.maxWidth = Math.min(out.maxWidth ?? Number.POSITIVE_INFINITY, b.maxWidth);
   if (out.minWidth !== undefined && out.maxWidth !== undefined && out.minWidth >= out.maxWidth) return null;
@@ -54,7 +101,7 @@ function combine(a: Cond, b: Cond): Cond | null {
 }
 
 /**
- * `base` narrowed by an `@media` prelude: the combined condition, null when no window satisfies both, or why the prelude is not supported.
+ * `base` narrowed by an `@media` prelude: the combined condition, null when no device/window satisfies both, or why the prelude is not supported.
  * `width >` and `<=` take the same boundary as `>=` and `<` (a pixel off at most), like `min-width` and `max-width`.
  */
 function narrow(base: Cond, prelude: string, remPx: number): { when: Cond | null } | { error: string } {
@@ -70,7 +117,7 @@ function narrow(base: Cond, prelude: string, remPx: number): { when: Cond | null
     if (!feature) return { error: `media type ${word} is not supported` };
     const next = parseFeature((feature[1] as string).trim(), remPx);
     if ("error" in next) return next;
-    when = when === null ? null : combine(when, next.when);
+    when = when === null || next.when === null ? null : combine(when, next.when);
   }
   return { when };
 }
@@ -83,10 +130,15 @@ function pixels(text: string, remPx: number): number | null {
   return dims.length === 1 && dims[0] === "px" ? (q.q.px as number) : null;
 }
 
-function parseFeature(feature: string, remPx: number): { when: Cond } | { error: string } {
+function parseFeature(feature: string, remPx: number): { when: Cond | null } | { error: string } {
   const unsupported = { error: `media feature (${feature}) is not supported` };
   const scheme = /^prefers-color-scheme\s*:\s*(dark|light)$/.exec(feature);
   if (scheme) return { when: { scheme: scheme[1] as Scheme } };
+  const motion = /^prefers-reduced-motion\s*:\s*(reduce|no-preference)$/.exec(feature);
+  if (motion) return { when: { reducedMotion: motion[1] === "reduce" } };
+  // Native mobile touch devices are coarse pointers: fold `(pointer: coarse)` to true and prune `(pointer: fine)` / `none` at build time (0 bytes shipped).
+  const pointer = /^(?:any-)?pointer\s*:\s*(coarse|fine|none)$/.exec(feature);
+  if (pointer) return { when: pointer[1] === "coarse" ? {} : null };
   const platform = /^platform\s*:\s*(ios|android)$/.exec(feature);
   if (platform) return { when: { platform: platform[1] as "ios" | "android" } };
   const legacy = /^(min|max)-width\s*:\s*(.+)$/.exec(feature);
@@ -130,23 +182,36 @@ function inlineSupports(items: Item[]): Item[] {
 /** At-rules with no class selectors inside: skipped without a word. */
 const SILENT_AT_RULES = new Set(["property", "keyframes", "font-face", "import", "charset", "namespace", "page", "counter-style", "font-palette-values", "font-feature-values", "view-transition"]);
 
+/** Tailwind v4 ring custom properties that compose with `ring-*` via `ring:*` runtime slots instead of being dropped. */
+const RING_CUSTOM_PROPS = new Set(["--tw-ring-color", "--tw-ring-inset", "--tw-ring-offset-width", "--tw-ring-offset-color"]);
+const RING_AUX_PROPS = new Set(["--tw-ring-offset-shadow"]);
+
+/** Radius style keys that opt into iOS `borderCurve: "continuous"` when `continuousCorners: true` is configured. */
+const RADIUS_KEY_RE = /^border.*Radius$/;
+
 // --- The converter -----------------------------------------------------------------------------------------------------------
 
 class Converter {
   private readonly layers = new Map<string, number>();
   private readonly themeVars = new Map<string, VarDef[]>();
   private readonly propertyDefaults = new Map<string, string>();
+  private readonly rawKeyframes = new Map<string, Item[]>();
+  private readonly keyframes = new Map<string, KeyframeMap>();
   private readonly pending: Pending[] = [];
   private readonly unsupported: Unsupported[] = [];
   private readonly seen = new Set<string>();
   private seq = 0;
 
-  constructor(private readonly remPx: number) {}
+  constructor(
+    private readonly remPx: number,
+    private readonly continuousCorners = false,
+  ) {}
 
   run(css: string): { table: ClassTable; unsupported: Unsupported[] } {
     const items = parseCss(css);
     this.registerLayers(items, null);
     this.collect(items, { layer: null, when: {}, blocked: null });
+    this.buildKeyframes();
     this.emit(items, { layer: null, when: {}, blocked: null });
     return { table: this.table(), unsupported: this.unsupported };
   }
@@ -185,6 +250,7 @@ class Converter {
       if (item.kind === "at") {
         if (item.name === "layer" && item.body !== null) this.collect(item.body, { ...ctx, layer: this.qualify(ctx.layer, item.prelude) });
         else if (item.name === "property") this.collectProperty(item);
+        else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
         else if (item.name === "media" && item.body !== null) {
           const media = narrow(ctx.when, item.prelude, this.remPx);
           if (!("error" in media) && media.when !== null) this.collect(item.body, { ...ctx, when: media.when });
@@ -193,6 +259,70 @@ class Converter {
           if (supportsColorMix(item.prelude) || ctx.layer === "properties") this.collect(item.body, ctx);
         }
       } else if (item.kind === "rule") this.collectRule(item.selector, item.body, ctx);
+    }
+  }
+
+  private collectKeyframes(item: Extract<Item, { kind: "at" }>): void {
+    const name = item.prelude.trim().replace(/^["']|["']$/g, "");
+    if (name !== "" && item.body !== null) this.rawKeyframes.set(name, item.body);
+  }
+
+  private buildKeyframes(): void {
+    const lookup: VarLookup = (name) => {
+      const defs = this.themeVars.get(name);
+      if (defs !== undefined) {
+        const applicable = defs.filter((def) => (def.scheme === undefined || def.scheme === "light") && def.lang === undefined);
+        const best = applicable.reduce<VarDef | undefined>(
+          (a, b) => (a === undefined || b.rank > a.rank || (b.rank === a.rank && (b.spec > a.spec || (b.spec === a.spec && b.seq > a.seq))) ? b : a),
+          undefined,
+        );
+        if (best !== undefined) return { value: best.value, source: "theme" };
+      }
+      const fallback = this.propertyDefaults.get(name);
+      return fallback === undefined ? undefined : { value: fallback, source: "default" };
+    };
+    const transformPrefix = "transform:";
+    for (const [name, body] of this.rawKeyframes) {
+      const map: KeyframeMap = {};
+      for (const item of inlineSupports(body)) {
+        if (item.kind !== "rule") continue;
+        const stops: string[] = [];
+        for (const rawStop of splitTop(item.selector, ",")) {
+          const lower = rawStop.trim().toLowerCase();
+          if (lower === "from") stops.push("0%");
+          else if (lower === "to") stops.push("100%");
+          else if (/^\d+(?:\.\d+)?%$/.test(lower)) stops.push(lower);
+        }
+        if (stops.length === 0) continue;
+        const result = emptyResult();
+        for (const decl of inlineSupports(item.body)) {
+          if (decl.kind !== "decl" || decl.property.startsWith("--")) continue;
+          convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, inKeyframe: true }, result, () => {});
+        }
+        const transformParts: Record<string, string | number>[] = [];
+        for (const key of TRANSFORM_KEYS) {
+          if (!(key in result.style)) continue;
+          const val = result.style[key];
+          if (val !== null && val !== undefined) transformParts.push({ [key.slice(transformPrefix.length)]: val as string | number });
+          delete result.style[key];
+        }
+        if (transformParts.length > 0) {
+          const existing = Array.isArray(result.style.transform) ? (result.style.transform as Record<string, string | number>[]) : [];
+          result.style.transform = [...transformParts, ...existing];
+        }
+        if ("visibility" in result.style) {
+          const vis = result.style.visibility;
+          delete result.style.visibility;
+          if (vis === "hidden" || vis === "collapse") result.style.opacity = 0;
+        }
+        const block: KeyframeBlock = {};
+        for (const [key, val] of Object.entries(result.style)) {
+          if (val !== null && val !== undefined) block[key] = val as KeyframePropValue;
+        }
+        if (Object.keys(block).length === 0) continue;
+        for (const stop of stops) map[stop] = { ...map[stop], ...block };
+      }
+      if (Object.keys(map).length > 0) this.keyframes.set(name, map);
     }
   }
 
@@ -214,15 +344,16 @@ class Converter {
     }
     const roots = parts.filter((part): part is Extract<SelectorKind, { kind: "root" }> => part.kind === "root");
     if (roots.length === 0) return;
-    // Keep the highest specificity per scheme in a selector list (e.g. `:root, :host { ... }` -> max spec once).
-    const byScheme = new Map<string, { scheme?: Scheme; spec: number }>();
+    // Keep the highest specificity per (scheme, lang) pair in a selector list (e.g. `:root, :host { ... }` -> max spec once).
+    const byKey = new Map<string, { scheme?: Scheme; lang?: string; spec: number }>();
     for (const root of roots) {
-      const key = root.scheme ?? "";
-      const prev = byScheme.get(key);
-      if (prev === undefined || root.spec > prev.spec) byScheme.set(key, { scheme: root.scheme, spec: root.spec });
+      const key = `${root.scheme ?? ""}\u0000${root.lang ?? ""}`;
+      const prev = byKey.get(key);
+      if (prev === undefined || root.spec > prev.spec) byKey.set(key, { scheme: root.scheme, lang: root.lang, spec: root.spec });
     }
-    for (const { scheme, spec } of byScheme.values()) {
-      const nextWhen = scheme !== undefined ? combine(ctx.when, { scheme }) : ctx.when;
+    for (const { scheme, lang, spec } of byKey.values()) {
+      const extra: Cond = { ...(scheme !== undefined ? { scheme } : {}), ...(lang !== undefined ? { lang } : {}) };
+      const nextWhen = Object.keys(extra).length > 0 ? combine(ctx.when, extra) : ctx.when;
       if (nextWhen !== null) this.collectRootBody(body, { ...ctx, when: nextWhen, spec });
     }
   }
@@ -231,10 +362,17 @@ class Converter {
     for (const item of inlineSupports(body)) {
       if (item.kind === "decl") {
         if (!item.property.startsWith("--")) continue;
-        // Only a condition on the scheme can be a variable's; a width-dependent variable is not expressible.
-        if (ctx.when.minWidth !== undefined || ctx.when.maxWidth !== undefined || ctx.when.platform !== undefined) continue;
+        // Scheme and language conditions can scope root variables; width/platform-dependent variables are not expressible.
+        if (ctx.when.minWidth !== undefined || ctx.when.maxWidth !== undefined || ctx.when.platform !== undefined || ctx.when.reducedMotion !== undefined) continue;
         const defs = this.themeVars.get(item.property) ?? [];
-        defs.push({ value: item.value, scheme: ctx.when.scheme, rank: this.rank(ctx.layer, item.important), spec: ctx.spec ?? 10, seq: this.seq++ });
+        defs.push({
+          value: item.value,
+          ...(ctx.when.scheme !== undefined ? { scheme: ctx.when.scheme } : {}),
+          ...(ctx.when.lang !== undefined ? { lang: ctx.when.lang } : {}),
+          rank: this.rank(ctx.layer, item.important),
+          spec: ctx.spec ?? 10,
+          seq: this.seq++,
+        });
         this.themeVars.set(item.property, defs);
       } else if (item.kind === "at" && item.name === "media" && item.body !== null) {
         const media = narrow(ctx.when, item.prelude, this.remPx);
@@ -299,8 +437,24 @@ class Converter {
     // The rule's own custom properties, wherever they are in the body, are what its declarations and nested blocks see.
     const own = new Map(inherited);
     for (const item of items) if (item.kind === "decl" && item.property.startsWith("--")) own.set(item.property, item.value);
-    // A class that only sets custom properties (`shadow-sky-500`, `from-red-500`) works through another class's declaration, which a table cannot compose.
+    // A class that only sets custom properties (`shadow-sky-500`, `from-red-500`) works through another class's declaration,
+    // which a table cannot compose — except Tailwind v4's `ring-*` modifiers (`--tw-ring-color`, `--tw-ring-inset`, `--tw-ring-offset-*`),
+    // which map directly onto composable `ring:*` slots resolved alongside `boxShadow` at runtime.
     if (items.length > 0 && items.every((item) => item.kind === "decl" && item.property.startsWith("--"))) {
+      const ringByProp = new Map<string, Declaration>();
+      const otherProps = new Set<string>();
+      for (const item of items) {
+        const decl = item as Declaration;
+        if (RING_CUSTOM_PROPS.has(decl.property)) ringByProp.set(decl.property, decl);
+        else if (!RING_AUX_PROPS.has(decl.property)) otherProps.add(decl.property);
+      }
+      if (ringByProp.size > 0) {
+        this.emitDeclarations(className, [...ringByProp.values()], ctx, own);
+        if (otherProps.size > 0) {
+          this.report(className, [...otherProps].join(", "), "sets only custom properties, which another class's declaration would read; a class table does not compose classes");
+        }
+        return;
+      }
       this.report(className, [...new Set(items.map((item) => (item as Declaration).property))].join(", "), "sets only custom properties, which another class's declaration would read; a class table does not compose classes");
     }
     let run: Declaration[] = [];
@@ -340,50 +494,107 @@ class Converter {
     } else this.report(className, `@${item.name}`, `@${item.name} ${item.prelude} is not supported`);
   }
 
-  /** Converts one run of declarations (normal ones, then the `!important` ones above every layer) into rules, once per scheme the values depend on. */
+  /** Converts one run of declarations (normal ones, then the `!important` ones above every layer) into rules, once per scheme/lang combination the values depend on. */
   private emitDeclarations(className: string, decls: Declaration[], ctx: Ctx, own: Map<string, string>): void {
     for (const important of [false, true]) {
       const group = decls.filter((decl) => decl.important === important);
       if (group.length === 0) continue;
       const seq = this.seq++;
       const rank = this.rank(ctx.layer, important);
-      const results = this.resultsFor(className, group, ctx.when.scheme, own, ctx.placeholder === true);
-      for (const { scheme, result } of results) {
+      const results = this.resultsFor(className, group, ctx.when.scheme, ctx.when.lang, own, ctx.placeholder === true);
+      for (const { scheme, lang, specBoost, result } of results) {
         if (isEmptyResult(result)) continue;
-        const when: Cond = { ...ctx.when, ...(scheme !== undefined ? { scheme } : {}) };
+        const when: Cond = {
+          ...ctx.when,
+          ...(scheme !== undefined ? { scheme } : {}),
+          ...(lang !== undefined ? { lang } : {}),
+        };
         const rule: Omit<ClassRule, "order"> = { ...(Object.keys(when).length > 0 ? { when } : {}), style: result.style };
         if (Object.keys(result.dynamic).length > 0) rule.dynamic = result.dynamic;
         if (Object.keys(result.fontRelative).length > 0) rule.fontRelative = result.fontRelative;
-        this.pending.push({ className, rank, spec: ctx.spec ?? 10, seq, rule });
+        this.pending.push({ className, rank, spec: (ctx.spec ?? 10) + (specBoost ?? 0), seq, rule });
       }
     }
   }
 
   /**
-   * The declarations' style under each scheme they could apply in: one result when no variable they read has a light/dark pair
-   * (or the rule is already in a scheme), two when some does and the styles differ.
+   * The declarations' style under each `(scheme, lang)` they could apply in: one result when no variable they read varies by scheme or lang,
+   * otherwise only the distinct variants whose resolved style actually differs from the base.
    */
-  private resultsFor(className: string, decls: Declaration[], scheme: Scheme | undefined, own: Map<string, string>, placeholder: boolean): { scheme?: Scheme; result: Result }[] {
-    if (scheme !== undefined) return [{ result: this.evaluateDecls(className, decls, scheme, own, placeholder).result }];
-    const light = this.evaluateDecls(className, decls, "light", own, placeholder);
-    if (!light.dependsOnScheme) return [{ result: light.result }];
-    const dark = this.evaluateDecls(className, decls, "dark", own, placeholder);
-    if (JSON.stringify(light.result) === JSON.stringify(dark.result)) return [{ result: light.result }];
-    return [
-      { scheme: "light", result: light.result },
-      { scheme: "dark", result: dark.result },
-    ];
+  private resultsFor(
+    className: string,
+    decls: Declaration[],
+    ctxScheme: Scheme | undefined,
+    ctxLang: string | undefined,
+    own: Map<string, string>,
+    placeholder: boolean,
+  ): { scheme?: Scheme; lang?: string; specBoost?: number; result: Result }[] {
+    const baseScheme: Scheme = ctxScheme ?? "light";
+    const base = this.evaluateDecls(className, decls, baseScheme, ctxLang, own, placeholder);
+    const langs = ctxLang !== undefined ? [] : [...base.referencedLangs].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+    const branchesScheme = ctxScheme === undefined && base.dependsOnScheme;
+    if (!branchesScheme && langs.length === 0) return [{ result: base.result }];
+
+    const out: { scheme?: Scheme; lang?: string; specBoost?: number; result: Result }[] = [];
+    const baseLightJson = JSON.stringify(base.result);
+    let baseDarkJson = baseLightJson;
+
+    if (branchesScheme) {
+      const dark = this.evaluateDecls(className, decls, "dark", ctxLang, own, placeholder);
+      baseDarkJson = JSON.stringify(dark.result);
+      if (baseDarkJson === baseLightJson) {
+        out.push({ result: base.result });
+      } else {
+        out.push({ scheme: "light", result: base.result });
+        out.push({ scheme: "dark", result: dark.result });
+      }
+    } else {
+      out.push({ result: base.result });
+    }
+
+    // Per-lang overrides get a specificity boost (+10, and +20 for subtag overrides like `ar-sa`) so they sort strictly after the base rule.
+    for (const tag of langs) {
+      const boost = tag.includes("-") ? 20 : 10;
+      const langLight = this.evaluateDecls(className, decls, baseScheme, tag, own, placeholder);
+      const langLightJson = JSON.stringify(langLight.result);
+      if (branchesScheme || (ctxScheme === undefined && langLight.dependsOnScheme)) {
+        const langDark = this.evaluateDecls(className, decls, "dark", tag, own, placeholder);
+        const langDarkJson = JSON.stringify(langDark.result);
+        if (langLightJson === langDarkJson) {
+          if (langLightJson !== baseLightJson || langDarkJson !== baseDarkJson) out.push({ lang: tag, specBoost: boost, result: langLight.result });
+        } else {
+          if (langLightJson !== baseLightJson) out.push({ scheme: "light", lang: tag, specBoost: boost, result: langLight.result });
+          if (langDarkJson !== baseDarkJson) out.push({ scheme: "dark", lang: tag, specBoost: boost, result: langDark.result });
+        }
+      } else if (langLightJson !== baseLightJson) {
+        out.push({ lang: tag, specBoost: boost, result: langLight.result });
+      }
+    }
+    return out;
   }
 
-  private evaluateDecls(className: string, decls: Declaration[], scheme: Scheme, own: Map<string, string>, placeholder: boolean): { result: Result; dependsOnScheme: boolean } {
+  private evaluateDecls(
+    className: string,
+    decls: Declaration[],
+    scheme: Scheme,
+    lang: string | undefined,
+    own: Map<string, string>,
+    placeholder: boolean,
+  ): { result: Result; dependsOnScheme: boolean; referencedLangs: Set<string> } {
     let dependsOnScheme = false;
+    const referencedLangs = new Set<string>();
     const lookup: VarLookup = (name) => {
       const mine = own.get(name);
       if (mine !== undefined) return mine.trim() === "initial" ? undefined : { value: mine, source: "own" };
       const defs = this.themeVars.get(name);
       if (defs !== undefined) {
-        if (defs.some((def) => def.scheme !== undefined)) dependsOnScheme = true;
-        const applicable = defs.filter((def) => def.scheme === undefined || def.scheme === scheme);
+        for (const def of defs) {
+          if (def.scheme !== undefined) dependsOnScheme = true;
+          if (def.lang !== undefined) referencedLangs.add(def.lang);
+        }
+        const applicable = defs.filter(
+          (def) => (def.scheme === undefined || def.scheme === scheme) && (def.lang === undefined || (lang !== undefined && matchesLang(lang, def.lang))),
+        );
         const best = applicable.reduce<VarDef | undefined>(
           (a, b) => (a === undefined || b.rank > a.rank || (b.rank === a.rank && (b.spec > a.spec || (b.spec === a.spec && b.seq > a.seq))) ? b : a),
           undefined,
@@ -394,15 +605,117 @@ class Converter {
       return fallback === undefined ? undefined : { value: fallback, source: "default" };
     };
     const result = emptyResult();
+    const hasKeyframe = (name: string) => this.keyframes.has(name);
     for (const decl of decls) {
       if (placeholder) {
-        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
+        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
         else this.report(className, decl.property, `::placeholder only supports color on native (not ${decl.property})`);
       } else {
-        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
+        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
       }
     }
-    return { result, dependsOnScheme };
+    if (this.continuousCorners && result.style.borderCurve === undefined) {
+      for (const [key, val] of Object.entries(result.style)) {
+        if (RADIUS_KEY_RE.test(key) && val !== null && val !== 0 && val !== "0%") {
+          result.style.borderCurve = "continuous";
+          break;
+        }
+      }
+    }
+    return { result, dependsOnScheme, referencedLangs };
+  }
+
+  private parseVarValue(text: string): CssVarValue | undefined {
+    const trimmed = text.trim();
+    if (trimmed === "" || /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(trimmed)) return undefined;
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return Number(trimmed);
+    const color = convertColor(trimmed);
+    if ("color" in color) return color.color;
+    const len = evaluateLength(trimmed, this.remPx, { percent: false });
+    if ("value" in len) return len.value;
+    if ("dynamic" in len) return len.dynamic;
+    return trimmed;
+  }
+
+  private resolveThemeVar(name: string, scheme: Scheme, lang: string | undefined): { value: CssVarValue | undefined; dependsOnScheme: boolean; referencedLangs: Set<string> } {
+    let dependsOnScheme = false;
+    const referencedLangs = new Set<string>();
+    const lookup: VarLookup = (varName) => {
+      const defs = this.themeVars.get(varName);
+      if (defs !== undefined) {
+        for (const def of defs) {
+          if (def.scheme !== undefined) dependsOnScheme = true;
+          if (def.lang !== undefined) referencedLangs.add(def.lang);
+        }
+        const applicable = defs.filter(
+          (def) => (def.scheme === undefined || def.scheme === scheme) && (def.lang === undefined || (lang !== undefined && matchesLang(lang, def.lang))),
+        );
+        const best = applicable.reduce<VarDef | undefined>(
+          (a, b) => (a === undefined || b.rank > a.rank || (b.rank === a.rank && (b.spec > a.spec || (b.spec === a.spec && b.seq > a.seq))) ? b : a),
+          undefined,
+        );
+        if (best !== undefined) return { value: best.value, source: "theme" };
+      }
+      const fallback = this.propertyDefaults.get(varName);
+      return fallback === undefined ? undefined : { value: fallback, source: "default" };
+    };
+    const root = lookup(name);
+    if (root === undefined) return { value: undefined, dependsOnScheme, referencedLangs };
+    const sub = substituteVars(root.value, lookup);
+    if ("error" in sub) return { value: undefined, dependsOnScheme, referencedLangs };
+    return { value: this.parseVarValue(sub.text), dependsOnScheme, referencedLangs };
+  }
+
+  private buildVars(): CssVarTable | undefined {
+    const light: Record<string, CssVarValue> = {};
+    const dark: Record<string, CssVarValue> = {};
+    const langMap: Record<string, { light?: Record<string, CssVarValue>; dark?: Record<string, CssVarValue> }> = {};
+    for (const name of [...this.themeVars.keys()].sort()) {
+      if (name.startsWith("--tw-")) continue;
+      const baseLight = this.resolveThemeVar(name, "light", undefined);
+      const baseLightJson = JSON.stringify(baseLight.value);
+      if (baseLight.value !== undefined) light[name] = baseLight.value;
+      let baseDarkVal = baseLight.value;
+      let baseDarkJson = baseLightJson;
+      if (baseLight.dependsOnScheme) {
+        const baseDark = this.resolveThemeVar(name, "dark", undefined);
+        const json = JSON.stringify(baseDark.value);
+        if (baseDark.value !== undefined && json !== baseLightJson) {
+          dark[name] = baseDark.value;
+          baseDarkVal = baseDark.value;
+          baseDarkJson = json;
+        }
+      }
+      const langs = [...baseLight.referencedLangs].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+      for (const tag of langs) {
+        const langLight = this.resolveThemeVar(name, "light", tag);
+        const langLightJson = JSON.stringify(langLight.value);
+        if (langLight.value !== undefined && langLightJson !== baseLightJson) {
+          const entry = (langMap[tag] ??= {});
+          (entry.light ??= {})[name] = langLight.value;
+        }
+        if (baseLight.dependsOnScheme || langLight.dependsOnScheme) {
+          const langDark = this.resolveThemeVar(name, "dark", tag);
+          const langDarkJson = JSON.stringify(langDark.value);
+          if (langDark.value !== undefined && langDarkJson !== baseDarkJson && langDarkJson !== langLightJson) {
+            const entry = (langMap[tag] ??= {});
+            (entry.dark ??= {})[name] = langDark.value;
+          } else if (baseDarkVal !== undefined && langLight.value !== undefined && langLightJson !== baseLightJson && langDark.value !== undefined && langDarkJson === baseDarkJson) {
+            const entry = (langMap[tag] ??= {});
+            (entry.dark ??= {})[name] = langDark.value;
+          }
+        }
+      }
+    }
+    const hasLight = Object.keys(light).length > 0;
+    const hasDark = Object.keys(dark).length > 0;
+    const hasLang = Object.keys(langMap).length > 0;
+    if (!hasLight && !hasDark && !hasLang) return undefined;
+    return {
+      light,
+      ...(hasDark ? { dark } : {}),
+      ...(hasLang ? { lang: langMap } : {}),
+    };
   }
 
   // --- Output --------------------------------------------------------------------------------------------------------------
@@ -411,17 +724,36 @@ class Converter {
   private table(): ClassTable {
     const sorted = [...this.pending].sort((a, b) => a.rank - b.rank || a.spec - b.spec || a.seq - b.seq);
     const classes = new Map<string, ClassRule[]>();
+    const referencedKeyframes = new Set<string>();
+    const recordKf = (val: StyleValue | null | undefined) => {
+      if (typeof val === "string" && val.startsWith("@kf:")) referencedKeyframes.add(val.slice(4));
+      else if (Array.isArray(val)) {
+        for (const item of val) if (typeof item === "string" && item.startsWith("@kf:")) referencedKeyframes.add(item.slice(4));
+      }
+    };
     let order = 0;
     let last = "";
     for (const { className, rank, spec, seq, rule } of sorted) {
       const key = `${rank}:${spec}:${seq}`;
       if (key !== last) order++;
       last = key;
+      recordKf(rule.style.animationName);
       const rules = classes.get(className) ?? [];
       rules.push({ order, ...rule });
       classes.set(className, rules);
     }
-    return { version: 1, classes: Object.fromEntries(classes) };
+    const keyframes: Record<string, KeyframeMap> = {};
+    for (const name of [...referencedKeyframes].sort()) {
+      const map = this.keyframes.get(name);
+      if (map !== undefined) keyframes[name] = map;
+    }
+    const vars = this.buildVars();
+    return {
+      version: 1,
+      classes: Object.fromEntries(classes),
+      ...(Object.keys(keyframes).length > 0 ? { keyframes } : {}),
+      ...(vars !== undefined ? { vars } : {}),
+    };
   }
 }
 
@@ -430,6 +762,6 @@ class Converter {
  * `unsupported` lists what was left out: classes with a pseudo-class or a combinator in their selector, at-rules and properties
  * with no React Native counterpart, values that cannot be resolved.
  */
-export function convertCss(css: string, options: { remPx?: number } = {}): { table: ClassTable; unsupported: Unsupported[] } {
-  return new Converter(options.remPx ?? 16).run(css);
+export function convertCss(css: string, options: { remPx?: number; continuousCorners?: boolean } = {}): { table: ClassTable; unsupported: Unsupported[] } {
+  return new Converter(options.remPx ?? 16, options.continuousCorners === true).run(css);
 }

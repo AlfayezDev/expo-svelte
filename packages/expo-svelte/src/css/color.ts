@@ -302,7 +302,8 @@ function mixChannels(space: string, c1: Color, c2: Color, w1: number, w2: number
 }
 
 /** A CSS color as a React Native color string, or the reason it is not one. */
-export function convertColor(text: string): ColorResult {
+export function convertColor(text: string, options: { allowCurrentColor?: boolean } = {}): ColorResult {
+  if (options.allowCurrentColor && text.trim().toLowerCase() === "currentcolor") return { color: "currentColor" };
   const parsed = parseColor(text);
   if (isError(parsed)) return parsed;
   return { color: toRgbString(parsed) };

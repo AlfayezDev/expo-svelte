@@ -32,11 +32,29 @@ export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";
 export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown>>>;
 
 /**
+ * Element-attribute and negated-state style resolver attached out-of-band ONLY to cached class styles that use
+ * `[aria-*]`, `[data-*]`, or `:not(...)` selectors (0 cost for standard classes).
+ */
+export type DynamicStyleSpec = {
+  readonly hasActive: boolean;
+  readonly hasFocus: boolean;
+  readonly hasDataAttr: boolean;
+  readonly resolve: (
+    isDisabled: boolean,
+    isFocused: boolean,
+    isPressed: boolean,
+    attributes: Readonly<Record<string, unknown>>,
+    rawProps?: Readonly<Record<string, unknown>>,
+  ) => Record<string, unknown>;
+};
+
+/**
  * Out-of-band map from cached class style objects to their interactive pseudo-state overrides (`disabled:`, `focus:`, `active:`, `focus+active`).
  * Keeping state variants out of enumerable style keys preserves monomorphic hidden classes (no `delete` deopt in `host.ts`), lets idle nodes take
  * zero copies in `applyInteractiveStyle()`, and guarantees internal keys can never leak into Fabric payloads or `plainStyle()`.
  */
 const stateStyleMaps = new WeakMap<object, StateStyleMap>();
+const dynamicStyleSpecs = new WeakMap<object, DynamicStyleSpec>();
 
 export function attachStateStyles(style: object, states: StateStyleMap): void {
   stateStyleMaps.set(style, states);
@@ -44,6 +62,14 @@ export function attachStateStyles(style: object, states: StateStyleMap): void {
 
 export function stateStylesOf(style: unknown): StateStyleMap | undefined {
   return style !== null && typeof style === "object" ? stateStyleMaps.get(style) : undefined;
+}
+
+export function attachDynamicStyle(style: object, spec: DynamicStyleSpec): void {
+  dynamicStyleSpecs.set(style, spec);
+}
+
+export function dynamicStyleOf(style: unknown): DynamicStyleSpec | undefined {
+  return style !== null && typeof style === "object" ? dynamicStyleSpecs.get(style) : undefined;
 }
 
 /** Registers the resolver every component's `class` goes through; `undefined` removes it. One at a time: the last one registered is used. */

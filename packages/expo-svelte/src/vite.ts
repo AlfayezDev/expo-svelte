@@ -55,6 +55,8 @@ export type ExpoSvelteViteOptions = {
   platform?: "android" | "ios";
   /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
   css?: string;
+  /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+  continuousCorners?: boolean;
   /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
   variant?: string;
   /** Packages replaced with runtime-throwing stubs in native bundles (e.g. for variant exclusions). */

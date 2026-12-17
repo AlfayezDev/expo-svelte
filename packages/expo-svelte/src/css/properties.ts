@@ -6,10 +6,10 @@
  */
 import { colorAlpha, convertColor } from "./color.ts";
 import { splitTop } from "./parse.ts";
-import { type DynamicValue, type StyleValue, TRANSFORM_KEYS } from "./table.ts";
-import { clean, evaluate, type Quantity, soleVar, substituteVars, toAngle, toLength, toNumber, type VarLookup } from "./values.ts";
+import { type CssEasingSpec, type DynamicValue, type StyleValue, TRANSFORM_KEYS } from "./table.ts";
+import { clean, evaluate, evaluateLength, type Quantity, soleVar, substituteVars, toAngle, toLength, toNumber, type VarLookup } from "./values.ts";
 
-export type Env = { remPx: number; lookup: VarLookup };
+export type Env = { remPx: number; lookup: VarLookup; inKeyframe?: boolean; hasKeyframe?: (name: string) => boolean };
 export type Result = {
   /** `null` is a reset: the key a declaration of the property's initial value (`shadow-none`, `translate-none`) takes away from earlier rules. */
   style: Record<string, StyleValue | null>;
@@ -73,9 +73,7 @@ class Declaration {
     }
     // A word that is not a keyword of this property (`fit-content`, `none`, `max-content`) has no React Native equivalent.
     if (/^[a-z][a-z-]*$/i.test(text.trim()) && !/^(infinity|pi|e)$/i.test(text.trim())) return this.bad(`${text} has no React Native equivalent`);
-    const evaluated = evaluate(text, this.env.remPx);
-    if ("error" in evaluated) return this.bad(evaluated.error);
-    const length = toLength(evaluated.q, { percent: options.percent === true });
+    const length = evaluateLength(text, this.env.remPx, { percent: options.percent === true });
     if ("error" in length) return this.bad(`${text}: ${length.error}`);
     if ("dynamic" in length) this.setDynamic(key, length.dynamic);
     else this.set(key, length.value);
@@ -91,8 +89,8 @@ class Declaration {
     return true;
   }
 
-  color(keys: string[], text: string): boolean {
-    const color = convertColor(text);
+  color(keys: string[], text: string, options: { allowCurrentColor?: boolean } = {}): boolean {
+    const color = convertColor(text, options);
     if ("error" in color) return this.bad(color.error);
     for (const key of keys) this.set(key, color.color);
     return true;
@@ -465,6 +463,395 @@ handlers["-webkit-box-orient"] = (d, text) => {
   if (word !== "vertical" && word !== "horizontal") d.fail(`-webkit-box-orient: ${text} is not supported`);
 };
 
+// Visibility, pointer events, iOS continuous corners, outlines, and SVG fill/stroke.
+handlers.visibility = (d, text) => void d.keyword("visibility", text, same("visible", "hidden", "collapse"));
+handlers["pointer-events"] = (d, text) => void d.keyword("pointerEvents", text, same("auto", "none", "box-none", "box-only"));
+handlers["border-curve"] = (d, text) => void d.keyword("borderCurve", text, same("circular", "continuous"));
+handlers["-rn-border-curve"] = handlers["border-curve"];
+handlers["corner-shape"] = (d, text) => void d.keyword("borderCurve", text, { squircle: "continuous", round: "circular" });
+
+const OUTLINE_WIDTH_KEYWORDS: Record<string, number> = { thin: 1, medium: 2, thick: 4 };
+handlers["outline-width"] = (d, text) => void d.length("outlineWidth", text, { keywords: OUTLINE_WIDTH_KEYWORDS });
+handlers["outline-style"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "none") {
+    d.set("outlineStyle", null);
+    d.set("outlineWidth", 0);
+    return;
+  }
+  d.keyword("outlineStyle", word, same("solid", "dashed", "dotted"));
+};
+handlers["outline-color"] = (d, text) => void d.color(["outlineColor"], text, { allowCurrentColor: true });
+handlers["outline-offset"] = (d, text) => void d.length("outlineOffset", text);
+handlers.outline = (d, text) => {
+  const trimmed = text.trim().toLowerCase();
+  if (trimmed === "none" || trimmed === "0") {
+    d.set("outlineWidth", 0);
+    d.set("outlineStyle", null);
+    return;
+  }
+  for (const token of splitTop(text, " ")) {
+    const lower = token.toLowerCase();
+    if (lower === "none") {
+      d.set("outlineStyle", null);
+      d.set("outlineWidth", 0);
+    } else if (lower === "solid" || lower === "dashed" || lower === "dotted") {
+      d.set("outlineStyle", lower);
+    } else if (Object.hasOwn(OUTLINE_WIDTH_KEYWORDS, lower)) {
+      d.set("outlineWidth", OUTLINE_WIDTH_KEYWORDS[lower] as number);
+    } else {
+      const evaluated = evaluate(token, d.env.remPx);
+      if ("q" in evaluated) {
+        const len = toLength(evaluated.q, { percent: false });
+        if ("value" in len) d.set("outlineWidth", len.value);
+        else if ("dynamic" in len) d.setDynamic("outlineWidth", len.dynamic);
+        else return d.fail(len.error);
+      } else {
+        const col = convertColor(token, { allowCurrentColor: true });
+        if ("error" in col) return d.fail(`outline: ${col.error}`);
+        d.set("outlineColor", col.color);
+      }
+    }
+  }
+};
+
+handlers["--tw-ring-color"] = (d, text) => void d.color(["ring:color"], text, { allowCurrentColor: true });
+handlers["--tw-ring-inset"] = (d, text) => {
+  const word = text.trim().toLowerCase();
+  if (word === "inset") d.set("ring:inset", "inset");
+  else if (word === "" || word === "none") d.set("ring:inset", null);
+  else d.fail(`--tw-ring-inset: ${text} is not supported`);
+};
+handlers["--tw-ring-offset-width"] = (d, text) => void d.length("ring:offsetWidth", text);
+handlers["--tw-ring-offset-color"] = (d, text) => void d.color(["ring:offsetColor"], text, { allowCurrentColor: true });
+
+handlers.fill = (d, text) => {
+  if (text.trim().toLowerCase() === "none") return d.set("fill", "none");
+  d.color(["fill"], text, { allowCurrentColor: true });
+};
+handlers.stroke = (d, text) => {
+  if (text.trim().toLowerCase() === "none") return d.set("stroke", "none");
+  d.color(["stroke"], text, { allowCurrentColor: true });
+};
+handlers["stroke-width"] = (d, text) => {
+  const evaluated = evaluate(text, d.env.remPx);
+  if ("error" in evaluated) return d.fail(evaluated.error);
+  const num = toNumber(evaluated.q);
+  if ("value" in num) return d.set("strokeWidth", num.value);
+  const len = toLength(evaluated.q, { percent: false });
+  if ("error" in len) return d.fail(len.error);
+  if ("dynamic" in len) d.setDynamic("strokeWidth", len.dynamic);
+  else d.set("strokeWidth", len.value);
+};
+
+// --- Transitions & Animations (wired to Reanimated's CSS transition/animation layer) -----------------------------------------
+
+const PREDEFINED_EASINGS = new Set(["linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end"]);
+const STEP_MODIFIERS = new Set(["jump-start", "jump-end", "jump-none", "jump-both", "start", "end"]);
+
+function parseTimeMs(text: string): string | null {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(ms|s)?$/i.exec(text.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return null;
+  const unit = (m[2] ?? "").toLowerCase();
+  if (unit === "" && n !== 0) return null;
+  const ms = unit === "s" ? clean(n * 1000) : clean(n);
+  return `${ms}ms`;
+}
+
+function parseTimingFunction(text: string): string | CssEasingSpec | null {
+  const trimmed = text.trim();
+  const lower = trimmed.toLowerCase();
+  if (PREDEFINED_EASINGS.has(lower)) return lower;
+  const cb = /^cubic-bezier\(\s*([^)]+)\s*\)$/i.exec(trimmed);
+  if (cb) {
+    const nums = splitTop(cb[1] as string, ",").map((p) => Number(p.trim()));
+    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return null;
+    const [x1, y1, x2, y2] = nums as [number, number, number, number];
+    if (x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1) return null;
+    return { __easing: "cubicBezier", x1, y1, x2, y2 };
+  }
+  const st = /^steps\(\s*([^)]+)\s*\)$/i.exec(trimmed);
+  if (st) {
+    const parts = splitTop(st[1] as string, ",").map((p) => p.trim());
+    if (parts.length < 1 || parts.length > 2) return null;
+    const stepsNumber = Number(parts[0]);
+    const modifier = (parts[1] ?? "jump-end").toLowerCase();
+    if (!Number.isInteger(stepsNumber) || stepsNumber <= 0 || !STEP_MODIFIERS.has(modifier)) return null;
+    return { __easing: "steps", stepsNumber, modifier: modifier as Extract<CssEasingSpec, { __easing: "steps" }>["modifier"] };
+  }
+  const lin = /^linear\(\s*([^)]+)\s*\)$/i.exec(trimmed);
+  if (lin) {
+    const points: (number | readonly [number, string])[] = [];
+    for (const part of splitTop(lin[1] as string, ",")) {
+      const toks = splitTop(part.trim(), " ");
+      const y = Number(toks[0]);
+      if (!Number.isFinite(y)) return null;
+      if (toks.length === 1) points.push(y);
+      else if (toks.length === 2 && /%$/.test(toks[1] as string)) points.push([y, toks[1] as string]);
+      else return null;
+    }
+    return points.length > 0 ? { __easing: "linear", points } : null;
+  }
+  return null;
+}
+
+const TRANSITION_PROP_MAP: Record<string, readonly string[]> = {
+  all: ["all"],
+  none: ["none"],
+  opacity: ["opacity"],
+  color: ["color"],
+  "background-color": ["backgroundColor"],
+  "box-shadow": ["boxShadow"],
+  transform: ["transform"],
+  translate: ["transform"],
+  scale: ["transform"],
+  rotate: ["transform"],
+  width: ["width"],
+  height: ["height"],
+  "min-width": ["minWidth"],
+  "max-width": ["maxWidth"],
+  "min-height": ["minHeight"],
+  "max-height": ["maxHeight"],
+  top: ["top"],
+  right: ["right"],
+  bottom: ["bottom"],
+  left: ["left"],
+  inset: ["top", "right", "bottom", "left"],
+  "border-color": ["borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "borderStartColor", "borderEndColor"],
+  "border-top-color": ["borderTopColor"],
+  "border-right-color": ["borderRightColor"],
+  "border-bottom-color": ["borderBottomColor"],
+  "border-left-color": ["borderLeftColor"],
+  "border-width": ["borderWidth", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"],
+  "border-radius": ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"],
+  "outline-color": ["outlineColor"],
+  "outline-width": ["outlineWidth"],
+  "outline-offset": ["outlineOffset"],
+  padding: ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"],
+  margin: ["marginTop", "marginRight", "marginBottom", "marginLeft"],
+  gap: ["rowGap", "columnGap"],
+  "font-size": ["fontSize"],
+  "letter-spacing": ["letterSpacing"],
+  "line-height": ["lineHeight"],
+  flex: ["flexGrow", "flexShrink", "flexBasis"],
+  "flex-grow": ["flexGrow"],
+  "flex-shrink": ["flexShrink"],
+  "flex-basis": ["flexBasis"],
+  "z-index": ["zIndex"],
+};
+
+function mapTransitionProps(list: string): string[] {
+  const out: string[] = [];
+  for (const part of splitTop(list, ",")) {
+    const key = part.trim().toLowerCase();
+    if (key === "") continue;
+    const mapped = own(TRANSITION_PROP_MAP, key);
+    if (mapped !== undefined) {
+      for (const rnKey of mapped) if (!out.includes(rnKey)) out.push(rnKey);
+    }
+  }
+  return out;
+}
+
+handlers["transition-property"] = (d, text) => {
+  const mapped = mapTransitionProps(text);
+  if (mapped.length === 0) return d.fail(`transition-property: ${text} has no supported React Native properties`);
+  d.set("transitionProperty", mapped.length === 1 ? (mapped[0] as string) : mapped);
+};
+handlers["transition-duration"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p): p is string => p !== null);
+  if (parsed.length === 0) return d.fail(`transition-duration: ${text} is not a valid time`);
+  d.set("transitionDuration", parsed.length === 1 ? (parsed[0] as string) : parsed);
+};
+handlers["transition-delay"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p): p is string => p !== null);
+  if (parsed.length === 0) return d.fail(`transition-delay: ${text} is not a valid time`);
+  d.set("transitionDelay", parsed.length === 1 ? (parsed[0] as string) : parsed);
+};
+handlers["transition-timing-function"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimingFunction(p));
+  if (parsed.length === 0 || parsed.some((p) => p === null)) return d.fail(`transition-timing-function: ${text} is not supported`);
+  d.set("transitionTimingFunction", parsed.length === 1 ? (parsed[0] as string | CssEasingSpec) : (parsed as (string | CssEasingSpec)[]));
+};
+handlers["transition-behavior"] = (d, text) => {
+  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
+  if (vals.length === 0 || vals.some((v) => v !== "normal" && v !== "allow-discrete")) return d.fail(`transition-behavior: ${text} is not supported`);
+  d.set("transitionBehavior", vals.length === 1 ? (vals[0] as string) : vals);
+};
+handlers.transition = (d, text) => {
+  if (text.trim().toLowerCase() === "none") {
+    d.set("transitionProperty", "none");
+    return;
+  }
+  const props: string[] = [];
+  const durations: string[] = [];
+  const timings: (string | CssEasingSpec)[] = [];
+  const delays: string[] = [];
+  for (const item of splitTop(text, ",")) {
+    let propList: readonly string[] = ["all"];
+    let dur: string | undefined;
+    let del: string | undefined;
+    let timing: string | CssEasingSpec | undefined;
+    let unknownProp = false;
+    for (const token of splitTop(item, " ")) {
+      const time = parseTimeMs(token);
+      if (time !== null) {
+        if (dur === undefined) dur = time;
+        else if (del === undefined) del = time;
+        continue;
+      }
+      const ease = parseTimingFunction(token);
+      if (ease !== null) {
+        timing = ease;
+        continue;
+      }
+      const lower = token.toLowerCase();
+      if (lower === "normal" || lower === "allow-discrete") continue;
+      const mapped = own(TRANSITION_PROP_MAP, lower);
+      if (mapped !== undefined) propList = mapped;
+      else unknownProp = true;
+    }
+    if (unknownProp && propList[0] === "all") continue;
+    for (const rnProp of propList) {
+      props.push(rnProp);
+      durations.push(dur ?? "0ms");
+      timings.push(timing ?? "ease");
+      delays.push(del ?? "0ms");
+    }
+  }
+  if (props.length === 0) return d.fail(`transition: ${text} has no supported React Native properties`);
+  d.set("transitionProperty", props.length === 1 ? (props[0] as string) : props);
+  d.set("transitionDuration", durations.length === 1 ? (durations[0] as string) : durations);
+  d.set("transitionTimingFunction", timings.length === 1 ? (timings[0] as string | CssEasingSpec) : timings);
+  if (delays.some((del) => del !== "0ms")) d.set("transitionDelay", delays.length === 1 ? (delays[0] as string) : delays);
+};
+
+const ANIMATION_DIRECTIONS = new Set(["normal", "reverse", "alternate", "alternate-reverse"]);
+const ANIMATION_FILL_MODES = new Set(["none", "forwards", "backwards", "both"]);
+const ANIMATION_PLAY_STATES = new Set(["running", "paused"]);
+
+function keyframeRef(d: Declaration, name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed.toLowerCase() === "none") return "none";
+  if (d.env.hasKeyframe && !d.env.hasKeyframe(trimmed)) return null;
+  return `@kf:${trimmed}`;
+}
+
+handlers["animation-name"] = (d, text) => {
+  const names = splitTop(text, ",").map((p) => keyframeRef(d, p));
+  if (names.length === 0 || names.some((n) => n === null)) return d.fail(`animation-name: @keyframes ${text} is not defined`);
+  d.set("animationName", names.length === 1 ? (names[0] as string) : (names as string[]));
+};
+handlers["animation-duration"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p): p is string => p !== null);
+  if (parsed.length === 0) return d.fail(`animation-duration: ${text} is not a valid time`);
+  d.set("animationDuration", parsed.length === 1 ? (parsed[0] as string) : parsed);
+};
+handlers["animation-delay"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p): p is string => p !== null);
+  if (parsed.length === 0) return d.fail(`animation-delay: ${text} is not a valid time`);
+  d.set("animationDelay", parsed.length === 1 ? (parsed[0] as string) : parsed);
+};
+handlers["animation-timing-function"] = (d, text) => {
+  const parsed = splitTop(text, ",").map((p) => parseTimingFunction(p));
+  if (parsed.length === 0 || parsed.some((p) => p === null)) return d.fail(`animation-timing-function: ${text} is not supported`);
+  d.set("animationTimingFunction", parsed.length === 1 ? (parsed[0] as string | CssEasingSpec) : (parsed as (string | CssEasingSpec)[]));
+};
+handlers["animation-iteration-count"] = (d, text) => {
+  const parsed: (number | string)[] = [];
+  for (const part of splitTop(text, ",")) {
+    const lower = part.trim().toLowerCase();
+    if (lower === "infinite") parsed.push("infinite");
+    else {
+      const n = Number(lower);
+      if (!Number.isFinite(n) || n < 0) return d.fail(`animation-iteration-count: ${part} is invalid`);
+      parsed.push(n);
+    }
+  }
+  d.set("animationIterationCount", parsed.length === 1 ? (parsed[0] as number | string) : parsed);
+};
+handlers["animation-direction"] = (d, text) => {
+  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
+  if (vals.length === 0 || vals.some((v) => !ANIMATION_DIRECTIONS.has(v))) return d.fail(`animation-direction: ${text} is not supported`);
+  d.set("animationDirection", vals.length === 1 ? (vals[0] as string) : vals);
+};
+handlers["animation-fill-mode"] = (d, text) => {
+  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
+  if (vals.length === 0 || vals.some((v) => !ANIMATION_FILL_MODES.has(v))) return d.fail(`animation-fill-mode: ${text} is not supported`);
+  d.set("animationFillMode", vals.length === 1 ? (vals[0] as string) : vals);
+};
+handlers["animation-play-state"] = (d, text) => {
+  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
+  if (vals.length === 0 || vals.some((v) => !ANIMATION_PLAY_STATES.has(v))) return d.fail(`animation-play-state: ${text} is not supported`);
+  d.set("animationPlayState", vals.length === 1 ? (vals[0] as string) : vals);
+};
+handlers.animation = (d, text) => {
+  if (text.trim().toLowerCase() === "none") {
+    d.set("animationName", "none");
+    return;
+  }
+  const names: string[] = [];
+  const durations: string[] = [];
+  const timings: (string | CssEasingSpec)[] = [];
+  const delays: string[] = [];
+  const iterations: (number | string)[] = [];
+  const directions: string[] = [];
+  const fillModes: string[] = [];
+  const playStates: string[] = [];
+
+  for (const item of splitTop(text, ",")) {
+    let name: string | undefined;
+    let dur: string | undefined;
+    let del: string | undefined;
+    let timing: string | CssEasingSpec | undefined;
+    let iter: number | string | undefined;
+    let dir: string | undefined;
+    let fill: string | undefined;
+    let play: string | undefined;
+    for (const token of splitTop(item, " ")) {
+      const time = parseTimeMs(token);
+      if (time !== null) {
+        if (dur === undefined) dur = time;
+        else if (del === undefined) del = time;
+        continue;
+      }
+      const ease = parseTimingFunction(token);
+      if (ease !== null) {
+        timing = ease;
+        continue;
+      }
+      const lower = token.toLowerCase();
+      if (lower === "infinite") { iter = "infinite"; continue; }
+      if (/^(?:\d+\.?\d*|\.\d+)$/.test(lower)) { iter = Number(lower); continue; }
+      if (ANIMATION_DIRECTIONS.has(lower)) { dir = lower; continue; }
+      if (ANIMATION_FILL_MODES.has(lower)) { fill = lower; continue; }
+      if (ANIMATION_PLAY_STATES.has(lower)) { play = lower; continue; }
+      name = token;
+    }
+    if (name === undefined) return d.fail(`animation: missing keyframe name in ${item}`);
+    const ref = keyframeRef(d, name);
+    if (ref === null) return d.fail(`animation: @keyframes ${name} is not defined`);
+    names.push(ref);
+    durations.push(dur ?? "0ms");
+    timings.push(timing ?? "ease");
+    delays.push(del ?? "0ms");
+    iterations.push(iter ?? 1);
+    directions.push(dir ?? "normal");
+    fillModes.push(fill ?? "none");
+    playStates.push(play ?? "running");
+  }
+  d.set("animationName", names.length === 1 ? (names[0] as string) : names);
+  d.set("animationDuration", durations.length === 1 ? (durations[0] as string) : durations);
+  d.set("animationTimingFunction", timings.length === 1 ? (timings[0] as string | CssEasingSpec) : timings);
+  if (delays.some((v) => v !== "0ms")) d.set("animationDelay", delays.length === 1 ? (delays[0] as string) : delays);
+  if (iterations.some((v) => v !== 1)) d.set("animationIterationCount", iterations.length === 1 ? (iterations[0] as number | string) : iterations);
+  if (directions.some((v) => v !== "normal")) d.set("animationDirection", directions.length === 1 ? (directions[0] as string) : directions);
+  if (fillModes.some((v) => v !== "none")) d.set("animationFillMode", fillModes.length === 1 ? (fillModes[0] as string) : fillModes);
+  if (playStates.some((v) => v !== "running")) d.set("animationPlayState", playStates.length === 1 ? (playStates[0] as string) : playStates);
+};
+
 // Transforms: the individual properties, as the `transform:*` keys the runtime composes.
 /** A transform component: its length, from a `var(--tw-translate-x)` that is still the default `0` meaning "this class does not set it". */
 function components(d: Declaration, text: string): (string | null)[] | null {
@@ -556,52 +943,174 @@ const rawHandlers: Record<string, Handler> = {
     if ("error" in angle) return d.fail(`${words.join(" ")} is not an angle`);
     d.set(axis === "x" ? "transform:rotateX" : axis === "y" ? "transform:rotateY" : "transform:rotate", angle.value);
   },
-};
-
-handlers["box-shadow"] = (d, text) => {
-  if (text.trim().toLowerCase() === "none") return d.set("boxShadow", null);
-  const layers: string[] = [];
-  for (const layer of splitTop(text, ",")) {
-    if (layer === "") continue;
-    const tokens = splitTop(layer, " ");
-    let inset = false;
-    let colorText: string | undefined;
-    const lengths: number[] = [];
-    for (const token of tokens) {
-      if (token.toLowerCase() === "inset") {
-        inset = true;
-        continue;
+  "box-shadow"(d, rawText) {
+    // Tailwind v4 `ring-*` utilities write `--tw-ring-shadow` as a local custom property and reference it inside `box-shadow`.
+    // Extract ring slots separately so `ring-2 ring-blue-500/40 ring-inset shadow-md` compose cleanly in `css/runtime.ts`.
+    const ringDef = d.env.lookup("--tw-ring-shadow");
+    if (ringDef?.source === "own") {
+      const resolvedRing = substituteVars(ringDef.value, d.env.lookup);
+      if (!("error" in resolvedRing)) {
+        const tokens = splitTop(resolvedRing.text.trim(), " ");
+        let inset = false;
+        let colorText: string | undefined;
+        const lengths: number[] = [];
+        for (const token of tokens) {
+          if (token.toLowerCase() === "inset") { inset = true; continue; }
+          const q = evaluate(token, d.env.remPx);
+          if ("q" in q) {
+            const len = toLength(q.q, { percent: false });
+            if ("value" in len && typeof len.value === "number") lengths.push(len.value);
+          } else {
+            colorText = token;
+          }
+        }
+        const spread = lengths[3] ?? 0;
+        if (spread <= 0) {
+          d.set("ring:width", null);
+        } else {
+          d.set("ring:width", spread);
+          if (inset) d.set("ring:inset", "inset");
+          if (colorText !== undefined && colorText.toLowerCase() !== "currentcolor") {
+            const c = convertColor(colorText, { allowCurrentColor: true });
+            if ("color" in c) d.set("ring:color", c.color);
+          }
+        }
+        // Only fall through to parse `box-shadow` if this same rule also sets `--tw-shadow`.
+        if (d.env.lookup("--tw-shadow")?.source !== "own") return;
       }
-      const q = evaluate(token, d.env.remPx);
-      if ("q" in q) {
-        const length = toLength(q.q, { percent: false });
-        if ("error" in length || "dynamic" in length) return d.fail(`box-shadow length ${token} cannot be resolved at build time`);
-        lengths.push(length.value as number);
-      } else colorText = token;
     }
-    if (lengths.length < 2 || lengths.length > 4) return d.fail(`box-shadow layer ${layer} needs two to four lengths`);
-    if (colorText === undefined) return d.fail("a box-shadow layer without a color takes the text color (currentColor), which is not supported");
-    const color = convertColor(colorText);
-    if ("error" in color) return d.fail(`box-shadow color: ${color.error}`);
-    if (colorAlpha(color.color) === 0) continue;
-    const [x, y, blur = 0, spread = 0] = lengths as [number, number, number?, number?];
-    layers.push(`${inset ? "inset " : ""}${x}px ${y}px ${blur}px ${spread}px ${color.color}`);
-  }
-  // Every layer transparent (`shadow-none` is `0 0 #0000` all the way) is no shadow: the key is taken away.
-  d.set("boxShadow", layers.length > 0 ? layers.join(", ") : null);
+    const resolved = substituteVars(rawText, d.env.lookup);
+    if ("error" in resolved) return d.fail(resolved.error);
+    const text = resolved.text.trim();
+    if (text.toLowerCase() === "none") return d.set("boxShadow", null);
+    const layers: string[] = [];
+    for (const layer of splitTop(text, ",")) {
+      if (layer === "") continue;
+      const tokens = splitTop(layer, " ");
+      let inset = false;
+      let colorText: string | undefined;
+      const lengths: number[] = [];
+      for (const token of tokens) {
+        if (token.toLowerCase() === "inset") {
+          inset = true;
+          continue;
+        }
+        const q = evaluate(token, d.env.remPx);
+        if ("q" in q) {
+          const length = toLength(q.q, { percent: false });
+          if ("error" in length || "dynamic" in length) return d.fail(`box-shadow length ${token} cannot be resolved at build time`);
+          lengths.push(length.value as number);
+        } else colorText = token;
+      }
+      if (lengths.length < 2 || lengths.length > 4) return d.fail(`box-shadow layer ${layer} needs two to four lengths`);
+      if (colorText === undefined) return d.fail("a box-shadow layer without a color takes the text color (currentColor), which is not supported");
+      const color = convertColor(colorText, { allowCurrentColor: true });
+      if ("error" in color) return d.fail(`box-shadow color: ${color.error}`);
+      if (color.color !== "currentColor" && colorAlpha(color.color) === 0) continue;
+      const [x, y, blur = 0, spread = 0] = lengths as [number, number, number?, number?];
+      layers.push(`${inset ? "inset " : ""}${x}px ${y}px ${blur}px ${spread}px ${color.color}`);
+    }
+    // Every layer transparent (`shadow-none` is `0 0 #0000` all the way) is no shadow: the key is taken away.
+    d.set("boxShadow", layers.length > 0 ? layers.join(", ") : null);
+  },
 };
 
-// `transform: none` is Tailwind's `transform-none`; the transform functions themselves are written with `translate`, `rotate` and `scale`.
+function parseTransformList(d: Declaration, text: string): Record<string, string | number>[] | null {
+  const list: Record<string, string | number>[] = [];
+  const fnRe = /([a-z][a-z0-9]*)\(\s*([^)]*)\s*\)/gi;
+  let lastEnd = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fnRe.exec(text)) !== null) {
+    if (text.slice(lastEnd, match.index).trim() !== "") return null;
+    lastEnd = match.index + match[0].length;
+    const fn = (match[1] as string).toLowerCase();
+    const args = splitTop(match[2] as string, ",");
+    const readLen = (raw: string, allowPercent: boolean): number | string | null => {
+      const q = evaluate(raw, d.env.remPx);
+      if ("error" in q) return null;
+      const len = toLength(q.q, { percent: allowPercent });
+      return "value" in len ? len.value : null;
+    };
+    const readAng = (raw: string): string | null => {
+      const q = evaluate(raw, d.env.remPx);
+      if ("error" in q) return null;
+      const ang = toAngle(q.q);
+      return "value" in ang ? ang.value : null;
+    };
+    const readNum = (raw: string): number | null => {
+      const q = evaluate(raw, d.env.remPx);
+      if ("error" in q) return null;
+      const num = toNumber(q.q, { percent: true });
+      return "value" in num ? num.value : null;
+    };
+    if (fn === "rotate" || fn === "rotatez" || fn === "rotatex" || fn === "rotatey") {
+      if (args.length !== 1) return null;
+      const a = readAng(args[0] as string);
+      if (a === null) return null;
+      list.push({ [fn === "rotatex" ? "rotateX" : fn === "rotatey" ? "rotateY" : "rotate"]: a });
+    } else if (fn === "scale") {
+      if (args.length < 1 || args.length > 2) return null;
+      const sx = readNum(args[0] as string);
+      const sy = args[1] !== undefined ? readNum(args[1]) : sx;
+      if (sx === null || sy === null) return null;
+      if (sx === sy) list.push({ scale: sx });
+      else { list.push({ scaleX: sx }); list.push({ scaleY: sy }); }
+    } else if (fn === "scalex" || fn === "scaley") {
+      if (args.length !== 1) return null;
+      const s = readNum(args[0] as string);
+      if (s === null) return null;
+      list.push({ [fn === "scalex" ? "scaleX" : "scaleY"]: s });
+    } else if (fn === "translatex" || fn === "translatey") {
+      if (args.length !== 1) return null;
+      const v = readLen(args[0] as string, true);
+      if (v === null) return null;
+      list.push({ [fn === "translatex" ? "translateX" : "translateY"]: v });
+    } else if (fn === "translate" || fn === "translate3d") {
+      if (args.length < 1 || args.length > 3) return null;
+      const x = readLen(args[0] as string, true);
+      if (x === null) return null;
+      list.push({ translateX: x });
+      if (args[1] !== undefined) {
+        const y = readLen(args[1], true);
+        if (y === null) return null;
+        list.push({ translateY: y });
+      }
+    } else if (fn === "skewx" || fn === "skewy") {
+      if (args.length !== 1) return null;
+      const a = readAng(args[0] as string);
+      if (a === null) return null;
+      list.push({ [fn === "skewx" ? "skewX" : "skewY"]: a });
+    } else {
+      return null;
+    }
+  }
+  if (lastEnd === 0 || text.slice(lastEnd).trim() !== "") return null;
+  return list;
+}
+
 handlers.transform = (d, text) => {
-  if (text.trim().toLowerCase() !== "none") return d.fail(`transform: ${text} is not supported (the translate, rotate and scale properties are)`);
-  for (const key of TRANSFORM_KEYS) d.set(key, null);
+  if (text.trim().toLowerCase() === "none") {
+    if (d.env.inKeyframe) {
+      d.set("transform", []);
+    } else {
+      for (const key of TRANSFORM_KEYS) d.set(key, null);
+      d.set("transform", null);
+    }
+    return;
+  }
+  const parsed = parseTransformList(d, text);
+  if (parsed === null) return d.fail(`transform: ${text} is not supported (the translate, rotate and scale properties are)`);
+  d.set("transform", parsed);
 };
 
 const GLOBAL_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
 
+/** Properties whose Tailwind v4 `@property` initial-value (e.g. `outline-style: var(--tw-outline-style)` → `solid`) is meaningful and should not be skipped. */
+const KEEP_DEFAULT_VAR_PROPS = new Set(["outline-style"]);
+
 /**
  * Converts one declaration into `out`, or reports why it cannot be: its value is resolved against `env` first (`var()` with its
- * fallbacks), except for the transform properties, which look at each component so a default `0` ("not set by this class") is dropped.
+ * fallbacks), except for the transform properties and box-shadow, which inspect local variables directly.
  */
 export function convertDeclaration(property: string, value: string, env: Env, out: Result, report: Report): void {
   const raw = own(rawHandlers, property);
@@ -617,7 +1126,7 @@ export function convertDeclaration(property: string, value: string, env: Env, ou
   }
   // A value that is only a variable still at its default (`border-style: var(--tw-border-style)`) is Tailwind's slot for another class: this one sets nothing.
   const sole = soleVar(value);
-  if (sole !== null && env.lookup(sole)?.source === "default") return;
+  if (sole !== null && !KEEP_DEFAULT_VAR_PROPS.has(property) && env.lookup(sole)?.source === "default") return;
   const resolved = substituteVars(value, env.lookup);
   if ("error" in resolved) {
     declaration.fail(resolved.error);

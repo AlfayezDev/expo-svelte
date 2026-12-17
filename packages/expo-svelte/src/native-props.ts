@@ -2,7 +2,7 @@
  * Copies attributes and styles out of Svelte's reactive proxies (the host must never read a live proxy)
  * and keeps the identity of unchanged style objects between renders, so memoised branches skip work.
  */
-import { classStyle, stateStylesOf } from "./classes.ts";
+import { classStyle, dynamicStyleOf, stateStylesOf } from "./classes.ts";
 import { styleText } from "./html-style.ts";
 import { extractUiStyle, hasUiSignal, isUiSignal } from "./ui-state-core.ts";
 
@@ -23,8 +23,8 @@ function retainStyle(value: unknown, previous: unknown): unknown {
     return same && Array.isArray(previous) ? previous : next;
   }
   if (plainRecord(value)) {
-    // Cached class styles with out-of-band interactive state maps are immutable; keep their WeakMap identity.
-    if (stateStylesOf(value) !== undefined) return value;
+    // Cached class styles with out-of-band interactive/attribute state maps are immutable; keep their WeakMap identity.
+    if (stateStylesOf(value) !== undefined || dynamicStyleOf(value) !== undefined) return value;
     const old = plainRecord(previous) ? previous : {};
     const next: Record<string, unknown> = {};
     let count = 0;

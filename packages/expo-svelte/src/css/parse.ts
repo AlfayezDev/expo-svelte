@@ -190,72 +190,141 @@ export function readIdent(text: string, from: number): { name: string; end: numb
   return { name, end: i };
 }
 
-import type { ClassCondition } from "./table.ts";
+import type { AttrPredicate, ClassCondition, InteractiveState } from "./table.ts";
 
 export type SelectorKind =
   | { kind: "class"; className: string; when?: ClassCondition; placeholder?: true; spec: number }
   /** A selector the class table cannot express; `className` is the first class in it (what a markup `class` would name), if any. */
   | { kind: "unsupported"; className: string | null; reason: string }
-  /** `:root`, `:host`, `html`, `.dark`, `[data-theme="dark"]`: where theme variables live, with W3C `(B*10 + C)` specificity. */
-  | { kind: "root"; scheme?: "light" | "dark"; spec: number };
+  /** `:root`, `:host`, `html`, `.dark`, `[data-theme="dark"]`, `:root[lang="ar"]`: where theme variables live, with W3C `(B*10 + C)` specificity. */
+  | { kind: "root"; scheme?: "light" | "dark"; lang?: string; spec: number };
 
-const ROOT_SELECTORS = new Set([":root", ":host", "html"]);
-const DARK_ROOT_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])$/;
-const LIGHT_ROOT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])$/;
+const ROOT_QUAL_DARK_RE = /^(?:\.dark|\[data-theme=(?:"dark"|'dark'|dark)\])/;
+const ROOT_QUAL_LIGHT_RE = /^(?:\.light|\[data-theme=(?:"light"|'light'|light)\])/;
+const ROOT_QUAL_LANG_ATTR_RE = /^\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]/i;
+const ROOT_QUAL_LANG_PSEUDO_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
 
-/** W3C specificity `(class/attr/pseudo-class * 10 + type)` for a recognized root selector (`html`=1, `:root`/`.dark`=10, `html.dark`=11, `:root.dark`=20). */
-function rootSpecificity(text: string): number {
-  if (text === "html") return 1;
-  if (text.startsWith(":root.") || text.startsWith(":host.") || text.startsWith(":root[") || text.startsWith(":host[")) return 20;
-  if (text.startsWith("html.") || text.startsWith("html[")) return 11;
-  return 10;
+/** Parses `:root`, `:host`, `html` and optional chained scheme (`.dark`/`.light`/`[data-theme=...]`) and language (`[lang="..."]`/`:lang(...)`) qualifiers. */
+function parseRootSelector(text: string): { scheme?: "light" | "dark"; lang?: string; spec: number } | null {
+  let rest = text;
+  let spec = 0;
+  let hasBase = false;
+  if (rest.startsWith(":root") && (rest.length === 5 || /[.[#:]/.test(rest[5] as string))) {
+    spec += 10;
+    rest = rest.slice(5);
+    hasBase = true;
+  } else if (rest.startsWith(":host") && (rest.length === 5 || /[.[#:]/.test(rest[5] as string))) {
+    spec += 10;
+    rest = rest.slice(5);
+    hasBase = true;
+  } else if (rest.startsWith("html") && (rest.length === 4 || /[.[#:]/.test(rest[4] as string))) {
+    spec += 1;
+    rest = rest.slice(4);
+    hasBase = true;
+  }
+  let scheme: "light" | "dark" | undefined;
+  let lang: string | undefined;
+  let qualifiers = 0;
+  while (rest.length > 0) {
+    let m: RegExpExecArray | null;
+    if ((m = ROOT_QUAL_DARK_RE.exec(rest))) {
+      if (scheme !== undefined && scheme !== "dark") return null;
+      scheme = "dark";
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else if ((m = ROOT_QUAL_LIGHT_RE.exec(rest))) {
+      if (scheme !== undefined && scheme !== "light") return null;
+      scheme = "light";
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else if ((m = ROOT_QUAL_LANG_ATTR_RE.exec(rest)) || (m = ROOT_QUAL_LANG_PSEUDO_RE.exec(rest))) {
+      const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
+      if (tag === "") return null;
+      if (lang !== undefined && lang !== tag) return null;
+      lang = tag;
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else {
+      return null;
+    }
+  }
+  if (!hasBase && qualifiers === 0) return null;
+  return { ...(scheme !== undefined ? { scheme } : {}), ...(lang !== undefined ? { lang } : {}), spec };
 }
 
-/** Optional ancestor prefix before `.class` that expresses scheme or direction (`.dark .foo`, `:root[dir="rtl"] .foo`). */
+/** Optional ancestor prefix before `.class` that expresses scheme, direction, or language (`.dark .foo`, `:root[dir="rtl"] .foo`, `:root[lang="ar"] .foo`). */
 const ANCESTOR_DARK_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])\s+(?=\.)/;
 const ANCESTOR_LIGHT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])\s+(?=\.)/;
 const ANCESTOR_DIR_RE = /^(?::root|html|:host)?\[dir=(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))\]\s+(?=\.)/;
+const ANCESTOR_LANG_RE = /^(?:(?::root|html|:host)?\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]|(?::root|html|:host)?:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\))\s+(?=\.)/i;
 
-/** Recognized single-class suffixes emitted by Tailwind 4 (`dark:`, `rtl:`, `ltr:`, `active:`, `disabled:`, `focus:`, `placeholder:`). */
+/** Recognized single-class suffixes emitted by Tailwind 4 (`dark:`, `rtl:`, `ltr:`, `active:`, `disabled:`, `focus:`, `aria-*:`, `data-*:`, `not-*:`, `:lang()`, `placeholder:`). */
 const SUFFIX_DARK_RE = /^:((?:where|is))\(\s*(?:\.dark\s*,\s*\.dark\s*\*|\.dark\s*\*\s*,\s*\.dark|\[data-theme=(?:"dark"|'dark'|dark)\](?:\s*,\s*\[data-theme=(?:"dark"|'dark'|dark)\]\s*\*)?)\s*\)/;
 const SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.light\s*\*\s*,\s*\.light|\[data-theme=(?:"light"|'light'|light)\](?:\s*,\s*\[data-theme=(?:"light"|'light'|light)\]\s*\*)?)\s*\)/;
 const SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
 const SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
+const SUFFIX_LANG_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
 const SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus)(?![\w-])/;
+const SUFFIX_ATTR_RE = /^\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]/i;
+const SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus)\s*\)/;
+const SUFFIX_NOT_DIR_RE = /^:not\(\s*:dir\((rtl|ltr)\)\s*\)/;
+const SUFFIX_NOT_ATTR_RE = /^:not\(\s*\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]\s*\)/i;
 const SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
 
-/** What one selector (no commas) is: a single class (optionally scoped by dark/dir/interactive state or `::placeholder`), the document root, or something else. */
+/** Parses an own-element `[aria-*]`/`[data-*]` regex match into a compact `AttrPredicate`. */
+function toAttrPredicate(match: RegExpExecArray, negated?: true): AttrPredicate {
+  const name = (match[1] as string).toLowerCase();
+  const value = match[2] ?? match[3] ?? match[4];
+  return { name, ...(value !== undefined ? { value } : {}), ...(negated ? { negated } : {}) };
+}
+
+function prefixSpecificity(prefix: string): number {
+  if (prefix.startsWith(":root.") || prefix.startsWith(":host.") || prefix.startsWith(":root[") || prefix.startsWith(":host[") || prefix.startsWith(":root:") || prefix.startsWith(":host:")) return 20;
+  if (prefix.startsWith("html.") || prefix.startsWith("html[") || prefix.startsWith("html:")) return 11;
+  return 10;
+}
+
+/** What one selector (no commas) is: a single class (optionally scoped by dark/dir/lang/state/own-attrs or `::placeholder`), the document root, or something else. */
 export function classifySelector(selector: string): SelectorKind {
   const text = selector.trim();
-  if (ROOT_SELECTORS.has(text)) return { kind: "root", spec: rootSpecificity(text) };
-  if (DARK_ROOT_RE.test(text)) return { kind: "root", scheme: "dark", spec: rootSpecificity(text) };
-  if (LIGHT_ROOT_RE.test(text)) return { kind: "root", scheme: "light", spec: rootSpecificity(text) };
+  const root = parseRootSelector(text);
+  if (root !== null) return { kind: "root", ...root };
 
   let rest = text;
   const when: ClassCondition = {};
+  const attrs: AttrPredicate[] = [];
+  const notStates: InteractiveState[] = [];
   let placeholder = false;
   let valid = true;
   let spec = 0;
 
-  // Allow at most two ancestor prefixes (e.g. `.dark :root[dir="rtl"] .foo` or `:root[dir="rtl"] .foo`).
-  for (let i = 0; i < 2; i++) {
+  // Allow up to three ancestor prefixes (e.g. `.dark :root[dir="rtl"] :root[lang="ar"] .foo`).
+  for (let i = 0; i < 3; i++) {
     let m: RegExpExecArray | null;
     if ((m = ANCESTOR_DARK_RE.exec(rest))) {
       if (when.scheme && when.scheme !== "dark") { valid = false; break; }
       when.scheme = "dark";
-      spec += rootSpecificity(m[0].trim());
+      spec += prefixSpecificity(m[0].trim());
       rest = rest.slice(m[0].length);
     } else if ((m = ANCESTOR_LIGHT_RE.exec(rest))) {
       if (when.scheme && when.scheme !== "light") { valid = false; break; }
       when.scheme = "light";
-      spec += rootSpecificity(m[0].trim());
+      spec += prefixSpecificity(m[0].trim());
       rest = rest.slice(m[0].length);
     } else if ((m = ANCESTOR_DIR_RE.exec(rest))) {
       const dir = (m[1] ?? m[2] ?? m[3]) as "rtl" | "ltr";
       if (when.dir && when.dir !== dir) { valid = false; break; }
       when.dir = dir;
-      const prefix = m[0].trim();
-      spec += prefix.startsWith(":root[") || prefix.startsWith(":host[") ? 20 : prefix.startsWith("html[") ? 11 : 10;
+      spec += prefixSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if ((m = ANCESTOR_LANG_RE.exec(rest))) {
+      const tag = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? "").trim().toLowerCase();
+      if (tag === "" || (when.lang && when.lang !== tag)) { valid = false; break; }
+      when.lang = tag;
+      spec += prefixSpecificity(m[0].trim());
       rest = rest.slice(m[0].length);
     } else break;
   }
@@ -289,10 +358,35 @@ export function classifySelector(selector: string): SelectorKind {
           when.dir = dir;
           spec += 10;
           tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_LANG_RE.exec(tail))) {
+          const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
+          if (tag === "" || (when.lang && when.lang !== tag)) { valid = false; break; }
+          when.lang = tag;
+          spec += 10;
+          tail = tail.slice(m[0].length);
         } else if ((m = SUFFIX_STATE_RE.exec(tail))) {
-          const st = m[1] === "focus-visible" ? "focus" : (m[1] as "active" | "disabled" | "focus");
+          const st = m[1] === "focus-visible" ? "focus" : (m[1] as InteractiveState);
           if (when.state && when.state !== st) { valid = false; break; }
           when.state = st;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_ATTR_RE.exec(tail))) {
+          attrs.push(toAttrPredicate(m));
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_NOT_STATE_RE.exec(tail))) {
+          const st = m[1] === "focus-visible" ? "focus" : (m[1] as InteractiveState);
+          if (!notStates.includes(st)) notStates.push(st);
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_NOT_DIR_RE.exec(tail))) {
+          const flipped = m[1] === "rtl" ? "ltr" : "rtl";
+          if (when.dir && when.dir !== flipped) { valid = false; break; }
+          when.dir = flipped;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if ((m = SUFFIX_NOT_ATTR_RE.exec(tail))) {
+          attrs.push(toAttrPredicate(m, true));
           spec += 10;
           tail = tail.slice(m[0].length);
         } else if ((m = SUFFIX_PLACEHOLDER_RE.exec(tail))) {
@@ -305,6 +399,8 @@ export function classifySelector(selector: string): SelectorKind {
         }
       }
       if (valid && tail.length === 0) {
+        if (attrs.length > 0) when.attrs = attrs;
+        if (notStates.length > 0) when.notStates = notStates;
         return {
           kind: "class",
           className: name,

@@ -314,8 +314,9 @@ test("box-shadow: Tailwind's shadow variables are resolved into one string, tran
   expect(styleOf("inset-shadow-none")).toEqual({ boxShadow: null });
   expect(unsupportedFor("shadow-none")).toEqual([]);
   expect(styleOfCss("box-shadow: inset 0 2px 4px 0 rgb(0 0 0 / 0.05), 0 0 #0000")).toEqual({ boxShadow: "inset 0px 2px 4px 0px rgba(0, 0, 0, 0.05)" });
-  // A ring is `currentColor` by default; a color class (`shadow-sky-500`) only sets a custom property for another class to read.
-  expect(unsupportedFor("ring-2")[0]?.property).toBe("box-shadow");
+  // `ring-2` extracts composable `ring:width` (defaulting to currentColor at runtime); `shadow-sky-500` still sets only `--tw-shadow-color`.
+  expect(styleOf("ring-2")).toEqual({ "ring:width": 2 });
+  expect(unsupportedFor("ring-2")).toEqual([]);
   expect(unsupportedFor("shadow-sky-500")[0]?.property).toBe("--tw-shadow-color");
 });
 
@@ -351,7 +352,8 @@ test("media conditions written by hand: min-width, max-width, range syntax, plat
   expect(hover.table.classes).toEqual({});
   expect(hover.unsupported).toEqual([{ className: "x", property: "@media", reason: "media feature (hover: hover) is not supported" }]);
   expect(unsupportedFor("print:hidden")[0]?.property).toBe("@media");
-  expect(unsupportedFor("motion-reduce:p-2")[0]?.property).toBe("@media");
+  expect(ruleOf("motion-reduce:p-2")).toMatchObject({ when: { reducedMotion: true }, style: sides("padding", 8) });
+  expect(unsupportedFor("motion-reduce:p-2")).toEqual([]);
 });
 
 test("@supports: color-mix holds, any other condition skips its block with a report", () => {
@@ -468,7 +470,8 @@ test("calc(): units, percentages, and the safe area and window as dynamic values
   expect(dynamic("padding-bottom: calc(env(safe-area-inset-bottom) * 2)")).toEqual({ paddingBottom: { inset: "bottom", scale: 2 } });
   expect(dynamic("height: calc(100vh - 20px)")).toEqual({ height: { window: "height", scale: 1, add: -20 } });
   expect(dynamic("width: 50vw")).toEqual({ width: { window: "width", scale: 0.5 } });
-  expect(convert(".x { padding-top: max(env(safe-area-inset-top), 16px) }").unsupported[0]?.property).toBe("padding-top");
+  expect(dynamic("padding-top: max(env(safe-area-inset-top), 16px)")).toEqual({ paddingTop: { op: "max", args: [{ inset: "top" }, { px: 16 }] } });
+  expect(convert(".x { padding-top: max(50%, 16px) }").unsupported[0]?.property).toBe("padding-top");
 });
 
 test("the safe area from a Tailwind arbitrary value", () => {
@@ -564,17 +567,82 @@ test("class-based dark mode (.dark, @custom-variant dark, [data-theme=dark]), rt
   }
 });
 
+test("#156: pointer coarse/fine folding, prefers-reduced-motion, own-element aria-*/data-* + :not(), and :root[lang]", async () => {
+  const css = `
+@import "tailwindcss";
+:root { --body-size: 16px; --accent: #111111; }
+.dark { --accent: #eeeeee; }
+:root[lang="ar"] { --body-size: 18px; --accent: #225588; }
+:root.dark[lang="ar"] { --accent: #99ccff; }
+@layer components {
+  .body-copy { font-size: var(--body-size); color: var(--accent); }
+  :root[lang="ar"] .lang-only { letter-spacing: 0px; }
+  .lang-pseudo:lang(ar) { line-height: 28px; }
+}
+`;
+  const compiled = await compileTailwind(css, [
+    "pointer-coarse:h-11", "pointer-fine:h-8", "any-pointer-coarse:p-4", "any-pointer-fine:p-2",
+    "motion-reduce:opacity-50", "motion-safe:opacity-100",
+    "aria-invalid:border-red-500", "aria-disabled:opacity-50", "aria-expanded:bg-zinc-200", "aria-[current=page]:font-bold",
+    "data-[active]:opacity-80", "data-[state=open]:bg-sky-500",
+    "not-disabled:opacity-100", "not-active:scale-100", "not-aria-expanded:opacity-40", "not-data-[state=open]:opacity-30",
+    "body-copy", "lang-only", "lang-pseudo",
+  ]);
+  const res = convertCss(compiled);
+  const t = res.table;
+
+  // pointer: coarse folds to unconditional (0 runtime flags); pointer: fine prunes to 0 bytes with 0 unsupported warnings.
+  expect(ruleOf("pointer-coarse:h-11", t)).toMatchObject({ style: { height: 44 } });
+  expect(ruleOf("pointer-coarse:h-11", t).when).toBeUndefined();
+  expect(t.classes["pointer-fine:h-8"]).toBeUndefined();
+  expect(t.classes["any-pointer-fine:p-2"]).toBeUndefined();
+  expect(ruleOf("any-pointer-coarse:p-4", t).when).toBeUndefined();
+  expect(res.unsupported.filter((u) => u.className.includes("pointer"))).toEqual([]);
+
+  // prefers-reduced-motion.
+  expect(ruleOf("motion-reduce:opacity-50", t)).toMatchObject({ when: { reducedMotion: true }, style: { opacity: 0.5 } });
+  expect(ruleOf("motion-safe:opacity-100", t)).toMatchObject({ when: { reducedMotion: false }, style: { opacity: 1 } });
+
+  // Own-element aria-* / data-* and :not(...).
+  expect(ruleOf("aria-invalid:border-red-500", t).when).toEqual({ attrs: [{ name: "aria-invalid", value: "true" }] });
+  expect(ruleOf("aria-disabled:opacity-50", t).when).toEqual({ attrs: [{ name: "aria-disabled", value: "true" }] });
+  expect(ruleOf("aria-expanded:bg-zinc-200", t).when).toEqual({ attrs: [{ name: "aria-expanded", value: "true" }] });
+  expect(ruleOf("aria-[current=page]:font-bold", t).when).toEqual({ attrs: [{ name: "aria-current", value: "page" }] });
+  expect(ruleOf("data-[active]:opacity-80", t).when).toEqual({ attrs: [{ name: "data-active" }] });
+  expect(ruleOf("data-[state=open]:bg-sky-500", t).when).toEqual({ attrs: [{ name: "data-state", value: "open" }] });
+  expect(ruleOf("not-disabled:opacity-100", t).when).toEqual({ notStates: ["disabled"] });
+  expect(ruleOf("not-active:scale-100", t).when).toEqual({ notStates: ["active"] });
+  expect(ruleOf("not-aria-expanded:opacity-40", t).when).toEqual({ attrs: [{ name: "aria-expanded", value: "true", negated: true }] });
+  expect(ruleOf("not-data-[state=open]:opacity-30", t).when).toEqual({ attrs: [{ name: "data-state", value: "open", negated: true }] });
+
+  // :root[lang="ar"] variables + :lang(ar) rules sort strictly above base rules.
+  const copyRules = rulesOf("body-copy", t);
+  const baseLight = copyRules.find((r) => r.when?.scheme === "light" && r.when?.lang === undefined);
+  const arLight = copyRules.find((r) => r.when?.scheme === "light" && r.when?.lang === "ar");
+  const arDark = copyRules.find((r) => r.when?.scheme === "dark" && r.when?.lang === "ar");
+  expect(baseLight?.style).toEqual({ fontSize: 16, color: "#111111" });
+  expect(arLight?.style).toEqual({ fontSize: 18, color: "#225588" });
+  expect(arDark?.style).toEqual({ fontSize: 18, color: "#99ccff" });
+  expect(arLight!.order).toBeGreaterThan(baseLight!.order);
+  expect(ruleOf("lang-only", t).when).toEqual({ lang: "ar" });
+  expect(ruleOf("lang-pseudo", t).when).toEqual({ lang: "ar" });
+  expect(res.unsupported).toEqual([]);
+});
+
 test("Tailwind's own element rules and theme variables make no entries and no warnings", () => {
   expect(unsupported.some((entry) => /^(\*|html|:host|:root|button|hr|abbr|h1|a|b|code|small|sub|table)\b/.test(entry.className))).toBe(false);
   expect(unsupported.some((entry) => entry.className.startsWith(":") || entry.className.startsWith("["))).toBe(false);
 });
 
 test("a class whose every declaration is unsupported has no entry; one with some supported ones keeps those", () => {
-  expect(table.classes.transition).toBeUndefined();
-  expect(unsupportedFor("transition").map((entry) => entry.property)).toEqual(["transition-property", "transition-timing-function", "transition-duration"]);
+  expect(table.classes.transition).toBeDefined();
+  expect(unsupportedFor("transition")).toEqual([]);
   const mixed = convert(".x { color: red; cursor: pointer; float: left }");
   expect(ruleOf("x", mixed.table).style).toEqual({ color: "#ff0000" });
   expect(mixed.unsupported.map((entry) => entry.property)).toEqual(["cursor", "float"]);
+  const allUnsupported = convert(".only-bad { cursor: pointer; float: left }");
+  expect(allUnsupported.table.classes["only-bad"]).toBeUndefined();
+  expect(allUnsupported.unsupported.map((entry) => entry.property)).toEqual(["cursor", "float"]);
   expect(unsupportedFor("w-fit")[0]?.property).toBe("width");
   expect(table.classes["w-fit"]).toBeUndefined();
 });
@@ -620,7 +688,7 @@ test("values with no React Native counterpart are reported with their property",
   expect(report("width: fit-content")).toEqual(["width"]);
   expect(report("color: inherit")).toEqual(["color"]);
   expect(report("padding: 1em")).toEqual(["padding"]);
-  expect(report("transform: rotate(10deg)")).toEqual(["transform"]);
+  expect(report("transform: matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)")).toEqual(["transform"]);
   expect(report("text-align: end")).toEqual(["text-align"]);
 });
 
@@ -651,7 +719,7 @@ test("resets: the initial value of a property is a null that takes the key away 
   expect(styleOf("translate-none")).toEqual({ "transform:translateX": null, "transform:translateY": null });
   expect(styleOf("scale-none")).toEqual({ "transform:scaleX": null, "transform:scaleY": null });
   expect(styleOf("rotate-none")).toEqual({ "transform:rotate": null, "transform:rotateX": null, "transform:rotateY": null });
-  expect(Object.keys(styleOf("transform-none")).sort()).toEqual(["transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY", "transform:translateX", "transform:translateY"]);
+  expect(Object.keys(styleOf("transform-none")).sort()).toEqual(["transform", "transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY", "transform:translateX", "transform:translateY"]);
   expect(Object.values(styleOf("transform-none")).every((value) => value === null)).toBe(true);
   expect(styleOf("max-w-none")).toEqual({ maxWidth: null });
   expect(styleOf("max-h-none")).toEqual({ maxHeight: null });

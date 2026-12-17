@@ -29,6 +29,14 @@ export {
   addDirectionListener, direction, getDirection, setDirection,
   type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection,
 } from "./direction.ts";
+export {
+  addLangListener, getLang, lang, setLang,
+  type LangChangeEvent, type LangSubscription,
+} from "./lang.ts";
+export {
+  cssVar, cssVarShared, getCssVar, tokens,
+  type ResolvedCssVar,
+} from "./css/tokens.ts";
 export { windowSize } from "./window-size.ts";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.ts";

@@ -847,7 +847,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
       if (id === VIRTUAL_CLASSES) {
         if (cachedClassesCode === undefined && options.css) {
-          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant });
+          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
           cachedClassesCode = readFileSync(built.file, "utf8");
         }
         return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" as const } as never;

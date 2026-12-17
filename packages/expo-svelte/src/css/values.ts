@@ -273,6 +273,212 @@ function singleUnit(args: Quantity[]): string | null {
   return unit;
 }
 
+const DEVICE_UNITS = new Set<string>(["vw", "vh", ...INSETS]);
+
+/** Converts a linear quantity containing only `px` and device units (`vw`, `vh`, safe-area insets) into a compact `DynamicValue`. */
+function quantityToDynamic(q: Quantity): DynamicValue | null {
+  const dims = Object.keys(q).filter((k) => q[k] !== 0);
+  for (const k of dims) if (k !== "px" && !DEVICE_UNITS.has(k)) return null;
+  for (const k of dims) if (!Number.isFinite(q[k])) return null;
+  const px = clean(q.px ?? 0);
+  const others = dims.filter((k) => k !== "px");
+  if (others.length === 0) return { px };
+  if (others.length === 1) {
+    const unit = others[0] as string;
+    const amount = q[unit] as number;
+    const add = px !== 0 ? { add: px } : {};
+    if (unit === "vw" || unit === "vh") return { window: unit === "vw" ? "width" : "height", scale: clean(amount / 100), ...add };
+    const inset = unit as "top" | "right" | "bottom" | "left";
+    return { inset, ...(amount !== 1 ? { scale: clean(amount) } : {}), ...add };
+  }
+  const terms: DynamicValue[] = others.map((unit) => {
+    const amount = q[unit] as number;
+    if (unit === "vw" || unit === "vh") return { window: unit === "vw" ? "width" : "height", scale: clean(amount / 100) };
+    const inset = unit as "top" | "right" | "bottom" | "left";
+    return { inset, ...(amount !== 1 ? { scale: clean(amount) } : {}) };
+  });
+  return { terms, ...(px !== 0 ? { add: px } : {}) };
+}
+
+/** Scales a `DynamicValue` by a constant factor (e.g. unary `-` or `* 2`). Returns `null` if non-linearly scaled over `min`/`max`/`clamp` with negative flip. */
+function scaleDynamic(node: DynamicValue, factor: number): DynamicValue | null {
+  if (factor === 1) return node;
+  if ("px" in node) return { px: clean(node.px * factor) };
+  if ("window" in node) return { window: node.window, scale: clean(node.scale * factor), ...(node.add !== undefined ? { add: clean(node.add * factor) } : {}) };
+  if ("inset" in node) {
+    const nextScale = clean((node.scale ?? 1) * factor);
+    return { inset: node.inset, ...(nextScale !== 1 ? { scale: nextScale } : {}), ...(node.add !== undefined ? { add: clean(node.add * factor) } : {}) };
+  }
+  if ("terms" in node) {
+    const scaled: DynamicValue[] = [];
+    for (const term of node.terms) {
+      const s = scaleDynamic(term, factor);
+      if (s === null) return null;
+      scaled.push(s);
+    }
+    return { terms: scaled, ...(node.add !== undefined ? { add: clean(node.add * factor) } : {}) };
+  }
+  if (factor >= 0) {
+    const scaled: DynamicValue[] = [];
+    for (const arg of node.args) {
+      const s = scaleDynamic(arg, factor);
+      if (s === null) return null;
+      scaled.push(s);
+    }
+    return { op: node.op, args: scaled };
+  }
+  return null;
+}
+
+/** Adds two `DynamicValue` ASTs cleanly, folding pure `px` constants into `.add` where possible. */
+function addDynamic(a: DynamicValue, b: DynamicValue): DynamicValue {
+  if ("px" in a && "px" in b) return { px: clean(a.px + b.px) };
+  if ("px" in b) {
+    if ("window" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
+    if ("inset" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
+    if ("terms" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
+    return { terms: [a], add: b.px };
+  }
+  if ("px" in a) return addDynamic(b, a);
+  const aTerms = "terms" in a ? a.terms : [a];
+  const bTerms = "terms" in b ? b.terms : [b];
+  const add = clean(("terms" in a ? (a.add ?? 0) : 0) + ("terms" in b ? (b.add ?? 0) : 0));
+  return { terms: [...aTerms, ...bTerms], ...(add !== 0 ? { add } : {}) };
+}
+
+/** Recursive expression evaluator for dynamic `min()` / `max()` / `clamp()` and compound device-unit `calc()` lengths. */
+class DynamicEvaluator {
+  private pos = 0;
+  constructor(private readonly text: string, private readonly remPx: number) {}
+
+  run(): DynamicValue | null {
+    const value = this.sum();
+    this.blank();
+    return this.pos === this.text.length ? value : null;
+  }
+
+  private blank(): void {
+    while (this.pos < this.text.length && /\s/.test(this.text[this.pos] as string)) this.pos++;
+  }
+
+  private sum(): DynamicValue | null {
+    let left = this.product();
+    if (left === null) return null;
+    while (true) {
+      this.blank();
+      const op = this.text[this.pos];
+      if (op !== "+" && op !== "-") return left;
+      this.pos++;
+      const right = this.product();
+      if (right === null) return null;
+      const rhs = op === "-" ? scaleDynamic(right, -1) : right;
+      if (rhs === null) return null;
+      left = addDynamic(left, rhs);
+    }
+  }
+
+  private product(): DynamicValue | null {
+    let left = this.unary();
+    if (left === null) return null;
+    while (true) {
+      this.blank();
+      const op = this.text[this.pos];
+      if (op !== "*" && op !== "/") return left;
+      this.pos++;
+      const right = this.unary();
+      if (right === null) return null;
+      if (op === "*") {
+        if ("px" in right) {
+          left = scaleDynamic(left, right.px);
+          if (left === null) return null;
+        } else if ("px" in left) {
+          left = scaleDynamic(right, left.px);
+          if (left === null) return null;
+        } else return null;
+      } else {
+        if (!("px" in right) || right.px === 0) return null;
+        left = scaleDynamic(left, 1 / right.px);
+        if (left === null) return null;
+      }
+    }
+  }
+
+  private unary(): DynamicValue | null {
+    this.blank();
+    const sign = this.text[this.pos];
+    if ((sign === "+" || sign === "-") && !/[\d.]/.test(this.text[this.pos + 1] ?? "")) {
+      this.pos++;
+      const inner = this.unary();
+      if (inner === null) return null;
+      return sign === "-" ? scaleDynamic(inner, -1) : inner;
+    }
+    return this.primary();
+  }
+
+  private primary(): DynamicValue | null {
+    this.blank();
+    const rest = this.text.slice(this.pos);
+    const num = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(rest);
+    if (num) {
+      this.pos += num[0].length;
+      const n = Number(num[0]);
+      const unit = /^(%|[a-z]+)/i.exec(this.text.slice(this.pos));
+      if (!unit) return { px: clean(n) };
+      this.pos += unit[0].length;
+      const u = unit[0].toLowerCase();
+      if (u === "rem") return { px: clean(n * this.remPx) };
+      const abs = Object.hasOwn(ABSOLUTE_PX, u) ? ABSOLUTE_PX[u] : undefined;
+      if (abs !== undefined) return { px: clean(n * abs) };
+      if (WINDOW_WIDTH_UNITS.has(u)) return { window: "width", scale: clean(n / 100) };
+      if (WINDOW_HEIGHT_UNITS.has(u)) return { window: "height", scale: clean(n / 100) };
+      return null; // Reject `%`, `em`, `deg`, etc. in dynamic length expressions.
+    }
+    if (rest[0] === "(") {
+      this.pos++;
+      const inner = this.sum();
+      this.blank();
+      if (inner === null || this.text[this.pos] !== ")") return null;
+      this.pos++;
+      return inner;
+    }
+    const ident = /^[a-z][\w-]*/i.exec(rest);
+    if (!ident) return null;
+    const name = ident[0].toLowerCase();
+    this.pos += ident[0].length;
+    if (this.text[this.pos] !== "(") return null;
+    const close = closingParen(this.text, this.pos);
+    if (close < 0) return null;
+    const inner = this.text.slice(this.pos + 1, close);
+    this.pos = close + 1;
+    if (name === "calc") return new DynamicEvaluator(inner.trim(), this.remPx).run();
+    if (name === "env") {
+      const [first] = splitTop(inner, ",");
+      const match = /^safe-area-inset-(top|right|bottom|left)$/.exec((first ?? "").trim());
+      if (!match) return null;
+      return { inset: match[1] as "top" | "right" | "bottom" | "left" };
+    }
+    if (name === "min" || name === "max" || name === "clamp") {
+      const parts = splitTop(inner, ",");
+      if (name === "clamp" && parts.length !== 3) return null;
+      if (parts.length < 2) return null;
+      const args: DynamicValue[] = [];
+      for (const part of parts) {
+        const parsed = new DynamicEvaluator(part.trim(), this.remPx).run();
+        if (parsed === null) return null;
+        args.push(parsed);
+      }
+      // Fold static all-px min/max/clamp immediately at build time.
+      if (args.every((arg): arg is { px: number } => "px" in arg)) {
+        const vals = args.map((a) => a.px);
+        const folded = name === "min" ? Math.min(...vals) : name === "max" ? Math.max(...vals) : Math.max(vals[0] as number, Math.min(vals[1] as number, vals[2] as number));
+        return { px: clean(folded) };
+      }
+      return { op: name, args };
+    }
+    return null;
+  }
+}
+
 export function evaluate(text: string, remPx: number): Evaluated {
   return new Evaluator(text.trim(), remPx).run();
 }
@@ -280,6 +486,19 @@ export function evaluate(text: string, remPx: number): Evaluated {
 // --- Quantity to values ------------------------------------------------------------------------------------------------------
 
 export type Length = { value: number | string } | { dynamic: DynamicValue } | { error: string };
+
+/** Evaluates a CSS length expression to dp, percentage, or a device-dynamic `DynamicValue` (supporting mixed-unit `min()`/`max()`/`clamp()` and multi-device `calc()`). */
+export function evaluateLength(text: string, remPx: number, options: { percent: boolean }): Length {
+  const evaluated = evaluate(text, remPx);
+  if ("q" in evaluated) return toLength(evaluated.q, options);
+  // Fall back to dynamic AST evaluator when `min()`/`max()`/`clamp()` mixes `px` with device units (`vw`/`vh`/`env(safe-area-inset-*)`).
+  const trimmed = text.trim();
+  if (/\b(?:min|max|clamp)\s*\(/i.test(trimmed)) {
+    const dyn = new DynamicEvaluator(trimmed, remPx).run();
+    if (dyn !== null) return "px" in dyn ? { value: dyn.px } : { dynamic: dyn };
+  }
+  return { error: evaluated.error };
+}
 
 /** dp, a percentage string, or a dynamic value, for a property that takes a length. */
 export function toLength(q: Quantity, options: { percent: boolean }): Length {
@@ -292,7 +511,12 @@ export function toLength(q: Quantity, options: { percent: boolean }): Length {
   const px = q.px ?? 0;
   const others = dims.filter((k) => k !== "px");
   if (others.length === 0) return { value: clean(px) };
-  if (others.length > 1) return { error: `mixes ${others.join(" and ")}${px !== 0 ? " and px" : ""}, which cannot be one value` };
+  if (others.length > 1) {
+    // Allow combining multiple device units (`100vw - env(safe-area-inset-left)`), still rejecting `%` mixed with other units.
+    const dyn = quantityToDynamic(q);
+    if (dyn !== null) return "px" in dyn ? { value: dyn.px } : { dynamic: dyn };
+    return { error: `mixes ${others.join(" and ")}${px !== 0 ? " and px" : ""}, which cannot be one value` };
+  }
   const unit = others[0] as string;
   const amount = q[unit] as number;
   if (unit === "%") {
