@@ -5,8 +5,8 @@ import {
   candidatesOf,
   sourceFiles,
   unsupportedReasons
-} from "./chunk-PWBTSIT5.js";
-import "./chunk-MAX3QD74.js";
+} from "./chunk-MUSPWYYU.js";
+import "./chunk-JU34VD7Y.js";
 import "./chunk-N4LYWA6A.js";
 export {
   TAILWIND_VERSION,

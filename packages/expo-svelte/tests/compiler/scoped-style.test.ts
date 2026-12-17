@@ -72,7 +72,7 @@ describe("#163 scoped Svelte <style> blocks on native", () => {
     expect(lowered.code).not.toContain("registerScopedTable");
 
     const res = compileScopedStyle(
-      `.card { padding: 12px; } .bad:hover { cursor: pointer; } .grid { display: grid; }`,
+      `.card { padding: 12px; } .bad:hover { cursor: pointer; } .tbl { display: table; }`,
       "Warn.svelte",
     );
     expect(res.staticStyles.card).toEqual({ paddingTop: 12, paddingRight: 12, paddingBottom: 12, paddingLeft: 12 });

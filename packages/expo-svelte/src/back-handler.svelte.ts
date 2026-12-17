@@ -1,12 +1,33 @@
 /**
  * Coordinated LIFO Android hardware Back button stack (`#166`).
  *
- * Uses a single native `BackHandler.addEventListener("hardwareBackPress", ...)` listener (lazily attached only while
- * at least one handler is registered, removed when empty) so `<Portal onRequestClose>` overlays, screen-level
- * `useBackHandler` callbacks, and the root `<Router>` compose deterministically in descending `priority` order
- * with LIFO tie-breaking instead of fighting over raw `BackHandler` registration order.
+ * Uses a single native `BackHandler.addEventListener("hardwareBackPress", ...)` listener (lazily required and attached
+ * only while at least one handler is registered, removed when empty) so `<Portal onRequestClose>` overlays,
+ * screen-level `useBackHandler` callbacks, and the root `<Router>` compose deterministically in descending `priority`
+ * order with LIFO tie-breaking instead of fighting over raw `BackHandler` registration order.
  */
-import BackHandler from "react-native/Libraries/Utilities/BackHandler";
+type NativeBackHandler = {
+  addEventListener(eventName: "hardwareBackPress", handler: () => boolean | null | undefined): { remove(): void };
+};
+
+let backHandlerModule: NativeBackHandler | null | undefined;
+/** Supplies the React Native `BackHandler` module when a caller (such as `router.svelte.ts`) has already loaded it. */
+export function setNativeBackHandler(mod: NativeBackHandler): void {
+  backHandlerModule = mod;
+}
+
+function nativeBackHandler(): NativeBackHandler | null {
+  if (backHandlerModule === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- required lazily on first registration
+      const mod = require("react-native/Libraries/Utilities/BackHandler") as { default?: NativeBackHandler };
+      backHandlerModule = mod.default ?? null;
+    } catch {
+      backHandlerModule = null;
+    }
+  }
+  return backHandlerModule;
+}
 
 export type BackHandlerCallback = () => boolean | void;
 
@@ -48,7 +69,10 @@ function insertSorted(entry: Entry): void {
 
 function attachNative(): void {
   if (nativeSubscription !== null) return;
-  nativeSubscription = BackHandler.addEventListener("hardwareBackPress", dispatchBackPress);
+  const mod = nativeBackHandler();
+  if (mod && typeof mod.addEventListener === "function") {
+    nativeSubscription = mod.addEventListener("hardwareBackPress", dispatchBackPress);
+  }
 }
 
 function detachNative(): void {

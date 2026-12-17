@@ -496,14 +496,14 @@ describe.skipIf(!runOracle)("Chromium CDP Differential Oracle (CSS compiler vs r
       :is(:where(.group):hover .gh) { color: red; }
       .before::before { content: "x"; color: red; }
       .ph-bad::placeholder { font-size: 14px; font-weight: 700; }
-      .grid-only { display: grid; }
+      .table-only { display: table; }
       .sticky-only { position: sticky; }
       .comb > .child { opacity: 0.5; }
     `;
     const { table, unsupported } = convertCss(hostileCss);
     expect(table.classes).toEqual({});
     const reported = new Set(unsupported.map((u) => u.className));
-    for (const name of ["h", "gh", "before", "ph-bad", "grid-only", "sticky-only", "comb"]) {
+    for (const name of ["h", "gh", "before", "ph-bad", "table-only", "sticky-only", "comb"]) {
       expect(reported.has(name), `expected ${name} in unsupported`).toBe(true);
     }
   });

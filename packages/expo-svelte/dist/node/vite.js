@@ -6,7 +6,7 @@ import {
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-FPGFQ2ZU.js";
+} from "./chunks/chunk-XEZ4HHBO.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer
@@ -249,6 +249,7 @@ function expoSvelte(options = {}) {
         lowerPackages: options.lowerPackages,
         rasterizeSvgPackages: options.rasterizeSvgPackages,
         rasterizeIconSize: options.rasterizeIconSize,
+        htmlImage: options.htmlImage,
         variant: options.variant,
         runes: options.runes,
         async: options.async

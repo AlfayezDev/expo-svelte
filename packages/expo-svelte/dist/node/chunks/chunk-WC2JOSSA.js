@@ -6,7 +6,7 @@ import {
   emptyResult,
   parseCss,
   splitTop
-} from "./chunk-MAX3QD74.js";
+} from "./chunk-JU34VD7Y.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
@@ -270,6 +270,7 @@ var USER_AGENT_STYLES = new Set("b strong em i cite dfn var u ins s del code kbd
 // src/lower-html.ts
 var PACKAGE = "expo-svelte";
 var CORE = `${PACKAGE}/core`;
+var FOREIGN = `${PACKAGE}/foreign`;
 var ROUTER = `${PACKAGE}/router`;
 var SOURCE_HELPER = "__expoSvelteSource";
 var INPUT_EVENT_HELPER = "__expoSvelteInputEvent";
@@ -477,10 +478,11 @@ function bindThisText(content, attribute, spreads) {
   return `ref={${spreads ? `${VALUE_HELPER}(${call})` : call}}`;
 }
 function lowerHtml(ast, content, filename, warn = () => {
-}) {
+}, htmlImage = "native") {
   const out = { elements: /* @__PURE__ */ new Map(), edits: [], helpers: /* @__PURE__ */ new Set(), imports: [], setup: [] };
   const problems = [];
   const components = /* @__PURE__ */ new Set();
+  const foreignComponents = /* @__PURE__ */ new Set();
   const svgComponents = /* @__PURE__ */ new Set();
   let link = false;
   const slice = (node) => content.slice(node.start, node.end);
@@ -836,6 +838,43 @@ function lowerHtml(ast, content, filename, warn = () => {
     const close = content.lastIndexOf(`</${node.name}`, node.end - 1);
     if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + node.name.length, text: alias });
   };
+  const lowerExpoImage = (node) => {
+    foreignComponents.add("ExpoImage");
+    const generated = [];
+    const handled = /* @__PURE__ */ new Set();
+    imageAttributes(node, handled);
+    const click = handlerOf(node, "click");
+    if (click) nativeHandler(click, "onPress");
+    const classDirectives = [];
+    for (const attribute of node.attributes) {
+      if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+      else if (attribute.type === "ClassDirective") classDirectives.push(attribute);
+      else if (attribute.type === "UseDirective" || attribute.type === "TransitionDirective" || attribute.type === "AnimateDirective") {
+        const kind = attribute.type === "UseDirective" ? "use:" : attribute.type === "AnimateDirective" ? "animate:" : attribute.intro && !attribute.outro ? "in:" : attribute.outro && !attribute.intro ? "out:" : "transition:";
+        warn(`${where(attribute)} ${kind}${attribute.name} on <img> is left out on native: ExpoImage is a component, which takes no DOM directive`);
+        replaceNode(attribute, "");
+      }
+    }
+    if (classDirectives.length > 0) {
+      const classParts = [];
+      const classAttr = attributeNamed(node, "class");
+      if (classAttr) {
+        classParts.push(valueSource(classAttr));
+        replaceNode(classAttr, "");
+      }
+      for (const dir of classDirectives) {
+        const expr = expressionSource(dir.expression);
+        classParts.push(`(${expr}) && ${JSON.stringify(dir.name)}`);
+        replaceNode(dir, "");
+      }
+      generated.push(`class={[${classParts.join(", ")}]}`);
+    }
+    lowerStyle(node, "style", void 0, generated);
+    rejectDirectives(node, (attribute) => attribute.type === "ClassDirective" || attribute.type === "BindDirective" && attribute.name === "this");
+    warnUnhandled(node, ["click", "load", "error"]);
+    out.edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: `ExpoSvelteExpoImage${generated.map((a) => ` ${a}`).join("")}` });
+    if (!slice(node).endsWith("/>")) out.edits.push({ start: node.end - 1, end: node.end - 1, text: " /" });
+  };
   const lowerSvgElement = (node, exportName) => {
     const generated = node.name === "svg" ? ["nativeHtml={true}"] : [];
     const click = handlerOf(node, "click");
@@ -1023,6 +1062,7 @@ function lowerHtml(ast, content, filename, warn = () => {
       lowerSvgElement(node, "Svg");
       visitFragment(node.fragment, "svg");
     } else if (kind === "input" || kind === "textarea") lowerTextInput(node, kind === "textarea");
+    else if (kind === "image" && htmlImage === "expo-image") lowerExpoImage(node);
     else if (kind === "dialog") {
       lowerDialog(node);
       visitFragment(node.fragment, "view");
@@ -1038,6 +1078,7 @@ function lowerHtml(ast, content, filename, warn = () => {
   if (problems.length) throw new Error(problems.length === 1 ? problems[0] : `${problems.length} HTML elements or attributes have no native equivalent:
 ${problems.map((problem) => `  ${problem}`).join("\n")}`);
   if (components.size) out.imports.push(`import { ${[...components].sort().map((component) => `${component} as ${COMPONENTS[component]}`).join(", ")} } from "${CORE}";`);
+  if (foreignComponents.size) out.imports.push(`import { ${[...foreignComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${FOREIGN}";`);
   if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${PACKAGE}";`);
   if (link) {
     out.imports.push(`import { useLink as __expoSvelteUseLink } from "${ROUTER}";`);
@@ -1211,7 +1252,7 @@ function lowerWithMap(content, options = {}) {
       warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
     }
   }
-  const html = options.html ? lowerHtml(ast, content, options.filename, warn) : void 0;
+  const html = options.html ? lowerHtml(ast, content, options.filename, warn, options.htmlImage) : void 0;
   if (!locals.size && !html?.elements.size && !html?.edits.length && !scoped) return unchanged();
   const edits = html ? [...html.edits] : [];
   if (scoped && ast.css) {

@@ -11,14 +11,14 @@ import {
   platformExtensions,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-QTZBILVX.js";
+} from "./chunk-44IPPSFZ.js";
 import "./chunk-GKEXAJPV.js";
-import "./chunk-TE37HM54.js";
+import "./chunk-WC2JOSSA.js";
 import "./chunk-W4VUWICT.js";
 import "./chunk-ZG44QSEJ.js";
-import "./chunk-FPGFQ2ZU.js";
-import "./chunk-PWBTSIT5.js";
-import "./chunk-MAX3QD74.js";
+import "./chunk-XEZ4HHBO.js";
+import "./chunk-MUSPWYYU.js";
+import "./chunk-JU34VD7Y.js";
 import "./chunk-N4LYWA6A.js";
 import "./chunk-MWM7LIBP.js";
 import "./chunk-G2WOYHQL.js";
@@ -711,6 +711,7 @@ async function startNativeDevServer(input = {}) {
       lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
       rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
       rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
+      htmlImage: input.htmlImage ?? userConfig.htmlImage,
       stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
       stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
       stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,

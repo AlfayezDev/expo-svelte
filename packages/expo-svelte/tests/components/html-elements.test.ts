@@ -1095,15 +1095,16 @@ test("style:display with a value a device has no layout for is left out with a w
   console.warn = (message: unknown) => { warnings.push(String(message)); };
   (globalThis as { __DEV__?: boolean }).__DEV__ = true;
   try {
-    expect(hostStyleProps({ display: "grid", color: "red" })).toEqual({ color: "red" });
-    expect(hostStyleProps({ display: "table" })).toEqual({});
+    expect(hostStyleProps({ display: "table", color: "red" })).toEqual({ color: "red" });
+    expect(hostStyleProps({ display: "table-row" })).toEqual({});
   } finally {
     delete (globalThis as { __DEV__?: boolean }).__DEV__;
     console.warn = warn;
   }
   expect(warnings).toHaveLength(2);
-  expect(warnings[0]).toContain("display: grid has no React Native equivalent");
+  expect(warnings[0]).toContain("display: table has no React Native equivalent");
   expect(hostStyleProps({ display: "inline-block" })).toEqual({ display: "flex", htmlDisplay: "inline-block" });
+  expect(hostStyleProps({ display: "grid" })).toEqual({ display: "flex", htmlDisplay: "grid" });
 });
 
 type Forms = { setReady(value: boolean): void; setHints(inputmode: string, enterkeyhint: string): void; shown(): boolean; setLocked(value: boolean): void };

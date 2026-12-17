@@ -40,8 +40,9 @@ export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown
 export type DynamicStyleSpec = {
     readonly hasActive: boolean;
     readonly hasFocus: boolean;
+    readonly hasFocusWithin: boolean;
     readonly hasDataAttr: boolean;
-    readonly resolve: (isDisabled: boolean, isFocused: boolean, isPressed: boolean, attributes: Readonly<Record<string, unknown>>, rawProps?: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+    readonly resolve: (isDisabled: boolean, isFocused: boolean, isPressed: boolean, isFocusWithin: boolean, attributes: Readonly<Record<string, unknown>>, rawProps?: Readonly<Record<string, unknown>>) => Record<string, unknown>;
 };
 export declare function attachStateStyles(style: object, states: StateStyleMap): void;
 export declare function stateStylesOf(style: unknown): StateStyleMap | undefined;

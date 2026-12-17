@@ -261,15 +261,11 @@ type ExpoImageNativeModule = {
 };
 
 function expoImageModule(): ExpoImageNativeModule | null {
+  // Expo Modules Core registers every native module on `globalThis.expo.modules` in Hermes/JSI; reading it directly
+  // avoids pulling `expo-modules-core` into `expo-svelte/foreign` (`tests/foreign/bundle.test.ts`).
   const globalMod = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo?.modules?.ExpoImage;
   if (globalMod && typeof globalMod === "object") return globalMod as ExpoImageNativeModule;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy optional lookup; zero boot cost when expo-image is unused
-    const core = require("expo-modules-core") as { requireOptionalNativeModule?: (name: string) => ExpoImageNativeModule | null };
-    return core.requireOptionalNativeModule?.("ExpoImage") ?? null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /**

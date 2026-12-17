@@ -58,7 +58,7 @@ export type DynamicValue = {
     op: "min" | "max" | "clamp";
     args: readonly DynamicValue[];
 };
-export type InteractiveState = "active" | "disabled" | "focus";
+export type InteractiveState = "active" | "disabled" | "focus" | "focus-within";
 /** Own-element `[aria-*]` or `[data-*]` attribute predicate (zero tree walk: evaluated directly on the element's own attributes). */
 export type AttrPredicate = {
     name: string;

@@ -242,9 +242,9 @@ var SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.ligh
 var SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
 var SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
 var SUFFIX_LANG_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
-var SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus)(?![\w-])/;
+var SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus-within|focus)(?![\w-])/;
 var SUFFIX_ATTR_RE = /^\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]/i;
-var SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus)\s*\)/;
+var SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus-within|focus)\s*\)/;
 var SUFFIX_NOT_DIR_RE = /^:not\(\s*:dir\((rtl|ltr)\)\s*\)/;
 var SUFFIX_NOT_ATTR_RE = /^:not\(\s*\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]\s*\)/i;
 var SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
@@ -1578,7 +1578,7 @@ handlers.display = (d, text) => {
     d.set("htmlDisplay", "block");
     return;
   }
-  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
+  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", grid: "flex", "inline-grid": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
 };
 handlers.position = (d, text) => void d.keyword("position", text, same("absolute", "relative", "static"));
 handlers.direction = (d, text) => void d.keyword("direction", text, same("ltr", "rtl"));
@@ -1588,6 +1588,7 @@ handlers.overflow = (d, text) => {
   if (values.length > 1 && values[0] !== values[1]) return d.fail("a different overflow per axis is not supported");
   d.keyword("overflow", values[0] ?? "", { visible: "visible", hidden: "hidden", clip: "hidden", scroll: "scroll", auto: "scroll" });
 };
+handlers["object-fit"] = (d, text) => void d.keyword("resizeMode", text, { cover: "cover", contain: "contain", fill: "stretch", none: "center", "scale-down": "center" });
 handlers.opacity = (d, text) => void d.number("opacity", text, { percent: true });
 handlers["flex-direction"] = (d, text) => void d.keyword("flexDirection", text, same("row", "row-reverse", "column", "column-reverse"));
 handlers["flex-wrap"] = (d, text) => void d.keyword("flexWrap", text, same("wrap", "nowrap", "wrap-reverse"));
@@ -1622,6 +1623,50 @@ handlers["align-content"] = (d, text) => {
 };
 handlers["justify-content"] = (d, text) => {
   d.keyword("justifyContent", text, { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" });
+};
+var PLACE_ITEM_MAP = { "flex-start": "flex-start", start: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", normal: "stretch", baseline: "baseline" };
+var PLACE_CONTENT_MAP = { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" };
+handlers["place-items"] = (d, text) => {
+  const parts = splitTop(text.toLowerCase(), " ");
+  if (parts.length < 1 || parts.length > 2) return d.fail(`place-items: ${text} has no React Native equivalent`);
+  const align = own(PLACE_ITEM_MAP, parts[0]);
+  const justify = parts[1] !== void 0 ? own(PLACE_ITEM_MAP, parts[1]) : align;
+  if (align === void 0 || justify === void 0) return d.fail(`place-items: ${text} has no React Native equivalent`);
+  d.set("alignItems", align);
+};
+handlers["place-content"] = (d, text) => {
+  const parts = splitTop(text.toLowerCase(), " ");
+  if (parts.length < 1 || parts.length > 2) return d.fail(`place-content: ${text} has no React Native equivalent`);
+  const align = own(PLACE_CONTENT_MAP, parts[0]);
+  const justify = parts[1] !== void 0 ? own(PLACE_CONTENT_MAP, parts[1]) : align;
+  if (align === void 0 || justify === void 0) return d.fail(`place-content: ${text} has no React Native equivalent`);
+  d.set("alignContent", align);
+  d.set("justifyContent", justify === "stretch" ? "flex-start" : justify);
+};
+handlers["grid-template-columns"] = (d, text) => {
+  const normalized = text.trim().toLowerCase();
+  if (normalized === "none") return d.set("gridCols", null);
+  const rep = /^repeat\(\s*(\d+)\s*,\s*(?:minmax\(\s*0(?:px)?\s*,\s*1fr\s*\)|1fr)\s*\)$/.exec(normalized);
+  if (rep !== null) {
+    const count = Number(rep[1]);
+    if (count >= 1 && count <= 24) return d.set("gridCols", count);
+  }
+  const tracks = splitTop(normalized, " ");
+  if (tracks.length >= 1 && tracks.length <= 24 && tracks.every((t) => t === "1fr" || /^minmax\(\s*0(?:px)?\s*,\s*1fr\s*\)$/.test(t))) {
+    return d.set("gridCols", tracks.length);
+  }
+  return d.fail(`grid-template-columns: ${text} is not supported (only equal-column repeat(N, minmax(0, 1fr)) or 1fr tracks)`);
+};
+handlers["grid-column"] = (d, text) => {
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (normalized === "auto") return d.set("gridColSpan", null);
+  if (normalized === "1 / -1") return d.set("gridColSpan", -1);
+  const span = /^span (\d+)(?: \/ span \1)?$/.exec(normalized);
+  if (span !== null) {
+    const count = Number(span[1]);
+    if (count >= 1 && count <= 24) return d.set("gridColSpan", count);
+  }
+  return d.fail(`grid-column: ${text} is not supported (only span N and 1 / -1)`);
 };
 handlers.gap = (d, text) => {
   const values = pair(splitTop(text, " "));
@@ -2387,6 +2432,60 @@ handlers.transform = (d, text) => {
   const parsed = parseTransformList(d, text);
   if (parsed === null) return d.fail(`transform: ${text} is not supported (the translate, rotate and scale properties are)`);
   d.set("transform", parsed);
+};
+function parseOriginAxis(d, token, axis) {
+  const word = token.trim().toLowerCase();
+  if (word === "center") return "50%";
+  if (axis === "x") {
+    if (word === "left") return 0;
+    if (word === "right") return "100%";
+  } else {
+    if (word === "top") return 0;
+    if (word === "bottom") return "100%";
+  }
+  if (/^[a-z][a-z-]*$/i.test(word)) return null;
+  const len = evaluateLength(token, d.env.remPx, { percent: true });
+  if ("error" in len || "dynamic" in len) return null;
+  return len.value;
+}
+function parseOriginZ(d, token) {
+  const word = token.trim().toLowerCase();
+  if (/^[a-z][a-z-]*$/i.test(word)) return null;
+  const len = evaluateLength(token, d.env.remPx, { percent: false });
+  if ("error" in len || "dynamic" in len || typeof len.value !== "number") return null;
+  return len.value;
+}
+handlers["transform-origin"] = (d, text) => {
+  const tokens = splitTop(text.trim(), " ");
+  if (tokens.length < 1 || tokens.length > 3) return d.fail(`transform-origin: ${text} is not valid`);
+  if (tokens.length === 1) {
+    const word = tokens[0].toLowerCase();
+    if (word === "top") return d.set("transformOrigin", ["50%", 0, 0]);
+    if (word === "bottom") return d.set("transformOrigin", ["50%", "100%", 0]);
+    if (word === "left") return d.set("transformOrigin", [0, "50%", 0]);
+    if (word === "right") return d.set("transformOrigin", ["100%", "50%", 0]);
+    if (word === "center") return d.set("transformOrigin", ["50%", "50%", 0]);
+    const x2 = parseOriginAxis(d, tokens[0], "x");
+    if (x2 === null) return d.fail(`transform-origin: ${text} is not supported`);
+    return d.set("transformOrigin", [x2, "50%", 0]);
+  }
+  let rawX = tokens[0];
+  let rawY = tokens[1];
+  const first = rawX.toLowerCase();
+  const second = rawY.toLowerCase();
+  const firstV = first === "top" || first === "bottom";
+  const secondH = second === "left" || second === "right";
+  if (firstV && (secondH || second === "center")) {
+    rawX = tokens[1];
+    rawY = tokens[0];
+  } else if (firstV || secondH) {
+    return d.fail(`transform-origin: ${text} is not valid`);
+  }
+  const x = parseOriginAxis(d, rawX, "x");
+  const y = parseOriginAxis(d, rawY, "y");
+  const z = tokens[2] !== void 0 ? parseOriginZ(d, tokens[2]) : 0;
+  if (x === null || y === null || z === null) return d.fail(`transform-origin: ${text} is not supported`);
+  d.set("transformOrigin", [x, y, z]);
 };
 var GLOBAL_KEYWORDS = /* @__PURE__ */ new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
 var KEEP_DEFAULT_VAR_PROPS = /* @__PURE__ */ new Set(["outline-style"]);

@@ -48,7 +48,20 @@ export declare function hostHtmlClass(value: unknown, style?: unknown): unknown;
  * scoped rules resolve through `registerScopedTable(scopeId, ...)` alongside global Tailwind classes.
  */
 export declare function hostScopedClass(value: unknown, style: unknown, defer: boolean, scopeId: string, staticMap?: Readonly<Record<string, Readonly<Record<string, unknown>>>>, dynamicNames?: Readonly<Record<string, 1>>, elementClass?: string): unknown;
-/** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri`; a source object and an asset module (what Metro makes of an `import`) already are one. */
+/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`, `#165`). */
+export type ImageSourceResolver = (src: string) => unknown;
+/**
+ * Registers a global resolver invoked for string `src` values on lowered HTML `<img>` elements (and string URIs
+ * passed to `<native-image>` / `<ExpoImage>`). Return a full URL string or a `{ uri, headers?, cacheKey? }` object.
+ * Pass `null` to restore the default `{ uri: src }` behavior. Results are memoized by input string so re-renders
+ * keep object identity and avoid image reload churn.
+ */
+export declare function setImageSourceResolver(resolver: ImageSourceResolver | null): void;
+/** Resolves a string URI through the registered resolver (memoized), or returns `undefined` when no resolver is registered. */
+export declare function resolveImageSource(uri: string): unknown;
+/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. Zero-cost when no resolver is set. */
+export declare function resolveSourceObject(source: unknown): unknown;
+/** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri` (or the registered resolver's output); a source object and an asset module already are one. */
 export declare function hostSource(value: unknown): unknown;
 /**
  * The host tag of the tag a `<svelte:element this={tag}>` is given when the app runs, by the table the lowering reads (`html-tags.ts`): `h2` is a text, `div` a view. A host tag

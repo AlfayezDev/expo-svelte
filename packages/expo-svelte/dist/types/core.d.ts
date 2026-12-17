@@ -6,6 +6,8 @@ export { default as ScrollView } from "./components/ScrollView.svelte";
 export { default as Image } from "./components/Image.svelte";
 export { default as RasterIcon } from "./components/RasterIcon.svelte";
 export { default as Modal } from "./components/Modal.svelte";
+export { default as Portal } from "./components/Portal.svelte";
+export { default as PortalHost } from "./components/PortalHost.svelte";
 export { default as SafeAreaView } from "./components/SafeAreaView.svelte";
 export { default as ActivityIndicator } from "./components/ActivityIndicator.svelte";
 export { default as Switch } from "./components/Switch.svelte";

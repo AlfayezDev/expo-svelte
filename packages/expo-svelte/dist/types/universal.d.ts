@@ -3,6 +3,10 @@
  * native (iOS & Android) and web (SvelteKit SSR + browser via `.web.*` resolution with zero React Native imports).
  */
 export { default as List } from "./components/List.svelte";
+export { default as Portal } from "./components/Portal.svelte";
+export { default as PortalHost } from "./components/PortalHost.svelte";
+export { hasActiveModalPortal } from "./portal.svelte.js";
+export { registerBackHandler, useBackHandler, type BackHandlerCallback, type BackHandlerOptions, } from "./back-handler.svelte.js";
 export { connectInsets, insets, type KeyboardState } from "./insets.svelte.js";
 export { windowSize } from "./window-size.js";
 export { colorScheme, setColorScheme } from "./color-scheme.js";

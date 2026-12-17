@@ -20,6 +20,9 @@ export { addDirectionListener, direction, getDirection, setDirection, type Direc
 export { addLangListener, getLang, lang, setLang, type LangChangeEvent, type LangSubscription, } from "./lang.js";
 export { cssVar, cssVarShared, getCssVar, tokens, type ResolvedCssVar, } from "./css/tokens.js";
 export { windowSize } from "./window-size.js";
+export { hasActiveModalPortal } from "./portal.svelte.js";
+export { registerBackHandler, useBackHandler, type BackHandlerCallback, type BackHandlerOptions, } from "./back-handler.svelte.js";
+export { setImageSourceResolver, type ImageSourceResolver } from "./renderer.js";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.js";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";
 export { attachUiDrive, interpolate, interpolateColor, keyboardHeight, scrollX, scrollY, uiDrive, uiState, type UiAnimEasing, type UiAnimateOptions, type UiAnySignal, type UiAxis, type UiDriveAttachment, type UiDriveColorKey, type UiDriveKey, type UiDriveScalarKey, type UiExtrapolate, type UiInterpolatedColor, type UiInterpolatedNumber, type UiKeyboardSignal, type UiNumericSource, type UiScrollSignal, type UiStateListener, type UiStateSignal, type UiStyleSpec, type UiTargetRef, } from "./ui-state.js";

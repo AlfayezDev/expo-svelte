@@ -14,6 +14,9 @@ type LoadEvent = {
 type $$ComponentProps = Omit<ViewProps, "children"> & ExpoImageProps & {
     /** Receives the host handle (`tag`, `measure`, ...), or null on unmount. */
     ref?: (handle: unknown) => void;
+    /** Optional HTML-style width/height attributes placed under `class` and `style`. */
+    width?: number | string;
+    height?: number | string;
     onLoadStart?: () => void;
     onLoad?: (event: LoadEvent) => void;
     onProgress?: (event: {

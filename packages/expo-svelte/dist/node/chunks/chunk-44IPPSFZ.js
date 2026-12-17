@@ -7,7 +7,7 @@ import {
 } from "./chunk-GKEXAJPV.js";
 import {
   lowerWithMap
-} from "./chunk-TE37HM54.js";
+} from "./chunk-WC2JOSSA.js";
 import {
   componentOptions,
   findKitRoot,
@@ -20,10 +20,10 @@ import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-FPGFQ2ZU.js";
+} from "./chunk-XEZ4HHBO.js";
 import {
   buildClasses
-} from "./chunk-PWBTSIT5.js";
+} from "./chunk-MUSPWYYU.js";
 import {
   labIncludedFor,
   variantName
@@ -449,6 +449,7 @@ async function loadUserViteNativeConfig(root, command) {
       let lowerPackages;
       let rasterizeSvgPackages;
       let rasterizeIconSize;
+      let htmlImage;
       let stubbedPackages;
       let stubbedFiles;
       let stubbedDirectories;
@@ -465,13 +466,14 @@ async function loadUserViteNativeConfig(root, command) {
           if (opts.lowerPackages !== void 0) lowerPackages = opts.lowerPackages;
           if (opts.rasterizeSvgPackages !== void 0) rasterizeSvgPackages = opts.rasterizeSvgPackages;
           if (opts.rasterizeIconSize !== void 0) rasterizeIconSize = opts.rasterizeIconSize;
+          if (opts.htmlImage !== void 0) htmlImage = opts.htmlImage;
           if (opts.stubbedPackages !== void 0) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== void 0) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== void 0) stubbedDirectories = opts.stubbedDirectories;
           if (opts.liveDirection !== void 0) liveDirection = opts.liveDirection;
         }
       }
-      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, htmlImage, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -599,6 +601,7 @@ function resolveNativeOptions(options) {
     lowerPackages: options.lowerPackages ?? [],
     rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
     rasterizeIconSize: options.rasterizeIconSize ?? 72,
+    htmlImage: options.htmlImage ?? "native",
     stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
@@ -3351,6 +3354,7 @@ function createNativeTransformPlugins(options) {
           const lowering = rasterized ? { code: svelteSource, original: (line, column) => ({ line, column }) } : lowerWithMap(svelteSource, {
             filename: id,
             html: lowersHtml(id, effectiveLowerPackages),
+            htmlImage: options.htmlImage,
             prefixCss: svelteSource.includes("<style") ? readPrefixCss() : void 0,
             continuousCorners: options.continuousCorners,
             warn: (msg) => {
