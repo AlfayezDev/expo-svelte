@@ -159,10 +159,27 @@
 		overscroll-behavior: contain;
 	}
 
+	@supports (scrollbar-color: auto) {
+		.scroll {
+			scrollbar-width: thin;
+			scrollbar-color: var(--docs-scrollbar-thumb) transparent;
+		}
+	}
+
+	@supports not (scrollbar-color: auto) {
+		.scroll::-webkit-scrollbar {
+			width: 8px;
+		}
+		.scroll::-webkit-scrollbar-thumb {
+			background: var(--docs-scrollbar-thumb);
+			border-radius: 4px;
+		}
+	}
+
 	.head {
 		position: sticky;
 		top: 0;
-		z-index: 1;
+		z-index: var(--docs-z-local);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -183,6 +200,7 @@
 	}
 
 	.to-top {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -198,9 +216,17 @@
 			color var(--docs-ease);
 	}
 
-	.to-top:hover {
-		color: var(--docs-text-default);
-		background: var(--docs-bg-element);
+	.to-top::before {
+		content: "";
+		position: absolute;
+		inset: -7px;
+	}
+
+	@media (hover: hover) {
+		.to-top:hover {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-element);
+		}
 	}
 
 	ul {
@@ -215,6 +241,7 @@
 		margin-inline-start: -1px;
 		padding: 5px 8px 5px 13px;
 		font-size: 13px;
+		font-weight: 450;
 		line-height: 1.45;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
@@ -228,13 +255,14 @@
 		padding-inline-start: 24px;
 	}
 
-	a:hover {
-		color: var(--docs-text-default);
+	@media (hover: hover) {
+		a:hover {
+			color: var(--docs-text-default);
+		}
 	}
 
 	a[aria-current] {
 		color: var(--docs-link);
-		font-weight: 500;
 		border-inline-start-color: var(--accent);
 	}
 </style>

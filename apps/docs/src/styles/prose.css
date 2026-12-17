@@ -18,6 +18,7 @@
 	position: relative;
 	color: var(--docs-text-default);
 	text-wrap: balance;
+	scroll-margin-top: calc(var(--docs-header-height) + 20px);
 }
 
 .prose h2 {
@@ -61,6 +62,7 @@
 }
 
 .permalink {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -77,12 +79,23 @@
 		background-color var(--docs-ease);
 }
 
-.permalink:hover {
-	color: var(--docs-text-default);
-	background: var(--docs-bg-element);
+.permalink::before {
+	content: "";
+	position: absolute;
+	inset: -8px;
 }
 
-:is(h2, h3, h4, h5):hover > .permalink,
+@media (hover: hover) {
+	.permalink:hover {
+		color: var(--docs-text-default);
+		background: var(--docs-bg-element);
+	}
+
+	:is(h2, h3, h4, h5):hover > .permalink {
+		opacity: 1;
+	}
+}
+
 .permalink:focus-visible {
 	opacity: 1;
 }
@@ -107,8 +120,10 @@
 	transition: text-decoration-color var(--docs-ease);
 }
 
-.prose a:hover {
-	text-decoration-color: currentcolor;
+@media (hover: hover) {
+	.prose a:hover {
+		text-decoration-color: currentcolor;
+	}
 }
 
 .prose a.permalink {
@@ -214,6 +229,23 @@
 	border-radius: var(--docs-radius-md);
 }
 
+@supports (scrollbar-color: auto) {
+	.table-wrap {
+		scrollbar-width: thin;
+		scrollbar-color: var(--docs-scrollbar-thumb) transparent;
+	}
+}
+
+@supports not (scrollbar-color: auto) {
+	.table-wrap::-webkit-scrollbar {
+		height: 8px;
+	}
+	.table-wrap::-webkit-scrollbar-thumb {
+		background: var(--docs-scrollbar-thumb);
+		border-radius: 4px;
+	}
+}
+
 .prose table {
 	width: 100%;
 	border-collapse: collapse;
@@ -255,9 +287,8 @@
 	padding: 14px 16px;
 	font-size: 15px;
 	line-height: 1.55;
-	background: var(--docs-bg-subtle);
-	border: 1px solid var(--docs-border-secondary);
-	border-inline-start: 3px solid var(--callout);
+	background: color-mix(in oklab, var(--callout) 5%, var(--docs-bg-subtle));
+	border: 1px solid color-mix(in oklab, var(--callout) 24%, var(--docs-border));
 	border-radius: var(--docs-radius-md);
 }
 

@@ -127,10 +127,10 @@
 	.area {
 		display: inline-flex;
 		align-items: center;
-		height: 34px;
-		padding: 0 8px;
+		min-height: 44px;
+		padding: 0 10px;
 		margin-bottom: -1px;
-		font-size: 13px;
+		font-size: 13.5px;
 		font-weight: 500;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
@@ -140,8 +140,10 @@
 			border-color var(--docs-ease);
 	}
 
-	.area:hover {
-		color: var(--docs-text-default);
+	@media (hover: hover) {
+		.area:hover {
+			color: var(--docs-text-default);
+		}
 	}
 
 	.area[aria-current] {
@@ -155,6 +157,23 @@
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		padding: 20px 14px 28px;
+	}
+
+	@supports (scrollbar-color: auto) {
+		.tree {
+			scrollbar-width: thin;
+			scrollbar-color: var(--docs-scrollbar-thumb) transparent;
+		}
+	}
+
+	@supports not (scrollbar-color: auto) {
+		.tree::-webkit-scrollbar {
+			width: 8px;
+		}
+		.tree::-webkit-scrollbar-thumb {
+			background: var(--docs-scrollbar-thumb);
+			border-radius: 4px;
+		}
 	}
 
 	.section + .section {
@@ -190,14 +209,22 @@
 		transition: background-color var(--docs-ease);
 	}
 
-	.group-button:hover {
-		background: var(--docs-bg-element);
+	@media (hover: hover) {
+		.group-button:hover {
+			background: var(--docs-bg-element);
+		}
 	}
 
 	.group-button :global(.chevron) {
 		flex: none;
 		color: var(--docs-text-tertiary);
 		transition: transform var(--docs-ease);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.group-button :global(.chevron) {
+			transition: none;
+		}
 	}
 
 	.group-button :global(.chevron.closed) {
@@ -221,9 +248,11 @@
 	}
 
 	.tree-link {
-		display: block;
+		display: flex;
+		align-items: center;
 		padding: 6px 10px;
 		font-size: 13.5px;
+		font-weight: 450;
 		line-height: 1.4;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
@@ -235,14 +264,15 @@
 			border-color var(--docs-ease);
 	}
 
-	.tree-link:hover {
-		color: var(--docs-text-default);
-		background: var(--docs-bg-element);
+	@media (hover: hover) {
+		.tree-link:hover {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-element);
+		}
 	}
 
 	.tree-link[aria-current="page"] {
 		color: var(--docs-link);
-		font-weight: 500;
 		background: var(--docs-bg-selected);
 		border-inline-start-color: var(--accent);
 	}
@@ -256,12 +286,30 @@
 	}
 
 	.foot a {
+		display: inline-flex;
+		align-items: center;
 		font-size: 13px;
 		color: var(--docs-text-tertiary);
 		text-decoration: none;
 	}
 
-	.foot a:hover {
-		color: var(--docs-text-default);
+	@media (hover: hover) {
+		.foot a:hover {
+			color: var(--docs-text-default);
+		}
+	}
+
+	@media (max-width: 1007.98px), (pointer: coarse) {
+		.group-button,
+		.tree-link,
+		.foot a {
+			min-height: 44px;
+		}
+		.foot a {
+			min-width: 44px;
+		}
+		.foot {
+			padding-block: 4px;
+		}
 	}
 </style>

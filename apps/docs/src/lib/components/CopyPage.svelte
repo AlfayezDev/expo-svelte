@@ -52,12 +52,13 @@
 
 <style>
 	:global(.copy-page) {
+		position: relative;
 		display: inline-flex;
 		flex: none;
 		align-items: center;
 		gap: 6px;
-		height: 32px;
-		padding: 0 11px;
+		height: 44px;
+		padding: 0 10px 0 12px;
 		font-size: 13px;
 		font-weight: 500;
 		white-space: nowrap;
@@ -69,13 +70,44 @@
 		transition:
 			background-color var(--docs-ease),
 			border-color var(--docs-ease),
-			color var(--docs-ease);
+			color var(--docs-ease),
+			transform var(--docs-ease);
 	}
 
-	:global(.copy-page:hover) {
-		color: var(--docs-text-default);
-		background: var(--docs-bg-subtle);
-		border-color: var(--docs-border-strong);
+	@media (min-width: 788px) and (pointer: fine) {
+		:global(.copy-page) {
+			height: 32px;
+			padding: 0 9px 0 11px;
+		}
+		:global(.copy-page::before) {
+			content: "";
+			position: absolute;
+			inset: -4px 0;
+		}
+	}
+
+	@media (hover: hover) {
+		:global(.copy-page:hover) {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border-strong);
+		}
+	}
+
+	:global(.copy-page:active) {
+		transform: scale(0.97);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global(.copy-page) {
+			transition:
+				background-color var(--docs-ease),
+				border-color var(--docs-ease),
+				color var(--docs-ease);
+		}
+		:global(.copy-page:active) {
+			transform: none;
+		}
 	}
 
 	:global([role="menuitem"] .copy-external) {

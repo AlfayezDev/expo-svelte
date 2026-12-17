@@ -35,6 +35,7 @@
 		line-height: 1.15;
 		font-weight: 500;
 		letter-spacing: -0.02em;
+		text-wrap: balance;
 	}
 
 	.lead {
@@ -53,7 +54,7 @@
 	.button {
 		display: inline-flex;
 		align-items: center;
-		height: 40px;
+		min-height: 44px;
 		padding: 0 18px;
 		font-size: 14px;
 		font-weight: 500;
@@ -65,21 +66,47 @@
 		cursor: pointer;
 		transition:
 			background-color var(--docs-ease),
-			border-color var(--docs-ease);
+			border-color var(--docs-ease),
+			transform var(--docs-ease);
 	}
 
-	.button:hover {
-		background: var(--docs-bg-subtle);
-		border-color: var(--docs-border-strong);
+	@media (min-width: 788px) and (pointer: fine) {
+		.button {
+			min-height: 40px;
+		}
+	}
+
+	@media (hover: hover) {
+		.button:hover {
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border-strong);
+		}
+	}
+
+	.button:active {
+		transform: scale(0.97);
 	}
 
 	.button.primary {
-		color: #fff;
+		color: var(--accent-button-fg);
 		background: var(--accent-button);
 		border-color: transparent;
 	}
 
-	.button.primary:hover {
-		background: var(--accent-button-hover);
+	@media (hover: hover) {
+		.button.primary:hover {
+			background: var(--accent-button-hover);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.button {
+			transition:
+				background-color var(--docs-ease),
+				border-color var(--docs-ease);
+		}
+		.button:active {
+			transform: none;
+		}
 	}
 </style>

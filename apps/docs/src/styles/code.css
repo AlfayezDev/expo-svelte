@@ -24,6 +24,26 @@
 	background: none;
 }
 
+@supports (scrollbar-color: auto) {
+	.code pre,
+	.terminal pre {
+		scrollbar-width: thin;
+		scrollbar-color: var(--docs-scrollbar-thumb) transparent;
+	}
+}
+
+@supports not (scrollbar-color: auto) {
+	.code pre::-webkit-scrollbar,
+	.terminal pre::-webkit-scrollbar {
+		height: 8px;
+	}
+	.code pre::-webkit-scrollbar-thumb,
+	.terminal pre::-webkit-scrollbar-thumb {
+		background: var(--docs-scrollbar-thumb);
+		border-radius: 4px;
+	}
+}
+
 .code pre code,
 .terminal pre code {
 	padding: 0;
@@ -64,7 +84,7 @@
 	position: absolute;
 	top: 8px;
 	inset-inline-end: 8px;
-	z-index: 1;
+	z-index: var(--docs-z-local);
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -103,8 +123,10 @@
 }
 
 .copy {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 6px;
 	height: 28px;
 	padding: 0 8px;
@@ -117,12 +139,36 @@
 	cursor: pointer;
 	transition:
 		background-color var(--docs-ease),
-		color var(--docs-ease);
+		color var(--docs-ease),
+		transform var(--docs-ease);
 }
 
-.copy:hover {
-	color: var(--docs-text-default);
-	background: var(--docs-bg-hover);
+.copy::before {
+	content: "";
+	position: absolute;
+	inset: -6px;
+}
+
+@media (hover: hover) {
+	.copy:hover {
+		color: var(--docs-text-default);
+		background: var(--docs-bg-hover);
+	}
+}
+
+.copy:active {
+	transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.copy {
+		transition:
+			background-color var(--docs-ease),
+			color var(--docs-ease);
+	}
+	.copy:active {
+		transform: none;
+	}
 }
 
 .copy .i-check,
@@ -144,6 +190,28 @@
 	clip-path: inset(50%);
 }
 
+/* On phones and coarse pointers, keep code/terminal controls at 44px touch targets. */
+@media (max-width: 787.98px), (pointer: coarse) {
+	.code-head,
+	.terminal-head {
+		min-height: 44px;
+		padding: 0 4px 0 12px;
+	}
+	.copy {
+		min-width: 44px;
+		height: 44px;
+		padding: 0 10px;
+	}
+	.copy::before {
+		inset: 0;
+	}
+	.pm-tabs button {
+		min-width: 44px;
+		min-height: 44px;
+		padding: 0 10px;
+	}
+}
+
 /* On a phone the header keeps its icon, and the label is for screen readers. */
 @media (max-width: 467.98px) {
 	.terminal-head .copy-label,
@@ -157,7 +225,7 @@
 	}
 	.terminal-head .copy,
 	.code-head .copy {
-		padding: 0 6px;
+		padding: 0;
 	}
 	.pm-tabs button {
 		padding: 0 8px;
@@ -225,8 +293,10 @@
 	border-bottom-color: var(--accent);
 }
 
-.pm-tabs button:hover {
-	color: var(--docs-text-default);
+@media (hover: hover) {
+	.pm-tabs button:hover {
+		color: var(--docs-text-default);
+	}
 }
 
 [data-pm-block] {

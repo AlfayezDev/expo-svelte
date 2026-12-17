@@ -76,12 +76,12 @@
 		position: absolute;
 		top: calc(100% + 6px);
 		inset-inline-end: 0;
-		z-index: 60;
+		z-index: var(--docs-z-dropdown);
 		min-width: 188px;
 		padding: 4px;
 		background: var(--docs-bg-overlay);
 		border: 0;
-		border-radius: 10px;
+		border-radius: var(--docs-radius-menu);
 		box-shadow: var(--docs-shadow-popover);
 		transform-origin: top right;
 		transition:
@@ -91,6 +91,17 @@
 		@starting-style {
 			opacity: 0;
 			transform: scale(0.96) translateY(-4px);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.dropdown-menu {
+			transition: opacity var(--docs-ease);
+
+			@starting-style {
+				opacity: 0;
+				transform: none;
+			}
 		}
 	}
 
@@ -111,12 +122,20 @@
 		cursor: pointer;
 	}
 
-	.dropdown-menu :global([role^="menuitem"]:hover),
-	.dropdown-menu :global([role^="menuitem"]:focus-visible) {
-		background: var(--docs-bg-hover);
+	@media (pointer: coarse), (max-width: 787.98px) {
+		.dropdown-menu :global([role^="menuitem"]) {
+			min-height: 44px;
+		}
+	}
+
+	@media (hover: hover) {
+		.dropdown-menu :global([role^="menuitem"]:hover) {
+			background: var(--docs-bg-hover);
+		}
 	}
 
 	.dropdown-menu :global([role^="menuitem"]:focus-visible) {
+		background: var(--docs-bg-hover);
 		outline-offset: -2px;
 	}
 

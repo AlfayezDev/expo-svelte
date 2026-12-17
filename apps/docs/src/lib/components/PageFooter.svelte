@@ -52,6 +52,7 @@
 		gap: 24px;
 		margin-top: 56px;
 		padding-top: 28px;
+		padding-bottom: env(safe-area-inset-bottom);
 		border-top: 1px solid var(--docs-border-secondary);
 	}
 
@@ -76,9 +77,11 @@
 			border-color var(--docs-ease);
 	}
 
-	.card:hover {
-		background: var(--docs-bg-subtle);
-		border-color: var(--docs-border-strong);
+	@media (hover: hover) {
+		.card:hover {
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border-strong);
+		}
 	}
 
 	.card > :global(svg) {
@@ -87,8 +90,10 @@
 		transition: color var(--docs-ease);
 	}
 
-	.card:hover > :global(svg) {
-		color: var(--docs-link);
+	@media (hover: hover) {
+		.card:hover > :global(svg) {
+			color: var(--docs-link);
+		}
 	}
 
 	.card-text {
@@ -146,15 +151,26 @@
 	}
 
 	.links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		font-size: 13px;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
 	}
 
-	.links a:hover {
-		color: var(--docs-text-default);
-		text-decoration: underline;
-		text-underline-offset: 0.2em;
+	@media (min-width: 788px) and (pointer: fine) {
+		.links a {
+			min-height: auto;
+		}
+	}
+
+	@media (hover: hover) {
+		.links a:hover {
+			color: var(--docs-text-default);
+			text-decoration: underline;
+			text-underline-offset: 0.2em;
+		}
 	}
 
 	.updated {

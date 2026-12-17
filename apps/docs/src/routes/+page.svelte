@@ -84,6 +84,8 @@
 									use:autoplayVideo
 									src={source.src}
 									poster={source.poster}
+									width={source.platform === "ios" ? 634 : 618}
+									height={1280}
 									aria-label="{activeDemo.label} running on {PLATFORM_LABELS[source.platform]}"
 									controls
 									muted
@@ -175,7 +177,7 @@
 	.home {
 		max-width: 1240px;
 		margin: 0 auto;
-		padding: 0 16px 64px;
+		padding: 0 16px max(64px, env(safe-area-inset-bottom));
 	}
 
 	.hero {
@@ -229,22 +231,42 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		height: 40px;
+		min-height: 44px;
 		padding: 0 18px;
 		font-size: 14.5px;
 		font-weight: 500;
-		color: #fff;
+		color: var(--accent-button-fg);
 		text-decoration: none;
 		background: var(--accent-button);
 		border-radius: var(--docs-radius-md);
-		transition: background-color var(--docs-ease);
+		transition:
+			background-color var(--docs-ease),
+			transform var(--docs-ease);
 	}
 
-	.button.primary:hover {
-		background: var(--accent-button-hover);
+	@media (hover: hover) {
+		.button.primary:hover {
+			background: var(--accent-button-hover);
+		}
+	}
+
+	.button.primary:active {
+		transform: scale(0.97);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.button.primary {
+			transition: background-color var(--docs-ease);
+		}
+		.button.primary:active {
+			transform: none;
+		}
 	}
 
 	.text-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		font-size: 14.5px;
 		font-weight: 500;
 		color: var(--docs-text-secondary);
@@ -256,9 +278,11 @@
 			text-decoration-color var(--docs-ease);
 	}
 
-	.text-link:hover {
-		color: var(--docs-text-default);
-		text-decoration-color: currentcolor;
+	@media (hover: hover) {
+		.text-link:hover {
+			color: var(--docs-text-default);
+			text-decoration-color: currentcolor;
+		}
 	}
 
 	.bench {
@@ -291,7 +315,9 @@
 	.platform-tabs button {
 		display: inline-flex;
 		align-items: center;
-		height: 40px;
+		justify-content: center;
+		min-width: 44px;
+		height: 44px;
 		padding: 0 10px;
 		margin-bottom: -1px;
 		font-size: 13px;
@@ -306,9 +332,19 @@
 			border-color var(--docs-ease);
 	}
 
-	.demo-tabs button:hover,
-	.platform-tabs button:hover {
-		color: var(--docs-text-default);
+	@media (min-width: 788px) and (pointer: fine) {
+		.demo-tabs button,
+		.platform-tabs button {
+			min-width: auto;
+			height: 40px;
+		}
+	}
+
+	@media (hover: hover) {
+		.demo-tabs button:hover,
+		.platform-tabs button:hover {
+			color: var(--docs-text-default);
+		}
 	}
 
 	.demo-tabs button[aria-pressed="true"],
@@ -366,11 +402,15 @@
 	.phone-frame {
 		display: none;
 		width: 212px;
-		aspect-ratio: 9 / 19.5;
+		aspect-ratio: 634 / 1280;
 		overflow: hidden;
-		background: #000;
+		background: var(--docs-media-bg);
 		border: 1px solid var(--docs-border);
 		border-radius: 20px;
+	}
+
+	.phone-frame[data-platform="android"] {
+		aspect-ratio: 618 / 1280;
 	}
 
 	.phone-frame:only-child,
@@ -388,15 +428,26 @@
 	}
 
 	.bench-doc-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--docs-link);
 		text-decoration: none;
 	}
 
-	.bench-doc-link:hover {
-		text-decoration: underline;
-		text-underline-offset: 0.2em;
+	@media (min-width: 788px) and (pointer: fine) {
+		.bench-doc-link {
+			min-height: auto;
+		}
+	}
+
+	@media (hover: hover) {
+		.bench-doc-link:hover {
+			text-decoration: underline;
+			text-underline-offset: 0.2em;
+		}
 	}
 
 	.targets {
@@ -468,9 +519,11 @@
 		transition: color var(--docs-ease);
 	}
 
-	.lead-section .section-name:hover,
-	.section-entry:hover .section-name {
-		color: var(--docs-link);
+	@media (hover: hover) {
+		.lead-section .section-name:hover,
+		.section-entry:hover .section-name {
+			color: var(--docs-link);
+		}
 	}
 
 	.section-desc {
@@ -483,13 +536,16 @@
 	.lead-links {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px 18px;
-		margin: 14px 0 0;
+		gap: 0 18px;
+		margin: 8px 0 0;
 		padding: 0;
 		list-style: none;
 	}
 
 	.lead-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		font-size: 13.5px;
 		font-weight: 500;
 		color: var(--docs-link);
@@ -499,8 +555,20 @@
 		transition: text-decoration-color var(--docs-ease);
 	}
 
-	.lead-links a:hover {
-		text-decoration-color: currentcolor;
+	@media (min-width: 788px) and (pointer: fine) {
+		.lead-links {
+			gap: 8px 18px;
+			margin-top: 14px;
+		}
+		.lead-links a {
+			min-height: auto;
+		}
+	}
+
+	@media (hover: hover) {
+		.lead-links a:hover {
+			text-decoration-color: currentcolor;
+		}
 	}
 
 	.section-list {
@@ -557,7 +625,9 @@
 	}
 
 	.component-group a {
-		display: block;
+		display: flex;
+		align-items: center;
+		min-height: 44px;
 		padding: 8px 0;
 		font-family: var(--docs-mono);
 		font-size: 13.5px;
@@ -566,8 +636,16 @@
 		transition: color var(--docs-ease);
 	}
 
-	.component-group a:hover {
-		color: var(--docs-link);
+	@media (min-width: 788px) and (pointer: fine) {
+		.component-group a {
+			min-height: auto;
+		}
+	}
+
+	@media (hover: hover) {
+		.component-group a:hover {
+			color: var(--docs-link);
+		}
 	}
 
 	.home-footer {
@@ -585,24 +663,54 @@
 
 	.footer-links {
 		display: flex;
-		gap: 20px;
+		gap: 16px;
 	}
 
 	.footer-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		min-width: 44px;
 		color: var(--docs-text-secondary);
 		text-decoration: none;
 		transition: color var(--docs-ease);
 	}
 
-	.footer-links a:hover {
-		color: var(--docs-text-default);
-		text-decoration: underline;
-		text-underline-offset: 0.2em;
+	@media (min-width: 788px) and (pointer: fine) {
+		.footer-links {
+			gap: 20px;
+		}
+		.footer-links a {
+			min-height: auto;
+			min-width: auto;
+		}
+	}
+
+	@media (hover: hover) {
+		.footer-links a:hover {
+			color: var(--docs-text-default);
+			text-decoration: underline;
+			text-underline-offset: 0.2em;
+		}
+	}
+
+	@media (max-width: 787.98px), (pointer: coarse) {
+		.lead-section .section-name {
+			display: inline-flex;
+			align-items: center;
+			min-height: 44px;
+		}
 	}
 
 	@media (min-width: 788px) {
 		.home {
-			padding: 0 32px 84px;
+			padding: 0 32px max(84px, env(safe-area-inset-bottom));
+		}
+		.button.primary {
+			min-height: 40px;
+		}
+		.text-link {
+			min-height: auto;
 		}
 		.hero {
 			padding: 48px 0 56px;

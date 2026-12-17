@@ -5,6 +5,7 @@
 	import FileText from "@lucide/svelte/icons/file-text";
 	import Hash from "@lucide/svelte/icons/hash";
 	import SearchIcon from "@lucide/svelte/icons/search";
+	import X from "@lucide/svelte/icons/x";
 
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
@@ -34,6 +35,8 @@
 
 	let pagefind: Promise<Pagefind | undefined> | undefined;
 	let token = 0;
+	let previousFocus: HTMLElement | null = null;
+	let navigating = false;
 
 	function load() {
 		pagefind ??= (async () => {
@@ -92,6 +95,8 @@
 	$effect(() => {
 		if (!dialog) return;
 		if (search.open && !dialog.open) {
+			previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			navigating = false;
 			dialog.showModal();
 			input?.select();
 			void load();
@@ -112,6 +117,7 @@
 
 	function open(row: Row | undefined) {
 		if (!row) return;
+		navigating = true;
 		search.open = false;
 		void goto(row.url);
 	}
@@ -138,13 +144,16 @@
 	onclose={() => {
 		search.open = false;
 		query = "";
+		if (!navigating && previousFocus?.isConnected) previousFocus.focus();
+		previousFocus = null;
+		navigating = false;
 	}}
 	onclick={(event) => {
 		if (event.target === dialog) search.open = false;
 	}}
 >
 	<div class="field">
-		<SearchIcon size={18} />
+		<SearchIcon size={18} aria-hidden="true" />
 		<input
 			bind:this={input}
 			bind:value={query}
@@ -161,6 +170,9 @@
 			spellcheck="false"
 			enterkeyhint="go"
 		/>
+		<button class="close-button" type="button" aria-label="Close search" onclick={() => (search.open = false)}>
+			<X size={16} aria-hidden="true" />
+		</button>
 	</div>
 
 	<div class="results" bind:this={list}>
@@ -168,7 +180,10 @@
 			<ul id="search-results" role="listbox" aria-label="Results">
 				{#each rows as row, index (row.id)}
 					<li role="presentation">
-						<a id={row.id} class="row" href={row.url} role="option" aria-selected={index === active} onclick={() => (search.open = false)} onmousemove={() => (active = index)}>
+						<a id={row.id} class="row" href={row.url} role="option" aria-selected={index === active} onclick={() => {
+							navigating = true;
+							search.open = false;
+						}} onmousemove={() => (active = index)}>
 							<span class="row-icon">{#if row.isPage}<FileText size={15} />{:else}<Hash size={15} />{/if}</span>
 							<span class="row-text">
 								<span class="row-title">{row.title}<span class="row-crumb">{row.crumb}</span></span>
@@ -211,19 +226,11 @@
 		border-radius: var(--docs-radius-lg);
 		box-shadow: var(--docs-shadow-popover);
 		overflow: hidden;
-		transition:
-			opacity var(--docs-ease),
-			transform var(--docs-ease);
 	}
 
 	.dialog[open] {
 		display: flex;
 		flex-direction: column;
-
-		@starting-style {
-			opacity: 0;
-			transform: scale(0.98) translateY(-4px);
-		}
 	}
 
 	.dialog::backdrop {
@@ -233,18 +240,19 @@
 	.field {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 		flex: none;
 		margin: 8px 8px 0;
-		padding: 0 12px;
-		height: 44px;
+		padding: 0 4px 0 12px;
+		min-height: 44px;
 		background: var(--docs-bg-subtle);
 		border: 1px solid var(--docs-border);
 		border-radius: var(--docs-radius-xs);
 	}
 
 	.field:focus-within {
-		border-color: var(--accent);
+		border-color: var(--docs-text-default);
+		box-shadow: 0 0 0 1px var(--docs-text-default);
 	}
 
 	.field > :global(svg) {
@@ -255,14 +263,53 @@
 	input {
 		flex: 1;
 		min-width: 0;
-		height: 100%;
+		height: 44px;
 		padding: 0;
 		font: inherit;
-		font-size: 15px;
+		font-size: 16px;
 		color: inherit;
 		background: none;
 		border: 0;
 		outline: 0;
+	}
+
+	@media (min-width: 788px) and (pointer: fine) {
+		input {
+			font-size: 15px;
+		}
+	}
+
+	.close-button {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		margin: -1px -5px -1px 0;
+		color: var(--docs-text-secondary);
+		background: none;
+		border: 0;
+		border-radius: var(--docs-radius-xs);
+		cursor: pointer;
+		transition:
+			background-color var(--docs-ease),
+			color var(--docs-ease);
+	}
+
+	@media (hover: hover) {
+		.close-button:hover {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-hover);
+		}
+	}
+
+	@media (min-width: 788px) and (pointer: fine) {
+		.close-button {
+			width: 36px;
+			height: 36px;
+			margin: 0;
+		}
 	}
 
 	input::placeholder {
@@ -279,6 +326,23 @@
 		padding: 8px;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+
+	@supports (scrollbar-color: auto) {
+		.results {
+			scrollbar-width: thin;
+			scrollbar-color: var(--docs-scrollbar-thumb) transparent;
+		}
+	}
+
+	@supports not (scrollbar-color: auto) {
+		.results::-webkit-scrollbar {
+			width: 8px;
+		}
+		.results::-webkit-scrollbar-thumb {
+			background: var(--docs-scrollbar-thumb);
+			border-radius: 4px;
+		}
 	}
 
 	ul {

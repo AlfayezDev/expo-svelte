@@ -36,17 +36,30 @@
 	.drawer {
 		position: fixed;
 		inset: var(--docs-header-height) 0 0;
-		z-index: 35;
+		z-index: var(--docs-z-drawer);
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
+		padding-bottom: env(safe-area-inset-bottom);
 		background: var(--docs-bg-default);
-		animation: drawer-in var(--docs-ease);
+		transition:
+			opacity var(--docs-ease-drawer),
+			transform var(--docs-ease-drawer);
+
+		@starting-style {
+			opacity: 0;
+			transform: translateY(-6px);
+		}
 	}
 
-	@keyframes drawer-in {
-		from {
-			transform: translateY(-6px);
+	@media (prefers-reduced-motion: reduce) {
+		.drawer {
+			transition: opacity var(--docs-ease);
+
+			@starting-style {
+				opacity: 0;
+				transform: none;
+			}
 		}
 	}
 </style>

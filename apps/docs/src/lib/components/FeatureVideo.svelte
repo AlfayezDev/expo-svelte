@@ -2,16 +2,13 @@
 	// Both platforms' videos render in the page and CSS shows the one matching <html data-video="..."> (set before first paint)
 	// so there is no flash; preload="none" keeps the hidden platform unloaded.
 	import { autoplayVideo } from "#lib/autoplay";
-	import type { Platform, VideoSource } from "#lib/docs.server";
+	import type { VideoSource } from "#lib/docs.server";
 	import { PLATFORM_LABELS } from "#lib/site";
 	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
 
 	let { title, sources }: { title: string; sources: VideoSource[] } = $props();
 
-	const PORTRAIT = 9 / 19.5;
-
 	const current = $derived((sources.find((source) => source.platform === media.platform) ?? sources[0]).platform);
-	let ratios = $state<Partial<Record<Platform, number>>>({});
 </script>
 
 <figure class="feature-video" data-pagefind-ignore>
@@ -25,22 +22,19 @@
 		</div>
 	{/if}
 	{#each sources as source (source.platform)}
-		{@const ratio = ratios[source.platform] ?? PORTRAIT}
-		<div class="frame" data-platform={source.platform} style:--width={ratio > 1 ? "560px" : "268px"} style:aspect-ratio={ratio}>
+		<div class="frame" data-platform={source.platform}>
 			<video
 				use:autoplayVideo
 				src={source.src}
 				poster={source.poster}
+				width={source.platform === "ios" ? 634 : 618}
+				height={1280}
 				aria-label="{title} on {PLATFORM_LABELS[source.platform]}"
 				muted
 				loop
 				playsinline
 				controls
 				preload="none"
-				onloadedmetadata={(event) => {
-					const { videoWidth, videoHeight } = event.currentTarget;
-					if (videoWidth && videoHeight) ratios[source.platform] = videoWidth / videoHeight;
-				}}
 			></video>
 		</div>
 	{/each}
@@ -63,7 +57,8 @@
 	}
 
 	.switch button {
-		height: 34px;
+		min-width: 48px;
+		height: 44px;
 		padding: 0 12px;
 		margin-bottom: -1px;
 		font-size: 13px;
@@ -78,8 +73,16 @@
 			border-color var(--docs-ease);
 	}
 
-	.switch button:hover {
-		color: var(--docs-text-default);
+	@media (min-width: 788px) and (pointer: fine) {
+		.switch button {
+			height: 36px;
+		}
+	}
+
+	@media (hover: hover) {
+		.switch button:hover {
+			color: var(--docs-text-default);
+		}
 	}
 
 	/* The chosen platform is the <html> attribute's, so the switch is right before the script of the page has run. */
@@ -92,12 +95,17 @@
 
 	.frame {
 		display: none;
-		width: min(100%, var(--width, 268px));
+		width: min(100%, 268px);
 		max-height: 68dvh;
+		aspect-ratio: 634 / 1280;
 		overflow: hidden;
-		background: #000;
+		background: var(--docs-media-bg);
 		border: 1px solid var(--docs-border);
 		border-radius: 20px;
+	}
+
+	.frame[data-platform="android"] {
+		aspect-ratio: 618 / 1280;
 	}
 
 	.frame:only-child,

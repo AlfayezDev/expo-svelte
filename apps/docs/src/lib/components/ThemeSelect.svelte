@@ -49,12 +49,13 @@
 
 <style>
 	:global(.theme-trigger) {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 7px;
-		height: 34px;
-		min-width: 34px;
+		height: 44px;
+		min-width: 44px;
 		padding: 0 8px;
 		color: var(--docs-text-default);
 		background: var(--docs-bg-default);
@@ -63,12 +64,30 @@
 		cursor: pointer;
 		transition:
 			background-color var(--docs-ease),
-			border-color var(--docs-ease);
+			border-color var(--docs-ease),
+			transform var(--docs-ease);
 	}
 
-	:global(.theme-trigger:hover) {
-		background: var(--docs-bg-subtle);
-		border-color: var(--docs-border-strong);
+	@media (hover: hover) {
+		:global(.theme-trigger:hover) {
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border-strong);
+		}
+	}
+
+	:global(.theme-trigger:active) {
+		transform: scale(0.97);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global(.theme-trigger) {
+			transition:
+				background-color var(--docs-ease),
+				border-color var(--docs-ease);
+		}
+		:global(.theme-trigger:active) {
+			transform: none;
+		}
 	}
 
 	.mode {
@@ -101,6 +120,18 @@
 
 	:global(.theme-trigger .chevron) {
 		display: none;
+	}
+
+	@media (min-width: 788px) {
+		:global(.theme-trigger) {
+			height: 34px;
+			min-width: 34px;
+		}
+		:global(.theme-trigger::before) {
+			content: "";
+			position: absolute;
+			inset: -3px;
+		}
 	}
 
 	@media (min-width: 1008px) {

@@ -38,7 +38,7 @@
 		</div>
 
 		<div class="actions">
-			<button class="search-trigger" type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K" onclick={() => (search.open = true)}>
+			<button class="search-trigger" type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K /" onclick={() => (search.open = true)}>
 				<Search size={15} />
 				<span class="search-label">Search</span>
 				<span class="search-keys" aria-hidden="true"><kbd><span class="mod-mac">⌘</span><span class="mod-pc">Ctrl</span></kbd><kbd>K</kbd></span>
@@ -65,7 +65,7 @@
 	.header {
 		position: sticky;
 		top: 0;
-		z-index: 40;
+		z-index: var(--docs-z-header);
 		height: var(--docs-header-height);
 		background: var(--docs-bg-default);
 		border-bottom: 1px solid var(--docs-border-secondary);
@@ -75,9 +75,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 16px;
+		gap: 12px;
 		height: 100%;
-		padding: 0 16px;
+		padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
 	}
 
 	.header.contained .header-inner {
@@ -97,6 +97,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
+		min-height: 44px;
 		font-size: 15px;
 		font-weight: 600;
 		letter-spacing: -0.015em;
@@ -131,8 +132,10 @@
 			border-color var(--docs-ease);
 	}
 
-	.nav-link:hover {
-		color: var(--docs-text-default);
+	@media (hover: hover) {
+		.nav-link:hover {
+			color: var(--docs-text-default);
+		}
 	}
 
 	.nav-link[aria-current="true"] {
@@ -143,16 +146,17 @@
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 2px;
 	}
 
 	.search-trigger {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
-		height: 34px;
-		min-width: 34px;
+		height: 44px;
+		min-width: 44px;
 		padding: 0 8px;
 		font-size: 13px;
 		color: var(--docs-text-secondary);
@@ -166,9 +170,11 @@
 			border-color var(--docs-ease);
 	}
 
-	.search-trigger:hover {
-		color: var(--docs-text-default);
-		background: var(--docs-bg-subtle);
+	@media (hover: hover) {
+		.search-trigger:hover {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-subtle);
+		}
 	}
 
 	.search-label,
@@ -178,12 +184,13 @@
 
 	.icon-button,
 	.link {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 7px;
-		height: 34px;
-		min-width: 34px;
+		height: 44px;
+		min-width: 44px;
 		padding: 0 8px;
 		font-size: 13.5px;
 		font-weight: 500;
@@ -198,10 +205,12 @@
 			color var(--docs-ease);
 	}
 
-	.icon-button:hover,
-	.link:hover {
-		color: var(--docs-text-default);
-		background: var(--docs-bg-element);
+	@media (hover: hover) {
+		.icon-button:hover,
+		.link:hover {
+			color: var(--docs-text-default);
+			background: var(--docs-bg-element);
+		}
 	}
 
 	/* The GitHub link's name is its text: a phone shows the icon, and a screen reader still gets the word. */
@@ -217,26 +226,38 @@
 
 	@media (min-width: 788px) {
 		.header-inner {
-			padding: 0 24px;
+			gap: 16px;
+			padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
 		}
 		.header.contained .header-inner {
-			padding: 0 32px;
+			padding-inline: max(32px, env(safe-area-inset-left)) max(32px, env(safe-area-inset-right));
 		}
 		.primary-nav {
 			display: flex;
 		}
+		.actions {
+			gap: 8px;
+		}
 		.search-trigger {
 			justify-content: flex-start;
 			width: 224px;
+			height: 34px;
 			padding: 0 8px 0 11px;
 			color: var(--docs-text-tertiary);
 			background: var(--docs-bg-subtle);
 			border-color: var(--docs-border);
 		}
-		.search-trigger:hover {
-			color: var(--docs-text-secondary);
-			background: var(--docs-bg-element);
-			border-color: var(--docs-border-strong);
+		.search-trigger::before,
+		.icon-button::before,
+		.link::before {
+			content: "";
+			position: absolute;
+			inset: -3px;
+		}
+		.icon-button,
+		.link {
+			height: 34px;
+			min-width: 34px;
 		}
 		.search-label {
 			display: inline;
@@ -246,6 +267,14 @@
 		.search-keys {
 			display: flex;
 			gap: 3px;
+		}
+	}
+
+	@media (hover: hover) and (min-width: 788px) {
+		.search-trigger:hover {
+			color: var(--docs-text-secondary);
+			background: var(--docs-bg-element);
+			border-color: var(--docs-border-strong);
 		}
 	}
 
