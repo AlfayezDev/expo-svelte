@@ -51,7 +51,7 @@ export type FilterEntry = {
 } | {
     readonly grayscale: number;
 } | {
-    readonly hueRotate: number;
+    readonly hueRotate: string | number;
 } | {
     readonly invert: number;
 } | {
@@ -141,8 +141,10 @@ export type ClassRule = {
 export declare const TRANSFORM_KEYS: readonly ["transform:translateX", "transform:translateY", "transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY"];
 /** Internal Tailwind v4 ring composition slots merged alongside `boxShadow` in `css/runtime.ts`. */
 export declare const RING_KEYS: readonly ["ring:width", "ring:color", "ring:inset", "ring:offsetWidth", "ring:offsetColor"];
-/** Internal Tailwind v4 CSS `filter` composition slots merged into React Native's `filter` array in `css/runtime.ts`. */
+/** Internal Tailwind v4 CSS `filter` composition slots merged into React Native's `filter` array. */
 export declare const FILTER_KEYS: readonly ["filter:blur", "filter:brightness", "filter:contrast", "filter:grayscale", "filter:hueRotate", "filter:invert", "filter:opacity", "filter:saturate", "filter:sepia", "filter:dropShadow", "filter:dropShadowColor"];
+/** Composes internal `filter:*` slots into React Native's `filter` array and removes the slot keys in place. */
+export declare function composeFilterSlots(style: Record<string, unknown>): void;
 export type ClassTable = {
     version: 1;
     /** By class name as written in markup (`p-4`, `md:p-10`, `bg-sky-500/50`, `card`): unescaped. */

@@ -44,7 +44,7 @@
 		<div class="hero-copy">
 			<h1>Svelte 5, compiled to native iOS and Android views.</h1>
 			<p class="lead">
-				Write <code>+mobile.svelte</code> beside <code>+page.svelte</code> in one SvelteKit project. Real Fabric views on Hermes, with no WebView, and React only when you import <code>expo-svelte/react</code>.
+				Real Fabric views on Hermes, with no WebView and no React reconciler unless you import <code>expo-svelte/react</code>. Built on Expo's prebuild, autolinking, and EAS pipeline.
 			</p>
 			<div class="cta">
 				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project</a>
@@ -357,11 +357,6 @@
 		margin: 0;
 		border: 0;
 		border-radius: 0;
-		background: transparent;
-	}
-
-	.bench-code :global(.code-head) {
-		min-height: 36px;
 		background: transparent;
 	}
 

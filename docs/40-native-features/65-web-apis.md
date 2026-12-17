@@ -3,7 +3,7 @@ title: Web APIs
 video: web-apis
 ---
 
-On the device, `fetch`, `Blob`, `crypto`, `localStorage`, `indexedDB`, `window` lifecycle events, and `navigator`'s clipboard, share and geolocation are the web's own, with nothing to import. Code you share with a SvelteKit app runs unchanged, and underneath each one is native code: the bytes of a download, the hashing and the storage happen outside JavaScript.
+On the device, `fetch`, `Blob`, `crypto`, `localStorage`, `indexedDB`, `ResizeObserver`, `window` lifecycle events, and `navigator`'s clipboard, share and geolocation are the web's own, with nothing to import. Code you share with a SvelteKit app runs unchanged, and underneath each one is native code. The bytes of a download, the hashing and the storage happen outside JavaScript.
 
 ## fetch
 
@@ -122,6 +122,32 @@ Nothing is opened until `indexedDB` is first read, so an app that never uses it 
 `window.addEventListener` handles `focus`, `blur` and `visibilitychange` through React Native's `AppState`, and `online` and `offline` through `expo-network` when it is installed. Neither subscribes natively until you attach a listener, and both unsubscribe when the last listener goes. There is no global `document`, so `typeof document === 'undefined'` stays true.
 
 `window.open(url)` opens `http:` and `https:` URLs in `expo-web-browser` when it is installed (SFSafariViewController on iOS, Chrome Custom Tabs on Android). For other schemes, or without `expo-web-browser`, it calls React Native's `Linking.openURL`.
+
+## ResizeObserver
+
+`ResizeObserver` is installed on `globalThis` (also exported as `NativeResizeObserver` from `expo-svelte` and as `ResizeObserver` from `expo-svelte/universal`). Pass a view's `HostHandle` from `ref` to `observe(handle)` to receive microtask-batched `{ target, contentRect, borderBoxSize, contentBoxSize }` entries whenever that view's layout dimensions change.
+
+```svelte
+<script lang="ts">
+	import { View, type HostHandle } from 'expo-svelte';
+
+	let box = $state<HostHandle | null>(null);
+	let width = $state(0);
+
+	$effect(() => {
+		if (!box) return;
+		const observer = new ResizeObserver((entries) => {
+			width = entries[0]?.contentRect.width ?? 0;
+		});
+		observer.observe(box);
+		return () => observer.disconnect();
+	});
+</script>
+
+<View ref={(handle) => (box = handle)} style={{ flex: 1 }} />
+```
+
+Repeated layouts with the same `x`, `y`, `width`, and `height` are deduplicated, `unobserve(target)` cancels any pending microtask entry for that target, and unmounting a view drops its host subscription automatically. On native builds, `polyfills.ts` overrides any configurable `globalThis.ResizeObserver` (including React Native canary builds whose observer rejects non-`ReactNativeElement` handles) so `HostHandle` targets work reliably. On the web, `expo-svelte/universal` delegates to the browser's `ResizeObserver` and becomes a no-op during SSR.
 
 ## navigator
 

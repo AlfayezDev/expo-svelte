@@ -84,7 +84,7 @@ export type HostHandle = {
     setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
 };
-/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots (#173). */
+/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots. */
 export type StartupChromePlaceholder = {
     /** `"top"` anchors `yDp` below the top safe-area inset (and header); `"bottom"` anchors `yDp` above the bottom safe-area inset (and tab bar). Default `"top"`. */
     anchor?: "top" | "bottom";
@@ -111,7 +111,7 @@ export type StartupChromeManifest = {
     activeTab?: number;
     tabHeightDp?: number;
     isRtl?: boolean;
-    /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1 (#173). */
+    /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1. */
     placeholders?: readonly StartupChromePlaceholder[];
 };
 /** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */

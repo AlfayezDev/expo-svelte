@@ -2,7 +2,7 @@
 title: Modules
 ---
 
-Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/foreign`, `/react`, `/platform`, `/remote`, `/updates` and `/push` for the rest. This page lists each entry point and what it exports, with a link to the page that explains it.
+Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/universal`, `/foreign`, `/react`, `/platform`, `/remote`, `/updates` and `/push` for the rest. This page lists each entry point and what it exports, with a link to the page that explains it.
 
 ## expo-svelte
 
@@ -39,9 +39,11 @@ The main entry: components, navigation, the app's state, animation, gestures and
 | `BlurView` | Expo Svelte's own blur. [BlurView](blur-view) |
 | `Native` | A native element whose tag is chosen at run time. For library authors. |
 | `Router`, `createRouter` | The router's building blocks. The generated entry uses them; an app doesn't need to. |
+| `NativeResizeObserver` | Native `ResizeObserver` bound to `HostHandle` layout events (also installed as global `ResizeObserver`). [Web APIs](web-apis#resizeobserver) |
+| `saveStartupChrome(manifest \| null)` | Persists or clears the declarative frame-0 native shell painted while Hermes boots on the next cold start. [Hooks](hooks#frame-0-startup-chrome) |
 | `bootSummary()` | How long each phase of the app's start took, as one line of text, for profiling. |
 
-The types of the options are exported too: `ScreenOptions`, `HeaderOptions`, `SheetOptions`, `ToolbarOptions`, `ToolbarItem`, `TabItem`, `StatusBarOptions`, `NavigationBarOptions`, `SearchOptions`, `Presentation`, `Detent`, `BarStyle`, `ScreenAnimation`, `NavigateOptions`, `NativeLocation`, `NativeRouter`, `HostHandle`, `LayoutDirection`, `DirectionChangeEvent`, `DirectionSubscription`, and `MobileHooks`, the exports of [`src/hooks.mobile.ts`](hooks).
+The types of the options are exported too: `ScreenOptions`, `HeaderOptions`, `SheetOptions`, `ToolbarOptions`, `ToolbarItem`, `TabItem`, `StatusBarOptions`, `NavigationBarOptions`, `SearchOptions`, `Presentation`, `Detent`, `BarStyle`, `ScreenAnimation`, `NavigateOptions`, `NativeLocation`, `NativeRouter`, `HostHandle`, `TextLayoutMetrics`, `TextLayoutLine`, `StartupChromeManifest`, `StartupChromePlaceholder`, `ResizeObserverEntryLike`, `ResizeObserverSizeLike`, `LayoutDirection`, `DirectionChangeEvent`, `DirectionSubscription`, and `MobileHooks`, the exports of [`src/hooks.mobile.ts`](hooks).
 
 ### Animation
 
@@ -75,6 +77,24 @@ Native gesture recognisers, with react-native-gesture-handler. [Gestures](gestur
 ### SVG
 
 SVG with react-native-svg, which the library carries itself: `Svg`, `G`, `Path`, `Rect`, `Circle`, `Ellipse`, `Line`, `Polygon`, `Polyline`, `SvgText`, `TSpan`, `TextPath`, `Use`, `SvgImage`, `Defs`, `ClipPath`, `SvgLinearGradient`, `RadialGradient`, `Stop`, `Pattern`, `Mask`, `SvgMarker`, `Symbol`, `ForeignObject`, the filters (`Filter`, `FeBlend`, `FeColorMatrix`, `FeComposite`, `FeDropShadow`, `FeFlood`, `FeGaussianBlur`, `FeMerge`, `FeMergeNode`, `FeOffset`), `SvgXml` and `SvgUri`, and the handle types `SvgHandle` and `SvgRootHandle`. react-native-svg's `Text`, `Image`, `LinearGradient` and `Marker` are `SvgText`, `SvgImage`, `SvgLinearGradient` and `SvgMarker` here, because `Text` and `Image` are the views and `/foreign` has a `LinearGradient` and a `Marker` of its own (expo-linear-gradient and react-native-maps). [SVG](svg)
+
+## expo-svelte/universal
+
+Cross-platform reactive primitives that run on iOS, Android, and SvelteKit web (SSR-safe browser implementations with zero React Native imports in web bundles). [Sharing web and native code](sharing-code).
+
+| Export | Description |
+| --- | --- |
+| `List` | Virtualized list on native; SSR-safe browser list on web. [List](list) |
+| `Portal`, `PortalHost`, `hasActiveModalPortal` | Overlay portal rendering across native and web. |
+| `registerBackHandler`, `useBackHandler` | Hardware back handler on Android; browser-safe no-op on web. |
+| `insets`, `connectInsets` | Safe-area and keyboard insets as reactive state. |
+| `windowSize` | Reactive window dimensions. |
+| `colorScheme`, `setColorScheme` | Reactive `'light'` / `'dark'` color scheme state. |
+| `direction`, `getDirection`, `setDirection`, `addDirectionListener` | Reactive `'ltr'` / `'rtl'` layout direction. |
+| `lang`, `getLang`, `setLang`, `addLangListener` | Reactive document language tag for `:root[lang="..."]` CSS selectors. |
+| `cssVar`, `getCssVar`, `tokens` | Reactive resolved CSS custom properties from `:root`, `.dark`, and `@theme`. |
+| `ResizeObserver` | Native `HostHandle` observer on mobile; SSR-safe browser `ResizeObserver` on web. [Web APIs](web-apis#resizeobserver) |
+| `useRouter` | Native stack/tabs router on mobile; SvelteKit router bridge on web. |
 
 ## expo-svelte/foreign
 

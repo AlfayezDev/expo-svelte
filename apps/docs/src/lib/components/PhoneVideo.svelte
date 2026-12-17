@@ -683,11 +683,11 @@
 		</div>
 
 		<div class="lightbox-hints" aria-hidden="true">
-			<span><kbd>Space</kbd> play</span>
-			<span><kbd>←</kbd><kbd>→</kbd> step</span>
-			<span><kbd>S</kbd> 0.5×</span>
-			<span><kbd>R</kbd> restart</span>
-			<span><kbd>Esc</kbd> close</span>
+			<span><kbd>space</kbd> to play</span>
+			<span><kbd>←</kbd><kbd>→</kbd> to step</span>
+			<span><kbd>s</kbd> for 0.5×</span>
+			<span><kbd>r</kbd> to restart</span>
+			<span><kbd>esc</kbd> to close</span>
 		</div>
 	</div>
 </dialog>
@@ -809,18 +809,15 @@
 		height: 48px;
 		padding-inline-start: 2px;
 		color: oklch(0.99 0.002 55);
-		background: oklch(0.14 0.006 55 / 0.84);
-		border: 1px solid oklch(1 0 0 / 0.2);
+		background: oklch(0.14 0.006 55 / 0.86);
 		border-radius: 999px;
-		backdrop-filter: blur(8px);
-		box-shadow: 0 8px 20px oklch(0 0 0 / 0.35);
+		box-shadow: 0 4px 12px oklch(0 0 0 / 0.28);
 		transition: transform var(--docs-ease), background-color var(--docs-ease);
 	}
 
 	@media (hover: hover) {
 		.screen-hit:hover .play-badge {
-			background: oklch(0.12 0.006 55 / 0.94);
-			transform: scale(1.04);
+			background: oklch(0.11 0.006 55 / 0.94);
 		}
 	}
 
@@ -836,19 +833,17 @@
 		color: var(--docs-text-secondary);
 	}
 
-	/* Zero-occlusion control dock sitting cleanly below the bezel. */
+	/* Zero-occlusion control dock aligned flush below the bezel. */
 	.dock {
+		--thumb-ring: var(--docs-bg-default);
 		display: flex;
 		flex-direction: column;
-		width: min(100%, 242px);
-		padding: 2px 6px 4px;
-		background: var(--docs-bg-subtle);
-		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-md);
+		width: min(100%, 228px);
+		padding: 0;
 	}
 
 	.phone-video[data-variant="feature"] .dock {
-		width: min(100%, 272px);
+		width: min(100%, 270px);
 	}
 
 	.phone-video[data-variant="feature"][data-compare="true"] .dock {
@@ -885,7 +880,7 @@
 		height: 11px;
 		margin-top: -4px;
 		background: var(--docs-text-default);
-		border: 2px solid var(--docs-bg-subtle);
+		border: 2px solid var(--thumb-ring, var(--docs-bg-default));
 		border-radius: 999px;
 		box-shadow: 0 1px 3px oklch(0 0 0 / 0.25);
 		transition: transform var(--docs-ease), background-color var(--docs-ease);
@@ -908,7 +903,7 @@
 		width: 11px;
 		height: 11px;
 		background: var(--docs-text-default);
-		border: 2px solid var(--docs-bg-subtle);
+		border: 2px solid var(--thumb-ring, var(--docs-bg-default));
 		border-radius: 999px;
 		box-shadow: 0 1px 3px oklch(0 0 0 / 0.25);
 	}
@@ -970,12 +965,18 @@
 	}
 
 	.time {
+		min-width: 7.5ch;
 		font-family: var(--docs-mono);
 		font-size: 11.5px;
 		font-variant-numeric: tabular-nums;
 		color: var(--docs-text-secondary);
+		text-align: center;
 		white-space: nowrap;
 		user-select: none;
+	}
+
+	.ctrl-left .time {
+		text-align: start;
 	}
 
 	.time-sep {
@@ -1008,8 +1009,7 @@
 	}
 
 	.lightbox::backdrop {
-		background: oklch(0 0 0 / 0.58);
-		backdrop-filter: blur(4px);
+		background: oklch(0 0 0 / 0.44);
 	}
 
 	.lightbox-head {
@@ -1038,34 +1038,31 @@
 
 	.lightbox-switch {
 		display: inline-flex;
-		align-items: center;
+		align-items: stretch;
 		gap: 2px;
-		padding: 2px;
-		background: var(--docs-bg-subtle);
-		border: 1px solid var(--docs-border-secondary);
-		border-radius: var(--docs-radius-sm);
+		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
 	.lightbox-switch button {
 		min-width: 44px;
 		height: 44px;
 		padding: 0 10px;
+		margin-bottom: -1px;
 		font-size: 12.5px;
 		font-weight: 500;
-		color: var(--docs-text-secondary);
+		color: var(--docs-text-tertiary);
 		background: transparent;
 		border: 0;
-		border-radius: var(--docs-radius-xs);
+		border-bottom: 2px solid transparent;
 		cursor: pointer;
 		transition:
 			color var(--docs-ease),
-			background-color var(--docs-ease);
+			border-color var(--docs-ease);
 	}
 
 	.lightbox-switch button[aria-pressed="true"] {
 		color: var(--docs-text-default);
-		background: var(--docs-bg-default);
-		box-shadow: 0 1px 2px oklch(0 0 0 / 0.08);
+		border-bottom-color: var(--accent);
 	}
 
 	@media (hover: hover) {
@@ -1145,6 +1142,7 @@
 	}
 
 	.lightbox-dock {
+		--thumb-ring: var(--docs-bg-overlay);
 		width: 100%;
 		padding: 4px 12px 6px;
 		background: transparent;
@@ -1210,7 +1208,8 @@
 			transition: none;
 		}
 		.screen-hit:hover .play-badge,
-		.screen-hit:active .play-badge {
+		.screen-hit:active .play-badge,
+		.scrubber:hover::-webkit-slider-thumb {
 			transform: none;
 		}
 	}

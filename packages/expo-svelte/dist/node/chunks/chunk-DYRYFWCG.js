@@ -7,7 +7,7 @@ import {
 } from "./chunk-GKEXAJPV.js";
 import {
   lowerWithMap
-} from "./chunk-ZEMOETTP.js";
+} from "./chunk-RSODR5VA.js";
 import {
   NODE_CRYPTO,
   QUICK_CRYPTO,
@@ -33,10 +33,10 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-BQWXB75E.js";
+} from "./chunk-EPH7QVK2.js";
 import {
   buildClasses
-} from "./chunk-N65U2T45.js";
+} from "./chunk-4SCLHBDQ.js";
 import {
   labIncludedFor,
   variantName
@@ -676,31 +676,44 @@ var SKIP_WALK_KEYS = /* @__PURE__ */ new Set([
   "trailingComments",
   "innerComments"
 ]);
+var TYPE_ANNOTATION_KEYS = /* @__PURE__ */ new Set([
+  "typeAnnotation",
+  "returnType",
+  "typeParameters",
+  "typeArguments"
+]);
+var TS_EXPR_WRAPPERS = /* @__PURE__ */ new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression"
+]);
 var MAX_AST_WALK_STEPS = 2e6;
+function pushAstChildren(node, skipTypes, push) {
+  const keys = Object.keys(node);
+  for (let k = keys.length - 1; k >= 0; k--) {
+    const key = keys[k];
+    if (SKIP_WALK_KEYS.has(key) || skipTypes && TYPE_ANNOTATION_KEYS.has(key)) continue;
+    const val = node[key];
+    if (!val || typeof val !== "object") continue;
+    if (Array.isArray(val)) {
+      for (let i = val.length - 1; i >= 0; i--) {
+        const item = val[i];
+        if (item && typeof item === "object" && typeof item.type === "string") {
+          push(item);
+        }
+      }
+    } else if (typeof val.type === "string") {
+      push(val);
+    }
+  }
+}
 function walkAst(root, visit) {
   const stack = [root];
-  let steps = 0;
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const node = stack.pop();
+  for (let steps = 0, node = stack.pop(); node && steps < MAX_AST_WALK_STEPS; steps++, node = stack.pop()) {
     if (visit(node) === false) continue;
-    const keys = Object.keys(node);
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key)) continue;
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof item.type === "string") {
-            stack.push(item);
-          }
-        }
-      } else if (typeof val.type === "string") {
-        stack.push(val);
-      }
-    }
+    pushAstChildren(node, false, (child) => stack.push(child));
   }
 }
 function readStringLiteral(node) {
@@ -796,10 +809,7 @@ var FUNCTION_NODES = /* @__PURE__ */ new Set([
 function collectPatternNames(pattern, out) {
   if (!pattern) return;
   const stack = [pattern];
-  let steps = 0;
-  while (stack.length > 0 && steps < 4096) {
-    steps++;
-    const cur = stack.pop();
+  for (let steps = 0, cur = stack.pop(); cur && steps < 4096; steps++, cur = stack.pop()) {
     if (cur.type === "Identifier" && typeof cur.name === "string") {
       out.add(cur.name);
     } else if (cur.type === "AssignmentPattern" && cur.left && typeof cur.left === "object") {
@@ -861,12 +871,10 @@ function closureCapturesAny(fnNode, targets) {
 }
 function subtreeReferencesAny(root, targets, initialShadowed) {
   const stack = [{ node: root, shadowed: initialShadowed }];
-  let steps = 0;
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const { node, shadowed } = stack.pop();
+  for (let steps = 0, frame = stack.pop(); frame && steps < MAX_AST_WALK_STEPS; steps++, frame = stack.pop()) {
+    const { node, shadowed } = frame;
     const t = node.type;
-    if (t.startsWith("TS") && t !== "TSAsExpression" && t !== "TSSatisfiesExpression" && t !== "TSNonNullExpression" && t !== "TSTypeAssertion" && t !== "TSInstantiationExpression") {
+    if (t.startsWith("TS") && !TS_EXPR_WRAPPERS.has(t)) {
       continue;
     }
     if (t === "Identifier") {
@@ -917,7 +925,7 @@ function subtreeReferencesAny(root, targets, initialShadowed) {
       for (const p of params) {
         if (!p || typeof p !== "object") continue;
         if (p.type === "AssignmentPattern" && p.right && typeof p.right === "object") {
-          stack.push({ node: p.right, shadowed: innerShadowed });
+          stack.push({ node: p.right, shadowed: new Set(innerShadowed) });
         }
         collectPatternNames(p, innerShadowed);
       }
@@ -926,31 +934,13 @@ function subtreeReferencesAny(root, targets, initialShadowed) {
       }
       continue;
     }
-    if (t === "TSAsExpression" || t === "TSSatisfiesExpression" || t === "TSNonNullExpression" || t === "TSTypeAssertion" || t === "TSInstantiationExpression") {
+    if (TS_EXPR_WRAPPERS.has(t)) {
       if (node.expression && typeof node.expression === "object") {
         stack.push({ node: node.expression, shadowed });
       }
       continue;
     }
-    const keys = Object.keys(node);
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
-        continue;
-      }
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof item.type === "string") {
-            stack.push({ node: item, shadowed });
-          }
-        }
-      } else if (typeof val.type === "string") {
-        stack.push({ node: val, shadowed });
-      }
-    }
+    pushAstChildren(node, true, (child) => stack.push({ node: child, shadowed }));
   }
   return false;
 }
@@ -977,7 +967,7 @@ function pushPatternExpressions(pattern, shadowed, out) {
 }
 var FAST_LOOP_RE = /\b(?:for|while|do)\b/;
 var FAST_LEXICAL_RE = /\b(?:let|const|using)\b/;
-var FAST_CLOSURE_RE = /=>|\bfunction\b|\bclass\b/;
+var FAST_CLOSURE_RE = /=>|\bfunction\b|\bclass\b|\b(?:get|set)\s+[\w$[\]]+\s*\(|[{,]\s*(?:async\s+)?\*?\s*(?!if\b|for\b|while\b|switch\b|catch\b|with\b)(?:[\w$]+|\[[^\]]+\])\s*\([^)]*\)\s*\{/;
 function hasCandidateLoopClosure(code) {
   const len = code.length;
   const isIdent = (c) => c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 95 || c === 36;
@@ -1052,6 +1042,11 @@ function hasCandidateLoopClosure(code) {
     }
     return -1;
   };
+  const skipSlash = (pos) => {
+    const next = code.charCodeAt(pos + 1);
+    if (next === 47 || next === 42) return skipWsAndComments(pos);
+    return skipRegexIfStarts(pos);
+  };
   const skipBalanced = (pos, open, close) => {
     let p = pos + 1;
     let depth = 1;
@@ -1062,13 +1057,9 @@ function hasCandidateLoopClosure(code) {
         continue;
       }
       if (c === 47) {
-        if (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42) {
-          p = skipWsAndComments(p);
-          continue;
-        }
-        const reEnd = skipRegexIfStarts(p);
-        if (reEnd > p) {
-          p = reEnd;
+        const end = skipSlash(p);
+        if (end > p) {
+          p = end;
           continue;
         }
       }
@@ -1092,13 +1083,9 @@ function hasCandidateLoopClosure(code) {
         continue;
       }
       if (c === 47) {
-        if (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42) {
-          q = skipWsAndComments(q);
-          continue;
-        }
-        const reEnd = skipRegexIfStarts(q);
-        if (reEnd > q) {
-          q = reEnd;
+        const end = skipSlash(q);
+        if (end > q) {
+          q = end;
           continue;
         }
       }
@@ -1123,13 +1110,9 @@ function hasCandidateLoopClosure(code) {
       continue;
     }
     if (c === 47) {
-      if (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42) {
-        i = skipWsAndComments(i);
-        continue;
-      }
-      const reEnd = skipRegexIfStarts(i);
-      if (reEnd > i) {
-        i = reEnd;
+      const end = skipSlash(i);
+      if (end > i) {
+        i = end;
         continue;
       }
     }
@@ -1176,7 +1159,7 @@ function hasCandidateLoopClosure(code) {
   }
   return unclosedQuote;
 }
-function needsLoopBlockScopingAst(code, filename = "module.js", projectRoot) {
+function needsLoopBlockScoping(code, filename = "module.js", projectRoot) {
   if (!FAST_LOOP_RE.test(code) || !FAST_LEXICAL_RE.test(code) && !/\bcatch\s*\(/.test(code) || !FAST_CLOSURE_RE.test(code)) {
     return false;
   }
@@ -1185,10 +1168,8 @@ function needsLoopBlockScopingAst(code, filename = "module.js", projectRoot) {
   if (!parsed) return true;
   const emptyVars = /* @__PURE__ */ new Set();
   const stack = [{ node: parsed.program, activeLoopVars: emptyVars }];
-  let steps = 0;
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const { node, activeLoopVars } = stack.pop();
+  for (let steps = 0, frame = stack.pop(); frame && steps < MAX_AST_WALK_STEPS; steps++, frame = stack.pop()) {
+    const { node, activeLoopVars } = frame;
     const t = node.type;
     if (LOOP_NODES.has(t)) {
       const ownVars = collectLoopLexicalNames(node);
@@ -1219,25 +1200,7 @@ function needsLoopBlockScopingAst(code, filename = "module.js", projectRoot) {
       }
       continue;
     }
-    const keys = Object.keys(node);
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
-        continue;
-      }
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof item.type === "string") {
-            stack.push({ node: item, activeLoopVars });
-          }
-        }
-      } else if (typeof val.type === "string") {
-        stack.push({ node: val, activeLoopVars });
-      }
-    }
+    pushAstChildren(node, true, (child) => stack.push({ node: child, activeLoopVars }));
   }
   return false;
 }
@@ -1313,9 +1276,7 @@ function remoteExports(source, filename) {
   const typescript = /\.[cm]?tsx?$/.test(filename);
   let program;
   try {
-    const parsed = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true });
-    if (!parsed) throw new Error("empty AST");
-    program = parsed.program;
+    program = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true }).program;
   } catch (error) {
     throw new RemoteModuleError(filename, `cannot be parsed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -3433,9 +3394,6 @@ var CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 var ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
 var HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\b(?:for|while|do)\b/;
 var SVELTE_OR_SPECIAL_ID_RE = /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
-function needsLoopBlockScoping(code, filename = "module.js") {
-  return needsLoopBlockScopingAst(code, filename);
-}
 function isFlowFile(id, code) {
   const normalized = id.replaceAll("\\", "/");
   if (!/\.[cm]?jsx?$/.test(normalized)) return false;
@@ -3524,10 +3482,12 @@ var cachedSvelteFingerprint;
 function svelteCompilerFingerprint() {
   if (cachedSvelteFingerprint !== void 0) return cachedSvelteFingerprint;
   const h = createHash3("sha256");
-  try {
-    const compiler2 = svelteCompiler();
-    h.update(`svelte:${compiler2.VERSION ?? "unknown"}\0`);
-  } catch {
+  const compiler2 = svelteCompiler();
+  h.update(`svelte:${compiler2.VERSION ?? "unknown"}\0`);
+  const pkgJsonPath = join8(packageRoot, "package.json");
+  if (existsSync5(pkgJsonPath)) {
+    const pkg = JSON.parse(readFileSync6(pkgJsonPath, "utf8"));
+    h.update(`expo-svelte:${pkg.version ?? "unknown"}\0`);
   }
   const watched = [
     "lower.ts",
@@ -3540,10 +3500,10 @@ function svelteCompilerFingerprint() {
     "css/values.ts"
   ];
   for (const rel of watched) {
-    try {
-      const st = statSync2(join8(sourceDirectory, rel));
+    const full = join8(sourceDirectory, rel);
+    if (existsSync5(full)) {
+      const st = statSync2(full);
       h.update(`${rel}:${st.size}:${Math.trunc(st.mtimeMs)}\0`);
-    } catch {
     }
   }
   cachedSvelteFingerprint = h.digest("hex").slice(0, 16);
@@ -3572,13 +3532,6 @@ function composeMaps(maps) {
   if (present.length === 1) return present[0];
   return remapping(present.slice().reverse(), () => null);
 }
-var WORKLET_FN_TYPES = /* @__PURE__ */ new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod"
-]);
 function hasWorkletDirective(block) {
   if (Array.isArray(block.directives)) {
     for (const d of block.directives) {
@@ -3607,7 +3560,7 @@ function assertWorkletsReadNoState(filename, code, runes, rawSource = "", appRun
   const state = /* @__PURE__ */ new Set();
   let reached = false;
   walkAst(parsed.program, (node) => {
-    if (!WORKLET_FN_TYPES.has(node.type)) return;
+    if (!FUNCTION_NODES.has(node.type)) return;
     const body = node.body;
     if (!body || body.type !== "BlockStatement" || !hasWorkletDirective(body)) return;
     walkAst(body, (inner) => {
@@ -3680,7 +3633,11 @@ function createNativeTransformPlugins(options) {
     blockScopingCacheHits: 0
   };
   let rendererChecked = false;
-  const strippedIds = /* @__PURE__ */ new Set();
+  const strippedOutputById = /* @__PURE__ */ new Map();
+  const isAlreadyStripped = (id, code) => strippedOutputById.get(id) === code;
+  const markStripped = (id, code) => {
+    strippedOutputById.set(id, code);
+  };
   const tryResolveBabelPlugin = createBabelPluginResolver(options.root);
   const flowPlugins = resolveFlowPlugins(tryResolveBabelPlugin);
   const resolveBabelPlugin = (name) => {
@@ -3693,9 +3650,9 @@ function createNativeTransformPlugins(options) {
   const rnCodegenPlugin = tryResolveBabelPlugin("@react-native/babel-plugin-codegen");
   const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
   const stripTsIfNeeded = (id, code) => {
-    if (!/\.tsx?$/.test(id) || strippedIds.has(id)) return { code };
+    if (!/\.tsx?$/.test(id) || isAlreadyStripped(id, code)) return { code };
     const stripped = stripTypeScriptFast(id, code, options.root);
-    strippedIds.add(id);
+    markStripped(id, stripped.code);
     return stripped;
   };
   const codegenPlugin = rnCodegenPlugin ? {
@@ -3713,7 +3670,7 @@ function createNativeTransformPlugins(options) {
         const key = sha256Short("codegen-v1", id, rawCode);
         const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
         if (hit) {
-          strippedIds.add(id);
+          markStripped(id, hit.code);
           return { code: hit.code, map: hit.map, moduleType: "jsx" };
         }
         const plugins2 = isTs ? [rnCodegenPlugin, ...tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : []] : [rnCodegenPlugin, ...flowPlugins];
@@ -3728,7 +3685,7 @@ function createNativeTransformPlugins(options) {
         if (result?.code == null) throw new Error(`expo-svelte: RN codegen returned null output for ${id}`);
         const entry = { code: result.code, map: result.map ?? null };
         writeDiskCache(codegenCacheDir, key, entry);
-        strippedIds.add(id);
+        markStripped(id, entry.code);
         return { code: entry.code, map: entry.map, moduleType: "jsx" };
       }
     }
@@ -3796,7 +3753,7 @@ function createNativeTransformPlugins(options) {
         if (isRemoteModule(id)) {
           kitRoot(`${id} is a remote function module (\`*.remote.ts\`), which`);
           code = transformRemoteModule(code, id, options.root);
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: null, moduleType: "js" };
         }
         const globals = kitGlobalsImport(id);
@@ -3851,7 +3808,7 @@ function createNativeTransformPlugins(options) {
             if (options.dev && cached.warnings) {
               for (const msg of cached.warnings) console.warn(msg);
             }
-            strippedIds.add(id);
+            markStripped(id, cached.code);
             return { code: cached.code, map: cached.map, moduleType: "js" };
           }
           const warnings = [];
@@ -3886,7 +3843,7 @@ function createNativeTransformPlugins(options) {
             map: composedMap,
             ...warnings.length > 0 ? { warnings } : {}
           });
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: composedMap, moduleType: "js" };
         }
         if (/\.svelte\.[jt]s$/.test(id)) {
@@ -3901,7 +3858,7 @@ function createNativeTransformPlugins(options) {
           );
           const cached = readDiskCache(svelteCacheDir, modKey, options.resetCache);
           if (cached) {
-            strippedIds.add(id);
+            markStripped(id, cached.code);
             return { code: cached.code, map: cached.map, moduleType: "js" };
           }
           let typeMap;
@@ -3928,7 +3885,7 @@ function createNativeTransformPlugins(options) {
           if (compiled.js.map) maps.push(compiled.js.map);
           const composedMap = composeMaps(maps);
           writeDiskCache(svelteCacheDir, modKey, { code, map: composedMap });
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: composedMap, moduleType: "js" };
         }
         return changed ? { code, map: composeMaps(maps) } : null;
@@ -3981,12 +3938,12 @@ function createNativeTransformPlugins(options) {
         const id = rawId.split("?")[0];
         stats.workletFiles++;
         const wp = workletsPluginInfo();
-        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const key = sha256Short("worklets-v2", wp.hash, options.dev ? "dev" : "prod", alreadyStripped, id, rawCode);
         const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
         if (hit) {
           stats.workletCacheHits++;
-          strippedIds.add(id);
+          markStripped(id, hit.code);
           return { code: hit.code, map: hit.map };
         }
         const maps = [];
@@ -4009,6 +3966,7 @@ function createNativeTransformPlugins(options) {
           const composed = composeMaps(maps);
           const entry = { code: result.code, map: composed };
           writeDiskCache(workletsCacheDir, key, entry);
+          markStripped(id, entry.code);
           return { code: entry.code, map: entry.map };
         } finally {
           if (prevNodeEnv === void 0) Reflect.deleteProperty(process.env, "NODE_ENV");
@@ -4027,9 +3985,9 @@ function createNativeTransformPlugins(options) {
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
-        const doBlockScoping = needsLoopBlockScoping(rawCode, id);
+        const doBlockScoping = needsLoopBlockScoping(rawCode, id, options.root);
         if (!doAsyncGen && !doBlockScoping) return null;
-        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}`;
         const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
         const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
@@ -4039,14 +3997,14 @@ function createNativeTransformPlugins(options) {
             stats.blockScopingFiles++;
             stats.blockScopingCacheHits++;
           }
-          strippedIds.add(id);
+          markStripped(id, hit.code);
           return { code: hit.code, map: hit.map };
         }
         if (doAsyncGen && !doBlockScoping) {
           const oxcOut = lowerAsyncGeneratorsOxc(id, rawCode, options.root);
           if (oxcOut) {
             stats.asyncGenFiles++;
-            strippedIds.add(id);
+            markStripped(id, oxcOut.code);
             const entry2 = { code: oxcOut.code, map: oxcOut.map };
             writeDiskCache(hermesCompatCacheDir, key, entry2);
             return { code: entry2.code, map: entry2.map };
@@ -4058,7 +4016,7 @@ function createNativeTransformPlugins(options) {
         const code = tsStep.code;
         if (!code.trim()) return { code, map: composeMaps(maps) };
         const runAsyncGen = ASYNC_GENERATOR_RE.test(code);
-        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id);
+        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id, options.root);
         if (!runAsyncGen && !runBlockScoping) {
           return maps.length > 0 ? { code, map: composeMaps(maps) } : null;
         }
@@ -4080,6 +4038,7 @@ function createNativeTransformPlugins(options) {
         const composed = composeMaps(maps);
         const entry = { code: result.code, map: composed };
         writeDiskCache(hermesCompatCacheDir, key, entry);
+        markStripped(id, entry.code);
         return { code: entry.code, map: entry.map };
       }
     }

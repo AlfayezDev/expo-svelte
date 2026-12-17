@@ -83,4 +83,8 @@ Write a long sentence on one source line, or as a string expression:
 
 ## Fonts
 
-`fontFamily` picks a font by name. The system's sans-serif is the default. The names of the other system families differ per platform: `'serif'` and `'monospace'` on Android, `'Georgia'` and `'Menlo'` on iOS, for example. A font you bundle with the app (with the `expo-font` config plugin) is used by the name the font file declares.
+`fontFamily` picks a font by name. The system's sans-serif is the default. The names of the other system families differ per platform, such as `'serif'` and `'monospace'` on Android, or `'Georgia'` and `'Menlo'` on iOS. A font you bundle with the app (with the `expo-font` config plugin) is used by the name the font file declares.
+
+## Synchronous text layout
+
+A `Text` handle from `ref` exposes an optional `getTextLayout()` method (`TextLayoutMetrics`, containing `lines: readonly TextLayoutLine[]` with `text`, `x`, `y`, `width`, `height`, `ascender`, `descender`, `capHeight`, and `xHeight`). It forwards to Fabric's synchronous `getTextLayout` when present on the React Native runtime and returns `undefined` on older runtimes without it.

@@ -30,14 +30,14 @@ export type ResizeObserverEntryLike = {
     readonly borderBoxSize: readonly ResizeObserverSizeLike[];
     readonly contentBoxSize: readonly ResizeObserverSizeLike[];
 };
-export type ResizeObserverCallbackLike = (entries: ResizeObserverEntryLike[], observer: ExpoResizeObserver) => void;
+export type ResizeObserverCallbackLike = (entries: ResizeObserverEntryLike[], observer: ResizeObserver) => void;
 /**
- * HostHandle-compatible W3C `ResizeObserver` for native views (#170).
+ * HostHandle-compatible W3C `ResizeObserver` for native views.
  * React Native's built-in canary `ResizeObserver` enforces `target instanceof ReactNativeElement` and throws on
  * Expo Svelte `HostHandle` refs; this observer attaches directly to Fabric `onLayout` updates with zero overhead
  * on unobserved views and coalesces notifications per microtask.
  */
-export declare class ExpoResizeObserver {
+export declare class ResizeObserver {
     private readonly callback;
     private readonly subscriptions;
     private readonly lastSize;
@@ -48,5 +48,4 @@ export declare class ExpoResizeObserver {
     unobserve(target: unknown): void;
     disconnect(): void;
 }
-export { ExpoResizeObserver as ResizeObserver };
-export declare function loadResizeObserver(): typeof ExpoResizeObserver;
+export {};

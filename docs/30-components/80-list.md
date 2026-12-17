@@ -62,6 +62,8 @@ With `horizontal`, the same props are widths.
 | `onViewableItemsChanged` | `(info: { viewableItems, changed }) => void` | | Called with the rows that became visible or hidden. Each entry has `item`, `key`, `index` and `isViewable`. |
 | `viewabilityConfig` | `{ itemVisiblePercentThreshold?: number; minimumViewTime?: number }` | `{ itemVisiblePercentThreshold: 50 }` | How much of a row must show to count as visible. |
 | `recycle` | `boolean` | `false` | Reuses a fixed set of row views instead of mounting and unmounting rows. See [recycling](#recycling). |
+| `preventBlankFrames` | `boolean` | `recycle` | Engages commit-ordered native ScrollView viewport-hold to prevent blank frames during fast flings. Defaults to `true` when `recycle` is enabled. See [blank-frame prevention](#blank-frame-prevention). |
+| `itemType` | `(item: T, index: number) => string \| number` | | Groups recycled slots by row type so heterogeneous lists avoid cross-type subtree teardown. |
 | `ref` | `(handle \| null) => void` | | Receives the list's scroll view handle, as [`ScrollView`'s](scroll-view#ref). |
 
 It also takes the props of [`ScrollView`](scroll-view#props), such as `contentContainerStyle`, `onScroll` and `keyboardShouldPersistTaps`.
@@ -118,6 +120,14 @@ A scroll asked for before the list has laid out happens as soon as it has.
 
 ## Recycling
 
-With `recycle`, the list keeps a fixed set of row wrappers and gives them new items as you scroll, so scrolling creates no native views. The catch: a row component's own state stays with its slot, not with its item. Keep row state in `items` when you turn it on.
+With `recycle`, the list keeps a fixed set of row wrappers and gives them new items as you scroll, so scrolling creates no native views. Because a row component's own state stays with its slot rather than its item, keep row state in `items` when you turn it on.
+
+## Blank-frame prevention
+
+When `preventBlankFrames` is enabled (the default when `recycle={true}`, and opt-in for non-recycled lists), `List` pairs velocity-scaled directional overscan with a commit-ordered native `ScrollView` viewport-hold on Android and iOS:
+
+- After each window commit, `List` sends the populated scroll range `[minOffset, maxOffset]` with a monotonic generation counter. On Android, `MountingManager` queues the range inside the same `TransactionOrder` as Fabric commits so bounds never overtake unmounted rows.
+- During a fast fling, the native scroll view clamps at the committed edge for up to 48 ms while waking JavaScript to commit the next window. If JavaScript stalls longer than 48 ms, the fail-safe releases the clamp automatically so scrolling never freezes.
+- Programmatic `scrollToIndex`, `scrollToOffset`, and `scrollToEnd` calls disarm the hold immediately.
 
 Pull to refresh isn't supported yet.

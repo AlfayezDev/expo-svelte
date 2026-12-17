@@ -108,8 +108,12 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
 
   test("polyfills.ts overrides an existing configurable globalThis.ResizeObserver", async () => {
     const g = globalThis as Record<string, unknown>;
-    const prevRO = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const savedNames = [
+      "window", "ResizeObserver", "fetch", "Headers", "Request", "Response",
+      "Blob", "File", "FileReader", "FormData", "WebSocket", "crypto",
+      "localStorage", "sessionStorage", "indexedDB", "IDBKeyRange",
+    ] as const;
+    const saved = savedNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
     class IncompatibleCanaryRO {
       observe() { throw new Error("expected ReactNativeElement"); }
     }
@@ -119,9 +123,12 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
         writable: true,
         configurable: true,
       });
-      if (!prevWindow) Object.defineProperty(globalThis, "window", { value: {}, writable: true, configurable: true });
+      if (!g.window) {
+        Object.defineProperty(globalThis, "window", { value: {}, writable: true, configurable: true });
+      }
       const loaded = await load<{ NativeResizeObserver: unknown }>({
         stubs: {
+          "expo-modules-core": "export function requireOptionalNativeModule() { return null; } export function requireNativeModule() { return null; }",
           "react-native": "export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) }; export const Linking = { openURL: async () => {} }; export const I18nManager = { isRTL: false }; export const Platform = { OS: 'android' };",
           "expo/virtual/env": "export {};",
           "./expo-runtime.ts": "export {};",
@@ -142,10 +149,10 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
       expect(g.ResizeObserver).toBe(loaded.NativeResizeObserver);
       expect(g.ResizeObserver).not.toBe(IncompatibleCanaryRO);
     } finally {
-      if (prevRO) Object.defineProperty(globalThis, "ResizeObserver", prevRO);
-      else delete g.ResizeObserver;
-      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow);
-      else delete g.window;
+      for (const [name, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, name, desc);
+        else delete g[name];
+      }
     }
   });
 });

@@ -30,7 +30,7 @@ declare function $$render<T>(): {
         maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
         /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
         recycle?: boolean;
-        /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings (#169). Defaults to `true` when `recycle` is enabled. */
+        /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings. Defaults to `true` when `recycle` is enabled. */
         preventBlankFrames?: boolean;
         /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type, avoiding cross-type subtree teardown. */
         itemType?: (item: T, index: number) => string | number;

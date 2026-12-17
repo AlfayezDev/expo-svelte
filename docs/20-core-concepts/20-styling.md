@@ -114,12 +114,19 @@ Classes of your own go in the CSS file. Put them in Tailwind's `components` laye
 
 Your theme works as on the web: `@theme { --color-brand: oklch(55% 0.2 260); }` gives `bg-brand`, `text-brand` and the rest.
 
+### Filters
+
+Tailwind v4 filter utilities (`blur-*`, `brightness-*`, `contrast-*`, `grayscale`, `hue-rotate-*`, `invert`, `saturate-*`, `sepia`, `drop-shadow-*`, and `filter-none`) and inline `filter:` strings compile to React Native's `filter` style array at build time. Multiple utilities on the same element compose cleanly across Tailwind's `--tw-*` filter slots, and `drop-shadow-red-500` overrides the color of `drop-shadow-sm`.
+
+- On Android API 31+, `FilterStyle` builds a native `RenderEffect` chain (`blur`, `dropShadow`, and a fused 4x5 `ColorMatrix` for color filters). On Android API 30 and earlier, color filters fall back to a hardware-layer `ColorMatrixColorFilter` while `blur` and `dropShadow` are ignored.
+- On iOS, React Native 0.89 gates View filters behind its `enableSwiftUIBasedFilters` feature flag.
+
 ### What isn't supported
 
 A class that has no native equivalent is left out, and using one prints why in development:
 
 - States and structure: `hover:`, `group-*`, `peer-*`, `first:`, `space-*`, `divide-*` (hover and child/sibling combinator selectors).
-- Layout and effects React Native doesn't have: `grid`, `fixed` and `sticky` positions, transitions and animations, `filter` and `backdrop-blur` (use [`<BlurView>`](blur-view)), gradients (`bg-linear-*`, `from-*`), `ring-*`, percentage translations (`-translate-x-1/2`).
+- Layout and effects React Native doesn't have: `fixed` and `sticky` positions, `backdrop-blur` (use [`<BlurView>`](blur-view)), gradients (`bg-linear-*`, `from-*`), and percentage translations (`-translate-x-1/2`).
 - `class` on `<Stack>`, `<Tabs>` and `<List>`, which take `style`. (`<svg>` supports `class` for sizing and `currentColor`.)
 
 ## Layout

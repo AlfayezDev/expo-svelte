@@ -96,8 +96,9 @@ build integration
   pass  expo-svelte 0.4.0-rc.19 is a dependency of the app
   pass  vite.config.ts uses expoSvelte (Vite 8 native bundler)
   pass  app.json lists the expo-svelte plugin
+  pass  android/app/src/main/AndroidManifest.xml has Tier 3 adaptive configChanges flags
 
-26 passed, 1 failed, 0 could not tell, 0 skipped
+27 passed, 1 failed, 0 could not tell, 0 skipped
 ```
 
 | Status | Meaning |
@@ -107,7 +108,7 @@ build integration
 | `skip` | Nothing to check, such as an optional package you haven't installed. |
 | `????` | It couldn't tell, such as a `vite.config.ts` that imports `expoSvelte` from another file. |
 
-It checks Node, pnpm, Svelte's custom-renderer export and version, and peer dependency ranges. It also verifies that the vendored engine packages are intact and not duplicated in `package.json`, reports which optional view libraries are turned on, confirms that Vite and Expo are wired up, and checks push configuration when enabled (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
+It checks Node, pnpm, Svelte's custom-renderer export and version, and peer dependency ranges. It also verifies that the vendored engine packages are intact and not duplicated in `package.json`, reports which optional view libraries are turned on, confirms that Vite and Expo are wired up, verifies Android Tier 3 adaptive `configChanges` flags (and flags portrait locks or `resizeableActivity="false"`), and checks push configuration when enabled (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
 
 Run it after an install that went wrong, after an upgrade, and before you report a bug. [Troubleshooting](troubleshooting) explains the failures you're likely to see.
 

@@ -60,6 +60,18 @@ import { basename, dirname as dirname2, resolve as resolve2 } from "node:path";
 import { existsSync, readFileSync as readFileSync2, realpathSync } from "node:fs";
 import { join as join3 } from "node:path";
 
+// src/android-adaptive.ts
+var ANDROID_ADAPTIVE_CONFIG_CHANGES = [
+  "keyboard",
+  "keyboardHidden",
+  "orientation",
+  "screenLayout",
+  "screenSize",
+  "smallestScreenSize",
+  "uiMode",
+  "density"
+];
+
 // src/doctor/declared.ts
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -732,16 +744,6 @@ function storePath(context, name) {
     fix: "if the \"=\" is in the project's own path, move the project; if it is in the name of a folder of a virtual store that is not node_modules/.pnpm (pnpm's virtualStoreDir), pnpm's virtualStoreDirMaxLength cuts the name before it (`virtualStoreDirMaxLength: 60`, as `pnpm exec expo-svelte init` writes it)"
   }];
 }
-var REQUIRED_ADAPTIVE_FLAGS = [
-  "keyboard",
-  "keyboardHidden",
-  "orientation",
-  "screenLayout",
-  "screenSize",
-  "smallestScreenSize",
-  "uiMode",
-  "density"
-];
 function androidAdaptive(context, name) {
   if (!targetsAndroid(context.appRoot)) return [];
   const checks = [];
@@ -763,22 +765,26 @@ function androidAdaptive(context, name) {
   } catch {
     return checks;
   }
+  const appTag = xml.match(/<application\b([\s\S]*?)>/)?.[1] ?? "";
   const activities = [...xml.matchAll(/<activity\b([\s\S]*?)(?:\/>|>)/g)].map((match) => match[1] ?? "");
-  const mainAttrs = activities.find((attrs) => /android:name\s*=\s*"(?:\.[^"]*\.)?MainActivity"/.test(attrs)) ?? activities[0];
+  const mainAttrs = activities.find((attrs) => /android:name\s*=\s*"(?:[^"]*\.)?MainActivity"/.test(attrs)) ?? activities[0];
   if (!mainAttrs) return checks;
   const configChanges = mainAttrs.match(/android:configChanges\s*=\s*"([^"]*)"/)?.[1] ?? "";
   const present = new Set(configChanges.split("|").map((part) => part.trim()).filter(Boolean));
-  const missing = REQUIRED_ADAPTIVE_FLAGS.filter((flag) => !present.has(flag));
-  const nonResizable = /android:resizeableActivity\s*=\s*"false"/.test(mainAttrs);
+  const missing = ANDROID_ADAPTIVE_CONFIG_CHANGES.filter((flag) => !present.has(flag));
+  const nonResizable = /android:resizeableActivity\s*=\s*"false"/.test(mainAttrs) || /android:resizeableActivity\s*=\s*"false"/.test(appTag);
   if (missing.length > 0 || nonResizable) {
     const reasons = [];
     if (missing.length > 0) reasons.push(`missing android:configChanges flags: ${missing.join(", ")}`);
     if (nonResizable) reasons.push(`sets android:resizeableActivity="false"`);
+    const optOutParts = [];
+    if (missing.length > 0) optOutParts.push(`add ${missing.join("|")} to MainActivity`);
+    if (nonResizable) optOutParts.push(`remove android:resizeableActivity="false"`);
     checks.push({
       group: "build integration",
       status: optedOut ? "skip" : "fail",
       message: `android/app/src/main/AndroidManifest.xml MainActivity ${reasons.join(" and ")} (folding or resizing on Android API 36/37 will recreate the Activity)`,
-      fix: optedOut ? `remove androidAdaptiveConfigChanges: false or add ${missing.join("|")} to MainActivity` : "run `npx expo prebuild` so the expo-svelte plugin writes adaptive configChanges defaults"
+      fix: optedOut ? `remove androidAdaptiveConfigChanges: false or ${optOutParts.join(" and ")}` : "run `npx expo prebuild` so the expo-svelte plugin writes adaptive configChanges defaults"
     });
   } else {
     checks.push({

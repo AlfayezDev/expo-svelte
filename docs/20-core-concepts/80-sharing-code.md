@@ -102,6 +102,8 @@ Lowered `<svg>` elements compile to `react-native-svg` views and inherit `curren
 Before writing a `.native.ts` adapter, check whether the standard web API already works in Expo Svelte ([Web APIs](web-apis)):
 
 - `localStorage` and `indexedDB` (including `IDBKeyRange` and binary `Uint8Array` values) run on MMKV.
+- `ResizeObserver` works on native `HostHandle` refs and delegates to the browser's `ResizeObserver` on web (SSR-safe via `expo-svelte/universal`).
+- `expo-svelte/universal` exports SSR-safe web and native counterparts for `List`, `Portal`, `PortalHost`, `insets`, `windowSize`, `colorScheme`, `direction`, `lang`, `cssVar`, `tokens`, `useBackHandler`, `ResizeObserver`, and `useRouter` with zero React Native imports in the browser bundle.
 - `navigator.clipboard.writeText`, `navigator.clipboard.readText`, and `navigator.share({ title, text, url, files })` work on web, iOS, and Android.
 - `window.addEventListener` handles `focus`, `blur`, `visibilitychange`, `online`, and `offline`, and `navigator.onLine` reads live connectivity when `expo-network` is installed.
 - `$app/env` exports `browser` (`false` on native), `mobile` (`true` on native), and `client` (`true` on both browser and mobile, `false` during SSR). Use `client` when a guard means "running on the user's device, not on the server".

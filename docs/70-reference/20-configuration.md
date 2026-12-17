@@ -69,7 +69,7 @@ Consumer apps need no pnpm patches:
 
 ## vite.config.ts
 
-Expo Svelte bundles natively with Vite 8 (Rolldown + Hermes) with no `metro.config.cjs` or `babel.config.js` required. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
+Expo Svelte bundles natively with Vite 8 (Rolldown + Hermes) with no `metro.config.cjs` or `babel.config.js` required. AST parsing, TypeScript stripping, and ES2018 async-generator lowering run in Rust via Rolldown's bundled Oxc bridge; Babel runs only for Flow sources, React Native codegen, Worklets, and Hermes loop block-scoping. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
 
 ```ts
 /// file: vite.config.ts
@@ -143,6 +143,7 @@ export default {
 | `remote` | `{ origin, base?, appDir? }`: the SvelteKit server your [remote functions](loading-data#remote-functions) call. An `http:` origin also allows plain HTTP to it. |
 | `libraries` | The native view libraries the app uses, from the ones Expo Svelte carries: `{ 'expo-image': true, 'react-native-maps': { androidGoogleMapsApiKey } }`. See [Libraries](#libraries). |
 | `androidOnDemandViewManagers` | Android: create a package's views on first use instead of at startup, by the package's class name: `{ "com.brentvatne.react.ReactVideoPackage": ["RCTVideo"] }`. Shortens startup when you link libraries with many views. The entries of a library you didn't turn on are ignored. |
+| `androidAdaptiveConfigChanges` | Default `true`. Adds Android Tier 3 adaptive `configChanges` flags (`orientation`, `screenLayout`, `screenSize`, `smallestScreenSize`, `density`), removes `android:resizeableActivity="false"` from `<application>` and `MainActivity`, and clears portrait orientation locks when `"orientation"` is not pinned in `app.json` so tablets, foldables, and split-screen resizes keep live Svelte state without Activity recreation. Set `false` to opt out. |
 | `autolinkingExclude` | Packages and local modules to leave out of this build's native code. |
 | `sodiumEnabled` | `true` adds libsodium to [`crypto`](web-apis#crypto) (XSalsa20 and the other libsodium ciphers, which OpenSSL lacks): the option of the same name that react-native-quick-crypto's own Expo plugin took. An app that listed that plugin, `['react-native-quick-crypto', { sodiumEnabled: true }]`, removes it and sets the option here. Off by default; it makes the iOS build download and compile libsodium. |
 | `locales` | BCP-47 locale tags your app supports (e.g. `['en', 'ar']`). Sets iOS `CFBundleLocalizations` and `CFBundleAllowMixedLocalizations`, writes Android `res/xml/locales_config.xml` (`android:localeConfig`), and preserves `locale\|layoutDirection` in `android:configChanges`. Android `android:supportsRtl` is enabled by default for every Expo Svelte app. |

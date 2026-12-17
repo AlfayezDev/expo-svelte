@@ -1459,6 +1459,20 @@ function applyUserInterfaceStyle(application, style) {
 
 // src/expo.ts
 init_vendored();
+
+// src/android-adaptive.ts
+var ANDROID_ADAPTIVE_CONFIG_CHANGES = [
+  "keyboard",
+  "keyboardHidden",
+  "orientation",
+  "screenLayout",
+  "screenSize",
+  "smallestScreenSize",
+  "uiMode",
+  "density"
+];
+
+// src/expo.ts
 var headlessExcludedPackages = [
   "react-native-screens",
   "react-native-safe-area-context",
@@ -1964,22 +1978,15 @@ function localesConfigXml(locales) {
     ""
   ].join("\n");
 }
-var ANDROID_ADAPTIVE_CONFIG_CHANGES = [
-  "keyboard",
-  "keyboardHidden",
-  "orientation",
-  "screenLayout",
-  "screenSize",
-  "smallestScreenSize",
-  "uiMode",
-  "density"
-];
 function applyAndroidAdaptiveConfig(manifest, enabled = true) {
   if (!enabled) return;
   const application = manifest.manifest.application?.[0];
   if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  if (application.$?.["android:resizeableActivity"] === "false") {
+    delete application.$["android:resizeableActivity"];
+  }
   const activities = application.activity ?? [];
-  const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+  const mainActivity = activities.find((item) => /(?:^|\.)MainActivity$/.test(item.$?.["android:name"] ?? "")) ?? activities[0];
   if (!mainActivity) return;
   mainActivity.$ ??= {};
   const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);

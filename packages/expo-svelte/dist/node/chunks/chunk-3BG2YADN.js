@@ -871,6 +871,30 @@ var FILTER_KEYS = [
   "filter:dropShadow",
   "filter:dropShadowColor"
 ];
+function composeFilterSlots(style) {
+  const entries = [];
+  const dsColorOverride = typeof style["filter:dropShadowColor"] === "string" ? style["filter:dropShadowColor"] : void 0;
+  for (let i = 0; i < FILTER_KEYS.length; i++) {
+    const key = FILTER_KEYS[i];
+    const val = style[key];
+    delete style[key];
+    if (val === void 0 || val === null || key === "filter:dropShadowColor") continue;
+    if (key === "filter:dropShadow") {
+      const shadows = Array.isArray(val) ? val : [val];
+      for (let j = 0; j < shadows.length; j++) {
+        const s = shadows[j];
+        entries.push({
+          dropShadow: dsColorOverride !== void 0 ? { ...s, color: dsColorOverride } : s
+        });
+      }
+    } else if (typeof val === "number" || typeof val === "string") {
+      entries.push({ [key.slice("filter:".length)]: val });
+    }
+  }
+  if (entries.length > 0) {
+    style.filter = [...entries, ...Array.isArray(style.filter) ? style.filter : []];
+  }
+}
 
 // src/css/values.ts
 function closingParen(text, open) {
@@ -1871,7 +1895,7 @@ handlers["--tw-ring-inset"] = (d, text) => {
 };
 handlers["--tw-ring-offset-width"] = (d, text) => void d.length("ring:offsetWidth", text);
 handlers["--tw-ring-offset-color"] = (d, text) => void d.color(["ring:offsetColor"], text, { allowCurrentColor: true });
-handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text, { allowCurrentColor: true });
+handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text);
 handlers.fill = (d, text) => {
   if (text.trim().toLowerCase() === "none") return d.set("fill", "none");
   d.color(["fill"], text, { allowCurrentColor: true });
@@ -2376,14 +2400,14 @@ var rawHandlers = {
         if (parsed2 === null || parsed2.length === 0) return d.fail(`filter ${text2} is not supported`);
         const first = parsed2[0];
         const val = Object.values(first)[0];
-        if (typeof val !== "number") return d.fail(`filter ${text2} is not supported`);
+        if (typeof val !== "number" && typeof val !== "string") return d.fail(`filter ${text2} is not supported`);
         d.set(slot, val);
       }
       const dsSizeDef = d.env.lookup("--tw-drop-shadow-size");
       const dsDef = d.env.lookup("--tw-drop-shadow");
-      if (dsSizeDef?.source === "own" || dsDef?.source === "own") {
+      const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef?.source === "own" ? dsDef : void 0;
+      if (preferred) {
         handledOwn = true;
-        const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef;
         const resolved2 = substituteVars(preferred.value, d.env.lookup);
         if ("error" in resolved2) return d.fail(resolved2.error);
         const text2 = resolved2.text.trim();
@@ -2451,8 +2475,7 @@ function parseFilterList(d, text) {
     i++;
     const entry = parseSingleFilter(d, fn, rawArg);
     if (entry === null) return null;
-    if (Array.isArray(entry)) list.push(...entry);
-    else list.push(entry);
+    list.push(entry);
   }
   return list;
 }
@@ -2497,7 +2520,7 @@ function parseSingleFilter(d, fn, rawArg) {
     }
     case "hue-rotate": {
       const deg = parseAngleDegrees(d, rawArg);
-      return deg === null ? null : { hueRotate: deg };
+      return deg === null ? null : { hueRotate: `${deg}deg` };
     }
     case "invert": {
       const v = parseFilterAmount(d, rawArg);
@@ -2538,7 +2561,7 @@ function parseSingleFilter(d, fn, rawArg) {
       if (stdDev !== void 0 && stdDev < 0) return null;
       let color;
       if (colorText !== void 0) {
-        const c = convertColor(colorText, { allowCurrentColor: true });
+        const c = convertColor(colorText);
         if ("error" in c) return null;
         color = c.color;
       }
@@ -3410,7 +3433,7 @@ export {
   splitTop,
   TRANSFORM_KEYS,
   RING_KEYS,
-  FILTER_KEYS,
+  composeFilterSlots,
   emptyResult,
   convertDeclaration,
   convertCss

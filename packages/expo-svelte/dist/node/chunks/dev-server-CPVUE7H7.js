@@ -14,16 +14,16 @@ import {
   patchCopyPropsForHermes,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-YSAFMUIF.js";
+} from "./chunk-DYRYFWCG.js";
 import "./chunk-GKEXAJPV.js";
-import "./chunk-ZEMOETTP.js";
+import "./chunk-RSODR5VA.js";
 import "./chunk-W4VUWICT.js";
 import {
   platformExtensions
 } from "./chunk-BPAS5ZQT.js";
-import "./chunk-BQWXB75E.js";
-import "./chunk-N65U2T45.js";
-import "./chunk-U33AQFPB.js";
+import "./chunk-EPH7QVK2.js";
+import "./chunk-4SCLHBDQ.js";
+import "./chunk-3BG2YADN.js";
 import "./chunk-N4LYWA6A.js";
 import "./chunk-G2WOYHQL.js";
 import "./chunk-MWM7LIBP.js";
@@ -264,34 +264,36 @@ var NativeDevBundler = class {
     }
     return clean;
   }
+  matchesIdFilter(filterId, id) {
+    if (!filterId) return true;
+    if (filterId instanceof RegExp) return filterId.test(id);
+    if (typeof filterId === "object") {
+      const idObj = filterId;
+      if (idObj.include && !idObj.include.test(id)) return false;
+      if (idObj.exclude?.some((re) => re.test(id))) return false;
+    }
+    return true;
+  }
+  extractHookCode(out) {
+    if (typeof out === "string") return out;
+    if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
+      return out.code;
+    }
+    return null;
+  }
   async runPluginLoad(id) {
     for (const plugin of this.env.config.plugins) {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.load;
       if (!hook) continue;
       const filter = typeof hook === "function" ? void 0 : hook.filter;
-      if (filter?.id) {
-        if (filter.id instanceof RegExp) {
-          if (!filter.id.test(id)) continue;
-        } else if (typeof filter.id === "object") {
-          const idObj = filter.id;
-          if (idObj.include && !idObj.include.test(id)) continue;
-          if (idObj.exclude?.some((re) => re.test(id))) continue;
-        }
-      }
+      if (!this.matchesIdFilter(filter?.id, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const out = await handler.call({}, id);
-      if (typeof out === "string") return out;
-      if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
-        return out.code;
-      }
+      const code = this.extractHookCode(await handler.call({}, id));
+      if (code !== null) return code;
     }
     if (id.startsWith("\0")) {
-      const builtIn = await this.env.pluginContainer.load(id);
-      if (typeof builtIn === "string") return builtIn;
-      if (builtIn && typeof builtIn === "object" && "code" in builtIn && typeof builtIn.code === "string") {
-        return builtIn.code;
-      }
+      return this.extractHookCode(await this.env.pluginContainer.load(id));
     }
     return null;
   }
@@ -304,11 +306,7 @@ var NativeDevBundler = class {
       if (!hook) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
       const filter = typeof hook === "function" ? void 0 : hook.filter;
-      if (filter?.id) {
-        const idObj = filter.id;
-        if (idObj.include && !idObj.include.test(id)) continue;
-        if (idObj.exclude?.some((re) => re.test(id))) continue;
-      }
+      if (!this.matchesIdFilter(filter?.id, id)) continue;
       if (filter?.code) {
         const codeObj = filter.code;
         if (codeObj.include && !codeObj.include.test(code)) continue;

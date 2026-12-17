@@ -58,6 +58,38 @@ export const push: PushHooks = {
 };
 ```
 
+## Frame-0 startup chrome
+
+`saveStartupChrome(manifest)` (imported from `expo-svelte`) persists a compact native UI shell (background color, header bar, bottom tab bar, and up to 16 rounded placeholder blocks) so Android and iOS paint your app's frame before Hermes finishes booting on the next cold start.
+
+```ts
+import { saveStartupChrome } from 'expo-svelte';
+
+saveStartupChrome({
+	bgColor: '#ffffff',
+	headerBg: '#ffffff',
+	headerTextColor: '#111827',
+	headerBorderColor: '#e5e7eb',
+	headerHeightDp: 56,
+	headerTitle: 'Inbox',
+	tabBg: '#ffffff',
+	tabBorderColor: '#e5e7eb',
+	tabActiveColor: '#111827',
+	tabInactiveColor: '#9ca3af',
+	tabCount: 4,
+	activeTab: 0,
+	tabHeightDp: 56,
+	placeholders: [
+		{ anchor: 'top', xDp: 16, yDp: 16, widthDp: 200, heightDp: 20, radiusDp: 6, color: '#f3f4f6' },
+		{ anchor: 'top', xDp: 16, yDp: 48, widthDp: 320, heightDp: 64, radiusDp: 12, color: '#f3f4f6' }
+	]
+});
+```
+
+- On Android, `MainActivity.onCreate` attaches the native shell immediately after `super.onCreate` (ahead of React Native's surface setup). On iOS, `SvelteStartupChromeSubscriber` attaches it in `didFinishLaunchingWithOptions` (retrying on `UIScene.didActivateNotification` under SceneDelegate).
+- The overlay dismisses atomically on the first Fabric commit, with a 3-second native fail-safe if JavaScript fails to start.
+- Pass `saveStartupChrome(null)` to clear the saved shell (for example, on sign-out). Malformed payloads fail closed and keep the last valid snapshot intact.
+
 ## While you develop
 
 When you save the file, its new exports take effect at once and the screens remount. `init` doesn't run again: reload the app to run it. The development server notices when you add or remove the file. Adding it to a running app runs its `init`, and the screens remount once `init` has finished.

@@ -115,7 +115,7 @@ export function load() {
 		id: demo.id,
 		label: demo.label,
 		slug: demo.slug,
-		html: renderCode(demo.code, "svelte", "src/routes/+mobile.svelte"),
+		html: renderCode(demo.code, "svelte", ""),
 		sources: videoSourcesOf(demo.video),
 	}));
 	return { demos, canonical: SITE_URL ? `${SITE_URL}/` : undefined };
