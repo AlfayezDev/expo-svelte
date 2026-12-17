@@ -24,6 +24,8 @@ import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
 import { inheritedStyle, textStyleOf, type TextStyle } from "./text-inherit.ts";
+import { detectFirstStrongDir, inlineBidiPrefix, normalizeHtmlDir, paragraphBidiPrefix, PDI, type HtmlDir } from "./bidi.ts";
+import { resolveFontForText } from "./font-stack.ts";
 import { getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme-state.ts";
 import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "./html-flow.ts";
 // The animation layer (Reanimated + worklets, ≈ 90 ms of bundle evaluation and a second Hermes runtime on a mid-range
@@ -207,6 +209,8 @@ const F_VISUAL_AHEAD = 1 << 13;
 const F_NATIVE_ACTIVE = 1 << 14;
 const F_NATIVE_FOCUS = 1 << 15;
 const F_NATIVE_INTERACTIVE = 1 << 16;
+const F_TEXT_CONTENT_SENSITIVE = 1 << 17;
+const F_BIDI_ACTIVE = 1 << 18;
 
 type Handler = (event: { nativeEvent: object; currentTarget?: unknown; target?: unknown }) => void;
 type State = {
@@ -1122,15 +1126,132 @@ function changedSince(member: NativeNode, handle: unknown): boolean {
   return own === null || own.propsDirty || (own.flags & F_CHILDREN_DIRTY) !== 0 || own.node !== handle;
 }
 
+type BidiSpan = { prefix?: string; suffix?: string; first?: NativeNode; last?: NativeNode };
+
+/** Collects raw text beneath `node` (or `only` run items) with a hard cap; only invoked for `dir="auto"` or comma-separated `fontFamily` stacks. */
+function collectNodeText(node: NativeNode, only?: readonly NativeNode[]): string {
+  let out = "";
+  const stack: NativeNode[] = [];
+  if (only) {
+    for (let i = only.length - 1; i >= 0; i--) stack.push(only[i]!);
+  } else {
+    const rev: NativeNode[] = [];
+    for (let c = node.firstChild; c; c = c.nextSibling) rev.push(c);
+    for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
+  }
+  while (stack.length > 0 && out.length < 4096) {
+    const cur = stack.pop()!;
+    if (cur.kind === "text") {
+      out += cur.textValue;
+    } else if (cur.kind === "element") {
+      const rev: NativeNode[] = [];
+      for (let c = cur.firstChild; c; c = c.nextSibling) rev.push(c);
+      for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
+    }
+  }
+  return out;
+}
+
+/** Finds the first and last non-empty text nodes beneath `node` (or `only`) for Android BiDi mark placement. */
+function findTextBounds(node: NativeNode, only?: readonly NativeNode[]): { first?: NativeNode; last?: NativeNode } {
+  let first: NativeNode | undefined;
+  let last: NativeNode | undefined;
+  const stack: NativeNode[] = [];
+  if (only) {
+    for (let i = only.length - 1; i >= 0; i--) stack.push(only[i]!);
+  } else {
+    const rev: NativeNode[] = [];
+    for (let c = node.firstChild; c; c = c.nextSibling) rev.push(c);
+    for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
+  }
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.kind === "text") {
+      if (cur.textValue !== "") {
+        first ??= cur;
+        last = cur;
+      }
+    } else if (cur.kind === "element") {
+      const rev: NativeNode[] = [];
+      for (let c = cur.firstChild; c; c = c.nextSibling) rev.push(c);
+      for (let i = rev.length - 1; i >= 0; i--) stack.push(rev[i]!);
+    }
+  }
+  return { first, last };
+}
+
+/** Replaces a comma-separated CSS `fontFamily` fallback stack with the single resolved native font for `text`. Zero-cost on single-font strings. */
+function replaceFontFamilyInStyle(style: unknown, family: string): unknown {
+  if (Array.isArray(style)) {
+    let out: unknown[] | undefined;
+    for (let i = 0; i < style.length; i++) {
+      const item = style[i];
+      const next = replaceFontFamilyInStyle(item, family);
+      if (next !== item) {
+        if (out === undefined) out = style.slice();
+        out[i] = next;
+      }
+    }
+    return out ?? style;
+  }
+  if (style === null || typeof style !== "object") return style;
+  const obj = style as Record<string, unknown>;
+  if (typeof obj.fontFamily !== "string" || !obj.fontFamily.includes(",")) return style;
+  return { ...obj, fontFamily: family };
+}
+
+function applyFontFallback(node: NativeNode, current: State, attributes: Record<string, unknown>, viewName: string, only?: readonly NativeNode[]): Record<string, unknown> {
+  if (viewName !== "RCTText" && viewName !== "RCTVirtualText" && !isTextInputView(viewName)) return attributes;
+  const rawFamily = styleValue(attributes.style, "fontFamily");
+  if (typeof rawFamily !== "string" || !rawFamily.includes(",")) return attributes;
+  current.flags |= F_TEXT_CONTENT_SENSITIVE;
+  const text = isTextInputView(viewName) ? String(attributes.value ?? attributes.placeholder ?? "") : collectNodeText(node, only);
+  const picked = resolveFontForText(rawFamily, text);
+  const nextStyle = replaceFontFamilyInStyle(attributes.style, picked);
+  return nextStyle === attributes.style ? attributes : { ...attributes, style: nextStyle };
+}
+
+const DIR_STYLES: Record<"ltr" | "rtl" | "auto", Readonly<Record<string, string>>> = {
+  ltr: Object.freeze({ writingDirection: "ltr" }),
+  rtl: Object.freeze({ writingDirection: "rtl" }),
+  auto: Object.freeze({ writingDirection: "auto" }),
+};
+const VIEW_DIR_STYLES: Record<"ltr" | "rtl", Readonly<Record<string, string>>> = {
+  ltr: Object.freeze({ direction: "ltr", writingDirection: "ltr" }),
+  rtl: Object.freeze({ direction: "rtl", writingDirection: "rtl" }),
+};
+
 /**
  * An element the lowering made from HTML: its text style (`text-inherit.ts`) is the one of the marked elements above it with its own style over it, a text that is not inside
  * another and an input are drawn with the text style they inherit under their own, and the font-relative values (a unitless `line-height`) are made into dp for the font size
  * the element ends up with. When the text style of the element changes, the marked elements below it are built again.
  */
-function inheritTextStyle(node: NativeNode, current: State, attributes: Record<string, unknown>, insideText: boolean): Record<string, unknown> {
+function inheritTextStyle(
+  node: NativeNode,
+  current: State,
+  attributes: Record<string, unknown>,
+  insideText: boolean,
+  only?: readonly NativeNode[],
+): { attributes: Record<string, unknown>; htmlDir: HtmlDir | undefined; resolvedDir: HtmlDir | undefined } {
   current.flags |= F_HTML;
   // A marked button is disabled for the screen reader too, as React Native's Pressable makes it (the lowering keeps `disabled` as it was written, and so does a spread's).
   if (node.name === "native-pressable" && attributes.disabled !== undefined && attributes["aria-disabled"] === undefined && attributes.accessibilityState === undefined) attributes["aria-disabled"] = Boolean(attributes.disabled);
+  const htmlDir = normalizeHtmlDir(attributes.dir);
+  let resolvedDir: HtmlDir | undefined;
+  if (htmlDir !== undefined) {
+    if ("dir" in attributes) {
+      attributes = { ...attributes };
+      delete attributes.dir;
+    }
+    if (htmlDir === "auto") {
+      current.flags |= F_TEXT_CONTENT_SENSITIVE;
+      resolvedDir = detectFirstStrongDir(collectNodeText(node, only)) ?? "auto";
+    } else {
+      resolvedDir = htmlDir;
+    }
+    const dirStyle = isViewTag(node) && (resolvedDir === "ltr" || resolvedDir === "rtl") ? VIEW_DIR_STYLES[resolvedDir] : DIR_STYLES[resolvedDir];
+    attributes.style = attributes.style === undefined || attributes.style === null ? dirStyle : [dirStyle, attributes.style];
+  }
   const above = textStyleAbove(node);
   const next = textStyleOf(above, attributes.style, current.textStyle);
   const changed = next !== current.textStyle;
@@ -1152,14 +1273,14 @@ function inheritTextStyle(node: NativeNode, current: State, attributes: Record<s
     } else {
       current.ink = undefined;
     }
-    return attributes;
+    return { attributes, htmlDir, resolvedDir };
   }
   attributes.style = inheritedStyle(above, attributes.style, !insideText && (isText(node) || node.name === "native-input"));
   // A single-line input draws its text centred in the field whatever the line height, as on the web. React Native's iOS input lays a line height out above the
   // text instead (a `text-base` input, line-height 24 at 16 px, drew its text 2 pt low), and a field view reused for another input kept it (12 Nov: every
   // sheet input of the QA app after the HTML screen moved down 2 pt). So an HTML input that is not multiline sends no line height, inherited or its own.
   if (node.name === "native-input" && attributes.multiline !== true) attributes.style = withoutLineHeight(attributes.style);
-  return attributes;
+  return { attributes, htmlDir, resolvedDir };
 }
 
 /** [style] (an object, or arrays of them) with no `lineHeight` anywhere: the same value when it has none. */
@@ -1470,7 +1591,15 @@ function applyInteractiveStyle(node: NativeNode, current: State, attributes: Rec
 }
 
 /** Builds (or rebuilds) the Fabric node for a Svelte element and returns the handle to append into its parent. */
-function build(node: NativeNode, rootTag: number, insideText: boolean, insideForeign = false, only?: readonly NativeNode[], edges?: { first: NativeNode; last: NativeNode }): FabricNode | null {
+function build(
+  node: NativeNode,
+  rootTag: number,
+  insideText: boolean,
+  insideForeign = false,
+  only?: readonly NativeNode[],
+  edges?: { first: NativeNode; last: NativeNode },
+  bidi?: BidiSpan,
+): FabricNode | null {
   if (!binding) throw new Error("nativeFabricUIManager is not installed");
   if (node.kind === "comment" || node.kind === "fragment") return null;
   // A place in the tree with no view (`Stop`, `FeMergeNode`): only its `ref` is served.
@@ -1490,6 +1619,10 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     // The first and last string of a line lose the whitespace at its edges.
     if (edges && node === edges.first) text = text.replace(/^[ \t\n\r\f]+/, "");
     if (edges && node === edges.last) text = text.replace(/[ \t\n\r\f]+$/, "");
+    if (bidi !== undefined && text !== "") {
+      if (bidi.prefix !== undefined && node === bidi.first) text = bidi.prefix + text;
+      if (bidi.suffix !== undefined && node === bidi.last) text = text + bidi.suffix;
+    }
     const current = state(node, "RCTRawText");
     // The props object is the payload, and it is made only when there is a node to make (a text that is built again with the same string is the same node).
     if (!current.node) {
@@ -1538,8 +1671,45 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
   // First pass resolves idle/disabled base when probing native offload so Fabric always commits pure base props for native-owned states.
   attributes = applyInteractiveStyle(node, current, rawAttributes, needsInteractiveProbe ? true : true);
   const idleResolvedStyle = attributes.style;
-  if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
+  current.flags &= ~F_TEXT_CONTENT_SENSITIVE;
+  let htmlDir: HtmlDir | undefined;
+  let resolvedDir: HtmlDir | undefined;
+  if (html || (current.flags & F_HTML) !== 0) {
+    const inherited = inheritTextStyle(node, current, attributes, insideText, only);
+    attributes = inherited.attributes;
+    htmlDir = inherited.htmlDir;
+    resolvedDir = inherited.resolvedDir;
+  }
+  attributes = applyFontFallback(node, current, attributes, viewName, only);
   attributes = applyCurrentColor(node, current, attributes);
+  // Compute Android BiDi isolation marks (`LRI`/`RLI`/`FSI` + `PDI` for inline spans, `LRM`/`RLM` for paragraphs whose heuristic disagrees).
+  let childBidi: BidiSpan | undefined = isText(node) ? bidi : undefined;
+  if (Platform.OS === "android" && isText(node)) {
+    let ownBidi: BidiSpan | undefined;
+    if (insideText && htmlDir !== undefined) {
+      const bounds = findTextBounds(node, only);
+      if (bounds.first !== undefined) {
+        const outerPrefix = bidi?.prefix !== undefined && bounds.first === bidi.first ? bidi.prefix : "";
+        const outerSuffix = bidi?.suffix !== undefined && bounds.last === bidi.last ? bidi.suffix : "";
+        ownBidi = { prefix: outerPrefix + inlineBidiPrefix(htmlDir), suffix: PDI + outerSuffix, first: bounds.first, last: bounds.last };
+      }
+    } else if (!insideText) {
+      const effectiveDir = resolvedDir ?? styleValue(attributes.style, "writingDirection") ?? current.textStyle?.writingDirection;
+      if (effectiveDir === "ltr" || effectiveDir === "rtl") {
+        const pfx = paragraphBidiPrefix(collectNodeText(node, only), effectiveDir);
+        if (pfx !== undefined) {
+          const bounds = findTextBounds(node, only);
+          if (bounds.first !== undefined) ownBidi = { prefix: pfx, first: bounds.first };
+        }
+      }
+    }
+    const wasBidi = (current.flags & F_BIDI_ACTIVE) !== 0;
+    const isBidi = ownBidi !== undefined;
+    if (isBidi) current.flags |= F_BIDI_ACTIVE;
+    else current.flags &= ~F_BIDI_ACTIVE;
+    if (!fresh && (wasBidi || isBidi) && current.propsDirty) current.flags |= F_CHILDREN_DIRTY;
+    if (ownBidi !== undefined) childBidi = ownBidi;
+  }
   if (html && typeof __DEV__ !== "undefined" && __DEV__ && isText(node)) warnTextLayout(node, attributes.style);
   const config = viewConfig(viewName);
   if (current.declaredFor !== config) {
@@ -1564,7 +1734,8 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
     const nextNativeFlags = current.flags & (F_NATIVE_ACTIVE | F_NATIVE_FOCUS);
     if (nextNativeFlags !== prevNativeFlags && (((current.flags & F_PRESSED) !== 0) || ((current.flags & F_FOCUSED) !== 0))) {
       attributes = applyInteractiveStyle(node, current, rawAttributes, true);
-      if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText);
+      if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText, only).attributes;
+      attributes = applyFontFallback(node, current, attributes, viewName, only);
       attributes = applyCurrentColor(node, current, attributes);
       animated = (current.flags & F_ANIMATED) !== 0 ? loadAnimation().animationProps(node, current, attributes) : attributes;
       const reGestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
@@ -1608,7 +1779,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
           binding.appendChild(parent, buildSpan(child, rootTag, text));
           return;
         }
-        const handle = build(child, rootTag, isText(node), foreign, undefined, edges);
+        const handle = build(child, rootTag, isText(node), foreign, undefined, edges, childBidi);
         if (!handle) return;
         const t0 = profile ? now() : 0;
         binding.appendChild(parent, handle);
@@ -1659,7 +1830,7 @@ function build(node: NativeNode, rootTag: number, insideText: boolean, insideFor
         endRun();
       }
       // A view in a text is not inside it, as in React Native: what it holds is built as a text of its own.
-      append(build(child, rootTag, isText(node), foreign, undefined, edges));
+      append(build(child, rootTag, isText(node), foreign, undefined, edges, childBidi));
     };
     if (only) for (const child of only) visit(child);
     else for (let child = node.firstChild; child; child = child.nextSibling) visit(child);
@@ -1924,7 +2095,7 @@ function tryVisualFastPath(node: NativeNode): boolean {
   if (node.kind !== "element") return false;
   const own = stateOf(node);
   if (!own || !own.node || !own.propsDirty) return false;
-  if ((own.flags & (F_CHILDREN_DIRTY | F_FOREIGN | F_ANIMATED | F_LONE | F_DEAD)) !== 0) return false;
+  if ((own.flags & (F_CHILDREN_DIRTY | F_FOREIGN | F_ANIMATED | F_LONE | F_DEAD | F_TEXT_CONTENT_SENSITIVE)) !== 0) return false;
   if (own.viewName !== "RCTView" && own.viewName !== "AndroidTextInput") return false;
   if (navigationTags.has(node.name)) return false;
 
@@ -2054,7 +2225,10 @@ function commit(): void {
       if (own && node.kind === "text") own.propsDirty = true;
       for (let parent = node.parent; parent; parent = parent.parent) {
         const ancestor = stateOf(parent);
-        if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
+        if (ancestor) {
+          ancestor.flags |= F_CHILDREN_DIRTY;
+          if ((ancestor.flags & F_TEXT_CONTENT_SENSITIVE) !== 0) ancestor.propsDirty = true;
+        }
       }
     }
   } else {
@@ -2063,7 +2237,10 @@ function commit(): void {
       if (own && node.kind === "text") own.propsDirty = true;
       for (let parent = node.parent; parent; parent = parent.parent) {
         const ancestor = stateOf(parent);
-        if (ancestor) ancestor.flags |= F_CHILDREN_DIRTY;
+        if (ancestor) {
+          ancestor.flags |= F_CHILDREN_DIRTY;
+          if ((ancestor.flags & F_TEXT_CONTENT_SENSITIVE) !== 0) ancestor.propsDirty = true;
+        }
       }
     }
     dirty.clear();

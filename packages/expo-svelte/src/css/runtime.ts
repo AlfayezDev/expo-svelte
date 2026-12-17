@@ -14,6 +14,7 @@ import { createSubscriber } from "svelte/reactivity";
 import { attachDynamicStyle, attachStateStyles, stateStylesOf, type DynamicStyleSpec, type StateStyleKey, type StateStyleMap } from "../classes.ts";
 import { colorScheme } from "../color-scheme.ts";
 import { direction } from "../direction.ts";
+import { setFontRanges } from "../fabric/font-stack.ts";
 import { subscribeInsets } from "../fabric/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, Platform } from "../platform.ts";
@@ -371,6 +372,7 @@ export function setClassTable(next: ClassTable): void {
   empty = Object.keys(next.classes).length === 0;
   analyses.clear();
   hydratedKeyframes.clear();
+  setFontRanges(next.fontRanges);
   for (const update of [...tableListeners]) update();
   for (const listener of [...tableChangeListeners]) listener();
 }

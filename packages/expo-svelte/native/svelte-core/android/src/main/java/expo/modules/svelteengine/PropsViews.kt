@@ -54,6 +54,9 @@ class ViewProps {
   /** Record 51: whether JavaScript has an `onContentSizeChange` and an `onScroll` handler, as `InputRules` codes (-1 not part of the update, 0 removed, 1 there). */
   var onContentSizeChange = InputRules.AUTO_CORRECT_KEEP
   var onScroll = InputRules.AUTO_CORRECT_KEEP
+  /** Record 52 (optional): `textAlignVertical` (0 auto, 1 top, 2 center, 3 bottom) and `writingDirection` (0 natural, 1 ltr, 2 rtl). */
+  var textAlignVertical = 0
+  var writingDirection = 0
 
   // Switch 60..65
   var switchValue = false
@@ -109,6 +112,7 @@ class ViewProps {
     selection = InputRules.SELECTION_KEEP; selectionStart = -1; selectionEnd = -1
     autoComplete = null; importantForAutofill = 0; showSoftInputOnFocus = InputRules.AUTO_CORRECT_KEEP
     onContentSizeChange = InputRules.AUTO_CORRECT_KEEP; onScroll = InputRules.AUTO_CORRECT_KEEP
+    textAlignVertical = 0; writingDirection = 0
     switchValue = false; enabled = true; hasThumb = false; thumb = 0
     hasTrackFalse = false; trackFalse = 0; hasTrackTrue = false; trackTrue = 0; hasTrackTint = false; trackTint = 0
     spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0f
@@ -158,6 +162,7 @@ object PropsViews {
         v.importantForAutofill = ops[i + 1]; v.showSoftInputOnFocus = ops[i + 2]; i += 3
       }
       51 -> { v.onContentSizeChange = ops[i]; v.onScroll = ops[i + 1]; i += 2 }
+      52 -> { v.textAlignVertical = ops[i]; v.writingDirection = ops[i + 1]; i += 2 }
       60 -> v.switchValue = ops[i++] == 1
       61 -> v.enabled = ops[i++] == 1
       62 -> { v.hasThumb = ops[i] == 1; v.thumb = ops[i + 1]; i += 2 }

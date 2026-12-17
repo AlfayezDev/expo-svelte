@@ -39,4 +39,4 @@
     };
   }
 </script>
-<native-input nativeHtml={nativeHtml} nativeProps={resolveProps({ ...recorded(textInputProps(html?.props ?? attributes)), ref: own, value: value === null || value === undefined ? "" : String(value), onChangeText: (text: string) => { value = text; onChangeText?.(text); html?.onChangeText?.(text); } })}></native-input>
+<native-input nativeHtml={nativeHtml} nativeBase={html?.baseStyle} nativeProps={resolveProps({ ...recorded(textInputProps(html?.props ?? attributes)), ref: own, value: value === null || value === undefined ? "" : String(value), onChangeText: (text: string) => { value = text; onChangeText?.(text); html?.onChangeText?.(text); } })}></native-input>

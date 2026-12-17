@@ -197,6 +197,7 @@ class Converter {
   private readonly propertyDefaults = new Map<string, string>();
   private readonly rawKeyframes = new Map<string, Item[]>();
   private readonly keyframes = new Map<string, KeyframeMap>();
+  private readonly fontRanges = new Map<string, string>();
   private readonly pending: Pending[] = [];
   private readonly unsupported: Unsupported[] = [];
   private readonly seen = new Set<string>();
@@ -251,6 +252,7 @@ class Converter {
         if (item.name === "layer" && item.body !== null) this.collect(item.body, { ...ctx, layer: this.qualify(ctx.layer, item.prelude) });
         else if (item.name === "property") this.collectProperty(item);
         else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
+        else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
         else if (item.name === "media" && item.body !== null) {
           const media = narrow(ctx.when, item.prelude, this.remPx);
           if (!("error" in media) && media.when !== null) this.collect(item.body, { ...ctx, when: media.when });
@@ -265,6 +267,20 @@ class Converter {
   private collectKeyframes(item: Extract<Item, { kind: "at" }>): void {
     const name = item.prelude.trim().replace(/^["']|["']$/g, "");
     if (name !== "" && item.body !== null) this.rawKeyframes.set(name, item.body);
+  }
+
+  private collectFontFace(body: Item[]): void {
+    let family: string | undefined;
+    let range: string | undefined;
+    for (const item of body) {
+      if (item.kind !== "decl") continue;
+      if (item.property === "font-family") family = item.value.trim().replace(/^["']|["']$/g, "").trim();
+      else if (item.property === "unicode-range") range = item.value.trim();
+    }
+    if (family && range) {
+      const prev = this.fontRanges.get(family);
+      this.fontRanges.set(family, prev ? `${prev}, ${range}` : range);
+    }
   }
 
   private buildKeyframes(): void {
@@ -748,11 +764,13 @@ class Converter {
       if (map !== undefined) keyframes[name] = map;
     }
     const vars = this.buildVars();
+    const fontRanges = this.fontRanges.size > 0 ? Object.fromEntries([...this.fontRanges.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : undefined;
     return {
       version: 1,
       classes: Object.fromEntries(classes),
       ...(Object.keys(keyframes).length > 0 ? { keyframes } : {}),
       ...(vars !== undefined ? { vars } : {}),
+      ...(fontRanges !== undefined ? { fontRanges } : {}),
     };
   }
 }

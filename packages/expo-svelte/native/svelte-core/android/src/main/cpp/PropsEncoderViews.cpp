@@ -36,6 +36,7 @@ enum ViewPropId : int32_t {
   kInputSelection = 49,
   kInputAutofill = 50,
   kInputEvents = 51,
+  kInputAlignment = 52,
   kSwitchValue = 60,
   kSwitchEnabled = 61,
   kSwitchThumb = 62,
@@ -253,6 +254,29 @@ void encodeInput(Out &o, const ShadowView &view, float scale) {
   o.begin(kInputEvents);
   b.putInt(rawFlagCode(p, "onContentSizeChange"));
   b.putInt(rawFlagCode(p, "onScroll"));
+
+  int32_t alignVertical = 0; // 0 auto, 1 top, 2 center, 3 bottom
+  if (p.paragraphAttributes.textAlignVertical.has_value()) {
+    switch (*p.paragraphAttributes.textAlignVertical) {
+      case TextAlignmentVertical::Top: alignVertical = 1; break;
+      case TextAlignmentVertical::Center: alignVertical = 2; break;
+      case TextAlignmentVertical::Bottom: alignVertical = 3; break;
+      default: break;
+    }
+  }
+  int32_t writingDir = 0; // 0 natural/auto, 1 ltr, 2 rtl
+  if (ta.baseWritingDirection.has_value()) {
+    switch (*ta.baseWritingDirection) {
+      case WritingDirection::LeftToRight: writingDir = 1; break;
+      case WritingDirection::RightToLeft: writingDir = 2; break;
+      default: break;
+    }
+  }
+  if (alignVertical != 0 || writingDir != 0) {
+    o.begin(kInputAlignment);
+    b.putInt(alignVertical);
+    b.putInt(writingDir);
+  }
 }
 
 void encodeSwitch(Out &o, const ShadowView &view) {

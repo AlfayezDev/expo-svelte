@@ -112,6 +112,8 @@ export type ClassTable = {
   keyframes?: Record<string, KeyframeMap>;
   /** Resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties (`cssVar` / `cssVarShared`). Absent when empty. */
   vars?: CssVarTable;
+  /** Optional `@font-face` `unicode-range` specs keyed by font-family name for script-based multi-font fallbacks (`#160`). Absent when empty. */
+  fontRanges?: Record<string, string>;
   /**
    * The classes the source mentions that the converter could not express (`hover:bg-sky-600`, `grid`, `transition`), each with a one-line reason; they are
    * not in `classes`. The runtime reads it when a class that has no rules is used, so the warning says why. Absent when there are none.

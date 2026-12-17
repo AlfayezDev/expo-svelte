@@ -251,8 +251,19 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       4 -> Gravity.LEFT
       else -> Gravity.START
     }
-    val gravityV = if (v.multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
+    val gravityV = when (v.textAlignVertical) {
+      1 -> Gravity.TOP
+      2 -> Gravity.CENTER_VERTICAL
+      3 -> Gravity.BOTTOM
+      else -> if (v.multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
+    }
     if (gravity != (gravityH or gravityV)) gravity = gravityH or gravityV
+    val nextTextDir = when (v.writingDirection) {
+      1 -> TEXT_DIRECTION_LTR
+      2 -> TEXT_DIRECTION_RTL
+      else -> TEXT_DIRECTION_FIRST_STRONG
+    }
+    if (textDirection != nextTextDir) textDirection = nextTextDir
 
     filters = if (v.maxLength >= 0) arrayOf(InputFilter.LengthFilter(v.maxLength)) else emptyArray()
 

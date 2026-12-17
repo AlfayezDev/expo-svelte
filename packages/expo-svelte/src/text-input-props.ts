@@ -73,6 +73,7 @@ function fieldName(value: string): string {
  */
 export function textInputProps(props: Props, os: string = Platform.OS): Props {
   const { readOnly, enterKeyHint, inputMode, autoComplete, ...out } = props;
+  if (typeof out.autoCapitalize === "string" && out.autoCapitalize.trim().toLowerCase() === "off") out.autoCapitalize = "none";
   if (readOnly !== undefined && readOnly !== null) out.editable = !readOnly;
   const returnKey = known(ENTER_KEY_HINTS, enterKeyHint);
   if (returnKey !== undefined) out.returnKeyType = returnKey;

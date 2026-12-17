@@ -396,12 +396,42 @@ handlers["font-weight"] = (d, text) => {
   d.set("fontWeight", String(n.value));
 };
 handlers["font-style"] = (d, text) => void d.keyword("fontStyle", text, { normal: "normal", italic: "italic", oblique: "italic" });
+const FONT_ALIASES: Record<string, string> = {
+  "ui-monospace": "monospace",
+  monospace: "monospace",
+  "ui-serif": "serif",
+  serif: "serif",
+  "ui-sans-serif": "System",
+  "sans-serif": "System",
+  "ui-rounded": "System",
+  "system-ui": "System",
+  "-apple-system": "System",
+  blinkmacsystemfont: "System",
+};
+const GENERIC_FONTS = new Set([
+  "sans-serif", "serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded",
+  "-apple-system", "blinkmacsystemfont", "emoji", "math", "fangsong",
+]);
+
 handlers["font-family"] = (d, text) => {
-  const first = (splitTop(text, ",")[0] ?? "").replace(/^["']|["']$/g, "").trim();
-  if (first === "") return d.fail("empty font-family");
-  // The generic and system keywords have no font of that name in React Native; they become the names it does know.
-  const alias: Record<string, string> = { "ui-monospace": "monospace", "ui-serif": "serif", "ui-sans-serif": "System", "ui-rounded": "System", "system-ui": "System", "-apple-system": "System", blinkmacsystemfont: "System" };
-  d.set("fontFamily", own(alias, first.toLowerCase()) ?? first);
+  const parts = splitTop(text, ",")
+    .map((p) => p.replace(/^["']|["']$/g, "").trim())
+    .filter((p) => p !== "");
+  const first = parts[0];
+  if (first === undefined) return d.fail("empty font-family");
+  // Generic/system-first stacks (`font-sans`, `font-mono`, `font-serif`) collapse to the single native alias.
+  const aliased = own(FONT_ALIASES, first.toLowerCase());
+  if (aliased !== undefined) {
+    d.set("fontFamily", aliased);
+    return;
+  }
+  // Custom font stack: preserve ordered non-generic fallback fonts (`"Inter", "IBM Plex Sans Arabic", sans-serif` -> `"Inter, IBM Plex Sans Arabic"`).
+  const custom: string[] = [];
+  for (const part of parts) {
+    if (GENERIC_FONTS.has(part.toLowerCase())) continue;
+    if (!custom.includes(part)) custom.push(part);
+  }
+  d.set("fontFamily", custom.length > 1 ? custom.join(", ") : (custom[0] ?? first));
 };
 handlers["line-height"] = (d, text) => {
   // `normal` is the font's own spacing: React Native's default, so the key is taken away.

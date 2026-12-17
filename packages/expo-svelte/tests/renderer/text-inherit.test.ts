@@ -4,7 +4,7 @@ import { DEFAULT_FONT_SIZE, TEXT_KEYS, fontSizeOf, hasTextKeys, inheritedStyle, 
 // The rules of text style that inherits (`fabric/text-inherit.ts`); the host tree they give is in html-elements.test.ts.
 
 test("what inherits is the text keys of CSS", () => {
-  expect([...TEXT_KEYS].sort()).toEqual(["color", "fontFamily", "fontSize", "fontStyle", "fontVariant", "fontWeight", "letterSpacing", "lineHeight", "textAlign", "textDecorationColor", "textDecorationLine", "textDecorationStyle", "textTransform"]);
+  expect([...TEXT_KEYS].sort()).toEqual(["color", "fontFamily", "fontSize", "fontStyle", "fontVariant", "fontWeight", "letterSpacing", "lineHeight", "textAlign", "textDecorationColor", "textDecorationLine", "textDecorationStyle", "textTransform", "writingDirection"]);
   expect(hasTextKeys({ padding: 4 })).toBe(false);
   expect(hasTextKeys([null, false, [{ margin: 1 }, { color: "red" }]])).toBe(true);
   expect(hasTextKeys({ fontRelative: { lineHeight: 1.5 } })).toBe(true);

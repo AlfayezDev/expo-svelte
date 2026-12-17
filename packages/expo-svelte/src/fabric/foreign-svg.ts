@@ -6,6 +6,8 @@
  * library's Fabric components are in `foreign-svg-kinds.ts`.
  */
 import { alignEnum, extract, extractBrush, extractOpacity, extractPolyPoints, extractProps, extractResponder, extractTransform, extractTransformSvgView, extractViewBox, idPattern, maskType, meetOrSliceTypes, propsAndStyles, units, withoutXY } from "./svg-library.js";
+import { mergeClass } from "../classes.ts";
+import { styleText } from "../html-style.ts";
 import { Platform, resolveAssetSource } from "./deps-rn.ts";
 import { flattenStyle, turboModule, type Commandable } from "./foreign.ts";
 import { setForeignText } from "./foreign-text.ts";
@@ -89,40 +91,81 @@ const HTML_SVG_ATTR_MAP: Readonly<Record<string, string>> = {
 const IGNORED_HTML_SVG_ATTRS: ReadonlySet<string> = new Set(["xmlns", "xmlns:xlink", "xml:space"]);
 
 function hasWebSvgAttr(props: Props): boolean {
+  if ("class" in props || typeof props.style === "string") return true;
   for (const key in props) {
     if (key.includes("-") || key.includes(":") || IGNORED_HTML_SVG_ATTRS.has(key)) return true;
   }
   return false;
 }
 
+function parseViewBoxAspect(viewBox: unknown): number | null {
+  if (typeof viewBox !== "string") return null;
+  const nums = viewBox.trim().split(/[\s,]+/).map(Number);
+  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return null;
+  const [, , w, h] = nums as [number, number, number, number];
+  return w > 0 && h > 0 ? w / h : null;
+}
+
+function parseSvgStyleStrings(style: unknown): unknown {
+  if (typeof style === "string") return styleText(style);
+  if (!Array.isArray(style)) return style;
+  let changed = false;
+  const next = style.map((item) => {
+    const parsed = parseSvgStyleStrings(item);
+    if (parsed !== item) changed = true;
+    return parsed;
+  });
+  return changed ? next : style;
+}
+
 /**
- * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, ...) into react-native-svg props.
- * On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height` (e.g. Tailwind `size-4`) overrides presentation
- * `width`/`height` attributes and `style.color` feeds `currentColor` via `color`, matching browser CSS precedence.
+ * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, `class`, dynamic string `style`, ...)
+ * into react-native-svg props. On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height`/`fill`/`stroke`/`strokeWidth`/`color`
+ * take precedence over HTML presentation attributes, and single-axis CSS sizing infers the missing axis from `viewBox`.
  */
 export function normalizeHtmlSvgProps(props: Props, isRoot = false): Props {
-  const needsKeyMap = hasWebSvgAttr(props);
   let out: Props = props;
-  if (needsKeyMap) {
-    out = {};
-    for (const key in props) {
+  if ("class" in out) out = mergeClass(out);
+  if (out.style !== undefined) {
+    const parsedStyle = parseSvgStyleStrings(out.style);
+    if (parsedStyle !== out.style) out = out === props ? { ...out, style: parsedStyle } : ((out.style = parsedStyle), out);
+  }
+  if (hasWebSvgAttr(out)) {
+    const mappedObj: Props = {};
+    for (const key in out) {
       if (IGNORED_HTML_SVG_ATTRS.has(key)) continue;
       const mapped = Object.hasOwn(HTML_SVG_ATTR_MAP, key) ? HTML_SVG_ATTR_MAP[key]! : key;
-      if (mapped !== key && props[mapped] !== undefined) continue;
-      out[mapped] = props[key];
+      if (mapped !== key && out[mapped] !== undefined) continue;
+      mappedObj[mapped] = out[key];
     }
+    out = mappedObj;
   }
-  if (!isRoot) return out;
   const flat = flattenStyle(out.style);
   if (!flat) return out;
-  const cssW = flat.width;
-  const cssH = flat.height;
-  const cssColor = flat.color;
-  if (cssW === undefined && cssH === undefined && cssColor === undefined) return out;
+  const cssW = isRoot ? flat.width : undefined;
+  const cssH = isRoot ? flat.height : undefined;
+  const cssColor = isRoot ? flat.color : undefined;
+  const cssFill = flat.fill;
+  const cssStroke = flat.stroke;
+  const cssStrokeWidth = flat.strokeWidth;
+  if (cssW === undefined && cssH === undefined && cssColor === undefined && cssFill === undefined && cssStroke === undefined && cssStrokeWidth === undefined) return out;
   const next: Props = out === props ? { ...props } : out;
-  if (cssW !== undefined) next.width = cssW;
-  if (cssH !== undefined) next.height = cssH;
-  if (cssColor !== undefined && (next.color === undefined || next.color === "currentColor")) next.color = cssColor;
+  if (isRoot) {
+    if (cssW !== undefined) next.width = cssW;
+    if (cssH !== undefined) next.height = cssH;
+    // Single-axis CSS sizing (`<svg width="24" height="24" viewBox="0 0 24 24" class="w-4">`): infer the unset axis from viewBox aspect ratio.
+    if (cssW !== undefined && cssH === undefined && typeof cssW === "number") {
+      const aspect = parseViewBoxAspect(next.viewBox);
+      if (aspect !== null) next.height = Math.round((cssW / aspect) * 1000) / 1000;
+    } else if (cssH !== undefined && cssW === undefined && typeof cssH === "number") {
+      const aspect = parseViewBoxAspect(next.viewBox);
+      if (aspect !== null) next.width = Math.round(cssH * aspect * 1000) / 1000;
+    }
+    if (cssColor !== undefined && (next.color === undefined || next.color === "currentColor")) next.color = cssColor;
+  }
+  if (cssFill !== undefined) next.fill = cssFill;
+  if (cssStroke !== undefined) next.stroke = cssStroke;
+  if (cssStrokeWidth !== undefined) next.strokeWidth = cssStrokeWidth;
   return next;
 }
 
@@ -276,6 +319,7 @@ export function filterNativeProps(props: Props): Props {
 
 /** `styles.svg` of `Svg.tsx`. */
 const defaultStyle = { backgroundColor: "transparent", borderWidth: 0 };
+const defaultSizedHtmlStyle = { backgroundColor: "transparent", borderWidth: 0, flex: 0 };
 
 // The filter primitives. `FilterPrimitive` has no `defaultProps` of its own, so the defaults are each class's.
 export const feBlendNativeProps = (props: Props): Props => {
@@ -305,17 +349,28 @@ export const feOffsetNativeProps = (props: Props): Props => {
 };
 export const feMergeNativeProps = (props: Props, ins: readonly (string | undefined)[]): Props => ({ ...extractFilter(props), ...extractFeMerge(ins) });
 
+function parseHtmlSvgDimension(dim: number | string): number | string {
+  if (typeof dim === "number") return dim;
+  const trimmed = dim.trim();
+  if (trimmed.endsWith("%")) return trimmed;
+  const n = Number(trimmed.endsWith("px") ? trimmed.slice(0, -2) : trimmed);
+  return Number.isFinite(n) ? n : dim;
+}
+
 /** The props of the `Svg` root and of the `G` inside it. The root's props are everything the caller gave (the library spreads them onto the native view), reshaped as `Svg.render` does. */
-export function svgNativeProps(given: Props): { root: Props; group: Props } {
+export function svgNativeProps(given: Props, html = false): { root: Props; group: Props } {
   const { style, opacity, viewBox, onLayout, preserveAspectRatio = "xMidYMid meet", ...extracted } = given;
-  const stylesAndProps = { ...(Array.isArray(style) ? Object.assign({}, ...style) : (style as object | undefined)), ...extracted } as Props;
+  const flatStyle = html ? flattenStyle(style) : (Array.isArray(style) ? Object.assign({}, ...style) : (style as object | undefined));
+  const stylesAndProps = { ...flatStyle, ...extracted } as Props;
   let { width, height } = stylesAndProps as { width?: number | string; height?: number | string };
   const { focusable, font, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeOpacity, strokeDasharray, strokeDashoffset, strokeLinecap, strokeLinejoin, strokeMiterlimit, position } = stylesAndProps;
   if (width === undefined && height === undefined && position !== "absolute") width = height = "100%";
 
   const props: Props = extracted;
   props.focusable = Boolean(focusable) && focusable !== "false";
-  const rootStyles: unknown[] = [defaultStyle];
+  const hasFixedSize = Boolean(width && height);
+  const baseStyle = html && hasFixedSize ? defaultSizedHtmlStyle : defaultStyle;
+  const rootStyles: unknown[] = [baseStyle];
   if (style) rootStyles.push(style);
 
   let override = false;
@@ -325,36 +380,58 @@ export function svgNativeProps(given: Props): { root: Props; group: Props } {
     override = true;
     overrideStyles.opacity = o;
   }
-  if (width && height) {
+  if (hasFixedSize) {
     override = true;
-    const w = parseInt(width as string, 10);
-    const h = parseInt(height as string, 10);
-    const doNotParseWidth = Number.isNaN(w) || (width as string)[(width as string).length - 1] === "%";
-    const doNotParseHeight = Number.isNaN(h) || (height as string)[(height as string).length - 1] === "%";
-    overrideStyles.width = doNotParseWidth ? width : w;
-    overrideStyles.height = doNotParseHeight ? height : h;
-    overrideStyles.flex = 0;
+    if (html) {
+      overrideStyles.width = parseHtmlSvgDimension(width as number | string);
+      overrideStyles.height = parseHtmlSvgDimension(height as number | string);
+    } else {
+      const w = parseInt(width as string, 10);
+      const h = parseInt(height as string, 10);
+      const doNotParseWidth = Number.isNaN(w) || (width as string)[(width as string).length - 1] === "%";
+      const doNotParseHeight = Number.isNaN(h) || (height as string)[(height as string).length - 1] === "%";
+      overrideStyles.width = doNotParseWidth ? width : w;
+      overrideStyles.height = doNotParseHeight ? height : h;
+      overrideStyles.flex = 0;
+    }
   }
   if (override) rootStyles.push(overrideStyles);
-  props.style = rootStyles.length > 1 ? rootStyles : defaultStyle;
+  props.style = rootStyles.length > 1 ? rootStyles : baseStyle;
   if (width != null) props.bbWidth = width;
   if (height != null) props.bbHeight = height;
   extractResponder(props, props, noTouchable);
 
   const gStyle: Props = Object.assign({}, flattenStyle(style));
-  if (gStyle.transform) {
+  const hasCssTransform = Boolean(gStyle.transform);
+  if (hasCssTransform) {
     // `props.style` already carries React Native `style.transform` (including CSS `rtl:rotate-180` / `scaleX`)
     // to the outer view (`EngineForeign` on Android, `RNSVGSvgView` on iOS). Strip it from `<G>` and do not
     // duplicate it onto `props.transform`, which would apply `rotate(180deg)` twice (`360deg = 0deg`) on Android.
     gStyle.transform = undefined;
   }
+  if (html) {
+    // The outer `RNSVGSvgView` already applies `opacity` and `color`; keeping them on `<G>` doubles opacity (`0.5 * 0.5 = 0.25`).
+    gStyle.opacity = undefined;
+    gStyle.color = undefined;
+  }
+  let groupTransform: unknown;
   if (given.transform !== undefined) {
-    props.transform = extractTransformSvgView({ ...props, transform: given.transform });
+    if (html && hasCssTransform) {
+      // Compose SVG `transform="..."` attr on `<G>` while preserving CSS `style.transform` (`rtl:rotate-180`) on the outer view.
+      groupTransform = given.transform;
+      delete props.transform;
+    } else {
+      props.transform = extractTransformSvgView({ ...props, transform: given.transform });
+    }
   }
   Object.assign(props, extractViewBox({ viewBox: viewBox as string | undefined, preserveAspectRatio: preserveAspectRatio as string }));
   return {
     root: props,
-    group: { style: gStyle, font, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeOpacity, strokeDasharray, strokeDashoffset, strokeLinecap, strokeLinejoin, strokeMiterlimit, onLayout },
+    group: {
+      style: gStyle,
+      ...(groupTransform !== undefined ? { transform: groupTransform } : null),
+      font, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeOpacity, strokeDasharray, strokeDashoffset, strokeLinecap, strokeLinejoin, strokeMiterlimit, onLayout,
+    },
   };
 }
 

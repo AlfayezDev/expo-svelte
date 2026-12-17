@@ -18,7 +18,7 @@
 /** The style keys that inherit: the ones of a CSS text that an element's descendants get from it. */
 export const TEXT_KEYS: ReadonlySet<string> = new Set([
   "color", "fontSize", "fontWeight", "fontFamily", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textTransform",
-  "textDecorationLine", "textDecorationColor", "textDecorationStyle", "fontVariant",
+  "textDecorationLine", "textDecorationColor", "textDecorationStyle", "fontVariant", "writingDirection",
 ]);
 
 /** The text style of an element and its ancestors: plain values, and the factors a font size is still to be multiplied by under `fontRelative`. */

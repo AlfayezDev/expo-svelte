@@ -339,7 +339,12 @@ void encodeParagraphRecord(Records &r, const ShadowView &view, const ParagraphAt
   r.batch.putInt(attrs.adjustsFontSizeToFit ? 1 : 0);
   r.batch.putFloat(static_cast<float>(attrs.minimumFontSize)); // NaN when unset; used as px like React Native does
   r.batch.putInt(vertical);
-  r.batch.putInt(view.layoutMetrics.layoutDirection == LayoutDirection::RightToLeft ? 1 : 0);
+  int32_t paraRtl = view.layoutMetrics.layoutDirection == LayoutDirection::RightToLeft ? 1 : 0;
+  if (pp.textAttributes.baseWritingDirection.has_value()) {
+    if (*pp.textAttributes.baseWritingDirection == WritingDirection::LeftToRight) paraRtl = 0;
+    else if (*pp.textAttributes.baseWritingDirection == WritingDirection::RightToLeft) paraRtl = 1;
+  }
+  r.batch.putInt(paraRtl);
 }
 
 } // namespace

@@ -27,6 +27,13 @@ function styleValue(key: string, value: unknown): StyleValue | undefined {
   }
   const em = EM.exec(text);
   if (em) return key === "lineHeight" || key === "letterSpacing" ? { relative: Number(em[1]) } : undefined;
+  if (key === "fontFamily") {
+    const families = text
+      .split(",")
+      .map((p) => p.trim().replace(/^["']|["']$/g, "").trim())
+      .filter((p) => p !== "");
+    if (families.length > 0) return { value: families.join(", ") };
+  }
   return PLAIN.test(text) ? { value: text } : undefined;
 }
 

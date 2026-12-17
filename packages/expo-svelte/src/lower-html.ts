@@ -687,9 +687,27 @@ export function lowerHtml(ast: Node, content: string, filename: string | undefin
     const generated: string[] = node.name === "svg" ? ["nativeHtml={true}"] : [];
     const click = handlerOf(node, "click");
     if (click) nativeHandler(click, "onPress");
-    for (const attribute of node.attributes as Node[]) if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+    const classDirectives: Node[] = [];
+    for (const attribute of node.attributes as Node[]) {
+      if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+      else if (attribute.type === "ClassDirective") classDirectives.push(attribute);
+    }
+    if (classDirectives.length > 0) {
+      const classParts: string[] = [];
+      const classAttr = attributeNamed(node, "class");
+      if (classAttr) {
+        classParts.push(valueSource(classAttr));
+        replaceNode(classAttr, "");
+      }
+      for (const dir of classDirectives) {
+        const expr = expressionSource(dir.expression);
+        classParts.push(`(${expr}) && ${JSON.stringify(dir.name)}`);
+        replaceNode(dir, "");
+      }
+      generated.push(`class={[${classParts.join(", ")}]}`);
+    }
     lowerStyle(node, "style", undefined, generated);
-    rejectDirectives(node);
+    rejectDirectives(node, (attribute) => attribute.type === "ClassDirective");
     warnUnhandled(node, ["click"]);
     asSvgComponent(node, exportName, generated);
   };
