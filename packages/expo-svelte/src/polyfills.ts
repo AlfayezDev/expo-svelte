@@ -57,6 +57,26 @@ for (const name of ["fetch", "Headers", "Request", "Response", "Blob", "File", "
   });
 }
 
+// `WebSocket`: Expo Svelte's zero-copy binary `SvelteWebSocket` (`websocket/`), lazily resolved on first read when the
+// native `SvelteWebSocket` module is linked, falling back to React Native's built-in `WebSocket` otherwise (`#167`).
+{
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  if (!previous || previous.configurable) {
+    const enumerable = previous?.enumerable ?? false;
+    const settle = (value: unknown): unknown => {
+      Object.defineProperty(globalThis, "WebSocket", { value, writable: true, configurable: true, enumerable });
+      return value;
+    };
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      enumerable,
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- required on the first read
+      get: () => settle((require("./websocket/install.ts") as typeof import("./websocket/install.ts")).resolveGlobal(previous)),
+      set: settle,
+    });
+  }
+}
+
 // `crypto` (react-native-quick-crypto), `localStorage` (MMKV) and `sessionStorage` (memory), each made when it is first read: the boot loads neither library, starts neither Nitro module
 // and creates no file (on Android their native libraries load after the start too, `DeferredLibraries.kt`). A platform or a library that has defined one of the names already keeps it.
 defineLazyGlobal(globalThis, "crypto", loadCrypto);
