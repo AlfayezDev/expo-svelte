@@ -284,7 +284,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-P5J57NUD.js");
+  const { buildNativeBundle } = await import("./hermes-5UXBFUAB.js");
   const result = await buildNativeBundle({
     root,
     platform,
@@ -294,6 +294,10 @@ async function exportNative(root, platform, options = {}) {
     runes: options.runes,
     async: options.async,
     css: options.css,
+    continuousCorners: options.continuousCorners,
+    lowerPackages: options.lowerPackages,
+    rasterizeSvgPackages: options.rasterizeSvgPackages,
+    rasterizeIconSize: options.rasterizeIconSize,
     report: options.report,
     keepJs: options.keepJs,
     resetCache: options.resetCache

@@ -1,0 +1,43 @@
+import type { Component } from "svelte";
+export type RasterIconNode = readonly (readonly [string, Readonly<Record<string, string | number>>])[];
+import type { Snippet } from "svelte";
+import { type ClassValue } from "../classes.js";
+interface Props {
+    /** Rasterized `@3x` white-on-transparent PNG asset handle (number from `AssetRegistry` or `{ uri, width, height }`). */
+    asset: unknown;
+    /** Original static SVG child geometry tuples for automatic `react-native-svg` fallback. */
+    iconNode: RasterIconNode;
+    name?: string;
+    viewBox?: string;
+    defaultWidth?: number;
+    defaultHeight?: number;
+    defaultFill?: string;
+    defaultStroke?: string;
+    defaultStrokeWidth?: number;
+    defaultStrokeLinecap?: string;
+    defaultStrokeLinejoin?: string;
+    size?: number | string;
+    width?: number | string;
+    height?: number | string;
+    color?: string;
+    stroke?: string;
+    fill?: string;
+    strokeWidth?: number | string;
+    "stroke-width"?: number | string;
+    strokeLinecap?: string;
+    "stroke-linecap"?: string;
+    strokeLinejoin?: string;
+    "stroke-linejoin"?: string;
+    absoluteStrokeWidth?: boolean;
+    class?: ClassValue;
+    style?: unknown;
+    onclick?: (event: unknown) => void;
+    onPress?: (event: unknown) => void;
+    animatedProps?: unknown;
+    ref?: unknown;
+    children?: Snippet;
+    [key: string]: unknown;
+}
+declare const RasterIcon: Component<Props, {}, "">;
+type RasterIcon = ReturnType<typeof RasterIcon>;
+export default RasterIcon;

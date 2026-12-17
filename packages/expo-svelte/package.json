@@ -27,6 +27,11 @@
       "types": "./dist/types/core.d.ts",
       "default": "./src/core.ts"
     },
+    "./universal": {
+      "expo-svelte-source": "./src/universal.ts",
+      "types": "./dist/types/universal.d.ts",
+      "default": "./src/universal.ts"
+    },
     "./app": {
       "expo-svelte-source": "./src/app.ts",
       "types": "./dist/types/app.d.ts",

@@ -9,6 +9,12 @@ export type LowerOptions = {
      * web build) never does, since a file must still mean HTML there.
      */
     html?: boolean;
+    /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true` when `<style>` parses cleanly). */
+    scopedStyles?: boolean;
+    /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks (`#163`). */
+    prefixCss?: string;
+    /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
+    continuousCorners?: boolean;
 };
 /**
  * Rewrites `<View>`, `<Text>`, ... imported from "expo-svelte" into their host tags.
@@ -23,6 +29,8 @@ export type Lowering = {
         line: number;
         column: number;
     };
+    /** True when a compiled scoped `<style>` block referenced `var(--...)` (so dev HMR recompiles on global `.css` edits). */
+    usesThemeVars?: boolean;
 };
 /**
  * [lowerPrimitives] with the way back: `original` takes a position in the lowered text (where Svelte reports an error, on the lowered tag's name and the `nativeClass={...}` that took the

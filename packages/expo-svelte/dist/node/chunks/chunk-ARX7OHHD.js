@@ -6,7 +6,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-IMO6SELW.js";
+} from "./chunk-QTZBILVX.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -108,10 +108,13 @@ async function buildNativeBundle(input) {
     ...input,
     root: rootDir,
     css: input.css ?? userConfig.css,
+    continuousCorners: input.continuousCorners ?? userConfig.continuousCorners,
     runes: input.runes ?? userConfig.runes,
     async: input.async ?? userConfig.async,
     variant: input.variant ?? userConfig.variant,
     lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
+    rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
+    rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
     stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
     stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
     stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,

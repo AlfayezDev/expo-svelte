@@ -6,9 +6,38 @@
  * A class has one or more rules. A rule applies when its condition holds (`when`), and the style of a class list is the rules of
  * all its classes that apply, merged in `order` (the cascade: a later rule wins), then `dynamic` resolved against the device.
  */
-/** A value a style key takes in React Native: a number (dp), a string (a colour, a percentage, a keyword), or a transform/shadow list. */
-export type StyleValue = string | number | readonly Record<string, string | number>[];
-/** A value only the device knows: an inset of the safe area, or a share of the window, each times `scale` plus `add` (dp). */
+/** Serialized parametrized CSS timing function hydrated at runtime into a Reanimated-compatible easing object with `.normalize()`. */
+export type CssEasingSpec = {
+    readonly __easing: "cubicBezier";
+    readonly x1: number;
+    readonly y1: number;
+    readonly x2: number;
+    readonly y2: number;
+} | {
+    readonly __easing: "steps";
+    readonly stepsNumber: number;
+    readonly modifier: "jump-start" | "jump-end" | "jump-none" | "jump-both" | "start" | "end";
+} | {
+    readonly __easing: "linear";
+    readonly points: readonly (number | readonly [number, string])[];
+};
+export type KeyframePropValue = string | number | CssEasingSpec | readonly (string | number | CssEasingSpec | Record<string, string | number>)[];
+export type KeyframeBlock = Record<string, KeyframePropValue>;
+export type KeyframeMap = Record<string, KeyframeBlock>;
+/** A resolved CSS custom property value exported for JS and Reanimated worklets (`#158`). */
+export type CssVarValue = string | number | DynamicValue;
+/** Pre-resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties. */
+export type CssVarTable = {
+    light: Record<string, CssVarValue>;
+    dark?: Record<string, CssVarValue>;
+    lang?: Record<string, {
+        light?: Record<string, CssVarValue>;
+        dark?: Record<string, CssVarValue>;
+    }>;
+};
+/** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword/keyframe ref), a list, or an easing descriptor. */
+export type StyleValue = KeyframePropValue | KeyframeMap | readonly (KeyframePropValue | KeyframeMap)[];
+/** A value only the device knows: an inset of the safe area, a share of the window, a physical hairline multiple, a linear sum of device terms, or a min/max/clamp tree. */
 export type DynamicValue = {
     inset: "top" | "right" | "bottom" | "left";
     scale?: number;
@@ -17,8 +46,27 @@ export type DynamicValue = {
     window: "width" | "height";
     scale: number;
     add?: number;
+} | {
+    hairline: number;
+    add?: number;
+} | {
+    px: number;
+} | {
+    terms: readonly DynamicValue[];
+    add?: number;
+} | {
+    op: "min" | "max" | "clamp";
+    args: readonly DynamicValue[];
 };
 export type InteractiveState = "active" | "disabled" | "focus";
+/** Own-element `[aria-*]` or `[data-*]` attribute predicate (zero tree walk: evaluated directly on the element's own attributes). */
+export type AttrPredicate = {
+    name: string;
+    /** Expected value (`[aria-expanded="true"]`, `[data-state="open"]`); omitted for presence (`[data-active]`). */
+    value?: string;
+    /** True for `:not([aria-...])` / `:not([data-...])`. */
+    negated?: true;
+};
 export type ClassCondition = {
     /** The system's appearance (`prefers-color-scheme`, Tailwind's `dark:`, or class-based `.dark`). */
     scheme?: "light" | "dark";
@@ -29,8 +77,16 @@ export type ClassCondition = {
     platform?: "ios" | "android";
     /** The live layout direction (`rtl:` / `ltr:` variants or `[dir="rtl"]` selectors), reactive to `direction.current`. */
     dir?: "ltr" | "rtl";
+    /** System reduced-motion preference (`motion-reduce:` → `true`, `motion-safe:` → `false`), reactive to `AccessibilityInfo`. */
+    reducedMotion?: boolean;
+    /** Active BCP-47 language prefix (`:root[lang="ar"]`, `:lang(ar)`), reactive to `lang.current`. */
+    lang?: string;
     /** Interactive element state (`active:`, `disabled:`, `focus:` / `focus-visible:`). */
     state?: InteractiveState;
+    /** Negated interactive states (`not-disabled:`, `not-active:`, `not-focus:`). */
+    notStates?: readonly InteractiveState[];
+    /** Own-element `aria-*` / `data-*` attribute predicates (`aria-invalid:*`, `data-[state=open]:*`, `not-aria-*`, `not-data-*`). */
+    attrs?: readonly AttrPredicate[];
 };
 export type ClassRule = {
     /** Position in the cascade, unique across the table: layer first (theme < base < components < utilities < unlayered), then the CSS order. */
@@ -55,10 +111,18 @@ export type ClassRule = {
  * `translate-x-2 rotate-45` keeps both. Values: dp for the translations, a CSS angle string (`"45deg"`) for the rotations, numbers for scales.
  */
 export declare const TRANSFORM_KEYS: readonly ["transform:translateX", "transform:translateY", "transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY"];
+/** Internal Tailwind v4 ring composition slots merged alongside `boxShadow` in `css/runtime.ts`. */
+export declare const RING_KEYS: readonly ["ring:width", "ring:color", "ring:inset", "ring:offsetWidth", "ring:offsetColor"];
 export type ClassTable = {
     version: 1;
     /** By class name as written in markup (`p-4`, `md:p-10`, `bg-sky-500/50`, `card`): unescaped. */
     classes: Record<string, readonly ClassRule[]>;
+    /** Deduplicated `@keyframes` definitions referenced by `animationName: "@kf:<name>"`. Absent when empty. */
+    keyframes?: Record<string, KeyframeMap>;
+    /** Resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties (`cssVar` / `cssVarShared`). Absent when empty. */
+    vars?: CssVarTable;
+    /** Optional `@font-face` `unicode-range` specs keyed by font-family name for script-based multi-font fallbacks (`#160`). Absent when empty. */
+    fontRanges?: Record<string, string>;
     /**
      * The classes the source mentions that the converter could not express (`hover:bg-sky-600`, `grid`, `transition`), each with a one-line reason; they are
      * not in `classes`. The runtime reads it when a class that has no rules is used, so the warning says why. Absent when there are none.

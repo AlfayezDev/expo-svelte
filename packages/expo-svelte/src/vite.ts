@@ -2,9 +2,9 @@
 // `mobile` of `$app/env` (kit/modules.d.ts): an app's type check reaches the declaration through the plugin its `vite.config.ts` imports.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./kit/modules.d.ts" />
-import fs, { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { PluginOption, ResolvedConfig } from "vite";
+import fs, { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import type { Plugin, PluginOption, ResolvedConfig } from "vite";
 import { exportNative, syncNative } from "./build.ts";
 import { withWebAsync, withWebRunes } from "./compile-options.ts";
 import { mobileFlag } from "./web-env.ts";
@@ -31,7 +31,74 @@ async function loadSvelteKit(): Promise<typeof sveltekit> {
  * and an import of `./createMMKV` finds it first. It is what lets `expo-svelte/mmkv` build for the web: react-native-mmkv's `createMMKV` is native (Nitro, and an import of
  * `react-native`, which Vite cannot parse) unless its `createMMKV.web.js` is the file found, and that one keeps its data in the browser's `localStorage`.
  */
-const webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+const webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.svelte", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".svelte", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+
+const WEB_COMPOUND_SVELTE_RE = /\.svelte\.[cm]?[jt]s$/;
+
+function splitWebExt(filePath: string): { stem: string; ext: string } {
+  const match = WEB_COMPOUND_SVELTE_RE.exec(filePath);
+  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
+  const ext = extname(filePath);
+  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
+}
+
+function isExactWebFile(candidate: string, dirCache: Map<string, Set<string> | null>): boolean {
+  const dir = dirname(candidate);
+  const name = basename(candidate);
+  let entries = dirCache.get(dir);
+  if (entries === undefined) {
+    try {
+      entries = new Set(readdirSync(dir));
+    } catch {
+      entries = null;
+    }
+    dirCache.set(dir, entries);
+  }
+  if (!entries || !entries.has(name)) return false;
+  try {
+    return statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Upgrades an absolute resolved file path (`foo.ts`, `foo.svelte.ts`, `foo.svelte`, `foo.js`) to its `.web.*`
+ * sibling when one exists on disk (e.g. `src/index.ts` -> `src/index.web.ts`, `src/components/List.svelte` -> `src/components/List.web.svelte`).
+ * Guards against self-loops when `importer` is itself the `.web.*` sibling.
+ */
+export function upgradeToWebVariant(
+  rawPath: string,
+  importer: string | undefined,
+  dirCache: Map<string, Set<string> | null> = new Map(),
+): string | undefined {
+  if (!rawPath || rawPath.startsWith("\0")) return undefined;
+  const qIdx = rawPath.indexOf("?");
+  const clean = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
+  const query = qIdx >= 0 ? rawPath.slice(qIdx) : "";
+  if (!isAbsolute(clean)) return undefined;
+
+  const { stem, ext } = splitWebExt(clean);
+  if (!ext || stem.endsWith(".web")) return undefined;
+  const importerClean = importer ? (importer.split("?")[0] ?? importer) : "";
+
+  let candidates: string[];
+  if (ext === ".svelte") {
+    candidates = [`${stem}.web.svelte`];
+  } else if (ext === ".svelte.ts" || ext === ".svelte.js") {
+    candidates = [`${stem}.web${ext}`, `${stem}.web.svelte.ts`, `${stem}.web.svelte.js`, `${stem}.web.ts`, `${stem}.web.js`];
+  } else if (ext === ".ts" || ext === ".mts" || ext === ".js" || ext === ".mjs" || ext === ".tsx" || ext === ".jsx") {
+    candidates = [`${stem}.web${ext}`, `${stem}.web.svelte.ts`, `${stem}.web.ts`, `${stem}.web.mjs`, `${stem}.web.js`, `${stem}.web.tsx`, `${stem}.web.jsx`];
+  } else {
+    return undefined;
+  }
+
+  for (const candidate of candidates) {
+    if (candidate === importerClean) continue;
+    if (isExactWebFile(candidate, dirCache)) return `${candidate}${query}`;
+  }
+  return undefined;
+}
 
 /** True when the app's `vite.config.*` already invokes `sveltekit(...)` directly (peer-plugin style: `[tailwindcss(), sveltekit(), expoSvelte()]`). */
 function viteConfigCallsSvelteKit(cwd: string): boolean {
@@ -176,16 +243,39 @@ export function patchSvelteKitWarningPreprocessor(plugins: ResolvedConfig["plugi
 
 export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
   installKitMobileRouteFilter();
-  const webCompatPlugin = {
+  const webDirCache = new Map<string, Set<string> | null>();
+  let hasSvelteKitPlugin = false;
+  const webCompatPlugin: Plugin & { _expoSvelteOptions: ExpoSvelteViteOptions } = {
     name: "expo-svelte:web",
     /** Exposed so `expo-svelte dev`/`build`/`bundle` read `expoSvelte({ css, runes, async, variant })` directly from `vite.config.*`. */
     _expoSvelteOptions: options,
     config: () => ({
-      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      ssr: { noExternal: ["expo-svelte", /^expo-svelte\//] },
+      optimizeDeps: {
+        exclude: ["expo-svelte"],
+        entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"],
+      },
       resolve: { extensions: webExtensions },
     }),
     configResolved(config: ResolvedConfig) {
       patchSvelteKitWarningPreprocessor(config.plugins);
+      hasSvelteKitPlugin = config.plugins.some((plugin) => plugin.name.startsWith("vite-plugin-sveltekit"));
+    },
+    async resolveId(source, importer, resolveOpts) {
+      if (source.startsWith("\0") || source.startsWith("virtual:")) return null;
+      const resolved = await this.resolve(source, importer, { ...resolveOpts, skipSelf: true });
+      if (!resolved || resolved.external) return null;
+      const upgraded = upgradeToWebVariant(resolved.id, importer, webDirCache);
+      if (upgraded) return { id: upgraded, external: false };
+      return null;
+    },
+    load(id) {
+      if (!hasSvelteKitPlugin) return null;
+      const clean = (id.split("?")[0] ?? id).replaceAll("\\", "/");
+      if (clean.endsWith("/expo-svelte/src/web-kit-nav.ts")) {
+        return `export { goto as kitGoto, preloadCode as kitPreloadCode } from "$app/navigation";\n`;
+      }
+      return null;
     },
   };
 

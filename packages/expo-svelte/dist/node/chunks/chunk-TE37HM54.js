@@ -1,15 +1,222 @@
 import {
+  RING_KEYS,
   TRANSFORM_KEYS,
+  convertCss,
   convertDeclaration,
   emptyResult,
-  parseCss
-} from "./chunk-7MPEBOUX.js";
+  parseCss,
+  splitTop
+} from "./chunk-MAX3QD74.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
 
-// src/css/inline.ts
+// src/css/scoped.ts
+function scopeHash(input) {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `s${(h >>> 0).toString(36)}`;
+}
+var ELEMENT_TAG_PREFIX_RE = /^([a-z][a-z0-9]*)((?::(?:active|disabled|focus|focus-visible|placeholder|dir\([^)]*\)|lang\([^)]*\)|not\([^)]*\))|\[[^\]]+\])*)$/i;
+var SPECIAL_RUNTIME_KEYS = /* @__PURE__ */ new Set([
+  "visibility",
+  "fontFamily",
+  "transitionProperty",
+  "transitionDuration",
+  "transitionTimingFunction",
+  "transitionDelay",
+  "transitionBehavior",
+  "animationName",
+  "animationDuration",
+  "animationDelay",
+  "animationTimingFunction",
+  "animationIterationCount",
+  "animationDirection",
+  "animationFillMode",
+  "animationPlayState",
+  ...RING_KEYS
+]);
 var TRANSFORM_PREFIX = "transform:";
+function preprocessScopedCss(rawCss, elementTags) {
+  const css = rawCss.replace(/:global\(\s*([^()]+(?:\([^()]*\)[^()]*)*)\s*\)/g, "$1");
+  let out = "";
+  let i = 0;
+  const len = css.length;
+  const skipComment = () => {
+    const start = i;
+    i += 2;
+    while (i + 1 < len && !(css[i] === "*" && css[i + 1] === "/")) i++;
+    i = Math.min(len, i + 2);
+    return css.slice(start, i);
+  };
+  const skipString = () => {
+    const start = i;
+    const q = css[i];
+    i++;
+    while (i < len) {
+      if (css[i] === "\\") i += 2;
+      else if (css[i] === q) {
+        i++;
+        break;
+      } else i++;
+    }
+    return css.slice(start, i);
+  };
+  const rewriteSelectorList = (rawSel) => {
+    return splitTop(rawSel, ",").map((part) => {
+      const trimmed = part.trim();
+      if (trimmed === "" || trimmed.startsWith(":root") || trimmed.startsWith(":host") || trimmed.startsWith("html") || trimmed.startsWith("from") || trimmed.startsWith("to") || /^\d/.test(trimmed)) {
+        return part;
+      }
+      const ancestorMatch = /^((?:\.(?:dark|light)|\[(?:dir|data-theme|lang)[^\]]*\]|:root(?:\.(?:dark|light)|\[[^\]]*\])*|:lang\([^)]+\))\s+)(.+)$/i.exec(trimmed);
+      const prefix = ancestorMatch ? ancestorMatch[1] : "";
+      const target = ancestorMatch ? ancestorMatch[2].trim() : trimmed;
+      if (target.startsWith(".") || target.startsWith(":") || target.startsWith("[") || target.startsWith("&") || target.startsWith("#")) return part;
+      const tagMatch = ELEMENT_TAG_PREFIX_RE.exec(target);
+      if (!tagMatch) return part;
+      const tag = tagMatch[1].toLowerCase();
+      const suffix = tagMatch[2] ?? "";
+      if (tag === "html" || tag === "body" || tag === "from" || tag === "to") return part;
+      elementTags.add(tag);
+      return `${prefix}.__el_${tag}${suffix}`;
+    }).join(", ");
+  };
+  const stack = [];
+  let buf = "";
+  const flushBuf = () => {
+    out += buf;
+    buf = "";
+  };
+  while (i < len) {
+    const ch = css[i];
+    if (ch === "/" && css[i + 1] === "*") {
+      buf += skipComment();
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      buf += skipString();
+      continue;
+    }
+    if (ch === "{") {
+      const header = buf.trim();
+      const top = stack[stack.length - 1];
+      if (header.startsWith("@")) {
+        const atName = /^@([a-z-]+)/i.exec(header)?.[1]?.toLowerCase() ?? "";
+        stack.push(atName === "keyframes" || atName === "-webkit-keyframes" ? "kf" : "at");
+        flushBuf();
+      } else if (top === "kf" || top === "rule") {
+        stack.push("rule");
+        flushBuf();
+      } else {
+        out += buf.replace(header, rewriteSelectorList(header));
+        buf = "";
+        stack.push("rule");
+      }
+      out += "{";
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      flushBuf();
+      stack.pop();
+      out += "}";
+      i++;
+      continue;
+    }
+    if (ch === ";") {
+      buf += ";";
+      flushBuf();
+      i++;
+      continue;
+    }
+    buf += ch;
+    i++;
+  }
+  flushBuf();
+  return out;
+}
+function tryBuildStaticStyle(rules) {
+  if (rules.length === 0) return null;
+  const merged = {};
+  for (const rule of rules) {
+    if (rule.when !== void 0 || rule.dynamic !== void 0 || rule.fontRelative !== void 0) return null;
+    for (const [key, val] of Object.entries(rule.style)) {
+      if (SPECIAL_RUNTIME_KEYS.has(key)) return null;
+      if (val === null) delete merged[key];
+      else if (val !== void 0) merged[key] = val;
+    }
+  }
+  const transforms = [];
+  for (const key of TRANSFORM_KEYS) {
+    if (!(key in merged)) continue;
+    transforms.push({ [key.slice(TRANSFORM_PREFIX.length)]: merged[key] });
+    delete merged[key];
+  }
+  if (transforms.length > 0) {
+    const existing = Array.isArray(merged.transform) ? merged.transform : [];
+    merged.transform = [...transforms, ...existing];
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+function namespaceRuleKeyframes(rules, scopeId, localKeyframes) {
+  if (!localKeyframes) return [...rules];
+  return rules.map((rule) => {
+    const anim = rule.style.animationName;
+    if (anim === void 0) return rule;
+    const rewrite = (v) => {
+      if (typeof v === "string" && v.startsWith("@kf:") && Object.hasOwn(localKeyframes, v.slice(4))) {
+        return `@kf:${scopeId}:${v.slice(4)}`;
+      }
+      if (Array.isArray(v)) {
+        return v.map((item) => typeof item === "string" && item.startsWith("@kf:") && Object.hasOwn(localKeyframes, item.slice(4)) ? `@kf:${scopeId}:${item.slice(4)}` : item);
+      }
+      return v;
+    };
+    const nextAnim = rewrite(anim);
+    if (nextAnim === anim) return rule;
+    return { ...rule, style: { ...rule.style, animationName: nextAnim } };
+  });
+}
+function compileScopedStyle(rawCss, filename, options = {}) {
+  const scopeId = scopeHash(`${filename}\0${rawCss}`);
+  const elementTags = /* @__PURE__ */ new Set();
+  const processed = preprocessScopedCss(rawCss, elementTags);
+  const usesVars = /\bvar\(\s*--/.test(rawCss);
+  const { table: table2, unsupported } = convertCss(processed, {
+    remPx: options.remPx,
+    continuousCorners: options.continuousCorners,
+    prefixCss: options.prefixCss,
+    skipVars: true
+  });
+  const staticStyles = {};
+  const dynamicClasses = {};
+  const elementClasses = {};
+  const classNames = /* @__PURE__ */ new Set();
+  for (const [name, rules] of Object.entries(table2.classes)) {
+    const isElement = name.startsWith("__el_") && elementTags.has(name.slice(5));
+    if (isElement) elementClasses[name.slice(5)] = name;
+    else classNames.add(name);
+    const staticStyle = tryBuildStaticStyle(rules);
+    if (staticStyle !== null) {
+      staticStyles[name] = staticStyle;
+    } else {
+      dynamicClasses[name] = namespaceRuleKeyframes(rules, scopeId, table2.keyframes);
+    }
+  }
+  const hasDynamic = Object.keys(dynamicClasses).length > 0;
+  const dynamicTable = hasDynamic ? {
+    version: 1,
+    classes: dynamicClasses,
+    ...table2.keyframes !== void 0 ? { keyframes: table2.keyframes } : {}
+  } : void 0;
+  return { scopeId, staticStyles, dynamicTable, elementClasses, classNames, unsupported, usesVars };
+}
+
+// src/css/inline.ts
+var TRANSFORM_PREFIX2 = "transform:";
 function convertInlineStyle(text) {
   const out = emptyResult();
   const problems = [];
@@ -31,7 +238,7 @@ function convertInlineStyle(text) {
   const transform = [];
   for (const key of TRANSFORM_KEYS) {
     if (!(key in style)) continue;
-    transform.push({ [key.slice(TRANSFORM_PREFIX.length)]: style[key] });
+    transform.push({ [key.slice(TRANSFORM_PREFIX2.length)]: style[key] });
     delete style[key];
   }
   if (transform.length > 0) style.transform = [...transform, ...Array.isArray(style.transform) ? style.transform : []];
@@ -633,9 +840,27 @@ function lowerHtml(ast, content, filename, warn = () => {
     const generated = node.name === "svg" ? ["nativeHtml={true}"] : [];
     const click = handlerOf(node, "click");
     if (click) nativeHandler(click, "onPress");
-    for (const attribute of node.attributes) if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+    const classDirectives = [];
+    for (const attribute of node.attributes) {
+      if (attribute.type === "BindDirective" && attribute.name === "this") thisAsRef(attribute);
+      else if (attribute.type === "ClassDirective") classDirectives.push(attribute);
+    }
+    if (classDirectives.length > 0) {
+      const classParts = [];
+      const classAttr = attributeNamed(node, "class");
+      if (classAttr) {
+        classParts.push(valueSource(classAttr));
+        replaceNode(classAttr, "");
+      }
+      for (const dir of classDirectives) {
+        const expr = expressionSource(dir.expression);
+        classParts.push(`(${expr}) && ${JSON.stringify(dir.name)}`);
+        replaceNode(dir, "");
+      }
+      generated.push(`class={[${classParts.join(", ")}]}`);
+    }
     lowerStyle(node, "style", void 0, generated);
-    rejectDirectives(node);
+    rejectDirectives(node, (attribute) => attribute.type === "ClassDirective");
     warnUnhandled(node, ["click"]);
     asSvgComponent(node, exportName, generated);
   };
@@ -827,7 +1052,14 @@ var RENDERER = `${PACKAGE2}/renderer`;
 var SPREAD_HELPER = "__expoSvelteSpread";
 var VALUE_HELPER2 = "__expoSvelteValue";
 var CLASS_HELPER = "__expoSvelteClass";
-var HELPER_EXPORTS = { [SPREAD_HELPER]: "hostSpread", [VALUE_HELPER2]: "hostValue", [CLASS_HELPER]: "hostClass", ...HTML_HELPER_EXPORTS };
+var SCOPED_CLASS_HELPER = "__expoSvelteScopedClass";
+var HELPER_EXPORTS = {
+  [SPREAD_HELPER]: "hostSpread",
+  [VALUE_HELPER2]: "hostValue",
+  [CLASS_HELPER]: "hostClass",
+  [SCOPED_CLASS_HELPER]: "hostScopedClass",
+  ...HTML_HELPER_EXPORTS
+};
 var LOWERED_TAGS = {
   View: "native-view",
   Text: "native-text",
@@ -944,9 +1176,16 @@ function walk(value, visit) {
 function lowerPrimitives(content, options = {}) {
   return lowerWithMap(content, options).code;
 }
+function staticClassLiteral(attribute) {
+  if (attribute.value === true || !Array.isArray(attribute.value)) return void 0;
+  const parts = attribute.value;
+  if (!parts.every((part) => part.type === "Text")) return void 0;
+  return parts.map((part) => part.data).join("");
+}
 function lowerWithMap(content, options = {}) {
   const unchanged = () => ({ code: content, original: (line, column) => ({ line, column }) });
-  if (!content.includes(PACKAGE2) && !(options.html && mayHaveHtml(content))) return unchanged();
+  const hasStyleTag = options.scopedStyles !== false && content.includes("<style");
+  if (!content.includes(PACKAGE2) && !(options.html && mayHaveHtml(content)) && !hasStyleTag) return unchanged();
   let ast;
   try {
     ast = parse(content, { modern: true, filename: options.filename });
@@ -961,10 +1200,34 @@ function lowerWithMap(content, options = {}) {
   collectUiBindings(ast.module?.content, uiBindings);
   collectUiBindings(ast.instance?.content, uiBindings);
   const warn = options.warn ?? ((message) => console.warn(message));
+  const rawStyleText = hasStyleTag && typeof ast.css?.content?.styles === "string" ? ast.css.content.styles : "";
+  let scoped;
+  if (rawStyleText.trim() !== "") {
+    scoped = compileScopedStyle(rawStyleText, options.filename ?? "component.svelte", {
+      prefixCss: options.prefixCss,
+      continuousCorners: options.continuousCorners
+    });
+    for (const u of scoped.unsupported) {
+      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
+    }
+  }
   const html = options.html ? lowerHtml(ast, content, options.filename, warn) : void 0;
-  if (!locals.size && !html?.elements.size && !html?.edits.length) return unchanged();
+  if (!locals.size && !html?.elements.size && !html?.edits.length && !scoped) return unchanged();
   const edits = html ? [...html.edits] : [];
+  if (scoped && ast.css) {
+    const styleLines = content.slice(ast.css.start, ast.css.end).split("\n").length - 1;
+    edits.push({ start: ast.css.start, end: ast.css.end, text: "\n".repeat(styleLines) });
+  }
   const helpers = new Set(html?.helpers);
+  const scopedStaticUsed = /* @__PURE__ */ new Set();
+  const scopedDynamicNames = {};
+  if (scoped?.dynamicTable) {
+    for (const key of Object.keys(scoped.dynamicTable.classes)) scopedDynamicNames[key] = 1;
+  }
+  let needsStaticMap = false;
+  let needsDynamicNameMap = false;
+  const hasScopedRules = scoped !== void 0 && (Object.keys(scoped.staticStyles).length > 0 || scoped.dynamicTable !== void 0);
+  const overlapsEdit = (start, end) => edits.some((e) => e.start < end && e.end > start);
   const wrap = (expression, helper) => {
     helpers.add(helper);
     edits.push({ start: expression.start, end: expression.start, text: `${helper}(` }, { start: expression.end, end: expression.end, text: ")" });
@@ -975,7 +1238,44 @@ function lowerWithMap(content, options = {}) {
     seen.add(node);
     const lowered = node.type === "RegularElement" ? html?.elements.get(node) : void 0;
     const primitive = lowered ? void 0 : locals.get(node.name);
-    if (node.type === "RegularElement" ? !lowered : !primitive || mustStayComponent(node, primitive)) return;
+    const elKey = hasScopedRules && node.type === "RegularElement" ? scoped.elementClasses[node.name] : void 0;
+    if (node.type === "RegularElement" ? !lowered : !primitive || mustStayComponent(node, primitive)) {
+      if (hasScopedRules && scoped) {
+        const classAttr = node.attributes.find((a) => a.type === "Attribute" && a.name === "class");
+        const staticLit = classAttr && !overlapsEdit(classAttr.start, classAttr.end) ? staticClassLiteral(classAttr) : void 0;
+        if (staticLit !== void 0 || elKey !== void 0 && !classAttr) {
+          const tokens = staticLit ? staticLit.trim().split(/\s+/).filter(Boolean) : [];
+          let touched = false;
+          const rewritten = [];
+          if (elKey !== void 0) {
+            if (Object.hasOwn(scoped.staticStyles, elKey)) {
+              scoped.dynamicTable ??= { version: 1, classes: {} };
+              scoped.dynamicTable.classes[elKey] = [{ order: 1, style: scoped.staticStyles[elKey] }];
+            }
+            rewritten.push(`__sc:${scoped.scopeId}:${elKey}`);
+            touched = true;
+          }
+          for (const tok of tokens) {
+            if (Object.hasOwn(scoped.staticStyles, tok)) {
+              scoped.dynamicTable ??= { version: 1, classes: {} };
+              scoped.dynamicTable.classes[tok] = [{ order: 1, style: scoped.staticStyles[tok] }];
+              rewritten.push(`__sc:${scoped.scopeId}:${tok}`);
+              touched = true;
+            } else if (Object.hasOwn(scopedDynamicNames, tok)) {
+              rewritten.push(`__sc:${scoped.scopeId}:${tok}`);
+              touched = true;
+            } else {
+              rewritten.push(tok);
+            }
+          }
+          if (touched) {
+            if (classAttr) edits.push({ start: classAttr.start, end: classAttr.end, text: `class=${JSON.stringify(rewritten.join(" "))}` });
+            else edits.push({ start: node.start + 1 + node.name.length, end: node.start + 1 + node.name.length, text: ` class=${JSON.stringify(rewritten.join(" "))}` });
+          }
+        }
+      }
+      return;
+    }
     const tag = lowered?.tag ?? LOWERED_TAGS[primitive];
     const spreadHelper = lowered ? lowered.spreadHelper : SPREAD_HELPER;
     const classHelper = lowered ? HTML_CLASS_HELPER : CLASS_HELPER;
@@ -983,23 +1283,87 @@ function lowerWithMap(content, options = {}) {
     const classes = node.attributes.filter((attribute) => attribute.type === "Attribute" && attribute.name === "class" || attribute.type === "ClassDirective");
     const directives = classes.filter((attribute) => attribute.type === "ClassDirective");
     const toggles = directives.length === 0 ? void 0 : `{ ${directives.map((directive) => `${JSON.stringify(directive.name)}: ${oneLine(content.slice(directive.expression.start, directive.expression.end))}`).join(", ")} }`;
+    let extraElementClassAttr = "";
+    if (classes.length === 0 && elKey !== void 0 && scoped) {
+      if (Object.hasOwn(scoped.staticStyles, elKey)) {
+        scopedStaticUsed.add(elKey);
+        needsStaticMap = true;
+        extraElementClassAttr = ` nativeClass={__es_ss[${JSON.stringify(elKey)}]}`;
+      } else {
+        helpers.add(classHelper);
+        extraElementClassAttr = ` nativeClass={${classHelper}(${JSON.stringify(`__sc:${scoped.scopeId}:${elKey}`)})}`;
+      }
+    }
     if (classes.length > 0) {
       const own = classes.find((attribute) => attribute.type === "Attribute");
       const parts = [...own ? [classExpression(content, own)] : [], ...toggles ? [toggles] : []];
       const style = lowered ? void 0 : node.attributes.find((attribute) => attribute.type === "Attribute" && attribute.name === "style" && attribute.value !== true && !Array.isArray(attribute.value));
       const copy = style === void 0 ? void 0 : repeatableSource(content, style.value.expression);
       const styleArgument = copy === void 0 ? "" : `, ${copy}`;
-      const written = `nativeClass={${classHelper}(${parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`}${styleArgument})}`;
+      let written;
+      let prefixLen;
+      const staticLit = hasScopedRules && scoped && !spreads && directives.length === 0 && own ? staticClassLiteral(own) : void 0;
+      if (hasScopedRules && scoped && staticLit !== void 0) {
+        const tokens = staticLit.trim().split(/\s+/).filter(Boolean);
+        const globalOrDyn = [];
+        const staticRefs = [];
+        let elStaticRef;
+        if (elKey !== void 0) {
+          if (Object.hasOwn(scoped.staticStyles, elKey)) {
+            scopedStaticUsed.add(elKey);
+            needsStaticMap = true;
+            elStaticRef = `__es_ss[${JSON.stringify(elKey)}]`;
+          } else {
+            globalOrDyn.push(`__sc:${scoped.scopeId}:${elKey}`);
+          }
+        }
+        for (const tok of tokens) {
+          if (Object.hasOwn(scoped.staticStyles, tok)) {
+            scopedStaticUsed.add(tok);
+            needsStaticMap = true;
+            staticRefs.push(`__es_ss[${JSON.stringify(tok)}]`);
+          } else if (Object.hasOwn(scopedDynamicNames, tok)) {
+            globalOrDyn.push(`__sc:${scoped.scopeId}:${tok}`);
+          } else {
+            globalOrDyn.push(tok);
+          }
+        }
+        const styleParts = [];
+        if (elStaticRef !== void 0) styleParts.push(elStaticRef);
+        if (globalOrDyn.length > 0) {
+          helpers.add(classHelper);
+          styleParts.push(`${classHelper}(${JSON.stringify(globalOrDyn.join(" "))}${styleArgument})`);
+        }
+        styleParts.push(...staticRefs);
+        written = styleParts.length === 0 ? "" : `nativeClass={${styleParts.length === 1 ? styleParts[0] : `[${styleParts.join(", ")}]`}}`;
+        prefixLen = "nativeClass={".length;
+      } else if (hasScopedRules && scoped) {
+        const hasStatics = Object.keys(scoped.staticStyles).length > 0;
+        const hasDyn = Object.keys(scopedDynamicNames).length > 0;
+        if (hasStatics) {
+          needsStaticMap = true;
+          for (const k of Object.keys(scoped.staticStyles)) scopedStaticUsed.add(k);
+        }
+        if (hasDyn) needsDynamicNameMap = true;
+        helpers.add(SCOPED_CLASS_HELPER);
+        const valExpr = parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`;
+        const elArg = elKey !== void 0 ? `, ${JSON.stringify(elKey)}` : "";
+        written = `nativeClass={${SCOPED_CLASS_HELPER}(${valExpr}, ${copy ?? "undefined"}, ${lowered ? "true" : "false"}, ${JSON.stringify(scoped.scopeId)}, ${hasStatics ? "__es_ss" : "undefined"}, ${hasDyn ? "__es_sd" : "undefined"}${elArg})}`;
+        prefixLen = `nativeClass={${SCOPED_CLASS_HELPER}(`.length;
+      } else {
+        helpers.add(classHelper);
+        written = `nativeClass={${classHelper}(${parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`}${styleArgument})}`;
+        prefixLen = `nativeClass={${classHelper}(`.length;
+      }
       const dropped = classes.reduce((count, attribute) => count + content.slice(attribute.start, attribute.end).split("\n").length - 1, 0) - (written.split("\n").length - 1);
       const value = dropped > 0 ? written + "\n".repeat(dropped) : written;
-      const copies = copiedSpans(content, written, `nativeClass={${classHelper}(`.length, [
+      const copies = copiedSpans(content, written, prefixLen, [
         ...own ? classSpans(own) : [],
         ...directives.map((directive) => directive.expression),
         ...style !== void 0 && copy !== void 0 ? [style.value.expression] : []
       ]);
-      helpers.add(classHelper);
       const at = own ?? (spreads ? void 0 : classes[0]);
-      if (at === void 0) edits.push({ start: node.attributes[0].start, end: node.attributes[0].start, text: `${value} ` });
+      if (at === void 0 && value !== "") edits.push({ start: node.attributes[0].start, end: node.attributes[0].start, text: `${value} ` });
       for (const attribute of classes) edits.push({ start: attribute.start, end: attribute.end, text: attribute === at ? value : "", ...attribute === at && copies.length ? { copies } : {} });
     }
     for (const attribute of node.attributes) {
@@ -1041,7 +1405,7 @@ function lowerWithMap(content, options = {}) {
         warn(`${options.filename ?? "component"}: use:${attribute.name} on <${node.name}> is passed to <${tag}> unchanged; native elements do not run DOM actions`);
       }
     }
-    edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: tag + (lowered?.attributes ?? "") });
+    edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: tag + (lowered?.attributes ?? "") + extraElementClassAttr });
     const source = content.slice(node.start, node.end);
     if (source.endsWith("/>")) {
       edits.push({ start: node.end - 2, end: node.end, text: `></${tag}>` });
@@ -1054,16 +1418,44 @@ function lowerWithMap(content, options = {}) {
     }
   });
   if (!edits.length) return unchanged();
+  const moduleParts = [];
+  if (scoped) {
+    if (needsStaticMap && scopedStaticUsed.size > 0) {
+      const entries = [...scopedStaticUsed].sort().map((k) => `${JSON.stringify(k)}: Object.freeze(${JSON.stringify(scoped.staticStyles[k])})`).join(", ");
+      moduleParts.push(`const __es_ss = Object.freeze({ ${entries} });`);
+    }
+    if (needsDynamicNameMap && Object.keys(scopedDynamicNames).length > 0) {
+      moduleParts.push(`const __es_sd = Object.freeze(${JSON.stringify(scopedDynamicNames)});`);
+    }
+    if (scoped.dynamicTable !== void 0) {
+      moduleParts.push(
+        `import { registerScopedTable as __es_regScope, unregisterScopedTable as __es_unregScope } from "${RENDERER}";`,
+        `__es_regScope(${JSON.stringify(scoped.scopeId)}, ${JSON.stringify(scoped.dynamicTable)});`,
+        `if (typeof import.meta !== "undefined" && import.meta.hot) import.meta.hot.dispose(() => __es_unregScope(${JSON.stringify(scoped.scopeId)}));`
+      );
+    }
+  }
+  const scopedModuleCode = moduleParts.join(" ");
   const script = ast.instance ?? ast.module;
   const names = [...helpers].sort().map((helper) => `${HELPER_EXPORTS[helper]} as ${helper}`);
   const setup = html?.setup ?? [];
   const injected = [...names.length ? [`import { ${names.join(", ")} } from "${RENDERER}";`] : [], ...html?.imports ?? [], ...setup].join(" ");
+  let prependAtZero = "";
+  if (scopedModuleCode) {
+    if (ast.module) edits.push({ start: ast.module.content.end, end: ast.module.content.end, text: ` ${scopedModuleCode}` });
+    else prependAtZero += `<script module>${scopedModuleCode}</script>`;
+  }
   if (injected && script && (ast.instance || !setup.length)) edits.push({ start: script.content.start, end: script.content.start, text: ` ${injected}` });
-  else if (injected) edits.push({ start: 0, end: 0, text: `<script>${injected}</script>` });
+  else if (injected) prependAtZero += `<script>${injected}</script>`;
+  if (prependAtZero) edits.push({ start: 0, end: 0, text: prependAtZero });
   edits.sort((a, b) => b.start - a.start || b.end - a.end);
   let output = content;
   for (const edit of edits) output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
-  return { code: output, original: (line, column) => positionIn(content, output, edits, line, column) };
+  return {
+    code: output,
+    original: (line, column) => positionIn(content, output, edits, line, column),
+    ...scoped?.usesVars ? { usesThemeVars: true } : {}
+  };
 }
 function offsetAt(text, line, column) {
   let offset = 0;

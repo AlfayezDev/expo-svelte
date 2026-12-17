@@ -53,15 +53,19 @@ function runesOption(filename, enabled = runesDefaultEnabled()) {
   if (!enabled || IN_NODE_MODULES.test(filename)) return void 0;
   return true;
 }
-function lowersHtml(filename, lowerPackages) {
-  if (isLibrarySource(filename)) return false;
-  if (!IN_NODE_MODULES.test(filename)) return true;
-  if (!lowerPackages || lowerPackages.length === 0) return false;
+function matchesPackage(filename, packages) {
+  if (!packages || packages.length === 0) return false;
+  if (!IN_NODE_MODULES.test(filename)) return false;
   const normalized = filename.replaceAll("\\", "/");
   const idx = normalized.lastIndexOf("/node_modules/");
   if (idx === -1) return false;
   const tail = normalized.slice(idx + "/node_modules/".length);
-  return lowerPackages.some((pkg) => tail === pkg || tail.startsWith(`${pkg}/`));
+  return packages.some((pkg) => tail === pkg || tail.startsWith(`${pkg}/`));
+}
+function lowersHtml(filename, lowerPackages) {
+  if (isLibrarySource(filename)) return false;
+  if (!IN_NODE_MODULES.test(filename)) return true;
+  return matchesPackage(filename, lowerPackages);
 }
 var CUSTOM_RENDERER = "expo-svelte/renderer";
 function componentOptions(filename, enabled = runesDefaultEnabled(), async = asyncEnabled()) {
@@ -96,6 +100,7 @@ export {
   findKitRoot,
   kitMissingMessage,
   kitRoot,
+  matchesPackage,
   lowersHtml,
   componentOptions,
   moduleOptions,

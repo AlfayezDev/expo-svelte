@@ -17,6 +17,8 @@ export { inTabPane, useHeader, useToolbar } from "./fabric/navigation.js";
 export { bootSummary } from "./boot-marks.js";
 export { colorScheme, setColorScheme } from "./color-scheme.js";
 export { addDirectionListener, direction, getDirection, setDirection, type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection, } from "./direction.js";
+export { addLangListener, getLang, lang, setLang, type LangChangeEvent, type LangSubscription, } from "./lang.js";
+export { cssVar, cssVarShared, getCssVar, tokens, type ResolvedCssVar, } from "./css/tokens.js";
 export { windowSize } from "./window-size.js";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.js";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";

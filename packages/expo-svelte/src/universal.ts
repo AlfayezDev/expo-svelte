@@ -1,0 +1,21 @@
+/**
+ * `expo-svelte/universal` (`#164`): the cross-platform reactive primitives that run identically on
+ * native (iOS & Android) and web (SvelteKit SSR + browser via `.web.*` resolution with zero React Native imports).
+ */
+export { default as List } from "./components/List.svelte";
+export { connectInsets, insets, type KeyboardState } from "./insets.svelte.ts";
+export { windowSize } from "./window-size.ts";
+export { colorScheme, setColorScheme } from "./color-scheme.ts";
+export {
+  addDirectionListener, direction, getDirection, setDirection,
+  type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection,
+} from "./direction.ts";
+export {
+  addLangListener, getLang, lang, setLang,
+  type LangChangeEvent, type LangSubscription,
+} from "./lang.ts";
+export {
+  cssVar, getCssVar, tokens,
+  type ResolvedCssVar,
+} from "./css/tokens.ts";
+export { useRouter } from "./router.svelte.ts";

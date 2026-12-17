@@ -11,14 +11,14 @@ import {
   platformExtensions,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-IMO6SELW.js";
+} from "./chunk-QTZBILVX.js";
 import "./chunk-GKEXAJPV.js";
-import "./chunk-J3I7F5BI.js";
+import "./chunk-TE37HM54.js";
 import "./chunk-W4VUWICT.js";
-import "./chunk-QTNGPQX2.js";
-import "./chunk-NSBI5EKC.js";
-import "./chunk-M3XCPBIH.js";
-import "./chunk-7MPEBOUX.js";
+import "./chunk-ZG44QSEJ.js";
+import "./chunk-FPGFQ2ZU.js";
+import "./chunk-PWBTSIT5.js";
+import "./chunk-MAX3QD74.js";
 import "./chunk-N4LYWA6A.js";
 import "./chunk-MWM7LIBP.js";
 import "./chunk-G2WOYHQL.js";
@@ -482,6 +482,16 @@ var NativeDevBundler = class {
         maybeRefreshClasses = true;
       }
     }
+    if (norm.endsWith(".css")) {
+      for (const modId of this.modules.keys()) {
+        if (!modId.endsWith(".svelte") || !existsSync(modId)) continue;
+        try {
+          const srcText = readFileSync(modId, "utf8");
+          if (srcText.includes("<style") && /\bvar\(\s*--/.test(srcText)) targets.add(modId);
+        } catch {
+        }
+      }
+    }
     if (targets.size === 0 && !maybeRefreshClasses) return null;
     const patches = [];
     for (const id of targets) {
@@ -694,10 +704,13 @@ async function startNativeDevServer(input = {}) {
       platform,
       dev: true,
       css: input.css ?? userConfig.css,
+      continuousCorners: input.continuousCorners ?? userConfig.continuousCorners,
       runes: input.runes ?? userConfig.runes,
       async: input.async ?? userConfig.async,
       variant: input.variant ?? userConfig.variant,
       lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
+      rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
+      rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
       stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
       stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
       stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,

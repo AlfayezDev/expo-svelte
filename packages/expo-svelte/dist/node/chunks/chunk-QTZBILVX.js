@@ -7,22 +7,23 @@ import {
 } from "./chunk-GKEXAJPV.js";
 import {
   lowerWithMap
-} from "./chunk-J3I7F5BI.js";
+} from "./chunk-TE37HM54.js";
 import {
   componentOptions,
   findKitRoot,
   kitRoot,
   lowersHtml,
+  matchesPackage,
   moduleOptions
-} from "./chunk-QTNGPQX2.js";
+} from "./chunk-ZG44QSEJ.js";
 import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync
-} from "./chunk-NSBI5EKC.js";
+} from "./chunk-FPGFQ2ZU.js";
 import {
   buildClasses
-} from "./chunk-M3XCPBIH.js";
+} from "./chunk-PWBTSIT5.js";
 import {
   labIncludedFor,
   variantName
@@ -441,10 +442,13 @@ async function loadUserViteNativeConfig(root, command) {
         }
       }
       let css;
+      let continuousCorners;
       let runes;
       let asyncMode;
       let variant;
       let lowerPackages;
+      let rasterizeSvgPackages;
+      let rasterizeIconSize;
       let stubbedPackages;
       let stubbedFiles;
       let stubbedDirectories;
@@ -454,17 +458,20 @@ async function loadUserViteNativeConfig(root, command) {
         const opts = plugin._expoSvelteOptions;
         if (opts && typeof opts === "object") {
           if (opts.css !== void 0) css = opts.css;
+          if (opts.continuousCorners !== void 0) continuousCorners = opts.continuousCorners;
           if (opts.runes !== void 0) runes = opts.runes;
           if (opts.async !== void 0) asyncMode = opts.async;
           if (opts.variant !== void 0) variant = opts.variant;
           if (opts.lowerPackages !== void 0) lowerPackages = opts.lowerPackages;
+          if (opts.rasterizeSvgPackages !== void 0) rasterizeSvgPackages = opts.rasterizeSvgPackages;
+          if (opts.rasterizeIconSize !== void 0) rasterizeIconSize = opts.rasterizeIconSize;
           if (opts.stubbedPackages !== void 0) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== void 0) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== void 0) stubbedDirectories = opts.stubbedDirectories;
           if (opts.liveDirection !== void 0) liveDirection = opts.liveDirection;
         }
       }
-      return { css, runes, async: asyncMode, variant, lowerPackages, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -586,9 +593,12 @@ function resolveNativeOptions(options) {
     runes: options.runes ?? true,
     async: options.async ?? false,
     css: options.css,
+    continuousCorners: options.continuousCorners === true,
     libraries,
     pushOff,
     lowerPackages: options.lowerPackages ?? [],
+    rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
+    rasterizeIconSize: options.rasterizeIconSize ?? 72,
     stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
@@ -1475,7 +1485,7 @@ function createNativeResolvePlugin(options) {
       if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
       if (id === VIRTUAL_CLASSES) {
         if (cachedClassesCode === void 0 && options.css) {
-          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant });
+          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
           cachedClassesCode = readFileSync3(built.file, "utf8");
         }
         return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" };
@@ -1501,12 +1511,12 @@ function createNativeResolvePlugin(options) {
 }
 
 // src/vite-native/transform.ts
-import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync } from "node:fs";
-import { createRequire as createRequire4 } from "node:module";
-import { join as join7 } from "node:path";
-import { parse as babelParse2 } from "@babel/parser";
-import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast as traverseFast2 } from "@babel/types";
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync6, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { createRequire as createRequire5 } from "node:module";
+import { join as join8 } from "node:path";
+import { parse as babelParse3 } from "@babel/parser";
+import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast as traverseFast3 } from "@babel/types";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
@@ -1790,8 +1800,1058 @@ function rewriteReactNativeImports(code, id) {
   return out;
 }
 
+// src/vite-native/svg-raster.ts
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync as existsSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync } from "node:fs";
+import { createRequire as createRequire4 } from "node:module";
+import { dirname as dirname6, join as join7 } from "node:path";
+import { deflateSync } from "node:zlib";
+import { parse as babelParse2 } from "@babel/parser";
+import { traverseFast as traverseFast2 } from "@babel/types";
+var SUPPORTED_PRIMITIVES = /* @__PURE__ */ new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
+var IGNORED_META_TAGS = /* @__PURE__ */ new Set(["title", "desc", "metadata"]);
+var DEFAULT_ICON_PIXEL_SIZE = 72;
+var MIN_ICON_PIXEL_SIZE = 24;
+var MAX_ICON_PIXEL_SIZE = 256;
+var SUPERSAMPLE = 4;
+var MAX_FLATTEN_STEPS = 256;
+var CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes) {
+  let crc = 4294967295;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 255] ^ crc >>> 8;
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length, false);
+  out[4] = type.charCodeAt(0);
+  out[5] = type.charCodeAt(1);
+  out[6] = type.charCodeAt(2);
+  out[7] = type.charCodeAt(3);
+  out.set(data, 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  return out;
+}
+function encodeAlphaPng(width, height, alpha) {
+  const stride = 1 + width * 4;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * stride;
+    raw[rowOff] = 0;
+    for (let x = 0; x < width; x++) {
+      const a = Math.max(0, Math.min(255, Math.round((alpha[y * width + x] ?? 0) * 255)));
+      const p = rowOff + 1 + x * 4;
+      if (a > 0) {
+        raw[p] = 255;
+        raw[p + 1] = 255;
+        raw[p + 2] = 255;
+        raw[p + 3] = a;
+      }
+    }
+  }
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const idat = deflateSync(raw, { level: 9 });
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const c1 = pngChunk("IHDR", ihdr);
+  const c2 = pngChunk("IDAT", idat);
+  const c3 = pngChunk("IEND", new Uint8Array(0));
+  const out = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+  let off = 0;
+  for (const part of [sig, c1, c2, c3]) {
+    out.set(part, off);
+    off += part.length;
+  }
+  return out;
+}
+var IDENTITY = [1, 0, 0, 1, 0, 0];
+function mulMat(a, b) {
+  return [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5]
+  ];
+}
+function applyMat(m, x, y) {
+  return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+}
+function parseSvgTransform(raw) {
+  if (raw === void 0) return IDENTITY;
+  const text = String(raw).trim();
+  if (!text) return IDENTITY;
+  let cur = IDENTITY;
+  const re = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    if (text.slice(lastIndex, match.index).trim() !== "") return null;
+    lastIndex = re.lastIndex;
+    const fn = match[1].toLowerCase();
+    const nums = match[2].trim().split(/[\s,]+/).filter(Boolean).map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) return null;
+    let m;
+    if (fn === "translate" && (nums.length === 1 || nums.length === 2)) {
+      m = [1, 0, 0, 1, nums[0], nums[1] ?? 0];
+    } else if (fn === "scale" && (nums.length === 1 || nums.length === 2)) {
+      m = [nums[0], 0, 0, nums[1] ?? nums[0], 0, 0];
+    } else if (fn === "rotate" && (nums.length === 1 || nums.length === 3)) {
+      const rad = nums[0] * Math.PI / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      if (nums.length === 3) {
+        const cx = nums[1];
+        const cy = nums[2];
+        m = mulMat(mulMat([1, 0, 0, 1, cx, cy], [cos, sin, -sin, cos, 0, 0]), [1, 0, 0, 1, -cx, -cy]);
+      } else {
+        m = [cos, sin, -sin, cos, 0, 0];
+      }
+    } else if (fn === "skewx" && nums.length === 1) {
+      m = [1, 0, Math.tan(nums[0] * Math.PI / 180), 1, 0, 0];
+    } else if (fn === "skewy" && nums.length === 1) {
+      m = [1, Math.tan(nums[0] * Math.PI / 180), 0, 1, 0, 0];
+    } else if (fn === "matrix" && nums.length === 6) {
+      m = [nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]];
+    } else {
+      return null;
+    }
+    cur = mulMat(cur, m);
+  }
+  if (text.slice(lastIndex).trim() !== "") return null;
+  return cur;
+}
+function parseNumberTokens(text) {
+  const out = [];
+  const re = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
+  let m;
+  while ((m = re.exec(text)) !== null) out.push(Number(m[0]));
+  return out;
+}
+function flattenCubic(pts, x0, y0, x1, y1, x2, y2, x3, y3, tol) {
+  const chord = Math.hypot(x3 - x0, y3 - y0);
+  const net = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+  const steps = Math.max(2, Math.min(MAX_FLATTEN_STEPS, Math.ceil(Math.sqrt(Math.max(1, (net - chord + net * 0.25) / tol)) * 3)));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+    const y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+    pts.push([x, y]);
+  }
+}
+function flattenQuad(pts, x0, y0, x1, y1, x2, y2, tol) {
+  const net = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1);
+  const steps = Math.max(2, Math.min(MAX_FLATTEN_STEPS, Math.ceil(Math.sqrt(Math.max(1, net / tol)) * 2)));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    pts.push([u * u * x0 + 2 * u * t * x1 + t * t * x2, u * u * y0 + 2 * u * t * y1 + t * t * y2]);
+  }
+}
+function flattenArc(pts, x1, y1, rxIn, ryIn, xAxisRotDeg, largeArc, sweep, x2, y2, tol) {
+  if (Math.abs(x1 - x2) < 1e-9 && Math.abs(y1 - y2) < 1e-9) return;
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  if (rx < 1e-9 || ry < 1e-9) {
+    pts.push([x2, y2]);
+    return;
+  }
+  const phi = xAxisRotDeg * Math.PI / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+  const rxSq = rx * rx;
+  const rySq = ry * ry;
+  const x1pSq = x1p * x1p;
+  const y1pSq = y1p * y1p;
+  const lambda = x1pSq / rxSq + y1pSq / rySq;
+  if (lambda > 1) {
+    const scale = Math.sqrt(lambda);
+    rx *= scale;
+    ry *= scale;
+  }
+  const rx2 = rx * rx;
+  const ry2 = ry * ry;
+  const num = Math.max(0, rx2 * ry2 - rx2 * y1pSq - ry2 * x1pSq);
+  const den = rx2 * y1pSq + ry2 * x1pSq;
+  const sign = largeArc === sweep ? -1 : 1;
+  const coef = den < 1e-12 ? 0 : sign * Math.sqrt(num / den);
+  const cxp = coef * rx * y1p / ry;
+  const cyp = -coef * ry * x1p / rx;
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+  const vecAngle = (ux, uy, vx2, vy2) => {
+    const dot = ux * vx2 + uy * vy2;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx2, vy2);
+    const cos = Math.max(-1, Math.min(1, len < 1e-12 ? 1 : dot / len));
+    const ang = Math.acos(cos);
+    return ux * vy2 - uy * vx2 < 0 ? -ang : ang;
+  };
+  const vx = (x1p - cxp) / rx;
+  const vy = (y1p - cyp) / ry;
+  const theta1 = vecAngle(1, 0, vx, vy);
+  let dTheta = vecAngle(vx, vy, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (sweep === 0 && dTheta > 0) dTheta -= Math.PI * 2;
+  else if (sweep === 1 && dTheta < 0) dTheta += Math.PI * 2;
+  const arcLen = Math.abs(dTheta) * Math.max(rx, ry);
+  const steps = Math.max(2, Math.min(MAX_FLATTEN_STEPS, Math.ceil(arcLen / Math.max(tol * 2, 0.15))));
+  for (let i = 1; i <= steps; i++) {
+    const theta = theta1 + dTheta * i / steps;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const x = cosPhi * rx * cosT - sinPhi * ry * sinT + cx;
+    const y = sinPhi * rx * cosT + cosPhi * ry * sinT + cy;
+    pts.push([x, y]);
+  }
+}
+function parseSvgPath(d, tol = 0.08) {
+  const subpaths = [];
+  let cur = null;
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  let lastCtrlX = 0;
+  let lastCtrlY = 0;
+  let prevCmd = "";
+  const len = d.length;
+  let pos = 0;
+  const skipSep = () => {
+    while (pos < len) {
+      const ch = d.charCodeAt(pos);
+      if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 44) pos++;
+      else break;
+    }
+  };
+  const readNumber = () => {
+    skipSep();
+    if (pos >= len) return null;
+    const start = pos;
+    let ch = d.charCodeAt(pos);
+    if (ch === 43 || ch === 45) pos++;
+    let hasDigits = false;
+    while (pos < len && d.charCodeAt(pos) >= 48 && d.charCodeAt(pos) <= 57) {
+      hasDigits = true;
+      pos++;
+    }
+    if (pos < len && d.charCodeAt(pos) === 46) {
+      pos++;
+      while (pos < len && d.charCodeAt(pos) >= 48 && d.charCodeAt(pos) <= 57) {
+        hasDigits = true;
+        pos++;
+      }
+    }
+    if (!hasDigits) {
+      pos = start;
+      return null;
+    }
+    if (pos < len) {
+      ch = d.charCodeAt(pos);
+      if (ch === 101 || ch === 69) {
+        const expStart = pos;
+        pos++;
+        if (pos < len && (d.charCodeAt(pos) === 43 || d.charCodeAt(pos) === 45)) pos++;
+        let expDigits = false;
+        while (pos < len && d.charCodeAt(pos) >= 48 && d.charCodeAt(pos) <= 57) {
+          expDigits = true;
+          pos++;
+        }
+        if (!expDigits) pos = expStart;
+      }
+    }
+    const val = Number(d.slice(start, pos));
+    return Number.isFinite(val) ? val : null;
+  };
+  const readFlag = () => {
+    skipSep();
+    if (pos >= len) return null;
+    const ch = d.charCodeAt(pos);
+    if (ch === 48 || ch === 49) {
+      pos++;
+      return ch - 48;
+    }
+    return null;
+  };
+  const isCommandChar = (ch) => ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122;
+  let cmd = "";
+  let guard = 0;
+  while (pos < len && guard++ < 65536) {
+    skipSep();
+    if (pos >= len) break;
+    const ch = d.charCodeAt(pos);
+    if (isCommandChar(ch)) {
+      cmd = d[pos];
+      pos++;
+    } else if (!cmd) {
+      return null;
+    }
+    const upper = cmd.toUpperCase();
+    const rel = cmd !== upper;
+    if (upper === "Z") {
+      if (cur) {
+        cur.closed = true;
+        cx = sx;
+        cy = sy;
+      }
+      prevCmd = cmd;
+      cmd = "";
+      continue;
+    }
+    if (upper === "M") {
+      const x = readNumber();
+      const y = readNumber();
+      if (x === null || y === null) return null;
+      cx = rel ? cx + x : x;
+      cy = rel ? cy + y : y;
+      sx = cx;
+      sy = cy;
+      cur = { points: [[cx, cy]], closed: false };
+      subpaths.push(cur);
+      prevCmd = cmd;
+      cmd = rel ? "l" : "L";
+      continue;
+    }
+    if (!cur) {
+      cur = { points: [[cx, cy]], closed: false };
+      subpaths.push(cur);
+    }
+    if (upper === "L") {
+      const x = readNumber();
+      const y = readNumber();
+      if (x === null || y === null) return null;
+      cx = rel ? cx + x : x;
+      cy = rel ? cy + y : y;
+      cur.points.push([cx, cy]);
+    } else if (upper === "H") {
+      const x = readNumber();
+      if (x === null) return null;
+      cx = rel ? cx + x : x;
+      cur.points.push([cx, cy]);
+    } else if (upper === "V") {
+      const y = readNumber();
+      if (y === null) return null;
+      cy = rel ? cy + y : y;
+      cur.points.push([cx, cy]);
+    } else if (upper === "C") {
+      const x1 = readNumber();
+      const y1 = readNumber();
+      const x2 = readNumber();
+      const y2 = readNumber();
+      const x = readNumber();
+      const y = readNumber();
+      if (x1 === null || y1 === null || x2 === null || y2 === null || x === null || y === null) return null;
+      const ax1 = rel ? cx + x1 : x1;
+      const ay1 = rel ? cy + y1 : y1;
+      const ax2 = rel ? cx + x2 : x2;
+      const ay2 = rel ? cy + y2 : y2;
+      const ax = rel ? cx + x : x;
+      const ay = rel ? cy + y : y;
+      flattenCubic(cur.points, cx, cy, ax1, ay1, ax2, ay2, ax, ay, tol);
+      lastCtrlX = ax2;
+      lastCtrlY = ay2;
+      cx = ax;
+      cy = ay;
+    } else if (upper === "S") {
+      const x2 = readNumber();
+      const y2 = readNumber();
+      const x = readNumber();
+      const y = readNumber();
+      if (x2 === null || y2 === null || x === null || y === null) return null;
+      const prevUp = prevCmd.toUpperCase();
+      const ax1 = prevUp === "C" || prevUp === "S" ? 2 * cx - lastCtrlX : cx;
+      const ay1 = prevUp === "C" || prevUp === "S" ? 2 * cy - lastCtrlY : cy;
+      const ax2 = rel ? cx + x2 : x2;
+      const ay2 = rel ? cy + y2 : y2;
+      const ax = rel ? cx + x : x;
+      const ay = rel ? cy + y : y;
+      flattenCubic(cur.points, cx, cy, ax1, ay1, ax2, ay2, ax, ay, tol);
+      lastCtrlX = ax2;
+      lastCtrlY = ay2;
+      cx = ax;
+      cy = ay;
+    } else if (upper === "Q") {
+      const x1 = readNumber();
+      const y1 = readNumber();
+      const x = readNumber();
+      const y = readNumber();
+      if (x1 === null || y1 === null || x === null || y === null) return null;
+      const ax1 = rel ? cx + x1 : x1;
+      const ay1 = rel ? cy + y1 : y1;
+      const ax = rel ? cx + x : x;
+      const ay = rel ? cy + y : y;
+      flattenQuad(cur.points, cx, cy, ax1, ay1, ax, ay, tol);
+      lastCtrlX = ax1;
+      lastCtrlY = ay1;
+      cx = ax;
+      cy = ay;
+    } else if (upper === "T") {
+      const x = readNumber();
+      const y = readNumber();
+      if (x === null || y === null) return null;
+      const prevUp = prevCmd.toUpperCase();
+      const ax1 = prevUp === "Q" || prevUp === "T" ? 2 * cx - lastCtrlX : cx;
+      const ay1 = prevUp === "Q" || prevUp === "T" ? 2 * cy - lastCtrlY : cy;
+      const ax = rel ? cx + x : x;
+      const ay = rel ? cy + y : y;
+      flattenQuad(cur.points, cx, cy, ax1, ay1, ax, ay, tol);
+      lastCtrlX = ax1;
+      lastCtrlY = ay1;
+      cx = ax;
+      cy = ay;
+    } else if (upper === "A") {
+      const rx = readNumber();
+      const ry = readNumber();
+      const rot = readNumber();
+      const large = readFlag();
+      const sweep = readFlag();
+      const x = readNumber();
+      const y = readNumber();
+      if (rx === null || ry === null || rot === null || large === null || sweep === null || x === null || y === null) return null;
+      const ax = rel ? cx + x : x;
+      const ay = rel ? cy + y : y;
+      flattenArc(cur.points, cx, cy, rx, ry, rot, large, sweep, ax, ay, tol);
+      cx = ax;
+      cy = ay;
+    } else {
+      return null;
+    }
+    prevCmd = cmd;
+  }
+  return subpaths;
+}
+function buildSegments(subpaths, halfStroke) {
+  const segs = [];
+  for (const sp of subpaths) {
+    const pts = sp.points;
+    if (pts.length === 0) continue;
+    if (pts.length === 1) {
+      const [x, y] = pts[0];
+      segs.push({
+        ax: x,
+        ay: y,
+        bx: x,
+        by: y,
+        dx: 0,
+        dy: 0,
+        lenSq: 0,
+        len: 0,
+        minX: x - halfStroke,
+        maxX: x + halfStroke,
+        minY: y - halfStroke,
+        maxY: y + halfStroke,
+        openStart: !sp.closed,
+        openEnd: !sp.closed
+      });
+      continue;
+    }
+    const count = sp.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < count; i++) {
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[(i + 1) % pts.length];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      const len = Math.sqrt(lenSq);
+      if (len < 1e-9 && count > 1) continue;
+      segs.push({
+        ax,
+        ay,
+        bx,
+        by,
+        dx,
+        dy,
+        lenSq,
+        len,
+        minX: Math.min(ax, bx) - halfStroke,
+        maxX: Math.max(ax, bx) + halfStroke,
+        minY: Math.min(ay, by) - halfStroke,
+        maxY: Math.max(ay, by) + halfStroke,
+        openStart: !sp.closed && i === 0,
+        openEnd: !sp.closed && i === count - 1
+      });
+    }
+  }
+  return segs;
+}
+function pointHitsStroke(px, py, segs, halfStroke, halfSq, linecap) {
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (px < s.minX || px > s.maxX || py < s.minY || py > s.maxY) continue;
+    if (s.lenSq < 1e-12) {
+      const ex = px - s.ax;
+      const ey = py - s.ay;
+      if (linecap === "round") {
+        if (ex * ex + ey * ey <= halfSq) return true;
+      } else if (linecap === "square") {
+        if (Math.abs(ex) <= halfStroke && Math.abs(ey) <= halfStroke) return true;
+      }
+      continue;
+    }
+    const vx = px - s.ax;
+    const vy = py - s.ay;
+    const proj = vx * s.dx + vy * s.dy;
+    const t = proj / s.lenSq;
+    if (t >= 0 && t <= 1) {
+      const cx = s.ax + t * s.dx - px;
+      const cy = s.ay + t * s.dy - py;
+      if (cx * cx + cy * cy <= halfSq) return true;
+      continue;
+    }
+    const isStart = t < 0;
+    const isOpen = isStart ? s.openStart : s.openEnd;
+    if (!isOpen || linecap === "round") {
+      const ex = isStart ? px - s.ax : px - s.bx;
+      const ey = isStart ? py - s.ay : py - s.by;
+      if (ex * ex + ey * ey <= halfSq) return true;
+    } else if (linecap === "square") {
+      const along = proj / s.len;
+      const perp = Math.abs(vx * s.dy - vy * s.dx) / s.len;
+      if (perp <= halfStroke && along >= -halfStroke && along <= s.len + halfStroke) return true;
+    }
+  }
+  return false;
+}
+function pointInSubpaths(px, py, subpaths, evenOdd) {
+  let winding = 0;
+  let crossings = 0;
+  for (let s = 0; s < subpaths.length; s++) {
+    const pts = subpaths[s].points;
+    const n = pts.length;
+    if (n < 3) continue;
+    for (let i = 0; i < n; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % n];
+      if (evenOdd) {
+        if (y1 > py !== y2 > py) {
+          const xInt = x1 + (py - y1) * (x2 - x1) / (y2 - y1);
+          if (px < xInt) crossings++;
+        }
+      } else {
+        if (y1 <= py) {
+          if (y2 > py && (x2 - x1) * (py - y1) - (px - x1) * (y2 - y1) > 0) winding++;
+        } else if (y2 <= py && (x2 - x1) * (py - y1) - (px - x1) * (y2 - y1) < 0) {
+          winding--;
+        }
+      }
+    }
+  }
+  return evenOdd ? (crossings & 1) === 1 : winding !== 0;
+}
+function ellipseSubpath(cx, cy, rx, ry) {
+  const steps = Math.max(24, Math.min(128, Math.ceil(Math.PI * (rx + ry) * 3)));
+  const points = [];
+  for (let i = 0; i < steps; i++) {
+    const a = i / steps * Math.PI * 2;
+    points.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+  }
+  return { points, closed: true };
+}
+function rectSubpath(x, y, w, h, rxIn, ryIn) {
+  const rx = Math.max(0, Math.min(w / 2, rxIn));
+  const ry = Math.max(0, Math.min(h / 2, ryIn));
+  if (rx <= 1e-6 && ry <= 1e-6) {
+    return { points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true };
+  }
+  const points = [];
+  const corners = [
+    [x + w - rx, y + ry, -Math.PI / 2, 0],
+    [x + w - rx, y + h - ry, 0, Math.PI / 2],
+    [x + rx, y + h - ry, Math.PI / 2, Math.PI],
+    [x + rx, y + ry, Math.PI, Math.PI * 1.5]
+  ];
+  const cornerSteps = 8;
+  for (const [cx, cy, a0, a1] of corners) {
+    for (let i = 0; i <= cornerSteps; i++) {
+      const a = a0 + (a1 - a0) * i / cornerSteps;
+      points.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+    }
+  }
+  return { points, closed: true };
+}
+function nodeToSubpaths(tag, attrs) {
+  const num = (k, def2 = 0) => {
+    const v = attrs[k];
+    if (v === void 0) return def2;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def2;
+  };
+  let subpaths;
+  if (tag === "path") {
+    const d = attrs.d;
+    if (typeof d !== "string") return null;
+    subpaths = parseSvgPath(d);
+  } else if (tag === "circle") {
+    const r = num("r", 0);
+    if (r < 0) return null;
+    subpaths = r === 0 ? [{ points: [[num("cx"), num("cy")]], closed: false }] : [ellipseSubpath(num("cx"), num("cy"), r, r)];
+  } else if (tag === "ellipse") {
+    const rx = num("rx", 0);
+    const ry = num("ry", 0);
+    if (rx <= 0 || ry <= 0) return [];
+    subpaths = [ellipseSubpath(num("cx"), num("cy"), rx, ry)];
+  } else if (tag === "rect") {
+    const w = num("width", 0);
+    const h = num("height", 0);
+    if (w <= 0 || h <= 0) return [];
+    const rxRaw = attrs.rx !== void 0 ? num("rx", 0) : attrs.ry !== void 0 ? num("ry", 0) : 0;
+    const ryRaw = attrs.ry !== void 0 ? num("ry", 0) : rxRaw;
+    subpaths = [rectSubpath(num("x"), num("y"), w, h, rxRaw, ryRaw)];
+  } else if (tag === "line") {
+    subpaths = [{ points: [[num("x1"), num("y1")], [num("x2"), num("y2")]], closed: false }];
+  } else if (tag === "polyline" || tag === "polygon") {
+    const raw = attrs.points;
+    if (typeof raw !== "string") return null;
+    const nums = parseNumberTokens(raw);
+    if (nums.length < 2 || nums.length % 2 !== 0) return null;
+    const points = [];
+    for (let i = 0; i < nums.length; i += 2) points.push([nums[i], nums[i + 1]]);
+    subpaths = [{ points, closed: tag === "polygon" }];
+  } else {
+    return null;
+  }
+  if (!subpaths) return null;
+  const mat = parseSvgTransform(attrs.transform);
+  if (!mat) return null;
+  if (mat !== IDENTITY) {
+    for (const sp of subpaths) {
+      for (let i = 0; i < sp.points.length; i++) {
+        const [x, y] = sp.points[i];
+        sp.points[i] = applyMat(mat, x, y);
+      }
+    }
+  }
+  return subpaths;
+}
+function rasterizeMonochromeIcon(icon, targetPixelSize = DEFAULT_ICON_PIXEL_SIZE) {
+  const maxPx = Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(targetPixelSize)));
+  const [vbX, vbY, vbW, vbH] = icon.viewBox;
+  const safeW = vbW > 0 ? vbW : 24;
+  const safeH = vbH > 0 ? vbH : 24;
+  const pixelWidth = safeW >= safeH ? maxPx : Math.max(3, Math.round(maxPx * safeW / safeH));
+  const pixelHeight = safeH >= safeW ? maxPx : Math.max(3, Math.round(maxPx * safeH / safeW));
+  const scaleX = safeW / pixelWidth;
+  const scaleY = safeH / pixelHeight;
+  const alpha = new Float32Array(pixelWidth * pixelHeight);
+  const invSamples = 1 / (SUPERSAMPLE * SUPERSAMPLE);
+  const subOffsets = [];
+  for (let s = 0; s < SUPERSAMPLE; s++) subOffsets.push((s + 0.5) / SUPERSAMPLE);
+  for (const [tag, attrs] of icon.nodes) {
+    const subpaths = nodeToSubpaths(tag, attrs);
+    if (!subpaths || subpaths.length === 0) continue;
+    const fillRaw = String(attrs.fill ?? icon.defaultFill).trim().toLowerCase();
+    const strokeRaw = String(attrs.stroke ?? icon.defaultStroke).trim().toLowerCase();
+    const hasFill = fillRaw !== "none" && fillRaw !== "transparent";
+    const strokeWidth = attrs["stroke-width"] !== void 0 ? Number(attrs["stroke-width"]) : icon.defaultStrokeWidth;
+    const hasStroke = strokeRaw !== "none" && strokeRaw !== "transparent" && Number.isFinite(strokeWidth) && strokeWidth > 0;
+    if (!hasFill && !hasStroke) continue;
+    const baseOpacity = attrs.opacity !== void 0 ? Number(attrs.opacity) : 1;
+    const fillOpacity = Math.max(0, Math.min(1, baseOpacity * (attrs["fill-opacity"] !== void 0 ? Number(attrs["fill-opacity"]) : 1)));
+    const strokeOpacity = Math.max(0, Math.min(1, baseOpacity * (attrs["stroke-opacity"] !== void 0 ? Number(attrs["stroke-opacity"]) : 1)));
+    const evenOdd = String(attrs["fill-rule"] ?? "").trim().toLowerCase() === "evenodd";
+    const linecap = String(attrs["stroke-linecap"] ?? icon.defaultStrokeLinecap).trim().toLowerCase();
+    const halfStroke = hasStroke ? strokeWidth / 2 : 0;
+    const halfSq = halfStroke * halfStroke;
+    const segs = hasStroke ? buildSegments(subpaths, halfStroke) : [];
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const sp of subpaths) {
+      for (const [px, py] of sp.points) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+    const pad = halfStroke + Math.max(scaleX, scaleY);
+    const x0 = Math.max(0, Math.floor((minX - pad - vbX) / scaleX));
+    const x1 = Math.min(pixelWidth - 1, Math.ceil((maxX + pad - vbX) / scaleX));
+    const y0 = Math.max(0, Math.floor((minY - pad - vbY) / scaleY));
+    const y1 = Math.min(pixelHeight - 1, Math.ceil((maxY + pad - vbY) / scaleY));
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        let fillHits = 0;
+        let strokeHits = 0;
+        for (let sy = 0; sy < SUPERSAMPLE; sy++) {
+          const vy = vbY + (py + subOffsets[sy]) * scaleY;
+          for (let sx = 0; sx < SUPERSAMPLE; sx++) {
+            const vx = vbX + (px + subOffsets[sx]) * scaleX;
+            if (hasFill && pointInSubpaths(vx, vy, subpaths, evenOdd)) fillHits++;
+            if (hasStroke && pointHitsStroke(vx, vy, segs, halfStroke, halfSq, linecap)) strokeHits++;
+          }
+        }
+        const idx = py * pixelWidth + px;
+        let dst = alpha[idx];
+        if (fillHits > 0) {
+          const srcA = fillHits * invSamples * fillOpacity;
+          dst = srcA + dst * (1 - srcA);
+        }
+        if (strokeHits > 0) {
+          const srcA = strokeHits * invSamples * strokeOpacity;
+          dst = srcA + dst * (1 - srcA);
+        }
+        alpha[idx] = dst;
+      }
+    }
+  }
+  return { png: encodeAlphaPng(pixelWidth, pixelHeight, alpha), pixelWidth, pixelHeight };
+}
+function isMonochromePaint(value, seenColor) {
+  if (value === void 0) return true;
+  const norm = String(value).trim().toLowerCase();
+  if (norm === "" || norm === "none" || norm === "transparent" || norm === "currentcolor" || norm === "inherit") return true;
+  if (norm.startsWith("url(")) return false;
+  if (seenColor.value === void 0) {
+    seenColor.value = norm;
+    return true;
+  }
+  return seenColor.value === norm;
+}
+function parseViewBox(raw) {
+  if (!raw) return null;
+  const nums = parseNumberTokens(raw);
+  if (nums.length !== 4 || nums[2] <= 0 || nums[3] <= 0) return null;
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+function normalizeLinecap(raw) {
+  const s = String(raw ?? "round").trim().toLowerCase();
+  return s === "butt" || s === "square" ? s : "round";
+}
+function normalizeLinejoin(raw) {
+  const s = String(raw ?? "round").trim().toLowerCase();
+  return s === "miter" || s === "bevel" ? s : "round";
+}
+function extractStaticLucideNodeArray(scriptCode) {
+  let ast;
+  try {
+    ast = babelParse2(scriptCode, { sourceType: "module", plugins: ["typescript"] });
+  } catch {
+    return null;
+  }
+  let found = null;
+  const seenColor = {};
+  const readLiteral = (node) => {
+    if (node.type === "StringLiteral") return node.value;
+    if (node.type === "NumericLiteral") return node.value;
+    if (node.type === "UnaryExpression" && node.operator === "-" && node.argument.type === "NumericLiteral") return -node.argument.value;
+    return null;
+  };
+  for (const stmt of ast.program.body) {
+    if (stmt.type !== "VariableDeclaration") continue;
+    for (const decl of stmt.declarations) {
+      if (decl.id.type !== "Identifier" || decl.id.name !== "iconNode" || !decl.init || decl.init.type !== "ArrayExpression") continue;
+      const tuples = [];
+      for (const el of decl.init.elements) {
+        if (!el || el.type !== "ArrayExpression" || el.elements.length !== 2) return null;
+        const tagNode = el.elements[0];
+        const attrsNode = el.elements[1];
+        if (!tagNode || tagNode.type !== "StringLiteral" || !SUPPORTED_PRIMITIVES.has(tagNode.value)) return null;
+        if (!attrsNode || attrsNode.type !== "ObjectExpression") return null;
+        const attrs = {};
+        for (const prop of attrsNode.properties) {
+          if (prop.type !== "ObjectProperty" || prop.computed) return null;
+          const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
+          const val = readLiteral(prop.value);
+          if (key === null || val === null) return null;
+          if (key === "style") return null;
+          if ((key === "fill" || key === "stroke") && !isMonochromePaint(val, seenColor)) return null;
+          if (key === "transform" && parseSvgTransform(val) === null) return null;
+          attrs[key] = val;
+        }
+        tuples.push([tagNode.value, attrs]);
+      }
+      if (tuples.length > 0) found = tuples;
+    }
+  }
+  return found;
+}
+function staticTextAttr(attr) {
+  if (attr.type !== "Attribute") return null;
+  if (attr.value === true) return "";
+  if (Array.isArray(attr.value)) {
+    if (attr.value.length === 0) return "";
+    if (attr.value.length === 1 && attr.value[0]?.type === "Text") return String(attr.value[0].data);
+    return null;
+  }
+  if (attr.value && typeof attr.value === "object" && attr.value.type === "Text") return String(attr.value.data);
+  return null;
+}
+function extractStaticMonochromeIcon(code, filename) {
+  if (code.includes("iconNode") && /<Icon\b/.test(code) && !code.includes("<svg")) {
+    const scriptMatch = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/.exec(code);
+    if (!scriptMatch) return null;
+    const nodes2 = extractStaticLucideNodeArray(scriptMatch[1]);
+    if (!nodes2) return null;
+    for (const [tag, attrs] of nodes2) {
+      if (nodeToSubpaths(tag, attrs) === null) return null;
+    }
+    const nameMatch = /<Icon\b[^>]*\bname=["']([^"']+)["']/.exec(code);
+    return {
+      name: nameMatch?.[1],
+      viewBox: [0, 0, 24, 24],
+      defaultWidth: 24,
+      defaultHeight: 24,
+      defaultFill: "none",
+      defaultStroke: "currentColor",
+      defaultStrokeWidth: 2,
+      defaultStrokeLinecap: "round",
+      defaultStrokeLinejoin: "round",
+      nodes: nodes2
+    };
+  }
+  if (!code.includes("<svg") || code.includes("<style")) return null;
+  let ast;
+  try {
+    ast = svelteCompiler().parse(code, { filename, modern: true });
+  } catch {
+    return null;
+  }
+  const topNodes = (ast.fragment?.nodes ?? []).filter(
+    (n) => n.type !== "Comment" && !(n.type === "Text" && String(n.data).trim() === "")
+  );
+  if (topNodes.length !== 1 || topNodes[0]?.type !== "RegularElement" || topNodes[0]?.name !== "svg") return null;
+  const svgEl = topNodes[0];
+  const rootAttrs = {};
+  for (const attr of svgEl.attributes ?? []) {
+    if (attr.type === "SpreadAttribute") continue;
+    const text = staticTextAttr(attr);
+    if (text === null) continue;
+    rootAttrs[attr.name] = text;
+  }
+  const viewBox = parseViewBox(rootAttrs.viewBox);
+  if (!viewBox) return null;
+  const seenColor = {};
+  const defaultFill = rootAttrs.fill ?? "currentColor";
+  const defaultStroke = rootAttrs.stroke ?? "none";
+  if (!isMonochromePaint(defaultFill, seenColor) || !isMonochromePaint(defaultStroke, seenColor)) return null;
+  const defaultStrokeWidth = rootAttrs["stroke-width"] !== void 0 ? Number(rootAttrs["stroke-width"]) : defaultStroke !== "none" ? 2 : 0;
+  if (!Number.isFinite(defaultStrokeWidth)) return null;
+  const defaultStrokeLinecap = normalizeLinecap(rootAttrs["stroke-linecap"] ?? "butt");
+  const defaultStrokeLinejoin = normalizeLinejoin(rootAttrs["stroke-linejoin"] ?? "miter");
+  const defaultWidth = Number(rootAttrs.width) > 0 ? Number(rootAttrs.width) : viewBox[2];
+  const defaultHeight = Number(rootAttrs.height) > 0 ? Number(rootAttrs.height) : viewBox[3];
+  const nodes = [];
+  const walk = (children, inherited) => {
+    for (const child of children) {
+      if (child.type === "Comment") continue;
+      if (child.type === "Text") {
+        if (String(child.data).trim() !== "") return false;
+        continue;
+      }
+      if (child.type !== "RegularElement") return false;
+      const tag = String(child.name);
+      if (IGNORED_META_TAGS.has(tag)) continue;
+      const attrs = { ...inherited };
+      for (const attr of child.attributes ?? []) {
+        const val = staticTextAttr(attr);
+        if (val === null) return false;
+        if (attr.name === "style") return false;
+        if ((attr.name === "fill" || attr.name === "stroke") && !isMonochromePaint(val, seenColor)) return false;
+        if (attr.name === "transform") {
+          if (parseSvgTransform(val) === null) return false;
+          attrs.transform = inherited.transform ? `${inherited.transform} ${val}` : val;
+        } else {
+          attrs[attr.name] = val;
+        }
+      }
+      if (tag === "g") {
+        if (!walk(child.fragment?.nodes ?? [], attrs)) return false;
+        continue;
+      }
+      if (!SUPPORTED_PRIMITIVES.has(tag)) return false;
+      if ((child.fragment?.nodes ?? []).some((n) => n.type !== "Comment" && !(n.type === "Text" && String(n.data).trim() === ""))) {
+        return false;
+      }
+      if (nodeToSubpaths(tag, attrs) === null) return false;
+      nodes.push([tag, attrs]);
+    }
+    return true;
+  };
+  if (!walk(svgEl.fragment?.nodes ?? [], {}) || nodes.length === 0) return null;
+  return {
+    viewBox,
+    defaultWidth,
+    defaultHeight,
+    defaultFill,
+    defaultStroke,
+    defaultStrokeWidth,
+    defaultStrokeLinecap,
+    defaultStrokeLinejoin,
+    nodes
+  };
+}
+function tryRasterizeIconComponent(code, filename, options) {
+  const icon = extractStaticMonochromeIcon(code, filename);
+  if (!icon) return null;
+  const pixelSize = Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(options.pixelSize ?? DEFAULT_ICON_PIXEL_SIZE)));
+  const digestInput = JSON.stringify({
+    v: 1,
+    pixelSize,
+    viewBox: icon.viewBox,
+    defaultFill: icon.defaultFill,
+    defaultStroke: icon.defaultStroke,
+    defaultStrokeWidth: icon.defaultStrokeWidth,
+    defaultStrokeLinecap: icon.defaultStrokeLinecap,
+    defaultStrokeLinejoin: icon.defaultStrokeLinejoin,
+    nodes: icon.nodes
+  });
+  const hash2 = createHash2("sha256").update(digestInput).digest("hex").slice(0, 16);
+  const iconsDir = join7(options.cacheDir, "icons");
+  const assetPath = join7(iconsDir, `icon_${hash2}@3x.png`);
+  let cacheHit = false;
+  if (!options.resetCache && existsSync5(assetPath)) {
+    cacheHit = true;
+  } else {
+    mkdirSync2(iconsDir, { recursive: true });
+    const { png } = rasterizeMonochromeIcon(icon, pixelSize);
+    writeFileSync(assetPath, png);
+  }
+  const viewBoxStr = icon.viewBox.join(" ");
+  const generated = [
+    `<script lang="ts">`,
+    `  import { RasterIcon } from "expo-svelte/core";`,
+    `  import asset from ${JSON.stringify(assetPath)};`,
+    `  let props = $props();`,
+    `  const iconNode = ${JSON.stringify(icon.nodes)};`,
+    `</script>`,
+    `<RasterIcon`,
+    `  {asset}`,
+    `  {iconNode}`,
+    ...icon.name ? [`  name=${JSON.stringify(icon.name)}`] : [],
+    `  viewBox=${JSON.stringify(viewBoxStr)}`,
+    `  defaultWidth={${icon.defaultWidth}}`,
+    `  defaultHeight={${icon.defaultHeight}}`,
+    `  defaultFill=${JSON.stringify(icon.defaultFill)}`,
+    `  defaultStroke=${JSON.stringify(icon.defaultStroke)}`,
+    `  defaultStrokeWidth={${icon.defaultStrokeWidth}}`,
+    `  defaultStrokeLinecap=${JSON.stringify(icon.defaultStrokeLinecap)}`,
+    `  defaultStrokeLinejoin=${JSON.stringify(icon.defaultStrokeLinejoin)}`,
+    `  {...props}`,
+    `/>`,
+    ``
+  ].join("\n");
+  return { code: generated, assetPath, hash: hash2, cacheHit };
+}
+var LUCIDE_NON_ICON_EXPORTS = /* @__PURE__ */ new Set([
+  "Icon",
+  "icons",
+  "defaultAttributes",
+  "getLucideContext",
+  "setLucideContext"
+]);
+var lucideMapCache = /* @__PURE__ */ new Map();
+function loadLucideExportMap(projectRoot) {
+  if (lucideMapCache.has(projectRoot)) return lucideMapCache.get(projectRoot);
+  let pkgDist;
+  try {
+    const req = createRequire4(join7(projectRoot, "package.json"));
+    const mainEntry = req.resolve("@lucide/svelte");
+    pkgDist = dirname6(mainEntry);
+  } catch {
+    lucideMapCache.set(projectRoot, null);
+    return null;
+  }
+  const map = /* @__PURE__ */ new Map();
+  const exportRe = /export\s*\{[\s\S]*?\bdefault\s+as\s+([A-Za-z0-9_$]+)\s*\}\s*from\s*['"](?:\.\.?\/icons\/|\.\/)([a-z0-9-]+)\.(?:svelte|js)['"]/g;
+  for (const rel of ["icons/index.js", "aliases/aliases.js", "aliases/prefixed.js", "aliases/suffixed.js"]) {
+    const file = join7(pkgDist, rel);
+    if (!existsSync5(file)) continue;
+    try {
+      const content = readFileSync5(file, "utf8");
+      let m;
+      while ((m = exportRe.exec(content)) !== null) {
+        map.set(m[1], m[2]);
+      }
+    } catch {
+    }
+  }
+  const result = map.size > 0 ? map : null;
+  lucideMapCache.set(projectRoot, result);
+  return result;
+}
+function fallbackLucideSlug(name) {
+  if (LUCIDE_NON_ICON_EXPORTS.has(name) || !/^[A-Z]/.test(name)) return null;
+  let stem = name;
+  if (stem.startsWith("Lucide") && stem.length > 6 && /^[A-Z]/.test(stem[6])) stem = stem.slice(6);
+  else if (stem.endsWith("Icon") && stem.length > 4) stem = stem.slice(0, -4);
+  return stem.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2").replace(/([a-zA-Z])(\d)/g, "$1-$2").toLowerCase();
+}
+function rewriteLucideBarrelImports(code, id, projectRoot, explicitMap) {
+  if (!code.includes("@lucide/svelte")) return null;
+  let ast;
+  try {
+    ast = babelParse2(code, {
+      sourceType: "module",
+      plugins: [
+        ...id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript"] : [],
+        "jsx",
+        "decorators-legacy",
+        "importAttributes"
+      ]
+    });
+  } catch {
+    return null;
+  }
+  const iconMap = explicitMap !== void 0 ? explicitMap : loadLucideExportMap(projectRoot);
+  const replacements = [];
+  traverseFast2(ast, (node) => {
+    if (node.type !== "ImportDeclaration") return;
+    const stmt = node;
+    const src = stmt.source.value;
+    if (src !== "@lucide/svelte" && src !== "@lucide/svelte/icons") return;
+    if (stmt.importKind === "type" || stmt.specifiers.length === 0 || stmt.start == null || stmt.end == null) return;
+    const rewrittenLines = [];
+    const remainingSpecs = [];
+    for (const spec of stmt.specifiers) {
+      if (spec.type !== "ImportSpecifier") return;
+      if (spec.importKind === "type") continue;
+      const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+      const local = spec.local.name;
+      const slug = iconMap ? iconMap.get(imported) ?? null : fallbackLucideSlug(imported);
+      if (slug) {
+        rewrittenLines.push(`import ${local} from ${JSON.stringify(`@lucide/svelte/icons/${slug}`)};`);
+      } else {
+        remainingSpecs.push(imported === local ? local : `${imported} as ${local}`);
+      }
+    }
+    if (rewrittenLines.length === 0) return;
+    if (remainingSpecs.length > 0) {
+      rewrittenLines.push(`import { ${remainingSpecs.join(", ")} } from ${JSON.stringify(src)};`);
+    }
+    replacements.push({ start: stmt.start, end: stmt.end, text: rewrittenLines.join("\n") });
+  });
+  if (replacements.length === 0) return null;
+  replacements.sort((a, b) => b.start - a.start);
+  let out = code;
+  for (const rep of replacements) {
+    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
+  }
+  return out;
+}
+
 // src/vite-native/transform.ts
-var require3 = createRequire4(import.meta.url);
+var require3 = createRequire5(import.meta.url);
 var WORKLET_TRIGGER_RE = /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
 var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
@@ -1962,13 +3022,13 @@ var cachedWorkletsPluginPath;
 var cachedWorkletsPluginHash;
 function workletsPluginInfo() {
   if (!cachedWorkletsPluginPath || !cachedWorkletsPluginHash) {
-    cachedWorkletsPluginPath = join7(vendoredRoot("react-native-worklets"), "plugin/index.js");
-    cachedWorkletsPluginHash = createHash2("sha256").update(readFileSync5(cachedWorkletsPluginPath)).digest("hex").slice(0, 16);
+    cachedWorkletsPluginPath = join8(vendoredRoot("react-native-worklets"), "plugin/index.js");
+    cachedWorkletsPluginHash = createHash3("sha256").update(readFileSync6(cachedWorkletsPluginPath)).digest("hex").slice(0, 16);
   }
   return { path: cachedWorkletsPluginPath, hash: cachedWorkletsPluginHash };
 }
 function resolveFlowPlugins(projectRoot) {
-  const req = createRequire4(join7(projectRoot, "package.json"));
+  const req = createRequire5(join8(projectRoot, "package.json"));
   const tryResolve = (name) => {
     try {
       return req.resolve(name);
@@ -1999,13 +3059,13 @@ function loadBabelTransformSync(projectRoot) {
   if (cached) return cached;
   const tryLoad = (anchor) => {
     try {
-      const mod = createRequire4(anchor)("@babel/core");
+      const mod = createRequire5(anchor)("@babel/core");
       return mod.transformSync;
     } catch {
       return void 0;
     }
   };
-  const fn = tryLoad(join7(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
+  const fn = tryLoad(join8(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
   if (!fn) throw new Error("expo-svelte: `@babel/core` is required for Flow/Worklets/Hermes native transforms");
   babelCache.set(projectRoot, fn);
   return fn;
@@ -2024,7 +3084,7 @@ function runBabelTransform(projectRoot, code, opts) {
   }
 }
 function sha256Short(...parts) {
-  const h = createHash2("sha256");
+  const h = createHash3("sha256");
   for (const part of parts) {
     h.update(part);
     h.update("\0");
@@ -2033,18 +3093,18 @@ function sha256Short(...parts) {
 }
 function readDiskCache(dir, key, reset) {
   if (reset) return void 0;
-  const file = join7(dir, `${key}.json`);
-  if (!existsSync5(file)) return void 0;
+  const file = join8(dir, `${key}.json`);
+  if (!existsSync6(file)) return void 0;
   try {
-    return JSON.parse(readFileSync5(file, "utf8"));
+    return JSON.parse(readFileSync6(file, "utf8"));
   } catch {
     return void 0;
   }
 }
 function writeDiskCache(dir, key, entry) {
   try {
-    mkdirSync2(dir, { recursive: true });
-    writeFileSync(join7(dir, `${key}.json`), JSON.stringify(entry));
+    mkdirSync3(dir, { recursive: true });
+    writeFileSync2(join8(dir, `${key}.json`), JSON.stringify(entry));
   } catch {
   }
 }
@@ -2058,9 +3118,9 @@ function assertWorkletsReadNoState(filename, code, runes, rawSource = "", appRun
   if (!/["']worklet["']/.test(code)) return;
   const state = /* @__PURE__ */ new Set();
   let reached = false;
-  traverseFast2(babelParse2(code, { sourceType: "module" }), (node) => {
+  traverseFast3(babelParse3(code, { sourceType: "module" }), (node) => {
     if (!isFunction(node) || !isBlockStatement(node.body) || !node.body.directives.some((d) => d.value.value === "worklet")) return;
-    traverseFast2(node.body, (inner) => {
+    traverseFast3(node.body, (inner) => {
       if (isMemberExpression(inner) && isIdentifier(inner.object, { name: "$" })) reached = true;
       if (isCallExpression(inner) && isMemberExpression(inner.callee) && isIdentifier(inner.callee.object, { name: "$" }) && isIdentifier(inner.arguments[0])) {
         state.add(inner.arguments[0].name);
@@ -2101,15 +3161,18 @@ ${frameOf(source, at.line, at.column)}` : header;
   });
 }
 function createNativeTransformPlugins(options) {
-  const flowCacheDir = join7(options.cacheDir, "flow");
-  const codegenCacheDir = join7(options.cacheDir, "codegen");
-  const workletsCacheDir = join7(options.cacheDir, "worklets");
-  const hermesCompatCacheDir = join7(options.cacheDir, "hermes-compat");
+  const flowCacheDir = join8(options.cacheDir, "flow");
+  const codegenCacheDir = join8(options.cacheDir, "codegen");
+  const workletsCacheDir = join8(options.cacheDir, "worklets");
+  const hermesCompatCacheDir = join8(options.cacheDir, "hermes-compat");
   const stats = {
     flowFiles: 0,
     flowCacheHits: 0,
     svelteFiles: 0,
     rnImportRewrites: 0,
+    lucideImportRewrites: 0,
+    rasterizedIcons: 0,
+    rasterizedIconCacheHits: 0,
     workletFiles: 0,
     workletCacheHits: 0,
     asyncGenFiles: 0,
@@ -2120,7 +3183,7 @@ function createNativeTransformPlugins(options) {
   const strippedIds = /* @__PURE__ */ new Set();
   const flowPlugins = resolveFlowPlugins(options.root);
   const tryResolveBabelPlugin = (name) => {
-    const req = createRequire4(join7(options.root, "package.json"));
+    const req = createRequire5(join8(options.root, "package.json"));
     try {
       return req.resolve(name);
     } catch {
@@ -2220,6 +3283,22 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  let cachedPrefixCss;
+  let cachedPrefixMtime = -1;
+  const readPrefixCss = () => {
+    if (!options.css) return void 0;
+    const entry = join8(options.root, options.css);
+    if (!existsSync6(entry)) return void 0;
+    try {
+      const mtime = statSync2(entry).mtimeMs;
+      if (cachedPrefixCss !== void 0 && mtime === cachedPrefixMtime) return cachedPrefixCss;
+      cachedPrefixCss = readFileSync6(entry, "utf8");
+      cachedPrefixMtime = mtime;
+      return cachedPrefixCss;
+    } catch {
+      return void 0;
+    }
+  };
   const sveltePlugin = {
     name: "expo-svelte:transform-svelte",
     enforce: "pre",
@@ -2253,15 +3332,39 @@ function createNativeTransformPlugins(options) {
             rendererChecked = true;
           }
           stats.svelteFiles++;
-          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id, options.lowerPackages) });
+          let svelteSource = code;
+          let rasterized = false;
+          if (options.rasterizeSvgPackages.length > 0 && matchesPackage(id, options.rasterizeSvgPackages)) {
+            const hit = tryRasterizeIconComponent(code, id, {
+              cacheDir: options.cacheDir,
+              pixelSize: options.rasterizeIconSize,
+              resetCache: options.resetCache
+            });
+            if (hit) {
+              svelteSource = hit.code;
+              rasterized = true;
+              stats.rasterizedIcons++;
+              if (hit.cacheHit) stats.rasterizedIconCacheHits++;
+            }
+          }
+          const effectiveLowerPackages = options.rasterizeSvgPackages.length > 0 ? [...options.lowerPackages, ...options.rasterizeSvgPackages] : options.lowerPackages;
+          const lowering = rasterized ? { code: svelteSource, original: (line, column) => ({ line, column }) } : lowerWithMap(svelteSource, {
+            filename: id,
+            html: lowersHtml(id, effectiveLowerPackages),
+            prefixCss: svelteSource.includes("<style") ? readPrefixCss() : void 0,
+            continuousCorners: options.continuousCorners,
+            warn: (msg) => {
+              if (options.dev) console.warn(msg);
+            }
+          });
           let compiled;
           try {
             compiled = svelteCompiler().compile(lowering.code, componentOptions(id, options.runes, options.async));
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, lowering.original);
           }
-          if (compiled.css?.code.trim()) {
-            throw new Error(`${id}: use native style props; browser CSS is not supported`);
+          if (compiled.css?.code.trim() && options.dev) {
+            console.warn(`${id}: unhandled <style> block left over after lowering (dropped on native)`);
           }
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
@@ -2318,6 +3421,24 @@ function createNativeTransformPlugins(options) {
         const rewritten = rewriteReactNativeImports(rawCode, id);
         if (rewritten === null) return null;
         stats.rnImportRewrites++;
+        return { code: rewritten, map: null };
+      }
+    }
+  };
+  const rewriteLucideEnabled = options.rasterizeSvgPackages.includes("@lucide/svelte") || options.lowerPackages.includes("@lucide/svelte");
+  const lucideBarrelPlugin = {
+    name: "expo-svelte:transform-lucide-imports",
+    transform: {
+      filter: {
+        id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]@lucide[\\/]svelte[\\/]/] },
+        code: { include: /@lucide\/svelte/ }
+      },
+      handler(rawCode, rawId) {
+        if (!rewriteLucideEnabled) return null;
+        const id = rawId.split("?")[0] ?? rawId;
+        const rewritten = rewriteLucideBarrelImports(rawCode, id, options.root);
+        if (rewritten === null) return null;
+        stats.lucideImportRewrites++;
         return { code: rewritten, map: null };
       }
     }
@@ -2418,7 +3539,7 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
-  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, workletsPlugin, hermesCompatPlugin], stats };
+  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, lucideBarrelPlugin, workletsPlugin, hermesCompatPlugin], stats };
 }
 
 export {

@@ -1,11 +1,19 @@
 /// <reference path="./kit/modules.d.ts" />
 import type { PluginOption, ResolvedConfig } from "vite";
 import type { sveltekit } from "@sveltejs/kit/vite";
+/**
+ * Upgrades an absolute resolved file path (`foo.ts`, `foo.svelte.ts`, `foo.svelte`, `foo.js`) to its `.web.*`
+ * sibling when one exists on disk (e.g. `src/index.ts` -> `src/index.web.ts`, `src/components/List.svelte` -> `src/components/List.web.svelte`).
+ * Guards against self-loops when `importer` is itself the `.web.*` sibling.
+ */
+export declare function upgradeToWebVariant(rawPath: string, importer: string | undefined, dirCache?: Map<string, Set<string> | null>): string | undefined;
 export type ExpoSvelteViteOptions = {
     target?: "web" | "native";
     platform?: "android" | "ios";
     /** App CSS entry file for Tailwind 4 native classes (relative to project root). */
     css?: string;
+    /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
+    continuousCorners?: boolean;
     /** The variant whose route table the native build writes. Default: `APP_VARIANT`, or `app` when that is empty. */
     variant?: string;
     /** Packages replaced with runtime-throwing stubs in native bundles (e.g. for variant exclusions). */
@@ -16,6 +24,10 @@ export type ExpoSvelteViteOptions = {
     stubbedDirectories?: readonly string[];
     /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
     lowerPackages?: readonly string[];
+    /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>` (`#162`). */
+    rasterizeSvgPackages?: readonly string[];
+    /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
+    rasterizeIconSize?: number;
     /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
     liveDirection?: boolean | "auto";
     /**

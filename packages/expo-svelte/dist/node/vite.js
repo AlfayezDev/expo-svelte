@@ -2,11 +2,11 @@ import {
   kitMissingMessage,
   withWebAsync,
   withWebRunes
-} from "./chunks/chunk-QTNGPQX2.js";
+} from "./chunks/chunk-ZG44QSEJ.js";
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-NSBI5EKC.js";
+} from "./chunks/chunk-FPGFQ2ZU.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer
@@ -15,8 +15,8 @@ import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 
 // src/vite.ts
-import fs, { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import fs, { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 // src/web-env.ts
 var MODULE = /^\$app\/env(?:ironment)?$|[\\/]@sveltejs[\\/]kit[\\/]src[\\/]runtime[\\/]app[\\/]env(?:ironment)?(?:[\\/]index\.js)?$/;
@@ -56,7 +56,58 @@ async function loadSvelteKit() {
     throw cause;
   }
 }
-var webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+var webExtensions = [".web.svelte.ts", ".web.svelte.js", ".web.svelte", ".web.mjs", ".web.js", ".web.mts", ".web.ts", ".web.jsx", ".web.tsx", ".svelte.ts", ".svelte.js", ".svelte", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+var WEB_COMPOUND_SVELTE_RE = /\.svelte\.[cm]?[jt]s$/;
+function splitWebExt(filePath) {
+  const match = WEB_COMPOUND_SVELTE_RE.exec(filePath);
+  if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
+  const ext = extname(filePath);
+  return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
+}
+function isExactWebFile(candidate, dirCache) {
+  const dir = dirname(candidate);
+  const name = basename(candidate);
+  let entries = dirCache.get(dir);
+  if (entries === void 0) {
+    try {
+      entries = new Set(readdirSync(dir));
+    } catch {
+      entries = null;
+    }
+    dirCache.set(dir, entries);
+  }
+  if (!entries || !entries.has(name)) return false;
+  try {
+    return statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+function upgradeToWebVariant(rawPath, importer, dirCache = /* @__PURE__ */ new Map()) {
+  if (!rawPath || rawPath.startsWith("\0")) return void 0;
+  const qIdx = rawPath.indexOf("?");
+  const clean = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
+  const query = qIdx >= 0 ? rawPath.slice(qIdx) : "";
+  if (!isAbsolute(clean)) return void 0;
+  const { stem, ext } = splitWebExt(clean);
+  if (!ext || stem.endsWith(".web")) return void 0;
+  const importerClean = importer ? importer.split("?")[0] ?? importer : "";
+  let candidates;
+  if (ext === ".svelte") {
+    candidates = [`${stem}.web.svelte`];
+  } else if (ext === ".svelte.ts" || ext === ".svelte.js") {
+    candidates = [`${stem}.web${ext}`, `${stem}.web.svelte.ts`, `${stem}.web.svelte.js`, `${stem}.web.ts`, `${stem}.web.js`];
+  } else if (ext === ".ts" || ext === ".mts" || ext === ".js" || ext === ".mjs" || ext === ".tsx" || ext === ".jsx") {
+    candidates = [`${stem}.web${ext}`, `${stem}.web.svelte.ts`, `${stem}.web.ts`, `${stem}.web.mjs`, `${stem}.web.js`, `${stem}.web.tsx`, `${stem}.web.jsx`];
+  } else {
+    return void 0;
+  }
+  for (const candidate of candidates) {
+    if (candidate === importerClean) continue;
+    if (isExactWebFile(candidate, dirCache)) return `${candidate}${query}`;
+  }
+  return void 0;
+}
 function viteConfigCallsSvelteKit(cwd) {
   for (const name of ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]) {
     const file = join(cwd, name);
@@ -125,16 +176,40 @@ function patchSvelteKitWarningPreprocessor(plugins) {
 }
 function expoSvelte(options = {}) {
   installKitMobileRouteFilter();
+  const webDirCache = /* @__PURE__ */ new Map();
+  let hasSvelteKitPlugin = false;
   const webCompatPlugin = {
     name: "expo-svelte:web",
     /** Exposed so `expo-svelte dev`/`build`/`bundle` read `expoSvelte({ css, runes, async, variant })` directly from `vite.config.*`. */
     _expoSvelteOptions: options,
     config: () => ({
-      optimizeDeps: { entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"] },
+      ssr: { noExternal: ["expo-svelte", /^expo-svelte\//] },
+      optimizeDeps: {
+        exclude: ["expo-svelte"],
+        entries: ["!src/routes/**/+mobile.svelte", "!src/routes/**/mobile.svelte", "!src/routes/**/*.mobile.svelte", "!src/lib/native/**"]
+      },
       resolve: { extensions: webExtensions }
     }),
     configResolved(config) {
       patchSvelteKitWarningPreprocessor(config.plugins);
+      hasSvelteKitPlugin = config.plugins.some((plugin) => plugin.name.startsWith("vite-plugin-sveltekit"));
+    },
+    async resolveId(source, importer, resolveOpts) {
+      if (source.startsWith("\0") || source.startsWith("virtual:")) return null;
+      const resolved = await this.resolve(source, importer, { ...resolveOpts, skipSelf: true });
+      if (!resolved || resolved.external) return null;
+      const upgraded = upgradeToWebVariant(resolved.id, importer, webDirCache);
+      if (upgraded) return { id: upgraded, external: false };
+      return null;
+    },
+    load(id) {
+      if (!hasSvelteKitPlugin) return null;
+      const clean = (id.split("?")[0] ?? id).replaceAll("\\", "/");
+      if (clean.endsWith("/expo-svelte/src/web-kit-nav.ts")) {
+        return `export { goto as kitGoto, preloadCode as kitPreloadCode } from "$app/navigation";
+`;
+      }
+      return null;
     }
   };
   if (options.target !== "native") {
@@ -170,6 +245,10 @@ function expoSvelte(options = {}) {
       const absRoot = resolve(root);
       await exportNative(absRoot, options.platform ?? "android", {
         css: options.css,
+        continuousCorners: options.continuousCorners,
+        lowerPackages: options.lowerPackages,
+        rasterizeSvgPackages: options.rasterizeSvgPackages,
+        rasterizeIconSize: options.rasterizeIconSize,
         variant: options.variant,
         runes: options.runes,
         async: options.async
@@ -180,5 +259,6 @@ function expoSvelte(options = {}) {
 export {
   expoSvelte,
   installKitMobileRouteFilter,
-  patchSvelteKitWarningPreprocessor
+  patchSvelteKitWarningPreprocessor,
+  upgradeToWebVariant
 };

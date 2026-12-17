@@ -1,3 +1,4 @@
+import { registerScopedTable, unregisterScopedTable } from "./classes.js";
 import { type ComputedStyle, type Rect, type Size } from "./fabric/dom-style.js";
 import type { AnimationOptions, Keyframe } from "./fabric/keyframes.js";
 export type { AnimationOptions, Keyframe } from "./fabric/keyframes.js";
@@ -6,6 +7,7 @@ export type { AnimationOptions, Keyframe } from "./fabric/keyframes.js";
  * style of its `class` under its own). For tests and the QA lab, which read a mounted node's resolved props.
  */
 export { mergeHostProps } from "./native-props.js";
+export { registerScopedTable, unregisterScopedTable };
 type Listener = (...args: unknown[]) => void;
 export type Snapshot = {
     props: Readonly<Record<string, unknown>>;
@@ -38,8 +40,14 @@ export declare function hostWebSpread<T extends object>(props: T, toggles?: Reco
  * it, so it is `onHtmlClick`, which `hostClick` runs (before what the press does, as a browser runs a handler before the default action).
  */
 export declare function hostWebClickSpread<T extends object>(props: T, toggles?: Record<string, unknown>): T;
-/** `hostClass` for a lowered HTML element: the font-relative values of the class (a `leading-6`'s line height) stay in the style for the host, which knows the font size the element inherits (`fabric/text-inherit.ts`). */
+/** `hostClass` for a lowered HTML element: the font-relative values of a class (a `leading-6`'s line height) stay in the style for the host, which knows the font size the element inherits (`fabric/text-inherit.ts`). */
 export declare function hostHtmlClass(value: unknown, style?: unknown): unknown;
+/**
+ * Resolves dynamic `class` expressions on components with a scoped `<style>` block (`#163`):
+ * const-hoisted static styles resolve via O(1) dictionary lookup (`staticMap`) while dynamic/conditional
+ * scoped rules resolve through `registerScopedTable(scopeId, ...)` alongside global Tailwind classes.
+ */
+export declare function hostScopedClass(value: unknown, style: unknown, defer: boolean, scopeId: string, staticMap?: Readonly<Record<string, Readonly<Record<string, unknown>>>>, dynamicNames?: Readonly<Record<string, 1>>, elementClass?: string): unknown;
 /** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri`; a source object and an asset module (what Metro makes of an `import`) already are one. */
 export declare function hostSource(value: unknown): unknown;
 /**

@@ -12,9 +12,9 @@ export declare function pressProps(props: Props): Props;
 /** `defaultProps` of a class: a prop that is `undefined` takes the default. */
 export declare function withDefaults(props: Props, defaults: Props): Props;
 /**
- * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, ...) into react-native-svg props.
- * On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height` (e.g. Tailwind `size-4`) overrides presentation
- * `width`/`height` attributes and `style.color` feeds `currentColor` via `color`, matching browser CSS precedence.
+ * Normalizes HTML/web SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`, `xmlns`, `class`, dynamic string `style`, ...)
+ * into react-native-svg props. On the root `<svg>` (`isRoot = true`), CSS `style.width`/`style.height`/`fill`/`stroke`/`strokeWidth`/`color`
+ * take precedence over HTML presentation attributes, and single-axis CSS sizing infers the missing axis from `viewBox`.
  */
 export declare function normalizeHtmlSvgProps(props: Props, isRoot?: boolean): Props;
 /** `G`: the group, and what `Svg` wraps its children in. */
@@ -52,7 +52,7 @@ export declare const feGaussianBlurNativeProps: (props: Props) => Props;
 export declare const feOffsetNativeProps: (props: Props) => Props;
 export declare const feMergeNativeProps: (props: Props, ins: readonly (string | undefined)[]) => Props;
 /** The props of the `Svg` root and of the `G` inside it. The root's props are everything the caller gave (the library spreads them onto the native view), reshaped as `Svg.render` does. */
-export declare function svgNativeProps(given: Props): {
+export declare function svgNativeProps(given: Props, html?: boolean): {
     root: Props;
     group: Props;
 };

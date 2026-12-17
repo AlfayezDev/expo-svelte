@@ -21,10 +21,32 @@ export type ClassProps = {
  * `defer` leaves them in the result as a `fontRelative` key instead (the lowered HTML elements, whose font size is the one they inherit: the host works them out, `fabric/text-inherit.ts`).
  */
 export type ClassResolver = (className: string, style?: unknown, defer?: boolean) => unknown;
+type ScopedTableSink = {
+    register(scopeId: string, table: unknown): void;
+    unregister(scopeId: string): void;
+};
+/** Installs the scoped `<style>` table registry (`css/runtime.ts`, via `css/load-table.ts`) and flushes any early component registrations. */
+export declare function setScopedTableSink(sink: ScopedTableSink | undefined): void;
+/** Registers a component's compiled scoped `<style>` table (buffered safely if called before `css/load-table.ts` runs). */
+export declare function registerScopedTable(scopeId: string, table: unknown): void;
+/** Removes a component's scoped `<style>` table on HMR disposal. */
+export declare function unregisterScopedTable(scopeId: string): void;
 export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";
 export type StateStyleMap = Partial<Record<StateStyleKey, Record<string, unknown>>>;
+/**
+ * Element-attribute and negated-state style resolver attached out-of-band ONLY to cached class styles that use
+ * `[aria-*]`, `[data-*]`, or `:not(...)` selectors (0 cost for standard classes).
+ */
+export type DynamicStyleSpec = {
+    readonly hasActive: boolean;
+    readonly hasFocus: boolean;
+    readonly hasDataAttr: boolean;
+    readonly resolve: (isDisabled: boolean, isFocused: boolean, isPressed: boolean, attributes: Readonly<Record<string, unknown>>, rawProps?: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+};
 export declare function attachStateStyles(style: object, states: StateStyleMap): void;
 export declare function stateStylesOf(style: unknown): StateStyleMap | undefined;
+export declare function attachDynamicStyle(style: object, spec: DynamicStyleSpec): void;
+export declare function dynamicStyleOf(style: unknown): DynamicStyleSpec | undefined;
 /** Registers the resolver every component's `class` goes through; `undefined` removes it. One at a time: the last one registered is used. */
 export declare function setClassResolver(next: ClassResolver | undefined): void;
 /** A class value as one space-separated string, the way Svelte joins `class` on a DOM element (clsx: a falsy value, `0` included, adds nothing). */

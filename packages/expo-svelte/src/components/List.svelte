@@ -1,6 +1,7 @@
 <script lang="ts" generics="T">
   import { untrack, onDestroy, type Snippet } from "svelte";
   import type {} from "../elements.d.ts";
+  import type { ClassProps } from "../classes.ts";
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, ViewStyle, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
   import ScrollView from "./ScrollView.svelte";
   import { Platform } from "../fabric/deps-rn.ts";
@@ -39,7 +40,7 @@
     onLayout,
     ref,
     ...rest
-  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & {
+  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & ClassProps & {
     items: readonly T[];
     /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
     rowHeight?: number;
