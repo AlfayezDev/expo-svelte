@@ -1,0 +1,11 @@
+.trail/
+node_modules/
+**/node_modules/
+apps/docs/build/
+**/.svelte-kit/
+**/.expo/
+**/.expo-svelte/
+**/android/build/
+**/ios/build/
+**/target/
+**/.env*

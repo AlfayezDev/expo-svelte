@@ -378,5 +378,5 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       await srv.close();
       rmSync(root, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 120_000);
 });

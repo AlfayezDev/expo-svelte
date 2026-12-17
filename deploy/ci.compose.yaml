@@ -1,0 +1,15 @@
+services:
+  ci:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: ci
+    restart: "no"
+
+  gate:
+    image: alpine:3.21
+    command: ["true"]
+    restart: "no"
+    depends_on:
+      ci:
+        condition: service_completed_successfully

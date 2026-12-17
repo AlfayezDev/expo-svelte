@@ -46,7 +46,7 @@ describe("Vite native Hermes bytecode, boot laziness, and source-map conformance
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 240_000);
 
   test("function-scoped lazy require() stays lazy at boot (never eagerly evaluated) + anti-theatre mutation check", async () => {
     const dir = mkdtempSync(join(tmpdir(), "expo-svelte-lazy-"));

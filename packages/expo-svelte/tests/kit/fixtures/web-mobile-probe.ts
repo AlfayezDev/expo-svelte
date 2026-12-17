@@ -8,7 +8,7 @@ import { createBuilder, createServer } from "vite";
 const [mode, outDir] = process.argv.slice(2);
 
 async function dev() {
-  const server = await createServer({ root: process.cwd(), logLevel: "silent", server: { port: 0 } });
+  const server = await createServer({ root: process.cwd(), logLevel: "silent", server: { host: "127.0.0.1", port: 0 } });
   try {
     await server.listen();
     const base = server.resolvedUrls?.local[0] ?? "";

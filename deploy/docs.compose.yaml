@@ -1,0 +1,30 @@
+services:
+  docs:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: docs
+    restart: unless-stopped
+    volumes:
+      - expo-svelte-releases:/usr/share/nginx/releases:ro
+    networks:
+      - dokploy-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.services.svelte-native-docs.loadbalancer.server.port=80
+      - traefik.http.routers.svelte-native-docs.rule=Host(`expo-svelte.alfayez.dev`) || Host(`svelte-native.alfayez.dev`)
+      - traefik.http.routers.svelte-native-docs.entrypoints=websecure
+      - traefik.http.routers.svelte-native-docs.tls.certresolver=letsencrypt
+      - traefik.http.routers.svelte-native-docs.service=svelte-native-docs
+      - traefik.http.routers.svelte-native-docs-http.rule=Host(`expo-svelte.alfayez.dev`) || Host(`svelte-native.alfayez.dev`)
+      - traefik.http.routers.svelte-native-docs-http.entrypoints=web
+      - traefik.http.routers.svelte-native-docs-http.middlewares=redirect-to-https@file
+      - traefik.http.routers.svelte-native-docs-http.service=svelte-native-docs
+
+volumes:
+  expo-svelte-releases:
+    external: true
+networks:
+  dokploy-network:
+    external: true
