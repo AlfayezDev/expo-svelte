@@ -550,6 +550,16 @@ export class NativeDevBundler {
         maybeRefreshClasses = true;
       }
     }
+    // When a global `.css` file changes, recompile any `.svelte` module whose scoped `<style>` references `var(--...)`.
+    if (norm.endsWith(".css")) {
+      for (const modId of this.modules.keys()) {
+        if (!modId.endsWith(".svelte") || !existsSync(modId)) continue;
+        try {
+          const srcText = readFileSync(modId, "utf8");
+          if (srcText.includes("<style") && /\bvar\(\s*--/.test(srcText)) targets.add(modId);
+        } catch { /* ignore transient read error */ }
+      }
+    }
     if (targets.size === 0 && !maybeRefreshClasses) return null;
 
     // Recompile changed targets (never remove the module from `this.modules` before compilation succeeds,

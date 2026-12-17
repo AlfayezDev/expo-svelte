@@ -1,4 +1,5 @@
 import { parse } from "svelte/compiler";
+import { compileScopedStyle, type ScopedStyleResult } from "./css/scoped.ts";
 import { HTML_CLASS_HELPER, HTML_HELPER_EXPORTS, bindThisText, isFunctionLiteral, lowerHtml, mayHaveHtml, oneLine, repeatableSource } from "./lower-html.ts";
 
 const PACKAGE = "expo-svelte";
@@ -9,7 +10,14 @@ const SPREAD_HELPER = "__expoSvelteSpread";
 const VALUE_HELPER = "__expoSvelteValue";
 // `class` and `class:name` on a lowered tag become `nativeClass={__expoSvelteClass(...)}`: the renderer's `hostClass` works out their style.
 const CLASS_HELPER = "__expoSvelteClass";
-const HELPER_EXPORTS: Record<string, string> = { [SPREAD_HELPER]: "hostSpread", [VALUE_HELPER]: "hostValue", [CLASS_HELPER]: "hostClass", ...HTML_HELPER_EXPORTS };
+const SCOPED_CLASS_HELPER = "__expoSvelteScopedClass";
+const HELPER_EXPORTS: Record<string, string> = {
+  [SPREAD_HELPER]: "hostSpread",
+  [VALUE_HELPER]: "hostValue",
+  [CLASS_HELPER]: "hostClass",
+  [SCOPED_CLASS_HELPER]: "hostScopedClass",
+  ...HTML_HELPER_EXPORTS,
+};
 
 // Lowered call sites never run the component (`<ScrollView>` becomes `<native-scroll>` here): behaviour every scroll view
 // needs, such as React Native's base scroll style, belongs to the host (`fabric/host.ts`, `splitProps`), not to the
@@ -167,6 +175,12 @@ export type LowerOptions = {
    * web build) never does, since a file must still mean HTML there.
    */
   html?: boolean;
+  /** Compile scoped `<style>` blocks through `css/convert.ts` (default `true` when `<style>` parses cleanly). */
+  scopedStyles?: boolean;
+  /** Global app CSS preamble (`:root`/`.dark`/`@theme`/`@keyframes`) shared with scoped `<style>` blocks (`#163`). */
+  prefixCss?: string;
+  /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
+  continuousCorners?: boolean;
 };
 
 /**
@@ -179,7 +193,19 @@ export function lowerPrimitives(content: string, options: LowerOptions = {}): st
 }
 
 /** The lowered text of a file, and where a position of it is in the file the developer wrote ([lowerWithMap]). `line` is 1-based and `column` 0-based, as Svelte's errors have them. */
-export type Lowering = { code: string; original(line: number, column: number): { line: number; column: number } };
+export type Lowering = {
+  code: string;
+  original(line: number, column: number): { line: number; column: number };
+  /** True when a compiled scoped `<style>` block referenced `var(--...)` (so dev HMR recompiles on global `.css` edits). */
+  usesThemeVars?: boolean;
+};
+
+function staticClassLiteral(attribute: Node): string | undefined {
+  if (attribute.value === true || !Array.isArray(attribute.value)) return undefined;
+  const parts = attribute.value as Node[];
+  if (!parts.every((part) => part.type === "Text")) return undefined;
+  return parts.map((part) => part.data as string).join("");
+}
 
 /**
  * [lowerPrimitives] with the way back: `original` takes a position in the lowered text (where Svelte reports an error, on the lowered tag's name and the `nativeClass={...}` that took the
@@ -187,7 +213,8 @@ export type Lowering = { code: string; original(line: number, column: number): {
  */
 export function lowerWithMap(content: string, options: LowerOptions = {}): Lowering {
   const unchanged = (): Lowering => ({ code: content, original: (line, column) => ({ line, column }) });
-  if (!content.includes(PACKAGE) && !(options.html && mayHaveHtml(content))) return unchanged();
+  const hasStyleTag = options.scopedStyles !== false && content.includes("<style");
+  if (!content.includes(PACKAGE) && !(options.html && mayHaveHtml(content)) && !hasStyleTag) return unchanged();
   let ast: Node;
   try {
     ast = parse(content, { modern: true, filename: options.filename }) as unknown as Node;
@@ -203,10 +230,35 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
   collectUiBindings(ast.module?.content, uiBindings);
   collectUiBindings(ast.instance?.content, uiBindings);
   const warn = options.warn ?? ((message: string) => console.warn(message));
+  const rawStyleText = hasStyleTag && typeof ast.css?.content?.styles === "string" ? (ast.css.content.styles as string) : "";
+  let scoped: ScopedStyleResult | undefined;
+  if (rawStyleText.trim() !== "") {
+    scoped = compileScopedStyle(rawStyleText, options.filename ?? "component.svelte", {
+      prefixCss: options.prefixCss,
+      continuousCorners: options.continuousCorners,
+    });
+    for (const u of scoped.unsupported) {
+      warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
+    }
+  }
   const html = options.html ? lowerHtml(ast, content, options.filename, warn) : undefined;
-  if (!locals.size && !html?.elements.size && !html?.edits.length) return unchanged();
+  if (!locals.size && !html?.elements.size && !html?.edits.length && !scoped) return unchanged();
   const edits: Edit[] = html ? [...html.edits] : [];
+  if (scoped && ast.css) {
+    // Strip `<style>...</style>` while preserving exact line count so source maps & Svelte diagnostics stay aligned.
+    const styleLines = content.slice(ast.css.start, ast.css.end).split("\n").length - 1;
+    edits.push({ start: ast.css.start, end: ast.css.end, text: "\n".repeat(styleLines) });
+  }
   const helpers = new Set<string>(html?.helpers);
+  const scopedStaticUsed = new Set<string>();
+  const scopedDynamicNames: Record<string, 1> = {};
+  if (scoped?.dynamicTable) {
+    for (const key of Object.keys(scoped.dynamicTable.classes)) scopedDynamicNames[key] = 1;
+  }
+  let needsStaticMap = false;
+  let needsDynamicNameMap = false;
+  const hasScopedRules = scoped !== undefined && (Object.keys(scoped.staticStyles).length > 0 || scoped.dynamicTable !== undefined);
+  const overlapsEdit = (start: number, end: number) => edits.some((e) => e.start < end && e.end > start);
   /** Wraps an expression in a call of one of the renderer's helpers. */
   const wrap = (expression: Node, helper: string) => {
     helpers.add(helper);
@@ -219,7 +271,46 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
     // An HTML element that `lower-html.ts` turns into a host tag takes the paths below as a lowered `<View>` does.
     const lowered = node.type === "RegularElement" ? html?.elements.get(node) : undefined;
     const primitive = lowered ? undefined : locals.get(node.name);
-    if (node.type === "RegularElement" ? !lowered : !primitive || mustStayComponent(node, primitive)) return;
+    const elKey = hasScopedRules && node.type === "RegularElement" ? scoped!.elementClasses[node.name] : undefined;
+    if (node.type === "RegularElement" ? !lowered : !primitive || mustStayComponent(node, primitive)) {
+      // Lowered HTML components (`<input>`, `<textarea>`, `<svg>`, `<dialog>`) or kept native components (`<View>`):
+      // rewrite matching scoped class names so `<style>` works seamlessly on them too without leaking across components.
+      if (hasScopedRules && scoped) {
+        const classAttr = (node.attributes as Node[]).find((a) => a.type === "Attribute" && a.name === "class");
+        const staticLit = classAttr && !overlapsEdit(classAttr.start, classAttr.end) ? staticClassLiteral(classAttr) : undefined;
+        if (staticLit !== undefined || (elKey !== undefined && !classAttr)) {
+          const tokens = staticLit ? staticLit.trim().split(/\s+/).filter(Boolean) : [];
+          let touched = false;
+          const rewritten: string[] = [];
+          if (elKey !== undefined) {
+            if (Object.hasOwn(scoped.staticStyles, elKey)) {
+              scoped.dynamicTable ??= { version: 1, classes: {} };
+              (scoped.dynamicTable.classes as Record<string, unknown>)[elKey] = [{ order: 1, style: scoped.staticStyles[elKey] }];
+            }
+            rewritten.push(`__sc:${scoped.scopeId}:${elKey}`);
+            touched = true;
+          }
+          for (const tok of tokens) {
+            if (Object.hasOwn(scoped.staticStyles, tok)) {
+              scoped.dynamicTable ??= { version: 1, classes: {} };
+              (scoped.dynamicTable.classes as Record<string, unknown>)[tok] = [{ order: 1, style: scoped.staticStyles[tok] }];
+              rewritten.push(`__sc:${scoped.scopeId}:${tok}`);
+              touched = true;
+            } else if (Object.hasOwn(scopedDynamicNames, tok)) {
+              rewritten.push(`__sc:${scoped.scopeId}:${tok}`);
+              touched = true;
+            } else {
+              rewritten.push(tok);
+            }
+          }
+          if (touched) {
+            if (classAttr) edits.push({ start: classAttr.start, end: classAttr.end, text: `class=${JSON.stringify(rewritten.join(" "))}` });
+            else edits.push({ start: node.start + 1 + node.name.length, end: node.start + 1 + node.name.length, text: ` class=${JSON.stringify(rewritten.join(" "))}` });
+          }
+        }
+      }
+      return;
+    }
     const tag = lowered?.tag ?? LOWERED_TAGS[primitive as string];
     const spreadHelper = lowered ? lowered.spreadHelper : SPREAD_HELPER;
     // An HTML element inherits its font size, so the font-relative values of its class wait for the host (`hostHtmlClass`).
@@ -233,6 +324,17 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
     const directives = classes.filter((attribute) => attribute.type === "ClassDirective");
     const toggles = directives.length === 0 ? undefined
       : `{ ${directives.map((directive) => `${JSON.stringify(directive.name)}: ${oneLine(content.slice(directive.expression.start, directive.expression.end))}`).join(", ")} }`;
+    let extraElementClassAttr = "";
+    if (classes.length === 0 && elKey !== undefined && scoped) {
+      if (Object.hasOwn(scoped.staticStyles, elKey)) {
+        scopedStaticUsed.add(elKey);
+        needsStaticMap = true;
+        extraElementClassAttr = ` nativeClass={__es_ss[${JSON.stringify(elKey)}]}`;
+      } else {
+        helpers.add(classHelper);
+        extraElementClassAttr = ` nativeClass={${classHelper}(${JSON.stringify(`__sc:${scoped.scopeId}:${elKey}`)})}`;
+      }
+    }
     if (classes.length > 0) {
       const own = classes.find((attribute) => attribute.type === "Attribute");
       const parts = [...(own ? [classExpression(content, own)] : []), ...(toggles ? [toggles] : [])];
@@ -242,19 +344,75 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
       const style = lowered ? undefined : (node.attributes as Node[]).find((attribute) => attribute.type === "Attribute" && attribute.name === "style" && attribute.value !== true && !Array.isArray(attribute.value));
       const copy = style === undefined ? undefined : repeatableSource(content, style.value.expression);
       const styleArgument = copy === undefined ? "" : `, ${copy}`;
+      let written: string;
+      let prefixLen: number;
+      const staticLit = hasScopedRules && scoped && !spreads && directives.length === 0 && own ? staticClassLiteral(own) : undefined;
+      if (hasScopedRules && scoped && staticLit !== undefined) {
+        // Static class string with scoped `<style>`: const-hoist static rules with ZERO runtime lookup!
+        const tokens = staticLit.trim().split(/\s+/).filter(Boolean);
+        const globalOrDyn: string[] = [];
+        const staticRefs: string[] = [];
+        let elStaticRef: string | undefined;
+        if (elKey !== undefined) {
+          if (Object.hasOwn(scoped.staticStyles, elKey)) {
+            scopedStaticUsed.add(elKey);
+            needsStaticMap = true;
+            elStaticRef = `__es_ss[${JSON.stringify(elKey)}]`;
+          } else {
+            globalOrDyn.push(`__sc:${scoped.scopeId}:${elKey}`);
+          }
+        }
+        for (const tok of tokens) {
+          if (Object.hasOwn(scoped.staticStyles, tok)) {
+            scopedStaticUsed.add(tok);
+            needsStaticMap = true;
+            staticRefs.push(`__es_ss[${JSON.stringify(tok)}]`);
+          } else if (Object.hasOwn(scopedDynamicNames, tok)) {
+            globalOrDyn.push(`__sc:${scoped.scopeId}:${tok}`);
+          } else {
+            globalOrDyn.push(tok);
+          }
+        }
+        const styleParts: string[] = [];
+        if (elStaticRef !== undefined) styleParts.push(elStaticRef);
+        if (globalOrDyn.length > 0) {
+          helpers.add(classHelper);
+          styleParts.push(`${classHelper}(${JSON.stringify(globalOrDyn.join(" "))}${styleArgument})`);
+        }
+        styleParts.push(...staticRefs);
+        written = styleParts.length === 0
+          ? ""
+          : `nativeClass={${styleParts.length === 1 ? styleParts[0] : `[${styleParts.join(", ")}]`}}`;
+        prefixLen = "nativeClass={".length;
+      } else if (hasScopedRules && scoped) {
+        const hasStatics = Object.keys(scoped.staticStyles).length > 0;
+        const hasDyn = Object.keys(scopedDynamicNames).length > 0;
+        if (hasStatics) {
+          needsStaticMap = true;
+          for (const k of Object.keys(scoped.staticStyles)) scopedStaticUsed.add(k);
+        }
+        if (hasDyn) needsDynamicNameMap = true;
+        helpers.add(SCOPED_CLASS_HELPER);
+        const valExpr = parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`;
+        const elArg = elKey !== undefined ? `, ${JSON.stringify(elKey)}` : "";
+        written = `nativeClass={${SCOPED_CLASS_HELPER}(${valExpr}, ${copy ?? "undefined"}, ${lowered ? "true" : "false"}, ${JSON.stringify(scoped.scopeId)}, ${hasStatics ? "__es_ss" : "undefined"}, ${hasDyn ? "__es_sd" : "undefined"}${elArg})}`;
+        prefixLen = `nativeClass={${SCOPED_CLASS_HELPER}(`.length;
+      } else {
+        helpers.add(classHelper);
+        written = `nativeClass={${classHelper}(${parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`}${styleArgument})}`;
+        prefixLen = `nativeClass={${classHelper}(`.length;
+      }
       // What the attributes were written with (the braces around an expression, the breaks between them) is not in the call: its newlines are written after it, so no line moves.
-      const written = `nativeClass={${classHelper}(${parts.length === 1 ? parts[0] : `[${parts.join(", ")}]`}${styleArgument})}`;
       const dropped = classes.reduce((count, attribute) => count + content.slice(attribute.start, attribute.end).split("\n").length - 1, 0) - (written.split("\n").length - 1);
       const value = dropped > 0 ? written + "\n".repeat(dropped) : written;
       // The expressions are copied into the call as they are written (a multi-line one keeps its lines): an error inside one is at its place in the file.
-      const copies = copiedSpans(content, written, `nativeClass={${classHelper}(`.length, [
+      const copies = copiedSpans(content, written, prefixLen, [
         ...(own ? classSpans(own) : []),
         ...directives.map((directive) => directive.expression),
         ...(style !== undefined && copy !== undefined ? [style.value.expression] : []),
       ]);
-      helpers.add(classHelper);
       const at = own ?? (spreads ? undefined : classes[0]);
-      if (at === undefined) edits.push({ start: node.attributes[0].start, end: node.attributes[0].start, text: `${value} ` });
+      if (at === undefined && value !== "") edits.push({ start: node.attributes[0].start, end: node.attributes[0].start, text: `${value} ` });
       for (const attribute of classes) edits.push({ start: attribute.start, end: attribute.end, text: attribute === at ? value : "", ...(attribute === at && copies.length ? { copies } : {}) });
     }
     for (const attribute of node.attributes as Node[]) {
@@ -309,7 +467,7 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
         warn(`${options.filename ?? "component"}: use:${attribute.name} on <${node.name}> is passed to <${tag}> unchanged; native elements do not run DOM actions`);
       }
     }
-    edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: tag + (lowered?.attributes ?? "") });
+    edits.push({ start: node.start + 1, end: node.start + 1 + node.name.length, text: tag + (lowered?.attributes ?? "") + extraElementClassAttr });
     const source = content.slice(node.start, node.end);
     if (source.endsWith("/>")) {
       edits.push({ start: node.end - 2, end: node.end, text: `></${tag}>` });
@@ -322,19 +480,51 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
     }
   });
   if (!edits.length) return unchanged();
+  // Build module-scope scoped style constants & optional `registerScopedTable` registration (zero per-instance cost).
+  const moduleParts: string[] = [];
+  if (scoped) {
+    if (needsStaticMap && scopedStaticUsed.size > 0) {
+      const entries = [...scopedStaticUsed]
+        .sort()
+        .map((k) => `${JSON.stringify(k)}: Object.freeze(${JSON.stringify(scoped.staticStyles[k])})`)
+        .join(", ");
+      moduleParts.push(`const __es_ss = Object.freeze({ ${entries} });`);
+    }
+    if (needsDynamicNameMap && Object.keys(scopedDynamicNames).length > 0) {
+      moduleParts.push(`const __es_sd = Object.freeze(${JSON.stringify(scopedDynamicNames)});`);
+    }
+    if (scoped.dynamicTable !== undefined) {
+      moduleParts.push(
+        `import { registerScopedTable as __es_regScope, unregisterScopedTable as __es_unregScope } from "${RENDERER}";`,
+        `__es_regScope(${JSON.stringify(scoped.scopeId)}, ${JSON.stringify(scoped.dynamicTable)});`,
+        `if (typeof import.meta !== "undefined" && import.meta.hot) import.meta.hot.dispose(() => __es_unregScope(${JSON.stringify(scoped.scopeId)}));`,
+      );
+    }
+  }
+  const scopedModuleCode = moduleParts.join(" ");
   const script = ast.instance ?? ast.module;
   const names = [...helpers].sort().map((helper) => `${HELPER_EXPORTS[helper]} as ${helper}`);
   const setup = html?.setup ?? [];
   const injected = [...(names.length ? [`import { ${names.join(", ")} } from "${RENDERER}";`] : []), ...(html?.imports ?? []), ...setup].join(" ");
   // On the line of the opening tag, so no line number below it moves.
+  let prependAtZero = "";
+  if (scopedModuleCode) {
+    if (ast.module) edits.push({ start: ast.module.content.end, end: ast.module.content.end, text: ` ${scopedModuleCode}` });
+    else prependAtZero += `<script module>${scopedModuleCode}</script>`;
+  }
   if (injected && script && (ast.instance || !setup.length)) edits.push({ start: script.content.start, end: script.content.start, text: ` ${injected}` });
   // What runs when the component initializes needs an instance script, and a file of HTML alone (or with a module script only) has none: one is written at the start of the first line.
-  else if (injected) edits.push({ start: 0, end: 0, text: `<script>${injected}</script>` });
+  else if (injected) prependAtZero += `<script>${injected}</script>`;
+  if (prependAtZero) edits.push({ start: 0, end: 0, text: prependAtZero });
   // From the end of the text to its start, so no edit moves another; two that start at the same place apply the longer one first, so what is inserted there ends up in front of what replaces it.
   edits.sort((a, b) => b.start - a.start || b.end - a.end);
   let output = content;
   for (const edit of edits) output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
-  return { code: output, original: (line, column) => positionIn(content, output, edits, line, column) };
+  return {
+    code: output,
+    original: (line, column) => positionIn(content, output, edits, line, column),
+    ...(scoped?.usesVars ? { usesThemeVars: true } : {}),
+  };
 }
 
 /** The 0-based offset of a 1-based line and 0-based column of [text]. */

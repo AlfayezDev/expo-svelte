@@ -8,7 +8,7 @@
  *   3. Files containing ES2018 async generators (`async function*` / `for await`), which `hermesc` rejects.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { TransformOptions as BabelTransformOptions, BabelFileResult } from "@babel/core";
@@ -18,7 +18,7 @@ import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
 import type { Plugin } from "vite";
-import { componentOptions, lowersHtml, moduleOptions } from "../compile-options.ts";
+import { componentOptions, lowersHtml, matchesPackage, moduleOptions } from "../compile-options.ts";
 import { lowerWithMap } from "../lower.ts";
 import { isLiteOrigin } from "../native-resolution.ts";
 import { isRemoteModule, kitGlobalsImport, kitRoot, transformRemoteModule } from "../remote/transform.ts";
@@ -27,6 +27,7 @@ import { svelteCompiler } from "../svelte-compiler.ts";
 import { vendoredRoot } from "../vendored.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
 import { rewriteReactNativeImports } from "./rn-imports.ts";
+import { rewriteLucideBarrelImports, tryRasterizeIconComponent } from "./svg-raster.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -375,6 +376,9 @@ export type TransformStats = {
   flowCacheHits: number;
   svelteFiles: number;
   rnImportRewrites: number;
+  lucideImportRewrites: number;
+  rasterizedIcons: number;
+  rasterizedIconCacheHits: number;
   workletFiles: number;
   workletCacheHits: number;
   asyncGenFiles: number;
@@ -392,6 +396,9 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     flowCacheHits: 0,
     svelteFiles: 0,
     rnImportRewrites: 0,
+    lucideImportRewrites: 0,
+    rasterizedIcons: 0,
+    rasterizedIconCacheHits: 0,
     workletFiles: 0,
     workletCacheHits: 0,
     asyncGenFiles: 0,
@@ -509,6 +516,24 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
+  // Cached global app CSS preamble (`options.css`) shared with component scoped `<style>` blocks (`#163`).
+  let cachedPrefixCss: string | undefined;
+  let cachedPrefixMtime = -1;
+  const readPrefixCss = (): string | undefined => {
+    if (!options.css) return undefined;
+    const entry = join(options.root, options.css);
+    if (!existsSync(entry)) return undefined;
+    try {
+      const mtime = statSync(entry).mtimeMs;
+      if (cachedPrefixCss !== undefined && mtime === cachedPrefixMtime) return cachedPrefixCss;
+      cachedPrefixCss = readFileSync(entry, "utf8");
+      cachedPrefixMtime = mtime;
+      return cachedPrefixCss;
+    } catch {
+      return undefined;
+    }
+  };
+
   // 2. Svelte 5 compilation (`.svelte`, `.svelte.ts`), `*.remote.ts` stubs, SvelteKit remote globals, and quick-crypto ESM cleanup.
   const sveltePlugin: Plugin = {
     name: "expo-svelte:transform-svelte",
@@ -547,15 +572,41 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             rendererChecked = true;
           }
           stats.svelteFiles++;
-          const lowering = lowerWithMap(code, { filename: id, html: lowersHtml(id, options.lowerPackages) });
+          let svelteSource = code;
+          let rasterized = false;
+          if (options.rasterizeSvgPackages.length > 0 && matchesPackage(id, options.rasterizeSvgPackages)) {
+            const hit = tryRasterizeIconComponent(code, id, {
+              cacheDir: options.cacheDir,
+              pixelSize: options.rasterizeIconSize,
+              resetCache: options.resetCache,
+            });
+            if (hit) {
+              svelteSource = hit.code;
+              rasterized = true;
+              stats.rasterizedIcons++;
+              if (hit.cacheHit) stats.rasterizedIconCacheHits++;
+            }
+          }
+          const effectiveLowerPackages = options.rasterizeSvgPackages.length > 0
+            ? [...options.lowerPackages, ...options.rasterizeSvgPackages]
+            : options.lowerPackages;
+          const lowering = rasterized
+            ? { code: svelteSource, original: (line: number, column: number) => ({ line, column }) }
+            : lowerWithMap(svelteSource, {
+                filename: id,
+                html: lowersHtml(id, effectiveLowerPackages),
+                prefixCss: svelteSource.includes("<style") ? readPrefixCss() : undefined,
+                continuousCorners: options.continuousCorners,
+                warn: (msg) => { if (options.dev) console.warn(msg); },
+              });
           let compiled;
           try {
             compiled = svelteCompiler().compile(lowering.code, componentOptions(id, options.runes, options.async));
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, lowering.original);
           }
-          if (compiled.css?.code.trim()) {
-            throw new Error(`${id}: use native style props; browser CSS is not supported`);
+          if (compiled.css?.code.trim() && options.dev) {
+            console.warn(`${id}: unhandled <style> block left over after lowering (dropped on native)`);
           }
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
@@ -617,6 +668,28 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const rewritten = rewriteReactNativeImports(rawCode, id);
         if (rewritten === null) return null;
         stats.rnImportRewrites++;
+        return { code: rewritten, map: null };
+      },
+    },
+  };
+
+  // 2.6. Compile-time `@lucide/svelte` named barrel import tree-shaker: rewrites `import { Check } from "@lucide/svelte"`
+  //      into direct subpath imports `@lucide/svelte/icons/check` whenever `@lucide/svelte` is in `rasterizeSvgPackages` or `lowerPackages`.
+  const rewriteLucideEnabled =
+    options.rasterizeSvgPackages.includes("@lucide/svelte") || options.lowerPackages.includes("@lucide/svelte");
+  const lucideBarrelPlugin: Plugin = {
+    name: "expo-svelte:transform-lucide-imports",
+    transform: {
+      filter: {
+        id: { exclude: [/^\0/, /\.json$/, /[\\/]node_modules[\\/]@lucide[\\/]svelte[\\/]/] },
+        code: { include: /@lucide\/svelte/ },
+      },
+      handler(rawCode, rawId) {
+        if (!rewriteLucideEnabled) return null;
+        const id = rawId.split("?")[0] ?? rawId;
+        const rewritten = rewriteLucideBarrelImports(rawCode, id, options.root);
+        if (rewritten === null) return null;
+        stats.lucideImportRewrites++;
         return { code: rewritten, map: null };
       },
     },
@@ -729,5 +802,5 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, workletsPlugin, hermesCompatPlugin], stats };
+  return { plugins: [codegenPlugin, flowPlugin, sveltePlugin, rnImportsPlugin, lucideBarrelPlugin, workletsPlugin, hermesCompatPlugin], stats };
 }

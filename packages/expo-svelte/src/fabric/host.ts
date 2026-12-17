@@ -1275,6 +1275,31 @@ function inheritTextStyle(
     }
     return { attributes, htmlDir, resolvedDir };
   }
+  // A rasterized monochrome SVG icon (`<RasterIcon>`, `#162`) draws as `<native-image>` with `tintColor`:
+  // resolve `tintColor` from own `tintColor`/`color`/CSS `text-*`, else inherited HTML text color, else reactive system ink.
+  if (node.name === "native-image" && node.getProp("nativeRasterIcon") === true) {
+    const ownColor = attributes.tintColor ?? attributes.color ?? styleValue(attributes.style, "color");
+    if (ownColor == null || ownColor === "currentColor") {
+      if (above?.color != null) {
+        attributes = { ...attributes, tintColor: above.color };
+        current.ink = undefined;
+      } else {
+        const scheme = currentInkScheme();
+        attributes = { ...attributes, tintColor: textColor(scheme, Platform.OS) };
+        current.ink = scheme;
+      }
+    } else if (attributes.tintColor === undefined) {
+      attributes = { ...attributes, tintColor: ownColor };
+      current.ink = undefined;
+    } else {
+      current.ink = undefined;
+    }
+    if ("color" in attributes) {
+      attributes = { ...attributes };
+      delete attributes.color;
+    }
+    return { attributes, htmlDir, resolvedDir };
+  }
   attributes.style = inheritedStyle(above, attributes.style, !insideText && (isText(node) || node.name === "native-input"));
   // A single-line input draws its text centred in the field whatever the line height, as on the web. React Native's iOS input lays a line height out above the
   // text instead (a `text-base` input, line-height 24 at 16 px, drew its text 2 pt low), and a field view reused for another input kept it (12 Nov: every

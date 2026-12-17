@@ -83,7 +83,7 @@ function parseStrings(style: unknown): unknown {
 }
 
 function hidden(key: string): boolean {
-  return key === "nativeProps" || key === "nativeClass" || key === "nativeBase" || key === "nativeHtml" || key === "nativeForm" || key === "nativeButton" || key === "nativeUiDrive" || key === "nativeUiStyle" || key === "children" || key === "class" || key === "id" || key.startsWith("$$") || key.startsWith("data-");
+  return key === "nativeProps" || key === "nativeClass" || key === "nativeBase" || key === "nativeHtml" || key === "nativeRasterIcon" || key === "nativeForm" || key === "nativeButton" || key === "nativeUiDrive" || key === "nativeUiStyle" || key === "children" || key === "class" || key === "id" || key.startsWith("$$") || key.startsWith("data-");
 }
 
 /**

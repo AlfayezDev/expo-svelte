@@ -71,6 +71,17 @@ export function runesOption(filename: string, enabled: boolean = runesDefaultEna
   return true;
 }
 
+/** Returns whether `filename` lives inside one of the named `node_modules` packages (supporting hoisted and pnpm layouts). */
+export function matchesPackage(filename: string, packages?: readonly string[]): boolean {
+  if (!packages || packages.length === 0) return false;
+  if (!IN_NODE_MODULES.test(filename)) return false;
+  const normalized = filename.replaceAll("\\", "/");
+  const idx = normalized.lastIndexOf("/node_modules/");
+  if (idx === -1) return false;
+  const tail = normalized.slice(idx + "/node_modules/".length);
+  return packages.some((pkg) => tail === pkg || tail.startsWith(`${pkg}/`));
+}
+
 /**
  * Whether the native transformer lowers HTML/SVG elements of `filename` (`<div>`, `<button>`, `<svg>`, ... to native components, `lower-html.ts`):
  * the app's own files (`.mobile.svelte` and shared components under `src/lib`) and workspace packages linked outside `node_modules` always lower.
@@ -80,12 +91,7 @@ export function runesOption(filename: string, enabled: boolean = runesDefaultEna
 export function lowersHtml(filename: string, lowerPackages?: readonly string[]): boolean {
   if (isLibrarySource(filename)) return false;
   if (!IN_NODE_MODULES.test(filename)) return true;
-  if (!lowerPackages || lowerPackages.length === 0) return false;
-  const normalized = filename.replaceAll("\\", "/");
-  const idx = normalized.lastIndexOf("/node_modules/");
-  if (idx === -1) return false;
-  const tail = normalized.slice(idx + "/node_modules/".length);
-  return lowerPackages.some((pkg) => tail === pkg || tail.startsWith(`${pkg}/`));
+  return matchesPackage(filename, lowerPackages);
 }
 
 /** The renderer module the compiler's `experimental.customRenderer` names: what turns Svelte's DOM calls into host-node calls. */

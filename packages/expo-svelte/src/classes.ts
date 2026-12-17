@@ -25,6 +25,29 @@ export type ClassResolver = (className: string, style?: unknown, defer?: boolean
 
 let resolver: ClassResolver | undefined;
 let warned = false;
+type ScopedTableSink = { register(scopeId: string, table: unknown): void; unregister(scopeId: string): void };
+let scopedSink: ScopedTableSink | undefined;
+const pendingScopedTables = new Map<string, unknown>();
+
+/** Installs the scoped `<style>` table registry (`css/runtime.ts`, via `css/load-table.ts`) and flushes any early component registrations. */
+export function setScopedTableSink(sink: ScopedTableSink | undefined): void {
+  scopedSink = sink;
+  if (sink !== undefined && pendingScopedTables.size > 0) {
+    for (const [id, scoped] of pendingScopedTables) sink.register(id, scoped);
+  }
+}
+
+/** Registers a component's compiled scoped `<style>` table (buffered safely if called before `css/load-table.ts` runs). */
+export function registerScopedTable(scopeId: string, table: unknown): void {
+  pendingScopedTables.set(scopeId, table);
+  scopedSink?.register(scopeId, table);
+}
+
+/** Removes a component's scoped `<style>` table on HMR disposal. */
+export function unregisterScopedTable(scopeId: string): void {
+  pendingScopedTables.delete(scopeId);
+  scopedSink?.unregister(scopeId);
+}
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 

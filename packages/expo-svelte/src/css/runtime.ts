@@ -91,8 +91,11 @@ type Analysis = {
 
 let table: ClassTable = { version: 1, classes: {} };
 let empty = true;
+const scopedTables = new Map<string, ClassTable>();
 const analyses = new Map<string, Analysis>();
 const hydratedKeyframes = new Map<string, KeyframeMap>();
+const SCOPED_PREFIX = "__sc:";
+const SCOPED_ORDER_OFFSET = 1_000_000;
 
 // --- Reanimated CSS easing & keyframe hydration (cached per table/variant for O(1) shallowEqual) -----------------------------
 
@@ -211,10 +214,17 @@ function hydrateTimingValue(value: unknown): unknown {
 
 function resolveKeyframeRef(ref: unknown): unknown {
   if (typeof ref !== "string" || !ref.startsWith("@kf:")) return ref;
-  const name = ref.slice(4);
-  const cached = hydratedKeyframes.get(name);
+  const key = ref.slice(4);
+  const cached = hydratedKeyframes.get(key);
   if (cached !== undefined) return cached;
-  const raw = table.keyframes?.[name];
+  let raw: KeyframeMap | undefined;
+  const colon = key.indexOf(":");
+  if (colon > 0) {
+    const scopeId = key.slice(0, colon);
+    const name = key.slice(colon + 1);
+    raw = scopedTables.get(scopeId)?.keyframes?.[name];
+  }
+  raw ??= table.keyframes?.[key];
   if (raw === undefined) return "none";
   const hydrated: KeyframeMap = {};
   for (const stop in raw) {
@@ -224,7 +234,7 @@ function resolveKeyframeRef(ref: unknown): unknown {
     hydrated[stop] = Object.freeze(next);
   }
   const frozen = Object.freeze(hydrated);
-  hydratedKeyframes.set(name, frozen);
+  hydratedKeyframes.set(key, frozen);
   return frozen;
 }
 
@@ -364,6 +374,28 @@ export function onClassTableChange(listener: () => void): () => void {
 }
 
 /**
+ * Registers a component's scoped `<style>` rules (`#163`). Only invoked when a component has conditional, stateful,
+ * or device-dynamic scoped rules (unconditional static `<style>` rules are const-hoisted at compile time with zero runtime call).
+ */
+export function registerScopedTable(scopeId: string, scoped: ClassTable): void {
+  const replacing = scopedTables.has(scopeId);
+  scopedTables.set(scopeId, scoped);
+  if (replacing) {
+    analyses.clear();
+    hydratedKeyframes.clear();
+    for (const update of [...tableListeners]) update();
+  }
+}
+
+/** Removes a component's scoped `<style>` table on HMR module disposal. */
+export function unregisterScopedTable(scopeId: string): void {
+  if (!scopedTables.delete(scopeId)) return;
+  analyses.clear();
+  hydratedKeyframes.clear();
+  for (const update of [...tableListeners]) update();
+}
+
+/**
  * Replaces the class table: the lists are worked out again, and the views that read a class draw again (in development, where a table can change
  * while the app runs).
  */
@@ -425,6 +457,22 @@ function analyze(className: string): Analysis {
   const rules: ClassRule[] = [];
   const flagged: string[] = [];
   for (const name of new Set(className.split(/\s+/))) {
+    if (name.startsWith(SCOPED_PREFIX)) {
+      const sep = name.indexOf(":", SCOPED_PREFIX.length);
+      if (sep > SCOPED_PREFIX.length) {
+        const scopeId = name.slice(SCOPED_PREFIX.length, sep);
+        const localName = name.slice(sep + 1);
+        const scopedRules = scopedTables.get(scopeId)?.classes[localName];
+        if (scopedRules !== undefined) {
+          for (const rule of scopedRules) {
+            if (rule.when?.platform === undefined || rule.when.platform === Platform.OS) {
+              rules.push({ ...rule, order: rule.order + SCOPED_ORDER_OFFSET });
+            }
+          }
+        }
+      }
+      continue;
+    }
     if (!Object.hasOwn(table.classes, name)) {
       if (!MARKER.test(name)) flagged.push(name);
       continue;
@@ -894,7 +942,7 @@ function conditionKey(
  */
 export function resolveClasses(className: string, style?: unknown, defer?: boolean): unknown {
   if (dev()) subscribeTable();
-  if (empty) {
+  if (empty && scopedTables.size === 0) {
     if (dev() && !warnedEmpty) {
       warnedEmpty = true;
       console.warn(`expo-svelte: class="${className}" has no effect: the class table is empty. Set the css option of withExpoSvelte to your CSS file (css: "src/global.css") and use the classes in files under src/ (docs: styling#classes).`);

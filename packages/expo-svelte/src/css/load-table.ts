@@ -1,6 +1,6 @@
 import table from "expo-svelte/classes-table";
-import { setClassResolver } from "../classes.ts";
-import { resolveClasses, setClassTable } from "./runtime.ts";
+import { setClassResolver, setScopedTableSink } from "../classes.ts";
+import { registerScopedTable, resolveClasses, setClassTable, unregisterScopedTable } from "./runtime.ts";
 
 // What `init.ts` imports: the class resolver (`runtime.ts`) becomes the one every component's `class` goes through, with the app's class table
 // (Metro serves `expo-svelte/classes-table`: the table `css/build.ts` wrote, or an empty one), which nothing else imports.
@@ -11,5 +11,9 @@ import { resolveClasses, setClassTable } from "./runtime.ts";
 // table and the views that read it draw again.
 declare const module: { hot?: { accept(): void } } | undefined;
 setClassResolver(resolveClasses);
+setScopedTableSink({
+  register: (scopeId, scoped) => registerScopedTable(scopeId, scoped as Parameters<typeof registerScopedTable>[1]),
+  unregister: unregisterScopedTable,
+});
 setClassTable(table);
 if (typeof __DEV__ !== "undefined" && __DEV__ && typeof module !== "undefined") module?.hot?.accept();

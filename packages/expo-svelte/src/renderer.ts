@@ -1,5 +1,5 @@
 import { createRenderer } from "svelte/renderer";
-import { classStyle } from "./classes.ts";
+import { classList, classStyle, registerScopedTable, unregisterScopedTable } from "./classes.ts";
 import { computedStyleOf, domRect, inlineProperties, type ComputedStyle, type Rect, type Size } from "./fabric/dom-style.ts";
 import type { AnimationOptions, Keyframe } from "./fabric/keyframes.ts";
 import { INLINE, hostTagOf } from "./html-tags.ts";
@@ -11,6 +11,7 @@ export type { AnimationOptions, Keyframe } from "./fabric/keyframes.ts";
  * style of its `class` under its own). For tests and the QA lab, which read a mounted node's resolved props.
  */
 export { mergeHostProps } from "./native-props.ts";
+export { registerScopedTable, unregisterScopedTable };
 
 type Listener = (...args: unknown[]) => void;
 export type Snapshot = {
@@ -111,9 +112,48 @@ export function hostWebClickSpread<T extends object>(props: T, toggles?: Record<
   return copy as T;
 }
 
-/** `hostClass` for a lowered HTML element: the font-relative values of the class (a `leading-6`'s line height) stay in the style for the host, which knows the font size the element inherits (`fabric/text-inherit.ts`). */
+/** `hostClass` for a lowered HTML element: the font-relative values of a class (a `leading-6`'s line height) stay in the style for the host, which knows the font size the element inherits (`fabric/text-inherit.ts`). */
 export function hostHtmlClass(value: unknown, style?: unknown): unknown {
   return classStyle(value, style, true);
+}
+
+/**
+ * Resolves dynamic `class` expressions on components with a scoped `<style>` block (`#163`):
+ * const-hoisted static styles resolve via O(1) dictionary lookup (`staticMap`) while dynamic/conditional
+ * scoped rules resolve through `registerScopedTable(scopeId, ...)` alongside global Tailwind classes.
+ */
+export function hostScopedClass(
+  value: unknown,
+  style: unknown,
+  defer: boolean,
+  scopeId: string,
+  staticMap?: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  dynamicNames?: Readonly<Record<string, 1>>,
+  elementClass?: string,
+): unknown {
+  const flat = classList(value);
+  const tokens = flat ? flat.split(/\s+/) : [];
+  const globalOrDyn: string[] = [];
+  const staticHits: Readonly<Record<string, unknown>>[] = [];
+  let elStatic: Readonly<Record<string, unknown>> | undefined;
+  if (elementClass !== undefined) {
+    if (staticMap !== undefined && Object.hasOwn(staticMap, elementClass)) elStatic = staticMap[elementClass];
+    else if (dynamicNames !== undefined && Object.hasOwn(dynamicNames, elementClass)) globalOrDyn.push(`__sc:${scopeId}:${elementClass}`);
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok === "") continue;
+    if (staticMap !== undefined && Object.hasOwn(staticMap, tok)) staticHits.push(staticMap[tok]!);
+    else if (dynamicNames !== undefined && Object.hasOwn(dynamicNames, tok)) globalOrDyn.push(`__sc:${scopeId}:${tok}`);
+    else globalOrDyn.push(tok);
+  }
+  const resolved = globalOrDyn.length > 0 ? classStyle(globalOrDyn.join(" "), style, defer) : undefined;
+  if (elStatic === undefined && staticHits.length === 0) return resolved;
+  const parts: unknown[] = [];
+  if (elStatic !== undefined) parts.push(elStatic);
+  if (resolved !== undefined) parts.push(resolved);
+  for (let i = 0; i < staticHits.length; i++) parts.push(staticHits[i]);
+  return parts.length === 1 ? parts[0] : parts;
 }
 
 /** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri`; a source object and an asset module (what Metro makes of an `import`) already are one. */

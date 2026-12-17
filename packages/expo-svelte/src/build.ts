@@ -369,6 +369,14 @@ export type ExportOptions = SyncOptions & {
   resetCache?: boolean;
   /** App CSS entry file for Tailwind 4 class table. */
   css?: string;
+  /** Automatically emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities. */
+  continuousCorners?: boolean;
+  /** Packages under `node_modules` whose `.svelte` files also lower HTML/SVG on native. */
+  lowerPackages?: readonly string[];
+  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>`. */
+  rasterizeSvgPackages?: readonly string[];
+  /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`). */
+  rasterizeIconSize?: number;
   /** The app's `runes` setting for the bundler; default `true`. */
   runes?: boolean;
   /** The app's `async` setting for the bundler; default `false`. */
@@ -386,6 +394,10 @@ export async function exportNative(root: string, platform: "android" | "ios", op
     runes: options.runes,
     async: options.async,
     css: options.css,
+    continuousCorners: options.continuousCorners,
+    lowerPackages: options.lowerPackages,
+    rasterizeSvgPackages: options.rasterizeSvgPackages,
+    rasterizeIconSize: options.rasterizeIconSize,
     report: options.report,
     keepJs: options.keepJs,
     resetCache: options.resetCache,

@@ -206,9 +206,15 @@ class Converter {
   constructor(
     private readonly remPx: number,
     private readonly continuousCorners = false,
+    private readonly skipVars = false,
   ) {}
 
-  run(css: string): { table: ClassTable; unsupported: Unsupported[] } {
+  run(css: string, prefixCss?: string): { table: ClassTable; unsupported: Unsupported[] } {
+    if (prefixCss) {
+      const prefixItems = parseCss(prefixCss);
+      this.registerLayers(prefixItems, null);
+      this.collect(prefixItems, { layer: null, when: {}, blocked: null });
+    }
     const items = parseCss(css);
     this.registerLayers(items, null);
     this.collect(items, { layer: null, when: {}, blocked: null });
@@ -763,7 +769,7 @@ class Converter {
       const map = this.keyframes.get(name);
       if (map !== undefined) keyframes[name] = map;
     }
-    const vars = this.buildVars();
+    const vars = this.skipVars ? undefined : this.buildVars();
     const fontRanges = this.fontRanges.size > 0 ? Object.fromEntries([...this.fontRanges.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : undefined;
     return {
       version: 1,
@@ -780,6 +786,9 @@ class Converter {
  * `unsupported` lists what was left out: classes with a pseudo-class or a combinator in their selector, at-rules and properties
  * with no React Native counterpart, values that cannot be resolved.
  */
-export function convertCss(css: string, options: { remPx?: number; continuousCorners?: boolean } = {}): { table: ClassTable; unsupported: Unsupported[] } {
-  return new Converter(options.remPx ?? 16, options.continuousCorners === true).run(css);
+export function convertCss(
+  css: string,
+  options: { remPx?: number; continuousCorners?: boolean; prefixCss?: string; skipVars?: boolean } = {},
+): { table: ClassTable; unsupported: Unsupported[] } {
+  return new Converter(options.remPx ?? 16, options.continuousCorners === true, options.skipVars === true).run(css, options.prefixCss);
 }

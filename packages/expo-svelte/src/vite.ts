@@ -67,6 +67,10 @@ export type ExpoSvelteViteOptions = {
   stubbedDirectories?: readonly string[];
   /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
   lowerPackages?: readonly string[];
+  /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>` (`#162`). */
+  rasterizeSvgPackages?: readonly string[];
+  /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
+  rasterizeIconSize?: number;
   /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
   liveDirection?: boolean | "auto";
   /**
@@ -210,6 +214,10 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
       const absRoot = resolve(root);
       await exportNative(absRoot, options.platform ?? "android", {
         css: options.css,
+        continuousCorners: options.continuousCorners,
+        lowerPackages: options.lowerPackages,
+        rasterizeSvgPackages: options.rasterizeSvgPackages,
+        rasterizeIconSize: options.rasterizeIconSize,
         variant: options.variant,
         runes: options.runes,
         async: options.async,
