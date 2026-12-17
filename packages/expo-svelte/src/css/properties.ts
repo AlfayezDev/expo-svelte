@@ -72,7 +72,7 @@ class Declaration {
       return true;
     }
     // A word that is not a keyword of this property (`fit-content`, `none`, `max-content`) has no React Native equivalent.
-    if (/^[a-z][a-z-]*$/i.test(text.trim()) && !/^(infinity|pi|e)$/i.test(text.trim())) return this.bad(`${text} has no React Native equivalent`);
+    if (/^[a-z][a-z-]*$/i.test(text.trim()) && !/^(infinity|pi|e|hairline)$/i.test(text.trim())) return this.bad(`${text} has no React Native equivalent`);
     const length = evaluateLength(text, this.env.remPx, { percent: options.percent === true });
     if ("error" in length) return this.bad(`${text}: ${length.error}`);
     if ("dynamic" in length) this.setDynamic(key, length.dynamic);

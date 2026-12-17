@@ -42,10 +42,10 @@ describe("#159 HTML input lowering (spellcheck, autocapitalize, LTR alignment, A
     expect(htmlTextInput({ type: "url" }, "ios").props.autoCorrect).toBe(false);
     expect(htmlTextInput({ type: "password" }, "ios").props.autoCorrect).toBe(false);
 
-    // `dir="ltr"` aligns LTR on iOS too; multiline `<textarea>` aligns to top on Android.
+    // `dir="ltr"` aligns LTR on iOS too; multiline `<textarea>` aligns to top with consistent `includeFontPadding: false` on Android.
     expect(htmlTextInput({ dir: "ltr" }, "ios").baseStyle).toEqual({ writingDirection: "ltr", textAlign: "left" });
-    expect(htmlTextInput({ multiline: true }, "android").baseStyle).toEqual({ textAlignVertical: "top" });
-    expect(htmlTextInput({ multiline: true, dir: "ltr" }, "android").baseStyle).toEqual({ textAlignVertical: "top", writingDirection: "ltr", textAlign: "left" });
+    expect(htmlTextInput({ multiline: true }, "android").baseStyle).toEqual({ textAlignVertical: "top", includeFontPadding: false });
+    expect(htmlTextInput({ multiline: true, dir: "ltr" }, "android").baseStyle).toEqual({ textAlignVertical: "top", includeFontPadding: false, writingDirection: "ltr", textAlign: "left" });
 
     // Frozen singletons keep === identity across calls (zero per-render allocation).
     expect(htmlTextInput({ type: "email" }, "android").baseStyle).toBe(htmlTextInput({ type: "url" }, "android").baseStyle);

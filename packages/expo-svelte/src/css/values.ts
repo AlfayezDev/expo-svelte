@@ -209,6 +209,7 @@ class Evaluator {
     if (name === "infinity") return { "": Number.POSITIVE_INFINITY };
     if (name === "pi") return { "": Math.PI };
     if (name === "e") return { "": Math.E };
+    if (name === "hairline") return { hairline: 1 };
     throw new Error(`${ident[0]} is not a number or a length`);
   }
 
@@ -220,6 +221,7 @@ class Evaluator {
     if (absolute !== undefined) return { px: n * absolute };
     if (WINDOW_WIDTH_UNITS.has(unit)) return { vw: n };
     if (WINDOW_HEIGHT_UNITS.has(unit)) return { vh: n };
+    if (unit === "hairline") return { hairline: n };
     if (unit === "deg") return { deg: n };
     if (unit === "grad") return { deg: n * 0.9 };
     if (unit === "rad") return { deg: (n * 180) / Math.PI };
@@ -237,14 +239,16 @@ class Evaluator {
     if (name === "calc") return this.sub(inner);
     if (name === "env") {
       const [first] = splitTop(inner, ",");
-      const match = /^safe-area-inset-(top|right|bottom|left)$/.exec((first ?? "").trim());
-      if (!match) throw new Error(`env(${first ?? ""}) is not supported (only the safe-area insets are)`);
+      const trimmedFirst = (first ?? "").trim();
+      if (trimmedFirst === "hairline") return { hairline: 1 };
+      const match = /^safe-area-inset-(top|right|bottom|left)$/.exec(trimmedFirst);
+      if (!match) throw new Error(`env(${first ?? ""}) is not supported (only safe-area insets and hairline are)`);
       return { [match[1] as string]: 1 };
     }
     if (name === "min" || name === "max" || name === "clamp") {
       const args = splitTop(inner, ",").map((arg) => this.sub(arg));
       const unit = singleUnit(args);
-      if (unit === null || INSETS.some((side) => side === unit) || unit === "vw" || unit === "vh") {
+      if (unit === null || INSETS.some((side) => side === unit) || unit === "vw" || unit === "vh" || unit === "hairline") {
         throw new Error(`${name}() over different units, or over the device's insets or window, cannot be resolved at build time`);
       }
       const values = args.map((arg) => arg[unit] ?? 0);
@@ -273,9 +277,9 @@ function singleUnit(args: Quantity[]): string | null {
   return unit;
 }
 
-const DEVICE_UNITS = new Set<string>(["vw", "vh", ...INSETS]);
+const DEVICE_UNITS = new Set<string>(["vw", "vh", "hairline", ...INSETS]);
 
-/** Converts a linear quantity containing only `px` and device units (`vw`, `vh`, safe-area insets) into a compact `DynamicValue`. */
+/** Converts a linear quantity containing only `px` and device units (`vw`, `vh`, `hairline`, safe-area insets) into a compact `DynamicValue`. */
 function quantityToDynamic(q: Quantity): DynamicValue | null {
   const dims = Object.keys(q).filter((k) => q[k] !== 0);
   for (const k of dims) if (k !== "px" && !DEVICE_UNITS.has(k)) return null;
@@ -287,12 +291,14 @@ function quantityToDynamic(q: Quantity): DynamicValue | null {
     const unit = others[0] as string;
     const amount = q[unit] as number;
     const add = px !== 0 ? { add: px } : {};
+    if (unit === "hairline") return { hairline: clean(amount), ...add };
     if (unit === "vw" || unit === "vh") return { window: unit === "vw" ? "width" : "height", scale: clean(amount / 100), ...add };
     const inset = unit as "top" | "right" | "bottom" | "left";
     return { inset, ...(amount !== 1 ? { scale: clean(amount) } : {}), ...add };
   }
   const terms: DynamicValue[] = others.map((unit) => {
     const amount = q[unit] as number;
+    if (unit === "hairline") return { hairline: clean(amount) };
     if (unit === "vw" || unit === "vh") return { window: unit === "vw" ? "width" : "height", scale: clean(amount / 100) };
     const inset = unit as "top" | "right" | "bottom" | "left";
     return { inset, ...(amount !== 1 ? { scale: clean(amount) } : {}) };
@@ -304,6 +310,7 @@ function quantityToDynamic(q: Quantity): DynamicValue | null {
 function scaleDynamic(node: DynamicValue, factor: number): DynamicValue | null {
   if (factor === 1) return node;
   if ("px" in node) return { px: clean(node.px * factor) };
+  if ("hairline" in node) return { hairline: clean(node.hairline * factor), ...(node.add !== undefined ? { add: clean(node.add * factor) } : {}) };
   if ("window" in node) return { window: node.window, scale: clean(node.scale * factor), ...(node.add !== undefined ? { add: clean(node.add * factor) } : {}) };
   if ("inset" in node) {
     const nextScale = clean((node.scale ?? 1) * factor);
@@ -334,6 +341,7 @@ function scaleDynamic(node: DynamicValue, factor: number): DynamicValue | null {
 function addDynamic(a: DynamicValue, b: DynamicValue): DynamicValue {
   if ("px" in a && "px" in b) return { px: clean(a.px + b.px) };
   if ("px" in b) {
+    if ("hairline" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
     if ("window" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
     if ("inset" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
     if ("terms" in a) return { ...a, add: clean((a.add ?? 0) + b.px) };
@@ -431,6 +439,7 @@ class DynamicEvaluator {
       if (abs !== undefined) return { px: clean(n * abs) };
       if (WINDOW_WIDTH_UNITS.has(u)) return { window: "width", scale: clean(n / 100) };
       if (WINDOW_HEIGHT_UNITS.has(u)) return { window: "height", scale: clean(n / 100) };
+      if (u === "hairline") return { hairline: clean(n) };
       return null; // Reject `%`, `em`, `deg`, etc. in dynamic length expressions.
     }
     if (rest[0] === "(") {
@@ -445,6 +454,7 @@ class DynamicEvaluator {
     if (!ident) return null;
     const name = ident[0].toLowerCase();
     this.pos += ident[0].length;
+    if (name === "hairline" && this.text[this.pos] !== "(") return { hairline: 1 };
     if (this.text[this.pos] !== "(") return null;
     const close = closingParen(this.text, this.pos);
     if (close < 0) return null;
@@ -453,7 +463,9 @@ class DynamicEvaluator {
     if (name === "calc") return new DynamicEvaluator(inner.trim(), this.remPx).run();
     if (name === "env") {
       const [first] = splitTop(inner, ",");
-      const match = /^safe-area-inset-(top|right|bottom|left)$/.exec((first ?? "").trim());
+      const trimmedFirst = (first ?? "").trim();
+      if (trimmedFirst === "hairline") return { hairline: 1 };
+      const match = /^safe-area-inset-(top|right|bottom|left)$/.exec(trimmedFirst);
       if (!match) return null;
       return { inset: match[1] as "top" | "right" | "bottom" | "left" };
     }
@@ -524,6 +536,7 @@ export function toLength(q: Quantity, options: { percent: boolean }): Length {
     return options.percent ? { value: `${Number(amount.toFixed(6))}%` } : { error: "a percentage is not supported here" };
   }
   const add = px !== 0 ? { add: clean(px) } : {};
+  if (unit === "hairline") return { dynamic: { hairline: clean(amount), ...add } };
   if (unit === "vw" || unit === "vh") return { dynamic: { window: unit === "vw" ? "width" : "height", scale: clean(amount / 100), ...add } };
   const inset = unit as "top" | "right" | "bottom" | "left";
   return { dynamic: { inset, ...(amount !== 1 ? { scale: clean(amount) } : {}), ...add } };

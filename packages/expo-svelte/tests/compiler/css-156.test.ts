@@ -209,4 +209,40 @@ describe("#156 runtime and mounted Fabric host integration", () => {
       m.resetLang();
     }
   });
+
+  test("setLang syncs OS chrome locale best-effort on iOS (Settings.set AppleLanguages) and Android (SvelteEngine.setApplicationLocale)", async () => {
+    const iosMod = await load<{ setLang: (tag: string) => void; resetLang: () => void; calls: unknown[] }>({
+      platform: "ios",
+      stubs: {
+        "react-native/Libraries/Utilities/Platform": `export default { OS: "ios" };`,
+        "react-native/Libraries/ReactNative/I18nManager": `export default { getConstants: () => ({ localeIdentifier: "en_US" }) };`,
+        "react-native/Libraries/Settings/Settings": `export const calls = []; export default { set(v) { calls.push(v); } };`,
+      },
+      entry: `
+        import { setLang, resetLang } from ${JSON.stringify(src("lang.ts"))};
+        import { calls } from "react-native/Libraries/Settings/Settings";
+        export { setLang, resetLang, calls };
+      `,
+    });
+    iosMod.resetLang();
+    iosMod.setLang("ar-SA");
+    expect(iosMod.calls).toEqual([{ AppleLanguages: ["ar-SA"] }]);
+
+    const androidMod = await load<{ setLang: (tag: string) => void; resetLang: () => void; calls: string[] }>({
+      platform: "android",
+      stubs: {
+        "react-native/Libraries/Utilities/Platform": `export default { OS: "android" };`,
+        "react-native/Libraries/ReactNative/I18nManager": `export default { getConstants: () => ({ localeIdentifier: "en_US" }) };`,
+        "expo-modules-core": `export const calls = []; export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? { setApplicationLocale(tag) { calls.push(tag); return true; } } : null;`,
+      },
+      entry: `
+        import { setLang, resetLang } from ${JSON.stringify(src("lang.ts"))};
+        import { calls } from "expo-modules-core";
+        export { setLang, resetLang, calls };
+      `,
+    });
+    androidMod.resetLang();
+    androidMod.setLang("fr-FR");
+    expect(androidMod.calls).toEqual(["fr-FR"]);
+  });
 });

@@ -10,6 +10,7 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
@@ -132,6 +133,9 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   private var family: String? = null
   /** The line height the props asked for, in px (0 for none). */
   private var lineHeightPx = 0f
+  /** Last raw placeholder string + line-height px applied to `hint` so empty hint and typed text share identical baseline metrics (`#159`). */
+  private var rawPlaceholder: String? = null
+  private var hintLineHeightPx = -1f
   /** The size, letter spacing and line height as the props gave them (dp times the density), and whether the field scales them with the system's font (and to what cap): kept to scale them again when the font scale changes. */
   private var rawSize = 0f
   private var rawSpacing = 0f
@@ -222,8 +226,11 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   fun apply(v: ViewProps, create: Boolean) {
     applyTextStyle(v)
 
-    val hint = v.placeholder
-    if (this.hint?.toString() != hint) this.hint = hint
+    val nextPlaceholder = v.placeholder
+    if (rawPlaceholder != nextPlaceholder) {
+      rawPlaceholder = nextPlaceholder
+      syncHintLineHeight()
+    }
     // The default hint is 40 % of the mode's text colour: on a dark surface a black one could not be read. JavaScript sends the props again when the mode changes (the text's default colour).
     setHintTextColor(if (v.hasPlaceholderColor) v.placeholderColor else if (isNight(resources)) 0x66FFFFFF else 0x66000000)
 
@@ -396,6 +403,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     if (lineHeightPx != height) {
       lineHeightPx = height
       syncLineHeight()
+      syncHintLineHeight()
     }
   }
 
@@ -409,6 +417,26 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     if (!InputRules.scales(scalable, px)) return px
     val scaled = PixelUtil.toPixelFromSP(px / resources.displayMetrics.density, InputRules.maxFontScale(maxScale))
     return InputRules.effectivePx(true, px, scaled)
+  }
+
+  /** Applies the same `TextLayouts.LineHeight` span to `hint` so empty placeholder and typed text never jump vertically on Android (`#159`). */
+  private fun syncHintLineHeight() {
+    val text = rawPlaceholder
+    if (text.isNullOrEmpty()) {
+      hintLineHeightPx = 0f
+      if (this.hint != null) this.hint = null
+      return
+    }
+    val wanted = InputRules.lineHeightSpanPx(lineHeightPx, text.length)
+    if (hintLineHeightPx == lineHeightPx && this.hint?.toString() == text) return
+    hintLineHeightPx = lineHeightPx
+    if (wanted > 0) {
+      val spanned = SpannableString(text)
+      spanned.setSpan(TextLayouts.LineHeight(lineHeightPx), 0, text.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+      this.hint = spanned
+    } else {
+      this.hint = text
+    }
   }
 
   /**

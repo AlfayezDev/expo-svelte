@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Trace
 import android.view.ViewGroup
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.LifecycleEventListener
@@ -134,6 +136,14 @@ class SvelteEngineModule : Module() {
     Function("boostMount") {
       val manager = mountingManager ?: return@Function false
       manager.boostNow()
+      true
+    }
+
+    // Best-effort OS chrome locale sync for `setLang()` (`#156`): aligns Android system dialogs/menus/pickers with app locale.
+    Function("setApplicationLocale") { tag: String ->
+      val trimmed = tag.trim()
+      if (trimmed.isEmpty()) return@Function false
+      onMain { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(trimmed)) }
       true
     }
 

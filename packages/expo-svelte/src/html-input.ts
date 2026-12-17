@@ -28,9 +28,9 @@ const BASE_RTL = Object.freeze({ writingDirection: "rtl", textAlign: "right" });
 const BASE_ANDROID_SINGLE = Object.freeze({ textAlignVertical: "center", includeFontPadding: false });
 const BASE_ANDROID_SINGLE_LTR = Object.freeze({ textAlignVertical: "center", includeFontPadding: false, writingDirection: "ltr", textAlign: "left" });
 const BASE_ANDROID_SINGLE_RTL = Object.freeze({ textAlignVertical: "center", includeFontPadding: false, writingDirection: "rtl", textAlign: "right" });
-const BASE_ANDROID_MULTI = Object.freeze({ textAlignVertical: "top" });
-const BASE_ANDROID_MULTI_LTR = Object.freeze({ textAlignVertical: "top", writingDirection: "ltr", textAlign: "left" });
-const BASE_ANDROID_MULTI_RTL = Object.freeze({ textAlignVertical: "top", writingDirection: "rtl", textAlign: "right" });
+const BASE_ANDROID_MULTI = Object.freeze({ textAlignVertical: "top", includeFontPadding: false });
+const BASE_ANDROID_MULTI_LTR = Object.freeze({ textAlignVertical: "top", includeFontPadding: false, writingDirection: "ltr", textAlign: "left" });
+const BASE_ANDROID_MULTI_RTL = Object.freeze({ textAlignVertical: "top", includeFontPadding: false, writingDirection: "rtl", textAlign: "right" });
 
 const LTR_INPUT_TYPES = new Set(["email", "url", "tel"]);
 

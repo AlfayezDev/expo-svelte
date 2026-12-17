@@ -35,10 +35,11 @@ export type CssVarTable = {
 /** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword/keyframe ref), a list, or an easing descriptor. */
 export type StyleValue = KeyframePropValue | KeyframeMap | readonly (KeyframePropValue | KeyframeMap)[];
 
-/** A value only the device knows: an inset of the safe area, a share of the window, a linear sum of device terms, or a min/max/clamp tree. */
+/** A value only the device knows: an inset of the safe area, a share of the window, a physical hairline multiple, a linear sum of device terms, or a min/max/clamp tree. */
 export type DynamicValue =
   | { inset: "top" | "right" | "bottom" | "left"; scale?: number; add?: number }
   | { window: "width" | "height"; scale: number; add?: number }
+  | { hairline: number; add?: number }
   | { px: number }
   | { terms: readonly DynamicValue[]; add?: number }
   | { op: "min" | "max" | "clamp"; args: readonly DynamicValue[] };

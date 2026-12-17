@@ -69,7 +69,42 @@ export function getLang(): string {
   return currentLang;
 }
 
-/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.) and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). */
+function syncNativeLocale(tag: string): void {
+  let os: string | undefined;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on `setLang` only; zero boot cost
+    const loaded = require("react-native/Libraries/Utilities/Platform") as { default?: { OS?: string }; OS?: string };
+    os = (loaded.default ?? loaded)?.OS;
+  } catch {
+    return;
+  }
+  if (os === "ios") {
+    try {
+      // Best-effort UIKit chrome persistence (`SettingsManager.setValues`) for alerts/menus/pickers on next launch.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on `setLang` only
+      const loaded = require("react-native/Libraries/Settings/Settings") as {
+        default?: { set?: (values: Record<string, unknown>) => void };
+        set?: (values: Record<string, unknown>) => void;
+      };
+      (loaded.default ?? loaded)?.set?.({ AppleLanguages: [tag] });
+    } catch {
+      // Optional on simulators/hosts without SettingsManager.
+    }
+  } else if (os === "android") {
+    try {
+      // Best-effort AndroidX `AppCompatDelegate.setApplicationLocales` sync via SvelteEngine module.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on `setLang` only
+      const core = require("expo-modules-core") as {
+        requireOptionalNativeModule?: (name: string) => { setApplicationLocale?: (locale: string) => boolean } | null;
+      };
+      core.requireOptionalNativeModule?.("SvelteEngine")?.setApplicationLocale?.(tag);
+    } catch {
+      // Optional when SvelteEngine native binary predates `setApplicationLocale` or on test hosts.
+    }
+  }
+}
+
+/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.), syncs OS locale best-effort, and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). */
 export function setLang(next: string): void {
   if (typeof next !== "string" || next.trim() === "") {
     throw new Error(`expo-svelte: invalid lang ${JSON.stringify(next)} (expected a non-empty BCP-47 language tag)`);
@@ -77,6 +112,7 @@ export function setLang(next: string): void {
   const normalized = normalizeTag(next);
   if (currentLang === normalized) return;
   currentLang = normalized;
+  syncNativeLocale(normalized);
   for (const listener of [...localListeners]) listener({ lang: normalized });
   notifyReactive();
 }

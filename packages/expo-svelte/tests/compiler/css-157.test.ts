@@ -312,4 +312,48 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
       m.stopSurface(1);
     }
   });
+
+  test("physical hairline CSS length (`hairline`, `<N>hairline`, `env(hairline)`, `calc()`) evaluates via PixelRatio without window/inset subscriptions", async () => {
+    const { table, unsupported } = convertCss(`
+      :root { --sep: env(hairline); }
+      .b-hl { border-width: hairline; }
+      .b-env { border-bottom-width: env(hairline); }
+      .b-2hl { border-width: 2hairline; }
+      .b-short { border: hairline solid #cccccc; }
+      .h-calc { height: calc(16px - env(hairline)); }
+      .b-max { border-width: max(1hairline, 0px); }
+    `);
+    expect(unsupported).toEqual([]);
+    expect(table.classes["b-hl"]?.[0]?.dynamic?.borderTopWidth).toEqual({ hairline: 1 });
+    expect(table.classes["b-env"]?.[0]?.dynamic?.borderBottomWidth).toEqual({ hairline: 1 });
+    expect(table.classes["b-2hl"]?.[0]?.dynamic?.borderTopWidth).toEqual({ hairline: 2 });
+    expect(table.classes["b-short"]?.[0]?.dynamic?.borderTopWidth).toEqual({ hairline: 1 });
+    expect(table.classes["b-short"]?.[0]?.style.borderTopColor).toBe("#cccccc");
+    expect(table.classes["h-calc"]?.[0]?.dynamic?.height).toEqual({ hairline: -1, add: 16 });
+    expect(table.vars?.light["--sep"]).toEqual({ hairline: 1 });
+
+    const mod = await load<{ resolveClasses: (c: string) => Record<string, unknown> | undefined; getCssVar: (n: string) => unknown }>({
+      stubs: {
+        ...reanimatedStubs,
+        "react-native/Libraries/Utilities/Platform": `export default { OS: "ios" };`,
+        "react-native/Libraries/Utilities/Appearance": appearanceStub,
+        "react-native/Libraries/Utilities/Dimensions": `export default { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };`,
+        "react-native/Libraries/Utilities/PixelRatio": `export default { get: () => 3, roundToNearestPixel: (n) => Math.round(n * 3) / 3 };`,
+        "expo-modules-core": `export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;`,
+      },
+      entry: `
+        import { setClassTable, resolveClasses } from ${JSON.stringify(src("css/runtime.ts"))};
+        import { getCssVar } from ${JSON.stringify(src("css/tokens.ts"))};
+        setClassTable(${JSON.stringify(table)});
+        export { resolveClasses, getCssVar };
+      `,
+    });
+    const expected = 1 / 3;
+    expect(mod.resolveClasses("b-hl")?.borderTopWidth).toBeCloseTo(expected, 6);
+    expect(mod.resolveClasses("b-env")?.borderBottomWidth).toBeCloseTo(expected, 6);
+    expect(mod.resolveClasses("b-2hl")?.borderTopWidth).toBeCloseTo(expected * 2, 6);
+    expect(mod.resolveClasses("h-calc")?.height).toBeCloseTo(16 - expected, 6);
+    expect(mod.resolveClasses("b-max")?.borderTopWidth).toBeCloseTo(expected, 6);
+    expect(mod.getCssVar("--sep")).toBeCloseTo(expected, 6);
+  });
 });

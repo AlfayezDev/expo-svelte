@@ -17,7 +17,7 @@ import { direction } from "../direction.ts";
 import { setFontRanges } from "../fabric/font-stack.ts";
 import { subscribeInsets } from "../fabric/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
-import { Dimensions, Platform } from "../platform.ts";
+import { Dimensions, PixelRatio, Platform } from "../platform.ts";
 import { readReducedMotion } from "../reduced-motion.ts";
 import { RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type CssEasingSpec, type DynamicValue, type InteractiveState, type KeyframeBlock, type KeyframeMap } from "./table.ts";
 
@@ -249,7 +249,7 @@ const D_INSET = 1 << 1;
 function dynamicDeps(value: DynamicValue): number {
   if ("inset" in value) return D_INSET;
   if ("window" in value) return D_WINDOW;
-  if ("px" in value) return 0;
+  if ("px" in value || "hairline" in value) return 0;
   if ("terms" in value) {
     let mask = 0;
     for (let i = 0; i < value.terms.length; i++) mask |= dynamicDeps(value.terms[i] as DynamicValue);
@@ -260,8 +260,20 @@ function dynamicDeps(value: DynamicValue): number {
   return mask;
 }
 
+/** Crisp physical hairline thickness in dp matching `<hr>` (`host.ts:646`), lazy on `PixelRatio` so non-hairline CSS pays zero cost. */
+function hairlineDp(): number {
+  try {
+    const ratio = PixelRatio.get();
+    const rounded = typeof PixelRatio.roundToNearestPixel === "function" ? PixelRatio.roundToNearestPixel(0.4) : 0;
+    return ratio > 0 ? Math.max(rounded, 1 / ratio) : 0.5;
+  } catch {
+    return 0.5;
+  }
+}
+
 function evalDynamic(value: DynamicValue, size: { width: number; height: number } | undefined, area: typeof insets | undefined): number {
   if ("px" in value) return value.px;
+  if ("hairline" in value) return hairlineDp() * value.hairline + (value.add ?? 0);
   if ("inset" in value) return (area![value.inset] * (value.scale ?? 1)) + (value.add ?? 0);
   if ("window" in value) return (size![value.window] * value.scale) + (value.add ?? 0);
   if ("terms" in value) {
