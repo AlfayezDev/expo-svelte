@@ -377,6 +377,8 @@ export type ExportOptions = SyncOptions & {
   rasterizeSvgPackages?: readonly string[];
   /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`). */
   rasterizeIconSize?: number;
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"`. */
+  htmlImage?: "native" | "expo-image";
   /** The app's `runes` setting for the bundler; default `true`. */
   runes?: boolean;
   /** The app's `async` setting for the bundler; default `false`. */
@@ -398,6 +400,7 @@ export async function exportNative(root: string, platform: "android" | "ios", op
     lowerPackages: options.lowerPackages,
     rasterizeSvgPackages: options.rasterizeSvgPackages,
     rasterizeIconSize: options.rasterizeIconSize,
+    htmlImage: options.htmlImage,
     report: options.report,
     keepJs: options.keepJs,
     resetCache: options.resetCache,

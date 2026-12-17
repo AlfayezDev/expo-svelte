@@ -38,7 +38,7 @@ const MAX_ANALYSES = 2048;
 const MARKER = /^(?:(?:group|peer)(?:\/.+)?|lucide(?:-[a-z0-9-]+)?)$/;
 
 type StateKey = StateStyleKey;
-const INTERACTIVE_STATES: readonly InteractiveState[] = ["disabled", "focus", "active"];
+const INTERACTIVE_STATES: readonly ("disabled" | "focus" | "active")[] = ["disabled", "focus", "active"];
 const ALL_STATE_KEYS: readonly StateKey[] = ["disabled", "focus", "active", "focus+active"];
 
 // Packed bitmask for Analysis dependency flags (avoids separate boolean slots per Analysis).
@@ -507,7 +507,10 @@ function analyze(className: string): Analysis {
     if (isWidthCondition(rule)) { flags |= A_WIDTH; isCond = true; }
     if (when.reducedMotion !== undefined) { flags |= A_MOTION; isCond = true; }
     if (when.lang !== undefined) { flags |= A_LANG; isCond = true; }
-    if (when.state !== undefined) flags |= A_STATE;
+    if (when.state !== undefined) {
+      flags |= A_STATE;
+      if (when.state === "focus-within") flags |= A_ATTR;
+    }
     if (when.attrs !== undefined || when.notStates !== undefined) flags |= A_ATTR;
     if (isCond) conditional.push(rule);
   }
@@ -626,6 +629,16 @@ function merge(rules: readonly ClassRule[]): Variant {
     delete style[key];
   }
   if (transform.length > 0) style.transform = [...transform, ...(Array.isArray(style.transform) ? (style.transform as typeof transform) : [])];
+  // Pragmatic CSS Grid (`#168`): `grid-cols-2..24` defaults to a wrapping row container; `grid-cols-1` stacks vertically.
+  if (typeof style.gridCols === "number") {
+    if (style.gridCols >= 2) {
+      if (style.flexDirection === undefined) style.flexDirection = "row";
+      if (style.flexWrap === undefined) style.flexWrap = "wrap";
+    } else {
+      if (style.flexDirection === undefined) style.flexDirection = "column";
+      if (style.flexWrap === undefined) style.flexWrap = "nowrap";
+    }
+  }
   return {
     style: Object.keys(style).length > 0 ? style : undefined,
     dynamic: Object.keys(dynamic).length > 0 ? dynamic : undefined,
@@ -695,6 +708,7 @@ function matchesElementRule(
   effectiveDisabled: boolean,
   isFocused: boolean,
   isPressed: boolean,
+  isFocusWithin: boolean,
   attributes: Readonly<Record<string, unknown>>,
   rawProps?: Readonly<Record<string, unknown>>,
 ): boolean {
@@ -703,6 +717,7 @@ function matchesElementRule(
   if (when.state !== undefined) {
     if (when.state === "disabled" && !effectiveDisabled) return false;
     if (when.state === "focus" && (effectiveDisabled || !isFocused)) return false;
+    if (when.state === "focus-within" && !isFocusWithin) return false;
     if (when.state === "active" && (effectiveDisabled || !isPressed)) return false;
   }
   if (when.notStates !== undefined) {
@@ -710,6 +725,7 @@ function matchesElementRule(
       const st = when.notStates[i] as InteractiveState;
       if (st === "disabled" && effectiveDisabled) return false;
       if (st === "focus" && !effectiveDisabled && isFocused) return false;
+      if (st === "focus-within" && isFocusWithin) return false;
       if (st === "active" && !effectiveDisabled && isPressed) return false;
     }
   }
@@ -721,11 +737,12 @@ function matchesElementRule(
   return true;
 }
 
-/** Creates an O(1) bitmask-cached resolver for classes containing own-element `[aria-*]`/`[data-*]` or `:not(...)` rules. */
+/** Creates an O(1) bitmask-cached resolver for classes containing own-element `[aria-*]`/`[data-*]`, `:focus-within`, or `:not(...)` rules. */
 function makeDynamicSpec(activeRules: readonly ClassRule[], elementStyle: unknown, defer: boolean): DynamicStyleSpec {
   const predRules: ClassRule[] = [];
   let hasActive = false;
   let hasFocus = false;
+  let hasFocusWithin = false;
   let hasDataAttr = false;
   for (let i = 0; i < activeRules.length; i++) {
     const rule = activeRules[i] as ClassRule;
@@ -734,6 +751,7 @@ function makeDynamicSpec(activeRules: readonly ClassRule[], elementStyle: unknow
     const when = rule.when!;
     if (when.state === "active" || when.notStates?.includes("active")) hasActive = true;
     if (when.state === "focus" || when.notStates?.includes("focus")) hasFocus = true;
+    if (when.state === "focus-within" || when.notStates?.includes("focus-within")) hasFocusWithin = true;
     if (when.attrs?.some((a) => a.name.startsWith("data-"))) hasDataAttr = true;
   }
   const cache = new Map<number | string, Style>();
@@ -741,21 +759,22 @@ function makeDynamicSpec(activeRules: readonly ClassRule[], elementStyle: unknow
   return {
     hasActive,
     hasFocus,
+    hasFocusWithin,
     hasDataAttr,
-    resolve(isDisabled, isFocused, isPressed, attributes, rawProps) {
+    resolve(isDisabled, isFocused, isPressed, isFocusWithin, attributes, rawProps) {
       const ariaDisabled = attributes["aria-disabled"];
       const effectiveDisabled = isDisabled || ariaDisabled === true || ariaDisabled === "true";
       let key: number | string;
       if (useMask) {
         let mask = 0;
         for (let i = 0; i < predRules.length; i++) {
-          if (matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, attributes, rawProps)) mask |= 1 << i;
+          if (matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, isFocusWithin, attributes, rawProps)) mask |= 1 << i;
         }
         key = mask;
       } else {
         let bits = "";
         for (let i = 0; i < predRules.length; i++) {
-          bits += matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, attributes, rawProps) ? "1" : "0";
+          bits += matchesElementRule(predRules[i] as ClassRule, effectiveDisabled, isFocused, isPressed, isFocusWithin, attributes, rawProps) ? "1" : "0";
         }
         key = bits;
       }
@@ -895,7 +914,7 @@ function finish(variant: Variant, elementStyle: unknown, defer: boolean): Style 
 
 function buildVariant(analysis: Analysis, scheme: string, width: number, dir: "ltr" | "rtl", reducedMotion: boolean, currentLang: string): Variant {
   const activeRules = analysis.rules.filter((rule) => applies(rule, scheme, width, dir, reducedMotion, currentLang));
-  if ((analysis.flags & A_ATTR) !== 0 && activeRules.some((rule) => rule.when?.attrs !== undefined || rule.when?.notStates !== undefined)) {
+  if ((analysis.flags & A_ATTR) !== 0 && activeRules.some((rule) => rule.when?.attrs !== undefined || rule.when?.notStates !== undefined || rule.when?.state === "focus-within")) {
     const base = merge(activeRules.filter((rule) => !isElementRule(rule)));
     base.attrRules = activeRules;
     return base;

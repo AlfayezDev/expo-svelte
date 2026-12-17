@@ -156,9 +156,65 @@ export function hostScopedClass(
   return parts.length === 1 ? parts[0] : parts;
 }
 
-/** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri`; a source object and an asset module (what Metro makes of an `import`) already are one. */
+/** Resolver hook for string image URIs on lowered HTML `<img>` elements (`setImageSourceResolver`, `#165`). */
+export type ImageSourceResolver = (src: string) => unknown;
+
+let imageSourceResolver: ImageSourceResolver | null = null;
+const resolvedSourceCache = new Map<string, unknown>();
+const resolvedSourceObjects = new WeakSet<object>();
+const MAX_SOURCE_CACHE = 512;
+
+/**
+ * Registers a global resolver invoked for string `src` values on lowered HTML `<img>` elements (and string URIs
+ * passed to `<native-image>` / `<ExpoImage>`). Return a full URL string or a `{ uri, headers?, cacheKey? }` object.
+ * Pass `null` to restore the default `{ uri: src }` behavior. Results are memoized by input string so re-renders
+ * keep object identity and avoid image reload churn.
+ */
+export function setImageSourceResolver(resolver: ImageSourceResolver | null): void {
+  imageSourceResolver = resolver;
+  resolvedSourceCache.clear();
+}
+
+/** Resolves a string URI through the registered resolver (memoized), or returns `undefined` when no resolver is registered. */
+export function resolveImageSource(uri: string): unknown {
+  if (imageSourceResolver === null) return undefined;
+  const cached = resolvedSourceCache.get(uri);
+  if (cached !== undefined) return cached;
+  const raw = imageSourceResolver(uri);
+  const resolved = typeof raw === "string" ? { uri: raw } : raw;
+  if (resolved !== null && typeof resolved === "object") resolvedSourceObjects.add(resolved);
+  if (resolvedSourceCache.size >= MAX_SOURCE_CACHE) resolvedSourceCache.clear();
+  resolvedSourceCache.set(uri, resolved);
+  return resolved;
+}
+
+/** Resolves a string or `{ uri }` source object through `setImageSourceResolver` if active, skipping already-resolved objects. Zero-cost when no resolver is set. */
+export function resolveSourceObject(source: unknown): unknown {
+  if (imageSourceResolver === null) return source;
+  if (typeof source === "string") return resolveImageSource(source) ?? { uri: source };
+  if (source !== null && typeof source === "object" && !resolvedSourceObjects.has(source)) {
+    const rec = source as Record<string, unknown>;
+    if (typeof rec.uri === "string") {
+      const next = resolveImageSource(rec.uri);
+      if (next !== undefined) {
+        if (next !== null && typeof next === "object") {
+          const keys = Object.keys(rec);
+          if (keys.length === 1) return next;
+          const merged = { ...rec, ...(next as Record<string, unknown>) };
+          resolvedSourceObjects.add(merged);
+          return merged;
+        }
+        return next;
+      }
+    }
+  }
+  return source;
+}
+
+/** The `src` of an HTML `<img>` as the `source` of a native image: a string is its `uri` (or the registered resolver's output); a source object and an asset module already are one. */
 export function hostSource(value: unknown): unknown {
-  return typeof value === "string" ? { uri: value } : value;
+  if (typeof value !== "string") return value;
+  return resolveImageSource(value) ?? { uri: value };
 }
 
 /**

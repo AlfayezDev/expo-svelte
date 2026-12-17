@@ -312,7 +312,7 @@ handlers.display = (d, text) => {
     d.set("htmlDisplay", "block");
     return;
   }
-  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
+  if (d.keyword("display", text, { flex: "flex", "inline-flex": "flex", grid: "flex", "inline-grid": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" })) d.set("htmlDisplay", word);
 };
 handlers.position = (d, text) => void d.keyword("position", text, same("absolute", "relative", "static"));
 // The direction of the box's text and of its children's start and end (`margin-inline-start`, a row's start): React Native's `direction`.
@@ -323,6 +323,10 @@ handlers.overflow = (d, text) => {
   if (values.length > 1 && values[0] !== values[1]) return d.fail("a different overflow per axis is not supported");
   d.keyword("overflow", values[0] ?? "", { visible: "visible", hidden: "hidden", clip: "hidden", scroll: "scroll", auto: "scroll" });
 };
+// CSS `object-fit` (`object-cover`, `object-contain`, `object-fill`, `object-none`, `object-scale-down`) maps to
+// React Native `resizeMode` on `<native-image>` and `contentFit` on `<ExpoImage>` (`#165`).
+handlers["object-fit"] = (d, text) =>
+  void d.keyword("resizeMode", text, { cover: "cover", contain: "contain", fill: "stretch", none: "center", "scale-down": "center" });
 handlers.opacity = (d, text) => void d.number("opacity", text, { percent: true });
 handlers["flex-direction"] = (d, text) => void d.keyword("flexDirection", text, same("row", "row-reverse", "column", "column-reverse"));
 handlers["flex-wrap"] = (d, text) => void d.keyword("flexWrap", text, same("wrap", "nowrap", "wrap-reverse"));
@@ -360,6 +364,51 @@ handlers["align-content"] = (d, text) => {
 };
 handlers["justify-content"] = (d, text) => {
   d.keyword("justifyContent", text, { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" });
+};
+// Pragmatic CSS Grid subset (`#168`): single-column `grid gap-*`, equal-column `grid-cols-1..24`, `col-span-*` / `col-span-full`, and `place-items` / `place-content`.
+const PLACE_ITEM_MAP: Record<string, string> = { "flex-start": "flex-start", start: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", normal: "stretch", baseline: "baseline" };
+const PLACE_CONTENT_MAP: Record<string, string> = { "flex-start": "flex-start", start: "flex-start", normal: "flex-start", "flex-end": "flex-end", end: "flex-end", center: "center", stretch: "stretch", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" };
+handlers["place-items"] = (d, text) => {
+  const parts = splitTop(text.toLowerCase(), " ");
+  if (parts.length < 1 || parts.length > 2) return d.fail(`place-items: ${text} has no React Native equivalent`);
+  const align = own(PLACE_ITEM_MAP, parts[0] as string);
+  const justify = parts[1] !== undefined ? own(PLACE_ITEM_MAP, parts[1]) : align;
+  if (align === undefined || justify === undefined) return d.fail(`place-items: ${text} has no React Native equivalent`);
+  d.set("alignItems", align);
+};
+handlers["place-content"] = (d, text) => {
+  const parts = splitTop(text.toLowerCase(), " ");
+  if (parts.length < 1 || parts.length > 2) return d.fail(`place-content: ${text} has no React Native equivalent`);
+  const align = own(PLACE_CONTENT_MAP, parts[0] as string);
+  const justify = parts[1] !== undefined ? own(PLACE_CONTENT_MAP, parts[1]) : align;
+  if (align === undefined || justify === undefined) return d.fail(`place-content: ${text} has no React Native equivalent`);
+  d.set("alignContent", align);
+  d.set("justifyContent", justify === "stretch" ? "flex-start" : justify);
+};
+handlers["grid-template-columns"] = (d, text) => {
+  const normalized = text.trim().toLowerCase();
+  if (normalized === "none") return d.set("gridCols", null);
+  const rep = /^repeat\(\s*(\d+)\s*,\s*(?:minmax\(\s*0(?:px)?\s*,\s*1fr\s*\)|1fr)\s*\)$/.exec(normalized);
+  if (rep !== null) {
+    const count = Number(rep[1]);
+    if (count >= 1 && count <= 24) return d.set("gridCols", count);
+  }
+  const tracks = splitTop(normalized, " ");
+  if (tracks.length >= 1 && tracks.length <= 24 && tracks.every((t) => t === "1fr" || /^minmax\(\s*0(?:px)?\s*,\s*1fr\s*\)$/.test(t))) {
+    return d.set("gridCols", tracks.length);
+  }
+  return d.fail(`grid-template-columns: ${text} is not supported (only equal-column repeat(N, minmax(0, 1fr)) or 1fr tracks)`);
+};
+handlers["grid-column"] = (d, text) => {
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (normalized === "auto") return d.set("gridColSpan", null);
+  if (normalized === "1 / -1") return d.set("gridColSpan", -1);
+  const span = /^span (\d+)(?: \/ span \1)?$/.exec(normalized);
+  if (span !== null) {
+    const count = Number(span[1]);
+    if (count >= 1 && count <= 24) return d.set("gridColSpan", count);
+  }
+  return d.fail(`grid-column: ${text} is not supported (only span N and 1 / -1)`);
 };
 handlers.gap = (d, text) => {
   const values = pair(splitTop(text, " "));
@@ -1131,6 +1180,64 @@ handlers.transform = (d, text) => {
   const parsed = parseTransformList(d, text);
   if (parsed === null) return d.fail(`transform: ${text} is not supported (the translate, rotate and scale properties are)`);
   d.set("transform", parsed);
+};
+
+function parseOriginAxis(d: Declaration, token: string, axis: "x" | "y"): number | string | null {
+  const word = token.trim().toLowerCase();
+  if (word === "center") return "50%";
+  if (axis === "x") {
+    if (word === "left") return 0;
+    if (word === "right") return "100%";
+  } else {
+    if (word === "top") return 0;
+    if (word === "bottom") return "100%";
+  }
+  if (/^[a-z][a-z-]*$/i.test(word)) return null;
+  const len = evaluateLength(token, d.env.remPx, { percent: true });
+  if ("error" in len || "dynamic" in len) return null;
+  return len.value;
+}
+
+function parseOriginZ(d: Declaration, token: string): number | null {
+  const word = token.trim().toLowerCase();
+  if (/^[a-z][a-z-]*$/i.test(word)) return null;
+  const len = evaluateLength(token, d.env.remPx, { percent: false });
+  if ("error" in len || "dynamic" in len || typeof len.value !== "number") return null;
+  return len.value;
+}
+
+// Emits React Native's canonical 3-element `[x, y, z]` tuple so `view-configs.ts` `arrayOr(processTransformOrigin)` skips runtime parsing.
+handlers["transform-origin"] = (d, text) => {
+  const tokens = splitTop(text.trim(), " ");
+  if (tokens.length < 1 || tokens.length > 3) return d.fail(`transform-origin: ${text} is not valid`);
+  if (tokens.length === 1) {
+    const word = (tokens[0] as string).toLowerCase();
+    if (word === "top") return d.set("transformOrigin", ["50%", 0, 0]);
+    if (word === "bottom") return d.set("transformOrigin", ["50%", "100%", 0]);
+    if (word === "left") return d.set("transformOrigin", [0, "50%", 0]);
+    if (word === "right") return d.set("transformOrigin", ["100%", "50%", 0]);
+    if (word === "center") return d.set("transformOrigin", ["50%", "50%", 0]);
+    const x = parseOriginAxis(d, tokens[0] as string, "x");
+    if (x === null) return d.fail(`transform-origin: ${text} is not supported`);
+    return d.set("transformOrigin", [x, "50%", 0]);
+  }
+  let rawX = tokens[0] as string;
+  let rawY = tokens[1] as string;
+  const first = rawX.toLowerCase();
+  const second = rawY.toLowerCase();
+  const firstV = first === "top" || first === "bottom";
+  const secondH = second === "left" || second === "right";
+  if (firstV && (secondH || second === "center")) {
+    rawX = tokens[1] as string;
+    rawY = tokens[0] as string;
+  } else if (firstV || secondH) {
+    return d.fail(`transform-origin: ${text} is not valid`);
+  }
+  const x = parseOriginAxis(d, rawX, "x");
+  const y = parseOriginAxis(d, rawY, "y");
+  const z = tokens[2] !== undefined ? parseOriginZ(d, tokens[2]) : 0;
+  if (x === null || y === null || z === null) return d.fail(`transform-origin: ${text} is not supported`);
+  d.set("transformOrigin", [x, y, z]);
 };
 
 const GLOBAL_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);

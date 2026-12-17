@@ -267,9 +267,9 @@ const SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.li
 const SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
 const SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
 const SUFFIX_LANG_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
-const SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus)(?![\w-])/;
+const SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus-within|focus)(?![\w-])/;
 const SUFFIX_ATTR_RE = /^\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]/i;
-const SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus)\s*\)/;
+const SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus-within|focus)\s*\)/;
 const SUFFIX_NOT_DIR_RE = /^:not\(\s*:dir\((rtl|ltr)\)\s*\)/;
 const SUFFIX_NOT_ATTR_RE = /^:not\(\s*\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]\s*\)/i;
 const SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;

@@ -41,6 +41,8 @@ export type ViteNativeOptions = {
   rasterizeSvgPackages?: readonly string[];
   /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
   rasterizeIconSize?: number;
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"` (`#165`). */
+  htmlImage?: "native" | "expo-image";
   /** Packages replaced with runtime-throwing stubs (e.g. for variant exclusions). */
   stubbedPackages?: readonly string[];
   /** Absolute file paths replaced with runtime-throwing stubs. */
@@ -74,6 +76,7 @@ export type UserViteNativeConfig = {
   lowerPackages?: readonly string[];
   rasterizeSvgPackages?: readonly string[];
   rasterizeIconSize?: number;
+  htmlImage?: "native" | "expo-image";
   stubbedPackages?: readonly string[];
   stubbedFiles?: readonly string[];
   stubbedDirectories?: readonly string[];
@@ -191,6 +194,7 @@ export async function loadUserViteNativeConfig(
       let lowerPackages: readonly string[] | undefined;
       let rasterizeSvgPackages: readonly string[] | undefined;
       let rasterizeIconSize: number | undefined;
+      let htmlImage: "native" | "expo-image" | undefined;
       let stubbedPackages: readonly string[] | undefined;
       let stubbedFiles: readonly string[] | undefined;
       let stubbedDirectories: readonly string[] | undefined;
@@ -206,6 +210,7 @@ export async function loadUserViteNativeConfig(
           lowerPackages?: readonly string[];
           rasterizeSvgPackages?: readonly string[];
           rasterizeIconSize?: number;
+          htmlImage?: "native" | "expo-image";
           stubbedPackages?: readonly string[];
           stubbedFiles?: readonly string[];
           stubbedDirectories?: readonly string[];
@@ -220,6 +225,7 @@ export async function loadUserViteNativeConfig(
           if (opts.lowerPackages !== undefined) lowerPackages = opts.lowerPackages;
           if (opts.rasterizeSvgPackages !== undefined) rasterizeSvgPackages = opts.rasterizeSvgPackages;
           if (opts.rasterizeIconSize !== undefined) rasterizeIconSize = opts.rasterizeIconSize;
+          if (opts.htmlImage !== undefined) htmlImage = opts.htmlImage;
           if (opts.stubbedPackages !== undefined) stubbedPackages = opts.stubbedPackages;
           if (opts.stubbedFiles !== undefined) stubbedFiles = opts.stubbedFiles;
           if (opts.stubbedDirectories !== undefined) stubbedDirectories = opts.stubbedDirectories;
@@ -227,7 +233,7 @@ export async function loadUserViteNativeConfig(
         }
       }
 
-      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
+      return { css, continuousCorners, runes, async: asyncMode, variant, lowerPackages, rasterizeSvgPackages, rasterizeIconSize, htmlImage, stubbedPackages, stubbedFiles, stubbedDirectories, liveDirection, alias, define };
     });
   } catch {
     return empty;
@@ -249,6 +255,7 @@ export type ResolvedNativeOptions = {
   lowerPackages: readonly string[];
   rasterizeSvgPackages: readonly string[];
   rasterizeIconSize: number;
+  htmlImage: "native" | "expo-image";
   stubbedPackages: readonly string[];
   stubbedFiles: readonly string[];
   stubbedDirectories: readonly string[];
@@ -399,6 +406,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     lowerPackages: options.lowerPackages ?? [],
     rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
     rasterizeIconSize: options.rasterizeIconSize ?? 72,
+    htmlImage: options.htmlImage ?? "native",
     stubbedPackages,
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],

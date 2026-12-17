@@ -181,6 +181,8 @@ export type LowerOptions = {
   prefixCss?: string;
   /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
   continuousCorners?: boolean;
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`, `#165`). */
+  htmlImage?: "native" | "expo-image";
 };
 
 /**
@@ -241,7 +243,7 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
       warn(`${options.filename ?? "component.svelte"} <style> (${u.className}): ${u.property} — ${u.reason}`);
     }
   }
-  const html = options.html ? lowerHtml(ast, content, options.filename, warn) : undefined;
+  const html = options.html ? lowerHtml(ast, content, options.filename, warn, options.htmlImage) : undefined;
   if (!locals.size && !html?.elements.size && !html?.edits.length && !scoped) return unchanged();
   const edits: Edit[] = html ? [...html.edits] : [];
   if (scoped && ast.css) {

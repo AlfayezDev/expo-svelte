@@ -16,3 +16,8 @@ export {
 export { isReducedMotion, prefersReducedMotion, readReducedMotion } from "./reduced-motion.web.ts";
 export { setWebNavigationAdapter, useRouter, type NavigateOptions, type PreparedNavigation, type WebLocation, type WebNavigationAdapter, type WebRouter } from "./router.web.svelte.ts";
 export { windowSize } from "./window-size.web.ts";
+export type ImageSourceResolver = (src: string) => unknown;
+/** No-op on web: browsers resolve relative `<img>` URLs and same-origin cookies natively. */
+export function setImageSourceResolver(resolver: ImageSourceResolver | null): void {
+  void resolver;
+}

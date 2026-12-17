@@ -7,7 +7,7 @@
 export const FLEX_KEYS: ReadonlySet<string> = new Set(["flexDirection", "flexWrap", "gap", "rowGap", "columnGap", "justifyContent", "alignItems", "alignContent"]);
 
 /** What the native `display` is for each keyword the class compiler maps (`css/properties.ts`, which has its own copy for Node): `htmlDisplay` is believed only where it agrees with the `display` it comes with, and a keyword that is not here has no native equivalent. */
-export const NATIVE_DISPLAY: Record<string, string> = { flex: "flex", "inline-flex": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" };
+export const NATIVE_DISPLAY: Record<string, string> = { flex: "flex", "inline-flex": "flex", grid: "flex", "inline-grid": "flex", block: "flex", "inline-block": "flex", inline: "flex", "flow-root": "flex", none: "none", contents: "contents" };
 
 type Layout = { keyword: string | undefined; flexKeys: Set<string> | undefined };
 
@@ -42,13 +42,13 @@ function layoutOf(style: unknown, into: Layout = { keyword: undefined, flexKeys:
 /** A view that lays its children out as a flex container: an explicit `display: flex` (`flex`, `inline-flex`), or a key only a flex container has (a direction, a gap, an alignment). */
 export function isFlexContainer(style: unknown): boolean {
   const layout = layoutOf(style);
-  return layout.keyword === "flex" || layout.keyword === "inline-flex" || (layout.flexKeys?.size ?? 0) > 0;
+  return layout.keyword === "flex" || layout.keyword === "inline-flex" || layout.keyword === "grid" || layout.keyword === "inline-grid" || (layout.flexKeys?.size ?? 0) > 0;
 }
 
-/** An element that is in the line of text around it: one that does not set its `display`, or sets it to what is in a line (`inline`, `inline-block`, `inline-flex`, `contents`). A `block`, a `flex` or a hidden one is not (`isHidden`: it is an item of its own). */
+/** An element that is in the line of text around it: one that does not set its `display`, or sets it to what is in a line (`inline`, `inline-block`, `inline-flex`, `inline-grid`, `contents`). A `block`, a `flex`, a `grid` or a hidden one is not (`isHidden`: it is an item of its own). */
 export function isInlineLevel(style: unknown): boolean {
   const { keyword } = layoutOf(style);
-  return keyword === undefined || keyword === "inline" || keyword === "inline-block" || keyword === "inline-flex" || keyword === "contents";
+  return keyword === undefined || keyword === "inline" || keyword === "inline-block" || keyword === "inline-flex" || keyword === "inline-grid" || keyword === "contents";
 }
 
 /** An element with `display: none`: it has no box, so it does not break the line around it. */
@@ -59,5 +59,5 @@ export function isHidden(style: unknown): boolean {
 /** The keys of a style that make a view a flex container, for the warning that they do nothing on a text. */
 export function flexKeysOf(style: unknown): string[] {
   const layout = layoutOf(style);
-  return [...(layout.keyword === "flex" || layout.keyword === "inline-flex" ? ["display: flex"] : []), ...(layout.flexKeys ?? [])];
+  return [...(layout.keyword === "flex" || layout.keyword === "inline-flex" || layout.keyword === "grid" || layout.keyword === "inline-grid" ? [`display: ${layout.keyword.includes("grid") ? "grid" : "flex"}`] : []), ...(layout.flexKeys ?? [])];
 }

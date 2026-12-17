@@ -1,6 +1,7 @@
 <script lang="ts">
   import type {} from "../elements.d.ts";
   import { mergeClass, type ClassProps } from "../classes.ts";
+  import { styleText } from "../html-style.ts";
   import { createNativeProps } from "../native-props.ts";
   import { resolveAssetSource } from "../fabric/deps-rn.ts";
   import { expoViewName } from "../fabric/foreign.ts";
@@ -16,15 +17,16 @@
    * `priority`, `recyclingKey`, `blurRadius`, `autoplay`, `allowDownscaling`, `decodeFormat`, `svgVariables` (the values of the SVG's CSS custom
    * properties; numbers are sent as text) and the iOS-only ones. The
    * deprecated React Native props (`resizeMode`, `fadeDuration`, `defaultSource`, `alt`) still map to the current ones.
-   * Not ported: the static methods (`prefetch`, `loadAsync`, the cache functions) and the view's own functions
-   * (`startAnimating`, `stopAnimating`, `lockResourceAsync`, `unlockResourceAsync`, `reloadAsync`), which are reachable through the
-   * native module (`requireNativeModule("ExpoImage")`). Our own `Image` is unchanged and still the lighter choice for plain images.
+   * Static cache helpers (`prefetchImage`, `clearImageDiskCache`, `clearImageMemoryCache`) are exported from `expo-svelte/foreign`.
    */
   let {
-    onLoadStart, onLoad, onProgress, onError, onLoadEnd, onDisplay, ref, ...attributes
+    onLoadStart, onLoad, onProgress, onError, onLoadEnd, onDisplay, ref, width, height, ...attributes
   }: Omit<ViewProps, "children"> & ExpoImageProps & {
     /** Receives the host handle (`tag`, `measure`, ...), or null on unmount. */
     ref?: (handle: unknown) => void;
+    /** Optional HTML-style width/height attributes placed under `class` and `style`. */
+    width?: number | string;
+    height?: number | string;
     onLoadStart?: () => void;
     onLoad?: (event: LoadEvent) => void;
     onProgress?: (event: { loaded: number; total: number }) => void;
@@ -37,9 +39,18 @@
   // The view's only view: `ViewManagerAdapter_ExpoImage`, with the colour props the module's config does not tell from plain ones.
   const component = expoViewName("ExpoImage", undefined, { colors: "tintColor" });
   const handlers = $derived(expoImageHandlers({ onLoadStart, onLoad, onProgress, onError, onLoadEnd, onDisplay }));
+  const preparedAttributes = $derived.by(() => {
+    const merged = mergeClass(attributes);
+    const rawStyle = typeof merged.style === "string" ? styleText(merged.style) : merged.style;
+    const baseDims = width !== undefined || height !== undefined
+      ? { ...(width !== undefined ? { width } : null), ...(height !== undefined ? { height } : null) }
+      : undefined;
+    if (baseDims === undefined && rawStyle === merged.style) return merged;
+    return { ...merged, style: baseDims ? (rawStyle ? [baseDims, rawStyle] : baseDims) : rawStyle };
+  });
 </script>
 <native-foreign {component} nativeProps={resolveProps({
-  ...expoImageProps(mergeClass(attributes), (asset) => resolveAssetSource(asset as never) as never, Platform.OS === "android" ? "android" : "ios"),
+  ...expoImageProps(preparedAttributes, (asset) => resolveAssetSource(asset as never) as never, Platform.OS === "android" ? "android" : "ios"),
   ...handlers,
   ref,
 })}></native-foreign>

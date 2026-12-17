@@ -192,6 +192,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       lowerPackages: input.lowerPackages ?? userConfig.lowerPackages,
       rasterizeSvgPackages: input.rasterizeSvgPackages ?? userConfig.rasterizeSvgPackages,
       rasterizeIconSize: input.rasterizeIconSize ?? userConfig.rasterizeIconSize,
+      htmlImage: input.htmlImage ?? userConfig.htmlImage,
       stubbedPackages: input.stubbedPackages ?? userConfig.stubbedPackages,
       stubbedFiles: input.stubbedFiles ?? userConfig.stubbedFiles,
       stubbedDirectories: input.stubbedDirectories ?? userConfig.stubbedDirectories,

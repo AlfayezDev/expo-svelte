@@ -27,6 +27,7 @@ export { default as AnimateableText } from "./components/AnimateableText.svelte"
 export { dismissDatePicker, openDatePicker } from "./fabric/foreign-datetime.ts";
 export { captureRef, captureScreen, releaseCapture } from "./fabric/foreign-capture.ts";
 export { shadowStyle } from "./fabric/foreign-shadow.ts";
+export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "./fabric/foreign-image.ts";
 export type { ExpoViewProps } from "./components/define-expo-view.ts";
 export type { ExpoViewHandle, UntypedExpoViewHandle } from "./fabric/foreign-expo-view.ts";
 export type { Camera, EdgePadding, LatLng, MapHandle, Region, WebViewHandle, WebViewMessage, WebViewRequest, WebViewSource } from "./fabric/foreign.ts";
@@ -36,7 +37,7 @@ export type { VideoPlayer, VideoSource as VideoPlayerSource } from "./fabric/for
 export type { LottieHandle, LottieSource } from "./fabric/foreign-lottie.ts";
 export type { GradientPoint } from "./fabric/foreign-gradient.ts";
 export type { BlurTint } from "./fabric/foreign-blur.ts";
-export type { ExpoImageProps, ImageContentFit, ImageContentPosition, ImageSource, ImageSourceProp, ImageTransition } from "./fabric/foreign-image.ts";
+export type { ExpoImageProps, ImageContentFit, ImageContentPosition, ImagePrefetchCachePolicy, ImagePrefetchOptions, ImageSource, ImageSourceProp, ImageTransition } from "./fabric/foreign-image.ts";
 export type { PdfHandle, PdfSource } from "./fabric/foreign-pdf.ts";
 export type { CaptureFormat, CaptureOptions, CaptureResult, CaptureTarget } from "./fabric/foreign-capture.ts";
 export type { RiveAlignment, RiveDataBinding, RiveDirection, RiveError, RiveFit, RiveHandle, RiveLoopMode, RiveSource } from "./fabric/foreign-rive.ts";

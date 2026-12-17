@@ -6,6 +6,7 @@
  * inputs. Nothing here imports `expo-image`: the native view is mounted by name (`expoViewName("ExpoImage")`).
  */
 import { flattenStyle } from "./foreign.ts";
+import { resolveSourceObject } from "../renderer.ts";
 
 export type ImageSource = {
   uri?: string;
@@ -63,7 +64,8 @@ export function resolveSource(source: ImageSource | string | number | null | und
     if (isBlurhashString(source)) return resolveBlurhashString(source);
     if (isThumbhashString(source)) return resolveThumbhashString(source);
     if (isSFSymbolString(source)) return { uri: `sf:/${source.slice(3)}` };
-    return { uri: source };
+    const mapped = resolveSourceObject(source);
+    return typeof mapped === "object" && mapped !== null ? (mapped as ImageSource) : { uri: source };
   }
   if (typeof source === "number") return resolveAsset(source) ?? null;
   if (typeof source === "object" && source !== null && (source.blurhash || source.thumbhash)) {
@@ -71,7 +73,7 @@ export function resolveSource(source: ImageSource | string | number | null | und
     const resolved = thumbhash ? resolveThumbhashString(thumbhash) : resolveBlurhashString(blurhash as string);
     return { ...resolved, ...rest };
   }
-  return source ?? null;
+  return (resolveSourceObject(source) as ImageSource | null | undefined) ?? null;
 }
 
 const isImageRef = (value: unknown): value is ImageRefLike => typeof value === "object" && value !== null && (value as ImageRefLike).nativeRefType === "image";
@@ -244,4 +246,78 @@ export function expoImageHandlers(callbacks: ImageCallbacks): Record<string, (ev
     onError: (event) => { onError?.(event.nativeEvent as never); onLoadEnd?.(); },
     ...(onDisplay ? { onDisplay: () => onDisplay() } : null),
   };
+}
+
+export type ImagePrefetchCachePolicy = "memory" | "disk" | "memory-disk";
+export type ImagePrefetchOptions = {
+  cachePolicy?: ImagePrefetchCachePolicy;
+  headers?: Record<string, string>;
+};
+
+type ExpoImageNativeModule = {
+  prefetch?: (urls: string[], cachePolicy?: ImagePrefetchCachePolicy, headers?: Record<string, string>) => Promise<boolean>;
+  clearDiskCache?: () => Promise<boolean>;
+  clearMemoryCache?: () => Promise<boolean>;
+};
+
+function expoImageModule(): ExpoImageNativeModule | null {
+  const globalMod = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo?.modules?.ExpoImage;
+  if (globalMod && typeof globalMod === "object") return globalMod as ExpoImageNativeModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy optional lookup; zero boot cost when expo-image is unused
+    const core = require("expo-modules-core") as { requireOptionalNativeModule?: (name: string) => ExpoImageNativeModule | null };
+    return core.requireOptionalNativeModule?.("ExpoImage") ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prefetches one or more image URLs into `expo-image`'s disk/memory cache (`#165`).
+ * Automatically applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
+ */
+export async function prefetchImage(
+  urls: string | readonly string[],
+  options?: ImagePrefetchCachePolicy | ImagePrefetchOptions,
+): Promise<boolean> {
+  const mod = expoImageModule();
+  if (!mod || typeof mod.prefetch !== "function") return false;
+  const list = Array.isArray(urls) ? urls : [urls];
+  let cachePolicy: ImagePrefetchCachePolicy = "memory-disk";
+  let explicitHeaders: Record<string, string> | undefined;
+  if (typeof options === "string") {
+    cachePolicy = options;
+  } else if (options) {
+    if (options.cachePolicy) cachePolicy = options.cachePolicy;
+    if (options.headers) explicitHeaders = options.headers;
+  }
+  const resolvedUrls: string[] = [];
+  let resolvedHeaders: Record<string, string> | undefined;
+  for (const raw of list) {
+    const mapped = resolveSourceObject(raw);
+    if (mapped && typeof mapped === "object" && "uri" in mapped && typeof (mapped as { uri?: unknown }).uri === "string") {
+      const obj = mapped as { uri: string; headers?: Record<string, string> };
+      resolvedUrls.push(obj.uri);
+      if (!resolvedHeaders && obj.headers) resolvedHeaders = obj.headers;
+    } else {
+      resolvedUrls.push(raw);
+    }
+  }
+  if (resolvedUrls.length === 0) return true;
+  const headers = resolvedHeaders && explicitHeaders ? { ...resolvedHeaders, ...explicitHeaders } : (explicitHeaders ?? resolvedHeaders);
+  return Boolean(await mod.prefetch(resolvedUrls, cachePolicy, headers));
+}
+
+/** Clears `expo-image`'s native disk cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+export async function clearImageDiskCache(): Promise<boolean> {
+  const mod = expoImageModule();
+  if (!mod || typeof mod.clearDiskCache !== "function") return false;
+  return Boolean(await mod.clearDiskCache());
+}
+
+/** Clears `expo-image`'s native memory cache (`#165`); resolves to `false` when `expo-image` is unavailable. */
+export async function clearImageMemoryCache(): Promise<boolean> {
+  const mod = expoImageModule();
+  if (!mod || typeof mod.clearMemoryCache !== "function") return false;
+  return Boolean(await mod.clearMemoryCache());
 }

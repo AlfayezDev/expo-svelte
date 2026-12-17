@@ -138,6 +138,8 @@ export type ExpoSvelteViteOptions = {
   rasterizeSvgPackages?: readonly string[];
   /** Target `@3x` pixel size for rasterized monochrome SVG icons (default `72`, i.e. `24dp @3x`). */
   rasterizeIconSize?: number;
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (default) or `"expo-image"` (`#165`). */
+  htmlImage?: "native" | "expo-image";
   /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
   liveDirection?: boolean | "auto";
   /**
@@ -308,6 +310,7 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
         lowerPackages: options.lowerPackages,
         rasterizeSvgPackages: options.rasterizeSvgPackages,
         rasterizeIconSize: options.rasterizeIconSize,
+        htmlImage: options.htmlImage,
         variant: options.variant,
         runes: options.runes,
         async: options.async,

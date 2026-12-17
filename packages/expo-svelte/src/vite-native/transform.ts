@@ -595,6 +595,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             : lowerWithMap(svelteSource, {
                 filename: id,
                 html: lowersHtml(id, effectiveLowerPackages),
+                htmlImage: options.htmlImage,
                 prefixCss: svelteSource.includes("<style") ? readPrefixCss() : undefined,
                 continuousCorners: options.continuousCorners,
                 warn: (msg) => { if (options.dev) console.warn(msg); },

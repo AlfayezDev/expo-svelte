@@ -137,7 +137,7 @@ import { mergeHostProps } from "../native-props.ts";
 import { applyAriaProps, isAriaKey } from "./accessibility.ts";
 import { foreignText, type ForeignText } from "./foreign-text.ts";
 import { assertComponent } from "./foreign-libraries.ts";
-import renderer, { InstantAnimation, NativeNode, setAnimationDriver, setInvalidationSink, setRefSink, setTransitionSink, setUnlinkSink, type AnimationDriver, type Invalidation } from "../renderer.ts";
+import renderer, { InstantAnimation, NativeNode, resolveSourceObject, setAnimationDriver, setInvalidationSink, setRefSink, setTransitionSink, setUnlinkSink, type AnimationDriver, type Invalidation } from "../renderer.ts";
 import { applyInlineStyle, effectiveStyle, parseOrigin, transformOps, transformRect, type Rect } from "./dom-style.ts";
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
@@ -211,6 +211,98 @@ const F_NATIVE_FOCUS = 1 << 15;
 const F_NATIVE_INTERACTIVE = 1 << 16;
 const F_TEXT_CONTENT_SENSITIVE = 1 << 17;
 const F_BIDI_ACTIVE = 1 << 18;
+const F_HAS_FOCUS_WITHIN = 1 << 19;
+const F_FOCUS_WITHIN = 1 << 20;
+const F_GRID_MEASURE = 1 << 21;
+
+type GridContext = { readonly cols: number; readonly colGap: number; readonly innerWidth: number };
+const EMPTY_NODES: readonly NativeNode[] = [];
+/** Focused nodes currently tracked for `:focus-within` ancestor refcounts (0 overhead when none are focused). */
+let focusedNodesCount = 0;
+const focusWithinCounts = new WeakMap<NativeNode, number>();
+const focusedAncestors = new WeakMap<NativeNode, readonly NativeNode[]>();
+/** Measured outer widths of multi-column CSS Grid containers with non-zero column gap (`#168`). */
+const gridWidths = new WeakMap<NativeNode, number>();
+const gridSnapshots = new WeakMap<State, string>();
+
+function applyFocusWithinDelta(target: NativeNode, focused: boolean): void {
+  if (focused) {
+    if (focusedAncestors.has(target)) return;
+    focusedNodesCount++;
+    let list: NativeNode[] | undefined;
+    for (let cur: NativeNode | null = target; cur; cur = cur.parent) {
+      const st = stateOf(cur);
+      if (st && (st.flags & F_HAS_FOCUS_WITHIN) !== 0) {
+        const next = (focusWithinCounts.get(cur) ?? 0) + 1;
+        focusWithinCounts.set(cur, next);
+        (list ??= []).push(cur);
+        if (next === 1) {
+          st.flags |= F_FOCUS_WITHIN;
+          onInvalidate(cur, "props");
+        }
+      }
+    }
+    focusedAncestors.set(target, list ?? EMPTY_NODES);
+    return;
+  }
+  const list = focusedAncestors.get(target);
+  if (list === undefined) return;
+  focusedAncestors.delete(target);
+  focusedNodesCount = Math.max(0, focusedNodesCount - 1);
+  for (let i = 0; i < list.length; i++) {
+    const anc = list[i] as NativeNode;
+    const next = Math.max(0, (focusWithinCounts.get(anc) ?? 1) - 1);
+    focusWithinCounts.set(anc, next);
+    if (next === 0) {
+      const st = stateOf(anc);
+      if (st && (st.flags & F_FOCUS_WITHIN) !== 0) {
+        st.flags &= ~F_FOCUS_WITHIN;
+        if ((st.flags & F_DEAD) === 0) onInvalidate(anc, "props");
+      }
+    }
+  }
+}
+
+function markDirectChildrenPropsDirty(container: NativeNode): void {
+  const visit = (child: NativeNode): void => {
+    if (child.kind === "element" && child.name === "native-slot") {
+      for (let inner = child.firstChild; inner; inner = inner.nextSibling) visit(inner);
+      return;
+    }
+    if (child.kind === "element") {
+      const st = stateOf(child);
+      if (st) st.propsDirty = true;
+    }
+  };
+  for (let child = container.firstChild; child; child = child.nextSibling) visit(child);
+}
+
+function resolveHorizontalPadding(style: unknown): number {
+  const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const all = num(styleValue(style, "padding")) ?? 0;
+  const horiz = num(styleValue(style, "paddingHorizontal")) ?? all;
+  const left = num(styleValue(style, "paddingLeft")) ?? num(styleValue(style, "paddingStart")) ?? horiz;
+  const right = num(styleValue(style, "paddingRight")) ?? num(styleValue(style, "paddingEnd")) ?? horiz;
+  return left + right;
+}
+
+function gridItemStyleFor(grid: GridContext, childStyle: unknown): Record<string, unknown> {
+  const rawSpan = styleValue(childStyle, "gridColSpan");
+  const span = rawSpan === -1 ? grid.cols : typeof rawSpan === "number" && rawSpan >= 1 ? Math.min(grid.cols, Math.floor(rawSpan)) : 1;
+  if (span >= grid.cols) return { width: "100%" };
+  if (grid.colGap <= 0) {
+    const pct = Math.round((span / grid.cols) * 1_000_000) / 10_000;
+    return { width: `${pct}%` };
+  }
+  if (grid.innerWidth > 0) {
+    const track = (grid.innerWidth - (grid.cols - 1) * grid.colGap) / grid.cols;
+    const width = Math.max(0, Math.floor((track * span + (span - 1) * grid.colGap) * 100) / 100);
+    return { width };
+  }
+  const exactPct = Math.round((span / grid.cols) * 1_000_000) / 10_000;
+  const basisPct = Math.max(1, Math.round(((span / grid.cols) * 100 - 4) * 100) / 100);
+  return { flexGrow: span, flexShrink: 1, flexBasis: `${basisPct}%`, maxWidth: `${exactPct}%` };
+}
 
 type Handler = (event: { nativeEvent: object; currentTarget?: unknown; target?: unknown }) => void;
 type State = {
@@ -792,7 +884,9 @@ function drainQueues(): void {
  */
 function imageProps(props: Record<string, unknown>): Record<string, unknown> {
   const { width, height, alt, ...rest } = props;
-  const resolved = Array.isArray(props.source) ? props.source : [resolveAssetSource(props.source as never) ?? { uri: "" }];
+  const resolved = Array.isArray(props.source)
+    ? props.source.map((item) => resolveSourceObject(item))
+    : [resolveAssetSource(resolveSourceObject(props.source) as never) ?? { uri: "" }];
   const first = (resolved[0] ?? {}) as { width?: number; height?: number };
   const next: Record<string, unknown> = { ...rest, source: resolved, style: [resolved.length === 1 && { width: first.width ?? width, height: first.height ?? height }, { overflow: "hidden" }, props.style] };
   if (alt != null) {
@@ -1346,7 +1440,8 @@ function remake(current: State, node: NativeNode): void {
   current.propsDirty = true;
   visualAhead.delete(current);
   nativeInteractiveCache.delete(current);
-  current.flags = (current.flags & ~(F_LONE | F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE)) | F_CHILDREN_DIRTY;
+  gridSnapshots.delete(current);
+  current.flags = (current.flags & ~(F_LONE | F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE | F_GRID_MEASURE)) | F_CHILDREN_DIRTY;
 }
 
 /** Scratch bitmask populated synchronously by `resolveStateStyles` (zero per-build flags object allocation). */
@@ -1359,6 +1454,7 @@ function resolveStateStyles(
   isDisabled: boolean,
   isFocused: boolean,
   isPressed: boolean,
+  isFocusWithin: boolean,
   attributes: Readonly<Record<string, unknown>>,
   node: NativeNode,
 ): unknown {
@@ -1366,7 +1462,7 @@ function resolveStateStyles(
     let out: unknown[] | undefined;
     for (let i = 0; i < style.length; i++) {
       const item = style[i];
-      const next = resolveStateStyles(item, isDisabled, isFocused, isPressed, attributes, node);
+      const next = resolveStateStyles(item, isDisabled, isFocused, isPressed, isFocusWithin, attributes, node);
       if (next !== item) {
         if (out === undefined) out = style.slice();
         out[i] = next;
@@ -1380,7 +1476,8 @@ function resolveStateStyles(
     seenDynamicStyle = true;
     if (dynamicSpec.hasActive) seenStateFlags |= F_HAS_ACTIVE;
     if (dynamicSpec.hasFocus) seenStateFlags |= F_HAS_FOCUS;
-    return dynamicSpec.resolve(isDisabled, isFocused, isPressed, attributes, dynamicSpec.hasDataAttr ? node.peekProps() : undefined);
+    if (dynamicSpec.hasFocusWithin) seenStateFlags |= F_HAS_FOCUS_WITHIN;
+    return dynamicSpec.resolve(isDisabled, isFocused, isPressed, isFocusWithin, attributes, dynamicSpec.hasDataAttr ? node.peekProps() : undefined);
   }
   const map = stateStylesOf(style);
   if (map === undefined) return style;
@@ -1538,12 +1635,12 @@ function syncNativeInteractive(
   const trueIdleStyle =
     ((current.flags & F_PRESSED) !== 0 && (current.flags & F_NATIVE_ACTIVE) === 0)
     || ((current.flags & F_FOCUSED) !== 0 && (current.flags & F_NATIVE_FOCUS) === 0)
-      ? resolveStateStyles(rawAttributes.style, false, false, false, rawAttributes, node)
+      ? resolveStateStyles(rawAttributes.style, false, false, false, false, rawAttributes, node)
       : idleStyle;
   const trueIdleRnProps = trueIdleStyle === idleStyle ? idleRnProps : buildStateRnProps(node, current, rawAttributes, trueIdleStyle, html, insideText);
   const idleTextStyle = html ? textStyleOf(above, trueIdleStyle, current.textStyle) : undefined;
   const encodeFor = (focused: boolean, pressed: boolean): Int32Array | null => {
-    const stateStyle = resolveStateStyles(rawAttributes.style, false, focused, pressed, rawAttributes, node);
+    const stateStyle = resolveStateStyles(rawAttributes.style, false, focused, pressed, false, rawAttributes, node);
     // An HTML view whose `active:`/`focus:` changes inherited text style (`text-*`, `font-*`) must stay on Fabric so child text runs inherit it.
     if (html && current.viewName === "RCTView" && textStyleOf(above, stateStyle, idleTextStyle) !== idleTextStyle) return null;
     const stateRn = buildStateRnProps(node, current, rawAttributes, stateStyle, html, insideText);
@@ -1609,8 +1706,9 @@ function applyInteractiveStyle(node: NativeNode, current: State, attributes: Rec
   seenDynamicStyle = false;
   const useFocused = nativeOwned && (current.flags & F_NATIVE_FOCUS) !== 0 ? false : (current.flags & F_FOCUSED) !== 0;
   const usePressed = nativeOwned && (current.flags & F_NATIVE_ACTIVE) !== 0 ? false : (current.flags & F_PRESSED) !== 0;
-  const nextStyle = resolveStateStyles(attributes.style, isDisabled, useFocused, usePressed, attributes, node);
-  current.flags = (current.flags & ~(F_HAS_ACTIVE | F_HAS_FOCUS)) | seenStateFlags;
+  const isFocusWithin = (current.flags & F_FOCUS_WITHIN) !== 0;
+  const nextStyle = resolveStateStyles(attributes.style, isDisabled, useFocused, usePressed, isFocusWithin, attributes, node);
+  current.flags = (current.flags & ~(F_HAS_ACTIVE | F_HAS_FOCUS | F_HAS_FOCUS_WITHIN)) | seenStateFlags;
   if (nextStyle === attributes.style) return attributes;
   return { ...attributes, style: nextStyle };
 }
@@ -1624,6 +1722,7 @@ function build(
   only?: readonly NativeNode[],
   edges?: { first: NativeNode; last: NativeNode },
   bidi?: BidiSpan,
+  grid?: GridContext,
 ): FabricNode | null {
   if (!binding) throw new Error("nativeFabricUIManager is not installed");
   if (node.kind === "comment" || node.kind === "fragment") return null;
@@ -1707,6 +1806,10 @@ function build(
   }
   attributes = applyFontFallback(node, current, attributes, viewName, only);
   attributes = applyCurrentColor(node, current, attributes);
+  if (grid !== undefined) {
+    const itemStyle = gridItemStyleFor(grid, attributes.style);
+    attributes = { ...attributes, style: attributes.style === undefined ? itemStyle : [itemStyle, attributes.style] };
+  }
   // Compute Android BiDi isolation marks (`LRI`/`RLI`/`FSI` + `PDI` for inline spans, `LRM`/`RLM` for paragraphs whose heuristic disagrees).
   let childBidi: BidiSpan | undefined = isText(node) ? bidi : undefined;
   if (Platform.OS === "android" && isText(node)) {
@@ -1762,6 +1865,10 @@ function build(
       if (html || (current.flags & F_HTML) !== 0) attributes = inheritTextStyle(node, current, attributes, insideText, only).attributes;
       attributes = applyFontFallback(node, current, attributes, viewName, only);
       attributes = applyCurrentColor(node, current, attributes);
+      if (grid !== undefined) {
+        const itemStyle = gridItemStyleFor(grid, attributes.style);
+        attributes = { ...attributes, style: attributes.style === undefined ? itemStyle : [itemStyle, attributes.style] };
+      }
       animated = (current.flags & F_ANIMATED) !== 0 ? loadAnimation().animationProps(node, current, attributes) : attributes;
       const reGestured = gestures || attributes.gesture !== undefined ? loadGestures().gestureProps(node, current, animated) : animated;
       rnProps = splitProps(node.name === "native-image" ? imageProps(reGestured) : navigationTags.has(node.name) ? navigationProps(node.name, reGestured) : reGestured, current, navigationTags.has(node.name), node);
@@ -1769,6 +1876,36 @@ function build(
     }
   }
   const scroll = viewName === "RCTScrollView";
+  let childGrid: GridContext | undefined;
+  if (only === undefined && viewName === "RCTView" && !navigationTags.has(node.name)) {
+    const rawGridCols = styleValue(attributes.style, "gridCols");
+    if (typeof rawGridCols === "number" && rawGridCols >= 2) {
+      const rawGap = styleValue(attributes.style, "columnGap") ?? styleValue(attributes.style, "gap");
+      const colGap = typeof rawGap === "number" && rawGap > 0 ? rawGap : 0;
+      if (colGap > 0) {
+        current.flags |= F_GRID_MEASURE;
+        rnProps.onLayout = true;
+      } else {
+        current.flags &= ~F_GRID_MEASURE;
+      }
+      const measured = colGap > 0 ? (gridWidths.get(node) ?? 0) : 0;
+      const innerWidth = measured > 0 ? Math.max(0, measured - resolveHorizontalPadding(attributes.style)) : 0;
+      childGrid = { cols: Math.floor(rawGridCols), colGap, innerWidth };
+      const snap = `${childGrid.cols},${childGrid.colGap},${childGrid.innerWidth}`;
+      if (!fresh && gridSnapshots.get(current) !== snap) {
+        current.flags |= F_CHILDREN_DIRTY;
+        markDirectChildrenPropsDirty(node);
+      }
+      gridSnapshots.set(current, snap);
+    } else if ((current.flags & F_GRID_MEASURE) !== 0 || gridSnapshots.has(current)) {
+      current.flags &= ~F_GRID_MEASURE;
+      gridSnapshots.delete(current);
+      if (!fresh) {
+        current.flags |= F_CHILDREN_DIRTY;
+        markDirectChildrenPropsDirty(node);
+      }
+    }
+  }
   const view = only === undefined && html && isViewTag(node);
   // A flex container's children are items: each element is one, and each run of text is an anonymous one. Which it is, is read from the style (`html-flow.ts`), and a change of it is a change of the children.
   const flex = view && isFlexContainer(attributes.style);
@@ -1804,7 +1941,7 @@ function build(
           binding.appendChild(parent, buildSpan(child, rootTag, text));
           return;
         }
-        const handle = build(child, rootTag, isText(node), foreign, undefined, edges, childBidi);
+        const handle = build(child, rootTag, isText(node), foreign, undefined, edges, childBidi, childGrid);
         if (!handle) return;
         const t0 = profile ? now() : 0;
         binding.appendChild(parent, handle);
@@ -1855,7 +1992,7 @@ function build(
         endRun();
       }
       // A view in a text is not inside it, as in React Native: what it holds is built as a text of its own.
-      append(build(child, rootTag, isText(node), foreign, undefined, edges, childBidi));
+      append(build(child, rootTag, isText(node), foreign, undefined, edges, childBidi, childGrid));
     };
     if (only) for (const child of only) visit(child);
     else for (let child = node.firstChild; child; child = child.nextSibling) visit(child);
@@ -1980,7 +2117,7 @@ function earlyRef(node: NativeNode): void {
 let refCount = 0;
 /** Nodes taken out of their parent since the last flush ended (`setUnlinkSink`): destroyed unless they were moved. */
 const unlinked = new Set<NativeNode>();
-function onUnlink(node: NativeNode): void { if (refCount > 0 || uiDriveCount > 0) unlinked.add(node); }
+function onUnlink(node: NativeNode): void { if (refCount > 0 || uiDriveCount > 0 || focusedNodesCount > 0) unlinked.add(node); }
 
 /** `ref(null)` for the node and everything below it, parents first (as React detaches): the subtree is gone. */
 function releaseRefs(node: NativeNode): void {
@@ -1988,10 +2125,15 @@ function releaseRefs(node: NativeNode): void {
   if (own) {
     // What a handle was asked before its view was built is not done for a view that will never be: it would wait for good, once for each element that came and went in one flush.
     own.flags |= F_DEAD;
+    if ((own.flags & F_FOCUSED) !== 0) {
+      own.flags &= ~F_FOCUSED;
+      applyFocusWithinDelta(node, false);
+    }
     disposeUiDrive(own);
     visualAhead.delete(own);
     nativeInteractiveCache.delete(own);
-    own.flags &= ~(F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE);
+    gridSnapshots.delete(own);
+    own.flags &= ~(F_VISUAL_AHEAD | F_NATIVE_ACTIVE | F_NATIVE_FOCUS | F_NATIVE_INTERACTIVE | F_GRID_MEASURE);
     if (waiting.length > 0) waiting = waiting.filter((entry) => entry.current !== own);
     if (typeof own.ref === "function") {
       const ref = own.ref as (handle: null) => void;
@@ -2133,6 +2275,11 @@ function tryVisualFastPath(node: NativeNode): boolean {
   if (animation ? mayAnimate(rawAttributes) : wantsAnimation(rawAttributes)) return false;
   if (gestures || rawAttributes.gesture !== undefined) return false;
   if (uiDriveRecords.has(own) || extractNodeUiEntries(node) !== null) return false;
+  if (gridSnapshots.has(own)) return false;
+  let parentNode = node.parent;
+  while (parentNode && parentNode.name === "native-slot") parentNode = parentNode.parent;
+  const parentState = parentNode ? stateOf(parentNode) : null;
+  if (parentState && gridSnapshots.has(parentState)) return false;
 
   const prevFlags = own.flags;
   const prevHandlers = own.handlers;
@@ -2151,6 +2298,10 @@ function tryVisualFastPath(node: NativeNode): boolean {
     const above = textStyleAbove(node);
     const nextTextStyle = textStyleOf(above, attrs.style, own.textStyle);
     if (nextTextStyle !== own.textStyle) {
+      own.flags = prevFlags;
+      return false;
+    }
+    if (typeof styleValue(attrs.style, "gridCols") === "number") {
       own.flags = prevFlags;
       return false;
     }
@@ -2407,11 +2558,25 @@ function dispatchEvent(target: unknown, topLevelType: string, nativeEvent: objec
     const name = (own && eventNamesOf(own.viewName).get(topLevelType)) ?? `on${topLevelType.replace(/^top/, "")}`;
     if (own) {
       if (name === "onFocus") {
+        const wasFocused = (own.flags & F_FOCUSED) !== 0;
         own.flags |= F_FOCUSED;
+        if (!wasFocused) applyFocusWithinDelta(node, true);
         if ((own.flags & F_HAS_FOCUS) !== 0 && (own.flags & F_NATIVE_FOCUS) === 0) onInvalidate(node, "props");
       } else if (name === "onBlur") {
+        const wasFocused = (own.flags & F_FOCUSED) !== 0;
         own.flags &= ~F_FOCUSED;
+        if (wasFocused) applyFocusWithinDelta(node, false);
         if ((own.flags & F_HAS_FOCUS) !== 0 && (own.flags & F_NATIVE_FOCUS) === 0) onInvalidate(node, "props");
+      } else if (name === "onLayout" && (own.flags & F_GRID_MEASURE) !== 0) {
+        const layout = (nativeEvent as { layout?: { width?: unknown } }).layout;
+        if (layout && typeof layout.width === "number" && layout.width > 0) {
+          const prev = gridWidths.get(node) ?? 0;
+          if (Math.abs(layout.width - prev) > 0.5) {
+            gridWidths.set(node, layout.width);
+            markDirectChildrenPropsDirty(node);
+            onInvalidate(node, "children");
+          }
+        }
       }
     }
     const handler = own?.handlers[name];
