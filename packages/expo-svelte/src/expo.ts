@@ -141,6 +141,8 @@ const savedBegin = "    // Svelte native: the navigation this Activity was saved
 const savedEnd = "    // Svelte native: end of saved navigation";
 const warmBegin = "    // Svelte native: the process was started for the screen; the view the first screen creates is built off the main thread (generated, do not edit)";
 const warmEnd = "    // Svelte native: end of view warm-up";
+const chromeBegin = "    // Svelte native: frame-0 native startup chrome pre-paint before Hermes boots (generated, do not edit)";
+const chromeEnd = "    // Svelte native: end of startup chrome";
 const launchBegin = "            // Svelte native: the saved navigation reaches JavaScript as initialProps.navigation (generated, do not edit)";
 const launchEnd = "            // Svelte native: end of launch options";
 const delegateBegin = "  // Svelte native: navigation state restoration (generated, do not edit)";
@@ -274,6 +276,7 @@ export function applyMainActivity(contents: string): string {
     .replace(blockPattern(activityBegin, activityEnd), "")
     .replace(blockPattern(savedBegin, savedEnd), "")
     .replace(blockPattern(warmBegin, warmEnd), "")
+    .replace(blockPattern(chromeBegin, chromeEnd), "")
     .replace(blockPattern(launchBegin, launchEnd), "");
   const classAnchor = /^class MainActivity : ReactActivity\(\) \{[ \t]*$/m.exec(stripped);
   const createAnchor = /^[ \t]*super\.onCreate\(null\)[ \t]*$/m.exec(stripped);
@@ -316,7 +319,14 @@ export function applyMainActivity(contents: string): string {
   ].join("\n");
   const classEnd = classAnchor.index + classAnchor[0].length;
   const delegateEnd = delegateAnchor.index + delegateAnchor[0].length;
-  return `${stripped.slice(0, classEnd)}\n${members}${stripped.slice(classEnd, createAnchor.index)}${saved}${stripped.slice(createAnchor.index, delegateAnchor.index)}${launch}${stripped.slice(delegateEnd)}`;
+  const createEnd = createAnchor.index + createAnchor[0].length;
+  const chromeAttach = [
+    "",
+    chromeBegin,
+    "    expo.modules.svelteengine.StartupChrome.attachToActivity(this)",
+    chromeEnd,
+  ].join("\n");
+  return `${stripped.slice(0, classEnd)}\n${members}${stripped.slice(classEnd, createAnchor.index)}${saved}${stripped.slice(createAnchor.index, createEnd)}${chromeAttach}${stripped.slice(createEnd, delegateAnchor.index)}${launch}${stripped.slice(delegateEnd)}`;
 }
 
 /**

@@ -438,19 +438,39 @@ let engineModule: (EngineAnimatorHost & {
   finishing?: () => boolean;
 }) | null = null;
 
+/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots (#173). */
+export type StartupChromePlaceholder = {
+  /** `"top"` anchors `yDp` below the top safe-area inset (and header); `"bottom"` anchors `yDp` above the bottom safe-area inset (and tab bar). Default `"top"`. */
+  anchor?: "top" | "bottom";
+  xDp: number;
+  yDp: number;
+  widthDp: number;
+  heightDp: number;
+  radiusDp?: number;
+  color: string | number;
+};
+
 /** Compact native first-frame chrome manifest painted while Hermes boots on the next cold start. */
 export type StartupChromeManifest = {
   bgColor?: string | number;
   headerBg?: string | number;
   headerTextColor?: string | number;
+  headerBorderColor?: string | number;
   headerHeightDp?: number;
   headerTitle?: string;
   tabBg?: string | number;
+  tabBorderColor?: string | number;
+  tabActiveColor?: string | number;
+  tabInactiveColor?: string | number;
   tabCount?: number;
   activeTab?: number;
   tabHeightDp?: number;
   isRtl?: boolean;
+  /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1 (#173). */
+  placeholders?: readonly StartupChromePlaceholder[];
 };
+
+const MAX_STARTUP_PLACEHOLDERS = 16;
 
 /** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */
 export function encodeStartupChrome(manifest: StartupChromeManifest | null): string | null {
@@ -458,25 +478,50 @@ export function encodeStartupChrome(manifest: StartupChromeManifest | null): str
   const bg = manifest.bgColor !== undefined ? parseColorArgb(manifest.bgColor) : 0;
   const hbg = manifest.headerBg !== undefined ? parseColorArgb(manifest.headerBg) : 0;
   const hfg = manifest.headerTextColor !== undefined ? parseColorArgb(manifest.headerTextColor) : 0;
+  const hb = manifest.headerBorderColor !== undefined ? parseColorArgb(manifest.headerBorderColor) : 0;
   const hh = Math.max(0, Math.min(160, Math.round(manifest.headerHeightDp ?? 0)));
   const ht = (manifest.headerTitle ?? "").replace(/[\r\n\0]/g, "").slice(0, 80);
   const tbg = manifest.tabBg !== undefined ? parseColorArgb(manifest.tabBg) : 0;
+  const tb = manifest.tabBorderColor !== undefined ? parseColorArgb(manifest.tabBorderColor) : 0;
+  const tac = manifest.tabActiveColor !== undefined ? parseColorArgb(manifest.tabActiveColor) : 0;
+  const tic = manifest.tabInactiveColor !== undefined ? parseColorArgb(manifest.tabInactiveColor) : 0;
   const tc = Math.max(0, Math.min(8, Math.round(manifest.tabCount ?? 0)));
   const ta = tc > 0 ? Math.max(0, Math.min(tc - 1, Math.round(manifest.activeTab ?? 0))) : 0;
   const th = Math.max(0, Math.min(160, Math.round(manifest.tabHeightDp ?? 0)));
-  if (((bg >>> 24) & 0xff) === 0 && hh === 0 && tc === 0) return null;
+  const rects: string[] = [];
+  if (Array.isArray(manifest.placeholders)) {
+    for (let i = 0; i < manifest.placeholders.length && rects.length < MAX_STARTUP_PLACEHOLDERS; i++) {
+      const p = manifest.placeholders[i];
+      if (!p) continue;
+      const w = Math.max(0, Math.min(2000, Math.round(p.widthDp)));
+      const h = Math.max(0, Math.min(2000, Math.round(p.heightDp)));
+      const c = parseColorArgb(p.color);
+      if (w <= 0 || h <= 0 || ((c >>> 24) & 0xff) === 0) continue;
+      const anchor = p.anchor === "bottom" ? 1 : 0;
+      const x = Math.max(0, Math.min(2000, Math.round(p.xDp)));
+      const y = Math.max(0, Math.min(2000, Math.round(p.yDp)));
+      const r = Math.max(0, Math.min(100, Math.round(p.radiusDp ?? 0)));
+      rects.push(`pr=${anchor},${x},${y},${w},${h},${r},${c}`);
+    }
+  }
+  if (((bg >>> 24) & 0xff) === 0 && hh === 0 && tc === 0 && rects.length === 0) return null;
   const lines = [
     "v=1",
     `bg=${bg}`,
     `hbg=${hbg}`,
     `hfg=${hfg}`,
+    ...(hb !== 0 ? [`hb=${hb}`] : []),
     `hh=${hh}`,
     ...(ht ? [`ht=${ht}`] : []),
     `tbg=${tbg}`,
+    ...(tb !== 0 ? [`tb=${tb}`] : []),
+    ...(tac !== 0 ? [`tac=${tac}`] : []),
+    ...(tic !== 0 ? [`tic=${tic}`] : []),
     `tc=${tc}`,
     `ta=${ta}`,
     `th=${th}`,
     `rtl=${manifest.isRtl ? 1 : 0}`,
+    ...rects,
   ];
   return lines.join("\n");
 }
@@ -2904,6 +2949,8 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   flush();
   if (!bootLogged) {
     bootLogged = true;
+    // Dismiss any iOS native frame-0 startup chrome overlay atomically after the first Fabric commit (#173).
+    if (!engineInstalled) requireOptionalNativeModule<{ dismissStartupChrome?: () => boolean }>("SvelteNavigation")?.dismissStartupChrome?.();
     mark("first commit");
     console.log(`[Svelte boot] ${bootSummary()}`);
     onFirstCommit(); // the updates store records a successful launch and starts the background check the build asked for

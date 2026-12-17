@@ -121,20 +121,34 @@ describe("lazy IndexedDB, sync MMKV hydration, and StartupChrome encoding", () =
       bgColor: "#0e1116",
       headerBg: "#141920",
       headerTextColor: "#ffffff",
+      headerBorderColor: "#26303d",
       headerHeightDp: 56,
       headerTitle: "Inbox\nTitle",
       tabBg: "#141920",
+      tabBorderColor: "#26303d",
+      tabActiveColor: "#2563eb",
+      tabInactiveColor: "#64748b",
       tabCount: 4,
       activeTab: 99,
       tabHeightDp: 64,
       isRtl: true,
+      placeholders: [
+        { anchor: "top", xDp: 16, yDp: 12, widthDp: 320, heightDp: 64, radiusDp: 12, color: "#1a222d" },
+        { anchor: "bottom", xDp: 16, yDp: 16, widthDp: 320, heightDp: 44, radiusDp: 22, color: "#1a222d" },
+      ],
     });
     expect(wire).not.toBeNull();
     expect(wire).toContain("v=1");
     expect(wire).toContain("ht=InboxTitle");
+    expect(wire).toContain("hb=");
+    expect(wire).toContain("tb=");
+    expect(wire).toContain("tac=");
+    expect(wire).toContain("tic=");
     expect(wire).toContain("tc=4");
     expect(wire).toContain("ta=3"); // clamped to tabCount - 1
     expect(wire).toContain("rtl=1");
+    expect(wire).toContain("pr=0,16,12,320,64,12,");
+    expect(wire).toContain("pr=1,16,16,320,44,22,");
   });
 });
 

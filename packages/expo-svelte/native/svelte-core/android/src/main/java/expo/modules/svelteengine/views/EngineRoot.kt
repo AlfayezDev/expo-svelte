@@ -145,10 +145,16 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     setMeasuredDimension(width, height)
     for (i in layers.indices) layers[i].fitTo(width, height)
     Frames.measureChildren(this)
+    // `startupShell` is a plain FrameLayout (not an EngineNode), so `Frames.measureChildren` skips it (#173).
+    startupShell?.measure(
+      MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+    )
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     Frames.layoutChildren(this)
+    startupShell?.layout(0, 0, right - left, bottom - top)
   }
 
   // A switch between light and night while the app runs reaches the views, not a new activity (React Native's template handles `uiMode`):

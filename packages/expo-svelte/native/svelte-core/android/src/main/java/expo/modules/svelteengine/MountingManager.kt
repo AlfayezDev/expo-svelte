@@ -504,6 +504,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!firstMountApplied) {
       firstMountApplied = true
       root.dismissStartupChrome()
+      StartupChrome.dismissActivityOverlay()
     }
     if (pool.hasHeld) pool.sweep()
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
