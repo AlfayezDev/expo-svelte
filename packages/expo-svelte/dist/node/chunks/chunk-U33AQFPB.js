@@ -858,6 +858,19 @@ function colorAlpha(color) {
 // src/css/table.ts
 var TRANSFORM_KEYS = ["transform:translateX", "transform:translateY", "transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY"];
 var RING_KEYS = ["ring:width", "ring:color", "ring:inset", "ring:offsetWidth", "ring:offsetColor"];
+var FILTER_KEYS = [
+  "filter:blur",
+  "filter:brightness",
+  "filter:contrast",
+  "filter:grayscale",
+  "filter:hueRotate",
+  "filter:invert",
+  "filter:opacity",
+  "filter:saturate",
+  "filter:sepia",
+  "filter:dropShadow",
+  "filter:dropShadowColor"
+];
 
 // src/css/values.ts
 function closingParen(text, open) {
@@ -1858,6 +1871,7 @@ handlers["--tw-ring-inset"] = (d, text) => {
 };
 handlers["--tw-ring-offset-width"] = (d, text) => void d.length("ring:offsetWidth", text);
 handlers["--tw-ring-offset-color"] = (d, text) => void d.color(["ring:offsetColor"], text, { allowCurrentColor: true });
+handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text, { allowCurrentColor: true });
 handlers.fill = (d, text) => {
   if (text.trim().toLowerCase() === "none") return d.set("fill", "none");
   d.color(["fill"], text, { allowCurrentColor: true });
@@ -1931,6 +1945,7 @@ var TRANSITION_PROP_MAP = {
   color: ["color"],
   "background-color": ["backgroundColor"],
   "box-shadow": ["boxShadow"],
+  filter: ["filter"],
   transform: ["transform"],
   translate: ["transform"],
   scale: ["transform"],
@@ -2342,8 +2357,203 @@ var rawHandlers = {
       layers.push(`${inset ? "inset " : ""}${x}px ${y}px ${blur}px ${spread}px ${color.color}`);
     }
     d.set("boxShadow", layers.length > 0 ? layers.join(", ") : null);
+  },
+  filter(d, rawText) {
+    if (rawText.includes("var(--tw-blur")) {
+      let handledOwn = false;
+      for (const [cssVar, slot] of TW_FILTER_SCALAR_SLOTS) {
+        const def = d.env.lookup(cssVar);
+        if (def?.source !== "own") continue;
+        handledOwn = true;
+        const resolved2 = substituteVars(def.value, d.env.lookup);
+        if ("error" in resolved2) return d.fail(resolved2.error);
+        const text2 = resolved2.text.trim();
+        if (text2 === "") {
+          d.set(slot, null);
+          continue;
+        }
+        const parsed2 = parseFilterList(d, text2);
+        if (parsed2 === null || parsed2.length === 0) return d.fail(`filter ${text2} is not supported`);
+        const first = parsed2[0];
+        const val = Object.values(first)[0];
+        if (typeof val !== "number") return d.fail(`filter ${text2} is not supported`);
+        d.set(slot, val);
+      }
+      const dsSizeDef = d.env.lookup("--tw-drop-shadow-size");
+      const dsDef = d.env.lookup("--tw-drop-shadow");
+      if (dsSizeDef?.source === "own" || dsDef?.source === "own") {
+        handledOwn = true;
+        const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef;
+        const resolved2 = substituteVars(preferred.value, d.env.lookup);
+        if ("error" in resolved2) return d.fail(resolved2.error);
+        const text2 = resolved2.text.trim();
+        if (text2 === "") {
+          d.set("filter:dropShadow", null);
+        } else {
+          const parsed2 = parseFilterList(d, text2);
+          if (parsed2 === null || parsed2.length === 0) return d.fail(`filter ${text2} is not supported`);
+          const shadows = [];
+          for (const entry of parsed2) {
+            if ("dropShadow" in entry) shadows.push(entry.dropShadow);
+          }
+          d.set("filter:dropShadow", shadows.length > 0 ? shadows : null);
+        }
+      }
+      if (handledOwn || rawText.trim().startsWith("var(--tw-")) return;
+    }
+    const resolved = substituteVars(rawText, d.env.lookup);
+    if ("error" in resolved) return d.fail(resolved.error);
+    const text = resolved.text.trim();
+    if (text === "" || text.toLowerCase() === "none") {
+      for (const key of FILTER_KEYS) d.set(key, null);
+      d.set("filter", null);
+      return;
+    }
+    const parsed = parseFilterList(d, text);
+    if (parsed === null || parsed.length === 0) return d.fail(`filter ${text} is not supported`);
+    d.set("filter", parsed);
   }
 };
+var TW_FILTER_SCALAR_SLOTS = [
+  ["--tw-blur", "filter:blur"],
+  ["--tw-brightness", "filter:brightness"],
+  ["--tw-contrast", "filter:contrast"],
+  ["--tw-grayscale", "filter:grayscale"],
+  ["--tw-hue-rotate", "filter:hueRotate"],
+  ["--tw-invert", "filter:invert"],
+  ["--tw-opacity", "filter:opacity"],
+  ["--tw-saturate", "filter:saturate"],
+  ["--tw-sepia", "filter:sepia"]
+];
+function parseFilterList(d, text) {
+  const list = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    while (i < n && /\s/.test(text[i])) i++;
+    if (i >= n) break;
+    const nameStart = i;
+    while (i < n && /[a-z0-9-]/i.test(text[i])) i++;
+    const fn = text.slice(nameStart, i).toLowerCase();
+    if (!fn || text[i] !== "(") return null;
+    let depth = 0;
+    const argStart = i + 1;
+    for (; i < n; i++) {
+      const ch = text[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    if (depth !== 0) return null;
+    const rawArg = text.slice(argStart, i).trim();
+    i++;
+    const entry = parseSingleFilter(d, fn, rawArg);
+    if (entry === null) return null;
+    if (Array.isArray(entry)) list.push(...entry);
+    else list.push(entry);
+  }
+  return list;
+}
+function parseFilterAmount(d, rawArg) {
+  if (rawArg === "") return 1;
+  const q = evaluate(rawArg, d.env.remPx);
+  if ("error" in q) return null;
+  const n = toNumber(q.q, { percent: true });
+  if (!("value" in n) || n.value < 0) return null;
+  return n.value;
+}
+function parseAngleDegrees(d, rawArg) {
+  if (rawArg === "") return 0;
+  const q = evaluate(rawArg, d.env.remPx);
+  if ("error" in q) return null;
+  const a = toAngle(q.q);
+  if (!("value" in a)) return null;
+  const deg = Number(a.value.slice(0, -3));
+  return Number.isFinite(deg) ? deg : null;
+}
+function parseSingleFilter(d, fn, rawArg) {
+  switch (fn) {
+    case "blur": {
+      if (rawArg === "") return { blur: 0 };
+      const q = evaluate(rawArg, d.env.remPx);
+      if ("error" in q) return null;
+      const len = toLength(q.q, { percent: false });
+      if (!("value" in len) || typeof len.value !== "number" || len.value < 0) return null;
+      return { blur: len.value };
+    }
+    case "brightness": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { brightness: v };
+    }
+    case "contrast": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { contrast: v };
+    }
+    case "grayscale": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { grayscale: Math.min(1, v) };
+    }
+    case "hue-rotate": {
+      const deg = parseAngleDegrees(d, rawArg);
+      return deg === null ? null : { hueRotate: deg };
+    }
+    case "invert": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { invert: Math.min(1, v) };
+    }
+    case "opacity": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { opacity: Math.min(1, v) };
+    }
+    case "saturate": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { saturate: v };
+    }
+    case "sepia": {
+      const v = parseFilterAmount(d, rawArg);
+      return v === null ? null : { sepia: Math.min(1, v) };
+    }
+    case "drop-shadow": {
+      const tokens = splitTop(rawArg, " ");
+      const lengths = [];
+      let colorText;
+      for (const token of tokens) {
+        if (token === "") continue;
+        const q = evaluate(token, d.env.remPx);
+        if ("q" in q) {
+          const len = toLength(q.q, { percent: false });
+          if (!("value" in len) || typeof len.value !== "number") return null;
+          lengths.push(len.value);
+        } else {
+          if (colorText !== void 0) return null;
+          colorText = token;
+        }
+      }
+      if (lengths.length < 2 || lengths.length > 3) return null;
+      const offsetX = lengths[0];
+      const offsetY = lengths[1];
+      const stdDev = lengths[2];
+      if (stdDev !== void 0 && stdDev < 0) return null;
+      let color;
+      if (colorText !== void 0) {
+        const c = convertColor(colorText, { allowCurrentColor: true });
+        if ("error" in c) return null;
+        color = c.color;
+      }
+      const shadow = {
+        offsetX,
+        offsetY,
+        ...stdDev !== void 0 ? { standardDeviation: stdDev } : {},
+        ...color !== void 0 ? { color } : {}
+      };
+      return { dropShadow: shadow };
+    }
+    default:
+      return null;
+  }
+}
 function parseTransformList(d, text) {
   const list = [];
   const fnRe = /([a-z][a-z0-9]*)\(\s*([^)]*)\s*\)/gi;
@@ -2649,8 +2859,8 @@ function inlineSupports(items) {
   return items.flatMap((item) => item.kind === "at" && item.name === "supports" && item.body !== null && supportsColorMix(item.prelude) ? inlineSupports(item.body) : [item]);
 }
 var SILENT_AT_RULES = /* @__PURE__ */ new Set(["property", "keyframes", "font-face", "import", "charset", "namespace", "page", "counter-style", "font-palette-values", "font-feature-values", "view-transition"]);
-var RING_CUSTOM_PROPS = /* @__PURE__ */ new Set(["--tw-ring-color", "--tw-ring-inset", "--tw-ring-offset-width", "--tw-ring-offset-color"]);
-var RING_AUX_PROPS = /* @__PURE__ */ new Set(["--tw-ring-offset-shadow"]);
+var COMPOSABLE_CUSTOM_PROPS = /* @__PURE__ */ new Set(["--tw-ring-color", "--tw-ring-inset", "--tw-ring-offset-width", "--tw-ring-offset-color", "--tw-drop-shadow-color"]);
+var COMPOSABLE_AUX_PROPS = /* @__PURE__ */ new Set(["--tw-ring-offset-shadow", "--tw-drop-shadow", "--tw-drop-shadow-alpha", "--tw-drop-shadow-size"]);
 var RADIUS_KEY_RE = /^border.*Radius$/;
 var Converter = class {
   layers = /* @__PURE__ */ new Map();
@@ -2901,15 +3111,15 @@ var Converter = class {
     const own2 = new Map(inherited);
     for (const item of items) if (item.kind === "decl" && item.property.startsWith("--")) own2.set(item.property, item.value);
     if (items.length > 0 && items.every((item) => item.kind === "decl" && item.property.startsWith("--"))) {
-      const ringByProp = /* @__PURE__ */ new Map();
+      const composableByProp = /* @__PURE__ */ new Map();
       const otherProps = /* @__PURE__ */ new Set();
       for (const item of items) {
         const decl = item;
-        if (RING_CUSTOM_PROPS.has(decl.property)) ringByProp.set(decl.property, decl);
-        else if (!RING_AUX_PROPS.has(decl.property)) otherProps.add(decl.property);
+        if (COMPOSABLE_CUSTOM_PROPS.has(decl.property)) composableByProp.set(decl.property, decl);
+        else if (!COMPOSABLE_AUX_PROPS.has(decl.property)) otherProps.add(decl.property);
       }
-      if (ringByProp.size > 0) {
-        this.emitDeclarations(className, [...ringByProp.values()], ctx, own2);
+      if (composableByProp.size > 0) {
+        this.emitDeclarations(className, [...composableByProp.values()], ctx, own2);
         if (otherProps.size > 0) {
           this.report(className, [...otherProps].join(", "), "sets only custom properties, which another class's declaration would read; a class table does not compose classes");
         }
@@ -3200,6 +3410,7 @@ export {
   splitTop,
   TRANSFORM_KEYS,
   RING_KEYS,
+  FILTER_KEYS,
   emptyResult,
   convertDeclaration,
   convertCss

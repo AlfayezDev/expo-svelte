@@ -67,7 +67,7 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
     expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
     expect(config.apple.modules).toEqual(["SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule"]);
-    expect(config.apple.appDelegateSubscribers).toEqual(["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber"]);
+    expect(config.apple.appDelegateSubscribers).toEqual(["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"]);
     expect(read("native/svelte-core/ios/push/SveltePushModule.swift")).toContain("public final class SveltePushModule: Module");
     expect(read("native/svelte-core/ios/push/SveltePushModule.swift")).toContain('Name("SveltePush")');
     expect(read("native/svelte-core/ios/push/SveltePushAppDelegateSubscriber.swift")).toContain("public final class SveltePushAppDelegateSubscriber: ExpoAppDelegateSubscriber");

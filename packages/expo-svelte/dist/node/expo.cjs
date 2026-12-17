@@ -879,7 +879,9 @@ var init_libraries = __esm({
 // src/expo.ts
 var expo_exports = {};
 __export(expo_exports, {
+  ANDROID_ADAPTIVE_CONFIG_CHANGES: () => ANDROID_ADAPTIVE_CONFIG_CHANGES,
   androidFeatureFlagsFor: () => androidFeatureFlagsFor,
+  applyAndroidAdaptiveConfig: () => applyAndroidAdaptiveConfig,
   applyAndroidDirectionConfig: () => applyAndroidDirectionConfig,
   applyAppDelegate: () => applyAppDelegate,
   applyFeatureFlags: () => applyFeatureFlags,
@@ -1492,6 +1494,8 @@ var savedBegin = "    // Svelte native: the navigation this Activity was saved w
 var savedEnd = "    // Svelte native: end of saved navigation";
 var warmBegin = "    // Svelte native: the process was started for the screen; the view the first screen creates is built off the main thread (generated, do not edit)";
 var warmEnd = "    // Svelte native: end of view warm-up";
+var chromeBegin = "    // Svelte native: frame-0 native startup chrome pre-paint before Hermes boots (generated, do not edit)";
+var chromeEnd = "    // Svelte native: end of startup chrome";
 var launchBegin = "            // Svelte native: the saved navigation reaches JavaScript as initialProps.navigation (generated, do not edit)";
 var launchEnd = "            // Svelte native: end of launch options";
 var delegateBegin = "  // Svelte native: navigation state restoration (generated, do not edit)";
@@ -1593,7 +1597,7 @@ ${packages}${stripped.slice(packagesAt, createAnchor.index)}${ownAttach ? "" : a
 ${start}${stripped.slice(startAt)}`;
 }
 function applyMainActivity(contents) {
-  const stripped = contents.replace(blockPattern(activityBegin, activityEnd), "").replace(blockPattern(savedBegin, savedEnd), "").replace(blockPattern(warmBegin, warmEnd), "").replace(blockPattern(launchBegin, launchEnd), "");
+  const stripped = contents.replace(blockPattern(activityBegin, activityEnd), "").replace(blockPattern(savedBegin, savedEnd), "").replace(blockPattern(warmBegin, warmEnd), "").replace(blockPattern(chromeBegin, chromeEnd), "").replace(blockPattern(launchBegin, launchEnd), "");
   const classAnchor = /^class MainActivity : ReactActivity\(\) \{[ \t]*$/m.exec(stripped);
   const createAnchor = /^[ \t]*super\.onCreate\(null\)[ \t]*$/m.exec(stripped);
   const delegateAnchor = /((?:fabricEnabled|mainComponentName)\s*\))\s*\{\s*\}/.exec(stripped);
@@ -1635,8 +1639,15 @@ function applyMainActivity(contents) {
   ].join("\n");
   const classEnd = classAnchor.index + classAnchor[0].length;
   const delegateEnd2 = delegateAnchor.index + delegateAnchor[0].length;
+  const createEnd = createAnchor.index + createAnchor[0].length;
+  const chromeAttach = [
+    "",
+    chromeBegin,
+    "    expo.modules.svelteengine.StartupChrome.attachToActivity(this)",
+    chromeEnd
+  ].join("\n");
   return `${stripped.slice(0, classEnd)}
-${members}${stripped.slice(classEnd, createAnchor.index)}${saved}${stripped.slice(createAnchor.index, delegateAnchor.index)}${launch}${stripped.slice(delegateEnd2)}`;
+${members}${stripped.slice(classEnd, createAnchor.index)}${saved}${stripped.slice(createAnchor.index, createEnd)}${chromeAttach}${stripped.slice(createEnd, delegateAnchor.index)}${launch}${stripped.slice(delegateEnd2)}`;
 }
 function applyAppDelegate(contents) {
   const stripped = contents.replace(blockPattern(delegateBegin, delegateEnd), "").replace(delegateImportLine, "");
@@ -1953,6 +1964,33 @@ function localesConfigXml(locales) {
     ""
   ].join("\n");
 }
+var ANDROID_ADAPTIVE_CONFIG_CHANGES = [
+  "keyboard",
+  "keyboardHidden",
+  "orientation",
+  "screenLayout",
+  "screenSize",
+  "smallestScreenSize",
+  "uiMode",
+  "density"
+];
+function applyAndroidAdaptiveConfig(manifest, enabled = true) {
+  if (!enabled) return;
+  const application = manifest.manifest.application?.[0];
+  if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  const activities = application.activity ?? [];
+  const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+  if (!mainActivity) return;
+  mainActivity.$ ??= {};
+  const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);
+  for (const flag of ANDROID_ADAPTIVE_CONFIG_CHANGES) {
+    if (!parts.includes(flag)) parts.push(flag);
+  }
+  mainActivity.$["android:configChanges"] = parts.join("|");
+  if (mainActivity.$["android:resizeableActivity"] === "false") {
+    delete mainActivity.$["android:resizeableActivity"];
+  }
+}
 function applyAndroidDirectionConfig(manifest, locales = []) {
   const application = manifest.manifest.application?.[0];
   if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
@@ -1978,7 +2016,9 @@ function applyIosDirectionConfig(infoPlist, locales = []) {
 }
 var withExpoSvelte = (config, options) => {
   if (options?.sodiumEnabled !== void 0 && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
+  if (options?.androidAdaptiveConfigChanges !== void 0 && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
   const sodium = options?.sodiumEnabled === true;
+  const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
   const links = libraryLinks(libraries.enabled);
@@ -2015,6 +2055,7 @@ var withExpoSvelte = (config, options) => {
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config2.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
+    applyAndroidAdaptiveConfig(config2.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config2.modResults, locales);
     applyUserInterfaceStyle(application, hasSystemUi(config2.modRequest.projectRoot) ? null : userInterfaceStyleOf(config2));
     return config2;
@@ -2205,7 +2246,9 @@ function baselineProfile() {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  ANDROID_ADAPTIVE_CONFIG_CHANGES,
   androidFeatureFlagsFor,
+  applyAndroidAdaptiveConfig,
   applyAndroidDirectionConfig,
   applyAppDelegate,
   applyFeatureFlags,

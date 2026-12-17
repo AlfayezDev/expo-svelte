@@ -13,4 +13,5 @@ export { colorScheme, setColorScheme } from "./color-scheme.js";
 export { addDirectionListener, direction, getDirection, setDirection, type DirectionChangeEvent, type DirectionSubscription, type LayoutDirection, } from "./direction.js";
 export { addLangListener, getLang, lang, setLang, type LangChangeEvent, type LangSubscription, } from "./lang.js";
 export { cssVar, getCssVar, tokens, type ResolvedCssVar, } from "./css/tokens.js";
+export { ResizeObserver } from "./resize-observer.js";
 export { useRouter } from "./router.svelte-module.js";

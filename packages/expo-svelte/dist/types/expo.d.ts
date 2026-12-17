@@ -87,6 +87,13 @@ export type ExpoSvelteOptions = {
      * for every Expo Svelte app (unless explicitly set to `"false"`).
      */
     locales?: string[];
+    /**
+     * Enforces Google Play Tier 3 adaptive quality `android:configChanges` defaults (`keyboard`, `keyboardHidden`,
+     * `orientation`, `screenLayout`, `screenSize`, `smallestScreenSize`, `uiMode`, `density`) and clears
+     * `android:resizeableActivity="false"` on `MainActivity` so folding/unfolding and split-screen resizing update
+     * `windowSize` reactively without recreating the Activity. Defaults to `true`; pass `false` to opt out.
+     */
+    androidAdaptiveConfigChanges?: boolean;
 };
 /**
  * The Android build is headless: no React host, so native boot is trimmed. AndroidX `EmojiCompatInitializer` is removed,
@@ -211,6 +218,13 @@ export declare const withLibraries: ConfigPlugin<Libraries>;
 export declare function validateLocales(locales: unknown): string[];
 /** Android 13+ per-app language config XML (`res/xml/locales_config.xml`). */
 export declare function localesConfigXml(locales: readonly string[]): string;
+/** Standard non-restarting Android adaptive `configChanges` flags required for Google Play Tier 3 large-screen / foldable continuity. */
+export declare const ANDROID_ADAPTIVE_CONFIG_CHANGES: readonly ["keyboard", "keyboardHidden", "orientation", "screenLayout", "screenSize", "smallestScreenSize", "uiMode", "density"];
+/**
+ * Ensures Android `MainActivity` carries the non-restarting adaptive `configChanges` flags (and is not forced
+ * non-resizable on API 37+ large screens/foldables) unless the app explicitly opts out.
+ */
+export declare function applyAndroidAdaptiveConfig(manifest: AndroidConfig.Manifest.AndroidManifest, enabled?: boolean): void;
 /**
  * Enables Android RTL support (`android:supportsRtl="true"`) unless explicitly opted out, and wires Android's
  * per-app locale config (`android:localeConfig`) and live `locale|layoutDirection` configChanges when `locales` are declared.

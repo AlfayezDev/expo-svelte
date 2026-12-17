@@ -1,4 +1,23 @@
-import { observeHostResize, type HostResizeRect } from "./fabric/host.ts";
+export type HostResizeRect = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+export type HostResizeListener = (rect: HostResizeRect) => void;
+
+type HostResizeBinder = (target: unknown, listener: HostResizeListener) => () => void;
+
+let hostResizeBinder: HostResizeBinder | null = null;
+
+/**
+ * Registers the Fabric host layout observer implementation without coupling `polyfills.ts` (loaded before Fabric)
+ * to `fabric/host.ts`, Reanimated, or Worklets.
+ */
+export function registerHostResizeObserver(binder: HostResizeBinder): void {
+  hostResizeBinder = binder;
+}
 
 export type ResizeObserverSizeLike = {
   readonly inlineSize: number;
@@ -63,7 +82,8 @@ export class ExpoResizeObserver {
   observe(target: unknown): void {
     if (!target || typeof target !== "object") return;
     if (this.subscriptions.has(target)) return;
-    const stop = observeHostResize(target, (rect) => {
+    if (!hostResizeBinder) return;
+    const stop = hostResizeBinder(target, (rect) => {
       const key = `${rect.width},${rect.height}`;
       if (this.lastSize.get(target) === key) return;
       this.lastSize.set(target, key);

@@ -1,4 +1,5 @@
 import {
+  FILTER_KEYS,
   RING_KEYS,
   TRANSFORM_KEYS,
   convertCss,
@@ -6,7 +7,7 @@ import {
   emptyResult,
   parseCss,
   splitTop
-} from "./chunk-M52FZQHB.js";
+} from "./chunk-U33AQFPB.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
@@ -242,6 +243,21 @@ function convertInlineStyle(text) {
     delete style[key];
   }
   if (transform.length > 0) style.transform = [...transform, ...Array.isArray(style.transform) ? style.transform : []];
+  const filters = [];
+  const dsColor = typeof style["filter:dropShadowColor"] === "string" ? style["filter:dropShadowColor"] : void 0;
+  for (const key of FILTER_KEYS) {
+    const val = style[key];
+    delete style[key];
+    if (val === void 0 || val === null || key === "filter:dropShadowColor") continue;
+    if (key === "filter:dropShadow") {
+      for (const s of Array.isArray(val) ? val : [val]) {
+        filters.push({ dropShadow: dsColor !== void 0 ? { ...s, color: dsColor } : s });
+      }
+    } else if (typeof val === "number") {
+      filters.push({ [key.slice("filter:".length)]: val });
+    }
+  }
+  if (filters.length > 0) style.filter = [...filters, ...Array.isArray(style.filter) ? style.filter : []];
   if (Object.keys(out.fontRelative).length > 0) style.fontRelative = out.fontRelative;
   return { style };
 }

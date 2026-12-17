@@ -7,7 +7,7 @@ import {
 } from "./chunk-GKEXAJPV.js";
 import {
   lowerWithMap
-} from "./chunk-TLVXHDIZ.js";
+} from "./chunk-ZEMOETTP.js";
 import {
   NODE_CRYPTO,
   QUICK_CRYPTO,
@@ -33,10 +33,10 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-GV77XFN2.js";
+} from "./chunk-BQWXB75E.js";
 import {
   buildClasses
-} from "./chunk-TAHCMR5L.js";
+} from "./chunk-N65U2T45.js";
 import {
   labIncludedFor,
   variantName
@@ -545,8 +545,8 @@ function resolveNativeOptions(options) {
 
 // src/vite-native/resolve.ts
 import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, statSync } from "node:fs";
-import { createRequire as createRequire2 } from "node:module";
-import { basename as basename2, dirname as dirname4, extname as extname2, isAbsolute, join as join4, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { createRequire as createRequire3 } from "node:module";
+import { basename as basename2, dirname as dirname4, extname as extname2, isAbsolute, join as join5, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 
 // src/kit/modules.ts
 var KIT_MODULES = {
@@ -570,8 +570,679 @@ function kitResolution(moduleName) {
 }
 
 // src/remote/transform.ts
-import { dirname as dirname3, join as join3, relative as relative2, resolve as resolve3 } from "node:path";
-import { parse } from "@babel/parser";
+import { dirname as dirname3, join as join4, relative as relative2, resolve as resolve3 } from "node:path";
+
+// src/vite-native/oxc.ts
+import { createRequire as createRequire2 } from "node:module";
+import { join as join3 } from "node:path";
+import { parse as babelParse } from "@babel/parser";
+import { transformSync as esbuildTransformSync } from "esbuild";
+var cachedOxc;
+function tryLoadOxcFrom(anchor) {
+  try {
+    const mod = createRequire2(anchor)("rolldown/experimental");
+    if (typeof mod.parseSync === "function" && typeof mod.transformSync === "function") {
+      return mod;
+    }
+  } catch {
+  }
+  return null;
+}
+function loadOxc(projectRoot) {
+  if (cachedOxc !== void 0) return cachedOxc;
+  if (projectRoot) {
+    const pkgAnchor = join3(projectRoot, "package.json");
+    const direct = tryLoadOxcFrom(pkgAnchor);
+    if (direct) {
+      cachedOxc = direct;
+      return direct;
+    }
+    try {
+      const vitePkg = createRequire2(pkgAnchor).resolve("vite/package.json");
+      const fromVite = tryLoadOxcFrom(vitePkg);
+      if (fromVite) {
+        cachedOxc = fromVite;
+        return fromVite;
+      }
+    } catch {
+    }
+  }
+  const fromSelf = tryLoadOxcFrom(import.meta.url);
+  if (fromSelf) {
+    cachedOxc = fromSelf;
+    return fromSelf;
+  }
+  try {
+    const vitePkg = createRequire2(import.meta.url).resolve("vite/package.json");
+    const fromSelfVite = tryLoadOxcFrom(vitePkg);
+    if (fromSelfVite) {
+      cachedOxc = fromSelfVite;
+      return fromSelfVite;
+    }
+  } catch {
+  }
+  cachedOxc = null;
+  return null;
+}
+function inferOxcLang(filename) {
+  const clean = filename.split("?")[0].toLowerCase();
+  if (clean.endsWith(".tsx")) return "tsx";
+  if (clean.endsWith(".ts") || clean.endsWith(".mts") || clean.endsWith(".cts")) return "ts";
+  return "jsx";
+}
+function parseAstSync(code, filename, opts = {}) {
+  const lang = opts.lang ?? inferOxcLang(filename);
+  const sourceType = opts.sourceType ?? "module";
+  const oxc = loadOxc(opts.projectRoot);
+  if (oxc) {
+    try {
+      const res = oxc.parseSync(filename, code, { lang, sourceType });
+      if (res.errors.length === 0) {
+        return { program: res.program, engine: "oxc" };
+      }
+    } catch {
+    }
+  }
+  const isTs = lang === "ts" || lang === "tsx";
+  const plugins = [
+    ...isTs ? ["typescript"] : [],
+    ...lang === "jsx" || lang === "tsx" ? ["jsx"] : [],
+    "decorators-legacy",
+    "importAttributes"
+  ];
+  try {
+    const parsed = babelParse(code, {
+      sourceType,
+      allowReturnOutsideFunction: opts.allowReturnOutsideFunction,
+      plugins
+    });
+    return { program: parsed.program, engine: "babel" };
+  } catch (error) {
+    if (opts.strict) throw error;
+    return null;
+  }
+}
+var SKIP_WALK_KEYS = /* @__PURE__ */ new Set([
+  "type",
+  "start",
+  "end",
+  "loc",
+  "range",
+  "raw",
+  "extra",
+  "comments",
+  "tokens",
+  "leadingComments",
+  "trailingComments",
+  "innerComments"
+]);
+var MAX_AST_WALK_STEPS = 2e6;
+function walkAst(root, visit) {
+  const stack = [root];
+  let steps = 0;
+  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
+    steps++;
+    const node = stack.pop();
+    if (visit(node) === false) continue;
+    const keys = Object.keys(node);
+    for (let k = keys.length - 1; k >= 0; k--) {
+      const key = keys[k];
+      if (SKIP_WALK_KEYS.has(key)) continue;
+      const val = node[key];
+      if (!val || typeof val !== "object") continue;
+      if (Array.isArray(val)) {
+        for (let i = val.length - 1; i >= 0; i--) {
+          const item = val[i];
+          if (item && typeof item === "object" && typeof item.type === "string") {
+            stack.push(item);
+          }
+        }
+      } else if (typeof val.type === "string") {
+        stack.push(val);
+      }
+    }
+  }
+}
+function readStringLiteral(node) {
+  if (!node) return null;
+  if (node.type === "StringLiteral" && typeof node.value === "string") return node.value;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  return null;
+}
+function readNumericLiteral(node) {
+  if (!node) return null;
+  if (node.type === "NumericLiteral" && typeof node.value === "number") return node.value;
+  if (node.type === "Literal" && typeof node.value === "number") return node.value;
+  return null;
+}
+function isObjectPropertyNode(node) {
+  if (!node) return false;
+  return node.type === "ObjectProperty" || node.type === "Property" && node.kind === "init";
+}
+function readKeyName(node) {
+  if (!node) return null;
+  if (node.type === "Identifier" && typeof node.name === "string") return node.name;
+  return readStringLiteral(node);
+}
+function offsetToLineCol(source, offset) {
+  const clamped = Math.max(0, Math.min(offset, source.length));
+  let line = 1;
+  let lastNl = -1;
+  for (let i = 0; i < clamped; i++) {
+    if (source.charCodeAt(i) === 10) {
+      line++;
+      lastNl = i;
+    }
+  }
+  return { line, column: clamped - lastNl - 1 };
+}
+function stripTypeScriptFast(id, code, projectRoot) {
+  const isTsx = id.endsWith(".tsx");
+  const oxc = loadOxc(projectRoot);
+  if (oxc) {
+    try {
+      const res = oxc.transformSync(id, code, {
+        lang: isTsx ? "tsx" : "ts",
+        jsx: "preserve",
+        target: "es2022",
+        sourcemap: true
+      });
+      if (res.errors.length === 0) {
+        return { code: res.code, map: res.map ?? void 0 };
+      }
+    } catch {
+    }
+  }
+  const stripped = esbuildTransformSync(code, {
+    loader: isTsx ? "tsx" : "ts",
+    jsx: "preserve",
+    target: "es2022",
+    sourcemap: "external",
+    sourcefile: id
+  });
+  return { code: stripped.code, map: stripped.map };
+}
+function lowerAsyncGeneratorsOxc(id, code, projectRoot) {
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) return null;
+  try {
+    const res = oxc.transformSync(id, code, {
+      lang: inferOxcLang(id),
+      jsx: "preserve",
+      target: "es2017",
+      sourcemap: true
+    });
+    if (res.errors.length === 0) {
+      return { code: res.code, map: res.map ?? null };
+    }
+  } catch {
+  }
+  return null;
+}
+var LOOP_NODES = /* @__PURE__ */ new Set([
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "WhileStatement",
+  "DoWhileStatement"
+]);
+var FUNCTION_NODES = /* @__PURE__ */ new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod"
+]);
+function collectPatternNames(pattern, out) {
+  if (!pattern) return;
+  const stack = [pattern];
+  let steps = 0;
+  while (stack.length > 0 && steps < 4096) {
+    steps++;
+    const cur = stack.pop();
+    if (cur.type === "Identifier" && typeof cur.name === "string") {
+      out.add(cur.name);
+    } else if (cur.type === "AssignmentPattern" && cur.left && typeof cur.left === "object") {
+      stack.push(cur.left);
+    } else if (cur.type === "RestElement" && cur.argument && typeof cur.argument === "object") {
+      stack.push(cur.argument);
+    } else if (cur.type === "ArrayPattern" && Array.isArray(cur.elements)) {
+      for (const el of cur.elements) {
+        if (el && typeof el === "object") stack.push(el);
+      }
+    } else if (cur.type === "ObjectPattern" && Array.isArray(cur.properties)) {
+      for (const prop of cur.properties) {
+        if (!prop || typeof prop !== "object") continue;
+        const p = prop;
+        if (p.type === "RestElement" && p.argument) stack.push(p.argument);
+        else if (p.value && typeof p.value === "object") stack.push(p.value);
+      }
+    }
+  }
+}
+function collectLoopLexicalNames(loop) {
+  const names = /* @__PURE__ */ new Set();
+  const addDecl = (decl) => {
+    if (!decl || decl.type !== "VariableDeclaration" || decl.kind === "var") return;
+    if (!Array.isArray(decl.declarations)) return;
+    for (const d of decl.declarations) {
+      if (d && typeof d === "object") collectPatternNames(d.id, names);
+    }
+  };
+  if (loop.type === "ForStatement") addDecl(loop.init);
+  else if (loop.type === "ForInStatement" || loop.type === "ForOfStatement") addDecl(loop.left);
+  const body = loop.body;
+  if (body) {
+    walkAst(body, (node) => {
+      if (FUNCTION_NODES.has(node.type) || node.type === "StaticBlock") return false;
+      if (node.type === "VariableDeclaration" && node.kind !== "var") addDecl(node);
+      else if (node.type === "CatchClause" && node.param && typeof node.param === "object") {
+        collectPatternNames(node.param, names);
+      }
+      return void 0;
+    });
+  }
+  return names;
+}
+function closureCapturesAny(fnNode, targets) {
+  const shadowed = /* @__PURE__ */ new Set();
+  const params = Array.isArray(fnNode.params) ? fnNode.params : [];
+  for (const param of params) {
+    if (param && typeof param === "object") {
+      if (param.type === "AssignmentPattern" && param.right && typeof param.right === "object") {
+        if (subtreeReferencesAny(param.right, targets, shadowed)) return true;
+      }
+      collectPatternNames(param, shadowed);
+    }
+  }
+  const body = fnNode.body;
+  if (!body) return false;
+  return subtreeReferencesAny(body, targets, shadowed);
+}
+function subtreeReferencesAny(root, targets, initialShadowed) {
+  const stack = [{ node: root, shadowed: initialShadowed }];
+  let steps = 0;
+  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
+    steps++;
+    const { node, shadowed } = stack.pop();
+    const t = node.type;
+    if (t.startsWith("TS") && t !== "TSAsExpression" && t !== "TSSatisfiesExpression" && t !== "TSNonNullExpression" && t !== "TSTypeAssertion" && t !== "TSInstantiationExpression") {
+      continue;
+    }
+    if (t === "Identifier") {
+      const name = node.name;
+      if (name === "eval") return true;
+      if (targets.has(name) && !shadowed.has(name)) return true;
+      continue;
+    }
+    if (t === "MemberExpression") {
+      if (node.object && typeof node.object === "object") stack.push({ node: node.object, shadowed });
+      if (node.computed && node.property && typeof node.property === "object") {
+        stack.push({ node: node.property, shadowed });
+      }
+      continue;
+    }
+    if (t === "Property" || t === "ObjectProperty") {
+      if (node.computed && node.key && typeof node.key === "object") {
+        stack.push({ node: node.key, shadowed });
+      }
+      if (node.value && typeof node.value === "object") stack.push({ node: node.value, shadowed });
+      continue;
+    }
+    if (t === "MethodDefinition" || t === "PropertyDefinition" || t === "ClassProperty") {
+      if (node.computed && node.key && typeof node.key === "object") {
+        stack.push({ node: node.key, shadowed });
+      }
+      if (node.value && typeof node.value === "object") stack.push({ node: node.value, shadowed });
+      continue;
+    }
+    if (t === "VariableDeclarator") {
+      if (node.init && typeof node.init === "object") stack.push({ node: node.init, shadowed });
+      if (node.id && typeof node.id === "object" && node.id.type !== "Identifier") {
+        pushPatternExpressions(node.id, shadowed, stack);
+      }
+      continue;
+    }
+    if (t === "BreakStatement" || t === "ContinueStatement") continue;
+    if (t === "LabeledStatement") {
+      if (node.body && typeof node.body === "object") stack.push({ node: node.body, shadowed });
+      continue;
+    }
+    if (FUNCTION_NODES.has(t)) {
+      const innerShadowed = new Set(shadowed);
+      if (node.computed && node.key && typeof node.key === "object") {
+        stack.push({ node: node.key, shadowed });
+      }
+      const params = Array.isArray(node.params) ? node.params : [];
+      for (const p of params) {
+        if (!p || typeof p !== "object") continue;
+        if (p.type === "AssignmentPattern" && p.right && typeof p.right === "object") {
+          stack.push({ node: p.right, shadowed: innerShadowed });
+        }
+        collectPatternNames(p, innerShadowed);
+      }
+      if (node.body && typeof node.body === "object") {
+        stack.push({ node: node.body, shadowed: innerShadowed });
+      }
+      continue;
+    }
+    if (t === "TSAsExpression" || t === "TSSatisfiesExpression" || t === "TSNonNullExpression" || t === "TSTypeAssertion" || t === "TSInstantiationExpression") {
+      if (node.expression && typeof node.expression === "object") {
+        stack.push({ node: node.expression, shadowed });
+      }
+      continue;
+    }
+    const keys = Object.keys(node);
+    for (let k = keys.length - 1; k >= 0; k--) {
+      const key = keys[k];
+      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
+        continue;
+      }
+      const val = node[key];
+      if (!val || typeof val !== "object") continue;
+      if (Array.isArray(val)) {
+        for (let i = val.length - 1; i >= 0; i--) {
+          const item = val[i];
+          if (item && typeof item === "object" && typeof item.type === "string") {
+            stack.push({ node: item, shadowed });
+          }
+        }
+      } else if (typeof val.type === "string") {
+        stack.push({ node: val, shadowed });
+      }
+    }
+  }
+  return false;
+}
+function pushPatternExpressions(pattern, shadowed, out) {
+  const work = [pattern];
+  let steps = 0;
+  while (work.length > 0 && steps < 4096) {
+    steps++;
+    const cur = work.pop();
+    if (cur.type === "AssignmentPattern") {
+      if (cur.right && typeof cur.right === "object") out.push({ node: cur.right, shadowed });
+      if (cur.left && typeof cur.left === "object") work.push(cur.left);
+    } else if (cur.type === "ArrayPattern" && Array.isArray(cur.elements)) {
+      for (const el of cur.elements) if (el && typeof el === "object") work.push(el);
+    } else if (cur.type === "ObjectPattern" && Array.isArray(cur.properties)) {
+      for (const prop of cur.properties) {
+        if (!prop || typeof prop !== "object") continue;
+        const p = prop;
+        if (p.computed && p.key && typeof p.key === "object") out.push({ node: p.key, shadowed });
+        if (p.value && typeof p.value === "object") work.push(p.value);
+      }
+    }
+  }
+}
+var FAST_LOOP_RE = /\b(?:for|while|do)\b/;
+var FAST_LEXICAL_RE = /\b(?:let|const|using)\b/;
+var FAST_CLOSURE_RE = /=>|\bfunction\b|\bclass\b/;
+function hasCandidateLoopClosure(code) {
+  const len = code.length;
+  const isIdent = (c) => c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 95 || c === 36;
+  const skipWsAndComments = (pos) => {
+    let p = pos;
+    while (p < len) {
+      const c = code.charCodeAt(p);
+      if (c === 32 || c === 9 || c === 10 || c === 13) {
+        p++;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(p + 1) === 47) {
+        p += 2;
+        while (p < len && code.charCodeAt(p) !== 10) p++;
+        continue;
+      }
+      if (c === 47 && code.charCodeAt(p + 1) === 42) {
+        p += 2;
+        while (p + 1 < len && !(code.charCodeAt(p) === 42 && code.charCodeAt(p + 1) === 47)) p++;
+        p += 2;
+        continue;
+      }
+      break;
+    }
+    return p;
+  };
+  let unclosedQuote = false;
+  const skipString = (pos) => {
+    const q = code.charCodeAt(pos);
+    let p = pos + 1;
+    while (p < len) {
+      const c = code.charCodeAt(p);
+      if (c === 92) {
+        p += 2;
+        continue;
+      }
+      if (c === q) return p + 1;
+      if (q !== 96 && (c === 10 || c === 13)) return pos + 1;
+      p++;
+    }
+    unclosedQuote = true;
+    return len;
+  };
+  const skipRegexIfStarts = (pos) => {
+    let back = pos - 1;
+    while (back >= 0 && (code.charCodeAt(back) === 32 || code.charCodeAt(back) === 9)) back--;
+    if (back >= 0) {
+      const prev = code.charCodeAt(back);
+      if (prev === 41 || prev === 93 || prev === 125) return -1;
+      if (isIdent(prev)) {
+        let start = back;
+        while (start > 0 && isIdent(code.charCodeAt(start - 1))) start--;
+        const word = code.slice(start, back + 1);
+        if (word !== "return" && word !== "case" && word !== "throw" && word !== "in" && word !== "of" && word !== "typeof" && word !== "void" && word !== "delete" && word !== "yield" && word !== "await" && word !== "else" && word !== "do" && word !== "new") {
+          return -1;
+        }
+      }
+    }
+    let p = pos + 1;
+    let inClass = false;
+    while (p < len) {
+      const c = code.charCodeAt(p);
+      if (c === 10 || c === 13) return -1;
+      if (c === 92) {
+        p += 2;
+        continue;
+      }
+      if (c === 91) inClass = true;
+      else if (c === 93) inClass = false;
+      else if (c === 47 && !inClass) return p + 1;
+      p++;
+    }
+    return -1;
+  };
+  const skipBalanced = (pos, open, close) => {
+    let p = pos + 1;
+    let depth = 1;
+    while (p < len && depth > 0) {
+      const c = code.charCodeAt(p);
+      if (c === 34 || c === 39 || c === 96) {
+        p = skipString(p);
+        continue;
+      }
+      if (c === 47) {
+        if (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42) {
+          p = skipWsAndComments(p);
+          continue;
+        }
+        const reEnd = skipRegexIfStarts(p);
+        if (reEnd > p) {
+          p = reEnd;
+          continue;
+        }
+      }
+      if (c === open) depth++;
+      else if (c === close) depth--;
+      p++;
+    }
+    return p;
+  };
+  const scanLoopEnd = (bodyStart) => {
+    const p = skipWsAndComments(bodyStart);
+    if (p >= len) return len;
+    if (code.charCodeAt(p) === 123) return skipBalanced(p, 123, 125);
+    let q = p;
+    let paren = 0;
+    let brace = 0;
+    while (q < len) {
+      const c = code.charCodeAt(q);
+      if (c === 34 || c === 39 || c === 96) {
+        q = skipString(q);
+        continue;
+      }
+      if (c === 47) {
+        if (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42) {
+          q = skipWsAndComments(q);
+          continue;
+        }
+        const reEnd = skipRegexIfStarts(q);
+        if (reEnd > q) {
+          q = reEnd;
+          continue;
+        }
+      }
+      if (c === 40) paren++;
+      else if (c === 41 && paren > 0) paren--;
+      else if (c === 123) brace++;
+      else if (c === 125) {
+        if (brace > 0) brace--;
+        else return q;
+      } else if (c === 59 && paren === 0 && brace === 0) {
+        return q + 1;
+      }
+      q++;
+    }
+    return len;
+  };
+  let i = 0;
+  while (i < len) {
+    const c = code.charCodeAt(i);
+    if (c === 34 || c === 39 || c === 96) {
+      i = skipString(i);
+      continue;
+    }
+    if (c === 47) {
+      if (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42) {
+        i = skipWsAndComments(i);
+        continue;
+      }
+      const reEnd = skipRegexIfStarts(i);
+      if (reEnd > i) {
+        i = reEnd;
+        continue;
+      }
+    }
+    const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
+    if (!isIdent(prev) && prev !== 46) {
+      let kwLen = 0;
+      let hasHeader = false;
+      if (c === 102 && code.startsWith("for", i) && !isIdent(code.charCodeAt(i + 3))) {
+        kwLen = 3;
+        hasHeader = true;
+      } else if (c === 119 && code.startsWith("while", i) && !isIdent(code.charCodeAt(i + 5))) {
+        kwLen = 5;
+        hasHeader = true;
+      } else if (c === 100 && code.startsWith("do", i) && !isIdent(code.charCodeAt(i + 2))) {
+        kwLen = 2;
+        hasHeader = false;
+      }
+      if (kwLen > 0) {
+        let p = skipWsAndComments(i + kwLen);
+        if (kwLen === 3 && code.startsWith("await", p) && !isIdent(code.charCodeAt(p + 5))) {
+          p = skipWsAndComments(p + 5);
+        }
+        let bodyStart = p;
+        let headerSlice = "";
+        if (hasHeader) {
+          if (code.charCodeAt(p) !== 40) {
+            i += kwLen;
+            continue;
+          }
+          const headerEnd = skipBalanced(p, 40, 41);
+          headerSlice = code.slice(p, headerEnd);
+          bodyStart = headerEnd;
+        }
+        const bodyEnd = scanLoopEnd(bodyStart);
+        const bodySlice = code.slice(bodyStart, bodyEnd);
+        const hasLex = FAST_LEXICAL_RE.test(headerSlice) || FAST_LEXICAL_RE.test(bodySlice) || /\bcatch\s*\(/.test(bodySlice);
+        const hasClos = FAST_CLOSURE_RE.test(headerSlice) || FAST_CLOSURE_RE.test(bodySlice);
+        if (hasLex && hasClos) return true;
+        i += kwLen;
+        continue;
+      }
+    }
+    i++;
+  }
+  return unclosedQuote;
+}
+function needsLoopBlockScopingAst(code, filename = "module.js", projectRoot) {
+  if (!FAST_LOOP_RE.test(code) || !FAST_LEXICAL_RE.test(code) && !/\bcatch\s*\(/.test(code) || !FAST_CLOSURE_RE.test(code)) {
+    return false;
+  }
+  if (!hasCandidateLoopClosure(code)) return false;
+  const parsed = parseAstSync(code, filename, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
+  if (!parsed) return true;
+  const emptyVars = /* @__PURE__ */ new Set();
+  const stack = [{ node: parsed.program, activeLoopVars: emptyVars }];
+  let steps = 0;
+  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
+    steps++;
+    const { node, activeLoopVars } = stack.pop();
+    const t = node.type;
+    if (LOOP_NODES.has(t)) {
+      const ownVars = collectLoopLexicalNames(node);
+      let combined = activeLoopVars;
+      if (ownVars.size > 0) {
+        if (activeLoopVars.size === 0) {
+          combined = ownVars;
+        } else {
+          const merged = new Set(activeLoopVars);
+          for (const v of ownVars) merged.add(v);
+          combined = merged;
+        }
+      }
+      for (const field of ["init", "left", "right", "test", "update", "body"]) {
+        const child = node[field];
+        if (child && typeof child === "object" && typeof child.type === "string") {
+          stack.push({ node: child, activeLoopVars: combined });
+        }
+      }
+      continue;
+    }
+    if (FUNCTION_NODES.has(t)) {
+      if (activeLoopVars.size > 0 && closureCapturesAny(node, activeLoopVars)) {
+        return true;
+      }
+      if (node.body && typeof node.body === "object") {
+        stack.push({ node: node.body, activeLoopVars: emptyVars });
+      }
+      continue;
+    }
+    const keys = Object.keys(node);
+    for (let k = keys.length - 1; k >= 0; k--) {
+      const key = keys[k];
+      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
+        continue;
+      }
+      const val = node[key];
+      if (!val || typeof val !== "object") continue;
+      if (Array.isArray(val)) {
+        for (let i = val.length - 1; i >= 0; i--) {
+          const item = val[i];
+          if (item && typeof item === "object" && typeof item.type === "string") {
+            stack.push({ node: item, activeLoopVars });
+          }
+        }
+      } else if (typeof val.type === "string") {
+        stack.push({ node: val, activeLoopVars });
+      }
+    }
+  }
+  return false;
+}
+
+// src/remote/transform.ts
 var REMOTE_RUNTIME = "expo-svelte/remote/runtime";
 var REMOTE_GLOBALS = "expo-svelte/remote/globals";
 var remoteModulePattern = /[/.]remote\.[^/]+$/;
@@ -598,7 +1269,11 @@ var RemoteModuleError = class extends Error {
 var FUNCTIONS = /* @__PURE__ */ new Set(["query", "command", "form", "prerender"]);
 var WRAPPERS = /* @__PURE__ */ new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression", "ParenthesizedExpression"]);
 var unwrap = (node) => WRAPPERS.has(node.type) ? unwrap(node.expression) : node;
-var propertyName = (member) => !member.computed && member.property.type === "Identifier" ? member.property.name : member.computed && member.property.type === "StringLiteral" ? member.property.value : void 0;
+var propertyName = (member) => {
+  if (!member.computed && member.property.type === "Identifier") return member.property.name;
+  if (member.computed) return readStringLiteral(member.property) ?? void 0;
+  return void 0;
+};
 var exportedName = (node) => node.type === "Identifier" ? node.name : String(node.value);
 function serverImports(program) {
   const functions = /* @__PURE__ */ new Map();
@@ -636,13 +1311,15 @@ function kindOf(expression, imports) {
 }
 function remoteExports(source, filename) {
   const typescript = /\.[cm]?tsx?$/.test(filename);
-  let ast;
+  let program;
   try {
-    ast = parse(source, { sourceType: "module", plugins: typescript ? ["typescript"] : [] });
+    const parsed = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true });
+    if (!parsed) throw new Error("empty AST");
+    program = parsed.program;
   } catch (error) {
     throw new RemoteModuleError(filename, `cannot be parsed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const { program } = ast;
+  const withLoc = (node) => node.loc || typeof node.start !== "number" ? node : { ...node, loc: { start: offsetToLineCol(source, node.start) } };
   const imports = serverImports(program);
   const declared = /* @__PURE__ */ new Map();
   for (const statement of program.body) {
@@ -653,23 +1330,23 @@ function remoteExports(source, filename) {
   const found = [];
   const add = (name, expression, at) => {
     const kind = expression && kindOf(expression, imports);
-    if (!kind) throw new RemoteModuleError(filename, `\`${name}\` is exported from a remote module but is not the result of a call to \`query\`, \`query.batch\`, \`query.live\`, \`command\`, \`form\` or \`prerender\` imported from "$app/server". All exports from this file must be remote functions, and Metro finds them in the source, so create them in the export itself (\`export const ${name} = query(...)\`).`, at);
+    if (!kind) throw new RemoteModuleError(filename, `\`${name}\` is exported from a remote module but is not the result of a call to \`query\`, \`query.batch\`, \`query.live\`, \`command\`, \`form\` or \`prerender\` imported from "$app/server". All exports from this file must be remote functions, and Metro finds them in the source, so create them in the export itself (\`export const ${name} = query(...)\`).`, withLoc(at));
     found.push({ name, kind });
   };
   for (const statement of program.body) {
-    if (statement.type === "ExportDefaultDeclaration") throw new RemoteModuleError(filename, "Cannot export `default` from a remote module: use named exports instead", statement);
+    if (statement.type === "ExportDefaultDeclaration") throw new RemoteModuleError(filename, "Cannot export `default` from a remote module: use named exports instead", withLoc(statement));
     if (statement.type === "ExportAllDeclaration") {
       if (statement.exportKind === "type") continue;
-      throw new RemoteModuleError(filename, "`export *` cannot be used in a remote module: the exports are found in the source of this file", statement);
+      throw new RemoteModuleError(filename, "`export *` cannot be used in a remote module: the exports are found in the source of this file", withLoc(statement));
     }
     if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue;
-    if (statement.source) throw new RemoteModuleError(filename, "A remote module cannot re-export from another module: the exports are found in the source of this file", statement);
+    if (statement.source) throw new RemoteModuleError(filename, "A remote module cannot re-export from another module: the exports are found in the source of this file", withLoc(statement));
     const declaration = statement.declaration;
     if (declaration) {
       if (declaration.type === "TSTypeAliasDeclaration" || declaration.type === "TSInterfaceDeclaration") continue;
-      if (declaration.type !== "VariableDeclaration") throw new RemoteModuleError(filename, `\`${declaration.id?.name ?? "default"}\` exported from a remote module is invalid: all exports from this file must be remote functions`, declaration);
+      if (declaration.type !== "VariableDeclaration") throw new RemoteModuleError(filename, `\`${declaration.id?.name ?? "default"}\` exported from a remote module is invalid: all exports from this file must be remote functions`, withLoc(declaration));
       for (const declarator of declaration.declarations) {
-        if (declarator.id.type !== "Identifier") throw new RemoteModuleError(filename, "A remote module cannot export a destructured declaration: each export is one remote function", declarator);
+        if (declarator.id.type !== "Identifier") throw new RemoteModuleError(filename, "A remote module cannot export a destructured declaration: each export is one remote function", withLoc(declarator));
         add(declarator.id.name, declarator.init, declarator);
       }
       continue;
@@ -722,19 +1399,19 @@ function kitGlobalsImport(filename) {
 import { ${shadow.names.join(", ")} } from ${JSON.stringify(REMOTE_GLOBALS)};
 `;
 }
-var shim = (name) => join3(sourceDirectory, "remote/shims", name);
+var shim = (name) => join4(sourceDirectory, "remote/shims", name);
 function remoteResolution(specifier, origin) {
-  if (specifier.startsWith("@sveltejs/kit/src/")) return join3(kitRoot(), specifier.slice("@sveltejs/kit/".length));
-  if (specifier === "@sveltejs/kit/internal") return join3(kitRoot(), "src/exports/internal/index.js");
+  if (specifier.startsWith("@sveltejs/kit/src/")) return join4(kitRoot(), specifier.slice("@sveltejs/kit/".length));
+  if (specifier === "@sveltejs/kit/internal") return join4(kitRoot(), "src/exports/internal/index.js");
   const kit = findKitRoot();
   if (kit === null) return void 0;
   const inside = posix(origin).startsWith(`${posix(kit)}/`);
   if (!inside) return void 0;
   switch (specifier) {
     case "#internal":
-      return join3(kit, "src/exports/internal/client.js");
+      return join4(kit, "src/exports/internal/client.js");
     case "#app/internal/transport":
-      return join3(kit, "src/runtime/app/internal/transport.js");
+      return join4(kit, "src/runtime/app/internal/transport.js");
     case "#app/paths":
       return shim("paths.ts");
     case "#app/state/client":
@@ -744,8 +1421,8 @@ function remoteResolution(specifier, origin) {
   }
   if (specifier.startsWith(".")) {
     const target = resolve3(dirname3(origin), specifier);
-    if (target === join3(kit, "src/runtime/client/client.js")) return shim("client.ts");
-    if (target === join3(kit, "src/runtime/client/fetcher.js")) return shim("fetcher.ts");
+    if (target === join4(kit, "src/runtime/client/client.js")) return shim("client.ts");
+    if (target === join4(kit, "src/runtime/client/fetcher.js")) return shim("fetcher.ts");
   }
   return void 0;
 }
@@ -769,29 +1446,44 @@ var isFile = (p) => {
   }
 };
 function isFileExactCase(filePath, dirCache) {
-  if (!isFile(filePath)) return false;
   const dir = dirname4(filePath);
   const name = basename2(filePath);
-  let entries = dirCache?.get(dir);
-  if (entries === void 0) {
-    try {
-      entries = new Set(readdirSync2(dir));
-    } catch {
-      entries = null;
+  if (dirCache) {
+    let entries = dirCache.get(dir);
+    if (entries === void 0) {
+      try {
+        const map = /* @__PURE__ */ new Map();
+        for (const dirent of readdirSync2(dir, { withFileTypes: true })) {
+          map.set(dirent.name, dirent.isFile() ? "file" : dirent.isSymbolicLink() ? "link" : "other");
+        }
+        entries = map;
+      } catch {
+        entries = null;
+      }
+      dirCache.set(dir, entries);
     }
-    dirCache?.set(dir, entries);
+    if (entries === null) return false;
+    const kind = entries.get(name);
+    if (kind === void 0 || kind === "other") return false;
+    if (kind === "file") return true;
+    return isFile(filePath);
   }
-  return entries ? entries.has(name) : true;
+  if (!isFile(filePath)) return false;
+  try {
+    return readdirSync2(dir).includes(name);
+  } catch {
+    return true;
+  }
 }
 function platformSpecificExtensions(platform) {
   const platPrefix = `.${platform}.`;
   return platformExtensions(platform).filter((ext) => ext.startsWith(platPrefix) || ext.startsWith(".native."));
 }
-function resolveWithPlatformExtensions(basePath, platform, importer, dirCache) {
+function resolveWithPlatformExtensions(basePath, platform, importer, dirCache, realPathOf = realOr) {
   const exts = platformExtensions(platform);
   const platExts = platformSpecificExtensions(platform);
-  const importerReal = importer ? realOr(importer) : "";
-  const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
+  const importerReal = importer ? realPathOf(importer) : "";
+  const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realPathOf(candidate));
   const { stem, ext } = splitCompoundExt(basePath);
   if (ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js") {
     const svelteOrder = ext === ".svelte" ? [".svelte", ".svelte.ts", ".svelte.js"] : [ext, ext === ".svelte.ts" ? ".svelte.js" : ".svelte.ts"];
@@ -841,17 +1533,17 @@ function resolveWithPlatformExtensions(basePath, platform, importer, dirCache) {
     if (isOk(candidate)) return candidate;
   }
   for (const candExt of exts) {
-    const indexCandidate = join4(basePath, `index${candExt}`);
+    const indexCandidate = join5(basePath, `index${candExt}`);
     if (isOk(indexCandidate)) return indexCandidate;
   }
   return void 0;
 }
-function upgradeToPlatformVariant(filePath, importer, platform, dirCache) {
+function upgradeToPlatformVariant(filePath, importer, platform, dirCache, realPathOf = realOr) {
   const { stem, ext } = splitCompoundExt(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
-  const importerReal = importer ? realOr(importer) : "";
-  const isDistinct = (candidate) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
+  const importerReal = importer ? realPathOf(importer) : "";
+  const isDistinct = (candidate) => isFileExactCase(candidate, dirCache) && importerReal !== realPathOf(candidate);
   const platExts = platformSpecificExtensions(platform);
   const svelteOnly = ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js";
   const exactPlat = `${stem}.${platform}${ext}`;
@@ -883,7 +1575,7 @@ function lookupPackageAliasField(spec, importer, platform, cache) {
       break;
     }
     visited.push(dir);
-    const manifest = join4(dir, "package.json");
+    const manifest = join5(dir, "package.json");
     if (existsSync3(manifest)) {
       try {
         const pkg = JSON.parse(readFileSync3(manifest, "utf8"));
@@ -951,11 +1643,11 @@ function resolvePackageWithPlatformVariants(specifier, importer, appPkgAnchor, p
   const resolvers = [];
   if (importer && !importer.startsWith("\0")) {
     try {
-      resolvers.push(createRequire2(importer));
+      resolvers.push(createRequire3(importer));
     } catch {
     }
   }
-  resolvers.push(createRequire2(appPkgAnchor));
+  resolvers.push(createRequire3(appPkgAnchor));
   let pkgJsonPath;
   for (const req of resolvers) {
     try {
@@ -967,7 +1659,7 @@ function resolvePackageWithPlatformVariants(specifier, importer, appPkgAnchor, p
   if (!pkgJsonPath) return void 0;
   const pkgDir = dirname4(pkgJsonPath);
   if (subpath) {
-    return resolveWithPlatformExtensions(join4(pkgDir, subpath), platform);
+    return resolveWithPlatformExtensions(join5(pkgDir, subpath), platform);
   }
   try {
     const pkg = JSON.parse(readFileSync3(pkgJsonPath, "utf8"));
@@ -975,7 +1667,7 @@ function resolvePackageWithPlatformVariants(specifier, importer, appPkgAnchor, p
       (v) => typeof v === "string" && v.length > 0
     );
     for (const entry of entries) {
-      const hit = resolveWithPlatformExtensions(join4(pkgDir, entry), platform);
+      const hit = resolveWithPlatformExtensions(join5(pkgDir, entry), platform);
       if (hit) return hit;
     }
   } catch {
@@ -1059,18 +1751,18 @@ export async function digest(algorithm, data) {
 `;
 }
 function createNativeResolvePlugin(options) {
-  const requireFromApp = createRequire2(join4(options.root, "package.json"));
+  const requireFromApp = createRequire3(join5(options.root, "package.json"));
   const reactNativeRoot = dirname4(requireFromApp.resolve("react-native/package.json"));
-  const requireFromRn = createRequire2(join4(reactNativeRoot, "package.json"));
-  const requireFromPkg = createRequire2(join4(packageRoot, "package.json"));
+  const requireFromRn = createRequire3(join5(reactNativeRoot, "package.json"));
+  const requireFromPkg = createRequire3(join5(packageRoot, "package.json"));
   const svelteRoot = dirname4((() => {
     try {
       return requireFromApp.resolve("svelte/package.json");
     } catch {
-      return createRequire2(import.meta.url).resolve("svelte/package.json");
+      return createRequire3(import.meta.url).resolve("svelte/package.json");
     }
   })());
-  const appPkgAnchor = join4(options.root, "package.json");
+  const appPkgAnchor = join5(options.root, "package.json");
   const normalizedPkgRoot = realOr(packageRoot).replaceAll("\\", "/");
   const normalizedAppRoot = realOr(options.root).replaceAll("\\", "/");
   const pushClient = realOr(sourceFile("push/push.svelte.ts"));
@@ -1090,11 +1782,11 @@ function createNativeResolvePlugin(options) {
   const liveDirectionRealRoot = options.liveDirectionRoot ? realOr(options.liveDirectionRoot) : void 0;
   const isInsideLiveDirection = (file) => Boolean(file && options.liveDirectionRoot && (file.startsWith(options.liveDirectionRoot) || liveDirectionRealRoot !== void 0 && realOr(file).startsWith(liveDirectionRealRoot)));
   if (options.liveDirectionRoot) {
-    const shims = join4(options.liveDirectionRoot, "src", "shims");
-    const i18nShim = join4(shims, "I18nManager.js");
-    const modalShim = join4(shims, "Modal.js");
-    const rnI18n = join4(reactNativeRoot, "Libraries/ReactNative/I18nManager.js");
-    const rnModal = join4(reactNativeRoot, "Libraries/Modal/Modal.js");
+    const shims = join5(options.liveDirectionRoot, "src", "shims");
+    const i18nShim = join5(shims, "I18nManager.js");
+    const modalShim = join5(shims, "Modal.js");
+    const rnI18n = join5(reactNativeRoot, "Libraries/ReactNative/I18nManager.js");
+    const rnModal = join5(reactNativeRoot, "Libraries/Modal/Modal.js");
     if (existsSync3(i18nShim) && existsSync3(rnI18n)) liveDirectionRedirects.set(realOr(rnI18n), i18nShim);
     if (existsSync3(modalShim) && existsSync3(rnModal)) liveDirectionRedirects.set(realOr(rnModal), modalShim);
   }
@@ -1108,7 +1800,7 @@ function createNativeResolvePlugin(options) {
     return id;
   };
   const pickExportTarget = (baseDir, node, conditions) => {
-    if (typeof node === "string") return join4(baseDir, node);
+    if (typeof node === "string") return join5(baseDir, node);
     if (node && typeof node === "object") {
       const rec = node;
       for (const cond of conditions) {
@@ -1120,22 +1812,32 @@ function createNativeResolvePlugin(options) {
     }
     return void 0;
   };
-  const expoSvelteExports = JSON.parse(readFileSync3(join4(packageRoot, "package.json"), "utf8")).exports ?? {};
+  const expoSvelteExports = JSON.parse(readFileSync3(join5(packageRoot, "package.json"), "utf8")).exports ?? {};
   const resolveExpoSvelteExport = (specifier) => {
     const sub = specifier === "expo-svelte" ? "." : `./${specifier.slice("expo-svelte/".length)}`;
     return pickExportTarget(packageRoot, expoSvelteExports[sub], ["expo-svelte-source", "default", "import"]);
   };
-  const svelteExports = JSON.parse(readFileSync3(join4(svelteRoot, "package.json"), "utf8")).exports ?? {};
+  const svelteExports = JSON.parse(readFileSync3(join5(svelteRoot, "package.json"), "utf8")).exports ?? {};
   const resolveSvelteImport = (specifier) => {
     const sub = specifier === "svelte" ? "." : `./${specifier.slice("svelte/".length)}`;
     return pickExportTarget(svelteRoot, svelteExports[sub], ["browser", "import", "default", "require"]);
   };
   const dirEntriesCache = /* @__PURE__ */ new Map();
+  const realPathCache = /* @__PURE__ */ new Map();
+  const cachedRealOr = (p) => {
+    let hit = realPathCache.get(p);
+    if (hit === void 0) {
+      hit = realOr(p);
+      realPathCache.set(p, hit);
+    }
+    return hit;
+  };
   const context = {
     assets,
     invalidateVirtuals() {
       cachedClassesCode = void 0;
       dirEntriesCache.clear();
+      realPathCache.clear();
     }
   };
   const plugin = {
@@ -1167,7 +1869,7 @@ function createNativeResolvePlugin(options) {
       }
       const aliasedCrypto = NODE_CRYPTO.has(source);
       let moduleName = aliasedCrypto ? QUICK_CRYPTO : source;
-      const effectiveImporter = aliasedCrypto ? join4(packageRoot, "package.json") : importer;
+      const effectiveImporter = aliasedCrypto ? join5(packageRoot, "package.json") : importer;
       if (!aliasedCrypto) {
         const pkgAlias = lookupPackageAliasField(moduleName, effectiveImporter, options.platform, pkgAliasCache);
         if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
@@ -1214,16 +1916,16 @@ function createNativeResolvePlugin(options) {
         }
       }
       if (moduleName === "react-native/asset-registry") {
-        const hit = resolveWithPlatformExtensions(join4(reactNativeRoot, "src/asset-registry"), options.platform);
+        const hit = resolveWithPlatformExtensions(join5(reactNativeRoot, "src/asset-registry"), options.platform, void 0, dirEntriesCache, cachedRealOr);
         if (hit) return hit;
       }
       if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
         const subpath = moduleName.slice("react-native/".length);
-        const hit = resolveWithPlatformExtensions(join4(reactNativeRoot, subpath), options.platform);
+        const hit = resolveWithPlatformExtensions(join5(reactNativeRoot, subpath), options.platform, void 0, dirEntriesCache, cachedRealOr);
         if (hit) {
           const rewritten2 = rewriteResolvedFile(hit);
           if (rewritten2) return rewritten2;
-          const liveRedirect2 = liveDirectionRedirects.get(realOr(hit));
+          const liveRedirect2 = liveDirectionRedirects.get(cachedRealOr(hit));
           if (liveRedirect2 && !isInsideLiveDirection(effectiveImporter)) {
             return liveRedirect2;
           }
@@ -1236,11 +1938,11 @@ function createNativeResolvePlugin(options) {
         return registerStub(maybeOptional.vendored.name, enableMessage(maybeOptional.vendored.name));
       }
       if (vendored) {
-        const target = vendored.subpath ? join4(vendoredRoot(vendored.vendored.name), vendored.subpath) : vendoredRoot(vendored.vendored.name);
-        const direct = resolveWithPlatformExtensions(target, options.platform);
+        const target = vendored.subpath ? join5(vendoredRoot(vendored.vendored.name), vendored.subpath) : vendoredRoot(vendored.vendored.name);
+        const direct = resolveWithPlatformExtensions(target, options.platform, void 0, dirEntriesCache, cachedRealOr);
         if (direct) return direct;
         const resolved2 = await this.resolve(target, effectiveImporter, { ...resolveOpts, skipSelf: true });
-        if (resolved2) return upgradeToPlatformVariant(resolved2.id, effectiveImporter, options.platform);
+        if (resolved2) return upgradeToPlatformVariant(resolved2.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       }
       if (isAssetPath(moduleName)) {
         const candidatePath = isAbsolute(moduleName) ? moduleName : effectiveImporter && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve4(dirname4(effectiveImporter), moduleName) : void 0;
@@ -1258,7 +1960,7 @@ function createNativeResolvePlugin(options) {
         if (!effectiveImporter || effectiveImporter.startsWith("\0")) {
           resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
         } else {
-          const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
+          const normImp = cachedRealOr(effectiveImporter).replaceAll("\\", "/");
           const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
           const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
           if (outsideApp && !inNodeModules) {
@@ -1283,7 +1985,7 @@ function createNativeResolvePlugin(options) {
         if (isBare) {
           for (const candidate of [`${moduleName}/`, moduleName]) {
             for (const req of [
-              ...effectiveImporter && !effectiveImporter.startsWith("\0") ? [createRequire2(effectiveImporter)] : [],
+              ...effectiveImporter && !effectiveImporter.startsWith("\0") ? [createRequire3(effectiveImporter)] : [],
               requireFromApp,
               requireFromPkg
             ]) {
@@ -1306,8 +2008,8 @@ function createNativeResolvePlugin(options) {
       if (!isFileExactCase(cleanPath, dirEntriesCache)) {
         const ext = extname2(cleanPath);
         const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
-        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache);
-        cleanPath = exactHit ?? realOr(cleanPath);
+        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache, cachedRealOr);
+        cleanPath = exactHit ?? cachedRealOr(cleanPath);
       }
       if (isAssetPath(cleanPath)) {
         const discovered = discoverAsset(cleanPath, options.root, options.platform);
@@ -1316,17 +2018,17 @@ function createNativeResolvePlugin(options) {
           return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
         }
       }
-      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache);
+      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       if (vendored === void 0) {
         const redirected = redirectVendoredNodeModule(finalPath);
         if (redirected !== void 0) {
           if (options.stubbedPackages.includes(redirected.name)) return registerStub(redirected.name);
           if (disabledLibraries.has(redirected.name)) return registerStub(redirected.name, enableMessage(redirected.name));
           if (redirected.exactFile) {
-            finalPath = upgradeToPlatformVariant(redirected.exactFile, effectiveImporter, options.platform);
+            finalPath = upgradeToPlatformVariant(redirected.exactFile, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
           } else {
             const vendorResolved = await this.resolve(redirected.rootDir, effectiveImporter, { ...resolveOpts, skipSelf: true });
-            if (vendorResolved) finalPath = upgradeToPlatformVariant(vendorResolved.id, effectiveImporter, options.platform);
+            if (vendorResolved) finalPath = upgradeToPlatformVariant(vendorResolved.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
           }
         }
       }
@@ -1335,7 +2037,7 @@ function createNativeResolvePlugin(options) {
       for (const dir of stubbedDirs) {
         if (finalPath.startsWith(dir.prefix)) return registerStub(dir.label);
       }
-      if (finalPath.endsWith("push.svelte.ts") && options.pushOff && realOr(finalPath) === pushClient) {
+      if (finalPath.endsWith("push.svelte.ts") && options.pushOff && cachedRealOr(finalPath) === pushClient) {
         return pushAbsent;
       }
       if (options.dev && finalPath.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
@@ -1343,7 +2045,7 @@ function createNativeResolvePlugin(options) {
       }
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;
-      const liveRedirect = liveDirectionRedirects.get(realOr(finalPath));
+      const liveRedirect = liveDirectionRedirects.get(cachedRealOr(finalPath));
       if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
         return liveRedirect;
       }
@@ -1352,35 +2054,38 @@ function createNativeResolvePlugin(options) {
       }
       return finalPath === resolved.id ? resolved : finalPath;
     },
-    async load(id) {
-      if (id === VIRTUAL_EMPTY) return "export default {};\n";
-      if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
-      if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
-      if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);
-      if (id === VIRTUAL_ENV_PUBLIC) return generateVirtualPublicEnv(options.publicEnv);
-      if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
-      if (id === VIRTUAL_CLASSES) {
-        if (cachedClassesCode === void 0 && options.css) {
-          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
-          cachedClassesCode = readFileSync3(built.file, "utf8");
+    load: {
+      filter: { id: /^\0expo-svelte:/ },
+      async handler(id) {
+        if (id === VIRTUAL_EMPTY) return "export default {};\n";
+        if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
+        if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
+        if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);
+        if (id === VIRTUAL_ENV_PUBLIC) return generateVirtualPublicEnv(options.publicEnv);
+        if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
+        if (id === VIRTUAL_CLASSES) {
+          if (cachedClassesCode === void 0 && options.css) {
+            const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
+            cachedClassesCode = readFileSync3(built.file, "utf8");
+          }
+          return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" };
         }
-        return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" };
-      }
-      if (id.startsWith(VIRTUAL_STUB_PREFIX)) {
-        return stubContents.get(id) ?? esmStubSource(id.slice(VIRTUAL_STUB_PREFIX.length), options.variant);
-      }
-      if (id.startsWith(VIRTUAL_ASSET_PREFIX)) {
-        const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
-        const asset = assets.get(canonical);
-        if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
-        return { code: assetModuleSource(asset), map: null, moduleType: "js" };
-      }
-      if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
-        const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
-        return { code: `export default ${JSON.stringify(readFileSync3(filePath, "utf8"))};
+        if (id.startsWith(VIRTUAL_STUB_PREFIX)) {
+          return stubContents.get(id) ?? esmStubSource(id.slice(VIRTUAL_STUB_PREFIX.length), options.variant);
+        }
+        if (id.startsWith(VIRTUAL_ASSET_PREFIX)) {
+          const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
+          const asset = assets.get(canonical);
+          if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
+          return { code: assetModuleSource(asset), map: null, moduleType: "js" };
+        }
+        if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
+          const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
+          return { code: `export default ${JSON.stringify(readFileSync3(filePath, "utf8"))};
 `, map: null, moduleType: "js" };
+        }
+        return null;
       }
-      return null;
     }
   };
   return { plugin, context };
@@ -1389,18 +2094,15 @@ function createNativeResolvePlugin(options) {
 // src/vite-native/transform.ts
 import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync6, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { createRequire as createRequire5 } from "node:module";
-import { join as join7 } from "node:path";
-import { parse as babelParse3 } from "@babel/parser";
-import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast as traverseFast3 } from "@babel/types";
+import { createRequire as createRequire6 } from "node:module";
+import { join as join8 } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
-import { transformSync as esbuildTransformSync } from "esbuild";
 
 // src/svelte-compiler.ts
 import * as nodeModule from "node:module";
 import { readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname5, join as join5 } from "node:path";
+import { basename as basename3, dirname as dirname5, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 var require2 = nodeModule.createRequire(import.meta.url);
 var compiler = null;
@@ -1408,7 +2110,7 @@ function svelteCompiler() {
   if (compiler) return compiler;
   const root = dirname5(require2.resolve("svelte/package.json"));
   acceptDirectivesIn(root);
-  compiler = require2(join5(root, "src/compiler/index.js"));
+  compiler = require2(join6(root, "src/compiler/index.js"));
   return compiler;
 }
 var VISITORS = "src/compiler/phases/2-analyze/visitors";
@@ -1433,7 +2135,7 @@ function acceptDirectives(file, source) {
 var hookedFor;
 function acceptDirectivesIn(root) {
   if (hookedFor !== void 0) return;
-  const needed = Object.keys(REFUSALS).map((file) => realpathSync2(join5(root, VISITORS, file))).filter((path) => readFileSync4(path, "utf8").includes(REFUSAL));
+  const needed = Object.keys(REFUSALS).map((file) => realpathSync2(join6(root, VISITORS, file))).filter((path) => readFileSync4(path, "utf8").includes(REFUSAL));
   if (needed.length === 0) return;
   const register = nodeModule.registerHooks;
   if (typeof register !== "function") {
@@ -1460,8 +2162,6 @@ function acceptDirectivesIn(root) {
 }
 
 // src/vite-native/rn-imports.ts
-import { parse as babelParse } from "@babel/parser";
-import { traverseFast } from "@babel/types";
 var def = (path) => ({ path, exportKind: "default" });
 var ns = (path) => ({ path, exportKind: "namespace" });
 var named = (path, exportName) => ({ path, exportKind: exportName });
@@ -1570,29 +2270,36 @@ function cjsRequireExpr(target) {
   return `${req}.${target.exportKind}`;
 }
 function rewriteImportDecl(stmt) {
-  if (stmt.source.value !== "react-native" || stmt.importKind === "type" || stmt.specifiers.length === 0) return null;
+  const source = readStringLiteral(stmt.source);
+  const specifiers = Array.isArray(stmt.specifiers) ? stmt.specifiers : [];
+  if (source !== "react-native" || stmt.importKind === "type" || specifiers.length === 0) return null;
   if (stmt.start == null || stmt.end == null) return null;
   const lines = [];
-  for (const spec of stmt.specifiers) {
+  for (const spec of specifiers) {
     if (spec.type !== "ImportSpecifier") return null;
     if (spec.importKind === "type") continue;
-    const importedName = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+    const importedName = readKeyName(spec.imported);
+    const local = spec.local;
+    if (!importedName || !local || typeof local.name !== "string") return null;
     const target = RN_SYMBOL_IMPORTS[importedName];
     if (!target) return null;
-    lines.push(esmImportLine(spec.local.name, target));
+    lines.push(esmImportLine(local.name, target));
   }
   if (lines.length === 0) return null;
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 function rewriteExportDecl(stmt) {
-  if (!stmt.source || stmt.source.value !== "react-native" || stmt.exportKind === "type" || stmt.specifiers.length === 0) return null;
+  const source = readStringLiteral(stmt.source);
+  const specifiers = Array.isArray(stmt.specifiers) ? stmt.specifiers : [];
+  if (source !== "react-native" || stmt.exportKind === "type" || specifiers.length === 0) return null;
   if (stmt.start == null || stmt.end == null) return null;
   const lines = [];
-  for (const spec of stmt.specifiers) {
+  for (const spec of specifiers) {
     if (spec.type !== "ExportSpecifier") return null;
     if (spec.exportKind === "type") continue;
-    const importedName = spec.local.name;
-    const exportedName2 = spec.exported.type === "Identifier" ? spec.exported.name : spec.exported.value;
+    const importedName = readKeyName(spec.local);
+    const exportedName2 = readKeyName(spec.exported);
+    if (!importedName || !exportedName2) return null;
     const target = RN_SYMBOL_IMPORTS[importedName];
     if (!target) return null;
     lines.push(esmReexportLine(exportedName2, target));
@@ -1601,55 +2308,52 @@ function rewriteExportDecl(stmt) {
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 function rewriteCjsDestructure(stmt) {
-  if (stmt.declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
-  const decl = stmt.declarations[0];
-  if (decl.id.type !== "ObjectPattern" || !decl.init || decl.init.type !== "CallExpression") return null;
-  const { callee, arguments: args } = decl.init;
-  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0];
-  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
-  if (decl.id.properties.length === 0) return null;
+  const declarations = Array.isArray(stmt.declarations) ? stmt.declarations : [];
+  if (declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
+  const decl = declarations[0];
+  const id = decl.id;
+  const init = decl.init;
+  if (!id || id.type !== "ObjectPattern" || !init || init.type !== "CallExpression") return null;
+  const callee = init.callee;
+  const args = Array.isArray(init.arguments) ? init.arguments : [];
+  if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  if (readStringLiteral(args[0]) !== "react-native") return null;
+  const properties = Array.isArray(id.properties) ? id.properties : [];
+  if (properties.length === 0) return null;
   const lines = [];
-  for (const prop of decl.id.properties) {
-    if (prop.type !== "ObjectProperty" || prop.computed) return null;
-    const keyName = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
-    if (!keyName || prop.value.type !== "Identifier") return null;
+  for (const prop of properties) {
+    if (!isObjectPropertyNode(prop) || prop.computed) return null;
+    const keyName = readKeyName(prop.key);
+    const value = prop.value;
+    if (!keyName || !value || value.type !== "Identifier" || typeof value.name !== "string") return null;
     const target = RN_SYMBOL_IMPORTS[keyName];
     if (!target) return null;
-    lines.push(`${stmt.kind} ${prop.value.name} = ${cjsRequireExpr(target)};`);
+    lines.push(`${String(stmt.kind)} ${value.name} = ${cjsRequireExpr(target)};`);
   }
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 function rewriteMemberRequire(expr) {
-  if (expr.computed || expr.property.type !== "Identifier") return null;
-  if (expr.object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
-  const { callee, arguments: args } = expr.object;
-  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0];
-  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
-  const target = RN_SYMBOL_IMPORTS[expr.property.name];
+  const property = expr.property;
+  const object = expr.object;
+  if (expr.computed || !property || property.type !== "Identifier" || typeof property.name !== "string") return null;
+  if (!object || object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
+  const callee = object.callee;
+  const args = Array.isArray(object.arguments) ? object.arguments : [];
+  if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  if (readStringLiteral(args[0]) !== "react-native") return null;
+  const target = RN_SYMBOL_IMPORTS[property.name];
   if (!target) return null;
   return { start: expr.start, end: expr.end, text: cjsRequireExpr(target) };
 }
 function rewriteReactNativeImports(code, id) {
   if (!code.includes("react-native")) return null;
-  let ast;
-  try {
-    ast = babelParse(code, {
-      sourceType: "unambiguous",
-      allowReturnOutsideFunction: true,
-      plugins: [
-        ...id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript"] : [],
-        "jsx",
-        "decorators-legacy",
-        "importAttributes"
-      ]
-    });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(code, id, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true
+  });
+  if (!parsed) return null;
   const replacements = [];
-  traverseFast(ast, (node) => {
+  walkAst(parsed.program, (node) => {
     if (node.type === "ImportDeclaration") {
       const rep = rewriteImportDecl(node);
       if (rep) replacements.push(rep);
@@ -1679,11 +2383,9 @@ function rewriteReactNativeImports(code, id) {
 // src/vite-native/svg-raster.ts
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync } from "node:fs";
-import { createRequire as createRequire4 } from "node:module";
-import { dirname as dirname6, join as join6 } from "node:path";
+import { createRequire as createRequire5 } from "node:module";
+import { dirname as dirname6, join as join7 } from "node:path";
 import { deflateSync } from "node:zlib";
-import { parse as babelParse2 } from "@babel/parser";
-import { traverseFast as traverseFast2 } from "@babel/types";
 var SUPPORTED_PRIMITIVES = /* @__PURE__ */ new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
 var IGNORED_META_TAGS = /* @__PURE__ */ new Set(["title", "desc", "metadata"]);
 var DEFAULT_ICON_PIXEL_SIZE = 72;
@@ -2419,35 +3121,40 @@ function normalizeLinejoin(raw) {
   return s === "miter" || s === "bevel" ? s : "round";
 }
 function extractStaticLucideNodeArray(scriptCode) {
-  let ast;
-  try {
-    ast = babelParse2(scriptCode, { sourceType: "module", plugins: ["typescript"] });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(scriptCode, "icon.ts", { lang: "ts", sourceType: "module" });
+  if (!parsed) return null;
   let found = null;
   const seenColor = {};
   const readLiteral = (node) => {
-    if (node.type === "StringLiteral") return node.value;
-    if (node.type === "NumericLiteral") return node.value;
-    if (node.type === "UnaryExpression" && node.operator === "-" && node.argument.type === "NumericLiteral") return -node.argument.value;
+    const str = readStringLiteral(node);
+    if (str !== null) return str;
+    const num = readNumericLiteral(node);
+    if (num !== null) return num;
+    if (node && node.type === "UnaryExpression" && node.operator === "-") {
+      const argNum = readNumericLiteral(node.argument);
+      if (argNum !== null) return -argNum;
+    }
     return null;
   };
-  for (const stmt of ast.program.body) {
-    if (stmt.type !== "VariableDeclaration") continue;
+  const body = Array.isArray(parsed.program.body) ? parsed.program.body : [];
+  for (const stmt of body) {
+    if (stmt.type !== "VariableDeclaration" || !Array.isArray(stmt.declarations)) continue;
     for (const decl of stmt.declarations) {
-      if (decl.id.type !== "Identifier" || decl.id.name !== "iconNode" || !decl.init || decl.init.type !== "ArrayExpression") continue;
+      const id = decl.id;
+      const init = decl.init;
+      if (!id || id.type !== "Identifier" || id.name !== "iconNode" || !init || init.type !== "ArrayExpression") continue;
+      const elements = Array.isArray(init.elements) ? init.elements : [];
       const tuples = [];
-      for (const el of decl.init.elements) {
-        if (!el || el.type !== "ArrayExpression" || el.elements.length !== 2) return null;
-        const tagNode = el.elements[0];
+      for (const el of elements) {
+        if (!el || el.type !== "ArrayExpression" || !Array.isArray(el.elements) || el.elements.length !== 2) return null;
+        const tag = readStringLiteral(el.elements[0]);
         const attrsNode = el.elements[1];
-        if (!tagNode || tagNode.type !== "StringLiteral" || !SUPPORTED_PRIMITIVES.has(tagNode.value)) return null;
-        if (!attrsNode || attrsNode.type !== "ObjectExpression") return null;
+        if (tag === null || !SUPPORTED_PRIMITIVES.has(tag)) return null;
+        if (!attrsNode || attrsNode.type !== "ObjectExpression" || !Array.isArray(attrsNode.properties)) return null;
         const attrs = {};
         for (const prop of attrsNode.properties) {
-          if (prop.type !== "ObjectProperty" || prop.computed) return null;
-          const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
+          if (!isObjectPropertyNode(prop) || prop.computed) return null;
+          const key = readKeyName(prop.key);
           const val = readLiteral(prop.value);
           if (key === null || val === null) return null;
           if (key === "style") return null;
@@ -2455,7 +3162,7 @@ function extractStaticLucideNodeArray(scriptCode) {
           if (key === "transform" && parseSvgTransform(val) === null) return null;
           attrs[key] = val;
         }
-        tuples.push([tagNode.value, attrs]);
+        tuples.push([tag, attrs]);
       }
       if (tuples.length > 0) found = tuples;
     }
@@ -2593,8 +3300,8 @@ function tryRasterizeIconComponent(code, filename, options) {
     nodes: icon.nodes
   });
   const hash2 = createHash2("sha256").update(digestInput).digest("hex").slice(0, 16);
-  const iconsDir = join6(options.cacheDir, "icons");
-  const assetPath = join6(iconsDir, `icon_${hash2}@3x.png`);
+  const iconsDir = join7(options.cacheDir, "icons");
+  const assetPath = join7(iconsDir, `icon_${hash2}@3x.png`);
   let cacheHit = false;
   if (!options.resetCache && existsSync4(assetPath)) {
     cacheHit = true;
@@ -2642,7 +3349,7 @@ function loadLucideExportMap(projectRoot) {
   if (cached !== void 0) return cached;
   let pkgDist;
   try {
-    const req = createRequire4(join6(projectRoot, "package.json"));
+    const req = createRequire5(join7(projectRoot, "package.json"));
     const mainEntry = req.resolve("@lucide/svelte");
     pkgDist = dirname6(mainEntry);
   } catch {
@@ -2652,7 +3359,7 @@ function loadLucideExportMap(projectRoot) {
   const map = /* @__PURE__ */ new Map();
   const exportRe = /export\s*\{[\s\S]*?\bdefault\s+as\s+([A-Za-z0-9_$]+)\s*\}\s*from\s*['"](?:\.\.?\/icons\/|\.\/)([a-z0-9-]+)\.(?:svelte|js)['"]/g;
   for (const rel of ["icons/index.js", "aliases/aliases.js", "aliases/prefixed.js", "aliases/suffixed.js"]) {
-    const file = join6(pkgDist, rel);
+    const file = join7(pkgDist, rel);
     if (!existsSync4(file)) continue;
     try {
       const content = readFileSync5(file, "utf8");
@@ -2676,35 +3383,25 @@ function fallbackLucideSlug(name) {
 }
 function rewriteLucideBarrelImports(code, id, projectRoot, explicitMap) {
   if (!code.includes("@lucide/svelte")) return null;
-  let ast;
-  try {
-    ast = babelParse2(code, {
-      sourceType: "module",
-      plugins: [
-        ...id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript"] : [],
-        "jsx",
-        "decorators-legacy",
-        "importAttributes"
-      ]
-    });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(code, id, { sourceType: "module", projectRoot });
+  if (!parsed) return null;
   const iconMap = explicitMap !== void 0 ? explicitMap : loadLucideExportMap(projectRoot);
   const replacements = [];
-  traverseFast2(ast, (node) => {
+  walkAst(parsed.program, (node) => {
     if (node.type !== "ImportDeclaration") return;
-    const stmt = node;
-    const src = stmt.source.value;
+    const src = readStringLiteral(node.source);
     if (src !== "@lucide/svelte" && src !== "@lucide/svelte/icons") return;
-    if (stmt.importKind === "type" || stmt.specifiers.length === 0 || stmt.start == null || stmt.end == null) return;
+    const specifiers = Array.isArray(node.specifiers) ? node.specifiers : [];
+    if (node.importKind === "type" || specifiers.length === 0 || node.start == null || node.end == null) return;
     const rewrittenLines = [];
     const remainingSpecs = [];
-    for (const spec of stmt.specifiers) {
+    for (const spec of specifiers) {
       if (spec.type !== "ImportSpecifier") return;
       if (spec.importKind === "type") continue;
-      const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
-      const local = spec.local.name;
+      const imported = readKeyName(spec.imported);
+      const localNode = spec.local;
+      const local = localNode && typeof localNode.name === "string" ? localNode.name : null;
+      if (!imported || !local) return;
       const slug = iconMap ? iconMap.get(imported) ?? null : fallbackLucideSlug(imported);
       if (slug) {
         rewrittenLines.push(`import ${local} from ${JSON.stringify(`@lucide/svelte/icons/${slug}`)};`);
@@ -2716,7 +3413,7 @@ function rewriteLucideBarrelImports(code, id, projectRoot, explicitMap) {
     if (remainingSpecs.length > 0) {
       rewrittenLines.push(`import { ${remainingSpecs.join(", ")} } from ${JSON.stringify(src)};`);
     }
-    replacements.push({ start: stmt.start, end: stmt.end, text: rewrittenLines.join("\n") });
+    replacements.push({ start: node.start, end: node.end, text: rewrittenLines.join("\n") });
   });
   if (replacements.length === 0) return null;
   replacements.sort((a, b) => b.start - a.start);
@@ -2728,160 +3425,16 @@ function rewriteLucideBarrelImports(code, id, projectRoot, explicitMap) {
 }
 
 // src/vite-native/transform.ts
-var require3 = createRequire5(import.meta.url);
+var require3 = createRequire6(import.meta.url);
 var WORKLET_TRIGGER_RE = /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
 var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 var CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 var ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
-var LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
-var LEXICAL_DECL_RE = /\b(?:let|const)\b/;
-var CLOSURE_RE = /=>|\bfunction\b/;
 var HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\b(?:for|while|do)\b/;
 var SVELTE_OR_SPECIAL_ID_RE = /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
-function needsLoopBlockScoping(code) {
-  if (!LOOP_KEYWORD_RE.test(code) || !LEXICAL_DECL_RE.test(code) || !CLOSURE_RE.test(code)) return false;
-  const len = code.length;
-  const isIdent = (c) => c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 95 || c === 36;
-  const skipWsAndComments = (pos) => {
-    let p = pos;
-    while (p < len) {
-      const c = code.charCodeAt(p);
-      if (c === 32 || c === 9 || c === 10 || c === 13) {
-        p++;
-        continue;
-      }
-      if (c === 47 && code.charCodeAt(p + 1) === 47) {
-        p += 2;
-        while (p < len && code.charCodeAt(p) !== 10) p++;
-        continue;
-      }
-      if (c === 47 && code.charCodeAt(p + 1) === 42) {
-        p += 2;
-        while (p + 1 < len && !(code.charCodeAt(p) === 42 && code.charCodeAt(p + 1) === 47)) p++;
-        p += 2;
-        continue;
-      }
-      break;
-    }
-    return p;
-  };
-  const skipString = (pos) => {
-    const q = code.charCodeAt(pos);
-    let p = pos + 1;
-    while (p < len) {
-      const c = code.charCodeAt(p);
-      if (c === 92) {
-        p += 2;
-        continue;
-      }
-      if (c === q) return p + 1;
-      p++;
-    }
-    return len;
-  };
-  const skipBalanced = (pos, open, close) => {
-    let p = pos + 1;
-    let depth = 1;
-    while (p < len && depth > 0) {
-      const c = code.charCodeAt(p);
-      if (c === 34 || c === 39 || c === 96) {
-        p = skipString(p);
-        continue;
-      }
-      if (c === 47 && (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42)) {
-        p = skipWsAndComments(p);
-        continue;
-      }
-      if (c === open) depth++;
-      else if (c === close) depth--;
-      p++;
-    }
-    return p;
-  };
-  const scanLoopEnd = (bodyStart) => {
-    const p = skipWsAndComments(bodyStart);
-    if (p >= len) return len;
-    if (code.charCodeAt(p) === 123) return skipBalanced(p, 123, 125);
-    let q = p;
-    let paren = 0;
-    let brace = 0;
-    while (q < len) {
-      const c = code.charCodeAt(q);
-      if (c === 34 || c === 39 || c === 96) {
-        q = skipString(q);
-        continue;
-      }
-      if (c === 47 && (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42)) {
-        q = skipWsAndComments(q);
-        continue;
-      }
-      if (c === 40) paren++;
-      else if (c === 41 && paren > 0) paren--;
-      else if (c === 123) brace++;
-      else if (c === 125) {
-        if (brace > 0) brace--;
-        else return q;
-      } else if (c === 59 && paren === 0 && brace === 0) {
-        return q + 1;
-      }
-      q++;
-    }
-    return len;
-  };
-  let i = 0;
-  while (i < len) {
-    const c = code.charCodeAt(i);
-    if (c === 34 || c === 39 || c === 96) {
-      i = skipString(i);
-      continue;
-    }
-    if (c === 47 && (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42)) {
-      i = skipWsAndComments(i);
-      continue;
-    }
-    const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
-    if (!isIdent(prev) && prev !== 46) {
-      let kwLen = 0;
-      let hasHeader = false;
-      if (c === 102 && code.startsWith("for", i) && !isIdent(code.charCodeAt(i + 3))) {
-        kwLen = 3;
-        hasHeader = true;
-      } else if (c === 119 && code.startsWith("while", i) && !isIdent(code.charCodeAt(i + 5))) {
-        kwLen = 5;
-        hasHeader = true;
-      } else if (c === 100 && code.startsWith("do", i) && !isIdent(code.charCodeAt(i + 2))) {
-        kwLen = 2;
-        hasHeader = false;
-      }
-      if (kwLen > 0) {
-        let p = skipWsAndComments(i + kwLen);
-        if (kwLen === 3 && code.startsWith("await", p) && !isIdent(code.charCodeAt(p + 5))) {
-          p = skipWsAndComments(p + 5);
-        }
-        let bodyStart = p;
-        let headerSlice = "";
-        if (hasHeader) {
-          if (code.charCodeAt(p) !== 40) {
-            i += kwLen;
-            continue;
-          }
-          const headerEnd = skipBalanced(p, 40, 41);
-          headerSlice = code.slice(p, headerEnd);
-          bodyStart = headerEnd;
-        }
-        const bodyEnd = scanLoopEnd(bodyStart);
-        const bodySlice = code.slice(bodyStart, bodyEnd);
-        if ((LEXICAL_DECL_RE.test(headerSlice) || LEXICAL_DECL_RE.test(bodySlice)) && CLOSURE_RE.test(bodySlice)) {
-          return true;
-        }
-        i = i + kwLen;
-        continue;
-      }
-    }
-    i++;
-  }
-  return false;
+function needsLoopBlockScoping(code, filename = "module.js") {
+  return needsLoopBlockScopingAst(code, filename);
 }
 function isFlowFile(id, code) {
   const normalized = id.replaceAll("\\", "/");
@@ -2896,13 +3449,13 @@ var cachedWorkletsPluginPath;
 var cachedWorkletsPluginHash;
 function workletsPluginInfo() {
   if (!cachedWorkletsPluginPath || !cachedWorkletsPluginHash) {
-    cachedWorkletsPluginPath = join7(vendoredRoot("react-native-worklets"), "plugin/index.js");
+    cachedWorkletsPluginPath = join8(vendoredRoot("react-native-worklets"), "plugin/index.js");
     cachedWorkletsPluginHash = createHash3("sha256").update(readFileSync6(cachedWorkletsPluginPath)).digest("hex").slice(0, 16);
   }
   return { path: cachedWorkletsPluginPath, hash: cachedWorkletsPluginHash };
 }
 function createBabelPluginResolver(projectRoot) {
-  const req = createRequire5(join7(projectRoot, "package.json"));
+  const req = createRequire6(join8(projectRoot, "package.json"));
   return (name) => {
     try {
       return req.resolve(name);
@@ -2935,13 +3488,13 @@ function loadBabelTransformSync(projectRoot) {
   if (cached) return cached;
   const tryLoad = (anchor) => {
     try {
-      const mod = createRequire5(anchor)("@babel/core");
+      const mod = createRequire6(anchor)("@babel/core");
       return mod.transformSync;
     } catch {
       return void 0;
     }
   };
-  const fn = tryLoad(join7(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
+  const fn = tryLoad(join8(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
   if (!fn) throw new Error("expo-svelte: `@babel/core` is required for Flow/Worklets/Hermes native transforms");
   babelCache.set(projectRoot, fn);
   return fn;
@@ -2967,9 +3520,38 @@ function sha256Short(...parts) {
   }
   return h.digest("hex").slice(0, 32);
 }
+var cachedSvelteFingerprint;
+function svelteCompilerFingerprint() {
+  if (cachedSvelteFingerprint !== void 0) return cachedSvelteFingerprint;
+  const h = createHash3("sha256");
+  try {
+    const compiler2 = svelteCompiler();
+    h.update(`svelte:${compiler2.VERSION ?? "unknown"}\0`);
+  } catch {
+  }
+  const watched = [
+    "lower.ts",
+    "lower-html.ts",
+    "compile-options.ts",
+    "css/scoped.ts",
+    "css/convert.ts",
+    "css/properties.ts",
+    "css/table.ts",
+    "css/values.ts"
+  ];
+  for (const rel of watched) {
+    try {
+      const st = statSync2(join8(sourceDirectory, rel));
+      h.update(`${rel}:${st.size}:${Math.trunc(st.mtimeMs)}\0`);
+    } catch {
+    }
+  }
+  cachedSvelteFingerprint = h.digest("hex").slice(0, 16);
+  return cachedSvelteFingerprint;
+}
 function readDiskCache(dir, key, reset) {
   if (reset) return void 0;
-  const file = join7(dir, `${key}.json`);
+  const file = join8(dir, `${key}.json`);
   if (!existsSync5(file)) return void 0;
   try {
     return JSON.parse(readFileSync6(file, "utf8"));
@@ -2980,7 +3562,7 @@ function readDiskCache(dir, key, reset) {
 function writeDiskCache(dir, key, entry) {
   try {
     mkdirSync3(dir, { recursive: true });
-    writeFileSync2(join7(dir, `${key}.json`), JSON.stringify(entry));
+    writeFileSync2(join8(dir, `${key}.json`), JSON.stringify(entry));
   } catch {
   }
 }
@@ -2990,16 +3572,56 @@ function composeMaps(maps) {
   if (present.length === 1) return present[0];
   return remapping(present.slice().reverse(), () => null);
 }
+var WORKLET_FN_TYPES = /* @__PURE__ */ new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod"
+]);
+function hasWorkletDirective(block) {
+  if (Array.isArray(block.directives)) {
+    for (const d of block.directives) {
+      const val = d?.value;
+      if (val && val.value === "worklet") return true;
+    }
+  }
+  if (Array.isArray(block.body)) {
+    for (const stmt of block.body) {
+      if (stmt?.type !== "ExpressionStatement") break;
+      if (stmt.directive === "worklet") return true;
+      const expr = stmt.expression;
+      if (expr && (expr.type === "Literal" || expr.type === "StringLiteral") && expr.value === "worklet") return true;
+      if (!stmt.directive) break;
+    }
+  }
+  return false;
+}
 function assertWorkletsReadNoState(filename, code, runes, rawSource = "", appRunes = true) {
   if (!/["']worklet["']/.test(code)) return;
+  const parsed = parseAstSync(code, filename.endsWith(".svelte") ? `${filename}.js` : filename, {
+    lang: "js",
+    sourceType: "module"
+  });
+  if (!parsed) return;
   const state = /* @__PURE__ */ new Set();
   let reached = false;
-  traverseFast3(babelParse3(code, { sourceType: "module" }), (node) => {
-    if (!isFunction(node) || !isBlockStatement(node.body) || !node.body.directives.some((d) => d.value.value === "worklet")) return;
-    traverseFast3(node.body, (inner) => {
-      if (isMemberExpression(inner) && isIdentifier(inner.object, { name: "$" })) reached = true;
-      if (isCallExpression(inner) && isMemberExpression(inner.callee) && isIdentifier(inner.callee.object, { name: "$" }) && isIdentifier(inner.arguments[0])) {
-        state.add(inner.arguments[0].name);
+  walkAst(parsed.program, (node) => {
+    if (!WORKLET_FN_TYPES.has(node.type)) return;
+    const body = node.body;
+    if (!body || body.type !== "BlockStatement" || !hasWorkletDirective(body)) return;
+    walkAst(body, (inner) => {
+      if (inner.type === "MemberExpression") {
+        const obj = inner.object;
+        if (obj && obj.type === "Identifier" && obj.name === "$") reached = true;
+      }
+      if (inner.type === "CallExpression") {
+        const callee = inner.callee;
+        const calleeObj = callee?.type === "MemberExpression" ? callee.object : void 0;
+        const firstArg = Array.isArray(inner.arguments) ? inner.arguments[0] : void 0;
+        if (calleeObj && calleeObj.type === "Identifier" && calleeObj.name === "$" && firstArg && firstArg.type === "Identifier" && typeof firstArg.name === "string") {
+          state.add(firstArg.name);
+        }
       }
     });
   });
@@ -3038,10 +3660,11 @@ ${frame}` : header;
   });
 }
 function createNativeTransformPlugins(options) {
-  const flowCacheDir = join7(options.cacheDir, "flow");
-  const codegenCacheDir = join7(options.cacheDir, "codegen");
-  const workletsCacheDir = join7(options.cacheDir, "worklets");
-  const hermesCompatCacheDir = join7(options.cacheDir, "hermes-compat");
+  const flowCacheDir = join8(options.cacheDir, "flow");
+  const codegenCacheDir = join8(options.cacheDir, "codegen");
+  const svelteCacheDir = join8(options.cacheDir, "svelte");
+  const workletsCacheDir = join8(options.cacheDir, "worklets");
+  const hermesCompatCacheDir = join8(options.cacheDir, "hermes-compat");
   const stats = {
     flowFiles: 0,
     flowCacheHits: 0,
@@ -3071,15 +3694,9 @@ function createNativeTransformPlugins(options) {
   const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
   const stripTsIfNeeded = (id, code) => {
     if (!/\.tsx?$/.test(id) || strippedIds.has(id)) return { code };
-    const stripped = esbuildTransformSync(code, {
-      loader: id.endsWith(".tsx") ? "tsx" : "ts",
-      jsx: "preserve",
-      target: "es2022",
-      sourcemap: "external",
-      sourcefile: id
-    });
+    const stripped = stripTypeScriptFast(id, code, options.root);
     strippedIds.add(id);
-    return { code: stripped.code, map: stripped.map };
+    return stripped;
   };
   const codegenPlugin = rnCodegenPlugin ? {
     name: "expo-svelte:transform-codegen",
@@ -3152,7 +3769,7 @@ function createNativeTransformPlugins(options) {
   let cachedPrefixMtime = -1;
   const readPrefixCss = () => {
     if (!options.css) return void 0;
-    const entry = join7(options.root, options.css);
+    const entry = join8(options.root, options.css);
     if (!existsSync5(entry)) return void 0;
     try {
       const mtime = statSync2(entry).mtimeMs;
@@ -3213,13 +3830,39 @@ function createNativeTransformPlugins(options) {
             }
           }
           const effectiveLowerPackages = options.rasterizeSvgPackages.length > 0 ? [...options.lowerPackages, ...options.rasterizeSvgPackages] : options.lowerPackages;
+          const useHtml = lowersHtml(id, effectiveLowerPackages);
+          const prefixCss = !rasterized && svelteSource.includes("<style") ? readPrefixCss() : void 0;
+          const svelteKey = sha256Short(
+            "svelte-v1",
+            svelteCompilerFingerprint(),
+            options.dev ? "dev" : "prod",
+            options.runes ? "r1" : "r0",
+            options.async ? "a1" : "a0",
+            useHtml ? "h1" : "h0",
+            options.htmlImage ? "i1" : "i0",
+            options.continuousCorners ? "c1" : "c0",
+            rasterized ? "rast" : "norm",
+            prefixCss ?? "",
+            id,
+            svelteSource
+          );
+          const cached = readDiskCache(svelteCacheDir, svelteKey, options.resetCache);
+          if (cached) {
+            if (options.dev && cached.warnings) {
+              for (const msg of cached.warnings) console.warn(msg);
+            }
+            strippedIds.add(id);
+            return { code: cached.code, map: cached.map, moduleType: "js" };
+          }
+          const warnings = [];
           const lowering = rasterized ? { code: svelteSource, original: (line, column) => ({ line, column }) } : lowerWithMap(svelteSource, {
             filename: id,
-            html: lowersHtml(id, effectiveLowerPackages),
+            html: useHtml,
             htmlImage: options.htmlImage,
-            prefixCss: svelteSource.includes("<style") ? readPrefixCss() : void 0,
+            prefixCss,
             continuousCorners: options.continuousCorners,
             warn: (msg) => {
+              warnings.push(msg);
               if (options.dev) console.warn(msg);
             }
           });
@@ -3229,29 +3872,46 @@ function createNativeTransformPlugins(options) {
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, lowering.original);
           }
-          if (compiled.css?.code.trim() && options.dev) {
-            console.warn(`${id}: unhandled <style> block left over after lowering (dropped on native)`);
+          if (compiled.css?.code.trim()) {
+            const msg = `${id}: unhandled <style> block left over after lowering (dropped on native)`;
+            warnings.push(msg);
+            if (options.dev) console.warn(msg);
           }
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
           if (compiled.js.map) maps.push(compiled.js.map);
+          const composedMap = composeMaps(maps);
+          writeDiskCache(svelteCacheDir, svelteKey, {
+            code,
+            map: composedMap,
+            ...warnings.length > 0 ? { warnings } : {}
+          });
           strippedIds.add(id);
-          return { code, map: composeMaps(maps), moduleType: "js" };
+          return { code, map: composedMap, moduleType: "js" };
         }
         if (/\.svelte\.[jt]s$/.test(id)) {
           stats.svelteFiles++;
+          const modKey = sha256Short(
+            "svelte-mod-v1",
+            svelteCompilerFingerprint(),
+            options.dev ? "dev" : "prod",
+            options.async ? "a1" : "a0",
+            id,
+            code
+          );
+          const cached = readDiskCache(svelteCacheDir, modKey, options.resetCache);
+          if (cached) {
+            strippedIds.add(id);
+            return { code: cached.code, map: cached.map, moduleType: "js" };
+          }
           let typeMap;
           if (id.endsWith(".ts")) {
-            const stripped = esbuildTransformSync(code, {
-              loader: "ts",
-              jsx: "preserve",
-              target: "es2022",
-              sourcemap: "external",
-              sourcefile: id
-            });
+            const stripped = stripTypeScriptFast(id, code, options.root);
             code = stripped.code;
-            maps.push(stripped.map);
-            typeMap = new TraceMap(stripped.map);
+            if (stripped.map) {
+              maps.push(stripped.map);
+              typeMap = new TraceMap(stripped.map);
+            }
           }
           let compiled;
           try {
@@ -3266,8 +3926,10 @@ function createNativeTransformPlugins(options) {
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, true);
           if (compiled.js.map) maps.push(compiled.js.map);
+          const composedMap = composeMaps(maps);
+          writeDiskCache(svelteCacheDir, modKey, { code, map: composedMap });
           strippedIds.add(id);
-          return { code, map: composeMaps(maps), moduleType: "js" };
+          return { code, map: composedMap, moduleType: "js" };
         }
         return changed ? { code, map: composeMaps(maps) } : null;
       }
@@ -3318,18 +3980,19 @@ function createNativeTransformPlugins(options) {
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         stats.workletFiles++;
+        const wp = workletsPluginInfo();
+        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const key = sha256Short("worklets-v2", wp.hash, options.dev ? "dev" : "prod", alreadyStripped, id, rawCode);
+        const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
+        if (hit) {
+          stats.workletCacheHits++;
+          strippedIds.add(id);
+          return { code: hit.code, map: hit.map };
+        }
         const maps = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
         if (tsStep.map) maps.push(tsStep.map);
         const code = tsStep.code;
-        const wp = workletsPluginInfo();
-        const key = sha256Short("worklets-v1", wp.hash, options.dev ? "dev" : "prod", id, code);
-        const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
-        if (hit) {
-          stats.workletCacheHits++;
-          maps.push(hit.map);
-          return { code: hit.code, map: composeMaps(maps) };
-        }
         const prevNodeEnv = process.env.NODE_ENV;
         process.env.NODE_ENV = options.dev ? "development" : "production";
         try {
@@ -3342,10 +4005,11 @@ function createNativeTransformPlugins(options) {
             plugins: [[wp.path, { disableInlineStylesWarning: true }]]
           });
           if (result?.code == null) throw new Error(`expo-svelte: Worklets Babel transform returned null output for ${id}`);
-          const entry = { code: result.code, map: result.map ?? null };
+          maps.push(result.map ?? null);
+          const composed = composeMaps(maps);
+          const entry = { code: result.code, map: composed };
           writeDiskCache(workletsCacheDir, key, entry);
-          maps.push(entry.map);
-          return { code: entry.code, map: composeMaps(maps) };
+          return { code: entry.code, map: entry.map };
         } finally {
           if (prevNodeEnv === void 0) Reflect.deleteProperty(process.env, "NODE_ENV");
           else process.env.NODE_ENV = prevNodeEnv;
@@ -3363,28 +4027,43 @@ function createNativeTransformPlugins(options) {
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
-        const doBlockScoping = needsLoopBlockScoping(rawCode);
+        const doBlockScoping = needsLoopBlockScoping(rawCode, id);
         if (!doAsyncGen && !doBlockScoping) return null;
+        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}`;
+        const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
+        const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
+        if (hit) {
+          if (doAsyncGen) stats.asyncGenFiles++;
+          if (doBlockScoping) {
+            stats.blockScopingFiles++;
+            stats.blockScopingCacheHits++;
+          }
+          strippedIds.add(id);
+          return { code: hit.code, map: hit.map };
+        }
+        if (doAsyncGen && !doBlockScoping) {
+          const oxcOut = lowerAsyncGeneratorsOxc(id, rawCode, options.root);
+          if (oxcOut) {
+            stats.asyncGenFiles++;
+            strippedIds.add(id);
+            const entry2 = { code: oxcOut.code, map: oxcOut.map };
+            writeDiskCache(hermesCompatCacheDir, key, entry2);
+            return { code: entry2.code, map: entry2.map };
+          }
+        }
         const maps = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
         if (tsStep.map) maps.push(tsStep.map);
         const code = tsStep.code;
         if (!code.trim()) return { code, map: composeMaps(maps) };
         const runAsyncGen = ASYNC_GENERATOR_RE.test(code);
-        const runBlockScoping = needsLoopBlockScoping(code);
+        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id);
         if (!runAsyncGen && !runBlockScoping) {
           return maps.length > 0 ? { code, map: composeMaps(maps) } : null;
         }
         if (runAsyncGen) stats.asyncGenFiles++;
         if (runBlockScoping) stats.blockScopingFiles++;
-        const mode = `${runAsyncGen ? "ag" : ""}${runBlockScoping ? "bs" : ""}`;
-        const key = sha256Short("hermes-compat-v1", mode, id, code);
-        const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
-        if (hit) {
-          if (runBlockScoping) stats.blockScopingCacheHits++;
-          maps.push(hit.map);
-          return { code: hit.code, map: composeMaps(maps) };
-        }
         const plugins2 = [];
         if (runAsyncGen) plugins2.push(asyncGenPlugin);
         if (runBlockScoping) plugins2.push(blockScopingPlugin);
@@ -3397,10 +4076,11 @@ function createNativeTransformPlugins(options) {
           plugins: plugins2
         });
         if (result?.code == null) throw new Error(`expo-svelte: Hermes compatibility transform returned null output for ${id}`);
-        const entry = { code: result.code, map: result.map ?? null };
+        maps.push(result.map ?? null);
+        const composed = composeMaps(maps);
+        const entry = { code: result.code, map: composed };
         writeDiskCache(hermesCompatCacheDir, key, entry);
-        maps.push(entry.map);
-        return { code: entry.code, map: composeMaps(maps) };
+        return { code: entry.code, map: entry.map };
       }
     }
   };

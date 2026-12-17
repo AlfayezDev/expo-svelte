@@ -14,16 +14,16 @@ import {
   patchCopyPropsForHermes,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-6HHJZB3H.js";
+} from "./chunk-YSAFMUIF.js";
 import "./chunk-GKEXAJPV.js";
-import "./chunk-TLVXHDIZ.js";
+import "./chunk-ZEMOETTP.js";
 import "./chunk-W4VUWICT.js";
 import {
   platformExtensions
 } from "./chunk-BPAS5ZQT.js";
-import "./chunk-GV77XFN2.js";
-import "./chunk-TAHCMR5L.js";
-import "./chunk-M52FZQHB.js";
+import "./chunk-BQWXB75E.js";
+import "./chunk-N65U2T45.js";
+import "./chunk-U33AQFPB.js";
 import "./chunk-N4LYWA6A.js";
 import "./chunk-G2WOYHQL.js";
 import "./chunk-MWM7LIBP.js";
@@ -269,11 +269,28 @@ var NativeDevBundler = class {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.load;
       if (!hook) continue;
+      const filter = typeof hook === "function" ? void 0 : hook.filter;
+      if (filter?.id) {
+        if (filter.id instanceof RegExp) {
+          if (!filter.id.test(id)) continue;
+        } else if (typeof filter.id === "object") {
+          const idObj = filter.id;
+          if (idObj.include && !idObj.include.test(id)) continue;
+          if (idObj.exclude?.some((re) => re.test(id))) continue;
+        }
+      }
       const handler = typeof hook === "function" ? hook : hook.handler;
       const out = await handler.call({}, id);
       if (typeof out === "string") return out;
       if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
         return out.code;
+      }
+    }
+    if (id.startsWith("\0")) {
+      const builtIn = await this.env.pluginContainer.load(id);
+      if (typeof builtIn === "string") return builtIn;
+      if (builtIn && typeof builtIn === "object" && "code" in builtIn && typeof builtIn.code === "string") {
+        return builtIn.code;
       }
     }
     return null;

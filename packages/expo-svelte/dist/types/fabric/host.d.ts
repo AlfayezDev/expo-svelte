@@ -1,5 +1,6 @@
 import type { Adoption } from "../hmr-state.js";
 import { type Component } from "./deps-svelte.js";
+import { type HostResizeListener, type HostResizeRect } from "../resize-observer.js";
 /** A style whose values are all numbers, strings and booleans: none can be a shared value, and no key is an animation or transition. */
 export declare function plainStyle(style: unknown): boolean;
 /**
@@ -16,6 +17,21 @@ export declare function mayAnimate(attributes: Record<string, unknown>): boolean
  */
 export declare const BULK_ANIMATED_NODES = 8;
 import { NativeNode } from "../renderer.js";
+/** Synchronous line metrics returned by RN-next `<Text>` `getTextLayout()`. */
+export type TextLayoutLine = {
+    readonly text: string;
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+    readonly ascender: number;
+    readonly descender: number;
+    readonly capHeight: number;
+    readonly xHeight: number;
+};
+export type TextLayoutMetrics = {
+    readonly lines: readonly TextLayoutLine[];
+};
 /** What a `ref` attribute on a host element receives. */
 export type HostHandle = {
     readonly tag: number;
@@ -44,6 +60,8 @@ export type HostHandle = {
     measureLayout?(relativeTo: unknown, onSuccess: (x: number, y: number, width: number, height: number) => void, onFail?: () => void): void;
     getBoundingClientRect?(): DOMRectReadOnly;
     unstable_getBoundingClientRect?(): DOMRectReadOnly;
+    /** Synchronous text layout metrics on RN-next `<Text>` hosts; returns `undefined` on RN versions without `getTextLayout`. */
+    getTextLayout?(): TextLayoutMetrics | undefined;
     dispatchCommand(name: string, args?: unknown[]): void;
     /**
      * Where the element is in the document: the index among the siblings at each level, from the root down. Two positions compare as the
@@ -66,18 +84,35 @@ export type HostHandle = {
     setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
 };
+/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots (#173). */
+export type StartupChromePlaceholder = {
+    /** `"top"` anchors `yDp` below the top safe-area inset (and header); `"bottom"` anchors `yDp` above the bottom safe-area inset (and tab bar). Default `"top"`. */
+    anchor?: "top" | "bottom";
+    xDp: number;
+    yDp: number;
+    widthDp: number;
+    heightDp: number;
+    radiusDp?: number;
+    color: string | number;
+};
 /** Compact native first-frame chrome manifest painted while Hermes boots on the next cold start. */
 export type StartupChromeManifest = {
     bgColor?: string | number;
     headerBg?: string | number;
     headerTextColor?: string | number;
+    headerBorderColor?: string | number;
     headerHeightDp?: number;
     headerTitle?: string;
     tabBg?: string | number;
+    tabBorderColor?: string | number;
+    tabActiveColor?: string | number;
+    tabInactiveColor?: string | number;
     tabCount?: number;
     activeTab?: number;
     tabHeightDp?: number;
     isRtl?: boolean;
+    /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1 (#173). */
+    placeholders?: readonly StartupChromePlaceholder[];
 };
 /** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */
 export declare function encodeStartupChrome(manifest: StartupChromeManifest | null): string | null;
@@ -125,6 +160,16 @@ export declare function fabricStats(): {
  * Nodes created here are never committed; they are released when garbage collected.
  */
 export declare function microbench(count?: number): Record<string, number> | null;
+/**
+ * `ref` for a Fabric element: the shadow node handle is read at call time, so it is always the latest committed clone. The handle is given when the element is made (`earlyRef`),
+ * before there is a view: what is asked of it until then (`focus()` in `onMount`, a measurement) waits, in order, and is done as soon as the view is on the screen.
+ */
+export type { HostResizeRect };
+/**
+ * Subscribes a `ResizeObserver` callback directly to a `HostHandle` (or `NativeNode`) layout stream with zero
+ * overhead on unobserved views. Returns an unsubscribe function.
+ */
+export declare function observeHostResize(target: unknown, listener: HostResizeListener): () => void;
 /** Commits every pending change in one Fabric transaction per root. */
 export declare function flush(): void;
 /** Mounts a Svelte component as the content of a Fabric surface and returns the component's exports. */

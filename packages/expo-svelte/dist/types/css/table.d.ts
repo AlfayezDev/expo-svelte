@@ -35,8 +35,36 @@ export type CssVarTable = {
         dark?: Record<string, CssVarValue>;
     }>;
 };
-/** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword/keyframe ref), a list, or an easing descriptor. */
-export type StyleValue = KeyframePropValue | KeyframeMap | readonly (KeyframePropValue | KeyframeMap)[];
+/** One entry in a React Native `filter` array (`processFilter.js` / `Filter.h`). */
+export type DropShadowFilter = {
+    readonly offsetX: number;
+    readonly offsetY: number;
+    readonly standardDeviation?: number;
+    readonly color?: string;
+};
+export type FilterEntry = {
+    readonly blur: number;
+} | {
+    readonly brightness: number;
+} | {
+    readonly contrast: number;
+} | {
+    readonly grayscale: number;
+} | {
+    readonly hueRotate: number;
+} | {
+    readonly invert: number;
+} | {
+    readonly opacity: number;
+} | {
+    readonly saturate: number;
+} | {
+    readonly sepia: number;
+} | {
+    readonly dropShadow: DropShadowFilter;
+};
+/** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword/keyframe ref), a list, filter entry, or an easing descriptor. */
+export type StyleValue = KeyframePropValue | KeyframeMap | FilterEntry | DropShadowFilter | readonly (KeyframePropValue | KeyframeMap | FilterEntry | DropShadowFilter)[];
 /** A value only the device knows: an inset of the safe area, a share of the window, a physical hairline multiple, a linear sum of device terms, or a min/max/clamp tree. */
 export type DynamicValue = {
     inset: "top" | "right" | "bottom" | "left";
@@ -113,6 +141,8 @@ export type ClassRule = {
 export declare const TRANSFORM_KEYS: readonly ["transform:translateX", "transform:translateY", "transform:rotate", "transform:rotateX", "transform:rotateY", "transform:scaleX", "transform:scaleY"];
 /** Internal Tailwind v4 ring composition slots merged alongside `boxShadow` in `css/runtime.ts`. */
 export declare const RING_KEYS: readonly ["ring:width", "ring:color", "ring:inset", "ring:offsetWidth", "ring:offsetColor"];
+/** Internal Tailwind v4 CSS `filter` composition slots merged into React Native's `filter` array in `css/runtime.ts`. */
+export declare const FILTER_KEYS: readonly ["filter:blur", "filter:brightness", "filter:contrast", "filter:grayscale", "filter:hueRotate", "filter:invert", "filter:opacity", "filter:saturate", "filter:sepia", "filter:dropShadow", "filter:dropShadowColor"];
 export type ClassTable = {
     version: 1;
     /** By class name as written in markup (`p-4`, `md:p-10`, `bg-sky-500/50`, `card`): unescaped. */

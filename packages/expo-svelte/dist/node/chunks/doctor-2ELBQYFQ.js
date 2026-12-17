@@ -732,6 +732,63 @@ function storePath(context, name) {
     fix: "if the \"=\" is in the project's own path, move the project; if it is in the name of a folder of a virtual store that is not node_modules/.pnpm (pnpm's virtualStoreDir), pnpm's virtualStoreDirMaxLength cuts the name before it (`virtualStoreDirMaxLength: 60`, as `pnpm exec expo-svelte init` writes it)"
   }];
 }
+var REQUIRED_ADAPTIVE_FLAGS = [
+  "keyboard",
+  "keyboardHidden",
+  "orientation",
+  "screenLayout",
+  "screenSize",
+  "smallestScreenSize",
+  "uiMode",
+  "density"
+];
+function androidAdaptive(context, name) {
+  if (!targetsAndroid(context.appRoot)) return [];
+  const checks = [];
+  const config = appJson(context.appRoot, name);
+  const optedOut = config?.plugin?.androidAdaptiveConfigChanges === false;
+  if (config && config.expo.orientation === "portrait") {
+    checks.push({
+      group: "build integration",
+      status: "unknown",
+      message: `${config.file} sets orientation: "portrait", which Android API 37+ ignores on tablets, foldables, and split-screen windows (Google Play Tier 3 adaptive quality)`,
+      fix: `set orientation: "default" in ${config.file} (or ensure responsive layouts handle resize via windowSize)`
+    });
+  }
+  const manifestPath = join3(context.appRoot, "android/app/src/main/AndroidManifest.xml");
+  if (!existsSync(manifestPath)) return checks;
+  let xml;
+  try {
+    xml = readFileSync2(manifestPath, "utf8");
+  } catch {
+    return checks;
+  }
+  const activities = [...xml.matchAll(/<activity\b([\s\S]*?)(?:\/>|>)/g)].map((match) => match[1] ?? "");
+  const mainAttrs = activities.find((attrs) => /android:name\s*=\s*"(?:\.[^"]*\.)?MainActivity"/.test(attrs)) ?? activities[0];
+  if (!mainAttrs) return checks;
+  const configChanges = mainAttrs.match(/android:configChanges\s*=\s*"([^"]*)"/)?.[1] ?? "";
+  const present = new Set(configChanges.split("|").map((part) => part.trim()).filter(Boolean));
+  const missing = REQUIRED_ADAPTIVE_FLAGS.filter((flag) => !present.has(flag));
+  const nonResizable = /android:resizeableActivity\s*=\s*"false"/.test(mainAttrs);
+  if (missing.length > 0 || nonResizable) {
+    const reasons = [];
+    if (missing.length > 0) reasons.push(`missing android:configChanges flags: ${missing.join(", ")}`);
+    if (nonResizable) reasons.push(`sets android:resizeableActivity="false"`);
+    checks.push({
+      group: "build integration",
+      status: optedOut ? "skip" : "fail",
+      message: `android/app/src/main/AndroidManifest.xml MainActivity ${reasons.join(" and ")} (folding or resizing on Android API 36/37 will recreate the Activity)`,
+      fix: optedOut ? `remove androidAdaptiveConfigChanges: false or add ${missing.join("|")} to MainActivity` : "run `npx expo prebuild` so the expo-svelte plugin writes adaptive configChanges defaults"
+    });
+  } else {
+    checks.push({
+      group: "build integration",
+      status: "pass",
+      message: "android/app/src/main/AndroidManifest.xml has Tier 3 adaptive configChanges flags"
+    });
+  }
+  return checks;
+}
 function runChecks(context) {
   const own = readJson(join3(context.packageRoot, "package.json")) ?? {};
   const name = text2(own.name) ?? "expo-svelte";
@@ -751,6 +808,7 @@ function runChecks(context) {
     ...patches(context, name, optional),
     library(context, name, text2(own.version) ?? "?", appPackage),
     ...integration(context, name),
+    ...androidAdaptive(context, name),
     ...storePath(context, name),
     ...pushChecks(context, { name, version: text2(own.version) ?? "?" }, appPackage)
   ];

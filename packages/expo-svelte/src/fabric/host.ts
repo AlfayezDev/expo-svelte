@@ -27,6 +27,7 @@ import { inheritedStyle, textStyleOf, type TextStyle } from "./text-inherit.ts";
 import { detectFirstStrongDir, inlineBidiPrefix, normalizeHtmlDir, paragraphBidiPrefix, PDI, type HtmlDir } from "./bidi.ts";
 import { resolveFontForText } from "./font-stack.ts";
 import { getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme-state.ts";
+import { registerHostResizeObserver, type HostResizeListener, type HostResizeRect } from "../resize-observer.ts";
 import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "./html-flow.ts";
 // The animation layer (Reanimated + worklets, ≈ 90 ms of bundle evaluation and a second Hermes runtime on a mid-range
 // phone) loads on the first node that needs it; a plain first screen boots without it.
@@ -848,8 +849,7 @@ const handlePrototype = Object.create(Object.prototype) as object;
  * `ref` for a Fabric element: the shadow node handle is read at call time, so it is always the latest committed clone. The handle is given when the element is made (`earlyRef`),
  * before there is a view: what is asked of it until then (`focus()` in `onMount`, a measurement) waits, in order, and is done as soon as the view is on the screen.
  */
-export type HostResizeRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
-type HostResizeListener = (rect: HostResizeRect) => void;
+export type { HostResizeRect };
 const handleTargets = new WeakMap<object, { current: State; node: NativeNode | null }>();
 const resizeSubscribers = new Map<State, Set<HostResizeListener>>();
 
@@ -885,6 +885,7 @@ export function observeHostResize(target: unknown, listener: HostResizeListener)
     if (currentSet.size === 0) resizeSubscribers.delete(current);
   };
 }
+registerHostResizeObserver(observeHostResize);
 
 function handleFor(current: State, node: NativeNode | null = null): HostHandle {
   const later = (operation: () => void): void => {
