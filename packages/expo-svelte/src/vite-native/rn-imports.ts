@@ -7,8 +7,7 @@
  * known named imports/destructuring directly to React Native's deep subpath modules lets Rolldown
  * bundle only the symbols used without a manual package allowlist.
  */
-import { parse as babelParse } from "@babel/parser";
-import { traverseFast, type ExportNamedDeclaration, type ImportDeclaration, type MemberExpression, type Node, type VariableDeclaration } from "@babel/types";
+import { isObjectPropertyNode, parseAstSync, readKeyName, readStringLiteral, walkAst, type AstNode } from "./oxc.ts";
 
 export type RnSymbolTarget = {
   readonly path: string;
@@ -140,31 +139,38 @@ function cjsRequireExpr(target: RnSymbolTarget): string {
   return `${req}.${target.exportKind}`;
 }
 
-function rewriteImportDecl(stmt: ImportDeclaration): Replacement | null {
-  if (stmt.source.value !== "react-native" || stmt.importKind === "type" || stmt.specifiers.length === 0) return null;
+function rewriteImportDecl(stmt: AstNode): Replacement | null {
+  const source = readStringLiteral(stmt.source as AstNode | undefined);
+  const specifiers = Array.isArray(stmt.specifiers) ? (stmt.specifiers as AstNode[]) : [];
+  if (source !== "react-native" || stmt.importKind === "type" || specifiers.length === 0) return null;
   if (stmt.start == null || stmt.end == null) return null;
   const lines: string[] = [];
-  for (const spec of stmt.specifiers) {
+  for (const spec of specifiers) {
     if (spec.type !== "ImportSpecifier") return null; // default or namespace import stays on full barrel
     if (spec.importKind === "type") continue;
-    const importedName = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+    const importedName = readKeyName(spec.imported as AstNode | undefined);
+    const local = spec.local as AstNode | undefined;
+    if (!importedName || !local || typeof local.name !== "string") return null;
     const target = RN_SYMBOL_IMPORTS[importedName];
     if (!target) return null;
-    lines.push(esmImportLine(spec.local.name, target));
+    lines.push(esmImportLine(local.name, target));
   }
   if (lines.length === 0) return null;
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteExportDecl(stmt: ExportNamedDeclaration): Replacement | null {
-  if (!stmt.source || stmt.source.value !== "react-native" || stmt.exportKind === "type" || stmt.specifiers.length === 0) return null;
+function rewriteExportDecl(stmt: AstNode): Replacement | null {
+  const source = readStringLiteral(stmt.source as AstNode | undefined);
+  const specifiers = Array.isArray(stmt.specifiers) ? (stmt.specifiers as AstNode[]) : [];
+  if (source !== "react-native" || stmt.exportKind === "type" || specifiers.length === 0) return null;
   if (stmt.start == null || stmt.end == null) return null;
   const lines: string[] = [];
-  for (const spec of stmt.specifiers) {
+  for (const spec of specifiers) {
     if (spec.type !== "ExportSpecifier") return null;
     if (spec.exportKind === "type") continue;
-    const importedName = spec.local.name;
-    const exportedName = spec.exported.type === "Identifier" ? spec.exported.name : spec.exported.value;
+    const importedName = readKeyName(spec.local as AstNode | undefined);
+    const exportedName = readKeyName(spec.exported as AstNode | undefined);
+    if (!importedName || !exportedName) return null;
     const target = RN_SYMBOL_IMPORTS[importedName];
     if (!target) return null;
     lines.push(esmReexportLine(exportedName, target));
@@ -173,36 +179,43 @@ function rewriteExportDecl(stmt: ExportNamedDeclaration): Replacement | null {
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteCjsDestructure(stmt: VariableDeclaration): Replacement | null {
-  if (stmt.declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
-  const decl = stmt.declarations[0];
-  if (decl.id.type !== "ObjectPattern" || !decl.init || decl.init.type !== "CallExpression") return null;
-  const { callee, arguments: args } = decl.init;
-  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0];
-  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
-  if (decl.id.properties.length === 0) return null;
+function rewriteCjsDestructure(stmt: AstNode): Replacement | null {
+  const declarations = Array.isArray(stmt.declarations) ? (stmt.declarations as AstNode[]) : [];
+  if (declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
+  const decl = declarations[0];
+  const id = decl.id as AstNode | undefined;
+  const init = decl.init as AstNode | undefined;
+  if (!id || id.type !== "ObjectPattern" || !init || init.type !== "CallExpression") return null;
+  const callee = init.callee as AstNode | undefined;
+  const args = Array.isArray(init.arguments) ? (init.arguments as AstNode[]) : [];
+  if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  if (readStringLiteral(args[0]) !== "react-native") return null;
+  const properties = Array.isArray(id.properties) ? (id.properties as AstNode[]) : [];
+  if (properties.length === 0) return null;
 
   const lines: string[] = [];
-  for (const prop of decl.id.properties) {
-    if (prop.type !== "ObjectProperty" || prop.computed) return null;
-    const keyName = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
-    if (!keyName || prop.value.type !== "Identifier") return null;
+  for (const prop of properties) {
+    if (!isObjectPropertyNode(prop) || prop.computed) return null;
+    const keyName = readKeyName(prop.key as AstNode | undefined);
+    const value = prop.value as AstNode | undefined;
+    if (!keyName || !value || value.type !== "Identifier" || typeof value.name !== "string") return null;
     const target = RN_SYMBOL_IMPORTS[keyName];
     if (!target) return null;
-    lines.push(`${stmt.kind} ${prop.value.name} = ${cjsRequireExpr(target)};`);
+    lines.push(`${String(stmt.kind)} ${value.name} = ${cjsRequireExpr(target)};`);
   }
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteMemberRequire(expr: MemberExpression): Replacement | null {
-  if (expr.computed || expr.property.type !== "Identifier") return null;
-  if (expr.object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
-  const { callee, arguments: args } = expr.object;
-  if (callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
-  const firstArg = args[0];
-  if (firstArg.type !== "StringLiteral" || firstArg.value !== "react-native") return null;
-  const target = RN_SYMBOL_IMPORTS[expr.property.name];
+function rewriteMemberRequire(expr: AstNode): Replacement | null {
+  const property = expr.property as AstNode | undefined;
+  const object = expr.object as AstNode | undefined;
+  if (expr.computed || !property || property.type !== "Identifier" || typeof property.name !== "string") return null;
+  if (!object || object.type !== "CallExpression" || expr.start == null || expr.end == null) return null;
+  const callee = object.callee as AstNode | undefined;
+  const args = Array.isArray(object.arguments) ? (object.arguments as AstNode[]) : [];
+  if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
+  if (readStringLiteral(args[0]) !== "react-native") return null;
+  const target = RN_SYMBOL_IMPORTS[property.name];
   if (!target) return null;
   return { start: expr.start, end: expr.end, text: cjsRequireExpr(target) };
 }
@@ -216,24 +229,14 @@ function rewriteMemberRequire(expr: MemberExpression): Replacement | null {
  */
 export function rewriteReactNativeImports(code: string, id: string): string | null {
   if (!code.includes("react-native")) return null;
-  let ast;
-  try {
-    ast = babelParse(code, {
-      sourceType: "unambiguous",
-      allowReturnOutsideFunction: true,
-      plugins: [
-        ...(id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript" as const] : []),
-        "jsx",
-        "decorators-legacy",
-        "importAttributes",
-      ],
-    });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(code, id, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+  });
+  if (!parsed) return null;
 
   const replacements: Replacement[] = [];
-  traverseFast(ast, (node: Node) => {
+  walkAst(parsed.program, (node) => {
     if (node.type === "ImportDeclaration") {
       const rep = rewriteImportDecl(node);
       if (rep) replacements.push(rep);

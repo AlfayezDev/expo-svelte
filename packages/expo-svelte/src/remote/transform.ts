@@ -11,8 +11,8 @@
  * `prerender` imported from `$app/server`, which is how every remote function is written.
  */
 import { dirname, join, relative, resolve } from "node:path";
-import { parse } from "@babel/parser";
 import { sourceDirectory } from "../package-root.ts";
+import { offsetToLineCol, parseAstSync, readStringLiteral } from "../vite-native/oxc.ts";
 import { findKitRoot, kitRoot } from "./kit.ts";
 
 export { kitRoot } from "./kit.ts";
@@ -68,7 +68,11 @@ const FUNCTIONS = new Set(["query", "command", "form", "prerender"]);
 const WRAPPERS = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression", "ParenthesizedExpression"]);
 
 const unwrap = (node: Node): Node => (WRAPPERS.has(node.type) ? unwrap(node.expression) : node);
-const propertyName = (member: Node): string | undefined => (!member.computed && member.property.type === "Identifier" ? member.property.name : member.computed && member.property.type === "StringLiteral" ? member.property.value : undefined);
+const propertyName = (member: Node): string | undefined => {
+  if (!member.computed && member.property.type === "Identifier") return member.property.name;
+  if (member.computed) return readStringLiteral(member.property) ?? undefined;
+  return undefined;
+};
 const exportedName = (node: Node): string => (node.type === "Identifier" ? node.name : String(node.value));
 
 /**
@@ -120,13 +124,16 @@ function kindOf(expression: Node, imports: ReturnType<typeof serverImports>): Re
  */
 export function remoteExports(source: string, filename: string): RemoteExport[] {
   const typescript = /\.[cm]?tsx?$/.test(filename);
-  let ast: { program: Node };
+  let program: Node;
   try {
-    ast = parse(source, { sourceType: "module", plugins: typescript ? ["typescript"] : [] }) as unknown as { program: Node };
+    const parsed = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true });
+    if (!parsed) throw new Error("empty AST");
+    program = parsed.program as Node;
   } catch (error) {
     throw new RemoteModuleError(filename, `cannot be parsed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const { program } = ast;
+  const withLoc = (node: Node): Node =>
+    node.loc || typeof node.start !== "number" ? node : { ...node, loc: { start: offsetToLineCol(source, node.start) } };
   const imports = serverImports(program);
   const declared = new Map<string, Node>();
   for (const statement of program.body as Node[]) {
@@ -135,23 +142,23 @@ export function remoteExports(source: string, filename: string): RemoteExport[] 
   const found: RemoteExport[] = [];
   const add = (name: string, expression: Node | undefined, at: Node) => {
     const kind = expression && kindOf(expression, imports);
-    if (!kind) throw new RemoteModuleError(filename, `\`${name}\` is exported from a remote module but is not the result of a call to \`query\`, \`query.batch\`, \`query.live\`, \`command\`, \`form\` or \`prerender\` imported from "$app/server". All exports from this file must be remote functions, and Metro finds them in the source, so create them in the export itself (\`export const ${name} = query(...)\`).`, at);
+    if (!kind) throw new RemoteModuleError(filename, `\`${name}\` is exported from a remote module but is not the result of a call to \`query\`, \`query.batch\`, \`query.live\`, \`command\`, \`form\` or \`prerender\` imported from "$app/server". All exports from this file must be remote functions, and Metro finds them in the source, so create them in the export itself (\`export const ${name} = query(...)\`).`, withLoc(at));
     found.push({ name, kind });
   };
   for (const statement of program.body as Node[]) {
-    if (statement.type === "ExportDefaultDeclaration") throw new RemoteModuleError(filename, "Cannot export `default` from a remote module: use named exports instead", statement);
+    if (statement.type === "ExportDefaultDeclaration") throw new RemoteModuleError(filename, "Cannot export `default` from a remote module: use named exports instead", withLoc(statement));
     if (statement.type === "ExportAllDeclaration") {
       if (statement.exportKind === "type") continue;
-      throw new RemoteModuleError(filename, "`export *` cannot be used in a remote module: the exports are found in the source of this file", statement);
+      throw new RemoteModuleError(filename, "`export *` cannot be used in a remote module: the exports are found in the source of this file", withLoc(statement));
     }
     if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue;
-    if (statement.source) throw new RemoteModuleError(filename, "A remote module cannot re-export from another module: the exports are found in the source of this file", statement);
+    if (statement.source) throw new RemoteModuleError(filename, "A remote module cannot re-export from another module: the exports are found in the source of this file", withLoc(statement));
     const declaration = statement.declaration as Node | null | undefined;
     if (declaration) {
       if (declaration.type === "TSTypeAliasDeclaration" || declaration.type === "TSInterfaceDeclaration") continue;
-      if (declaration.type !== "VariableDeclaration") throw new RemoteModuleError(filename, `\`${declaration.id?.name ?? "default"}\` exported from a remote module is invalid: all exports from this file must be remote functions`, declaration);
+      if (declaration.type !== "VariableDeclaration") throw new RemoteModuleError(filename, `\`${declaration.id?.name ?? "default"}\` exported from a remote module is invalid: all exports from this file must be remote functions`, withLoc(declaration));
       for (const declarator of declaration.declarations as Node[]) {
-        if (declarator.id.type !== "Identifier") throw new RemoteModuleError(filename, "A remote module cannot export a destructured declaration: each export is one remote function", declarator);
+        if (declarator.id.type !== "Identifier") throw new RemoteModuleError(filename, "A remote module cannot export a destructured declaration: each export is one remote function", withLoc(declarator));
         add(declarator.id.name, declarator.init, declarator);
       }
       continue;

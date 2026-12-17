@@ -51,25 +51,43 @@ const isFile = (p: string): boolean => {
   }
 };
 
+type DirEntryKind = "file" | "link" | "other";
+type DirCache = Map<string, Map<string, DirEntryKind> | null>;
+
 /**
  * Verifies a candidate path is a file whose basename matches the exact on-disk filename case.
  * Prevents macOS APFS / Windows NTFS case-insensitive `stat()` from resolving `./text` (meant for `text.ts`)
- * onto a capitalized sibling `Text.svelte` component.
+ * onto a capitalized sibling `Text.svelte` component, while avoiding redundant `statSync` syscalls on missing files.
  */
-function isFileExactCase(filePath: string, dirCache?: Map<string, Set<string> | null>): boolean {
-  if (!isFile(filePath)) return false;
+function isFileExactCase(filePath: string, dirCache?: DirCache): boolean {
   const dir = dirname(filePath);
   const name = basename(filePath);
-  let entries = dirCache?.get(dir);
-  if (entries === undefined) {
-    try {
-      entries = new Set(readdirSync(dir));
-    } catch {
-      entries = null;
+  if (dirCache) {
+    let entries = dirCache.get(dir);
+    if (entries === undefined) {
+      try {
+        const map = new Map<string, DirEntryKind>();
+        for (const dirent of readdirSync(dir, { withFileTypes: true })) {
+          map.set(dirent.name, dirent.isFile() ? "file" : dirent.isSymbolicLink() ? "link" : "other");
+        }
+        entries = map;
+      } catch {
+        entries = null;
+      }
+      dirCache.set(dir, entries);
     }
-    dirCache?.set(dir, entries);
+    if (entries === null) return false;
+    const kind = entries.get(name);
+    if (kind === undefined || kind === "other") return false;
+    if (kind === "file") return true;
+    return isFile(filePath);
   }
-  return entries ? entries.has(name) : true;
+  if (!isFile(filePath)) return false;
+  try {
+    return readdirSync(dir).includes(name);
+  } catch {
+    return true;
+  }
 }
 
 /** Returns only the platform-specific extensions (`.<platform>.*` then `.native.*`), excluding generic fallbacks. */
@@ -83,12 +101,13 @@ export function resolveWithPlatformExtensions(
   basePath: string,
   platform: NativePlatform,
   importer?: string,
-  dirCache?: Map<string, Set<string> | null>,
+  dirCache?: DirCache,
+  realPathOf: (p: string) => string = realOr,
 ): string | undefined {
   const exts = platformExtensions(platform);
   const platExts = platformSpecificExtensions(platform);
-  const importerReal = importer ? realOr(importer) : "";
-  const isOk = (candidate: string) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realOr(candidate));
+  const importerReal = importer ? realPathOf(importer) : "";
+  const isOk = (candidate: string) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realPathOf(candidate));
   const { stem, ext } = splitCompoundExt(basePath);
   if (ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js") {
     // Explicit `.svelte` / `.svelte.ts` / `.svelte.js` specifiers stay inside the Svelte family so an unrelated sibling `foo.native.ts`
@@ -158,13 +177,14 @@ function upgradeToPlatformVariant(
   filePath: string,
   importer: string | undefined,
   platform: NativePlatform,
-  dirCache?: Map<string, Set<string> | null>,
+  dirCache?: DirCache,
+  realPathOf: (p: string) => string = realOr,
 ): string {
   const { stem, ext } = splitCompoundExt(filePath);
   if (!ext || isAssetPath(filePath)) return filePath;
   if (stem.endsWith(`.${platform}`) || stem.endsWith(".native")) return filePath;
-  const importerReal = importer ? realOr(importer) : "";
-  const isDistinct = (candidate: string) => isFileExactCase(candidate, dirCache) && importerReal !== realOr(candidate);
+  const importerReal = importer ? realPathOf(importer) : "";
+  const isDistinct = (candidate: string) => isFileExactCase(candidate, dirCache) && importerReal !== realPathOf(candidate);
 
   const platExts = platformSpecificExtensions(platform);
   const svelteOnly = ext === ".svelte" || ext === ".svelte.ts" || ext === ".svelte.js";
@@ -481,12 +501,22 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     return pickExportTarget(svelteRoot, svelteExports[sub], ["browser", "import", "default", "require"]);
   };
 
-  const dirEntriesCache = new Map<string, Set<string> | null>();
+  const dirEntriesCache: DirCache = new Map();
+  const realPathCache = new Map<string, string>();
+  const cachedRealOr = (p: string): string => {
+    let hit = realPathCache.get(p);
+    if (hit === undefined) {
+      hit = realOr(p);
+      realPathCache.set(p, hit);
+    }
+    return hit;
+  };
   const context: NativeResolverContext = {
     assets,
     invalidateVirtuals() {
       cachedClassesCode = undefined;
       dirEntriesCache.clear();
+      realPathCache.clear();
     },
   };
 
@@ -605,16 +635,16 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       // Direct React Native deep paths (`react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`):
       // resolve with platform extensions first and avoid RN 0.89 private `exports` fallback warnings.
       if (moduleName === "react-native/asset-registry") {
-        const hit = resolveWithPlatformExtensions(join(reactNativeRoot, "src/asset-registry"), options.platform);
+        const hit = resolveWithPlatformExtensions(join(reactNativeRoot, "src/asset-registry"), options.platform, undefined, dirEntriesCache, cachedRealOr);
         if (hit) return hit;
       }
       if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
         const subpath = moduleName.slice("react-native/".length);
-        const hit = resolveWithPlatformExtensions(join(reactNativeRoot, subpath), options.platform);
+        const hit = resolveWithPlatformExtensions(join(reactNativeRoot, subpath), options.platform, undefined, dirEntriesCache, cachedRealOr);
         if (hit) {
           const rewritten = rewriteResolvedFile(hit);
           if (rewritten) return rewritten;
-          const liveRedirect = liveDirectionRedirects.get(realOr(hit));
+          const liveRedirect = liveDirectionRedirects.get(cachedRealOr(hit));
           if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
             return liveRedirect;
           }
@@ -632,11 +662,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         const target = vendored.subpath
           ? join(vendoredRoot(vendored.vendored.name), vendored.subpath)
           : vendoredRoot(vendored.vendored.name);
-        const direct = resolveWithPlatformExtensions(target, options.platform);
+        const direct = resolveWithPlatformExtensions(target, options.platform, undefined, dirEntriesCache, cachedRealOr);
         if (direct) return direct;
         // Let Rolldown resolve package.json main/exports inside vendor/<name>.
         const resolved = await this.resolve(target, effectiveImporter, { ...resolveOpts, skipSelf: true });
-        if (resolved) return upgradeToPlatformVariant(resolved.id, effectiveImporter, options.platform);
+        if (resolved) return upgradeToPlatformVariant(resolved.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       }
 
       // Static assets (including `@2x`/`@3x`-only assets where the 1x file does not exist).
@@ -664,7 +694,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
         if (!effectiveImporter || effectiveImporter.startsWith("\0")) {
           resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
         } else {
-          const normImp = realOr(effectiveImporter).replaceAll("\\", "/");
+          const normImp = cachedRealOr(effectiveImporter).replaceAll("\\", "/");
           const outsideApp = !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
           const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
           if (outsideApp && !inNodeModules) {
@@ -724,8 +754,8 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (!isFileExactCase(cleanPath, dirEntriesCache)) {
         const ext = extname(cleanPath);
         const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
-        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache);
-        cleanPath = exactHit ?? realOr(cleanPath);
+        const exactHit = resolveWithPlatformExtensions(stem, options.platform, effectiveImporter, dirEntriesCache, cachedRealOr);
+        cleanPath = exactHit ?? cachedRealOr(cleanPath);
       }
 
       // Asset reached via package export or alias (e.g. `expo-image` / workspace asset import).
@@ -738,7 +768,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
 
       // Upgrade to `.android.*` / `.ios.*` / `.native.*` sibling when package.json `exports` pointed at base `.js`.
-      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache);
+      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
 
       // Redirect any `node_modules/<vendored>` reached via browser/react-native field rewrites back to `vendor/`.
       if (vendored === undefined) {
@@ -747,10 +777,10 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
           if (options.stubbedPackages.includes(redirected.name)) return registerStub(redirected.name);
           if (disabledLibraries.has(redirected.name)) return registerStub(redirected.name, enableMessage(redirected.name));
           if (redirected.exactFile) {
-            finalPath = upgradeToPlatformVariant(redirected.exactFile, effectiveImporter, options.platform);
+            finalPath = upgradeToPlatformVariant(redirected.exactFile, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
           } else {
             const vendorResolved = await this.resolve(redirected.rootDir, effectiveImporter, { ...resolveOpts, skipSelf: true });
-            if (vendorResolved) finalPath = upgradeToPlatformVariant(vendorResolved.id, effectiveImporter, options.platform);
+            if (vendorResolved) finalPath = upgradeToPlatformVariant(vendorResolved.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
           }
         }
       }
@@ -763,7 +793,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
 
       // Push off for this platform -> swap `push.svelte.ts` for `push/absent.ts`.
-      if (finalPath.endsWith("push.svelte.ts") && options.pushOff && realOr(finalPath) === pushClient) {
+      if (finalPath.endsWith("push.svelte.ts") && options.pushOff && cachedRealOr(finalPath) === pushClient) {
         return pushAbsent;
       }
 
@@ -775,7 +805,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (rewritten) return rewritten;
 
       // Live-direction shims (I18nManager / Modal), skipped when importer is inside the shim package itself.
-      const liveRedirect = liveDirectionRedirects.get(realOr(finalPath));
+      const liveRedirect = liveDirectionRedirects.get(cachedRealOr(finalPath));
       if (liveRedirect && !isInsideLiveDirection(effectiveImporter)) {
         return liveRedirect;
       }
@@ -788,34 +818,37 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       return finalPath === resolved.id ? resolved : finalPath;
     },
 
-    async load(id) {
-      if (id === VIRTUAL_EMPTY) return "export default {};\n";
-      if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
-      if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
-      if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);
-      if (id === VIRTUAL_ENV_PUBLIC) return generateVirtualPublicEnv(options.publicEnv);
-      if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
-      if (id === VIRTUAL_CLASSES) {
-        if (cachedClassesCode === undefined && options.css) {
-          const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
-          cachedClassesCode = readFileSync(built.file, "utf8");
+    load: {
+      filter: { id: /^\0expo-svelte:/ },
+      async handler(id) {
+        if (id === VIRTUAL_EMPTY) return "export default {};\n";
+        if (id === VIRTUAL_ENTRY) return generateVirtualEntry(options);
+        if (id === VIRTUAL_ROUTES) return generateVirtualRoutes(options);
+        if (id === VIRTUAL_HOOKS) return generateVirtualHooks(options);
+        if (id === VIRTUAL_ENV_PUBLIC) return generateVirtualPublicEnv(options.publicEnv);
+        if (id === VIRTUAL_EXPO_CRYPTO) return expoCryptoShimSource();
+        if (id === VIRTUAL_CLASSES) {
+          if (cachedClassesCode === undefined && options.css) {
+            const built = await buildClasses({ root: options.root, css: options.css, variant: options.variant, includeUnsupported: options.dev, continuousCorners: options.continuousCorners });
+            cachedClassesCode = readFileSync(built.file, "utf8");
+          }
+          return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" as const } as never;
         }
-        return { code: cachedClassesCode ?? "export const classes = {};\n", map: null, moduleType: "ts" as const } as never;
-      }
-      if (id.startsWith(VIRTUAL_STUB_PREFIX)) {
-        return stubContents.get(id) ?? esmStubSource(id.slice(VIRTUAL_STUB_PREFIX.length), options.variant);
-      }
-      if (id.startsWith(VIRTUAL_ASSET_PREFIX)) {
-        const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
-        const asset = assets.get(canonical);
-        if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
-        return { code: assetModuleSource(asset), map: null, moduleType: "js" as const } as never;
-      }
-      if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
-        const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
-        return { code: `export default ${JSON.stringify(readFileSync(filePath, "utf8"))};\n`, map: null, moduleType: "js" as const } as never;
-      }
-      return null;
+        if (id.startsWith(VIRTUAL_STUB_PREFIX)) {
+          return stubContents.get(id) ?? esmStubSource(id.slice(VIRTUAL_STUB_PREFIX.length), options.variant);
+        }
+        if (id.startsWith(VIRTUAL_ASSET_PREFIX)) {
+          const canonical = id.slice(VIRTUAL_ASSET_PREFIX.length);
+          const asset = assets.get(canonical);
+          if (!asset) throw new Error(`expo-svelte: missing discovered asset for ${canonical}`);
+          return { code: assetModuleSource(asset), map: null, moduleType: "js" as const } as never;
+        }
+        if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
+          const filePath = id.slice(VIRTUAL_RAW_PREFIX.length);
+          return { code: `export default ${JSON.stringify(readFileSync(filePath, "utf8"))};\n`, map: null, moduleType: "js" as const } as never;
+        }
+        return null;
+      },
     },
   };
 

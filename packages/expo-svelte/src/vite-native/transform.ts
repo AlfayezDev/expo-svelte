@@ -13,20 +13,26 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { TransformOptions as BabelTransformOptions, BabelFileResult } from "@babel/core";
-import { parse as babelParse } from "@babel/parser";
-import { isBlockStatement, isCallExpression, isFunction, isIdentifier, isMemberExpression, traverseFast } from "@babel/types";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
-import { transformSync as esbuildTransformSync } from "esbuild";
 import type { Plugin } from "vite";
 import { componentOptions, lowersHtml, matchesPackage, moduleOptions } from "../compile-options.ts";
 import { lowerWithMap } from "../lower.ts";
 import { isLiteOrigin } from "../native-resolution.ts";
+import { sourceDirectory } from "../package-root.ts";
 import { isRemoteModule, kitGlobalsImport, kitRoot, transformRemoteModule } from "../remote/transform.ts";
 import { assertCustomRenderer } from "../svelte-build.ts";
 import { svelteCompiler } from "../svelte-compiler.ts";
 import { vendoredRoot } from "../vendored.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
+import {
+  lowerAsyncGeneratorsOxc,
+  needsLoopBlockScopingAst,
+  parseAstSync,
+  stripTypeScriptFast,
+  walkAst,
+  type AstNode,
+} from "./oxc.ts";
 import { rewriteReactNativeImports } from "./rn-imports.ts";
 import { rewriteLucideBarrelImports, tryRasterizeIconComponent } from "./svg-raster.ts";
 
@@ -45,149 +51,18 @@ const FLOW_LINE_DECL_RE =
   /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 const CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 const ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
-const LOOP_KEYWORD_RE = /\b(?:for|while|do)\b/;
-const LEXICAL_DECL_RE = /\b(?:let|const)\b/;
-const CLOSURE_RE = /=>|\bfunction\b/;
 const HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\b(?:for|while|do)\b/;
 const SVELTE_OR_SPECIAL_ID_RE =
   /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
 
 /**
- * Linear-scan detector for loop-scoped `let`/`const` captured by a closure inside that loop
+ * Exact Oxc AST detector for loop-scoped `let`/`const` captured by a closure inside that loop
  * (the case where Hermes without `-Xes6-block-scoping` shares one slot across iterations).
- *
- * Skips comments and strings, returning `true` only when a loop header or body declares
- * `let`/`const` and its body contains a `=>` or `function` closure.
+ * Rejects files without loops/lexical bindings/closures via fast regex pre-filter, then checks
+ * true lexical capture in Rust Oxc (~6x faster than Babel, eliminating ~47% false positives).
  */
-export function needsLoopBlockScoping(code: string): boolean {
-  if (!LOOP_KEYWORD_RE.test(code) || !LEXICAL_DECL_RE.test(code) || !CLOSURE_RE.test(code)) return false;
-  const len = code.length;
-  const isIdent = (c: number) =>
-    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
-  const skipWsAndComments = (pos: number): number => {
-    let p = pos;
-    while (p < len) {
-      const c = code.charCodeAt(p);
-      if (c === 32 || c === 9 || c === 10 || c === 13) { p++; continue; }
-      if (c === 47 && code.charCodeAt(p + 1) === 47) {
-        p += 2;
-        while (p < len && code.charCodeAt(p) !== 10) p++;
-        continue;
-      }
-      if (c === 47 && code.charCodeAt(p + 1) === 42) {
-        p += 2;
-        while (p + 1 < len && !(code.charCodeAt(p) === 42 && code.charCodeAt(p + 1) === 47)) p++;
-        p += 2;
-        continue;
-      }
-      break;
-    }
-    return p;
-  };
-  const skipString = (pos: number): number => {
-    const q = code.charCodeAt(pos);
-    let p = pos + 1;
-    while (p < len) {
-      const c = code.charCodeAt(p);
-      if (c === 92) { p += 2; continue; }
-      if (c === q) return p + 1;
-      p++;
-    }
-    return len;
-  };
-  const skipBalanced = (pos: number, open: number, close: number): number => {
-    let p = pos + 1;
-    let depth = 1;
-    while (p < len && depth > 0) {
-      const c = code.charCodeAt(p);
-      if (c === 34 || c === 39 || c === 96) { p = skipString(p); continue; }
-      if (c === 47 && (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42)) {
-        p = skipWsAndComments(p);
-        continue;
-      }
-      if (c === open) depth++;
-      else if (c === close) depth--;
-      p++;
-    }
-    return p;
-  };
-  const scanLoopEnd = (bodyStart: number): number => {
-    const p = skipWsAndComments(bodyStart);
-    if (p >= len) return len;
-    if (code.charCodeAt(p) === 123 /* { */) return skipBalanced(p, 123, 125);
-    // Single-statement loop body: scan to terminating `;` or newline at paren/brace depth 0.
-    let q = p;
-    let paren = 0;
-    let brace = 0;
-    while (q < len) {
-      const c = code.charCodeAt(q);
-      if (c === 34 || c === 39 || c === 96) { q = skipString(q); continue; }
-      if (c === 47 && (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42)) {
-        q = skipWsAndComments(q);
-        continue;
-      }
-      if (c === 40) paren++;
-      else if (c === 41 && paren > 0) paren--;
-      else if (c === 123) brace++;
-      else if (c === 125) {
-        if (brace > 0) brace--;
-        else return q;
-      } else if (c === 59 /* ; */ && paren === 0 && brace === 0) {
-        return q + 1;
-      }
-      q++;
-    }
-    return len;
-  };
-
-  let i = 0;
-  while (i < len) {
-    const c = code.charCodeAt(i);
-    if (c === 34 || c === 39 || c === 96) { i = skipString(i); continue; }
-    if (c === 47 && (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42)) {
-      i = skipWsAndComments(i);
-      continue;
-    }
-    const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
-    if (!isIdent(prev) && prev !== 46) {
-      let kwLen = 0;
-      let hasHeader = false;
-      if (c === 102 /* f */ && code.startsWith("for", i) && !isIdent(code.charCodeAt(i + 3))) {
-        kwLen = 3;
-        hasHeader = true;
-      } else if (c === 119 /* w */ && code.startsWith("while", i) && !isIdent(code.charCodeAt(i + 5))) {
-        kwLen = 5;
-        hasHeader = true;
-      } else if (c === 100 /* d */ && code.startsWith("do", i) && !isIdent(code.charCodeAt(i + 2))) {
-        kwLen = 2;
-        hasHeader = false;
-      }
-      if (kwLen > 0) {
-        let p = skipWsAndComments(i + kwLen);
-        // Handle `for await (...)`
-        if (kwLen === 3 && code.startsWith("await", p) && !isIdent(code.charCodeAt(p + 5))) {
-          p = skipWsAndComments(p + 5);
-        }
-        let bodyStart = p;
-        let headerSlice = "";
-        if (hasHeader) {
-          if (code.charCodeAt(p) !== 40 /* ( */) { i += kwLen; continue; }
-          const headerEnd = skipBalanced(p, 40, 41);
-          headerSlice = code.slice(p, headerEnd);
-          bodyStart = headerEnd;
-        }
-        const bodyEnd = scanLoopEnd(bodyStart);
-        const bodySlice = code.slice(bodyStart, bodyEnd);
-        if ((LEXICAL_DECL_RE.test(headerSlice) || LEXICAL_DECL_RE.test(bodySlice)) && CLOSURE_RE.test(bodySlice)) {
-          return true;
-        }
-        i = i + kwLen;
-        continue;
-      }
-    }
-    i++;
-  }
-  return false;
+export function needsLoopBlockScoping(code: string, filename = "module.js"): boolean {
+  return needsLoopBlockScopingAst(code, filename);
 }
 
 /** Detects Flow-typed JS files (with or without `@flow` pragma) that Oxc/Rolldown cannot parse directly. */
@@ -290,7 +165,35 @@ function sha256Short(...parts: string[]): string {
   return h.digest("hex").slice(0, 32);
 }
 
-type CachedTransform = { code: string; map: SourceMapInput | null };
+let cachedSvelteFingerprint: string | undefined;
+function svelteCompilerFingerprint(): string {
+  if (cachedSvelteFingerprint !== undefined) return cachedSvelteFingerprint;
+  const h = createHash("sha256");
+  try {
+    const compiler = svelteCompiler() as { VERSION?: string };
+    h.update(`svelte:${compiler.VERSION ?? "unknown"}\0`);
+  } catch { /* ignore */ }
+  const watched = [
+    "lower.ts",
+    "lower-html.ts",
+    "compile-options.ts",
+    "css/scoped.ts",
+    "css/convert.ts",
+    "css/properties.ts",
+    "css/table.ts",
+    "css/values.ts",
+  ];
+  for (const rel of watched) {
+    try {
+      const st = statSync(join(sourceDirectory, rel));
+      h.update(`${rel}:${st.size}:${Math.trunc(st.mtimeMs)}\0`);
+    } catch { /* running from dist/node */ }
+  }
+  cachedSvelteFingerprint = h.digest("hex").slice(0, 16);
+  return cachedSvelteFingerprint;
+}
+
+type CachedTransform = { code: string; map: SourceMapInput | null; warnings?: string[] };
 
 function readDiskCache(dir: string, key: string, reset: boolean): CachedTransform | undefined {
   if (reset) return undefined;
@@ -314,16 +217,59 @@ function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): Sour
   return remapping(present.slice().reverse(), () => null) as SourceMapInput;
 }
 
+const WORKLET_FN_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod",
+]);
+
+function hasWorkletDirective(block: AstNode): boolean {
+  // Babel AST stores directives in `block.directives`; ESTree / Oxc stores leading `ExpressionStatement.directive`.
+  if (Array.isArray(block.directives)) {
+    for (const d of block.directives as AstNode[]) {
+      const val = d?.value as AstNode | undefined;
+      if (val && val.value === "worklet") return true;
+    }
+  }
+  if (Array.isArray(block.body)) {
+    for (const stmt of block.body as AstNode[]) {
+      if (stmt?.type !== "ExpressionStatement") break;
+      if (stmt.directive === "worklet") return true;
+      const expr = stmt.expression as AstNode | undefined;
+      if (expr && (expr.type === "Literal" || expr.type === "StringLiteral") && expr.value === "worklet") return true;
+      if (!stmt.directive) break;
+    }
+  }
+  return false;
+}
+
 function assertWorkletsReadNoState(filename: string, code: string, runes: boolean, rawSource = "", appRunes = true): void {
   if (!/["']worklet["']/.test(code)) return;
+  const parsed = parseAstSync(code, filename.endsWith(".svelte") ? `${filename}.js` : filename, {
+    lang: "js",
+    sourceType: "module",
+  });
+  if (!parsed) return;
   const state = new Set<string>();
   let reached = false;
-  traverseFast(babelParse(code, { sourceType: "module" }), (node) => {
-    if (!isFunction(node) || !isBlockStatement(node.body) || !node.body.directives.some((d) => d.value.value === "worklet")) return;
-    traverseFast(node.body, (inner) => {
-      if (isMemberExpression(inner) && isIdentifier(inner.object, { name: "$" })) reached = true;
-      if (isCallExpression(inner) && isMemberExpression(inner.callee) && isIdentifier(inner.callee.object, { name: "$" }) && isIdentifier(inner.arguments[0])) {
-        state.add(inner.arguments[0].name);
+  walkAst(parsed.program, (node) => {
+    if (!WORKLET_FN_TYPES.has(node.type)) return;
+    const body = node.body as AstNode | undefined;
+    if (!body || body.type !== "BlockStatement" || !hasWorkletDirective(body)) return;
+    walkAst(body, (inner) => {
+      if (inner.type === "MemberExpression") {
+        const obj = inner.object as AstNode | undefined;
+        if (obj && obj.type === "Identifier" && obj.name === "$") reached = true;
+      }
+      if (inner.type === "CallExpression") {
+        const callee = inner.callee as AstNode | undefined;
+        const calleeObj = callee?.type === "MemberExpression" ? (callee.object as AstNode | undefined) : undefined;
+        const firstArg = Array.isArray(inner.arguments) ? (inner.arguments[0] as AstNode | undefined) : undefined;
+        if (calleeObj && calleeObj.type === "Identifier" && calleeObj.name === "$" && firstArg && firstArg.type === "Identifier" && typeof firstArg.name === "string") {
+          state.add(firstArg.name);
+        }
       }
     });
   });
@@ -390,6 +336,7 @@ export type TransformStats = {
 export function createNativeTransformPlugins(options: ResolvedNativeOptions): { plugins: Plugin[]; stats: TransformStats } {
   const flowCacheDir = join(options.cacheDir, "flow");
   const codegenCacheDir = join(options.cacheDir, "codegen");
+  const svelteCacheDir = join(options.cacheDir, "svelte");
   const workletsCacheDir = join(options.cacheDir, "worklets");
   const hermesCompatCacheDir = join(options.cacheDir, "hermes-compat");
   const stats: TransformStats = {
@@ -422,17 +369,11 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
   const rnCodegenPlugin = tryResolveBabelPlugin("@react-native/babel-plugin-codegen");
   const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
 
-  const stripTsIfNeeded = (id: string, code: string): { code: string; map?: string } => {
+  const stripTsIfNeeded = (id: string, code: string): { code: string; map?: SourceMapInput } => {
     if (!/\.tsx?$/.test(id) || strippedIds.has(id)) return { code };
-    const stripped = esbuildTransformSync(code, {
-      loader: id.endsWith(".tsx") ? "tsx" : "ts",
-      jsx: "preserve",
-      target: "es2022",
-      sourcemap: "external",
-      sourcefile: id,
-    });
+    const stripped = stripTypeScriptFast(id, code, options.root);
     strippedIds.add(id);
-    return { code: stripped.code, map: stripped.map };
+    return stripped;
   };
 
   // Selective React Native Fabric ViewConfig codegen (`codegenNativeComponent(...)`), disk-cached.
@@ -585,15 +526,43 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           const effectiveLowerPackages = options.rasterizeSvgPackages.length > 0
             ? [...options.lowerPackages, ...options.rasterizeSvgPackages]
             : options.lowerPackages;
+          const useHtml = lowersHtml(id, effectiveLowerPackages);
+          const prefixCss = !rasterized && svelteSource.includes("<style") ? readPrefixCss() : undefined;
+          const svelteKey = sha256Short(
+            "svelte-v1",
+            svelteCompilerFingerprint(),
+            options.dev ? "dev" : "prod",
+            options.runes ? "r1" : "r0",
+            options.async ? "a1" : "a0",
+            useHtml ? "h1" : "h0",
+            options.htmlImage ? "i1" : "i0",
+            options.continuousCorners ? "c1" : "c0",
+            rasterized ? "rast" : "norm",
+            prefixCss ?? "",
+            id,
+            svelteSource,
+          );
+          const cached = readDiskCache(svelteCacheDir, svelteKey, options.resetCache);
+          if (cached) {
+            if (options.dev && cached.warnings) {
+              for (const msg of cached.warnings) console.warn(msg);
+            }
+            strippedIds.add(id);
+            return { code: cached.code, map: cached.map as never, moduleType: "js" as const };
+          }
+          const warnings: string[] = [];
           const lowering = rasterized
             ? { code: svelteSource, original: (line: number, column: number) => ({ line, column }) }
             : lowerWithMap(svelteSource, {
                 filename: id,
-                html: lowersHtml(id, effectiveLowerPackages),
+                html: useHtml,
                 htmlImage: options.htmlImage,
-                prefixCss: svelteSource.includes("<style") ? readPrefixCss() : undefined,
+                prefixCss,
                 continuousCorners: options.continuousCorners,
-                warn: (msg) => { if (options.dev) console.warn(msg); },
+                warn: (msg) => {
+                  warnings.push(msg);
+                  if (options.dev) console.warn(msg);
+                },
               });
           let compiled;
           try {
@@ -601,30 +570,47 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           } catch (error) {
             throw formatSvelteError(error, id, rawCode, lowering.original);
           }
-          if (compiled.css?.code.trim() && options.dev) {
-            console.warn(`${id}: unhandled <style> block left over after lowering (dropped on native)`);
+          if (compiled.css?.code.trim()) {
+            const msg = `${id}: unhandled <style> block left over after lowering (dropped on native)`;
+            warnings.push(msg);
+            if (options.dev) console.warn(msg);
           }
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
+          const composedMap = composeMaps(maps);
+          writeDiskCache(svelteCacheDir, svelteKey, {
+            code,
+            map: composedMap,
+            ...(warnings.length > 0 ? { warnings } : {}),
+          });
           strippedIds.add(id);
-          return { code, map: composeMaps(maps) as never, moduleType: "js" as const };
+          return { code, map: composedMap as never, moduleType: "js" as const };
         }
 
         if (/\.svelte\.[jt]s$/.test(id)) {
           stats.svelteFiles++;
+          const modKey = sha256Short(
+            "svelte-mod-v1",
+            svelteCompilerFingerprint(),
+            options.dev ? "dev" : "prod",
+            options.async ? "a1" : "a0",
+            id,
+            code,
+          );
+          const cached = readDiskCache(svelteCacheDir, modKey, options.resetCache);
+          if (cached) {
+            strippedIds.add(id);
+            return { code: cached.code, map: cached.map as never, moduleType: "js" as const };
+          }
           let typeMap: TraceMap | undefined;
           if (id.endsWith(".ts")) {
-            const stripped = esbuildTransformSync(code, {
-              loader: "ts",
-              jsx: "preserve",
-              target: "es2022",
-              sourcemap: "external",
-              sourcefile: id,
-            });
+            const stripped = stripTypeScriptFast(id, code, options.root);
             code = stripped.code;
-            maps.push(stripped.map);
-            typeMap = new TraceMap(stripped.map);
+            if (stripped.map) {
+              maps.push(stripped.map);
+              typeMap = new TraceMap(stripped.map as never);
+            }
           }
           let compiled;
           try {
@@ -639,8 +625,10 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           code = compiled.js.code;
           assertWorkletsReadNoState(id, code, true);
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
+          const composedMap = composeMaps(maps);
+          writeDiskCache(svelteCacheDir, modKey, { code, map: composedMap });
           strippedIds.add(id);
-          return { code, map: composeMaps(maps) as never, moduleType: "js" as const };
+          return { code, map: composedMap as never, moduleType: "js" as const };
         }
 
         return changed ? { code, map: composeMaps(maps) as never } : null;
@@ -703,19 +691,21 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         stats.workletFiles++;
+        const wp = workletsPluginInfo();
+        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const key = sha256Short("worklets-v2", wp.hash, options.dev ? "dev" : "prod", alreadyStripped, id, rawCode);
+        const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
+        if (hit) {
+          stats.workletCacheHits++;
+          strippedIds.add(id);
+          return { code: hit.code, map: hit.map as never };
+        }
+
         const maps: (SourceMapInput | null | undefined)[] = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
         if (tsStep.map) maps.push(tsStep.map);
         const code = tsStep.code;
 
-        const wp = workletsPluginInfo();
-        const key = sha256Short("worklets-v1", wp.hash, options.dev ? "dev" : "prod", id, code);
-        const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
-        if (hit) {
-          stats.workletCacheHits++;
-          maps.push(hit.map);
-          return { code: hit.code, map: composeMaps(maps) as never };
-        }
         const prevNodeEnv = process.env.NODE_ENV;
         process.env.NODE_ENV = options.dev ? "development" : "production";
         try {
@@ -728,10 +718,11 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             plugins: [[wp.path, { disableInlineStylesWarning: true }]],
           });
           if (result?.code == null) throw new Error(`expo-svelte: Worklets Babel transform returned null output for ${id}`);
-          const entry: CachedTransform = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
+          maps.push((result.map as SourceMapInput | null) ?? null);
+          const composed = composeMaps(maps);
+          const entry: CachedTransform = { code: result.code, map: composed };
           writeDiskCache(workletsCacheDir, key, entry);
-          maps.push(entry.map);
-          return { code: entry.code, map: composeMaps(maps) as never };
+          return { code: entry.code, map: entry.map as never };
         } finally {
           if (prevNodeEnv === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
           else process.env.NODE_ENV = prevNodeEnv;
@@ -754,8 +745,34 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
-        const doBlockScoping = needsLoopBlockScoping(rawCode);
+        const doBlockScoping = needsLoopBlockScoping(rawCode, id);
         if (!doAsyncGen && !doBlockScoping) return null;
+
+        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}`;
+        const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
+        const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
+        if (hit) {
+          if (doAsyncGen) stats.asyncGenFiles++;
+          if (doBlockScoping) {
+            stats.blockScopingFiles++;
+            stats.blockScopingCacheHits++;
+          }
+          strippedIds.add(id);
+          return { code: hit.code, map: hit.map as never };
+        }
+
+        // Fast single-pass Rust Oxc path for files that only need ES2018 async-generator lowering (zero Babel / esbuild).
+        if (doAsyncGen && !doBlockScoping) {
+          const oxcOut = lowerAsyncGeneratorsOxc(id, rawCode, options.root);
+          if (oxcOut) {
+            stats.asyncGenFiles++;
+            strippedIds.add(id);
+            const entry: CachedTransform = { code: oxcOut.code, map: oxcOut.map };
+            writeDiskCache(hermesCompatCacheDir, key, entry);
+            return { code: entry.code, map: entry.map as never };
+          }
+        }
 
         const maps: (SourceMapInput | null | undefined)[] = [];
         const tsStep = stripTsIfNeeded(id, rawCode);
@@ -764,21 +781,13 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         if (!code.trim()) return { code, map: composeMaps(maps) as never };
 
         const runAsyncGen = ASYNC_GENERATOR_RE.test(code);
-        const runBlockScoping = needsLoopBlockScoping(code);
+        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id);
         if (!runAsyncGen && !runBlockScoping) {
           return maps.length > 0 ? { code, map: composeMaps(maps) as never } : null;
         }
         if (runAsyncGen) stats.asyncGenFiles++;
         if (runBlockScoping) stats.blockScopingFiles++;
 
-        const mode = `${runAsyncGen ? "ag" : ""}${runBlockScoping ? "bs" : ""}`;
-        const key = sha256Short("hermes-compat-v1", mode, id, code);
-        const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
-        if (hit) {
-          if (runBlockScoping) stats.blockScopingCacheHits++;
-          maps.push(hit.map);
-          return { code: hit.code, map: composeMaps(maps) as never };
-        }
         const plugins: string[] = [];
         if (runAsyncGen) plugins.push(asyncGenPlugin);
         if (runBlockScoping) plugins.push(blockScopingPlugin);
@@ -791,10 +800,11 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           plugins,
         });
         if (result?.code == null) throw new Error(`expo-svelte: Hermes compatibility transform returned null output for ${id}`);
-        const entry: CachedTransform = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
+        maps.push((result.map as SourceMapInput | null) ?? null);
+        const composed = composeMaps(maps);
+        const entry: CachedTransform = { code: result.code, map: composed };
         writeDiskCache(hermesCompatCacheDir, key, entry);
-        maps.push(entry.map);
-        return { code: entry.code, map: composeMaps(maps) as never };
+        return { code: entry.code, map: entry.map as never };
       },
     },
   };

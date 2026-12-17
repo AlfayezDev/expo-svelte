@@ -13,9 +13,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { parse as babelParse } from "@babel/parser";
-import { traverseFast, type ImportDeclaration, type Node as BabelNode } from "@babel/types";
 import { svelteCompiler } from "../svelte-compiler.ts";
+import { isObjectPropertyNode, parseAstSync, readKeyName, readNumericLiteral, readStringLiteral, walkAst, type AstNode } from "./oxc.ts";
 
 export type IconNodeTuple = readonly [string, Readonly<Record<string, string | number>>];
 
@@ -825,47 +824,52 @@ function normalizeLinejoin(raw: unknown): "miter" | "round" | "bevel" {
   return s === "miter" || s === "bevel" ? s : "round";
 }
 
-/** Evaluates a static Babel AST literal for Lucide's `const iconNode = [[tag, { ... }], ...]`. */
+/** Evaluates a static AST literal for Lucide's `const iconNode = [[tag, { ... }], ...]`. */
 function extractStaticLucideNodeArray(scriptCode: string): IconNodeTuple[] | null {
-  let ast: ReturnType<typeof babelParse>;
-  try {
-    ast = babelParse(scriptCode, { sourceType: "module", plugins: ["typescript"] });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(scriptCode, "icon.ts", { lang: "ts", sourceType: "module" });
+  if (!parsed) return null;
   let found: IconNodeTuple[] | null = null;
   const seenColor: { value?: string } = {};
 
-  const readLiteral = (node: BabelNode): string | number | null => {
-    if (node.type === "StringLiteral") return node.value;
-    if (node.type === "NumericLiteral") return node.value;
-    if (node.type === "UnaryExpression" && node.operator === "-" && node.argument.type === "NumericLiteral") return -node.argument.value;
+  const readLiteral = (node: AstNode | null | undefined): string | number | null => {
+    const str = readStringLiteral(node);
+    if (str !== null) return str;
+    const num = readNumericLiteral(node);
+    if (num !== null) return num;
+    if (node && node.type === "UnaryExpression" && node.operator === "-") {
+      const argNum = readNumericLiteral(node.argument as AstNode | undefined);
+      if (argNum !== null) return -argNum;
+    }
     return null;
   };
 
-  for (const stmt of ast.program.body) {
-    if (stmt.type !== "VariableDeclaration") continue;
-    for (const decl of stmt.declarations) {
-      if (decl.id.type !== "Identifier" || decl.id.name !== "iconNode" || !decl.init || decl.init.type !== "ArrayExpression") continue;
+  const body = Array.isArray(parsed.program.body) ? (parsed.program.body as AstNode[]) : [];
+  for (const stmt of body) {
+    if (stmt.type !== "VariableDeclaration" || !Array.isArray(stmt.declarations)) continue;
+    for (const decl of stmt.declarations as AstNode[]) {
+      const id = decl.id as AstNode | undefined;
+      const init = decl.init as AstNode | undefined;
+      if (!id || id.type !== "Identifier" || id.name !== "iconNode" || !init || init.type !== "ArrayExpression") continue;
+      const elements = Array.isArray(init.elements) ? (init.elements as (AstNode | null)[]) : [];
       const tuples: IconNodeTuple[] = [];
-      for (const el of decl.init.elements) {
-        if (!el || el.type !== "ArrayExpression" || el.elements.length !== 2) return null;
-        const tagNode = el.elements[0];
-        const attrsNode = el.elements[1];
-        if (!tagNode || tagNode.type !== "StringLiteral" || !SUPPORTED_PRIMITIVES.has(tagNode.value)) return null;
-        if (!attrsNode || attrsNode.type !== "ObjectExpression") return null;
+      for (const el of elements) {
+        if (!el || el.type !== "ArrayExpression" || !Array.isArray(el.elements) || el.elements.length !== 2) return null;
+        const tag = readStringLiteral(el.elements[0] as AstNode | undefined);
+        const attrsNode = el.elements[1] as AstNode | undefined;
+        if (tag === null || !SUPPORTED_PRIMITIVES.has(tag)) return null;
+        if (!attrsNode || attrsNode.type !== "ObjectExpression" || !Array.isArray(attrsNode.properties)) return null;
         const attrs: Record<string, string | number> = {};
-        for (const prop of attrsNode.properties) {
-          if (prop.type !== "ObjectProperty" || prop.computed) return null;
-          const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : null;
-          const val = readLiteral(prop.value);
+        for (const prop of attrsNode.properties as AstNode[]) {
+          if (!isObjectPropertyNode(prop) || prop.computed) return null;
+          const key = readKeyName(prop.key as AstNode | undefined);
+          const val = readLiteral(prop.value as AstNode | undefined);
           if (key === null || val === null) return null;
           if (key === "style") return null;
           if ((key === "fill" || key === "stroke") && !isMonochromePaint(val, seenColor)) return null;
           if (key === "transform" && parseSvgTransform(val) === null) return null;
           attrs[key] = val;
         }
-        tuples.push([tagNode.value, attrs]);
+        tuples.push([tag, attrs]);
       }
       if (tuples.length > 0) found = tuples;
     }
@@ -1147,38 +1151,28 @@ export function rewriteLucideBarrelImports(
   explicitMap?: ReadonlyMap<string, string> | null,
 ): string | null {
   if (!code.includes("@lucide/svelte")) return null;
-  let ast: ReturnType<typeof babelParse>;
-  try {
-    ast = babelParse(code, {
-      sourceType: "module",
-      plugins: [
-        ...(id.endsWith(".ts") || id.endsWith(".tsx") || id.endsWith(".mts") ? ["typescript" as const] : []),
-        "jsx",
-        "decorators-legacy",
-        "importAttributes",
-      ],
-    });
-  } catch {
-    return null;
-  }
+  const parsed = parseAstSync(code, id, { sourceType: "module", projectRoot });
+  if (!parsed) return null;
 
   const iconMap = explicitMap !== undefined ? explicitMap : loadLucideExportMap(projectRoot);
   const replacements: Array<{ start: number; end: number; text: string }> = [];
 
-  traverseFast(ast, (node: BabelNode) => {
+  walkAst(parsed.program, (node) => {
     if (node.type !== "ImportDeclaration") return;
-    const stmt = node as ImportDeclaration;
-    const src = stmt.source.value;
+    const src = readStringLiteral(node.source as AstNode | undefined);
     if (src !== "@lucide/svelte" && src !== "@lucide/svelte/icons") return;
-    if (stmt.importKind === "type" || stmt.specifiers.length === 0 || stmt.start == null || stmt.end == null) return;
+    const specifiers = Array.isArray(node.specifiers) ? (node.specifiers as AstNode[]) : [];
+    if (node.importKind === "type" || specifiers.length === 0 || node.start == null || node.end == null) return;
 
     const rewrittenLines: string[] = [];
     const remainingSpecs: string[] = [];
-    for (const spec of stmt.specifiers) {
+    for (const spec of specifiers) {
       if (spec.type !== "ImportSpecifier") return; // namespace/default import stays untouched
       if (spec.importKind === "type") continue;
-      const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
-      const local = spec.local.name;
+      const imported = readKeyName(spec.imported as AstNode | undefined);
+      const localNode = spec.local as AstNode | undefined;
+      const local = localNode && typeof localNode.name === "string" ? localNode.name : null;
+      if (!imported || !local) return;
       const slug = iconMap ? iconMap.get(imported) ?? null : fallbackLucideSlug(imported);
       if (slug) {
         rewrittenLines.push(`import ${local} from ${JSON.stringify(`@lucide/svelte/icons/${slug}`)};`);
@@ -1190,7 +1184,7 @@ export function rewriteLucideBarrelImports(
     if (remainingSpecs.length > 0) {
       rewrittenLines.push(`import { ${remainingSpecs.join(", ")} } from ${JSON.stringify(src)};`);
     }
-    replacements.push({ start: stmt.start, end: stmt.end, text: rewrittenLines.join("\n") });
+    replacements.push({ start: node.start, end: node.end, text: rewrittenLines.join("\n") });
   });
 
   if (replacements.length === 0) return null;

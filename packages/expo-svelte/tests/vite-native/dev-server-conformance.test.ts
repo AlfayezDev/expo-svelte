@@ -174,9 +174,20 @@ describe("Layer 5: Hermes __copyProps, loop block-scoping & static require mutat
     expect(needsLoopBlockScoping(`for (let i = 0; i < 3; i++) { const y = i; setTimeout(function() { return y; }); }`)).toBe(true);
     expect(needsLoopBlockScoping(`while (cond) { const item = next(); handlers.push(() => item); }`)).toBe(true);
     expect(needsLoopBlockScoping(`do { let v = step(); cbs.push(() => v); } while (ok);`)).toBe(true);
+    // Regression (#172): regex literals containing `'` or `` ` `` before a loop must never mask a real loop capture (see `fetch/headers.ts`).
+    expect(
+      needsLoopBlockScoping(
+        "const TOKEN = /^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/;\nfor (const name of names) { list.filter((e) => e === name); }\n",
+      ),
+    ).toBe(true);
     // Plain loops without closures inside the loop must NOT trigger Babel.
     expect(needsLoopBlockScoping(`const fn = () => 1; let sum = 0; for (let i = 0; i < 10; i++) sum += i;`)).toBe(false);
     expect(needsLoopBlockScoping(`for (var i = 0; i < 10; i++) arr.map(x => x + 1);`)).toBe(false);
+    // Exact AST capture check: closures inside loops that do NOT capture loop-declared `let`/`const` (or shadow it) must NOT trigger Babel.
+    expect(needsLoopBlockScoping(`for (let i = 0; i < n; i++) { const row = rows[i]; row.sort((a, b) => a - b); }`)).toBe(false);
+    expect(needsLoopBlockScoping(`for (const item of items) { const out = arr.map((item) => item.id); }`)).toBe(false);
+    // Non-computed member property name matching a loop variable is NOT a capture (`obj.i` != `i`).
+    expect(needsLoopBlockScoping(`for (let i = 0; i < n; i++) { arr.map((obj) => obj.i); }`)).toBe(false);
   });
 
   test("extractStaticRequires handles spread ...require() and rejects member obj.require(), comments, and strings", () => {

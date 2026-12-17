@@ -303,11 +303,29 @@ export class NativeDevBundler {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.load;
       if (!hook) continue;
+      const filter = typeof hook === "function" ? undefined : hook.filter;
+      if (filter?.id) {
+        if (filter.id instanceof RegExp) {
+          if (!filter.id.test(id)) continue;
+        } else if (typeof filter.id === "object") {
+          const idObj = filter.id as { include?: RegExp; exclude?: RegExp[] };
+          if (idObj.include && !idObj.include.test(id)) continue;
+          if (idObj.exclude?.some((re) => re.test(id))) continue;
+        }
+      }
       const handler = typeof hook === "function" ? hook : hook.handler;
       const out = await (handler as (id: string) => unknown).call({}, id);
       if (typeof out === "string") return out;
       if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
         return (out as { code: string }).code;
+      }
+    }
+    // Virtual built-in helpers (e.g. `\0@oxc-project+runtime@.../helpers/esm/wrapAsyncGenerator.js`).
+    if (id.startsWith("\0")) {
+      const builtIn = await this.env.pluginContainer.load(id);
+      if (typeof builtIn === "string") return builtIn;
+      if (builtIn && typeof builtIn === "object" && "code" in builtIn && typeof builtIn.code === "string") {
+        return builtIn.code;
       }
     }
     return null;
