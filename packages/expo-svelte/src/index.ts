@@ -38,6 +38,11 @@ export {
   type ResolvedCssVar,
 } from "./css/tokens.ts";
 export { windowSize } from "./window-size.ts";
+export { hasActiveModalPortal } from "./portal.svelte.ts";
+export {
+  registerBackHandler, useBackHandler,
+  type BackHandlerCallback, type BackHandlerOptions,
+} from "./back-handler.svelte.ts";
 export { setImageSourceResolver, type ImageSourceResolver } from "./renderer.ts";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest } from "./fabric/host.ts";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.ts";

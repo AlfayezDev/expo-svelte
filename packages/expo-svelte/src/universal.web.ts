@@ -2,6 +2,13 @@
  * Web counterpart of `expo-svelte/universal` (`#164`): SSR-safe browser implementations with zero React Native imports.
  */
 export { default as List } from "./components/List.web.svelte";
+export { default as Portal } from "./components/Portal.web.svelte";
+export { default as PortalHost } from "./components/PortalHost.web.svelte";
+export { hasActiveModalPortal } from "./portal.web.svelte.ts";
+export {
+  registerBackHandler, useBackHandler,
+  type BackHandlerCallback, type BackHandlerOptions,
+} from "./back-handler.web.ts";
 export { connectInsets, insets, type KeyboardState } from "./insets.web.svelte.ts";
 export { windowSize } from "./window-size.web.ts";
 export { colorScheme, setColorScheme } from "./color-scheme.web.ts";

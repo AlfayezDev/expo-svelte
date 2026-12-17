@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, type Component, type Snippet } from "svelte";
+  import PortalHost from "./components/PortalHost.svelte";
   import Router from "./Router.svelte";
   import { parseNavigation } from "./hmr-state.ts";
   import { createRouter } from "./router.svelte.ts";
@@ -13,4 +14,4 @@
   let { shell: Shell, tree, initial, navigation }: { shell: Component<{ children: Snippet }>; tree: StackNode; initial?: string; navigation?: string } = $props();
   const router = createRouter(untrack(() => tree), untrack(() => initial), { restore: parseNavigation(untrack(() => navigation)) });
 </script>
-<Shell><Router {router} /></Shell>
+<PortalHost><Shell><Router {router} /></Shell></PortalHost>
