@@ -41,7 +41,7 @@
 		flex-direction: column;
 		overflow: hidden;
 		background: var(--docs-bg-default);
-		animation: drawer-in 140ms cubic-bezier(0.2, 0, 0, 1);
+		animation: drawer-in var(--docs-ease);
 	}
 
 	@keyframes drawer-in {

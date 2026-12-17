@@ -180,7 +180,7 @@ These entry points run in Node, in your build configuration, not in the app.
 
 [Configuration](configuration) shows each one with its options. The `expo-svelte` command is the package's binary: see [Command line](cli).
 
-The other entry points (`/app`, `/core`, `/router`, `/routes`, `/renderer`, `/elements`, `/lower`, `/transformer`, `/remote/runtime`, `/remote/globals`) are used by the generated entry, Metro and the library itself. An app doesn't import them.
+The other entry points (`/app`, `/core`, `/router`, `/routes`, `/renderer`, `/elements`, `/lower`, `/classes-table`, `/remote/runtime`, `/remote/globals`) are used by the generated entry, the Vite native bundler and the library itself. An app doesn't import them.
 
 ## Removed entry points
 

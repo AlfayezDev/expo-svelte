@@ -2,13 +2,13 @@
 title: Release builds
 ---
 
-A _release build_ has your JavaScript bundled inside it, compiled to bytecode, so it runs without Metro. It's what you give to testers and publish to the stores.
+A _release build_ has your JavaScript bundled inside it, compiled to bytecode, so it runs without the dev server. It's what you give to testers and publish to the stores.
 
 ## Before you publish
 
-- **Identifiers.** `init` names the app `dev.example.<name>`, a placeholder. Set your own `android.package` and `ios.bundleIdentifier` in `app.json`. They can't change once the app is in a store.
-- **Name, icon and version.** `name`, `icon`, `version` and the splash screen are in `app.json` too. See Expo's [app config reference](https://docs.expo.dev/versions/latest/config/app/).
-- **Prebuild** after changing any of them ([When to run expo prebuild](development-builds#when-to-run-expo-prebuild)).
+- **Identifiers.** `expo-svelte init` sets the app identifier to `dev.example.<name>` as a placeholder. Set your own `android.package` and `ios.bundleIdentifier` in `app.json`; they can't change once the app is in a store.
+- **Name, icon, and version.** `name`, `icon`, `version`, and the splash screen are in `app.json` too. See Expo's [app config reference](https://docs.expo.dev/versions/latest/config/app/).
+- **Prebuild.** Run prebuild after changing any of those fields ([When to run expo prebuild](development-builds#when-to-run-expo-prebuild)).
 
 ## Android
 
@@ -18,7 +18,7 @@ Build and install a release build on the connected device in one step:
 pnpm android --variant release
 ```
 
-To build an APK file to share, build the generated project with Gradle:
+To share an APK file, build the generated project with Gradle:
 
 ```sh
 pnpm exec expo prebuild --platform android
@@ -40,6 +40,6 @@ To publish, open `ios/<YourApp>.xcworkspace` in Xcode, choose your team under **
 
 ## Over-the-air updates
 
-A release build can download new JavaScript without a new store release, from Expo's update service (`eas update`). Expo Svelte has its own updates client for this: see [Updates](updates).
+A release build can download new JavaScript without a new store release, from Expo's update service (`eas update`). Expo Svelte ships its own updates client for this. See [Updates](updates).
 
-> **info** Building on Expo's servers with EAS Build hasn't been tried with Expo Svelte yet. Local builds, as above, work.
+> **info** Remote builds on EAS Build work via custom build YAML invoking `expo-svelte bundle` directly (bypassing Metro `EAGER_BUNDLE`, verified on iOS and Android). For standard builds without custom YAML, build locally with Gradle or Xcode.

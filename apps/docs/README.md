@@ -30,9 +30,9 @@ docs/
 …
 ```
 
-- A section is a directory `docs/<number>-<name>/` with an `index.md` that holds only its title, in frontmatter.
+- A section is a directory `docs/<number>-<name>/` with an `index.md` that holds its frontmatter (`title`, and optionally `area` and `description`).
 - A page is `<number>-<slug>.md` inside a section. The numbers order the sections and the pages, in the sidebar and in the previous and next links. The slug is the URL, `/docs/<slug>`, so it must be unique across sections.
-- A page starts with frontmatter, `---`, `title: Routing`, `---`, and has no `# Title` line: the site prints the title. Its `##` headings fill the "On this page" list, and its `##` and `###` headings are in the search.
+- A page starts with frontmatter, `---`, `title: Routing`, `---`, and has no `# Title` line: the site prints the title. Its `##` and `###` headings fill the "On this page" list and are indexed for search.
 
 ### Frontmatter
 
@@ -42,7 +42,7 @@ A page:
 | --- | --- |
 | `title` | Required. The page's H1 and its name in the sidebar and the search. |
 | `description` | The line under the title. Without it, the page's first paragraph is used (and left out of the body) when it stands alone, that is, does not end with a colon. |
-| `platforms` | `[android, ios]`, the default, or one of them: the pills under the title. |
+| `platforms` | `[android, ios]`, the default, or one of them; single-platform pages show a label in the page header. |
 | `video` | The name of the page's feature video, `list` for `static/videos/list-ios.mp4` and `list-android.mp4` (see below). |
 | `group` | A heading of the sidebar to put the page under. Pages with the same `group` must be next to each other in the numbering. |
 
@@ -50,10 +50,10 @@ A section's `index.md`: `title`, and optionally `description` for its entry on t
 
 ### Markdown
 
-- A code block can start with `<!--- file: src/routes/+mobile.svelte --->` (or `/// file: package.json`). The line is dropped from the code and shown as the file name over the block. Highlighted languages: `sh`, `svelte`, `ts`, `js`, `json`, `yaml`, `kotlin`, `css`, `html`; any other (`tree`) is plain text. Every block has a Copy button.
+- A code block can start with `<!--- file: src/routes/+mobile.svelte --->` (or `/// file: package.json`). The line is dropped from the code and shown as the file name over the block. Highlighted languages: `sh`, `svelte`, `ts`, `tsx`, `js`, `json`, `yaml`, `kotlin`, `css`, `html`; any other (`tree`) is plain text. Every block has a Copy button.
 - A block marked `terminal` is a terminal with a tab for each package manager: ```` ```sh terminal ````. Write its commands the npm way and the site shows each as the four managers spell it, and remembers the reader's choice for every terminal. Translated: `npx` (`yarn dlx`, `pnpm dlx`, `bunx`; `-y` is dropped), `npm install` / `i` / `add` with `-D`, `-E` and `-g` (`yarn add`, `pnpm add`, `bun add`; globally `yarn global add`, `pnpm add -g`, `bun add -g`), `npm uninstall`, `npm run <script>` (`yarn run`, `pnpm run`, `bun run`; the `--` before the script's flags is dropped), `npm test` (`bun run test`: `bun test` is Bun's own test runner), `npm ci` (`install --frozen-lockfile`), `npm init`, `npm create`, variables in front (`CI=1 npm install`) and `&&`. Lines that are not npm commands (`cd my-app`, comments) are the same in all four.
   A block with no npm command has no tabs, and neither has one with a command that has no faithful translation (a flag the others lack, such as `--legacy-peer-deps`; a pipe; `sudo npm ...`; a yarn, pnpm or bun command written by hand): it is shown as written. Use `terminal` only for commands that work with any package manager: Expo Svelte itself needs pnpm, so its own commands stay in plain `sh` blocks.
-- A quote that starts with `**info**`, `**warning**`, `**important**`, `**success**` or `**error**` is a callout: `> **warning** Don't start Metro with CI=1.` GitHub's `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` and `[!CAUTION]` make the same five.
+- A quote that starts with `**info**`, `**warning**`, `**important**`, `**success**` or `**error**` is a callout: `> **warning** Don't start the dev server with CI=1.` GitHub's `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` and `[!CAUTION]` make the same five.
 - An image alone in a paragraph is a figure, and its title is the caption: `![Alt text](/images/screen.png "The caption")`. A path that starts with `/` is a file of `static/` (and is prefixed with `BASE_PATH`).
 - Link to another page by its slug: `(routing)`, or `(styling#light-and-dark-mode)` for a heading. The guide doesn't link into the repository: the site is self-contained.
 
@@ -76,7 +76,7 @@ A page with `video: list` shows, under its header, a recording of the feature on
 `BASE_PATH` is the subpath the site is served from, and it is read at build time. Leave it unset to serve from the root of a domain. For GitHub Pages, which serves a project at `/<repository>`:
 
 ```sh
-BASE_PATH=/svelte-native pnpm --dir apps/docs build
+BASE_PATH=/expo-svelte pnpm --dir apps/docs build
 ```
 
 A site served from a directory (not from GitHub Pages) needs its server to find the prerendered files. For nginx:

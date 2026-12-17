@@ -76,9 +76,9 @@ Wrap the Skia components you need with `sveltify` and drive them from Svelte `$s
 
 	let paletteIndex = $state(0);
 	let size = $state({ width: 340, height: 240 });
-	const palette = $derived(PALETTES[paletteIndex]!);
+	const palette = $derived(PALETTES[paletteIndex]);
 
-	// Reanimated SharedValues animate Skia on the UI thread with 0% JS bridge cost per frame
+	// Reanimated SharedValues animate Skia on the UI thread without waking JS each frame
 	const pulse = createSharedValue(28);
 
 	onMount(() => {
@@ -129,7 +129,7 @@ Wrap the Skia components you need with `sveltify` and drive them from Svelte `$s
 </Screen>
 ```
 
-Notice two details that work out of the box:
+Two details of how this mounts:
 
 - **Updates stay local.** Changing `paletteIndex` updates only the `<skia.LinearGradient>` and `<skia.Circle>` props that read `palette`. `<skia.Canvas>` stays mounted.
 - **No wrapper views or stray whitespace.** Indenting `<skia.Group>` across lines does not send whitespace text nodes into Skia's reconciler, and nested Skia elements do not add native `<View>` wrappers.

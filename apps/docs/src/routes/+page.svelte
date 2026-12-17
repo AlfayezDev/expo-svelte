@@ -1,11 +1,9 @@
 <script lang="ts">
-	import ArrowRight from "@lucide/svelte/icons/arrow-right";
-
 	import { resolve } from "$app/paths";
 	import { autoplayVideo } from "#lib/autoplay";
-	import type { NavGroup, NavPage, Platform } from "#lib/docs.server";
+	import type { NavGroup, NavPage } from "#lib/docs.server";
 	import { enhance } from "#lib/enhance";
-	import { REPOSITORY } from "#lib/site";
+	import { PLATFORM_LABELS, REPOSITORY } from "#lib/site";
 	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
 
 	let { data } = $props();
@@ -13,7 +11,7 @@
 	let selectedDemoId = $state("animation");
 	const activeDemo = $derived(data.demos.find((demo) => demo.id === selectedDemoId) ?? data.demos[0]);
 
-	const sections = $derived(data.areas.flatMap((area) => area.sections));
+	const sections = $derived(data.areas.filter((area) => area.id !== "components").flatMap((area) => area.sections));
 	const leadSection = $derived(sections[0]);
 	const restSections = $derived(sections.slice(1));
 	const leadPages = $derived<NavPage[]>(leadSection ? leadSection.items.flatMap((item) => ("pages" in item ? item.pages : [item])) : []);
@@ -24,9 +22,8 @@
 		),
 	);
 
-	const LABELS: Record<Platform, string> = { android: "Android", ios: "iOS" };
 	const TITLE = "Expo Svelte documentation";
-	const DESCRIPTION = "Write Android and iOS apps as Svelte 5 components that become real native views: a guide to the library, its components and its tools.";
+	const DESCRIPTION = "Guide and component reference for Expo Svelte, which compiles Svelte 5 components to native Android and iOS views.";
 </script>
 
 <svelte:head>
@@ -47,25 +44,27 @@
 		<div class="hero-copy">
 			<h1>Svelte 5, compiled to native iOS and Android views.</h1>
 			<p class="lead">
-				Write <code>+mobile.svelte</code> beside <code>+page.svelte</code> in one SvelteKit project. Real Fabric views on Hermes, with no web view and no React unless you import <code>expo-svelte/react</code>.
+				Write <code>+mobile.svelte</code> beside <code>+page.svelte</code> in one SvelteKit project. Real Fabric views on Hermes, with no WebView, and React only when you import <code>expo-svelte/react</code>.
 			</p>
 			<div class="cta">
-				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project<ArrowRight size={15} /></a>
+				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project</a>
 				<a class="text-link" href={resolve("/docs/[slug]", { slug: "introduction" })}>Read the introduction</a>
 			</div>
 		</div>
 
 		<div class="bench">
 			<div class="bench-bar">
-				<div class="demo-tabs" role="tablist" aria-label="Native examples">
+				<div class="demo-tabs" role="group" aria-label="Native examples">
 					{#each data.demos as demo (demo.id)}
-						<button type="button" role="tab" aria-selected={demo.id === activeDemo.id} onclick={() => (selectedDemoId = demo.id)}>{demo.label}</button>
+						<button type="button" aria-pressed={demo.id === activeDemo.id} onclick={() => (selectedDemoId = demo.id)}>{demo.label}</button>
 					{/each}
 				</div>
 				{#if activeDemo.sources.length > 1}
 					<div class="platform-tabs" role="group" aria-label="Recording platform">
 						{#each activeDemo.sources as source (source.platform)}
-							<button type="button" data-platform={source.platform} aria-pressed={source.platform === media.platform} onclick={() => setVideoPlatform(source.platform)}>{LABELS[source.platform]}</button>
+							<button type="button" data-platform={source.platform} aria-pressed={source.platform === media.platform} onclick={() => setVideoPlatform(source.platform)}>
+								{PLATFORM_LABELS[source.platform]}
+							</button>
 						{/each}
 					</div>
 				{/if}
@@ -85,7 +84,8 @@
 									use:autoplayVideo
 									src={source.src}
 									poster={source.poster}
-									aria-label="{activeDemo.label} running on {LABELS[source.platform]}"
+									aria-label="{activeDemo.label} running on {PLATFORM_LABELS[source.platform]}"
+									controls
 									muted
 									loop
 									playsinline
@@ -173,30 +173,35 @@
 
 <style>
 	.home {
-		max-width: 1160px;
+		max-width: 1240px;
 		margin: 0 auto;
-		padding: 0 16px 56px;
+		padding: 0 16px 64px;
 	}
 
 	.hero {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 36px;
-		padding: 44px 0 40px;
+		padding: 40px 0 44px;
+	}
+
+	.hero-copy {
+		min-width: 0;
 	}
 
 	h1 {
 		margin: 0;
-		max-width: 17ch;
+		max-width: 16ch;
 		font-family: var(--docs-display);
-		font-size: clamp(2.15rem, 5.4vw, 3.25rem);
-		line-height: 1.07;
+		font-size: clamp(2.2rem, 5vw, 3.25rem);
+		line-height: 1.06;
 		font-weight: 500;
-		letter-spacing: -0.025em;
+		letter-spacing: -0.026em;
 		text-wrap: balance;
 	}
 
 	.lead {
-		max-width: 52ch;
+		max-width: 48ch;
 		margin: 18px 0 0;
 		font-size: 16.5px;
 		line-height: 1.6;
@@ -204,7 +209,7 @@
 	}
 
 	.lead code {
-		padding: 0.1em 0.35em;
+		padding: 0.1em 0.36em;
 		font: 400 0.85em/1.4 var(--docs-mono);
 		color: var(--docs-text-default);
 		background: var(--docs-bg-subtle);
@@ -216,14 +221,14 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px 22px;
+		gap: 14px 22px;
 		margin-top: 26px;
 	}
 
 	.button.primary {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		justify-content: center;
 		height: 40px;
 		padding: 0 18px;
 		font-size: 14.5px;
@@ -231,12 +236,12 @@
 		color: #fff;
 		text-decoration: none;
 		background: var(--accent-button);
-		border-radius: var(--docs-radius-sm);
+		border-radius: var(--docs-radius-md);
 		transition: background-color var(--docs-ease);
 	}
 
 	.button.primary:hover {
-		background: color-mix(in oklab, var(--accent-button) 88%, #000);
+		background: var(--accent-button-hover);
 	}
 
 	.text-link {
@@ -245,9 +250,7 @@
 		color: var(--docs-text-secondary);
 		text-decoration: underline;
 		text-decoration-color: var(--docs-border);
-		text-decoration-thickness: 0.09em;
-		text-underline-offset: 0.22em;
-		text-decoration-skip-ink: auto;
+		text-underline-offset: 0.25em;
 		transition:
 			color var(--docs-ease),
 			text-decoration-color var(--docs-ease);
@@ -269,9 +272,9 @@
 	.bench-bar {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
+		align-items: stretch;
 		justify-content: space-between;
-		gap: 8px;
+		gap: 0 16px;
 		padding: 0 12px;
 		background: var(--docs-bg-default);
 		border-bottom: 1px solid var(--docs-border-secondary);
@@ -280,16 +283,18 @@
 	.demo-tabs,
 	.platform-tabs {
 		display: flex;
+		align-items: stretch;
 		gap: 2px;
 	}
 
 	.demo-tabs button,
 	.platform-tabs button {
-		height: 36px;
+		display: inline-flex;
+		align-items: center;
+		height: 40px;
 		padding: 0 10px;
 		margin-bottom: -1px;
-		font-family: var(--docs-mono);
-		font-size: 12px;
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--docs-text-tertiary);
 		background: none;
@@ -306,7 +311,7 @@
 		color: var(--docs-text-default);
 	}
 
-	.demo-tabs button[aria-selected="true"],
+	.demo-tabs button[aria-pressed="true"],
 	:global(:root:not([data-video])) .platform-tabs button[data-platform="ios"],
 	:global(:root[data-video="ios"]) .platform-tabs button[data-platform="ios"],
 	:global(:root[data-video="android"]) .platform-tabs button[data-platform="android"] {
@@ -321,19 +326,30 @@
 
 	.bench-code {
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
 	}
 
 	.bench-code :global(.code) {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
 		margin: 0;
 		border: 0;
 		border-radius: 0;
 		background: transparent;
 	}
 
+	.bench-code :global(.code-head) {
+		min-height: 36px;
+		background: transparent;
+	}
+
 	.bench-code :global(.code pre) {
-		padding: 14px 16px;
+		flex: 1;
+		padding: 16px 18px;
 		font-size: 12.5px;
-		line-height: 1.6;
+		line-height: 1.65;
 	}
 
 	.bench-device {
@@ -341,23 +357,23 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 10px;
-		padding: 16px;
-		border-top: 1px solid var(--docs-border-secondary);
+		gap: 12px;
+		padding: 20px 18px 16px;
 		background: var(--docs-bg-default);
+		border-top: 1px solid var(--docs-border-secondary);
 	}
 
 	.phone-frame {
 		display: none;
-		width: 156px;
+		width: 212px;
 		aspect-ratio: 9 / 19.5;
 		overflow: hidden;
 		background: #000;
 		border: 1px solid var(--docs-border);
-		border-radius: 18px;
-		box-shadow: var(--docs-shadow-sm);
+		border-radius: 20px;
 	}
 
+	.phone-frame:only-child,
 	:global(:root:not([data-video])) .phone-frame[data-platform="ios"],
 	:global(:root[data-video="ios"]) .phone-frame[data-platform="ios"],
 	:global(:root[data-video="android"]) .phone-frame[data-platform="android"] {
@@ -372,25 +388,30 @@
 	}
 
 	.bench-doc-link {
-		font-family: var(--docs-mono);
-		font-size: 11.5px;
+		font-size: 13px;
+		font-weight: 500;
 		color: var(--docs-link);
-		text-decoration: underline;
-		text-decoration-color: color-mix(in oklab, var(--docs-link) 40%, transparent);
-		text-underline-offset: 0.2em;
+		text-decoration: none;
 	}
 
 	.bench-doc-link:hover {
-		text-decoration-color: currentcolor;
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
 
 	.targets {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 16px;
-		padding: 20px 0;
+		border-top: 1px solid var(--docs-border);
+		border-bottom: 1px solid var(--docs-border);
+	}
+
+	.target {
+		padding: 18px 0;
+	}
+
+	.target + .target {
 		border-top: 1px solid var(--docs-border-secondary);
-		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
 	.target code {
@@ -400,7 +421,7 @@
 	}
 
 	.target p {
-		margin: 4px 0 0;
+		margin: 5px 0 0;
 		font-size: 14px;
 		line-height: 1.5;
 		color: var(--docs-text-secondary);
@@ -408,14 +429,14 @@
 
 	.directory,
 	.components-section {
-		padding-top: 52px;
+		padding-top: 60px;
 	}
 
 	h2 {
-		margin: 0 0 20px;
+		margin: 0 0 18px;
 		font-family: var(--docs-display);
-		font-size: clamp(1.6rem, 3vw, 2rem);
-		line-height: 1.18;
+		font-size: clamp(1.65rem, 3vw, 2.05rem);
+		line-height: 1.15;
 		font-weight: 500;
 		letter-spacing: -0.02em;
 		text-wrap: balance;
@@ -434,49 +455,48 @@
 		grid-template-columns: 32px minmax(0, 1fr);
 		gap: 12px;
 		align-items: baseline;
-		padding: 20px 0;
+		padding: 20px 0 24px;
 		border-top: 1px solid var(--docs-border);
-		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
 	.section-name {
-		display: inline-block;
 		font-size: 16.5px;
 		font-weight: 600;
+		letter-spacing: -0.01em;
 		color: var(--docs-text-default);
 		text-decoration: none;
+		transition: color var(--docs-ease);
 	}
 
-	.lead-section .section-name:hover {
+	.lead-section .section-name:hover,
+	.section-entry:hover .section-name {
 		color: var(--docs-link);
 	}
 
 	.section-desc {
-		display: block;
-		margin: 6px 0 0;
+		margin: 5px 0 0;
 		font-size: 14.5px;
-		line-height: 1.5;
+		line-height: 1.55;
 		color: var(--docs-text-secondary);
 	}
 
 	.lead-links {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px 20px;
+		gap: 8px 18px;
 		margin: 14px 0 0;
 		padding: 0;
 		list-style: none;
 	}
 
 	.lead-links a {
-		font-size: 14px;
+		font-size: 13.5px;
 		font-weight: 500;
 		color: var(--docs-link);
 		text-decoration: underline;
-		text-decoration-color: color-mix(in oklab, var(--docs-link) 40%, transparent);
-		text-decoration-thickness: 0.09em;
+		text-decoration-color: color-mix(in oklab, var(--docs-link) 35%, transparent);
 		text-underline-offset: 0.2em;
-		text-decoration-skip-ink: auto;
+		transition: text-decoration-color var(--docs-ease);
 	}
 
 	.lead-links a:hover {
@@ -484,35 +504,34 @@
 	}
 
 	.section-list {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
 		margin: 0;
 		padding: 0;
 		list-style: none;
+		border-bottom: 1px solid var(--docs-border);
+	}
+
+	.section-list li {
+		border-top: 1px solid var(--docs-border-secondary);
 	}
 
 	.section-entry {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		padding: 20px 0;
+		display: grid;
+		grid-template-columns: 32px minmax(0, 1fr);
+		gap: 4px 12px;
+		align-items: baseline;
+		padding: 18px 0;
 		text-decoration: none;
-		border-bottom: 1px solid var(--docs-border-secondary);
-		transition: background-color var(--docs-ease);
 	}
 
-	.section-entry .section-name {
-		margin-top: 6px;
-	}
-
-	.section-entry:hover .section-name {
-		color: var(--docs-link);
+	.section-entry .section-desc {
+		grid-column: 2;
+		margin: 0;
 	}
 
 	.component-groups {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 28px;
+		gap: 32px;
 		padding-top: 20px;
 		border-top: 1px solid var(--docs-border);
 	}
@@ -539,7 +558,7 @@
 
 	.component-group a {
 		display: block;
-		padding: 7px 0;
+		padding: 8px 0;
 		font-family: var(--docs-mono);
 		font-size: 13.5px;
 		color: var(--docs-text-default);
@@ -557,8 +576,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px 24px;
-		margin-top: 64px;
-		padding-top: 20px;
+		margin-top: 72px;
+		padding-top: 22px;
 		font-size: 13px;
 		color: var(--docs-text-tertiary);
 		border-top: 1px solid var(--docs-border-secondary);
@@ -572,6 +591,7 @@
 	.footer-links a {
 		color: var(--docs-text-secondary);
 		text-decoration: none;
+		transition: color var(--docs-ease);
 	}
 
 	.footer-links a:hover {
@@ -582,25 +602,43 @@
 
 	@media (min-width: 788px) {
 		.home {
-			padding: 0 32px 72px;
+			padding: 0 32px 84px;
 		}
 		.hero {
-			padding: 56px 0 48px;
+			padding: 48px 0 56px;
 		}
 		.bench-body {
-			grid-template-columns: minmax(0, 1fr) 188px;
+			grid-template-columns: minmax(0, 1fr) 264px;
 		}
 		.bench-device {
 			border-top: 0;
 			border-inline-start: 1px solid var(--docs-border-secondary);
 		}
+		.phone-frame {
+			width: 220px;
+		}
 		.targets {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
-			gap: 24px;
 		}
-		.section-list {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			column-gap: 32px;
+		.target {
+			padding: 20px 24px;
+		}
+		.target:first-child {
+			padding-inline-start: 0;
+		}
+		.target:last-child {
+			padding-inline-end: 0;
+		}
+		.target + .target {
+			border-top: 0;
+			border-inline-start: 1px solid var(--docs-border-secondary);
+		}
+		.section-entry {
+			grid-template-columns: 32px 200px minmax(0, 1fr);
+			gap: 12px 16px;
+		}
+		.section-entry .section-desc {
+			grid-column: 3;
 		}
 		.component-groups {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -610,13 +648,16 @@
 
 	@media (min-width: 1080px) {
 		.hero {
-			grid-template-columns: minmax(0, 4.4fr) minmax(0, 7.6fr);
+			grid-template-columns: minmax(0, 3.8fr) minmax(0, 8.2fr);
 			align-items: center;
 			gap: 40px;
+			padding: 56px 0 60px;
 		}
-		.section-list {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-			column-gap: 32px;
+		.bench-body {
+			grid-template-columns: minmax(0, 1fr) 260px;
+		}
+		.phone-frame {
+			width: 216px;
 		}
 		.component-groups {
 			grid-template-columns: repeat(4, minmax(0, 1fr));

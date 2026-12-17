@@ -26,7 +26,7 @@ const timers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 function flashCopied(button: Element) {
 	const label = button.querySelector(".copy-label");
 	button.setAttribute("data-copied", "");
-	if (label) label.textContent = "Copied!";
+	if (label) label.textContent = "Copied";
 	clearTimeout(timers.get(button));
 	timers.set(
 		button,

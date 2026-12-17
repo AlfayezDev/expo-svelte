@@ -67,11 +67,11 @@ A screen reads it with `getContext('session')`. A screen presented as a modal or
 
 ## Keeping data across launches
 
-There is no `localStorage` on a phone. To keep data when the app closes, use a native storage library and load it when the app starts:
+State in memory is cleared when the app closes. To keep data across launches:
 
+- `localStorage` for strings, or `expo-svelte/mmkv` for typed values and encryption: both use MMKV, which comes with Expo Svelte ([Web APIs](web-apis#storage)), so there is nothing to install
 - [`expo-secure-store`](https://docs.expo.dev/versions/latest/sdk/securestore/) for secrets, such as a session token
-- `localStorage` for everything else, or `expo-svelte/mmkv` for more than strings: both are MMKV, which comes with the library ([Web APIs](web-apis#storage)), so there is nothing to install
 
-[Native libraries](native-libraries) explains how to install them.
+[Native libraries](native-libraries) explains how to install native storage packages such as `expo-secure-store`.
 
 Saving a file during development reloads the app's root, and component state is lost. The navigation state is kept, so you stay on the same screen.

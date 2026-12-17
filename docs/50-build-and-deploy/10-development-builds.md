@@ -6,7 +6,7 @@ A web app runs in a browser that already exists. A native app has to be built: c
 
 ## A build of your own
 
-While you develop, your app is a _debug build_. It doesn't contain your JavaScript: it asks the development server, Metro, for it each time it starts. That is why a change to a Svelte file shows up without a rebuild.
+While you develop, your app is a _debug build_. It doesn't contain your JavaScript: it asks the Vite 8 native development server for it each time it starts. That is why a change to a Svelte file shows up without a rebuild.
 
 You build your own app because Expo Svelte has native code of its own. The Expo Go app can only load the native code it was built with, so it can't run an Expo Svelte app.
 
@@ -18,15 +18,15 @@ Build and install the app once:
 pnpm android        # or: pnpm ios
 ```
 
-This generates the native project if it doesn't exist yet, builds it, installs it, starts Metro and opens the app. Metro keeps running in that terminal. Edit a file, save, and the app reloads.
+This generates the native project if it doesn't exist yet, builds it, installs it, starts the Vite 8 native dev server and opens the app. The dev server keeps running in that terminal. Edit a file, save, and the app reloads.
 
-The next day there is nothing to build. Start Metro and open the app that is already installed:
+The next day there is nothing to build. Start the dev server and open the app that is already installed:
 
 ```sh
 pnpm native
 ```
 
-A phone connected over USB reaches Metro through a forwarded port: `adb reverse tcp:8081 tcp:8081` on Android. An emulator or simulator on the same computer needs nothing.
+A phone connected over USB reaches the dev server through a forwarded port: `adb reverse tcp:8081 tcp:8081` on Android. An emulator or simulator on the same computer needs nothing.
 
 When you save:
 
@@ -34,7 +34,7 @@ When you save:
 - A new or deleted route file is picked up as well.
 - An uncaught error shows a red error screen with a **Reload** button.
 
-> **warning** Don't start Metro with `CI=1` in the environment. It turns the file watcher off, and the app keeps loading old code.
+> **warning** Don't start the dev server with `CI=1` in the environment. It turns file watching off in some setups, and the app can keep loading old code.
 
 ## Continuous Native Generation
 
@@ -65,10 +65,9 @@ Run it after you:
 
 You don't need it for:
 
-- a change to a `.svelte` or `.ts` file: Metro reloads it
+- a change to a `.svelte` or `.ts` file: the dev server reloads it
 - a new or deleted route
-- an updated patch: run `pnpm install`, then build again
 
 ## Checking the setup
 
-`pnpm check-setup` runs [`expo-svelte doctor`](cli), which checks the versions, the patches and the configuration, and prints how to fix what is wrong. Run it after an upgrade, or when a build fails in a way you don't understand.
+`pnpm check-setup` runs [`expo-svelte doctor`](cli), which checks the versions, the vendored libraries and the configuration, and prints how to fix what is wrong. Run it after an upgrade, or when a build fails in a way you don't understand.

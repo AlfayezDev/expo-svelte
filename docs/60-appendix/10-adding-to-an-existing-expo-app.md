@@ -2,21 +2,21 @@
 title: Adding to an existing Expo app
 ---
 
-[Creating a project](creating-a-project) starts from SvelteKit. This page is for the other direction: you have an Expo app, and you want its screens written in Svelte. The result is a native-only app, with no web app, and it doesn't need SvelteKit or Vite.
+[Creating a project](creating-a-project) starts from SvelteKit. This page is for the other direction: you have an Expo app, and you want its screens written in Svelte. The result is a native-only app, with no web app, and it doesn't need SvelteKit (Vite 8 handles the native bundle).
 
-Your app must be on Expo SDK 58 (React Native 0.88) and use pnpm 12.3.4 or newer: Expo Svelte's patches are pnpm's, so a project on npm or Yarn moves to pnpm first. Use Node 24 LTS (24.3 or newer), Node 22.17 or newer, or Node 26 or newer, not Node 25 ([Troubleshooting](troubleshooting#pnpm-stops-during-install)).
+Your app must be on Expo SDK 59 (React Native 0.89) and use pnpm 12.3.4 or newer (`init` and `doctor` manage `pnpm-workspace.yaml`, so a project on npm or Yarn moves to pnpm first). Use Node 24 LTS (24.3 or newer), Node 22.17 or newer, or Node 26 or newer, not Node 25 ([Troubleshooting](troubleshooting#pnpm-stops-during-install)).
 
 ## 1. Take the React app out of the way
 
-Expo Svelte has its own entry point and router, and runs no React. Remove:
+Expo Svelte has its own entry point and router, and runs without React by default. Remove:
 
 - the React entry: `App.tsx`, an `index.js` that calls `registerRootComponent`, or `expo-router/entry` as `"main"`
 - expo-router: its `app/` directory, and `"expo-router"` in the `plugins` of `app.json`
-- your React components and hooks
+- your React screens (keep React components you still want to mount through [`expo-svelte/react`](react-components))
 
 Keep `app.json` with its name, identifiers, icons, permissions and other plugins, your `assets/`, `eas.json`, your own Expo modules in `modules/`, and every library that doesn't need React ([Native libraries](native-libraries)).
 
-## 2. Allow esbuild, pin two packages and shorten pnpm's store names
+## 2. Allow esbuild, pin `@react-native/metro-config` and shorten pnpm's store names
 
 The first install already needs these settings. If your project isn't a pnpm workspace, `pnpm-workspace.yaml` holds just them:
 
@@ -25,8 +25,7 @@ The first install already needs these settings. If your project isn't a pnpm wor
 allowBuilds:
   esbuild: true
 overrides:
-  expo-modules-core: 58.1.0
-  "@react-native/metro-config": 0.88.1
+  "@react-native/metro-config": 0.89.0
 virtualStoreDirMaxLength: 60
 ```
 
@@ -40,7 +39,7 @@ pnpm add expo-svelte@next
 
 ## 4. Run init
 
-`expo-svelte init` works in an Expo project as it does in a SvelteKit one. It sees there is no SvelteKit, leaves Vite alone and doesn't install SvelteKit:
+`expo-svelte init` works in an Expo project as it does in a SvelteKit one. It sees there is no SvelteKit, skips installing SvelteKit, and configures `vite.config.ts` with `expoSvelte()` for native builds:
 
 ```sh
 pnpm exec expo-svelte init --dry-run    # see what it would change

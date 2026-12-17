@@ -33,7 +33,7 @@ video: pressable
 
 ## Sources
 
-- **A bundled file.** Import it, or `require()` it: `import photo from '../assets/photo.png'`. Metro bundles the file with the app, picks the `@2x` or `@3x` file for the screen when you have them, and the image takes the file's size unless the style says otherwise.
+- **A bundled file.** Import it, or `require()` it: `import photo from '../assets/photo.png'`. Vite bundles the file with the app, picks the `@2x` or `@3x` file for the screen when you have them, and the image takes the file's size unless the style says otherwise.
 - **A URL.** `{ uri: 'https://...' }`, with `headers` when the server needs them: `{ uri, headers: { Authorization: 'Bearer ...' } }`. A network image has no size until it loads, so give it a `width` and a `height` (or a `height` and let `alignSelf: 'stretch'` set the width).
 - **A file or data URI.** `{ uri: 'file:///...' }`, or `{ uri: 'data:image/png;base64,...' }`.
 

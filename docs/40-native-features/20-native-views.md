@@ -82,7 +82,7 @@ react-native-maps is not in this app: turn it on with `libraries: { "react-nativ
 
 The last two rows are libraries Expo Svelte doesn't carry: install those the usual way (see [Native libraries](native-libraries)). `react-native-svg` isn't in the list because Expo Svelte carries it itself and turns it on for every app; its components are in the main entry (see [SVG](svg)).
 
-Four of these libraries are patched, and the copies Expo Svelte carries already have their patches: see [Patches](#patches).
+Five of these libraries are patched, and the copies Expo Svelte carries already have their patches: see [Patches](#patches).
 
 Every component takes the usual layout and accessibility props of a [`View`](view) (`style`, `accessibilityLabel`, `testID`, ...) besides its own. `ref` gives a handle: the host handle (`tag`, `measure`, ...) or, where the library has them, its functions.
 
@@ -153,7 +153,7 @@ The library's static functions (`prefetch`, the cache functions) are reached thr
 
 The views inside a `BlurTargetView` draw and lay out as usual, but they don't receive touches. On iOS, `BlurTargetView` is a plain `View`.
 
-The corner radii of the `ExpoBlurView`'s `style` (`borderRadius` and the per-corner ones) clip the blur itself, as in `expo-blur` 58: a rounded blur needs no extra wrapper view.
+The corner radii of the `ExpoBlurView`'s `style` (`borderRadius` and the per-corner ones) clip the blur itself, as in `expo-blur` 59: a rounded blur needs no extra wrapper view.
 
 ### LinearGradient
 
@@ -543,13 +543,14 @@ Native views work inside [`List`](list) rows, sheets and modals.
 
 ## Patches
 
-On Android, React Native can drop an event of a native view when JavaScript is busy and a newer event of the same name arrives from the same view. For a progress stream that's fine; for a "loaded" message it's a lost event. The copies of four libraries that Expo Svelte carries are patched so that their one-off events are always delivered:
+On Android, React Native can drop an event of a native view when JavaScript is busy and a newer event of the same name arrives from the same view. For a progress stream that's fine; for a "loaded" message it's a lost event. The copies of five libraries that Expo Svelte carries are patched so that their one-off events are delivered reliably (and for Rive, routed through the event dispatcher):
 
 | Library | Version |
 | --- | --- |
-| `lottie-react-native` | 7.5.0 |
+| `lottie-react-native` | 7.5.2 |
 | `react-native-maps` | 1.29.11 |
-| `react-native-pdf` | 7.0.3 |
-| `react-native-video` | 6.19.3 |
+| `react-native-pdf` | 7.0.5 |
+| `react-native-video` | 6.20.0 |
+| `rive-react-native` | 9.8.6 |
 
 You do nothing: the patches are in the library's copies (`vendor-patches/` lists them, and each copy's `VENDOR.md` says what changed). `expo-svelte doctor` checks that they are there. Earlier versions of Expo Svelte asked an app to declare these patches in `pnpm-workspace.yaml`: remove those entries when you move the libraries to `libraries`.

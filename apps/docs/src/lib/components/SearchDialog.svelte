@@ -161,7 +161,6 @@
 			spellcheck="false"
 			enterkeyhint="go"
 		/>
-		<kbd class="esc" aria-hidden="true">esc</kbd>
 	</div>
 
 	<div class="results" bind:this={list}>
@@ -208,13 +207,13 @@
 		padding: 0;
 		color: var(--docs-text-default);
 		background: var(--docs-bg-overlay);
-		border: 1px solid var(--docs-border);
-		border-radius: 14px;
-		box-shadow: var(--docs-shadow-md);
+		border: 0;
+		border-radius: var(--docs-radius-lg);
+		box-shadow: var(--docs-shadow-popover);
 		overflow: hidden;
 		transition:
-			opacity 160ms cubic-bezier(0.2, 0, 0, 1),
-			transform 160ms cubic-bezier(0.2, 0, 0, 1);
+			opacity var(--docs-ease),
+			transform var(--docs-ease);
 	}
 
 	.dialog[open] {
@@ -228,7 +227,7 @@
 	}
 
 	.dialog::backdrop {
-		background: oklch(0 0 0 / 0.38);
+		background: oklch(0 0 0 / 0.44);
 	}
 
 	.field {
@@ -241,7 +240,7 @@
 		height: 44px;
 		background: var(--docs-bg-subtle);
 		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-sm);
+		border-radius: var(--docs-radius-xs);
 	}
 
 	.field:focus-within {
@@ -274,10 +273,6 @@
 		display: none;
 	}
 
-	.esc {
-		font-size: 11px;
-	}
-
 	.results {
 		flex: 1;
 		min-height: 0;
@@ -300,7 +295,7 @@
 		padding: 9px 12px;
 		color: inherit;
 		text-decoration: none;
-		border-radius: var(--docs-radius-sm);
+		border-radius: var(--docs-radius-xs);
 	}
 
 	.row[aria-selected="true"] {
@@ -407,9 +402,6 @@
 		.dialog {
 			margin-top: 8px;
 			max-height: calc(100dvh - 16px);
-		}
-		.esc {
-			display: none;
 		}
 	}
 </style>

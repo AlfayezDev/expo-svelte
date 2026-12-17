@@ -34,6 +34,7 @@
 			align-self: start;
 			height: calc(100dvh - var(--docs-header-height));
 			overflow: hidden;
+			background: var(--docs-bg-subtle);
 			border-inline-end: 1px solid var(--docs-border-secondary);
 		}
 	}

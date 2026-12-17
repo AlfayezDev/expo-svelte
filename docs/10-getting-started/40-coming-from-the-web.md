@@ -46,7 +46,7 @@ Events are props: `onPress` instead of `onclick`, `onChangeText` instead of `oni
 
 ## Or write the HTML you know
 
-You don't have to write components. `div`, `p`, `button`, `a`, `img`, `input` and the other elements of the table above are turned into them when the app is built for a phone, so one `.svelte` file can be a page in the browser and a screen on the device. `onclick` works, `<a href="/settings">` goes to the screen, `bind:value` and `bind:checked` work on inputs, and `class="text-lg text-white"` on a `div` styles the text inside it. What has no native equivalent (a `table`, an `svg`, a `select`) is a build error that says what to use. [HTML elements](html-elements) has the whole list.
+You don't have to write components. `div`, `p`, `button`, `a`, `img`, `input`, `svg` and the other elements of the table above are turned into them when the app is built for a phone, so one `.svelte` file can be a page in the browser and a screen on the device. `onclick` works, `<a href="/settings">` goes to the screen, `bind:value` and `bind:checked` work on inputs, and `class="text-lg text-white"` on a `div` styles the text inside it. What has no native equivalent (a `table`, a `select`) is a build error that says what to use. [HTML elements](html-elements) has the whole list.
 
 ```svelte
 <!--- file: src/lib/Hello.svelte --->
@@ -101,7 +101,7 @@ Every component of your app compiles in runes mode, even one with no rune in it.
 ## What doesn't carry over
 
 - **The DOM.** `document`, `window`, actions that touch DOM nodes, and libraries built on them.
-- **React.** React Native components and hooks can't be used. Many native libraries still can: see [Native libraries](native-libraries).
-- **SvelteKit's page APIs.** `$app/navigation`, `$app/state`, `load`, form actions and `+error.svelte` are the web app's.
+- **React.** React Native components and hooks don't run directly inside Svelte scripts; mount React libraries such as Skia or WebGPU through [`expo-svelte/react`](react-components), or call plain native module functions directly ([Native libraries](native-libraries)).
+- **Server-side SvelteKit APIs.** `load`, form actions and `+error.svelte` are the web app's. Client modules (`$app/navigation`, `$app/state`, `$app/env`, `$app/paths`) work on native: see [SvelteKit modules](sveltekit-modules).
 
 A `failed` snippet for `<svelte:boundary>` must be declared outside the boundary and passed as `{failed}`.

@@ -1,20 +1,21 @@
 <script lang="ts">
-	import type { Page, Platform } from "#lib/docs.server";
+	import type { Page } from "#lib/docs.server";
+	import { PLATFORM_LABELS } from "#lib/site";
 	import CopyPage from "./CopyPage.svelte";
 
 	let { page }: { page: Pick<Page, "slug" | "title" | "section" | "description" | "platforms"> } = $props();
 
-	const LABELS: Record<Platform, string> = { android: "Android", ios: "iOS" };
-	const platformSummary = $derived(page.platforms.length === 2 ? "iOS & Android" : `${LABELS[page.platforms[0]]} only`);
+	const singlePlatform = $derived(page.platforms.length === 1 ? `${PLATFORM_LABELS[page.platforms[0]]} only` : undefined);
 </script>
 
 <header class="page-header">
 	<div class="meta-row" data-pagefind-ignore>
-		<p class="eyebrow">
-			<span>{page.section}</span>
-			<span class="sep" aria-hidden="true">/</span>
-			<span>{platformSummary}</span>
-		</p>
+		<div class="context">
+			<span class="section-label">{page.section}</span>
+			{#if singlePlatform}
+				<span class="platform-note"><span aria-hidden="true">/</span> {singlePlatform}</span>
+			{/if}
+		</div>
 		<CopyPage slug={page.slug} />
 	</div>
 
@@ -33,41 +34,44 @@
 
 	.meta-row {
 		display: flex;
+		flex-wrap: nowrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		margin-bottom: 10px;
+		margin-bottom: 14px;
 	}
 
 	.meta-row > :global(.dropdown) {
 		flex: none;
 	}
 
-	.eyebrow {
+	.context {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		margin: 0;
-		font-family: var(--docs-mono);
-		font-size: 11.5px;
-		font-weight: 500;
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
-		color: var(--docs-text-tertiary);
+		align-items: baseline;
+		gap: 4px 8px;
+		min-width: 0;
 	}
 
-	.sep {
-		color: var(--docs-border);
+	.section-label {
+		font-size: 13.5px;
+		font-weight: 500;
+		color: var(--docs-link);
+	}
+
+	.platform-note {
+		font-family: var(--docs-mono);
+		font-size: 12px;
+		color: var(--docs-text-tertiary);
 	}
 
 	h1 {
 		margin: 0;
 		font-family: var(--docs-display);
-		font-size: clamp(2rem, 3.6vw, 2.55rem);
-		line-height: 1.12;
+		font-size: clamp(2.05rem, 3.6vw, 2.7rem);
+		line-height: 1.1;
 		font-weight: 500;
-		letter-spacing: -0.02em;
+		letter-spacing: -0.024em;
 		text-wrap: balance;
 	}
 
@@ -75,7 +79,7 @@
 		max-width: 64ch;
 		margin: 14px 0 0;
 		font-size: 17px;
-		line-height: 1.55;
+		line-height: 1.58;
 		color: var(--docs-text-secondary);
 	}
 
@@ -89,7 +93,7 @@
 	}
 
 	.description :global(code) {
-		padding: 0.1em 0.35em;
+		padding: 0.1em 0.36em;
 		font: 400 0.84em/1.45 var(--docs-mono);
 		font-variant-ligatures: none;
 		color: var(--docs-text-default);

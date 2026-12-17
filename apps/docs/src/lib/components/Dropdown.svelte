@@ -80,9 +80,9 @@
 		min-width: 188px;
 		padding: 4px;
 		background: var(--docs-bg-overlay);
-		border: 1px solid var(--docs-border);
+		border: 0;
 		border-radius: 10px;
-		box-shadow: var(--docs-shadow-md);
+		box-shadow: var(--docs-shadow-popover);
 		transform-origin: top right;
 		transition:
 			opacity var(--docs-ease),

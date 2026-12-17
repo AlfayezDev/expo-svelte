@@ -16,7 +16,7 @@
 				<a class="card" href={resolve("/docs/[slug]", { slug: previous.slug })} rel="prev">
 					<ArrowLeft size={15} />
 					<span class="card-text">
-						<span class="hint">Previous · {previous.section}</span>
+						<span class="hint">Previous</span>
 						<span class="name">{previous.title}</span>
 					</span>
 				</a>
@@ -24,7 +24,7 @@
 			{#if next}
 				<a class="card next" href={resolve("/docs/[slug]", { slug: next.slug })} rel="next">
 					<span class="card-text">
-						<span class="hint">Next · {next.section}</span>
+						<span class="hint">Next</span>
 						<span class="name">{next.title}</span>
 					</span>
 					<ArrowRight size={15} />
@@ -65,9 +65,10 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		padding: 14px 16px;
+		padding: 15px 18px;
 		color: var(--docs-text-default);
 		text-decoration: none;
+		background: var(--docs-bg-default);
 		border: 1px solid var(--docs-border);
 		border-radius: var(--docs-radius-md);
 		transition:
@@ -77,12 +78,17 @@
 
 	.card:hover {
 		background: var(--docs-bg-subtle);
-		border-color: var(--docs-text-tertiary);
+		border-color: var(--docs-border-strong);
 	}
 
 	.card > :global(svg) {
 		flex: none;
 		color: var(--docs-text-tertiary);
+		transition: color var(--docs-ease);
+	}
+
+	.card:hover > :global(svg) {
+		color: var(--docs-link);
 	}
 
 	.card-text {

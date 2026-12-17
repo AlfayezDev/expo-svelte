@@ -1,10 +1,10 @@
 # Expo Svelte
 
-Svelte 5 components that run as native Android and iOS apps on React Native's Fabric, with no React reconciler and no WebView. The library compiles Svelte, at a pinned version with custom renderers, runs it in Hermes and drives Fabric's shadow tree and Yoga directly. The build and release pipeline stays Expo.
+Svelte 5 components that run as native Android and iOS apps on React Native's Fabric, with no WebView and no React reconciler by default (React is opt-in via `expo-svelte/react`). The library compiles Svelte, at a pinned version with custom renderers, runs it in Hermes and drives Fabric's shadow tree and Yoga directly. The build and release pipeline stays Expo.
 
 ## Try it (early preview)
 
-Expo Svelte is a way to write Android and iOS apps as Svelte 5 components that run natively: no React, no WebView, and Expo's build pipeline underneath. It is an early preview for a few friends, so expect rough edges, and please report them.
+Expo Svelte is a way to write Android and iOS apps as Svelte 5 components that run natively: no WebView, no React unless you opt in via `expo-svelte/react`, and Expo's build pipeline underneath. It is an early preview for a few friends, so expect rough edges, and please report them.
 
 **You need**
 
@@ -33,7 +33,7 @@ pnpm android        # or: pnpm ios
 - No Fast Refresh: a save remounts the app's root, and component state is lost.
 - Tried on one Android phone (a Samsung A16) and an Android emulator, and one iPhone (an SE, 3rd generation); phones only, no tablet or foldable layouts, no tvOS.
 - Screen readers (TalkBack, VoiceOver) are covered by automated checks, not yet by a person using them.
-- Not supported: browser DOM libraries and the Expo dev client. React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (zero cost unless imported).
+- Not supported: browser DOM libraries and the Expo dev client. React Native component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) are supported on demand via `expo-svelte/react` (not bundled unless imported).
 - EAS Cloud builds work via custom EAS build YAML invoking `expo-svelte bundle` directly (bypassing Metro `EAGER_BUNDLE`, verified on both iOS and Android); push notification delivery is not tested end to end.
 - Svelte and SvelteKit are pinned to one version each (Svelte 5.61.0, which has custom renderers; SvelteKit 3.5.2, for the web side of the app); a version is reviewed before the pin moves.
 - Expo SDK 59, React Native 0.89, and Vite 8.
@@ -44,10 +44,10 @@ pnpm android        # or: pnpm ios
 
 | Path | What it is |
 | ---- | ---------- |
-| `packages/expo-svelte` | The library, `expo-svelte`: renderer, router, Metro and Vite integration, Expo config plugin, gestures, view-library wrappers, updates client, remote functions, and its native module in `native/svelte-core` (one Gradle project and one pod: the Android engine, the iOS screens, insets, navigation and capture, the updates store, the blur view, fetch and Blob, the clipboard, location, and push, which stays off, and carries no Firebase, until the config plugin's `capabilities.push` turns it on; location likewise stays off until `capabilities.location` does), linked by the package's one `expo-module.config.json`. Apps install it as a git dependency of this repository ([its README](packages/expo-svelte/README.md), "Install in an app"). Its tests are in `tests/`. Start with [its README](packages/expo-svelte/README.md). |
+| `packages/expo-svelte` | The library, `expo-svelte`: renderer, router, Vite 8 native bundler and dev server, Expo config plugin, gestures, view-library wrappers, updates client, remote functions, and its native module in `native/svelte-core` (one Gradle project and one pod: the Android engine, the iOS screens, insets, navigation and capture, the updates store, the blur view, fetch and Blob, the clipboard, location, and push, which stays off, and carries no Firebase, until the config plugin's `capabilities.push` turns it on; location likewise stays off until `capabilities.location` does), linked by the package's one `expo-module.config.json`. Apps install it from npm (`expo-svelte@next`) or as a git dependency ([its README](packages/expo-svelte/README.md), "Install in an app"). Its tests are in `tests/`. Start with [its README](packages/expo-svelte/README.md). |
 | `apps/qa` | The QA app (the development lab) and the QA harness (`node qa/native-qa.ts`). It depends on the library through the workspace (`expo-svelte`), as an app outside the repository would, and links its native modules from `node_modules/expo-svelte`. It has the development lab (`src/lib/native/dev`, `src/routes/__dev`), the three QA-only local Expo modules in `modules/` (the touch injector, the iOS QA module, the view bench), and the QA harness in `qa/` (`node qa/native-qa.ts`, see [qa/README.md](apps/qa/qa/README.md)). |
 | `apps/example` | The example app (`@expo-svelte/example`, "Expo Svelte"): a readable tour of the library, one short screen per feature, written like an app that installs the library and importing only its public entries. It has no lab, no QA modules and no harness. Run it with `pnpm --dir apps/example android\|ios`; [its README](apps/example/README.md) lists the features and their routes. |
-| `patches/` | pnpm patches of the third-party libraries the repository links, Svelte's among them (listed in `pnpm-workspace.yaml`). The SvelteKit patch is in `packages/expo-svelte/patches/`; the patches of the libraries the package carries are in `packages/expo-svelte/vendor-patches/`. |
+| `patches/` | pnpm patches used only by this repository's workspace (`pnpm-workspace.yaml`). Consumer apps need no pnpm patches; patches to the libraries `expo-svelte` carries live in `packages/expo-svelte/vendor-patches/`. |
 
 ## Install and check
 

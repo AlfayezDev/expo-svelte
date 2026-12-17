@@ -215,8 +215,7 @@ An element with no native equivalent is a build error, naming the element, the f
 | Element | Use |
 | --- | --- |
 | `table`, `tr`, `td`, ... | `div`s with flex classes |
-| `svg` | the [SVG components](svg) of `expo-svelte` |
-| `canvas` | the SVG components |
+| `canvas` | the [SVG components](svg) or inline `<svg>` |
 | `video` | [`Video` or `VideoView`](native-views#video) from `expo-svelte/foreign` |
 | `iframe` | [`WebView`](native-views#webview) from `expo-svelte/foreign` |
 | `select`, `option` | a list of buttons, or a `Modal` |
@@ -230,9 +229,9 @@ Some elements of Svelte are for the document: `<svelte:head>` is taken out when 
 
 ## Limits
 
-- **No CSS cascade.** Apart from the inherited text style above, a style applies to its element only. There are no selectors or `<style>` blocks (`<style>` is refused in a native file).
-- **No browser behaviour.** Hover, focus rings, `:active`, tab order, text selection, drag and drop, and scroll events don't exist. `overflow: auto` is a [`ScrollView`](scroll-view).
+- **No global CSS cascade.** Apart from the inherited text style above, styles apply to their element only. Component `<style>` blocks compile class and element rules to native styles (with warnings for web-only selectors such as combinators).
+- **No browser behaviour.** Hover, focus rings, tab order, text selection, drag and drop, and scroll events don't exist (`active:` and `focus:` utilities bind to press and focus state on interactive elements). `overflow: auto` is a [`ScrollView`](scroll-view).
 - **A list is not a `ul`.** `ul` and `li` are `View`s. For a long list, use [`List`](list).
 - **A spread on a view, text or image keeps the native names.** `{...props}` on a `div` or an `img` has `onclick` (it is `onPress` there too), and the rest is as the host reads it. The ones above that decide what an element does by itself (a button's `type` and `onclick`, a link's `href`, an input's attributes) are read as HTML when they come through a spread.
-- **Elements from libraries aren't changed.** A Svelte component library in `node_modules` that is written with HTML keeps its HTML, and so doesn't draw on a device.
+- **Elements from libraries aren't changed by default.** A Svelte component library in `node_modules` written with HTML keeps its HTML unless you opt the package into `lowerPackages` in `vite.config.ts` (for example `lowerPackages: ['@lucide/svelte']`).
 - **`{@html}` has no equivalent.** Use a [`WebView`](native-views#webview).

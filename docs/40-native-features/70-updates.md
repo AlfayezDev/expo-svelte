@@ -39,13 +39,13 @@ Then prebuild and make a release build. Publish an update to the channel:
 eas update --channel production --message "Fix the settings screen"
 ```
 
-Development builds never check for updates: they load JavaScript from Metro. A build without `updates.url` or a runtime version doesn't either.
+Development builds never check for updates: they load JavaScript from the Vite dev server. A build without `updates.url` or a runtime version doesn't either.
 
 ## What happens at launch
 
 With `checkAutomatically: 'ON_LOAD'`, a release build asks the server once, shortly after its first screen appears. If there's a newer update, it downloads it in the background, and the app keeps running its current JavaScript. The update runs from the next start. So after you publish, the first start downloads the update and the second runs it.
 
-An update can be bad. A start counts as healthy once the app has run for three seconds after its first screen without a fatal error. If an update crashes before that, the next start (on iOS, the second) marks it as failed and runs the previous update, or the JavaScript built into the app. The app won't download a failed update again. A start the user simply closes within those seconds isn't held against the update the first time.
+An update can be bad. A start counts as healthy once the app has run for three seconds after its first screen without a fatal error. If an update crashes before that, the next start (on iOS, the second) marks it as failed and runs the previous update, or the JavaScript built into the app. The app won't download a failed update again. A start the user closes within those seconds isn't held against the update the first time.
 
 ## Checking from your code
 

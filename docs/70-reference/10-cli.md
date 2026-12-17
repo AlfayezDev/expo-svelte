@@ -58,7 +58,7 @@ Turns a SvelteKit project (from `npx sv create`) into an Expo Svelte app. Run it
 
 `dev.example.…` is a placeholder: set your own identifiers before you publish the app.
 
-Run `init` again whenever you like. In a project that's set up it prints `Nothing to change`. After an upgrade of Expo Svelte it copies the new patches and versions in. It never overwrites a change of yours without saying so: when a file has a shape it can't edit safely (a `vite.config.ts` that isn't what `sv` writes, an `app.config.ts`), it leaves the file alone, prints the exact change for you to make, and exits with status 1.
+Run `init` again whenever you like. In a project that's set up it prints `Nothing to change`. After an upgrade of Expo Svelte it updates the pinned versions and config. It never overwrites a change of yours without saying so: when a file has a shape it can't edit safely (a `vite.config.ts` that isn't what `sv` writes, an `app.config.ts`), it leaves the file alone, prints the exact change for you to make, and exits with status 1.
 
 `init` also works in an existing Expo app, without SvelteKit: see [Adding to an existing Expo app](adding-to-an-existing-expo-app).
 
@@ -93,7 +93,7 @@ vendored packages
   pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and the bundler stubs them
 
 build integration
-  pass  expo-svelte 0.4.0-rc.18 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.19 is a dependency of the app
   pass  vite.config.ts uses expoSvelte (Vite 8 native bundler)
   pass  app.json lists the expo-svelte plugin
 
@@ -105,9 +105,9 @@ build integration
 | `pass` | The check passed. |
 | `FAIL` | The check failed. The line below it says how to fix it. |
 | `skip` | Nothing to check, such as an optional package you haven't installed. |
-| `????` | It couldn't tell, such as a Metro config that applies the library from another file. |
+| `????` | It couldn't tell, such as a `vite.config.ts` that imports `expoSvelte` from another file. |
 
-It checks Node and pnpm; that Svelte has custom renderers (5.59.0 or newer, and the exact version the library asks for); the versions of the peer dependencies; that each patch is applied to the installed package (not just declared); that the packages Expo Svelte carries are all there and patched, that the app doesn't list one of them, and which of the optional libraries its config turns on; that Metro and Expo are wired up; and, for an app that has push, its push setup (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
+It checks Node, pnpm, Svelte's custom-renderer export and version, and peer dependency ranges. It also verifies that the vendored engine packages are intact and not duplicated in `package.json`, reports which optional view libraries are turned on, confirms that Vite and Expo are wired up, and checks push configuration when enabled (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
 
 Run it after an install that went wrong, after an upgrade, and before you report a bug. [Troubleshooting](troubleshooting) explains the failures you're likely to see.
 
@@ -233,16 +233,16 @@ pnpm exec expo-svelte android [expo run:android options]
 Builds the app and runs it on an Android device or emulator:
 
 1. Regenerates `.expo-svelte/` (see [sync](#sync)).
-2. Runs `expo run:android`, which prebuilds `android/` if it doesn't exist, compiles the app with Gradle, installs it, starts Metro and opens the app.
+2. Starts the Vite 8 native dev server (unless `--no-bundler` is passed) and runs `expo run:android`, which prebuilds `android/` if it doesn't exist, compiles the app with Gradle, installs it and opens it.
 
-Every option goes to `expo run:android`. The useful ones:
+Every other option goes to `expo run:android`. The useful ones:
 
 | Option | Description |
 | --- | --- |
 | `--device [name]` | Pick a device. Without a name, it lists them. |
 | `--variant release` | Build a release build, with the JavaScript inside. |
-| `--port <port>` | Metro's port. Default 8081. |
-| `--no-bundler` | Don't start Metro. |
+| `--port <port>` | Dev server port. Default 8081. |
+| `--no-bundler` | Don't start the Vite dev server. |
 
 It only prebuilds when `android/` is missing. After a change to native configuration, run `pnpm exec expo prebuild` yourself: see [Development builds](development-builds#when-to-run-expo-prebuild).
 
@@ -257,14 +257,14 @@ The same as `android`, for iOS, on a Mac with Xcode. Every option goes to `expo 
 ## dev
 
 ```sh
-pnpm exec expo-svelte dev [expo start options]
+pnpm exec expo-svelte dev [--port <port>] [--css <path>] [--variant <name>] [--reset-cache]
 ```
 
-Starts Metro, the development server, for an app that's already installed. Open the app and it loads its JavaScript from Metro. A save reloads the app.
+Starts the Vite 8 native development server for an app that's already installed. Open the app and it loads its JavaScript over port 8081; saving a file sends an update over WebSocket. While it runs in a terminal, press `r` to reload connected devices, `c` to clear the terminal, or `q` to quit.
 
-`dev` regenerates `.expo-svelte/` first, and again whenever a `+mobile.svelte` or `+layout.mobile.svelte` file is added, removed or renamed, so new routes appear without a restart. Every option goes to `expo start`: `--port <port>` sets the port, and `--clear` starts with empty caches.
+`dev` regenerates `.expo-svelte/` first, and again whenever a `+mobile.svelte` or `+layout.mobile.svelte` (or `mobile.svelte` / `layout.mobile.svelte`) file is added, removed or renamed, so new routes appear without a restart. `--port <port>` (or `-p`) sets the port, `--css` overrides the Tailwind CSS entry, `--variant` selects the app variant, and `--reset-cache` ignores persistent transform caches.
 
-A phone on USB needs a tunnel to Metro's port: `adb reverse tcp:8081 tcp:8081`.
+A phone on USB needs a tunnel to the dev server port: `adb reverse tcp:8081 tcp:8081`.
 
 ## build
 
@@ -287,7 +287,7 @@ Only regenerates `.expo-svelte/`:
 - `entry.ts`, the app's entry point, which `main` in `package.json` names;
 - `routes.app.ts`, the route table: every `+mobile.svelte` and `+layout.mobile.svelte` under `src/routes`, with the `presentation` and `navigator` they export.
 
-The other commands, and Metro itself, do this for you. Run `sync` when a tool reads `.expo-svelte/` without going through them, such as a type check in CI. A route tree that breaks a rule (a page next to a navigator layout, a tab bar inside a tab bar, ...) fails here with the file's name.
+The other commands, and Vite's native bundler itself, do this for you. Run `sync` when a tool reads `.expo-svelte/` without going through them, such as a type check in CI. A route tree that breaks a rule (a page next to a navigator layout, a tab bar inside a tab bar, ...) fails here with the file's name.
 
 ## css
 
@@ -295,7 +295,7 @@ The other commands, and Metro itself, do this for you. Run `sync` when a tool re
 pnpm exec expo-svelte css src/global.css
 ```
 
-Compiles the CSS file the way Metro's `css` option does (Tailwind 4, then React Native styles) and writes the class table to `.expo-svelte/classes.<variant>.ts`. Metro already runs it when it starts and when a file changes, so you need it only to see what a file compiles to.
+Compiles the CSS file the way `expoSvelte({ css })` does (Tailwind 4, then React Native styles) and writes the class table to `.expo-svelte/classes.<variant>.ts`. Vite already runs it when it starts and when a file changes, so you need it only to see what a file compiles to.
 
 | Option | What it does |
 | --- | --- |

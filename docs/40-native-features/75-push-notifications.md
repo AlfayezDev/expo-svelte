@@ -412,7 +412,7 @@ A device needs a paid Apple Developer team for the entitlement. On Android, FCM 
 A silent push can start the app in the background. The plugin makes that launch run your JavaScript, `init` and the hooks, and start the first screen when the user opens the app. Two things follow:
 
 - **The splash screen.** An app that calls `SplashScreen.preventAutoHideAsync()` and then `SplashScreen.hideAsync()` from `init` can leave the splash up after a background launch: `init` ran with no screen, so the hide was spent before the screen existed. Hide the splash from the first screen, `+layout.mobile.svelte`, and not from `init`. This is not fixed in version 1.
-- **Expo's scene-based template.** Expo SDK 58's iOS template starts React Native from the scene (`SceneDelegate`), which UIKit connects for a launch the user makes and not for the one iOS makes for a silent push. So the plugin adds a block to `AppDelegate.swift` that starts the React host, and no screen, in a launch in the background; the scene makes the first screen when the user opens the app. If a prebuild stops with
+- **Expo's scene-based template.** Expo SDK 59's iOS template starts React Native from the scene (`SceneDelegate`), which UIKit connects for a launch the user makes and not for the one iOS makes for a silent push. So the plugin adds a block to `AppDelegate.swift` that starts the React host, and no screen, in a launch in the background; the scene makes the first screen when the user opens the app. If a prebuild stops with
 
   ```
   Svelte native could not find the imports, `let factory = ExpoReactNativeFactory(delegate: …)` and `return super.application(application, didFinishLaunchingWithOptions: launchOptions)` in application(_:didFinishLaunchingWithOptions:) of AppDelegate.swift. Push needs them to start the React host in a launch in the background (a silent push).
@@ -582,7 +582,7 @@ A data-only message (no `notification`) reaches `setBackgroundMessageHandler`; o
 
 - **A silent push on iOS mounts the first screen.** iOS starts the app in the background, and the screen mounts nobody can see. Only the standalone package keeps it from mounting.
 - **Taps are your code.** A tap's `url` opens because `listen` calls `goto`; a layout that doesn't run it opens nothing.
-- **React hooks don't run.** React Native Firebase's API is functions, so it works; anything a guide shows as a React hook or component doesn't. See [Native libraries](native-libraries#functions-work-hooks-dont).
+- **React hooks don't run directly in Svelte scripts.** React Native Firebase's API is functions, so it works directly; anything a guide shows as a React hook or component belongs in an [`expo-svelte/react`](react-components) wrapper or a plain-function equivalent. See [Native libraries](native-libraries#functions-work-hooks-dont).
 
 ## With Expo notifications
 
@@ -636,7 +636,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(BACKGROUND, async 
 Notifications.registerTaskAsync(BACKGROUND);
 ```
 
-The permission, the token and taps go in the app, as with Firebase. `useLastNotificationResponse` is a React hook and doesn't run in Expo Svelte; `getLastNotificationResponse()` gives the same tap:
+The permission, the token and taps go in the app, as with Firebase. `useLastNotificationResponse` is a React hook and doesn't run directly in Svelte scripts; `getLastNotificationResponse()` gives the same tap:
 
 ```ts
 /// file: src/lib/push.ts
@@ -716,4 +716,4 @@ A message is `{ to: token, title, body, data: { url: '/orders/42' } }`; `_conten
 - **A silent push on iOS mounts the first screen**, as with Firebase.
 - **Taps are your code.** `listen` calls `goto`.
 - **Expo is in the path.** Every message goes through Expo's service, and your EAS project holds the keys that can send to all your users.
-- **React hooks don't run.** Use `getLastNotificationResponse()`, not `useLastNotificationResponse()`.
+- **React hooks don't run directly in Svelte scripts.** Use `getLastNotificationResponse()`, not `useLastNotificationResponse()`.

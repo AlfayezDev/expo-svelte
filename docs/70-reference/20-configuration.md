@@ -18,10 +18,10 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 		"check-setup": "expo-svelte doctor"
 	},
 	"dependencies": {
-		"expo-svelte": "0.4.0-rc.18",
+		"expo-svelte": "0.4.0-rc.19",
 		"expo": "59.0.1",
 		"react": "19.3.1",
-		"react-native": "0.89.0",
+		"react-native": "0.89.0"
 	},
 	"devDependencies": {
 		"@sveltejs/kit": "3.5.2",
@@ -176,7 +176,7 @@ export default {
 
 Each value is `true`, `false` (the same as leaving the library out) or the options of the library's own Expo config plugin, which Expo Svelte runs from the library's copy. A library without a config plugin takes no options. The prebuild refuses a name that isn't one of the libraries, and an app that lists a library in its `package.json` or in `plugins`: remove it there, and give its options here.
 
-A library that is on is linked on Android and iOS, bundled by Metro and configured by its plugin. One that is off is none of those: its native code isn't in the build (on iOS it isn't even compiled), Metro gives its name a stub, and its components say how to turn it on. `pnpm exec expo-svelte doctor` lists the libraries that are on. Run `expo prebuild` after changing the option.
+A library that is on is linked on Android and iOS, bundled by Vite and configured by its plugin. One that is off is none of those: its native code isn't in the build (on iOS it isn't even compiled), Vite gives its name a stub, and its components say how to turn it on. `pnpm exec expo-svelte doctor` lists the libraries that are on. Run `expo prebuild` after changing the option.
 
 ### capabilities.push
 

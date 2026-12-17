@@ -1,6 +1,6 @@
 // Renders the guide (the Markdown files of ../../docs) to HTML at build time, and checks every link between the pages.
 //
-// docs/<NN-section>/index.md        frontmatter only: title, and optionally area, icon and description
+// docs/<NN-section>/index.md        frontmatter only: title, and optionally area and description
 // docs/<NN-section>/<NN-slug>.md    a page: frontmatter with its title, then Markdown without a level-one heading
 //
 // The numbers order the sections and the pages; the slug is the URL, /docs/<slug>, so slugs are unique across sections.
@@ -31,7 +31,7 @@ export type PageLink = { slug: string; title: string; section: string };
 export type NavPage = { slug: string; title: string };
 /** Pages that share a `group:` in their frontmatter: a collapsible group of the sidebar. */
 export type NavGroup = { title: string; pages: NavPage[] };
-export type NavSection = { id: string; title: string; description: string; items: (NavPage | NavGroup)[]; first: NavPage };
+type NavSection = { id: string; title: string; description: string; items: (NavPage | NavGroup)[]; first: NavPage };
 /** The sections that share an `area:`: one link at the top of the sidebar, and the tree it shows. */
 export type NavArea = { id: string; title: string; sections: NavSection[]; first: NavPage };
 export type VideoSource = { platform: Platform; src: string; poster?: string };
@@ -218,7 +218,7 @@ function files() {
 		const section = NUMBERED.exec(directory);
 		if (!section) throw new Error(`${path}: a section directory is named <number>-<name>`);
 		if (name === "index.md") {
-			const meta = frontmatter(markdown, path, ["title", "area", "icon", "description"]);
+			const meta = frontmatter(markdown, path, ["title", "area", "description"]);
 			sections.set(directory, { title: meta.title, order: Number(section[1]), area: meta.text("area") ?? "Guide", description: meta.text("description") ?? "" });
 			continue;
 		}
@@ -499,7 +499,7 @@ export function getMarkdown(slug: string): string | undefined {
 }
 
 export function getLlmsTxt(): string {
-	const lines = ["# Expo Svelte", "", "> Svelte 5 on React Native Fabric, with no React: write Android and iOS apps as Svelte components. This is its guide. Every page is also available as Markdown, at the address listed.", ""];
+	const lines = ["# Expo Svelte", "", "> Svelte 5 on React Native Fabric. Write Android and iOS apps as Svelte components, with React only when you import `expo-svelte/react`. Every page is also available as Markdown at the address listed.", ""];
 	const where = (slug: string) => `${SITE_URL || BASE}/docs/${slug}.md`;
 	let section = "";
 	for (const page of loadGuide().pages.values()) {

@@ -53,21 +53,24 @@
 	.button {
 		display: inline-flex;
 		align-items: center;
-		height: 38px;
-		padding: 0 16px;
+		height: 40px;
+		padding: 0 18px;
 		font-size: 14px;
 		font-weight: 500;
 		color: var(--docs-text-default);
 		text-decoration: none;
 		background: var(--docs-bg-default);
 		border: 1px solid var(--docs-border);
-		border-radius: var(--docs-radius-sm);
+		border-radius: var(--docs-radius-md);
 		cursor: pointer;
-		transition: background-color var(--docs-ease);
+		transition:
+			background-color var(--docs-ease),
+			border-color var(--docs-ease);
 	}
 
 	.button:hover {
 		background: var(--docs-bg-subtle);
+		border-color: var(--docs-border-strong);
 	}
 
 	.button.primary {
@@ -77,6 +80,6 @@
 	}
 
 	.button.primary:hover {
-		background: color-mix(in oklab, var(--accent-button) 88%, #000);
+		background: var(--accent-button-hover);
 	}
 </style>

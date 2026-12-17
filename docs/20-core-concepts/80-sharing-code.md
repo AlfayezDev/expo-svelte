@@ -4,7 +4,7 @@ title: Sharing web and native code
 
 Most of a SvelteKit app has nothing to do with the DOM. Data stores, validation, i18n, forms, settings screens, dialogs, buttons, and inputs do the same work in a browser and on a phone. Writing them twice is where drift starts.
 
-With Expo Svelte, one component tree compiles to HTML in the browser and to React Native Fabric views on iOS and Android. You keep platform-specific files only where the platforms actually diverge, such as navigation chrome, gesture-driven drawers, or chat lists.
+With Expo Svelte, one component tree compiles to HTML in the browser and to React Native Fabric views on iOS and Android. You keep platform-specific files only where the platforms diverge, such as navigation chrome, gesture-driven drawers, or chat lists.
 
 ## Splitting files by platform
 
@@ -13,7 +13,7 @@ When a module needs a native implementation beside a web one, add a platform suf
 - `store.ios.ts` or `store.ios.svelte.ts` runs on iOS.
 - `store.android.ts` or `store.android.svelte.ts` runs on Android.
 - `store.native.ts` or `store.native.svelte.ts` runs on both mobile platforms.
-- `store.ts` or `store.svelte.ts` runs on the web, and acts as the fallback on mobile when no platform file exists.
+- `store.ts` or `store.svelte.ts` runs on the web, and is the fallback on mobile when no platform file exists.
 
 Import the base path without the platform suffix. For Svelte 5 rune modules, keep `.svelte` in the specifier, as SvelteKit expects:
 
@@ -22,7 +22,7 @@ import { openDatabase } from '$lib/db';           // db/index.native.ts on mobil
 import { authFlow } from '$lib/auth.svelte';      // auth.native.svelte.ts on mobile, auth.svelte.ts on web
 ```
 
-Extensionless imports check `.ts` and `.js` before `.svelte.ts` and `.svelte` inside each platform tier. If `operator-push.ts` and `operator-push.svelte.ts` sit in the same folder, `import './operator-push'` resolves to `operator-push.ts`, and `import './operator-push.svelte'` resolves to `operator-push.svelte.ts`. An explicit `.svelte` or `.svelte.ts` import stays inside the Svelte family, so a sibling `foo.native.ts` never hijacks `import './foo.svelte'`.
+Extensionless imports check `.ts` and `.js` before `.svelte.ts` and `.svelte` inside each platform tier. If `push.ts` and `push.svelte.ts` sit in the same folder, `import './push'` resolves to `push.ts`, and `import './push.svelte'` resolves to `push.svelte.ts`. An explicit `.svelte` or `.svelte.ts` import stays inside the Svelte family, so a sibling `foo.native.ts` never hijacks `import './foo.svelte'`.
 
 Routes split at the file name too: `+page.svelte` serves the web route, `+mobile.svelte` serves the native screen, and both can import the same screen component from `src/lib/screens/`.
 
@@ -72,7 +72,7 @@ At build time, Vite resolves those `oklch()` custom properties into static light
 </button>
 ```
 
-That component needs zero platform conditionals. It renders a `<button>` in the browser and a `Pressable` with press opacity and screen-reader `aria-disabled` on Android and iOS.
+That component needs no platform conditionals. It renders a `<button>` in the browser and a `Pressable` with press opacity and screen-reader `aria-disabled` on Android and iOS.
 
 ## Sharing icon libraries
 
@@ -97,7 +97,7 @@ export default defineConfig({
 
 Lowered `<svg>` elements compile to `react-native-svg` views and inherit `currentColor` from the enclosing HTML element's text color. Writing `<button class="text-foreground"><Mail class="size-4" /></button>` draws the icon in the button's text color on web, iOS, and Android.
 
-## Using Web APIs instead of wrappers
+## Using web APIs instead of wrappers
 
 Before writing a `.native.ts` adapter, check whether the standard web API already works in Expo Svelte ([Web APIs](web-apis)):
 

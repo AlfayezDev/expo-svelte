@@ -41,7 +41,7 @@
 			>
 				<ModeIcon size={15} />
 				{label}
-				{#if theme.mode === id}<Check size={14} class="checked" />{/if}
+				{#if theme.mode === id}<Check size={14} class="theme-checked" />{/if}
 			</button>
 		{/each}
 	{/snippet}
@@ -53,8 +53,8 @@
 		align-items: center;
 		justify-content: center;
 		gap: 7px;
-		height: 32px;
-		min-width: 32px;
+		height: 34px;
+		min-width: 34px;
 		padding: 0 8px;
 		color: var(--docs-text-default);
 		background: var(--docs-bg-default);
@@ -68,6 +68,7 @@
 
 	:global(.theme-trigger:hover) {
 		background: var(--docs-bg-subtle);
+		border-color: var(--docs-border-strong);
 	}
 
 	.mode {
@@ -76,6 +77,7 @@
 		gap: 7px;
 	}
 
+	:global(:root:not([data-theme])) .mode[data-mode="auto"],
 	:global(:root[data-theme="auto"]) .mode[data-mode="auto"],
 	:global(:root[data-theme="light"]) .mode[data-mode="light"],
 	:global(:root[data-theme="dark"]) .mode[data-mode="dark"] {
@@ -122,7 +124,7 @@
 		}
 	}
 
-	:global(.checked) {
+	:global([role="menuitemradio"] .theme-checked) {
 		margin-inline-start: auto;
 		color: var(--accent);
 	}

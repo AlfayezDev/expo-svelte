@@ -6,7 +6,7 @@
 	import Header from "#lib/components/Header.svelte";
 	import MobileDrawer from "#lib/components/MobileDrawer.svelte";
 	import SearchDialog from "#lib/components/SearchDialog.svelte";
-	import { loadMedia } from "#lib/state/prefs.svelte";
+	import { loadGroups, loadMedia } from "#lib/state/prefs.svelte";
 	import { loadTheme } from "#lib/state/theme.svelte";
 	import { drawer, search } from "#lib/state/ui.svelte";
 	import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
@@ -21,6 +21,7 @@
 	onMount(() => {
 		loadTheme();
 		loadMedia();
+		loadGroups();
 	});
 
 	afterNavigate(() => {
@@ -49,7 +50,7 @@
 </svelte:head>
 
 <a class="skip-link" href="#main">Skip to content</a>
-<Header {inDocs} />
+<Header {inDocs} areas={data.areas} />
 {#if inDocs && drawer.open}
 	<MobileDrawer areas={data.areas} />
 {/if}

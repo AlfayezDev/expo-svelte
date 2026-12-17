@@ -6,15 +6,14 @@
 	import { page } from "$app/state";
 	import type { Heading } from "#lib/docs.server";
 
-	let { title, headings }: { title: string; headings: Heading[] } = $props();
+	let { headings }: { headings: Heading[] } = $props();
 
-	const HEADER_PX = 56;
+	const HEADER_PX = 60;
 	// Active heading is the last one above a line 5% of the viewport below the sticky header.
 	const ACTIVATION_RATIO = 1 / 20;
 	const SETTLE_MS = 140;
 
-	const items = $derived<{ id: string; text: string; depth: number }[]>([{ id: "top", text: title, depth: 2 }, ...headings]);
-	let active = $state("top");
+	let active = $state("");
 	let showTop = $state(false);
 	let box = $state<HTMLElement>();
 	let target: string | null = null;
@@ -24,9 +23,10 @@
 
 	function update() {
 		showTop = scrollY > 120;
+		if (!headings.length) return;
 		const height = innerHeight;
 		const line = HEADER_PX + height * ACTIVATION_RATIO;
-		const tops = items.map((item) => document.getElementById(item.id)?.getBoundingClientRect().top);
+		const tops = headings.map((item) => document.getElementById(item.id)?.getBoundingClientRect().top);
 
 		let next = 0;
 		for (let i = 0; i < tops.length; i++) {
@@ -39,7 +39,7 @@
 		// At the bottom of a page that scrolls, the last entry: the last headings can never reach the line, however short their sections.
 		const root = document.documentElement;
 		const scrolls = root.scrollHeight > height + 4;
-		if (scrolls && scrollY + height >= root.scrollHeight - 4) {
+		if (scrolls && scrollY + height >= root.scrollHeight - 16) {
 			for (let i = tops.length - 1; i >= 0; i--) {
 				if (tops[i] !== undefined) {
 					next = i;
@@ -49,7 +49,7 @@
 		}
 
 		if (target) return;
-		const id = items[next].id;
+		const id = headings[next].id;
 		if (id !== active) {
 			active = id;
 			reveal();
@@ -62,9 +62,8 @@
 		const place = entry.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
 		const upper = box.clientHeight / 4;
 		const lower = (box.clientHeight * 3) / 4;
-		const behavior = reduced() ? "instant" : "auto";
-		if (place < box.scrollTop + upper) box.scrollTo({ top: Math.max(0, place - upper), behavior });
-		else if (place > box.scrollTop + lower) box.scrollTo({ top: place - lower, behavior });
+		if (place < box.scrollTop + upper) box.scrollTo({ top: Math.max(0, place - upper), behavior: "auto" });
+		else if (place > box.scrollTop + lower) box.scrollTo({ top: place - lower, behavior: "auto" });
 	}
 
 	function onscroll() {
@@ -79,10 +78,10 @@
 	}
 
 	$effect(() => {
-		void items;
-		// A new page starts at its title; `update` reads and writes the active entry, which this effect must not depend on.
+		void headings;
+		// `update` reads and writes the active entry, which this effect must not depend on.
 		untrack(() => {
-			active = "top";
+			active = headings[0]?.id ?? "";
 			update();
 		});
 		addEventListener("scroll", onscroll, { passive: true });
@@ -99,7 +98,7 @@
 		const heading = document.getElementById(id);
 		if (!heading) return;
 		target = id;
-		active = id;
+		active = id === "top" ? (headings[0]?.id ?? "") : id;
 		const top = id === "top" ? 0 : heading.getBoundingClientRect().top + scrollY - (HEADER_PX + 20);
 		scrollTo({ top: Math.max(0, top), behavior: reduced() ? "instant" : "smooth" });
 		clearTimeout(settle);
@@ -115,26 +114,28 @@
 	}
 </script>
 
-<aside class="toc" aria-label="On this page">
-	<div class="scroll" bind:this={box}>
-		<div class="head">
-			<span class="title">On this page</span>
-			{#if showTop}
-				<button class="to-top" type="button" aria-label="Scroll to top" onclick={() => jump("top")}><ArrowUp size={14} /></button>
-			{/if}
+{#if headings.length}
+	<aside class="toc" aria-label="On this page">
+		<div class="scroll" bind:this={box}>
+			<div class="head">
+				<span class="title">On this page</span>
+				{#if showTop}
+					<button class="to-top" type="button" aria-label="Scroll to top" onclick={() => jump("top")}><ArrowUp size={14} /></button>
+				{/if}
+			</div>
+			<ul>
+				{#each headings as item (item.id)}
+					<li>
+						<a href="#{item.id}" data-id={item.id} data-depth={item.depth} aria-current={item.id === active ? "location" : undefined} onclick={(event) => {
+							event.preventDefault();
+							jump(item.id);
+						}}>{item.text}</a>
+					</li>
+				{/each}
+			</ul>
 		</div>
-		<ul>
-			{#each items as item (item.id)}
-				<li>
-					<a href="#{item.id}" data-id={item.id} data-depth={item.depth} aria-current={item.id === active ? "location" : undefined} onclick={(event) => {
-						event.preventDefault();
-						jump(item.id);
-					}}>{item.text}</a>
-				</li>
-			{/each}
-		</ul>
-	</div>
-</aside>
+	</aside>
+{/if}
 
 <style>
 	.toc {
@@ -212,7 +213,7 @@
 	a {
 		display: block;
 		margin-inline-start: -1px;
-		padding: 4px 8px 4px 12px;
+		padding: 5px 8px 5px 13px;
 		font-size: 13px;
 		line-height: 1.45;
 		color: var(--docs-text-secondary);

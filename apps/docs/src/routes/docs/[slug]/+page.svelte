@@ -6,8 +6,15 @@
 	import Toc from "#lib/components/Toc.svelte";
 	import { enhance } from "#lib/enhance";
 
+	function trimDescription(text: string | undefined, max = 300): string | undefined {
+		if (!text || text.length <= max) return text;
+		const cut = text.slice(0, max);
+		const space = cut.lastIndexOf(" ");
+		return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+	}
+
 	let { data } = $props();
-	const description = $derived(data.page.description?.text.slice(0, 300));
+	const description = $derived(trimDescription(data.page.description?.text));
 </script>
 
 <svelte:head>
@@ -36,7 +43,7 @@
 	</div>
 </main>
 
-<Toc title={data.page.title} headings={data.page.headings} />
+<Toc headings={data.page.headings} />
 
 <style>
 	.main {

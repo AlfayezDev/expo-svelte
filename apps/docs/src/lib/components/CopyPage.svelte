@@ -40,13 +40,13 @@
 <Dropdown label="Copy page" class="copy-page">
 	{#snippet trigger()}
 		{#if status === "copied"}<Check size={14} />{:else}<Copy size={14} />{/if}
-		<span aria-live="polite">{status === "copied" ? "Copied!" : status === "failed" ? "Couldn’t copy" : "Copy page"}</span>
+		<span aria-live="polite">{status === "copied" ? "Copied" : status === "failed" ? "Couldn’t copy" : "Copy page"}</span>
 		<ChevronDown size={13} />
 	{/snippet}
 	{#snippet children(close)}
 		<button type="button" role="menuitem" onclick={() => copy(close)}><Copy size={15} />Copy Markdown</button>
-		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />View Markdown<SquareArrowOutUpRight class="menu-external" size={12} /></a>
-		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />llms.txt<SquareArrowOutUpRight class="menu-external" size={12} /></a>
+		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />View Markdown<SquareArrowOutUpRight class="copy-external" size={12} /></a>
+		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />llms.txt<SquareArrowOutUpRight class="copy-external" size={12} /></a>
 	{/snippet}
 </Dropdown>
 
@@ -56,8 +56,8 @@
 		flex: none;
 		align-items: center;
 		gap: 6px;
-		height: 30px;
-		padding: 0 10px;
+		height: 32px;
+		padding: 0 11px;
 		font-size: 13px;
 		font-weight: 500;
 		white-space: nowrap;
@@ -68,15 +68,17 @@
 		cursor: pointer;
 		transition:
 			background-color var(--docs-ease),
+			border-color var(--docs-ease),
 			color var(--docs-ease);
 	}
 
 	:global(.copy-page:hover) {
 		color: var(--docs-text-default);
 		background: var(--docs-bg-subtle);
+		border-color: var(--docs-border-strong);
 	}
 
-	:global(.menu-external) {
+	:global([role="menuitem"] .copy-external) {
 		margin-inline-start: auto;
 		color: var(--docs-text-tertiary);
 	}

@@ -5,30 +5,33 @@
 /*
  * Tokens. Light and dark share one set of light-dark() values following color-scheme: <html> gets .light or .dark once
  * the theme select (or app.html) sets one, and neither for "Auto". A terminal block sets color-scheme: dark on itself.
- * Warm paper/anodized-charcoal neutrals sit at H = 55° and Svelte flame accents at H = 34° in OKLCH.
  */
 :root {
 	color-scheme: light dark;
 	font-synthesis: none;
+	caret-color: var(--accent);
 
-	--accent: light-dark(oklch(0.555 0.190 34), oklch(0.630 0.215 34));
-	--accent-button: light-dark(oklch(0.555 0.190 34), oklch(0.585 0.202 34));
+	--accent: light-dark(oklch(0.555 0.190 34), oklch(0.640 0.210 34));
+	/* Deep enough for >=4.5:1 contrast with white button text in both themes. */
+	--accent-button: light-dark(oklch(0.515 0.192 34), oklch(0.540 0.198 34));
+	--accent-button-hover: light-dark(oklch(0.465 0.188 34), oklch(0.590 0.205 34));
 	/* Darker in light mode and brighter in dark mode so link text clears 4.5:1 on both default and tinted backgrounds. */
-	--docs-link: light-dark(oklch(0.520 0.178 34), oklch(0.705 0.178 34));
+	--docs-link: light-dark(oklch(0.505 0.180 34), oklch(0.715 0.175 34));
 
-	--docs-bg-default: light-dark(oklch(0.985 0.004 55), oklch(0.160 0.006 55));
-	--docs-bg-subtle: light-dark(oklch(0.960 0.006 55), oklch(0.195 0.007 55));
-	--docs-bg-element: light-dark(oklch(0.928 0.008 55), oklch(0.240 0.008 55));
-	--docs-bg-hover: light-dark(oklch(0.900 0.009 55), oklch(0.275 0.009 55));
-	--docs-bg-selected: light-dark(oklch(0.955 0.020 34), oklch(0.235 0.068 34));
-	--docs-bg-overlay: light-dark(oklch(0.992 0.003 55), oklch(0.205 0.007 55));
+	--docs-bg-default: light-dark(oklch(0.988 0.004 55), oklch(0.148 0.006 55));
+	--docs-bg-subtle: light-dark(oklch(0.962 0.006 55), oklch(0.184 0.007 55));
+	--docs-bg-element: light-dark(oklch(0.926 0.008 55), oklch(0.236 0.008 55));
+	--docs-bg-hover: light-dark(oklch(0.900 0.009 55), oklch(0.270 0.009 55));
+	--docs-bg-selected: light-dark(oklch(0.955 0.024 34), oklch(0.228 0.056 34));
+	--docs-bg-overlay: light-dark(oklch(0.996 0.003 55), oklch(0.202 0.007 55));
 
-	--docs-border: light-dark(oklch(0.845 0.010 55), oklch(0.320 0.010 55));
-	--docs-border-secondary: light-dark(oklch(0.895 0.008 55), oklch(0.265 0.008 55));
+	--docs-border: light-dark(oklch(0.848 0.010 55), oklch(0.305 0.010 55));
+	--docs-border-secondary: light-dark(oklch(0.902 0.008 55), oklch(0.245 0.008 55));
+	--docs-border-strong: light-dark(oklch(0.760 0.012 55), oklch(0.385 0.012 55));
 
-	--docs-text-default: light-dark(oklch(0.205 0.010 55), oklch(0.945 0.006 55));
-	--docs-text-secondary: light-dark(oklch(0.435 0.012 55), oklch(0.750 0.010 55));
-	--docs-text-tertiary: light-dark(oklch(0.525 0.010 55), oklch(0.620 0.010 55));
+	--docs-text-default: light-dark(oklch(0.195 0.010 55), oklch(0.950 0.006 55));
+	--docs-text-secondary: light-dark(oklch(0.425 0.012 55), oklch(0.760 0.010 55));
+	--docs-text-tertiary: light-dark(oklch(0.505 0.010 55), oklch(0.635 0.010 55));
 
 	--docs-info: light-dark(oklch(0.530 0.145 235), oklch(0.740 0.125 235));
 	--docs-success: light-dark(oklch(0.510 0.130 155), oklch(0.740 0.140 155));
@@ -36,8 +39,8 @@
 	--docs-danger: light-dark(oklch(0.520 0.185 22), oklch(0.720 0.165 22));
 	--docs-important: var(--accent);
 
-	--docs-shadow-sm: 0 2px 6px light-dark(oklch(0.2 0.01 55 / 0.08), oklch(0 0 0 / 0.42)), 0 1px 2px light-dark(oklch(0.2 0.01 55 / 0.06), oklch(0 0 0 / 0.32));
-	--docs-shadow-md: 0 12px 28px light-dark(oklch(0.2 0.01 55 / 0.12), oklch(0 0 0 / 0.50)), 0 2px 6px light-dark(oklch(0.2 0.01 55 / 0.06), oklch(0 0 0 / 0.36));
+	--docs-shadow-md: 0 14px 32px light-dark(oklch(0.2 0.01 55 / 0.12), oklch(0 0 0 / 0.54)), 0 3px 8px light-dark(oklch(0.2 0.01 55 / 0.06), oklch(0 0 0 / 0.36));
+	--docs-shadow-popover: 0 0 0 1px var(--docs-border), var(--docs-shadow-md);
 
 	--docs-radius-xs: 4px;
 	--docs-radius-sm: 6px;
@@ -48,16 +51,17 @@
 	--docs-font: "Inter Variable", "Inter Fallback", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	--docs-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
-	--docs-ease: 140ms cubic-bezier(0.2, 0, 0, 1);
-	--docs-header-height: 56px;
-	--docs-sidebar-width: 256px;
-	--docs-toc-width: 224px;
+	--docs-ease: 150ms cubic-bezier(0.2, 0, 0, 1);
+	--docs-header-height: 60px;
+	--docs-sidebar-width: 264px;
+	--docs-toc-width: 228px;
 }
 
 @media (color-gamut: p3) {
 	:root {
-		--accent: light-dark(oklch(0.560 0.215 34), oklch(0.640 0.230 34));
-		--accent-button: light-dark(oklch(0.560 0.215 34), oklch(0.590 0.220 34));
+		--accent: light-dark(oklch(0.560 0.215 34), oklch(0.650 0.225 34));
+		--accent-button: light-dark(oklch(0.520 0.210 34), oklch(0.545 0.215 34));
+		--accent-button-hover: light-dark(oklch(0.470 0.205 34), oklch(0.595 0.220 34));
 	}
 }
 
@@ -150,9 +154,9 @@ kbd {
 	font-weight: 500;
 	color: var(--docs-text-default);
 	background: var(--docs-bg-overlay);
-	border: 1px solid var(--docs-border);
+	border: 0;
 	border-radius: var(--docs-radius-md);
-	box-shadow: var(--docs-shadow-md);
+	box-shadow: var(--docs-shadow-popover);
 	transform: translateY(-200%);
 	text-decoration: none;
 }

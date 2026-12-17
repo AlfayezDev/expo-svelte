@@ -33,7 +33,7 @@ Expo Svelte lets you write Android and iOS apps as Svelte 5 components. Your com
 
 If you know Svelte, most of this is familiar: runes, snippets, `{#each}`, `{#await}`, stores and context all work. What changes are the building blocks. You use [`View`](view), [`Text`](text) and [`Pressable`](pressable) instead of `div`, `p` and `button`, and style objects instead of CSS. [Coming from the web](coming-from-the-web) lists the differences.
 
-Under the hood, Expo Svelte runs on [React Native](https://reactnative.dev)'s renderer, without React. Your components are compiled by Svelte, run in Hermes (React Native's JavaScript engine) and drive the native views directly.
+Under the hood, Expo Svelte runs on [React Native](https://reactnative.dev)'s renderer, without React. Svelte compiles your components to run in Hermes (React Native's JavaScript engine) and drive the native views directly.
 
 ## Expo Svelte and SvelteKit
 
@@ -53,7 +53,7 @@ Because the library has native code of its own, your app is a build of your own,
 
 ## What works today
 
-Expo Svelte targets Expo SDK 58 and React Native 0.88, on Android and iOS phones. The same project still builds for the web through SvelteKit.
+Expo Svelte targets Expo SDK 59 and React Native 0.89, on Android and iOS phones. The same project still builds for the web through SvelteKit.
 
 Not there yet:
 
@@ -61,9 +61,9 @@ Not there yet:
 - Phones only: tablet and foldable layouts, and tvOS, are not supported yet.
 - Screen reader support is checked by automated tests, not yet by people using TalkBack and VoiceOver.
 - Svelte transitions play on HTML elements only, and a few CSS properties, such as `filter`, don't animate: see [Svelte transitions](animation#svelte-transitions).
-- No DOM libraries, no React components, and no Expo dev client.
-- Building on Expo's servers (EAS Build) is untested.
-- Expo Svelte needs Svelte 5.59.1 and SvelteKit 3.4.0, exactly. `init` installs both.
+- No DOM libraries and no Expo dev client. React components work only through [`expo-svelte/react`](react-components).
+- EAS Build works via custom build YAML invoking `expo-svelte bundle` directly (verified on iOS and Android); default Metro `EAGER_BUNDLE` builds are not used.
+- Expo Svelte needs Svelte 5.61.0 and SvelteKit 3.5.2, exactly. `init` installs both.
 
 ## Next steps
 

@@ -1,12 +1,13 @@
 <script lang="ts">
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
-	import { onMount, tick, untrack } from "svelte";
+	import { tick, untrack } from "svelte";
 
 	import { resolve } from "$app/paths";
 	import { page } from "$app/state";
 	import type { NavArea, NavPage } from "#lib/docs.server";
+	import { findActiveArea } from "#lib/nav";
 	import { REPOSITORY } from "#lib/site";
-	import { groups, loadGroups, setGroup } from "#lib/state/prefs.svelte";
+	import { groups, setGroup } from "#lib/state/prefs.svelte";
 
 	let { areas }: { areas: NavArea[] } = $props();
 	/** The sidebar is on the page twice while the mobile menu is open: its ids must not be the same twice. */
@@ -16,12 +17,10 @@
 
 	const slug = $derived(page.params.slug);
 	const containsActive = (pages: NavPage[]) => pages.some((p) => p.slug === slug);
-	const activeArea = $derived(areas.find((a) => a.sections.some((s) => s.items.some((entry) => ("pages" in entry ? containsActive(entry.pages) : entry.slug === slug)))));
+	const activeArea = $derived(findActiveArea(areas, slug));
 
 	const groupKey = (sectionId: string, title: string) => `${sectionId}/${title}`;
 	const isOpen = (key: string, active: boolean) => groups.open[key] ?? active;
-
-	onMount(loadGroups);
 
 	$effect(() => {
 		if (!slug) return;
@@ -115,6 +114,12 @@
 		border-bottom: 1px solid var(--docs-border-secondary);
 	}
 
+	@media (min-width: 788px) {
+		.areas {
+			display: none;
+		}
+	}
+
 	.areas li {
 		display: flex;
 	}
@@ -149,15 +154,15 @@
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		padding: 16px 14px 24px;
+		padding: 20px 14px 28px;
 	}
 
 	.section + .section {
-		margin-top: 22px;
+		margin-top: 24px;
 	}
 
 	.section-title {
-		margin: 0 0 6px;
+		margin: 0 0 8px;
 		padding: 0 10px;
 		font-family: var(--docs-mono);
 		font-size: 11px;
@@ -172,8 +177,8 @@
 		align-items: center;
 		gap: 6px;
 		width: 100%;
-		min-height: 30px;
-		padding: 4px 10px;
+		min-height: 32px;
+		padding: 5px 10px;
 		font-size: 13.5px;
 		font-weight: 500;
 		color: var(--docs-text-default);
@@ -186,7 +191,7 @@
 	}
 
 	.group-button:hover {
-		background: var(--docs-bg-subtle);
+		background: var(--docs-bg-element);
 	}
 
 	.group-button :global(.chevron) {
@@ -199,21 +204,25 @@
 		transform: rotate(-90deg);
 	}
 
-	.section > ul,
-	.group ul {
-		border-inline-start: 1px solid var(--docs-border-secondary);
-		margin-inline-start: 10px;
+	.section > ul {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
 	}
 
 	.group ul {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		border-inline-start: 1px solid var(--docs-border-secondary);
 		margin-inline-start: 16px;
-		margin-block: 2px 6px;
+		margin-block: 3px 8px;
+		padding-inline-start: 8px;
 	}
 
 	.tree-link {
 		display: block;
-		margin-inline-start: -1px;
-		padding: 5px 10px 5px 13px;
+		padding: 6px 10px;
 		font-size: 13.5px;
 		line-height: 1.4;
 		color: var(--docs-text-secondary);
@@ -228,7 +237,7 @@
 
 	.tree-link:hover {
 		color: var(--docs-text-default);
-		background: var(--docs-bg-subtle);
+		background: var(--docs-bg-element);
 	}
 
 	.tree-link[aria-current="page"] {

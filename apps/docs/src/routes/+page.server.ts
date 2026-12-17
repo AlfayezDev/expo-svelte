@@ -89,7 +89,7 @@ const DEMOS = [
 
 <View style={{ height: 200 }}>
 	<Image
-		source={{ uri: photoUrl }}
+		source={{ uri: 'https://example.com/photo.jpg' }}
 		style={{ position: 'absolute', inset: 0 }}
 	/>
 	<BlurView

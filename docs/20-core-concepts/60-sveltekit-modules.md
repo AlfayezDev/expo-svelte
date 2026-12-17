@@ -3,7 +3,7 @@ title: SvelteKit modules
 video: sveltekit-modules
 ---
 
-A page you share with the web imports SvelteKit's modules: `goto` from `$app/navigation`, `page` from `$app/state`, `resolve` from `$app/paths`, `spring` from `svelte/motion`, `MediaQuery` from `svelte/reactivity`. The same imports work in a native screen. When the app is built for a phone, Metro resolves each of them to the library's own implementation, which reads the app's router, the system and the build, so the code needs no `if` for the device.
+A page you share with the web imports SvelteKit's modules: `goto` from `$app/navigation`, `page` from `$app/state`, `resolve` from `$app/paths`, `spring` from `svelte/motion`, `MediaQuery` from `svelte/reactivity`. The same imports work in a native screen. When the app is built for a phone, Vite resolves each of them to the library's own implementation, which reads the app's router, the system and the build, so the code needs no `if` for the device.
 
 | Module | On the device |
 | --- | --- |
@@ -15,7 +15,7 @@ A page you share with the web imports SvelteKit's modules: `goto` from `$app/nav
 | [`svelte/motion`](#motion) | Svelte's own. `prefersReducedMotion` reads the system's setting. |
 | [`svelte/reactivity`](#media-queries) | `MediaQuery` and `window.matchMedia` read the window's size, the scheme and the accessibility settings. `svelte/reactivity/window` is the window's size ([Platform APIs](platform-apis#window-size)). |
 
-The types are SvelteKit's own, so install `@sveltejs/kit` in the project and nothing needs declaring. The library adds one export, `mobile`, and its declaration comes with the library: a program that has your `vite.config.ts` sees it through the plugin it imports, and one that has your native screens through the router they import.
+The types are SvelteKit's own, so install `@sveltejs/kit` in the project and nothing needs declaring. The library adds two exports, `mobile` and `client`, and their declarations come with the library: a program that has your `vite.config.ts` sees them through the plugin it imports, and one that has your native screens through the router they import.
 
 ## Navigation
 
@@ -100,13 +100,14 @@ On the web there is one page at a time, so every component can read its own data
 
 ## Environment and mobile
 
-`$app/env` is where SvelteKit 3 keeps `browser`, `dev`, `building` and `version`. SvelteKit 3 deprecates the old name, `$app/environment`; both resolve to the same module on the device, and both work on the web. The library adds `mobile`.
+`$app/env` is where SvelteKit 3 keeps `browser`, `dev`, `building` and `version`. SvelteKit 3 deprecates the old name, `$app/environment`; both resolve to the same module on the device, and both work on the web. The library adds `mobile` and `client`.
 
 | Export | On the device | In the web build |
 | --- | --- | --- |
 | `mobile` | `true` | `false` |
+| `client` | `true` | `true` in the browser, `false` on SSR |
 | `browser` | `false`: the device is not a browser | SvelteKit's |
-| `dev` | `__DEV__`: a development build, served by Metro | SvelteKit's |
+| `dev` | `__DEV__`: a development build, served by Vite | SvelteKit's |
 | `building` | `false` | SvelteKit's |
 | `version` | the `version` of the app config (`app.json`, `app.config.ts`), as `expo-constants` reads it from the config embedded in the build, or `''` when the build has none | the `version.name` of SvelteKit's config |
 
@@ -224,7 +225,7 @@ The window and the scheme are the same values as `windowSize` and `colorScheme` 
 
 ## Not available
 
-An import of one of these fails the Metro build, naming the module and why:
+An import of one of these fails the native build, naming the module and why:
 
 | Module | Why |
 | --- | --- |

@@ -41,7 +41,7 @@ npx sv create my-app --template minimal --types ts --no-add-ons --install pnpm
 
 ### pnpm add
 
-Installs the library from the repository. pnpm prints a few warnings about peer dependencies, which the next command takes care of.
+Installs the library from npm. pnpm prints a few warnings about peer dependencies, which the next command takes care of.
 
 ### expo-svelte init
 
