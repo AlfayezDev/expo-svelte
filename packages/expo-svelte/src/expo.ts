@@ -89,6 +89,13 @@ export type ExpoSvelteOptions = {
    * for every Expo Svelte app (unless explicitly set to `"false"`).
    */
   locales?: string[];
+  /**
+   * Enforces Google Play Tier 3 adaptive quality `android:configChanges` defaults (`keyboard`, `keyboardHidden`,
+   * `orientation`, `screenLayout`, `screenSize`, `smallestScreenSize`, `uiMode`, `density`) and clears
+   * `android:resizeableActivity="false"` on `MainActivity` so folding/unfolding and split-screen resizing update
+   * `windowSize` reactively without recreating the Activity. Defaults to `true`; pass `false` to opt out.
+   */
+  androidAdaptiveConfigChanges?: boolean;
 };
 
 /**
@@ -728,6 +735,43 @@ export function localesConfigXml(locales: readonly string[]): string {
   ].join("\n");
 }
 
+/** Standard non-restarting Android adaptive `configChanges` flags required for Google Play Tier 3 large-screen / foldable continuity. */
+export const ANDROID_ADAPTIVE_CONFIG_CHANGES = [
+  "keyboard",
+  "keyboardHidden",
+  "orientation",
+  "screenLayout",
+  "screenSize",
+  "smallestScreenSize",
+  "uiMode",
+  "density",
+] as const;
+
+/**
+ * Ensures Android `MainActivity` carries the non-restarting adaptive `configChanges` flags (and is not forced
+ * non-resizable on API 37+ large screens/foldables) unless the app explicitly opts out.
+ */
+export function applyAndroidAdaptiveConfig(
+  manifest: AndroidConfig.Manifest.AndroidManifest,
+  enabled = true,
+): void {
+  if (!enabled) return;
+  const application = manifest.manifest.application?.[0] as (Record<string, unknown> & { $: Record<string, string>; activity?: { $: Record<string, string> }[] }) | undefined;
+  if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  const activities = application.activity ?? [];
+  const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+  if (!mainActivity) return;
+  mainActivity.$ ??= {};
+  const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);
+  for (const flag of ANDROID_ADAPTIVE_CONFIG_CHANGES) {
+    if (!parts.includes(flag)) parts.push(flag);
+  }
+  mainActivity.$["android:configChanges"] = parts.join("|");
+  if (mainActivity.$["android:resizeableActivity"] === "false") {
+    delete mainActivity.$["android:resizeableActivity"];
+  }
+}
+
 /**
  * Enables Android RTL support (`android:supportsRtl="true"`) unless explicitly opted out, and wires Android's
  * per-app locale config (`android:localeConfig`) and live `locale|layoutDirection` configChanges when `locales` are declared.
@@ -768,7 +812,9 @@ export function applyIosDirectionConfig(
 
 const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, options) => {
   if (options?.sodiumEnabled !== undefined && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
+  if (options?.androidAdaptiveConfigChanges !== undefined && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
   const sodium = options?.sodiumEnabled === true;
+  const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
   const links = libraryLinks(libraries.enabled);
@@ -806,6 +852,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
+    applyAndroidAdaptiveConfig(config.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config.modResults, locales);
     applyUserInterfaceStyle(application as AndroidConfig.Manifest.ManifestApplication, hasSystemUi(config.modRequest.projectRoot) ? null : userInterfaceStyleOf(config));
     return config;

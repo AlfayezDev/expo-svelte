@@ -217,3 +217,8 @@ java -cp "$work/anim-rules-check.jar" expo.modules.svelteengine.AnimRulesCheckKt
 kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/StartupChromeRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/StartupChromeRulesCheck.kt" -include-runtime -d "$work/startup-chrome-check.jar"
 java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChromeRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Android sheet velocity sampling under batched MotionEvents and 240 Hz dense streams (#155).
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/SheetVelocity.kt" \
+  "$here/kotlin/expo/modules/svelteengine/SheetVelocityCheck.kt" -include-runtime -d "$work/sheet-velocity-check.jar"
+java -cp "$work/sheet-velocity-check.jar" expo.modules.svelteengine.SheetVelocityCheckKt "$views/EngineSheet.kt"

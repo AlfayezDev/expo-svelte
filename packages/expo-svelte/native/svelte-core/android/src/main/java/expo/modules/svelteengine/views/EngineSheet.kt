@@ -24,6 +24,7 @@ import expo.modules.svelteengine.DownPointer
 import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NavEvents
 import expo.modules.svelteengine.NavProps
+import expo.modules.svelteengine.SheetVelocity
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -84,9 +85,8 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
   private var startTranslation = 0f
   private var scrollUnderFinger: ScrollView? = null
   // Recent finger positions (screen px) for the release velocity: translation moves the view, so view coordinates would cancel out.
-  private val sampleTime = LongArray(SAMPLES)
-  private val sampleY = FloatArray(SAMPLES)
-  private var samples = 0
+  // Ingests batched MotionEvent history and keeps 64 slots so 240 Hz streams retain the full 100 ms window (#155).
+  private val velocityTracker = SheetVelocity()
 
   private val preDraw = ViewTreeObserver.OnPreDrawListener {
     updateScrim()
@@ -352,7 +352,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
         downPointer.down(ev.getPointerId(0))
         downX = ev.rawX; downY = ev.rawY
         scrollUnderFinger = scrollAt(ev.x, ev.y)
-        samples = 0
+        velocityTracker.clear()
         addSample(ev)
       }
       MotionEvent.ACTION_MOVE -> if (!dragging) {
@@ -397,6 +397,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     if (!dragLayer) { dragLayer = true; holdLayer() }
     startTranslation = translationY
     downY = rawYAt(ev, max(ev.findPointerIndex(downPointer.id), 0), sample)
+    addSample(ev, sample)
   }
 
   /** Screen position of pointer [index]: `rawX`/`rawY` are pointer 0's, and every pointer of an event is offset by the same amount (`getRawX(int)` is API 29). */
@@ -446,30 +447,21 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     releaseLayer()
   }
 
-  private fun addSample(ev: MotionEvent) {
+  /** Timestamp of [sample] of [ev] (`historySize` is the event's own, earlier indices are batched history). */
+  private fun eventTimeAt(ev: MotionEvent, sample: Int) =
+    if (sample < ev.historySize) ev.getHistoricalEventTime(sample) else ev.eventTime
+
+  private fun addSample(ev: MotionEvent, fromSample: Int = 0) {
     val index = ev.findPointerIndex(downPointer.id)
     if (index < 0) return
-    val i = samples % SAMPLES
-    sampleTime[i] = ev.eventTime
-    sampleY[i] = rawY(ev, index)
-    samples++
+    val start = max(0, fromSample)
+    for (sample in start..ev.historySize) {
+      velocityTracker.add(eventTimeAt(ev, sample), rawYAt(ev, index, sample))
+    }
   }
 
   /** Vertical velocity of the finger over the last 100 ms, px/s, positive downwards. */
-  private fun velocity(): Float {
-    if (samples < 2) return 0f
-    val n = min(samples, SAMPLES)
-    val last = (samples - 1) % SAMPLES
-    val lastTime = sampleTime[last]
-    var firstIndex = last
-    for (k in 1 until n) {
-      val i = ((samples - 1 - k) % SAMPLES + SAMPLES) % SAMPLES
-      if (lastTime - sampleTime[i] > VELOCITY_WINDOW_MS) break
-      firstIndex = i
-    }
-    val dt = lastTime - sampleTime[firstIndex]
-    return if (dt <= 0L) 0f else (sampleY[last] - sampleY[firstIndex]) / dt * 1000f
-  }
+  private fun velocity(): Float = velocityTracker.velocityPxPerSec()
 
   private fun settle(velocity: Float) {
     val stack = stack ?: return
@@ -541,7 +533,5 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     const val DISMISS_FRACTION = 0.25f
     const val RESISTANCE = 0.2f
     const val SETTLE_MS = 220L
-    const val SAMPLES = 8
-    const val VELOCITY_WINDOW_MS = 100L
   }
 }

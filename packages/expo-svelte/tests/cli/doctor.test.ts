@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runChecks, storePath, type Check, type Context } from "../../src/doctor/checks.ts";
+import { androidAdaptive, runChecks, storePath, type Check, type Context } from "../../src/doctor/checks.ts";
 import { patchedDependenciesOfYaml } from "../../src/doctor/declared.ts";
 import { parsePatch } from "../../src/doctor/hunks.ts";
 import { formatReport, runDoctor } from "../../src/doctor/index.ts";
@@ -642,5 +642,35 @@ describe("the command", () => {
     expect(run.exitCode).toBe(1);
     // The sync that every other command makes first is not made: the doctor reads, it does not write.
     expect(existsSync(join(root, ".expo-svelte"))).toBe(false);
+  });
+});
+
+describe("android Tier 3 adaptive configChanges doctor check (#171)", () => {
+  test("warns on portrait lock and flags missing adaptive configChanges or resizeableActivity=false in prebuilt AndroidManifest.xml", () => {
+    const dir = createProject({
+      "app.json": JSON.stringify({ expo: { name: "app", orientation: "portrait", plugins: ["expo-svelte"] } }),
+      "android/app/src/main/AndroidManifest.xml": [
+        `<manifest><application><activity android:name=".MainActivity" android:configChanges="keyboard|orientation" android:resizeableActivity="false" /></application></manifest>`,
+      ].join("\n"),
+    }, "doctor-adaptive-").directory;
+    apps.push(dir);
+    const results = androidAdaptive({ appRoot: dir }, "expo-svelte");
+    expect(results.find((c) => c.message.includes('orientation: "portrait"'))?.status).toBe("unknown");
+    const manifestCheck = results.find((c) => c.message.includes("AndroidManifest.xml"));
+    expect(manifestCheck?.status).toBe("fail");
+    expect(manifestCheck?.message).toContain("density");
+    expect(manifestCheck?.message).toContain("resizeableActivity=\"false\"");
+
+    // Once prebuilt with all Tier 3 flags and resizable, manifest check passes.
+    writeFileSync(
+      join(dir, "android/app/src/main/AndroidManifest.xml"),
+      `<manifest><application><activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|locale|layoutDirection" /></application></manifest>`,
+    );
+    const passed = androidAdaptive({ appRoot: dir }, "expo-svelte");
+    expect(passed.find((c) => c.message.includes("Tier 3 adaptive configChanges"))?.status).toBe("pass");
+
+    // Non-Android app returns no checks.
+    writeFileSync(join(dir, "app.json"), JSON.stringify({ expo: { name: "app", platforms: ["ios"], orientation: "portrait" } }));
+    expect(androidAdaptive({ appRoot: dir }, "expo-svelte")).toEqual([]);
   });
 });

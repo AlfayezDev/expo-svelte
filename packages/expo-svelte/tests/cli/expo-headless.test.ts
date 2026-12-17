@@ -500,4 +500,48 @@ describe("built-in live direction & locales config plugin helpers", () => {
     applyIosDirectionConfig(optedOut, []);
     expect(optedOut).toEqual({ CFBundleAllowMixedLocalizations: false });
   });
+
+  test("applyAndroidAdaptiveConfig adds Tier 3 configChanges idempotently, removes resizeableActivity=false, and supports opt-out", async () => {
+    const { ANDROID_ADAPTIVE_CONFIG_CHANGES, applyAndroidAdaptiveConfig } = await import("../../src/expo.ts");
+    const manifest = {
+      manifest: {
+        $: {},
+        application: [{
+          $: { "android:name": ".MainApplication" },
+          activity: [{
+            $: {
+              "android:name": ".MainActivity",
+              "android:configChanges": "keyboard|orientation|assetsPaths",
+              "android:resizeableActivity": "false",
+            },
+          }],
+        }],
+      },
+    };
+    applyAndroidAdaptiveConfig(manifest as never, true);
+    const attrs = manifest.manifest.application[0].activity[0].$;
+    const flags = attrs["android:configChanges"].split("|");
+    for (const flag of ANDROID_ADAPTIVE_CONFIG_CHANGES) expect(flags).toContain(flag);
+    expect(flags).toContain("assetsPaths");
+    expect(attrs["android:resizeableActivity"]).toBeUndefined();
+
+    // Idempotent on re-run.
+    const snapshot = attrs["android:configChanges"];
+    applyAndroidAdaptiveConfig(manifest as never, true);
+    expect(attrs["android:configChanges"]).toBe(snapshot);
+
+    // Explicit opt-out leaves manifest untouched.
+    const optedOut = {
+      manifest: {
+        $: {},
+        application: [{
+          $: { "android:name": ".MainApplication" },
+          activity: [{ $: { "android:name": ".MainActivity", "android:configChanges": "keyboard", "android:resizeableActivity": "false" } }],
+        }],
+      },
+    };
+    applyAndroidAdaptiveConfig(optedOut as never, false);
+    expect(optedOut.manifest.application[0].activity[0].$["android:configChanges"]).toBe("keyboard");
+    expect(optedOut.manifest.application[0].activity[0].$["android:resizeableActivity"]).toBe("false");
+  });
 });
