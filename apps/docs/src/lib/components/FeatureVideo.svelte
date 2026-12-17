@@ -1,43 +1,60 @@
 <script lang="ts">
-	// Both platforms' videos render in the page and CSS shows the one matching <html data-video="..."> (set before first paint)
-	// so there is no flash; preload="none" keeps the hidden platform unloaded.
-	import { autoplayVideo } from "#lib/autoplay";
-	import type { VideoSource } from "#lib/docs.server";
+	import { onMount } from "svelte";
+
+	import PhoneVideo from "#lib/components/PhoneVideo.svelte";
+	import type { Platform, VideoSource } from "#lib/docs.server";
 	import { PLATFORM_LABELS } from "#lib/site";
 	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
 
 	let { title, sources }: { title: string; sources: VideoSource[] } = $props();
 
+	let compare = $state(false);
+	let wideEnough = $state(false);
+
 	const current = $derived((sources.find((source) => source.platform === media.platform) ?? sources[0]).platform);
+	const effectiveCompare = $derived(compare && sources.length > 1 && wideEnough);
+
+	onMount(() => {
+		const query = matchMedia("(min-width: 640px)");
+		wideEnough = query.matches;
+		const onchange = (event: MediaQueryListEvent) => {
+			wideEnough = event.matches;
+		};
+		query.addEventListener("change", onchange);
+		return () => query.removeEventListener("change", onchange);
+	});
+
+	function choosePlatform(platform: Platform) {
+		compare = false;
+		setVideoPlatform(platform);
+	}
 </script>
 
 <figure class="feature-video" data-pagefind-ignore>
 	{#if sources.length > 1}
-		<div class="switch" role="group" aria-label="Platform">
+		<div class="switch" role="group" aria-label="Platform" data-compare={effectiveCompare ? "true" : undefined}>
 			{#each sources as source (source.platform)}
-				<button type="button" data-platform={source.platform} aria-pressed={source.platform === current} onclick={() => setVideoPlatform(source.platform)}>
+				<button
+					type="button"
+					data-platform={source.platform}
+					aria-pressed={!effectiveCompare && source.platform === current}
+					onclick={() => choosePlatform(source.platform)}
+				>
 					{PLATFORM_LABELS[source.platform]}
 				</button>
 			{/each}
+			<button
+				type="button"
+				class="compare-tab"
+				data-platform="both"
+				aria-pressed={effectiveCompare}
+				onclick={() => (compare = true)}
+			>
+				Both
+			</button>
 		</div>
 	{/if}
-	{#each sources as source (source.platform)}
-		<div class="frame" data-platform={source.platform}>
-			<video
-				use:autoplayVideo
-				src={source.src}
-				poster={source.poster}
-				width={source.platform === "ios" ? 634 : 618}
-				height={1280}
-				aria-label="{title} on {PLATFORM_LABELS[source.platform]}"
-				muted
-				loop
-				playsinline
-				controls
-				preload="none"
-			></video>
-		</div>
-	{/each}
+	<PhoneVideo {title} {sources} variant="feature" compare={effectiveCompare} onCompareChange={(value) => (compare = value)} />
 </figure>
 
 <style>
@@ -73,6 +90,18 @@
 			border-color var(--docs-ease);
 	}
 
+	.compare-tab {
+		display: none;
+	}
+
+	@media (min-width: 640px) {
+		.compare-tab {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+		}
+	}
+
 	@media (min-width: 788px) and (pointer: fine) {
 		.switch button {
 			height: 36px;
@@ -86,39 +115,11 @@
 	}
 
 	/* The chosen platform is the <html> attribute's, so the switch is right before the script of the page has run. */
-	:global(:root:not([data-video])) .switch button[data-platform="ios"],
-	:global(:root[data-video="ios"]) .switch button[data-platform="ios"],
-	:global(:root[data-video="android"]) .switch button[data-platform="android"] {
+	:global(:root:not([data-video])) .switch:not([data-compare="true"]) button[data-platform="ios"],
+	:global(:root[data-video="ios"]) .switch:not([data-compare="true"]) button[data-platform="ios"],
+	:global(:root[data-video="android"]) .switch:not([data-compare="true"]) button[data-platform="android"],
+	.switch[data-compare="true"] button[data-platform="both"] {
 		color: var(--docs-text-default);
 		border-bottom-color: var(--accent);
-	}
-
-	.frame {
-		display: none;
-		width: min(100%, 268px);
-		max-height: 68dvh;
-		aspect-ratio: 634 / 1280;
-		overflow: hidden;
-		background: var(--docs-media-bg);
-		border: 1px solid var(--docs-border);
-		border-radius: 20px;
-	}
-
-	.frame[data-platform="android"] {
-		aspect-ratio: 618 / 1280;
-	}
-
-	.frame:only-child,
-	:global(:root:not([data-video])) .frame[data-platform="ios"],
-	:global(:root[data-video="ios"]) .frame[data-platform="ios"],
-	:global(:root[data-video="android"]) .frame[data-platform="android"] {
-		display: block;
-	}
-
-	video {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: contain;
 	}
 </style>

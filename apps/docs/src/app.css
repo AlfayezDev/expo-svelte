@@ -94,9 +94,10 @@ html {
 	scrollbar-gutter: stable;
 }
 
-/* Separate classes for mobile drawer and search dialog so closing search while the drawer is open keeps the page locked. */
+/* Separate classes for mobile drawer, search dialog, and video lightbox so closing one never unlocks another. */
 html.drawer-open,
-html.scroll-locked {
+html.scroll-locked,
+html.video-dialog-open {
 	overflow: hidden;
 }
 

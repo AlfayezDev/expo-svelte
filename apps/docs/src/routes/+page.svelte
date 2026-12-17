@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from "$app/paths";
-	import { autoplayVideo } from "#lib/autoplay";
+	import PhoneVideo from "#lib/components/PhoneVideo.svelte";
 	import type { NavGroup, NavPage } from "#lib/docs.server";
 	import { enhance } from "#lib/enhance";
 	import { PLATFORM_LABELS, REPOSITORY } from "#lib/site";
@@ -78,23 +78,7 @@
 
 				<div class="bench-device">
 					{#key activeDemo.id}
-						{#each activeDemo.sources as source (source.platform)}
-							<div class="phone-frame" data-platform={source.platform}>
-								<video
-									use:autoplayVideo
-									src={source.src}
-									poster={source.poster}
-									width={source.platform === "ios" ? 634 : 618}
-									height={1280}
-									aria-label="{activeDemo.label} running on {PLATFORM_LABELS[source.platform]}"
-									controls
-									muted
-									loop
-									playsinline
-									preload="none"
-								></video>
-							</div>
-						{/each}
+						<PhoneVideo title={activeDemo.label} sources={activeDemo.sources} variant="bench" />
 					{/key}
 					<a class="bench-doc-link" href={resolve("/docs/[slug]", { slug: activeDemo.slug })}>{activeDemo.label} guide</a>
 				</div>
@@ -393,38 +377,10 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 12px;
+		gap: 10px;
 		padding: 20px 18px 16px;
 		background: var(--docs-bg-default);
 		border-top: 1px solid var(--docs-border-secondary);
-	}
-
-	.phone-frame {
-		display: none;
-		width: 212px;
-		aspect-ratio: 634 / 1280;
-		overflow: hidden;
-		background: var(--docs-media-bg);
-		border: 1px solid var(--docs-border);
-		border-radius: 20px;
-	}
-
-	.phone-frame[data-platform="android"] {
-		aspect-ratio: 618 / 1280;
-	}
-
-	.phone-frame:only-child,
-	:global(:root:not([data-video])) .phone-frame[data-platform="ios"],
-	:global(:root[data-video="ios"]) .phone-frame[data-platform="ios"],
-	:global(:root[data-video="android"]) .phone-frame[data-platform="android"] {
-		display: block;
-	}
-
-	.phone-frame video {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
 	}
 
 	.bench-doc-link {
@@ -716,14 +672,11 @@
 			padding: 48px 0 56px;
 		}
 		.bench-body {
-			grid-template-columns: minmax(0, 1fr) 264px;
+			grid-template-columns: minmax(0, 1fr) 272px;
 		}
 		.bench-device {
 			border-top: 0;
 			border-inline-start: 1px solid var(--docs-border-secondary);
-		}
-		.phone-frame {
-			width: 220px;
 		}
 		.targets {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -762,10 +715,7 @@
 			padding: 56px 0 60px;
 		}
 		.bench-body {
-			grid-template-columns: minmax(0, 1fr) 260px;
-		}
-		.phone-frame {
-			width: 216px;
+			grid-template-columns: minmax(0, 1fr) 268px;
 		}
 		.component-groups {
 			grid-template-columns: repeat(4, minmax(0, 1fr));
