@@ -464,8 +464,8 @@ class Converter {
     const own = new Map(inherited);
     for (const item of items) if (item.kind === "decl" && item.property.startsWith("--")) own.set(item.property, item.value);
     // A class that only sets custom properties (`shadow-sky-500`, `from-red-500`) works through another class's declaration,
-    // which a table cannot compose, except Tailwind v4's `ring-*` modifiers (`--tw-ring-color`, `--tw-ring-inset`, `--tw-ring-offset-*`),
-    // which map directly onto composable `ring:*` slots resolved alongside `boxShadow` at runtime.
+    // which a table cannot compose, except composable Tailwind v4 modifier properties (`COMPOSABLE_CUSTOM_PROPS`: `ring-*`
+    // and `--tw-drop-shadow-color`), which map directly onto composable slots resolved at runtime.
     if (items.length > 0 && items.every((item) => item.kind === "decl" && item.property.startsWith("--"))) {
       const composableByProp = new Map<string, Declaration>();
       const otherProps = new Set<string>();

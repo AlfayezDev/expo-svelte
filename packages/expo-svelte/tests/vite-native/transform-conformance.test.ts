@@ -173,4 +173,29 @@ export const enter = FadeIn.duration(200).withCallback((finished) => {
       }
     }
   });
+
+  test("HMR re-transform of an edited .ts file with worklet + loop closure still strips TypeScript cleanly", () => {
+    const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: true, resetCache: true });
+    const { plugins } = createNativeTransformPlugins(opts);
+    const id = join(qaRoot, "src/hmr-edit-check.ts");
+    const v1 = `export const run = (items: number[]): Array<() => number> => {
+  const fns: Array<() => number> = [];
+  for (let i: number = 0; i < items.length; i++) {
+    fns.push(() => items[i]!);
+  }
+  return fns;
+};\n`;
+    const v2 = `export const run = (items: string[]): Array<() => string> => {
+  const fns: Array<() => string> = [];
+  for (let idx: number = 0; idx < items.length; idx++) {
+    fns.push(() => items[idx]!);
+  }
+  return fns;
+};\n`;
+    const out1 = runPluginChain(plugins, id, v1);
+    const out2 = runPluginChain(plugins, id, v2);
+    expect(out1).not.toContain(": number");
+    expect(out2).not.toContain(": string");
+    expect(out2).toContain("idx");
+  });
 });

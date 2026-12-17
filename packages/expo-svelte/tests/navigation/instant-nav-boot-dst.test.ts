@@ -149,6 +149,23 @@ describe("lazy IndexedDB, sync MMKV hydration, and StartupChrome encoding", () =
     expect(wire).toContain("rtl=1");
     expect(wire).toContain("pr=0,16,12,320,64,12,");
     expect(wire).toContain("pr=1,16,16,320,44,22,");
+
+    // Non-finite numeric inputs must never serialize literal `NaN` / `Infinity` into the native wire format.
+    const sanitized = encodeStartupChrome({
+      bgColor: "#0e1116",
+      headerHeightDp: Number.NaN,
+      tabCount: Number.POSITIVE_INFINITY,
+      activeTab: Number.NaN,
+      placeholders: [
+        { xDp: Number.NaN, yDp: 10, widthDp: Number.NaN, heightDp: 40, color: "#ffffff" },
+        { xDp: Number.NaN, yDp: 10, widthDp: 100, heightDp: 40, radiusDp: Number.NaN, color: "#ffffff" },
+      ],
+    });
+    expect(sanitized).not.toBeNull();
+    expect(sanitized).not.toContain("NaN");
+    expect(sanitized).not.toContain("Infinity");
+    expect(sanitized).toContain("hh=0");
+    expect(sanitized).toContain("pr=0,0,10,100,40,0,");
   });
 });
 

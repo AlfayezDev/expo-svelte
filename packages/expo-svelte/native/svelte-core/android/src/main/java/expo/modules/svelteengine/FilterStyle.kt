@@ -10,17 +10,27 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
+import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.NodeState
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Applies CSS `filter` chains (StyleWire record 143) onto Android engine views (#170), matching React Native's
+ * Applies CSS `filter` chains (StyleWire record 143) onto Android engine views, matching React Native's
  * `FilterHelper` W3C Filter Effects 1.0 math (RenderEffect on API 31+, ColorMatrixColorFilter fallback on older APIs).
  * Views without filters pay a single null reference check with zero allocations.
  */
 internal object FilterStyle {
   private const val SIGMA_TO_RADIUS_RATIO = 0.57735f
+
+  private fun clearLegacyLayer(view: View, st: NodeState) {
+    if (st.filterLayerPaint == null) return
+    st.filterLayerPaint = null
+    if (view !is EngineScreen) {
+      val hw = (st.viewFlags and VIEW_FLAG_HARDWARE_TEXTURE) != 0
+      view.setLayerType(if (hw) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
+    }
+  }
 
   fun apply(view: View, st: NodeState, filters: IntArray?) {
     val prev = st.appliedFilters
@@ -31,11 +41,7 @@ internal object FilterStyle {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         view.setRenderEffect(null)
       }
-      if (st.filterLayerPaint != null) {
-        st.filterLayerPaint = null
-        val hw = (st.viewFlags and VIEW_FLAG_HARDWARE_TEXTURE) != 0
-        view.setLayerType(if (hw) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
-      }
+      clearLegacyLayer(view, st)
       return
     }
     val density = view.resources.displayMetrics.density
@@ -43,12 +49,15 @@ internal object FilterStyle {
       view.setRenderEffect(buildRenderEffect(filters, density))
       return
     }
+    if (view is EngineScreen) return
     // Pre-API 31 fallback: compose color-matrix filters onto a hardware layer paint when no blur/dropShadow is present.
     val cm = buildColorMatrixOnly(filters)
     if (cm != null) {
       val paint = (st.filterLayerPaint ?: Paint().also { st.filterLayerPaint = it })
       paint.colorFilter = ColorMatrixColorFilter(cm)
       view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+    } else {
+      clearLegacyLayer(view, st)
     }
   }
 

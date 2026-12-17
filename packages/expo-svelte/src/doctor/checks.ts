@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { ANDROID_ADAPTIVE_CONFIG_CHANGES } from "../android-adaptive.ts";
 import { declaredPatches } from "./declared.ts";
 import { appJson, expoPluginFinding, record, viteFinding, type Finding } from "./integration.ts";
 import { missingFromPackage } from "./hunks.ts";
@@ -349,17 +350,6 @@ export function storePath(context: Pick<Context, "appRoot" | "packageRoot">, nam
   }];
 }
 
-const REQUIRED_ADAPTIVE_FLAGS = [
-  "keyboard",
-  "keyboardHidden",
-  "orientation",
-  "screenLayout",
-  "screenSize",
-  "smallestScreenSize",
-  "uiMode",
-  "density",
-] as const;
-
 /**
  * Checks Android Tier 3 adaptive quality readiness: flags portrait orientation locks in `app.json` (which Android API 37
  * ignores on large screens/foldables) and audits any prebuilt `AndroidManifest.xml` for missing `configChanges` flags or
@@ -386,23 +376,27 @@ export function androidAdaptive(context: Pick<Context, "appRoot">, name: string)
   } catch {
     return checks;
   }
+  const appTag = xml.match(/<application\b([\s\S]*?)>/)?.[1] ?? "";
   const activities = [...xml.matchAll(/<activity\b([\s\S]*?)(?:\/>|>)/g)].map((match) => match[1] ?? "");
-  const mainAttrs = activities.find((attrs) => /android:name\s*=\s*"(?:\.[^"]*\.)?MainActivity"/.test(attrs)) ?? activities[0];
+  const mainAttrs = activities.find((attrs) => /android:name\s*=\s*"(?:[^"]*\.)?MainActivity"/.test(attrs)) ?? activities[0];
   if (!mainAttrs) return checks;
   const configChanges = mainAttrs.match(/android:configChanges\s*=\s*"([^"]*)"/)?.[1] ?? "";
   const present = new Set(configChanges.split("|").map((part) => part.trim()).filter(Boolean));
-  const missing = REQUIRED_ADAPTIVE_FLAGS.filter((flag) => !present.has(flag));
-  const nonResizable = /android:resizeableActivity\s*=\s*"false"/.test(mainAttrs);
+  const missing = ANDROID_ADAPTIVE_CONFIG_CHANGES.filter((flag) => !present.has(flag));
+  const nonResizable = /android:resizeableActivity\s*=\s*"false"/.test(mainAttrs) || /android:resizeableActivity\s*=\s*"false"/.test(appTag);
   if (missing.length > 0 || nonResizable) {
     const reasons: string[] = [];
     if (missing.length > 0) reasons.push(`missing android:configChanges flags: ${missing.join(", ")}`);
     if (nonResizable) reasons.push(`sets android:resizeableActivity="false"`);
+    const optOutParts: string[] = [];
+    if (missing.length > 0) optOutParts.push(`add ${missing.join("|")} to MainActivity`);
+    if (nonResizable) optOutParts.push(`remove android:resizeableActivity="false"`);
     checks.push({
       group: "build integration",
       status: optedOut ? "skip" : "fail",
       message: `android/app/src/main/AndroidManifest.xml MainActivity ${reasons.join(" and ")} (folding or resizing on Android API 36/37 will recreate the Activity)`,
       fix: optedOut
-        ? `remove androidAdaptiveConfigChanges: false or add ${missing.join("|")} to MainActivity`
+        ? `remove androidAdaptiveConfigChanges: false or ${optOutParts.join(" and ")}`
         : "run `npx expo prebuild` so the expo-svelte plugin writes adaptive configChanges defaults",
     });
   } else {

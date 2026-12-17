@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
 import { Platform } from "./fabric/deps-rn.ts";
 
 type AndroidHoldModule = {
@@ -10,32 +11,14 @@ type IosHoldModule = {
   clearViewportHold?: (tag: number) => boolean;
 };
 
-let resolved = false;
-let androidMod: AndroidHoldModule | null = null;
-let iosMod: IosHoldModule | null = null;
-
-function resolveNative(): void {
-  if (resolved) return;
-  resolved = true;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy optional native module lookup
-    const core = require("expo-modules-core") as { requireOptionalNativeModule?: <T>(name: string) => T | null };
-    if (Platform.OS === "android") {
-      androidMod = core.requireOptionalNativeModule?.<AndroidHoldModule>("SvelteEngine") ?? null;
-    } else if (Platform.OS === "ios") {
-      iosMod = core.requireOptionalNativeModule?.<IosHoldModule>("SvelteScrollDrive") ?? null;
-    }
-  } catch {
-    androidMod = null;
-    iosMod = null;
-  }
-}
+let androidMod: AndroidHoldModule | null | undefined;
+let iosMod: IosHoldModule | null | undefined;
 
 export const DEFAULT_VIEWPORT_HOLD_TIMEOUT_MS = 48;
 
 /**
  * Updates the native ScrollView viewport-hold committed range (`minDp`/`maxDp`, `-1` for unbounded)
- * in strict causal order behind the Fabric mount commit (#169). No-op when native module is absent.
+ * in strict causal order behind the Fabric mount commit. No-op when the native module is absent.
  */
 export function setNativeViewportHold(
   tag: number,
@@ -46,10 +29,11 @@ export function setNativeViewportHold(
   timeoutMs = DEFAULT_VIEWPORT_HOLD_TIMEOUT_MS,
 ): void {
   if (tag <= 0) return;
-  resolveNative();
   if (Platform.OS === "android") {
+    androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
     androidMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs);
   } else if (Platform.OS === "ios") {
+    iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
     iosMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs, horizontal);
   }
 }
@@ -57,10 +41,11 @@ export function setNativeViewportHold(
 /** Disarms native viewport-hold on a scroll view (programmatic jumps, unmount, disabled). */
 export function clearNativeViewportHold(tag: number): void {
   if (tag <= 0) return;
-  resolveNative();
   if (Platform.OS === "android") {
+    androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
     androidMod?.clearViewportHold?.(tag);
   } else if (Platform.OS === "ios") {
+    iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
     iosMod?.clearViewportHold?.(tag);
   }
 }

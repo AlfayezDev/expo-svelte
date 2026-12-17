@@ -77,7 +77,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   private var stateY = Float.NaN
   private var lastStatePush = 0L
 
-  /** Committed `<List>` viewport-hold window (#169); inactive for ordinary ScrollViews. */
+  /** Committed `<List>` viewport-hold window; inactive for ordinary ScrollViews. */
   private val viewportHold = ViewportHoldState()
 
   val isScrollable get() = scrollEnabled
@@ -334,12 +334,12 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   }
 
   /**
-   * Clamps a fling/drag scroll step aiming for [desiredPx] against the committed list window (#169).
+   * Clamps a fling/drag scroll step from [currentPx] aiming for [desiredPx] against the committed list window.
    * Fires a throttled edge-wake scroll event carrying the desired unclamped offset so JS mounts
    * approaching rows immediately without waiting on the clamped offset.
    */
-  fun clampAxisOffset(desiredPx: Int): Int {
-    val res = ViewportHoldRules.evaluateStep(viewportHold, desiredPx, SystemClock.uptimeMillis())
+  fun clampAxisOffset(desiredPx: Int, currentPx: Int = desiredPx): Int {
+    val res = ViewportHoldRules.evaluateStep(viewportHold, desiredPx, SystemClock.uptimeMillis(), currentPx)
     if (res.shouldWakeJs) emitEdgeWake(desiredPx)
     return res.offsetPx
   }
@@ -433,7 +433,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   fun resetForReuse() {
     watcher = null
     driveListener = null
-    clearViewportHold()
+    viewportHold.reset()
     cancelPostTouchScrolling()
     tracker?.recycle()
     tracker = null
@@ -641,7 +641,7 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
   ): Boolean {
     var dy = deltaY
     if (bridge.hasActiveHold && dy != 0) {
-      val clamped = bridge.clampAxisOffset(scrollY + dy)
+      val clamped = bridge.clampAxisOffset(scrollY + dy, scrollY)
       dy = clamped - scrollY
     }
     return super.overScrollBy(deltaX, dy, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
@@ -774,7 +774,7 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
   ): Boolean {
     var dx = deltaX
     if (bridge.hasActiveHold && dx != 0) {
-      val clamped = bridge.clampAxisOffset(scrollX + dx)
+      val clamped = bridge.clampAxisOffset(scrollX + dx, scrollX)
       dx = clamped - scrollX
     }
     return super.overScrollBy(dx, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)

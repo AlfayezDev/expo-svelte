@@ -218,12 +218,12 @@ kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/StartupChromeRules
   "$here/kotlin/expo/modules/svelteengine/StartupChromeRulesCheck.kt" -include-runtime -d "$work/startup-chrome-check.jar"
 java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChromeRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
 
-# Android sheet velocity sampling under batched MotionEvents and 240 Hz dense streams (#155).
+# Android sheet velocity sampling under batched MotionEvents and 240 Hz dense streams.
 kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/SheetVelocity.kt" \
   "$here/kotlin/expo/modules/svelteengine/SheetVelocityCheck.kt" -include-runtime -d "$work/sheet-velocity-check.jar"
 java -cp "$work/sheet-velocity-check.jar" expo.modules.svelteengine.SheetVelocityCheckKt "$views/EngineSheet.kt"
 
-# Native ScrollView viewport-hold state machine, bounded timeout DST, and wiring pins (#169).
+# Native ScrollView viewport-hold state machine, bounded timeout DST, and wiring pins.
 kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ViewportHoldRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/ViewportHoldRulesCheck.kt" -include-runtime -d "$work/viewport-hold-check.jar"
 java -cp "$work/viewport-hold-check.jar" expo.modules.svelteengine.ViewportHoldRulesCheckKt "$here/../main/java/expo/modules/svelteengine"

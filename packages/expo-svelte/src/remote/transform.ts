@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: a structural walk of the Babel AST
+// biome-ignore-all lint/suspicious/noExplicitAny: a structural walk of the Oxc/Babel AST
 /**
  * What the build does with SvelteKit remote functions: turns a `*.remote.ts` module into the client stubs the browser gets, and says where the
  * SvelteKit client files this package reuses are found. Pure Node (no React Native, no Metro), so the Metro integration, the transformer and the
@@ -60,7 +60,7 @@ export class RemoteModuleError extends Error {
   }
 }
 
-// The Babel AST is walked structurally, so nodes are deliberately loosely typed.
+// The Oxc/Babel AST is walked structurally, so nodes are deliberately loosely typed.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = { type: string; loc?: any; [key: string]: any };
 
@@ -126,9 +126,7 @@ export function remoteExports(source: string, filename: string): RemoteExport[] 
   const typescript = /\.[cm]?tsx?$/.test(filename);
   let program: Node;
   try {
-    const parsed = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true });
-    if (!parsed) throw new Error("empty AST");
-    program = parsed.program as Node;
+    program = parseAstSync(source, filename, { lang: typescript ? "ts" : "js", sourceType: "module", strict: true }).program as Node;
   } catch (error) {
     throw new RemoteModuleError(filename, `cannot be parsed: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -661,13 +661,27 @@ describe("android Tier 3 adaptive configChanges doctor check (#171)", () => {
     expect(manifestCheck?.message).toContain("density");
     expect(manifestCheck?.message).toContain("resizeableActivity=\"false\"");
 
-    // Once prebuilt with all Tier 3 flags and resizable, manifest check passes.
+    // Once prebuilt with all Tier 3 flags and resizable (including fully-qualified MainActivity), manifest check passes.
     writeFileSync(
       join(dir, "android/app/src/main/AndroidManifest.xml"),
-      `<manifest><application><activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|locale|layoutDirection" /></application></manifest>`,
+      `<manifest><application><activity android:name="com.example.MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|locale|layoutDirection" /></application></manifest>`,
     );
     const passed = androidAdaptive({ appRoot: dir }, "expo-svelte");
     expect(passed.find((c) => c.message.includes("Tier 3 adaptive configChanges"))?.status).toBe("pass");
+
+    // Application-level resizeableActivity="false" with opted-out plugin emits a clean fix without an empty flag list.
+    writeFileSync(
+      join(dir, "app.json"),
+      JSON.stringify({ expo: { name: "app", plugins: [["expo-svelte", { androidAdaptiveConfigChanges: false }]] } }),
+    );
+    writeFileSync(
+      join(dir, "android/app/src/main/AndroidManifest.xml"),
+      `<manifest><application android:resizeableActivity="false"><activity android:name="com.example.MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density" /></application></manifest>`,
+    );
+    const appNonResizable = androidAdaptive({ appRoot: dir }, "expo-svelte").find((c) => c.message.includes("AndroidManifest.xml"));
+    expect(appNonResizable?.status).toBe("skip");
+    expect(appNonResizable?.fix).toContain('remove android:resizeableActivity="false"');
+    expect(appNonResizable?.fix).not.toContain("add  to MainActivity");
 
     // Non-Android app returns no checks.
     writeFileSync(join(dir, "app.json"), JSON.stringify({ expo: { name: "app", platforms: ["ios"], orientation: "portrait" } }));

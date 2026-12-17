@@ -8,7 +8,7 @@
  */
 import { parseCss } from "./parse.ts";
 import { convertDeclaration, emptyResult } from "./properties.ts";
-import { FILTER_KEYS, TRANSFORM_KEYS, type DropShadowFilter, type FilterEntry } from "./table.ts";
+import { composeFilterSlots, TRANSFORM_KEYS } from "./table.ts";
 
 const TRANSFORM_PREFIX = "transform:";
 
@@ -42,21 +42,7 @@ export function convertInlineStyle(text: string): InlineStyle {
     delete style[key];
   }
   if (transform.length > 0) style.transform = [...transform, ...(Array.isArray(style.transform) ? (style.transform as typeof transform) : [])];
-  const filters: FilterEntry[] = [];
-  const dsColor = typeof style["filter:dropShadowColor"] === "string" ? style["filter:dropShadowColor"] : undefined;
-  for (const key of FILTER_KEYS) {
-    const val = style[key];
-    delete style[key];
-    if (val === undefined || val === null || key === "filter:dropShadowColor") continue;
-    if (key === "filter:dropShadow") {
-      for (const s of (Array.isArray(val) ? val : [val]) as DropShadowFilter[]) {
-        filters.push({ dropShadow: dsColor !== undefined ? { ...s, color: dsColor } : s });
-      }
-    } else if (typeof val === "number") {
-      filters.push({ [key.slice("filter:".length)]: val } as FilterEntry);
-    }
-  }
-  if (filters.length > 0) style.filter = [...filters, ...(Array.isArray(style.filter) ? (style.filter as FilterEntry[]) : [])];
+  composeFilterSlots(style);
   if (Object.keys(out.fontRelative).length > 0) style.fontRelative = out.fontRelative;
   return { style };
 }

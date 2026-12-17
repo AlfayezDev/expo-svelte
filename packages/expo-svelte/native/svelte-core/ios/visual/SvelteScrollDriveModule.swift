@@ -30,7 +30,7 @@ public final class SvelteScrollDriveModule: Module {
       return true
     }
 
-    // Native `<List>` viewport-hold bounds on iOS `UIScrollView` (#169): bounded clamp with fail-safe timeout.
+    // Native `<List>` viewport-hold bounds on iOS `UIScrollView`: bounded clamp with fail-safe timeout.
     Function("setViewportHold") { (scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int, horizontal: Bool) -> Bool in
       DispatchQueue.main.async {
         self.driver?.setViewportHold(scrollTag: scrollTag, minPt: minPt, maxPt: maxPt, generation: generation, timeoutMs: timeoutMs, horizontal: horizontal)
@@ -116,13 +116,15 @@ private final class ScrollDriver {
   func setViewportHold(scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int, horizontal: Bool) {
     let entry = holds[scrollTag] ?? HoldEntry()
     if generation < entry.generation { return }
+    let hasMin = minPt.isFinite && minPt >= 0
+    let hasMax = maxPt.isFinite && maxPt >= 0
     let prevMin = entry.minPt
     let prevMax = entry.maxPt
     let widened: Bool
     if entry.clampedEdge == -1 {
-      widened = !(minPt.isFinite && minPt >= 0) || (prevMin.isFinite && prevMin >= 0 && minPt < prevMin)
+      widened = !hasMin || (prevMin.isFinite && prevMin >= 0 && minPt < prevMin)
     } else if entry.clampedEdge == 1 {
-      widened = !(maxPt.isFinite && maxPt >= 0) || (prevMax.isFinite && prevMax >= 0 && maxPt > prevMax)
+      widened = !hasMax || (prevMax.isFinite && prevMax >= 0 && maxPt > prevMax)
     } else {
       widened = true
     }
@@ -135,11 +137,9 @@ private final class ScrollDriver {
       entry.holdStartedAt = 0
       entry.clampedEdge = 0
     }
-    let hasMin = minPt.isFinite && minPt >= 0
-    let hasMax = maxPt.isFinite && maxPt >= 0
     entry.active = (hasMin || hasMax) && !(hasMin && hasMax && minPt > maxPt)
     holds[scrollTag] = entry
-    if entry.active { ensureObserving(scrollTag: scrollTag) }
+    if entry.active { ensureObserving(scrollTag: scrollTag, retryIfMissing: true) }
   }
 
   func clearViewportHold(scrollTag: Int) {
@@ -176,28 +176,45 @@ private final class ScrollDriver {
     return view.subviews.first { $0 is UIScrollView } as? UIScrollView
   }
 
-  private func ensureObserving(scrollTag: Int) {
+  private func ensureObserving(scrollTag: Int, retryIfMissing: Bool = false) {
     if observations[scrollTag] != nil { return }
-    guard let sv = findScrollView(tag: scrollTag) else { return }
-    observations[scrollTag] = sv.observe(\.contentOffset, options: [.new]) { [weak self, weak sv] _, change in
+    guard let sv = findScrollView(tag: scrollTag) else {
+      if retryIfMissing {
+        DispatchQueue.main.async { [weak self] in
+          guard let self = self, self.holds[scrollTag]?.active == true else { return }
+          self.ensureObserving(scrollTag: scrollTag, retryIfMissing: false)
+        }
+      }
+      return
+    }
+    observations[scrollTag] = sv.observe(\.contentOffset, options: [.old, .new]) { [weak self, weak sv] _, change in
       guard let self = self, let pt = change.newValue else { return }
-      if let sv = sv { self.enforceHold(scrollTag: scrollTag, sv: sv, offset: pt) }
+      if let sv = sv { self.enforceHold(scrollTag: scrollTag, sv: sv, prevOffset: change.oldValue, offset: pt) }
       self.evaluate(scrollTag: scrollTag, offset: sv?.contentOffset ?? pt)
     }
   }
 
-  private func enforceHold(scrollTag: Int, sv: UIScrollView, offset: CGPoint) {
+  private func enforceHold(scrollTag: Int, sv: UIScrollView, prevOffset: CGPoint?, offset: CGPoint) {
     guard !clampingTags.contains(scrollTag), let hold = holds[scrollTag], hold.active else { return }
     let desired = Double(hold.horizontal ? offset.x : offset.y)
+    let hasMin = hold.minPt.isFinite && hold.minPt >= 0
+    let hasMax = hold.maxPt.isFinite && hold.maxPt >= 0
     var bounded = desired
-    if hold.minPt.isFinite && hold.minPt >= 0 && bounded < hold.minPt { bounded = hold.minPt }
-    if hold.maxPt.isFinite && hold.maxPt >= 0 && bounded > hold.maxPt { bounded = hold.maxPt }
+    if hasMin && bounded < hold.minPt { bounded = hold.minPt }
+    if hasMax && bounded > hold.maxPt { bounded = hold.maxPt }
     if bounded == desired {
       hold.holdStartedAt = 0
       hold.clampedEdge = 0
       return
     }
     let edge = desired < bounded ? -1 : 1
+    // Never yank scroll backwards opposite the travel direction when already past a stale boundary.
+    if let prevOffset = prevOffset {
+      let prev = Double(hold.horizontal ? prevOffset.x : prevOffset.y)
+      if (edge == 1 && prev > hold.maxPt) || (edge == -1 && prev < hold.minPt) {
+        return
+      }
+    }
     let now = CACurrentMediaTime()
     if hold.holdStartedAt == 0 {
       hold.holdStartedAt = now
@@ -210,10 +227,17 @@ private final class ScrollDriver {
     } else {
       hold.clampedEdge = edge
     }
+    // Adjust bounds.origin directly instead of `setContentOffset(_, animated: false)` so an active
+    // `UIScrollView` deceleration fling is not killed when the committed window opens on the next vsync.
     clampingTags.insert(scrollTag)
     defer { clampingTags.remove(scrollTag) }
-    let clampedPt = hold.horizontal ? CGPoint(x: CGFloat(bounded), y: offset.y) : CGPoint(x: offset.x, y: CGFloat(bounded))
-    sv.setContentOffset(clampedPt, animated: false)
+    var b = sv.bounds
+    if hold.horizontal {
+      b.origin.x = CGFloat(bounded)
+    } else {
+      b.origin.y = CGFloat(bounded)
+    }
+    sv.bounds = b
   }
 
   private func evaluate(scrollTag: Int, offset: CGPoint) {

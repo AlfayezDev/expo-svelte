@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 /**
  * Persists and renders a declarative native frame-0 chrome shell (background, safe-area-aware header bar,
  * bottom tab bar with active pill indicator, and rounded placeholder blocks) directly inside
- * `MainActivity.onCreate` before Hermes initializes (#173). Dismissed atomically on the first Fabric commit
+ * `MainActivity.onCreate` before Hermes initializes. Dismissed atomically on the first Fabric commit
  * with a bounded 3 s fail-safe auto-dismiss so an error during JS boot never strands the overlay.
  */
 object StartupChrome {
@@ -49,9 +49,11 @@ object StartupChrome {
     return StartupChromeRules.parse(raw)
   }
 
+  fun isOverlayShowing(): Boolean = overlayRef?.get() != null
+
   /**
    * Attaches the persisted frame-0 startup shell onto `activity`'s `android.R.id.content` container
-   * right inside `MainActivity.onCreate` before Hermes boots (#173). Safe to call repeatedly.
+   * right inside `MainActivity.onCreate` before Hermes boots. Safe to call repeatedly.
    */
   @JvmStatic
   fun attachToActivity(activity: Activity) {
@@ -96,7 +98,6 @@ object StartupChrome {
       val header = FrameLayout(context).apply {
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(spec.headerHeightDp), Gravity.TOP)
         if ((spec.headerBg ushr 24) != 0) setBackgroundColor(spec.headerBg)
-        setPaddingRelative(dp(16), dp(8), dp(16), dp(10))
       }
       if (spec.headerTitle.isNotEmpty()) {
         val title = TextView(context).apply {
@@ -104,7 +105,11 @@ object StartupChrome {
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
           typeface = Typeface.DEFAULT_BOLD
           if ((spec.headerTextColor ushr 24) != 0) setTextColor(spec.headerTextColor)
-          layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
+          layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+            marginStart = dp(16)
+            marginEnd = dp(16)
+            bottomMargin = dp(10)
+          }
         }
         header.addView(title)
       }
@@ -203,7 +208,6 @@ object StartupChrome {
         val lp = h.layoutParams as FrameLayout.LayoutParams
         lp.height = topInset + dp(spec.headerHeightDp)
         h.layoutParams = lp
-        h.setPaddingRelative(dp(16), topInset + dp(8), dp(16), dp(10))
       }
       tabContainer?.let { t ->
         val lp = t.layoutParams as FrameLayout.LayoutParams

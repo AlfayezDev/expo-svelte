@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Pure deterministic state machine for native `<List>` `ScrollView` viewport-hold (#169).
+ * Pure deterministic state machine for native `<List>` `ScrollView` viewport-hold.
  *
  * When a fast fling approaches the edge of the JS-committed row window `[minOffsetPx, maxOffsetPx]`,
  * the native scroll container holds visual scroll advance at the committed boundary for at most
@@ -114,13 +114,19 @@ object ViewportHoldRules {
   }
 
   /**
-   * Evaluates one scroll step aiming for [desiredPx] at monotonic clock [nowMs].
+   * Evaluates one scroll step from [currentPx] aiming for [desiredPx] at monotonic clock [nowMs].
    * - Inside `[minOffsetPx, maxOffsetPx]`: passes through untouched with zero latency.
-   * - Past an unpopulated boundary: clamps to the edge up to [state.timeoutMs] and requests
-   *   a rate-limited edge-wake event so JS advances `[first, last]` without deadlocking.
+   * - Past an unpopulated boundary: clamps strictly monotonically (never moving opposite the scroll
+   *   direction when already past a boundary after a timeout or content shrink) up to [state.timeoutMs]
+   *   and requests a rate-limited edge-wake event so JS advances `[first, last]` without deadlocking.
    * - Past [state.timeoutMs]: releases the hold cleanly so scrolling never freezes.
    */
-  fun evaluateStep(state: ViewportHoldState, desiredPx: Int, nowMs: Long): ViewportClampResult {
+  fun evaluateStep(
+    state: ViewportHoldState,
+    desiredPx: Int,
+    nowMs: Long,
+    currentPx: Int = Int.MIN_VALUE,
+  ): ViewportClampResult {
     if (!state.active) return ViewportClampResult(desiredPx, clamped = false, timedOut = false, shouldWakeJs = false)
     val lo = state.minOffsetPx
     val hi = state.maxOffsetPx
@@ -131,6 +137,13 @@ object ViewportHoldRules {
       return ViewportClampResult(desiredPx, clamped = false, timedOut = false, shouldWakeJs = false)
     }
     val edge = if (desiredPx < lo) -1 else 1
+    // Never yank backwards opposite the scroll delta when currentPx is already past the stale boundary
+    // (e.g. after a 48 ms fail-safe release or variable-height content shrinkage); pass through and wake JS.
+    if (currentPx != Int.MIN_VALUE && ((edge == 1 && currentPx > hi) || (edge == -1 && currentPx < lo))) {
+      val wake = nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS || state.lastWakeAtMs == 0L
+      if (wake) state.lastWakeAtMs = nowMs
+      return ViewportClampResult(desiredPx, clamped = false, timedOut = false, shouldWakeJs = wake)
+    }
     if (state.holdStartedAtMs == 0L) {
       state.holdStartedAtMs = nowMs
       state.clampedEdge = edge

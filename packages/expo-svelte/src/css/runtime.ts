@@ -19,7 +19,7 @@ import { subscribeInsets } from "../fabric/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, PixelRatio, Platform } from "../platform.ts";
 import { readReducedMotion } from "../reduced-motion.ts";
-import { FILTER_KEYS, RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type CssEasingSpec, type DropShadowFilter, type DynamicValue, type FilterEntry, type InteractiveState, type KeyframeBlock, type KeyframeMap } from "./table.ts";
+import { composeFilterSlots, RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type CssEasingSpec, type DynamicValue, type InteractiveState, type KeyframeBlock, type KeyframeMap } from "./table.ts";
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -602,29 +602,7 @@ function merge(rules: readonly ClassRule[]): Variant {
     if (typeof style.boxShadow === "string" && style.boxShadow !== "") layers.push(style.boxShadow);
     style.boxShadow = layers.join(", ");
   }
-  // Compose Tailwind v4 `filter:*` slots (`blur-*`, `grayscale`, `brightness-*`, `drop-shadow-*`, `drop-shadow-<color>`) into React Native's `filter` array.
-  const filterEntries: FilterEntry[] = [];
-  const dsColorOverride = typeof style["filter:dropShadowColor"] === "string" ? style["filter:dropShadowColor"] : undefined;
-  for (let i = 0; i < FILTER_KEYS.length; i++) {
-    const key = FILTER_KEYS[i] as string;
-    const val = style[key];
-    delete style[key];
-    if (val === undefined || val === null || key === "filter:dropShadowColor") continue;
-    if (key === "filter:dropShadow") {
-      const shadows = (Array.isArray(val) ? val : [val]) as DropShadowFilter[];
-      for (let j = 0; j < shadows.length; j++) {
-        const s = shadows[j] as DropShadowFilter;
-        filterEntries.push({
-          dropShadow: dsColorOverride !== undefined ? { ...s, color: dsColorOverride } : s,
-        });
-      }
-    } else if (typeof val === "number") {
-      filterEntries.push({ [key.slice("filter:".length)]: val } as FilterEntry);
-    }
-  }
-  if (filterEntries.length > 0) {
-    style.filter = [...filterEntries, ...(Array.isArray(style.filter) ? (style.filter as FilterEntry[]) : [])];
-  }
+  composeFilterSlots(style);
   // Strip orphan transition settings when no `transitionProperty` is active (or `"none"`) so stray `duration-*`/`ease-*` never boot Reanimated.
   if (style.transitionProperty === undefined || style.transitionProperty === "none") {
     for (let i = 0; i < TRANSITION_KEYS.length; i++) delete style[TRANSITION_KEYS[i] as string];

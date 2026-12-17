@@ -44,7 +44,7 @@ export type FilterEntry =
   | { readonly brightness: number }
   | { readonly contrast: number }
   | { readonly grayscale: number }
-  | { readonly hueRotate: number }
+  | { readonly hueRotate: string | number }
   | { readonly invert: number }
   | { readonly opacity: number }
   | { readonly saturate: number }
@@ -124,7 +124,7 @@ export const TRANSFORM_KEYS = ["transform:translateX", "transform:translateY", "
 /** Internal Tailwind v4 ring composition slots merged alongside `boxShadow` in `css/runtime.ts`. */
 export const RING_KEYS = ["ring:width", "ring:color", "ring:inset", "ring:offsetWidth", "ring:offsetColor"] as const;
 
-/** Internal Tailwind v4 CSS `filter` composition slots merged into React Native's `filter` array in `css/runtime.ts`. */
+/** Internal Tailwind v4 CSS `filter` composition slots merged into React Native's `filter` array. */
 export const FILTER_KEYS = [
   "filter:blur",
   "filter:brightness",
@@ -138,6 +138,32 @@ export const FILTER_KEYS = [
   "filter:dropShadow",
   "filter:dropShadowColor",
 ] as const;
+
+/** Composes internal `filter:*` slots into React Native's `filter` array and removes the slot keys in place. */
+export function composeFilterSlots(style: Record<string, unknown>): void {
+  const entries: FilterEntry[] = [];
+  const dsColorOverride = typeof style["filter:dropShadowColor"] === "string" ? style["filter:dropShadowColor"] : undefined;
+  for (let i = 0; i < FILTER_KEYS.length; i++) {
+    const key = FILTER_KEYS[i] as string;
+    const val = style[key];
+    delete style[key];
+    if (val === undefined || val === null || key === "filter:dropShadowColor") continue;
+    if (key === "filter:dropShadow") {
+      const shadows = (Array.isArray(val) ? val : [val]) as DropShadowFilter[];
+      for (let j = 0; j < shadows.length; j++) {
+        const s = shadows[j] as DropShadowFilter;
+        entries.push({
+          dropShadow: dsColorOverride !== undefined ? { ...s, color: dsColorOverride } : s,
+        });
+      }
+    } else if (typeof val === "number" || typeof val === "string") {
+      entries.push({ [key.slice("filter:".length)]: val } as FilterEntry);
+    }
+  }
+  if (entries.length > 0) {
+    style.filter = [...entries, ...(Array.isArray(style.filter) ? (style.filter as FilterEntry[]) : [])];
+  }
+}
 
 export type ClassTable = {
   version: 1;

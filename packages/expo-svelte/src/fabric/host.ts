@@ -439,7 +439,7 @@ let engineModule: (EngineAnimatorHost & {
   finishing?: () => boolean;
 }) | null = null;
 
-/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots (#173). */
+/** One safe-area-anchored placeholder block painted natively on frame 0 before JS boots. */
 export type StartupChromePlaceholder = {
   /** `"top"` anchors `yDp` below the top safe-area inset (and header); `"bottom"` anchors `yDp` above the bottom safe-area inset (and tab bar). Default `"top"`. */
   anchor?: "top" | "bottom";
@@ -467,7 +467,7 @@ export type StartupChromeManifest = {
   activeTab?: number;
   tabHeightDp?: number;
   isRtl?: boolean;
-  /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1 (#173). */
+  /** Up to 16 rounded placeholder blocks painted natively before JS commits frame 1. */
   placeholders?: readonly StartupChromePlaceholder[];
 };
 
@@ -476,32 +476,34 @@ const MAX_STARTUP_PLACEHOLDERS = 16;
 /** Encodes a `StartupChromeManifest` into the bounded `StartupChromeRules.kt` `key=value` wire format. */
 export function encodeStartupChrome(manifest: StartupChromeManifest | null): string | null {
   if (!manifest) return null;
+  const clampInt = (v: number | undefined, max: number): number =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0;
   const bg = manifest.bgColor !== undefined ? parseColorArgb(manifest.bgColor) : 0;
   const hbg = manifest.headerBg !== undefined ? parseColorArgb(manifest.headerBg) : 0;
   const hfg = manifest.headerTextColor !== undefined ? parseColorArgb(manifest.headerTextColor) : 0;
   const hb = manifest.headerBorderColor !== undefined ? parseColorArgb(manifest.headerBorderColor) : 0;
-  const hh = Math.max(0, Math.min(160, Math.round(manifest.headerHeightDp ?? 0)));
+  const hh = clampInt(manifest.headerHeightDp, 160);
   const ht = (manifest.headerTitle ?? "").replace(/[\r\n\0]/g, "").slice(0, 80);
   const tbg = manifest.tabBg !== undefined ? parseColorArgb(manifest.tabBg) : 0;
   const tb = manifest.tabBorderColor !== undefined ? parseColorArgb(manifest.tabBorderColor) : 0;
   const tac = manifest.tabActiveColor !== undefined ? parseColorArgb(manifest.tabActiveColor) : 0;
   const tic = manifest.tabInactiveColor !== undefined ? parseColorArgb(manifest.tabInactiveColor) : 0;
-  const tc = Math.max(0, Math.min(8, Math.round(manifest.tabCount ?? 0)));
-  const ta = tc > 0 ? Math.max(0, Math.min(tc - 1, Math.round(manifest.activeTab ?? 0))) : 0;
-  const th = Math.max(0, Math.min(160, Math.round(manifest.tabHeightDp ?? 0)));
+  const tc = clampInt(manifest.tabCount, 8);
+  const ta = tc > 0 ? clampInt(manifest.activeTab, tc - 1) : 0;
+  const th = clampInt(manifest.tabHeightDp, 160);
   const rects: string[] = [];
   if (Array.isArray(manifest.placeholders)) {
     for (let i = 0; i < manifest.placeholders.length && rects.length < MAX_STARTUP_PLACEHOLDERS; i++) {
       const p = manifest.placeholders[i];
       if (!p) continue;
-      const w = Math.max(0, Math.min(2000, Math.round(p.widthDp)));
-      const h = Math.max(0, Math.min(2000, Math.round(p.heightDp)));
+      const w = clampInt(p.widthDp, 2000);
+      const h = clampInt(p.heightDp, 2000);
       const c = parseColorArgb(p.color);
       if (w <= 0 || h <= 0 || ((c >>> 24) & 0xff) === 0) continue;
       const anchor = p.anchor === "bottom" ? 1 : 0;
-      const x = Math.max(0, Math.min(2000, Math.round(p.xDp)));
-      const y = Math.max(0, Math.min(2000, Math.round(p.yDp)));
-      const r = Math.max(0, Math.min(100, Math.round(p.radiusDp ?? 0)));
+      const x = clampInt(p.xDp, 2000);
+      const y = clampInt(p.yDp, 2000);
+      const r = clampInt(p.radiusDp, 100);
       rects.push(`pr=${anchor},${x},${y},${w},${h},${r},${c}`);
     }
   }
@@ -860,8 +862,9 @@ const resizeSubscribers = new Map<State, Set<HostResizeListener>>();
 export function observeHostResize(target: unknown, listener: HostResizeListener): () => void {
   if (!target || typeof target !== "object") return () => {};
   const mapped = handleTargets.get(target);
-  const current = mapped?.current ?? stateOf(target as NativeNode);
-  const node = mapped?.node ?? (stateOf(target as NativeNode) ? (target as NativeNode) : null);
+  const targetState = mapped ? undefined : stateOf(target as NativeNode);
+  const current = mapped?.current ?? targetState;
+  const node = mapped?.node ?? (targetState ? (target as NativeNode) : null);
   if (!current) return () => {};
   let set = resizeSubscribers.get(current);
   const first = !set;
@@ -882,7 +885,10 @@ export function observeHostResize(target: unknown, listener: HostResizeListener)
     const currentSet = resizeSubscribers.get(current);
     if (!currentSet) return;
     currentSet.delete(listener);
-    if (currentSet.size === 0) resizeSubscribers.delete(current);
+    if (currentSet.size === 0) {
+      resizeSubscribers.delete(current);
+      if (node && (current.flags & F_DEAD) === 0) onInvalidate(node, "props");
+    }
   };
 }
 registerHostResizeObserver(observeHostResize);
@@ -2217,7 +2223,7 @@ function earlyRef(node: NativeNode): void {
 let refCount = 0;
 /** Nodes taken out of their parent since the last flush ended (`setUnlinkSink`): destroyed unless they were moved. */
 const unlinked = new Set<NativeNode>();
-function onUnlink(node: NativeNode): void { if (refCount > 0 || uiDriveCount > 0 || focusedNodesCount > 0) unlinked.add(node); }
+function onUnlink(node: NativeNode): void { if (refCount > 0 || uiDriveCount > 0 || focusedNodesCount > 0 || resizeSubscribers.size > 0) unlinked.add(node); }
 
 /** `ref(null)` for the node and everything below it, parents first (as React detaches): the subtree is gone. */
 function releaseRefs(node: NativeNode): void {
@@ -2225,6 +2231,7 @@ function releaseRefs(node: NativeNode): void {
   if (own) {
     // What a handle was asked before its view was built is not done for a view that will never be: it would wait for good, once for each element that came and went in one flush.
     own.flags |= F_DEAD;
+    resizeSubscribers.delete(own);
     if ((own.flags & F_FOCUSED) !== 0) {
       own.flags &= ~F_FOCUSED;
       applyFocusWithinDelta(node, false);
@@ -2950,8 +2957,12 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   flush();
   if (!bootLogged) {
     bootLogged = true;
-    // Dismiss any iOS native frame-0 startup chrome overlay atomically after the first Fabric commit (#173).
-    if (!engineInstalled) requireOptionalNativeModule<{ dismissStartupChrome?: () => boolean }>("SvelteNavigation")?.dismissStartupChrome?.();
+    // Dismiss any native frame-0 startup chrome overlay atomically after the first Fabric commit
+    // (when the Android engine is active, `MountingManager.apply` dismisses it inside the mount transaction).
+    if (!engineInstalled) {
+      requireOptionalNativeModule<{ dismissStartupChrome?: () => boolean }>("SvelteNavigation")?.dismissStartupChrome?.();
+      requireOptionalNativeModule<{ dismissStartupChrome?: () => boolean }>("SvelteEngine")?.dismissStartupChrome?.();
+    }
     mark("first commit");
     console.log(`[Svelte boot] ${bootSummary()}`);
     onFirstCommit(); // the updates store records a successful launch and starts the background check the build asked for

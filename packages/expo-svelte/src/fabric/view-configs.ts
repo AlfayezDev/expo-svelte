@@ -108,6 +108,25 @@ const boxShadowFor = (platform: Platform): Converter => {
     return layers.map((layer: unknown) => ((layer as Props)?.color === undefined ? { ...(layer as Props), color: processColorValue("black", "android") } : layer));
   };
 };
+/**
+ * `filter`, as React Native's `processFilter` leaves it. Like `boxShadowFor`, Fabric's Android colour integer uses 0 for both
+ * unset and `transparent`, so a `dropShadow` without an explicit colour is given black here and explicit `transparent` stays 0.
+ */
+const filterFor = (platform: Platform): Converter => {
+  if (platform !== "android") return filter;
+  return (value) => {
+    const entries = filter(value);
+    if (!Array.isArray(entries)) return entries;
+    let changed = false;
+    const out = entries.map((entry: unknown) => {
+      const ds = (entry as { dropShadow?: Props } | null)?.dropShadow;
+      if (!ds || ds.color !== undefined) return entry;
+      changed = true;
+      return { dropShadow: { ...ds, color: processColorValue("black", "android") } };
+    });
+    return changed ? out : entries;
+  };
+};
 const aspectRatio: Converter = (value) => (typeof value === "number" ? value : reactNativeAspectRatio(value));
 const fontVariant: Converter = (value) => (Array.isArray(value) ? value : reactNativeFontVariant(value));
 
@@ -538,7 +557,7 @@ function styleFor(platform: Platform): Table {
   fill(style, stylePlain, true);
   fill(style, styleColors, color);
   Object.assign(style, {
-    aspectRatio, transform, transformOrigin, fontVariant, filter, boxShadow: boxShadowFor(platform),
+    aspectRatio, transform, transformOrigin, fontVariant, filter: filterFor(platform), boxShadow: boxShadowFor(platform),
     backgroundImage, backgroundSize, backgroundPosition, backgroundRepeat, fontVariationSettings,
     experimental_backgroundImage: backgroundImage, experimental_backgroundSize: backgroundSize,
     experimental_backgroundPosition: backgroundPosition, experimental_backgroundRepeat: backgroundRepeat,
@@ -552,7 +571,7 @@ function attributesFor(platform: Platform, kind: Kind): Table {
   fill(attributes, viewPlain, true);
   fill(attributes, platform === "android" ? androidViewPlain : iosViewPlain, true);
   fill(attributes, viewColors, color);
-  attributes.filter = filter;
+  attributes.filter = filterFor(platform);
   attributes.boxShadow = boxShadowFor(platform);
   if (platform === "android") {
     attributes.outlineColor = color;

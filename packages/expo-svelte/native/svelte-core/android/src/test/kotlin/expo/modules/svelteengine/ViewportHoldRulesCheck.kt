@@ -6,7 +6,7 @@ import kotlin.system.exitProcess
 
 /**
  * Plain-JVM verification + 1,000-step adversarial simulation + source wiring pins for
- * `<List>` native ScrollView viewport-hold (`ViewportHoldRules`, #169).
+ * `<List>` native ScrollView viewport-hold (`ViewportHoldRules`).
  */
 private var failures = 0
 private var checks = 0
@@ -119,15 +119,28 @@ private fun dstNeverDeadlocks() {
   }
   // Never stays frozen at the same boundary for >= timeoutMs (48 ms) — strict zero-deadlock invariant.
   check("DST: max stalled-at-boundary duration ($maxStalledMs ms) < 48 ms (zero deadlock)", maxStalledMs < 48L)
+
+  // Post-timeout monotonicity: when currentPx is already past a stale boundary (e.g. after fail-safe release
+  // or shrunk row heights), clamping must NEVER yank scroll backwards opposite the travel direction.
+  val mono = ViewportHoldState()
+  ViewportHoldRules.updateRange(mono, 200, 1400, generation = 5, timeoutMs = 48L)
+  val forwardPast = ViewportHoldRules.evaluateStep(mono, desiredPx = 1860, nowMs = 100L, currentPx = 1800)
+  check("forward past stale max never yanks backwards", forwardPast.offsetPx == 1860 && !forwardPast.clamped && forwardPast.shouldWakeJs)
+  val backPast = ViewportHoldRules.evaluateStep(mono, desiredPx = 50, nowMs = 130L, currentPx = 100)
+  check("backward past stale min never yanks forwards", backPast.offsetPx == 50 && !backPast.clamped && backPast.shouldWakeJs)
+  // ViewPool reuse: reset() zeroes generation so a new <List> starting at generation=1 is accepted.
+  mono.reset()
+  check("reset() zeroes generation for ViewPool reuse", ViewportHoldRules.updateRange(mono, 0, 800, generation = 1, timeoutMs = 48L) && mono.active)
 }
 
 private fun wiringChecks(dir: String) {
   val scroll = File("$dir/views/EngineScroll.kt").readText().replace(Regex("\\s+"), " ")
   val mm = File("$dir/MountingManager.kt").readText().replace(Regex("\\s+"), " ")
   val mod = File("$dir/SvelteEngineModule.kt").readText().replace(Regex("\\s+"), " ")
-  check("EngineScroll intercepts overScrollBy with clampAxisOffset", scroll.contains("override fun overScrollBy(") && scroll.contains("bridge.clampAxisOffset("))
+  check("EngineScroll intercepts vertical overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollY + dy, scrollY)"))
+  check("EngineHScroll intercepts horizontal overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollX + dx, scrollX)"))
   check("EngineScroll clears hold on programmatic scrollToPx", scroll.contains("bridge.clearViewportHold()"))
-  check("ScrollBridge clears hold on resetForReuse", scroll.substringAfter("fun resetForReuse()").substringBefore("fun beginProgrammatic").contains("clearViewportHold()"))
+  check("ScrollBridge resets viewportHold generation on resetForReuse", scroll.substringAfter("fun resetForReuse()").substringBefore("fun beginProgrammatic").contains("viewportHold.reset()"))
   check("MountingManager queues ViewportHold in TransactionOrder", mm.contains("Transaction.ViewportHold") && mm.contains("fun submitViewportHold("))
   check("SvelteEngineModule exposes setViewportHold and clearViewportHold", mod.contains("Function(\"setViewportHold\")") && mod.contains("Function(\"clearViewportHold\")"))
 }

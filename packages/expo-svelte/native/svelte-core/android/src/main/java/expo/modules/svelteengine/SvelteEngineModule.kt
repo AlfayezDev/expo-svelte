@@ -80,7 +80,10 @@ class SvelteEngineModule : Module() {
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
       reactContext.addLifecycleEventListener(object : LifecycleEventListener {
-        override fun onHostResume() { attachRoot(reactContext, manager.root) }
+        override fun onHostResume() {
+          attachRoot(reactContext, manager.root)
+          if (manager.hasMountedOnce) StartupChrome.dismissActivityOverlay()
+        }
         override fun onHostPause() {}
         override fun onHostDestroy() {}
       })
@@ -129,6 +132,11 @@ class SvelteEngineModule : Module() {
     Function("saveStartupChrome") { encoded: String? ->
       val context = appContext.reactContext ?: return@Function false
       StartupChrome.save(context, encoded)
+      true
+    }
+
+    Function("dismissStartupChrome") {
+      StartupChrome.dismissActivityOverlay()
       true
     }
 
@@ -209,7 +217,7 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Native `<List>` viewport-hold bounds queued in causal TransactionOrder behind the Fabric mount that creates the rows (#169).
+    // Native `<List>` viewport-hold bounds queued in causal TransactionOrder behind the Fabric mount that creates the rows.
     Function("setViewportHold") { scrollTag: Int, minDp: Double, maxDp: Double, generation: Int, timeoutMs: Int ->
       val manager = mountingManager ?: return@Function false
       manager.submitViewportHold(scrollTag, minDp.toFloat(), maxDp.toFloat(), generation, timeoutMs, clear = false)

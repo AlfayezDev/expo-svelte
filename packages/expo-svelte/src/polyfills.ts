@@ -8,7 +8,7 @@ import { installDirectionBridge } from "./direction.ts";
 import { loadIndexedDB, PolyfillIDBKeyRange } from "./indexed-db.ts";
 import { loadLocalStorage } from "./local-storage.ts";
 import { installNavigator } from "./navigator.ts";
-import { loadResizeObserver } from "./resize-observer.ts";
+import { ResizeObserver as NativeResizeObserver } from "./resize-observer.ts";
 import { loadCrypto } from "./web-crypto.ts";
 import { createStorage, memoryBackend } from "./web-storage.ts";
 import { installWindowEvents } from "./window-events.ts";
@@ -84,7 +84,19 @@ defineLazyGlobal(globalThis, "crypto", loadCrypto);
 defineLazyGlobal(globalThis, "localStorage", loadLocalStorage);
 defineLazyGlobal(globalThis, "sessionStorage", () => createStorage(memoryBackend()));
 defineLazyGlobal(globalThis, "indexedDB", loadIndexedDB);
-defineLazyGlobal(globalThis, "ResizeObserver", loadResizeObserver);
+// Override even if React Native canary defines `ResizeObserver`, because RN's implementation checks
+// `target instanceof ReactNativeElement` and throws on Expo Svelte `HostHandle` refs.
+{
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  if (!previous || previous.configurable) {
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: NativeResizeObserver,
+      writable: true,
+      configurable: true,
+      enumerable: previous?.enumerable ?? false,
+    });
+  }
+}
 if (typeof (globalThis as { IDBKeyRange?: unknown }).IDBKeyRange === "undefined") {
   Object.defineProperty(globalThis, "IDBKeyRange", { value: PolyfillIDBKeyRange, writable: true, configurable: true, enumerable: false });
 }

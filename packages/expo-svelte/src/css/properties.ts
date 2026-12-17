@@ -603,7 +603,7 @@ handlers["--tw-ring-inset"] = (d, text) => {
 };
 handlers["--tw-ring-offset-width"] = (d, text) => void d.length("ring:offsetWidth", text);
 handlers["--tw-ring-offset-color"] = (d, text) => void d.color(["ring:offsetColor"], text, { allowCurrentColor: true });
-handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text, { allowCurrentColor: true });
+handlers["--tw-drop-shadow-color"] = (d, text) => void d.color(["filter:dropShadowColor"], text);
 
 handlers.fill = (d, text) => {
   if (text.trim().toLowerCase() === "none") return d.set("fill", "none");
@@ -1115,15 +1115,15 @@ const rawHandlers: Record<string, Handler> = {
         if (parsed === null || parsed.length === 0) return d.fail(`filter ${text} is not supported`);
         const first = parsed[0] as FilterEntry;
         const val = Object.values(first)[0];
-        if (typeof val !== "number") return d.fail(`filter ${text} is not supported`);
+        if (typeof val !== "number" && typeof val !== "string") return d.fail(`filter ${text} is not supported`);
         d.set(slot, val);
       }
       const dsSizeDef = d.env.lookup("--tw-drop-shadow-size");
       const dsDef = d.env.lookup("--tw-drop-shadow");
-      if (dsSizeDef?.source === "own" || dsDef?.source === "own") {
+      const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef?.source === "own" ? dsDef : undefined;
+      if (preferred) {
         handledOwn = true;
-        const preferred = dsSizeDef?.source === "own" ? dsSizeDef : dsDef;
-        const resolved = substituteVars(preferred!.value, d.env.lookup);
+        const resolved = substituteVars(preferred.value, d.env.lookup);
         if ("error" in resolved) return d.fail(resolved.error);
         const text = resolved.text.trim();
         if (text === "") {
@@ -1195,8 +1195,7 @@ function parseFilterList(d: Declaration, text: string): FilterEntry[] | null {
 
     const entry = parseSingleFilter(d, fn, rawArg);
     if (entry === null) return null;
-    if (Array.isArray(entry)) list.push(...entry);
-    else list.push(entry);
+    list.push(entry);
   }
   return list;
 }
@@ -1220,7 +1219,7 @@ function parseAngleDegrees(d: Declaration, rawArg: string): number | null {
   return Number.isFinite(deg) ? deg : null;
 }
 
-function parseSingleFilter(d: Declaration, fn: string, rawArg: string): FilterEntry | FilterEntry[] | null {
+function parseSingleFilter(d: Declaration, fn: string, rawArg: string): FilterEntry | null {
   switch (fn) {
     case "blur": {
       if (rawArg === "") return { blur: 0 };
@@ -1244,7 +1243,8 @@ function parseSingleFilter(d: Declaration, fn: string, rawArg: string): FilterEn
     }
     case "hue-rotate": {
       const deg = parseAngleDegrees(d, rawArg);
-      return deg === null ? null : { hueRotate: deg };
+      // React Native's `processFilter.js` rejects numeric non-zero hueRotate values; emit `<deg>deg` string.
+      return deg === null ? null : { hueRotate: `${deg}deg` };
     }
     case "invert": {
       const v = parseFilterAmount(d, rawArg);
@@ -1285,7 +1285,7 @@ function parseSingleFilter(d: Declaration, fn: string, rawArg: string): FilterEn
       if (stdDev !== undefined && stdDev < 0) return null;
       let color: string | undefined;
       if (colorText !== undefined) {
-        const c = convertColor(colorText, { allowCurrentColor: true });
+        const c = convertColor(colorText);
         if ("error" in c) return null;
         color = c.color;
       }

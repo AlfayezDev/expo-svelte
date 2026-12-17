@@ -579,6 +579,12 @@ private fun boxDrawable(main: String, uimanager: String) {
   val box = source("$java/BoxStyle.kt")
   expect("BoxStyle gives the drawable the radii and the widths in dp, the colours of the four sides and the style", box.contains("box.set(p.bg, p.sideColors, widthsDp, radiiDp, p.style.borderStyle)") && box.contains("radiiDp[k] = p.radii[k] / density") && box.contains("widthsDp[k] = p.border[k] / density"), true)
   expect("an outline that moved is asked for again", box.contains("view.invalidateOutline()"), true)
+  val pool = source("$java/views/ViewPool.kt")
+  val filter = source("$java/FilterStyle.kt")
+  val props = source("$java/Props.kt")
+  expect("ViewPool clears FilterStyle (RenderEffect + legacy layer) before resetting NodeState", pool.contains("FilterStyle.apply(view, st, null)"), true)
+  expect("FilterStyle clears stale pre-API 31 filterLayerPaint when switching to unsupported ops and skips EngineScreen", filter.contains("clearLegacyLayer(view, st)") && filter.contains("if (view is EngineScreen) return"), true)
+  expect("Props.applyCommon preserves pre-API 31 filterLayerPaint across viewFlag updates", props.contains("st.filterLayerPaint == null"), true)
 }
 
 fun main(args: Array<String>) {

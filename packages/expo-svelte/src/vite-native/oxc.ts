@@ -58,7 +58,7 @@ function tryLoadOxcFrom(anchor: string): OxcExperimentalApi | null {
 }
 
 /** Lazily loads `rolldown/experimental` once per process (zero new npm dependencies). */
-export function loadOxc(projectRoot?: string): OxcExperimentalApi | null {
+function loadOxc(projectRoot?: string): OxcExperimentalApi | null {
   if (cachedOxc !== undefined) return cachedOxc;
   if (projectRoot) {
     const pkgAnchor = join(projectRoot, "package.json");
@@ -81,7 +81,7 @@ export function loadOxc(projectRoot?: string): OxcExperimentalApi | null {
   return null;
 }
 
-export function inferOxcLang(filename: string): "js" | "jsx" | "ts" | "tsx" {
+function inferOxcLang(filename: string): "js" | "jsx" | "ts" | "tsx" {
   const clean = filename.split("?")[0].toLowerCase();
   if (clean.endsWith(".tsx")) return "tsx";
   if (clean.endsWith(".ts") || clean.endsWith(".mts") || clean.endsWith(".cts")) return "ts";
@@ -96,15 +96,15 @@ export type ParseAstOptions = {
   projectRoot?: string;
 };
 
+export type ParsedAst = { program: AstNode; engine: "oxc" | "babel" };
+
 /**
  * Parses JS/JSX/TS/TSX into an ESTree-compatible `Program` node using Rust Oxc `parseSync` (~6x faster than Babel),
  * falling back to `@babel/parser` when Oxc is unavailable or reports syntax errors (e.g. CJS top-level `return`).
  */
-export function parseAstSync(
-  code: string,
-  filename: string,
-  opts: ParseAstOptions = {},
-): { program: AstNode; engine: "oxc" | "babel" } | null {
+export function parseAstSync(code: string, filename: string, opts: ParseAstOptions & { strict: true }): ParsedAst;
+export function parseAstSync(code: string, filename: string, opts?: ParseAstOptions): ParsedAst | null;
+export function parseAstSync(code: string, filename: string, opts: ParseAstOptions = {}): ParsedAst | null {
   const lang = opts.lang ?? inferOxcLang(filename);
   const sourceType = opts.sourceType ?? "module";
   const oxc = loadOxc(opts.projectRoot);
@@ -152,7 +152,43 @@ const SKIP_WALK_KEYS = new Set([
   "innerComments",
 ]);
 
+const TYPE_ANNOTATION_KEYS = new Set([
+  "typeAnnotation",
+  "returnType",
+  "typeParameters",
+  "typeArguments",
+]);
+
+const TS_EXPR_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+]);
+
 const MAX_AST_WALK_STEPS = 2_000_000;
+
+function pushAstChildren(node: AstNode, skipTypes: boolean, push: (child: AstNode) => void): void {
+  const keys = Object.keys(node);
+  // Push children in reverse key order so earlier properties are popped first.
+  for (let k = keys.length - 1; k >= 0; k--) {
+    const key = keys[k];
+    if (SKIP_WALK_KEYS.has(key) || (skipTypes && TYPE_ANNOTATION_KEYS.has(key))) continue;
+    const val = node[key];
+    if (!val || typeof val !== "object") continue;
+    if (Array.isArray(val)) {
+      for (let i = val.length - 1; i >= 0; i--) {
+        const item = val[i];
+        if (item && typeof item === "object" && typeof (item as AstNode).type === "string") {
+          push(item as AstNode);
+        }
+      }
+    } else if (typeof (val as AstNode).type === "string") {
+      push(val as AstNode);
+    }
+  }
+}
 
 /**
  * Iterative (zero-recursion) AST walker supporting both Oxc ESTree and Babel AST shapes.
@@ -160,29 +196,9 @@ const MAX_AST_WALK_STEPS = 2_000_000;
  */
 export function walkAst(root: AstNode, visit: (node: AstNode) => boolean | void): void {
   const stack: AstNode[] = [root];
-  let steps = 0;
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const node = stack.pop()!;
+  for (let steps = 0, node = stack.pop(); node && steps < MAX_AST_WALK_STEPS; steps++, node = stack.pop()) {
     if (visit(node) === false) continue;
-    const keys = Object.keys(node);
-    // Push children in reverse key order so earlier properties are visited first.
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key)) continue;
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof (item as AstNode).type === "string") {
-            stack.push(item as AstNode);
-          }
-        }
-      } else if (typeof (val as AstNode).type === "string") {
-        stack.push(val as AstNode);
-      }
-    }
+    pushAstChildren(node, false, (child) => stack.push(child));
   }
 }
 
@@ -237,7 +253,7 @@ export function stripTypeScriptFast(
   id: string,
   code: string,
   projectRoot?: string,
-): { code: string; map?: SourceMapInput } {
+): { code: string; map?: Exclude<SourceMapInput, null> } {
   const isTsx = id.endsWith(".tsx");
   const oxc = loadOxc(projectRoot);
   if (oxc) {
@@ -297,7 +313,7 @@ const LOOP_NODES = new Set([
   "DoWhileStatement",
 ]);
 
-const FUNCTION_NODES = new Set([
+export const FUNCTION_NODES: ReadonlySet<string> = new Set([
   "FunctionDeclaration",
   "FunctionExpression",
   "ArrowFunctionExpression",
@@ -309,10 +325,7 @@ const FUNCTION_NODES = new Set([
 function collectPatternNames(pattern: AstNode | null | undefined, out: Set<string>): void {
   if (!pattern) return;
   const stack: AstNode[] = [pattern];
-  let steps = 0;
-  while (stack.length > 0 && steps < 4096) {
-    steps++;
-    const cur = stack.pop()!;
+  for (let steps = 0, cur = stack.pop(); cur && steps < 4096; steps++, cur = stack.pop()) {
     if (cur.type === "Identifier" && typeof cur.name === "string") {
       out.add(cur.name);
     } else if (cur.type === "AssignmentPattern" && cur.left && typeof cur.left === "object") {
@@ -390,13 +403,10 @@ function subtreeReferencesAny(
 ): boolean {
   type Frame = { node: AstNode; shadowed: ReadonlySet<string> };
   const stack: Frame[] = [{ node: root, shadowed: initialShadowed }];
-  let steps = 0;
-
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const { node, shadowed } = stack.pop()!;
+  for (let steps = 0, frame = stack.pop(); frame && steps < MAX_AST_WALK_STEPS; steps++, frame = stack.pop()) {
+    const { node, shadowed } = frame;
     const t = node.type;
-    if (t.startsWith("TS") && t !== "TSAsExpression" && t !== "TSSatisfiesExpression" && t !== "TSNonNullExpression" && t !== "TSTypeAssertion" && t !== "TSInstantiationExpression") {
+    if (t.startsWith("TS") && !TS_EXPR_WRAPPERS.has(t)) {
       continue;
     }
     if (t === "Identifier") {
@@ -448,7 +458,7 @@ function subtreeReferencesAny(
       for (const p of params) {
         if (!p || typeof p !== "object") continue;
         if (p.type === "AssignmentPattern" && p.right && typeof p.right === "object") {
-          stack.push({ node: p.right as AstNode, shadowed: innerShadowed });
+          stack.push({ node: p.right as AstNode, shadowed: new Set(innerShadowed) });
         }
         collectPatternNames(p, innerShadowed);
       }
@@ -457,32 +467,13 @@ function subtreeReferencesAny(
       }
       continue;
     }
-    if (t === "TSAsExpression" || t === "TSSatisfiesExpression" || t === "TSNonNullExpression" || t === "TSTypeAssertion" || t === "TSInstantiationExpression") {
+    if (TS_EXPR_WRAPPERS.has(t)) {
       if (node.expression && typeof node.expression === "object") {
         stack.push({ node: node.expression as AstNode, shadowed });
       }
       continue;
     }
-    // Generic descent for all expression/statement children.
-    const keys = Object.keys(node);
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
-        continue;
-      }
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof (item as AstNode).type === "string") {
-            stack.push({ node: item as AstNode, shadowed });
-          }
-        }
-      } else if (typeof (val as AstNode).type === "string") {
-        stack.push({ node: val as AstNode, shadowed });
-      }
-    }
+    pushAstChildren(node, true, (child) => stack.push({ node: child, shadowed }));
   }
   return false;
 }
@@ -515,7 +506,8 @@ function pushPatternExpressions(
 
 const FAST_LOOP_RE = /\b(?:for|while|do)\b/;
 const FAST_LEXICAL_RE = /\b(?:let|const|using)\b/;
-const FAST_CLOSURE_RE = /=>|\bfunction\b|\bclass\b/;
+const FAST_CLOSURE_RE =
+  /=>|\bfunction\b|\bclass\b|\b(?:get|set)\s+[\w$[\]]+\s*\(|[{,]\s*(?:async\s+)?\*?\s*(?!if\b|for\b|while\b|switch\b|catch\b|with\b)(?:[\w$]+|\[[^\]]+\])\s*\([^)]*\)\s*\{/;
 
 /**
  * Fast linear pre-scanner (~0.05 ms/file): rejects files where no loop header/body contains both
@@ -595,6 +587,11 @@ function hasCandidateLoopClosure(code: string): boolean {
     }
     return -1;
   };
+  const skipSlash = (pos: number): number => {
+    const next = code.charCodeAt(pos + 1);
+    if (next === 47 || next === 42) return skipWsAndComments(pos);
+    return skipRegexIfStarts(pos);
+  };
   const skipBalanced = (pos: number, open: number, close: number): number => {
     let p = pos + 1;
     let depth = 1;
@@ -602,12 +599,8 @@ function hasCandidateLoopClosure(code: string): boolean {
       const c = code.charCodeAt(p);
       if (c === 34 || c === 39 || c === 96) { p = skipString(p); continue; }
       if (c === 47) {
-        if (code.charCodeAt(p + 1) === 47 || code.charCodeAt(p + 1) === 42) {
-          p = skipWsAndComments(p);
-          continue;
-        }
-        const reEnd = skipRegexIfStarts(p);
-        if (reEnd > p) { p = reEnd; continue; }
+        const end = skipSlash(p);
+        if (end > p) { p = end; continue; }
       }
       if (c === open) depth++;
       else if (c === close) depth--;
@@ -626,12 +619,8 @@ function hasCandidateLoopClosure(code: string): boolean {
       const c = code.charCodeAt(q);
       if (c === 34 || c === 39 || c === 96) { q = skipString(q); continue; }
       if (c === 47) {
-        if (code.charCodeAt(q + 1) === 47 || code.charCodeAt(q + 1) === 42) {
-          q = skipWsAndComments(q);
-          continue;
-        }
-        const reEnd = skipRegexIfStarts(q);
-        if (reEnd > q) { q = reEnd; continue; }
+        const end = skipSlash(q);
+        if (end > q) { q = end; continue; }
       }
       if (c === 40) paren++;
       else if (c === 41 && paren > 0) paren--;
@@ -652,12 +641,8 @@ function hasCandidateLoopClosure(code: string): boolean {
     const c = code.charCodeAt(i);
     if (c === 34 || c === 39 || c === 96) { i = skipString(i); continue; }
     if (c === 47) {
-      if (code.charCodeAt(i + 1) === 47 || code.charCodeAt(i + 1) === 42) {
-        i = skipWsAndComments(i);
-        continue;
-      }
-      const reEnd = skipRegexIfStarts(i);
-      if (reEnd > i) { i = reEnd; continue; }
+      const end = skipSlash(i);
+      if (end > i) { i = end; continue; }
     }
     const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
     if (!isIdent(prev) && prev !== 46) {
@@ -708,7 +693,7 @@ function hasCandidateLoopClosure(code: string): boolean {
  *
  * Fail-closed: if AST parsing fails (e.g. unstripped Flow syntax), returns `true` so Babel still runs.
  */
-export function needsLoopBlockScopingAst(code: string, filename = "module.js", projectRoot?: string): boolean {
+export function needsLoopBlockScoping(code: string, filename = "module.js", projectRoot?: string): boolean {
   if (!FAST_LOOP_RE.test(code) || (!FAST_LEXICAL_RE.test(code) && !/\bcatch\s*\(/.test(code)) || !FAST_CLOSURE_RE.test(code)) {
     return false;
   }
@@ -719,11 +704,9 @@ export function needsLoopBlockScopingAst(code: string, filename = "module.js", p
   type ScopeFrame = { node: AstNode; activeLoopVars: ReadonlySet<string> };
   const emptyVars: ReadonlySet<string> = new Set();
   const stack: ScopeFrame[] = [{ node: parsed.program, activeLoopVars: emptyVars }];
-  let steps = 0;
 
-  while (stack.length > 0 && steps < MAX_AST_WALK_STEPS) {
-    steps++;
-    const { node, activeLoopVars } = stack.pop()!;
+  for (let steps = 0, frame = stack.pop(); frame && steps < MAX_AST_WALK_STEPS; steps++, frame = stack.pop()) {
+    const { node, activeLoopVars } = frame;
     const t = node.type;
 
     if (LOOP_NODES.has(t)) {
@@ -759,25 +742,7 @@ export function needsLoopBlockScopingAst(code: string, filename = "module.js", p
       continue;
     }
 
-    const keys = Object.keys(node);
-    for (let k = keys.length - 1; k >= 0; k--) {
-      const key = keys[k];
-      if (SKIP_WALK_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters" || key === "typeArguments") {
-        continue;
-      }
-      const val = node[key];
-      if (!val || typeof val !== "object") continue;
-      if (Array.isArray(val)) {
-        for (let i = val.length - 1; i >= 0; i--) {
-          const item = val[i];
-          if (item && typeof item === "object" && typeof (item as AstNode).type === "string") {
-            stack.push({ node: item as AstNode, activeLoopVars });
-          }
-        }
-      } else if (typeof (val as AstNode).type === "string") {
-        stack.push({ node: val as AstNode, activeLoopVars });
-      }
-    }
+    pushAstChildren(node, true, (child) => stack.push({ node: child, activeLoopVars }));
   }
 
   return false;

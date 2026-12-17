@@ -85,7 +85,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
   private var startTranslation = 0f
   private var scrollUnderFinger: ScrollView? = null
   // Recent finger positions (screen px) for the release velocity: translation moves the view, so view coordinates would cancel out.
-  // Ingests batched MotionEvent history and keeps 64 slots so 240 Hz streams retain the full 100 ms window (#155).
+  // Ingests batched MotionEvent history and keeps 64 slots so 240 Hz streams retain the full 100 ms window.
   private val velocityTracker = SheetVelocity()
 
   private val preDraw = ViewTreeObserver.OnPreDrawListener {
@@ -417,7 +417,11 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     if (!dragging) return super.onTouchEvent(event)
     addSample(event)
     when (event.actionMasked) {
-      MotionEvent.ACTION_POINTER_UP -> downPointer.up(event.getPointerId(event.actionIndex))
+      MotionEvent.ACTION_POINTER_UP -> {
+        val lifted = event.getPointerId(event.actionIndex)
+        if (lifted == downPointer.id) velocityTracker.clear()
+        downPointer.up(lifted)
+      }
       MotionEvent.ACTION_MOVE -> {
         // The drag follows the finger that started it; while that finger is up the sheet stays where it was left.
         val index = event.findPointerIndex(downPointer.id)
@@ -434,7 +438,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
         downPointer.clear()
         dragging = false
         stack?.parent?.requestDisallowInterceptTouchEvent(false)
-        settle(if (event.actionMasked == MotionEvent.ACTION_UP) velocity() else 0f)
+        settle(if (event.actionMasked == MotionEvent.ACTION_UP) velocityTracker.velocityPxPerSec(event.eventTime) else 0f)
         endDragLayer()
       }
     }
@@ -459,9 +463,6 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
       velocityTracker.add(eventTimeAt(ev, sample), rawYAt(ev, index, sample))
     }
   }
-
-  /** Vertical velocity of the finger over the last 100 ms, px/s, positive downwards. */
-  private fun velocity(): Float = velocityTracker.velocityPxPerSec()
 
   private fun settle(velocity: Float) {
     val stack = stack ?: return

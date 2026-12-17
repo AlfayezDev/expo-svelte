@@ -17,7 +17,7 @@ type Mod = {
   Fixture: unknown;
   startSurface: (tag: number, component: unknown, props?: Record<string, unknown>) => void;
   stopSurface: (tag: number) => void;
-  ExpoResizeObserver: typeof import("../../src/resize-observer.ts").ExpoResizeObserver;
+  ResizeObserver: typeof import("../../src/resize-observer.ts").ResizeObserver;
   tick: () => Promise<void>;
 };
 
@@ -41,9 +41,9 @@ async function loadMod(): Promise<Mod> {
     entry: `
       import Fixture from "virtual:ro-fixture.svelte";
       import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
-      import { ExpoResizeObserver } from ${JSON.stringify(src("resize-observer.ts"))};
+      import { ResizeObserver } from ${JSON.stringify(src("resize-observer.ts"))};
       import { tick } from "svelte";
-      export { Fixture, startSurface, stopSurface, ExpoResizeObserver, tick };
+      export { Fixture, startSurface, stopSurface, ResizeObserver, tick };
     `,
   });
 }
@@ -59,7 +59,7 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
       expect(box).toBeDefined();
 
       const seen: { width: number; height: number }[] = [];
-      const observer = new mod.ExpoResizeObserver((entries) => {
+      const observer = new mod.ResizeObserver((entries) => {
         for (const e of entries) seen.push({ width: e.contentRect.width, height: e.contentRect.height });
       });
       observer.observe(handle);
@@ -80,6 +80,12 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
       await Promise.resolve();
       expect(seen).toEqual([{ width: 320, height: 180 }, { width: 412, height: 220 }]);
 
+      // unobserve() cancels pending microtask delivery for that target (even after an immediate layout event).
+      host.emit(box!.target, "topLayout", { layout: { x: 0, y: 0, width: 450, height: 240 } });
+      observer.unobserve(handle);
+      await Promise.resolve();
+      expect(seen).toHaveLength(2);
+
       // Disconnected observer ignores subsequent layouts.
       observer.disconnect();
       host.emit(box!.target, "topLayout", { layout: { x: 0, y: 0, width: 500, height: 300 } });
@@ -92,10 +98,54 @@ describe("ResizeObserver native HostHandle adapter & SSR web shim (#170)", () =>
 
   test("web ResizeObserver shim is SSR-safe when browser global is absent", () => {
     const obs = new WebResizeObserver(() => {});
+    const dummy = {} as Element;
     expect(() => {
-      obs.observe({} as never);
-      obs.unobserve({} as never);
+      obs.observe(dummy);
+      obs.unobserve(dummy);
       obs.disconnect();
     }).not.toThrow();
+  });
+
+  test("polyfills.ts overrides an existing configurable globalThis.ResizeObserver", async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevRO = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    class IncompatibleCanaryRO {
+      observe() { throw new Error("expected ReactNativeElement"); }
+    }
+    try {
+      Object.defineProperty(globalThis, "ResizeObserver", {
+        value: IncompatibleCanaryRO,
+        writable: true,
+        configurable: true,
+      });
+      if (!prevWindow) Object.defineProperty(globalThis, "window", { value: {}, writable: true, configurable: true });
+      const loaded = await load<{ NativeResizeObserver: unknown }>({
+        stubs: {
+          "react-native": "export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) }; export const Linking = { openURL: async () => {} }; export const I18nManager = { isRTL: false }; export const Platform = { OS: 'android' };",
+          "expo/virtual/env": "export {};",
+          "./expo-runtime.ts": "export {};",
+          "./intl.ts": "export {};",
+          "./direction.ts": "export function installDirectionBridge() {}",
+          "./indexed-db.ts": "export function loadIndexedDB() { return {}; } export class PolyfillIDBKeyRange {}",
+          "./local-storage.ts": "export function loadLocalStorage() { return {}; }",
+          "./navigator.ts": "export function installNavigator() {}",
+          "./web-crypto.ts": "export function loadCrypto() { return {}; }",
+          "./web-storage.ts": "export function createStorage() { return {}; } export function memoryBackend() { return {}; }",
+          "./window-events.ts": "export function installWindowEvents() {}",
+        },
+        entry: `
+          import ${JSON.stringify(src("polyfills.ts"))};
+          export { ResizeObserver as NativeResizeObserver } from ${JSON.stringify(src("resize-observer.ts"))};
+        `,
+      });
+      expect(g.ResizeObserver).toBe(loaded.NativeResizeObserver);
+      expect(g.ResizeObserver).not.toBe(IncompatibleCanaryRO);
+    } finally {
+      if (prevRO) Object.defineProperty(globalThis, "ResizeObserver", prevRO);
+      else delete g.ResizeObserver;
+      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow);
+      else delete g.window;
+    }
   });
 });

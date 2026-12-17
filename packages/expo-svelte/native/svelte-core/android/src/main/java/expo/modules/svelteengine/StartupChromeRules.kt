@@ -1,7 +1,7 @@
 package expo.modules.svelteengine
 
 /**
- * Pure, deterministic parser/serializer for the native startup chrome shell (`StartupChrome.kt`, #173).
+ * Pure, deterministic parser/serializer for the native startup chrome shell (`StartupChrome.kt`).
  * Zero Android/org.json dependencies so `StartupChromeRulesCheck` runs on the host JVM.
  *
  * Wire format: newline-delimited `key=value` lines (bounded to [MAX_PAYLOAD_CHARS], backward-compatible `v=1`):

@@ -130,6 +130,7 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
     if (view.elevation != 0f) view.elevation = 0f
     if (view is EngineView && view.offscreenAlpha) view.offscreenAlpha = false
+    FilterStyle.apply(view, st, null)
     if (view.layerType != View.LAYER_TYPE_NONE) view.setLayerType(View.LAYER_TYPE_NONE, null)
     st.viewFlags = 0
     // React Native's drawables (shadows, borders) stay on the view, with what `NodeState` remembers they hold: the next node of a view that needs them rewrites what differs (`BoxStyle.apply`),

@@ -184,10 +184,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   private var firstMountApplied = false
+  val hasMountedOnce: Boolean get() = firstMountApplied
 
   /** Displays the persisted native startup chrome shell while Hermes boots, until the first Fabric commit arrives. Main thread only. */
   fun maybeShowStartupChrome() {
-    if (firstMountApplied) return
+    if (firstMountApplied || StartupChrome.isOverlayShowing()) return
     val spec = StartupChrome.load(appContext)
     if (StartupChromeRules.shouldShow(spec, firstMountApplied)) root.showStartupChrome(spec)
   }
@@ -372,7 +373,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     transactions.submit(Transaction.ArmFlip(tag, durationMs, easing))
   }
 
-  /** Queues a `<List>` viewport-hold range update in strict causal order behind the Fabric mount that attaches the rows (#169). Any thread. */
+  /** Queues a `<List>` viewport-hold range update in strict causal order behind the Fabric mount that attaches the rows. Any thread. */
   fun submitViewportHold(tag: Int, minDp: Float, maxDp: Float, generation: Int, timeoutMs: Int, clear: Boolean = false) {
     transactions.submit(Transaction.ViewportHold(tag, minDp, maxDp, generation, timeoutMs, clear))
   }
@@ -504,8 +505,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!firstMountApplied) {
       firstMountApplied = true
       root.dismissStartupChrome()
-      StartupChrome.dismissActivityOverlay()
     }
+    if (StartupChrome.isOverlayShowing()) StartupChrome.dismissActivityOverlay()
     if (pool.hasHeld) pool.sweep()
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
     Trace.beginSection("SvelteEngine.mount")

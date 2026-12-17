@@ -242,7 +242,7 @@ void encodeCommon(Records &r, const ShadowView &view, float scale) {
         item.a = sanitize(static_cast<float>(ds.offsetX));
         item.b = sanitize(static_cast<float>(ds.offsetY));
         item.c = sanitize(static_cast<float>(ds.standardDeviation));
-        item.color = ds.color ? colorInt(ds.color) : stylewire::kBlack;
+        item.color = colorInt(ds.color);
       }
       filters.push_back(item);
     }

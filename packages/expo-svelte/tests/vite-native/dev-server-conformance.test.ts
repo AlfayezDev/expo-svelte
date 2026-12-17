@@ -180,6 +180,10 @@ describe("Layer 5: Hermes __copyProps, loop block-scoping & static require mutat
         "const TOKEN = /^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/;\nfor (const name of names) { list.filter((e) => e === name); }\n",
       ),
     ).toBe(true);
+    // ES6 concise object methods, getters, and setters capturing loop-scoped let/const MUST trigger Babel.
+    expect(needsLoopBlockScoping(`for (let i = 0; i < 3; i++) items.push({ onPress() { return i; } });`)).toBe(true);
+    expect(needsLoopBlockScoping(`for (const k of keys) items.push({ get value() { return k; } });`)).toBe(true);
+    expect(needsLoopBlockScoping(`for (let i = 0; i < 3; i++) items.push({ set value(x) { out = i + x; } });`)).toBe(true);
     // Plain loops without closures inside the loop must NOT trigger Babel.
     expect(needsLoopBlockScoping(`const fn = () => 1; let sum = 0; for (let i = 0; i < 10; i++) sum += i;`)).toBe(false);
     expect(needsLoopBlockScoping(`for (var i = 0; i < 10; i++) arr.map(x => x + 1);`)).toBe(false);

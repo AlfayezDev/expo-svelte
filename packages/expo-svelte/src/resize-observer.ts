@@ -40,7 +40,7 @@ export type ResizeObserverEntryLike = {
   readonly contentBoxSize: readonly ResizeObserverSizeLike[];
 };
 
-export type ResizeObserverCallbackLike = (entries: ResizeObserverEntryLike[], observer: ExpoResizeObserver) => void;
+export type ResizeObserverCallbackLike = (entries: ResizeObserverEntryLike[], observer: ResizeObserver) => void;
 
 function toEntry(target: unknown, rect: HostResizeRect): ResizeObserverEntryLike {
   const size: ResizeObserverSizeLike = { inlineSize: rect.width, blockSize: rect.height };
@@ -62,12 +62,12 @@ function toEntry(target: unknown, rect: HostResizeRect): ResizeObserverEntryLike
 }
 
 /**
- * HostHandle-compatible W3C `ResizeObserver` for native views (#170).
+ * HostHandle-compatible W3C `ResizeObserver` for native views.
  * React Native's built-in canary `ResizeObserver` enforces `target instanceof ReactNativeElement` and throws on
  * Expo Svelte `HostHandle` refs; this observer attaches directly to Fabric `onLayout` updates with zero overhead
  * on unobserved views and coalesces notifications per microtask.
  */
-export class ExpoResizeObserver {
+export class ResizeObserver {
   private readonly callback: ResizeObserverCallbackLike;
   private readonly subscriptions = new Map<object, () => void>();
   private readonly lastSize = new Map<object, string>();
@@ -109,6 +109,9 @@ export class ExpoResizeObserver {
     stop();
     this.subscriptions.delete(target);
     this.lastSize.delete(target);
+    if (this.pending.length > 0) {
+      this.pending = this.pending.filter((entry) => entry.target !== target);
+    }
   }
 
   disconnect(): void {
@@ -117,10 +120,4 @@ export class ExpoResizeObserver {
     this.lastSize.clear();
     this.pending = [];
   }
-}
-
-export { ExpoResizeObserver as ResizeObserver };
-
-export function loadResizeObserver(): typeof ExpoResizeObserver {
-  return ExpoResizeObserver;
 }

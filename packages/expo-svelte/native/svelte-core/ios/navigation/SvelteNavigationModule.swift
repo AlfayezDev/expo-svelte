@@ -41,18 +41,21 @@ public final class SvelteNavigationModule: Module {
       NavigationStore.shared.finish(outcome: outcome, reason: reason)
     }
 
-    // Persists compact native first-frame chrome manifest (bg/header/tabs/placeholders) matching Android StartupChrome (#173).
+    // Persists compact native first-frame chrome manifest (bg/header/tabs/placeholders) matching Android StartupChrome.
     Function("saveStartupChrome") { (encoded: String?) -> Bool in
       let defaults = UserDefaults.standard
-      if let value = encoded, !value.isEmpty, value.utf8.count <= SvelteStartupChromeRules.maxPayloadBytes {
-        defaults.set(value, forKey: SvelteStartupChromeOverlay.defaultsKey)
-      } else {
+      guard let value = encoded, !value.isEmpty else {
         defaults.removeObject(forKey: SvelteStartupChromeOverlay.defaultsKey)
+        return true
+      }
+      // Fail closed on malformed manifests, keeping the previous valid snapshot intact (matching Android StartupChrome.save).
+      if SvelteStartupChromeRules.parse(value) != nil {
+        defaults.set(value, forKey: SvelteStartupChromeOverlay.defaultsKey)
       }
       return true
     }
 
-    // Dismisses any active frame-0 startup chrome overlay atomically after the first Fabric commit (#173).
+    // Dismisses any active frame-0 startup chrome overlay atomically after the first Fabric commit.
     Function("dismissStartupChrome") { () -> Bool in
       SvelteStartupChromeOverlay.shared.dismiss()
       return true

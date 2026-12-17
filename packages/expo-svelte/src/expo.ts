@@ -745,17 +745,8 @@ export function localesConfigXml(locales: readonly string[]): string {
   ].join("\n");
 }
 
-/** Standard non-restarting Android adaptive `configChanges` flags required for Google Play Tier 3 large-screen / foldable continuity. */
-export const ANDROID_ADAPTIVE_CONFIG_CHANGES = [
-  "keyboard",
-  "keyboardHidden",
-  "orientation",
-  "screenLayout",
-  "screenSize",
-  "smallestScreenSize",
-  "uiMode",
-  "density",
-] as const;
+import { ANDROID_ADAPTIVE_CONFIG_CHANGES } from "./android-adaptive.ts";
+export { ANDROID_ADAPTIVE_CONFIG_CHANGES };
 
 /**
  * Ensures Android `MainActivity` carries the non-restarting adaptive `configChanges` flags (and is not forced
@@ -768,8 +759,11 @@ export function applyAndroidAdaptiveConfig(
   if (!enabled) return;
   const application = manifest.manifest.application?.[0] as (Record<string, unknown> & { $: Record<string, string>; activity?: { $: Record<string, string> }[] }) | undefined;
   if (!application) throw new Error("Svelte native could not find <application> in AndroidManifest.xml");
+  if (application.$?.["android:resizeableActivity"] === "false") {
+    delete application.$["android:resizeableActivity"];
+  }
   const activities = application.activity ?? [];
-  const mainActivity = activities.find((item) => item.$?.["android:name"] === ".MainActivity") ?? activities[0];
+  const mainActivity = activities.find((item) => /(?:^|\.)MainActivity$/.test(item.$?.["android:name"] ?? "")) ?? activities[0];
   if (!mainActivity) return;
   mainActivity.$ ??= {};
   const parts = (mainActivity.$["android:configChanges"] ?? "").split("|").filter(Boolean);

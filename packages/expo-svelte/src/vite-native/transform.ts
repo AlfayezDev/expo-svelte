@@ -19,15 +19,16 @@ import type { Plugin } from "vite";
 import { componentOptions, lowersHtml, matchesPackage, moduleOptions } from "../compile-options.ts";
 import { lowerWithMap } from "../lower.ts";
 import { isLiteOrigin } from "../native-resolution.ts";
-import { sourceDirectory } from "../package-root.ts";
+import { packageRoot, sourceDirectory } from "../package-root.ts";
 import { isRemoteModule, kitGlobalsImport, kitRoot, transformRemoteModule } from "../remote/transform.ts";
 import { assertCustomRenderer } from "../svelte-build.ts";
 import { svelteCompiler } from "../svelte-compiler.ts";
 import { vendoredRoot } from "../vendored.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
 import {
+  FUNCTION_NODES,
   lowerAsyncGeneratorsOxc,
-  needsLoopBlockScopingAst,
+  needsLoopBlockScoping,
   parseAstSync,
   stripTypeScriptFast,
   walkAst,
@@ -35,6 +36,8 @@ import {
 } from "./oxc.ts";
 import { rewriteReactNativeImports } from "./rn-imports.ts";
 import { rewriteLucideBarrelImports, tryRasterizeIconComponent } from "./svg-raster.ts";
+
+export { needsLoopBlockScoping };
 
 const require = createRequire(import.meta.url);
 
@@ -54,16 +57,6 @@ const ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*
 const HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\b(?:for|while|do)\b/;
 const SVELTE_OR_SPECIAL_ID_RE =
   /\.svelte(?:\.[jt]s)?$|[/.]remote\.[^/]+$|@sveltejs[\\/]kit[\\/].*remote-functions|react-native-quick-crypto[\\/]src[\\/]index\.ts$/;
-
-/**
- * Exact Oxc AST detector for loop-scoped `let`/`const` captured by a closure inside that loop
- * (the case where Hermes without `-Xes6-block-scoping` shares one slot across iterations).
- * Rejects files without loops/lexical bindings/closures via fast regex pre-filter, then checks
- * true lexical capture in Rust Oxc (~6x faster than Babel, eliminating ~47% false positives).
- */
-export function needsLoopBlockScoping(code: string, filename = "module.js"): boolean {
-  return needsLoopBlockScopingAst(code, filename);
-}
 
 /** Detects Flow-typed JS files (with or without `@flow` pragma) that Oxc/Rolldown cannot parse directly. */
 export function isFlowFile(id: string, code: string): boolean {
@@ -169,10 +162,13 @@ let cachedSvelteFingerprint: string | undefined;
 function svelteCompilerFingerprint(): string {
   if (cachedSvelteFingerprint !== undefined) return cachedSvelteFingerprint;
   const h = createHash("sha256");
-  try {
-    const compiler = svelteCompiler() as { VERSION?: string };
-    h.update(`svelte:${compiler.VERSION ?? "unknown"}\0`);
-  } catch { /* ignore */ }
+  const compiler = svelteCompiler() as { VERSION?: string };
+  h.update(`svelte:${compiler.VERSION ?? "unknown"}\0`);
+  const pkgJsonPath = join(packageRoot, "package.json");
+  if (existsSync(pkgJsonPath)) {
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { version?: string };
+    h.update(`expo-svelte:${pkg.version ?? "unknown"}\0`);
+  }
   const watched = [
     "lower.ts",
     "lower-html.ts",
@@ -184,10 +180,11 @@ function svelteCompilerFingerprint(): string {
     "css/values.ts",
   ];
   for (const rel of watched) {
-    try {
-      const st = statSync(join(sourceDirectory, rel));
+    const full = join(sourceDirectory, rel);
+    if (existsSync(full)) {
+      const st = statSync(full);
       h.update(`${rel}:${st.size}:${Math.trunc(st.mtimeMs)}\0`);
-    } catch { /* running from dist/node */ }
+    }
   }
   cachedSvelteFingerprint = h.digest("hex").slice(0, 16);
   return cachedSvelteFingerprint;
@@ -216,14 +213,6 @@ function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): Sour
   if (present.length === 1) return present[0];
   return remapping(present.slice().reverse(), () => null) as SourceMapInput;
 }
-
-const WORKLET_FN_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-]);
 
 function hasWorkletDirective(block: AstNode): boolean {
   // Babel AST stores directives in `block.directives`; ESTree / Oxc stores leading `ExpressionStatement.directive`.
@@ -255,7 +244,7 @@ function assertWorkletsReadNoState(filename: string, code: string, runes: boolea
   const state = new Set<string>();
   let reached = false;
   walkAst(parsed.program, (node) => {
-    if (!WORKLET_FN_TYPES.has(node.type)) return;
+    if (!FUNCTION_NODES.has(node.type)) return;
     const body = node.body as AstNode | undefined;
     if (!body || body.type !== "BlockStatement" || !hasWorkletDirective(body)) return;
     walkAst(body, (inner) => {
@@ -354,8 +343,11 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     blockScopingCacheHits: 0,
   };
   let rendererChecked = false;
-  // Track `.svelte` / `.svelte.ts` / already-stripped TS files so downstream passes don't re-strip TS.
-  const strippedIds = new Set<string>();
+  // Record the exact JS output emitted by upstream passes per module id so downstream passes skip re-stripping TS
+  // within the same transform chain, while fresh HMR edits with new raw TS source still strip cleanly.
+  const strippedOutputById = new Map<string, string>();
+  const isAlreadyStripped = (id: string, code: string): boolean => strippedOutputById.get(id) === code;
+  const markStripped = (id: string, code: string): void => { strippedOutputById.set(id, code); };
 
   const tryResolveBabelPlugin = createBabelPluginResolver(options.root);
   const flowPlugins = resolveFlowPlugins(tryResolveBabelPlugin);
@@ -370,9 +362,9 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
   const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
 
   const stripTsIfNeeded = (id: string, code: string): { code: string; map?: SourceMapInput } => {
-    if (!/\.tsx?$/.test(id) || strippedIds.has(id)) return { code };
+    if (!/\.tsx?$/.test(id) || isAlreadyStripped(id, code)) return { code };
     const stripped = stripTypeScriptFast(id, code, options.root);
-    strippedIds.add(id);
+    markStripped(id, stripped.code);
     return stripped;
   };
 
@@ -394,7 +386,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             const key = sha256Short("codegen-v1", id, rawCode);
             const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
             if (hit) {
-              strippedIds.add(id);
+              markStripped(id, hit.code);
               return { code: hit.code, map: hit.map as never, moduleType: "jsx" as const };
             }
             const plugins: unknown[] = isTs
@@ -411,7 +403,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             if (result?.code == null) throw new Error(`expo-svelte: RN codegen returned null output for ${id}`);
             const entry: CachedTransform = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
             writeDiskCache(codegenCacheDir, key, entry);
-            strippedIds.add(id);
+            markStripped(id, entry.code);
             return { code: entry.code, map: entry.map as never, moduleType: "jsx" as const };
           },
         },
@@ -487,7 +479,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         if (isRemoteModule(id)) {
           kitRoot(`${id} is a remote function module (\`*.remote.ts\`), which`);
           code = transformRemoteModule(code, id, options.root);
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: null, moduleType: "js" as const };
         }
 
@@ -547,7 +539,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             if (options.dev && cached.warnings) {
               for (const msg of cached.warnings) console.warn(msg);
             }
-            strippedIds.add(id);
+            markStripped(id, cached.code);
             return { code: cached.code, map: cached.map as never, moduleType: "js" as const };
           }
           const warnings: string[] = [];
@@ -584,7 +576,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             map: composedMap,
             ...(warnings.length > 0 ? { warnings } : {}),
           });
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: composedMap as never, moduleType: "js" as const };
         }
 
@@ -600,7 +592,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           );
           const cached = readDiskCache(svelteCacheDir, modKey, options.resetCache);
           if (cached) {
-            strippedIds.add(id);
+            markStripped(id, cached.code);
             return { code: cached.code, map: cached.map as never, moduleType: "js" as const };
           }
           let typeMap: TraceMap | undefined;
@@ -609,7 +601,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             code = stripped.code;
             if (stripped.map) {
               maps.push(stripped.map);
-              typeMap = new TraceMap(stripped.map as never);
+              typeMap = new TraceMap(stripped.map);
             }
           }
           let compiled;
@@ -627,7 +619,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
           const composedMap = composeMaps(maps);
           writeDiskCache(svelteCacheDir, modKey, { code, map: composedMap });
-          strippedIds.add(id);
+          markStripped(id, code);
           return { code, map: composedMap as never, moduleType: "js" as const };
         }
 
@@ -692,12 +684,12 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const id = rawId.split("?")[0];
         stats.workletFiles++;
         const wp = workletsPluginInfo();
-        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const key = sha256Short("worklets-v2", wp.hash, options.dev ? "dev" : "prod", alreadyStripped, id, rawCode);
         const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
         if (hit) {
           stats.workletCacheHits++;
-          strippedIds.add(id);
+          markStripped(id, hit.code);
           return { code: hit.code, map: hit.map as never };
         }
 
@@ -722,6 +714,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           const composed = composeMaps(maps);
           const entry: CachedTransform = { code: result.code, map: composed };
           writeDiskCache(workletsCacheDir, key, entry);
+          markStripped(id, entry.code);
           return { code: entry.code, map: entry.map as never };
         } finally {
           if (prevNodeEnv === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
@@ -745,10 +738,10 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
-        const doBlockScoping = needsLoopBlockScoping(rawCode, id);
+        const doBlockScoping = needsLoopBlockScoping(rawCode, id, options.root);
         if (!doAsyncGen && !doBlockScoping) return null;
 
-        const alreadyStripped = strippedIds.has(id) ? "1" : "0";
+        const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}`;
         const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
         const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
@@ -758,7 +751,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             stats.blockScopingFiles++;
             stats.blockScopingCacheHits++;
           }
-          strippedIds.add(id);
+          markStripped(id, hit.code);
           return { code: hit.code, map: hit.map as never };
         }
 
@@ -767,7 +760,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
           const oxcOut = lowerAsyncGeneratorsOxc(id, rawCode, options.root);
           if (oxcOut) {
             stats.asyncGenFiles++;
-            strippedIds.add(id);
+            markStripped(id, oxcOut.code);
             const entry: CachedTransform = { code: oxcOut.code, map: oxcOut.map };
             writeDiskCache(hermesCompatCacheDir, key, entry);
             return { code: entry.code, map: entry.map as never };
@@ -781,7 +774,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         if (!code.trim()) return { code, map: composeMaps(maps) as never };
 
         const runAsyncGen = ASYNC_GENERATOR_RE.test(code);
-        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id);
+        const runBlockScoping = doBlockScoping && needsLoopBlockScoping(code, id, options.root);
         if (!runAsyncGen && !runBlockScoping) {
           return maps.length > 0 ? { code, map: composeMaps(maps) as never } : null;
         }
@@ -804,6 +797,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         const composed = composeMaps(maps);
         const entry: CachedTransform = { code: result.code, map: composed };
         writeDiskCache(hermesCompatCacheDir, key, entry);
+        markStripped(id, entry.code);
         return { code: entry.code, map: entry.map as never };
       },
     },

@@ -5,7 +5,7 @@
  */
 
 export const MAX_DIRECTIONAL_MULTIPLIER = 1.5;
-/** High-velocity fling threshold (dp/ms) that biases overscan even further ahead of travel (#169). */
+/** High-velocity fling threshold (dp/ms) that biases overscan even further ahead of travel. */
 export const FAST_FLING_VELOCITY_DP_MS = 1.8;
 export const FAST_FLING_MULTIPLIER = 1.85;
 
@@ -57,7 +57,7 @@ export type ViewportHoldInput = {
 
 /**
  * Computes the safe native `ScrollView` viewport-hold range `[minOffsetDp, maxOffsetDp]` for the
- * currently committed row window `[first, last]` (#169).
+ * currently committed row window `[first, last]`.
  *
  * Returns `{ active: false }` whenever holding could self-deadlock or isn't needed:
  * - disabled, waiting for `initialScrollIndex`, empty list, unmeasured viewport, or `reach === 0` (initial 4-rAF warmup).

@@ -379,7 +379,8 @@ object Props {
         view.invalidate()
       }
       // Screens run their own layers (transitions, the resident layer); the hardware-texture prop is for ordinary views.
-      if (view !is EngineScreen) {
+      // Preserve any active pre-API 31 filter hardware layer paint across unrelated viewFlag updates.
+      if (view !is EngineScreen && st.filterLayerPaint == null) {
         val type = if (p.viewFlags and VIEW_FLAG_HARDWARE_TEXTURE != 0) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
         if (view.layerType != type) view.setLayerType(type, null)
       }

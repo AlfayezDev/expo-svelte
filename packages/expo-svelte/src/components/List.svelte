@@ -69,7 +69,7 @@
     maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
     /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
     recycle?: boolean;
-    /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings (#169). Defaults to `true` when `recycle` is enabled. */
+    /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings. Defaults to `true` when `recycle` is enabled. */
     preventBlankFrames?: boolean;
     /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type, avoiding cross-type subtree teardown. */
     itemType?: (item: T, index: number) => string | number;
@@ -98,6 +98,7 @@
   };
 
   let scroller: Scroller | null = null;
+  let scrollerTag = $state(0);
   let scroll = $state(0);
   let viewport = $state(0);
   let viewportCross = $state(0);
@@ -415,18 +416,30 @@
   });
   // Re-evaluate once heights or items change under a stationary viewport.
   $effect(() => { void layout; void count; untrack(scheduleViewable); });
-  // Push committed window bounds to native ScrollView viewport-hold after each window/layout commit (#169).
+  function startAxisPadding(style: ScrollViewProps["contentContainerStyle"], isHoriz: boolean): number {
+    if (!style || typeof style !== "object") return 0;
+    const flat = Array.isArray(style)
+      ? Object.assign({}, ...style.filter((s): s is ViewStyle => Boolean(s && typeof s === "object")))
+      : (style as ViewStyle);
+    const axis = isHoriz
+      ? (flat.paddingStart ?? flat.paddingLeft ?? flat.paddingHorizontal ?? flat.padding)
+      : (flat.paddingTop ?? flat.paddingVertical ?? flat.padding);
+    return typeof axis === "number" && Number.isFinite(axis) && axis > 0 ? axis : 0;
+  }
+
+  // Push committed window bounds to native ScrollView viewport-hold after each window/layout commit.
   $effect(() => {
     const enabled = holdEnabled;
-    const tag = scroller?.tag ?? 0;
+    const tag = scrollerTag;
     const isHoriz = horizontal;
+    const contentStart = headerSize + startAxisPadding(contentContainerStyle, isHoriz);
     const bounds = computeViewportHoldBounds({
       enabled,
       waiting,
       count,
       viewport,
       reach,
-      headerSize,
+      headerSize: contentStart,
       first,
       last,
       firstOffset: count > 0 ? layout.offsetOf(first) : 0,
@@ -608,6 +621,7 @@
 
   function handleRef(instance: NativeScrollView | null) {
     scroller = instance as unknown as Scroller | null;
+    scrollerTag = scroller?.tag ?? 0;
     sendPendingScroll();
     ref?.(instance);
   }

@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import UIKit
 
-/// Pure deterministic parser for the persisted `svelte.startupChrome` manifest (matching Android `StartupChromeRules.kt`, #173).
+/// Pure deterministic parser for the persisted `svelte.startupChrome` manifest (matching Android `StartupChromeRules.kt`).
 public enum SvelteStartupChromeRules {
   public static let manifestVersion = 1
   public static let maxPayloadBytes = 4096
@@ -118,7 +118,7 @@ public enum SvelteStartupChromeRules {
   }
 
   private static func parsePlaceholder(_ raw: String) -> Placeholder? {
-    let parts = raw.split(separator: ",")
+    let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
     guard parts.count == 7,
           let anchor = Int(parts[0]), (anchor == anchorTop || anchor == anchorBottom),
           let x = Int(parts[1]), let y = Int(parts[2]),
@@ -152,18 +152,35 @@ public final class SvelteStartupChromeOverlay {
   private weak var overlayView: UIView?
   private var dismissed = false
   private var failsafeWork: DispatchWorkItem?
+  private var sceneObserver: NSObjectProtocol?
 
   public func attachIfNeeded() {
     DispatchQueue.main.async { [weak self] in
       guard let self = self, !self.dismissed, self.overlayView == nil else { return }
       let raw = UserDefaults.standard.string(forKey: Self.defaultsKey)
       guard let spec = SvelteStartupChromeRules.parse(raw) else { return }
-      guard let window = self.findKeyWindow() else {
-        // Window may connect a tick later under SceneDelegate; retry once on the next runloop turn.
-        DispatchQueue.main.async { [weak self] in self?.attachOnce(spec: spec) }
+      if let window = self.findKeyWindow() {
+        self.install(spec: spec, in: window)
         return
       }
-      self.install(spec: spec, in: window)
+      // Under SceneDelegate (`UIScene`), the window connects right after `didFinishLaunching`: retry on
+      // scene activation and on the next runloop turn so attachment is deterministic.
+      if self.sceneObserver == nil {
+        self.sceneObserver = NotificationCenter.default.addObserver(
+          forName: UIScene.didActivateNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          guard let self = self, !self.dismissed, self.overlayView == nil, let window = self.findKeyWindow() else { return }
+          self.clearSceneObserver()
+          self.install(spec: spec, in: window)
+        }
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, !self.dismissed, self.overlayView == nil, let window = self.findKeyWindow() else { return }
+        self.clearSceneObserver()
+        self.install(spec: spec, in: window)
+      }
     }
   }
 
@@ -171,6 +188,7 @@ public final class SvelteStartupChromeOverlay {
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
       self.dismissed = true
+      self.clearSceneObserver()
       self.failsafeWork?.cancel()
       self.failsafeWork = nil
       self.overlayView?.removeFromSuperview()
@@ -178,9 +196,11 @@ public final class SvelteStartupChromeOverlay {
     }
   }
 
-  private func attachOnce(spec: SvelteStartupChromeRules.Spec) {
-    guard !dismissed, overlayView == nil, let window = findKeyWindow() else { return }
-    install(spec: spec, in: window)
+  private func clearSceneObserver() {
+    if let token = sceneObserver {
+      NotificationCenter.default.removeObserver(token)
+      sceneObserver = nil
+    }
   }
 
   private func install(spec: SvelteStartupChromeRules.Spec, in window: UIWindow) {
@@ -264,7 +284,7 @@ private final class StartupChromeShellView: UIView {
       for i in 0..<spec.tabCount {
         let pill = UIView()
         pill.backgroundColor = i == spec.activeTab ? activeCol : inactiveCol
-        pill.layer.cornerRadius = 10
+        pill.layer.cornerRadius = 12
         tabs.addSubview(pill)
         tabPills.append(pill)
       }
@@ -339,7 +359,7 @@ private final class StartupChromeShellView: UIView {
   }
 }
 
-/// AppDelegate subscriber that paints persisted frame-0 startup chrome before JS boots on iOS (#173).
+/// AppDelegate subscriber that paints persisted frame-0 startup chrome before JS boots on iOS.
 public final class SvelteStartupChromeSubscriber: ExpoAppDelegateSubscriber {
   public func application(
     _ application: UIApplication,
