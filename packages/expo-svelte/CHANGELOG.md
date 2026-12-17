@@ -4,6 +4,26 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.20 - 2026-12-18
+
+### Added
+
+- **CSS `filter` pipeline, Android `RenderEffect` filters, `ResizeObserver`, and RN-next hooks (`#170`).** Added build-time Tailwind v4 filter utilities and inline `filter:` compilation (with `hueRotate` degree strings and Android `dropShadow` omitted-black vs explicit `transparent` preservation), native Android API 31+ `RenderEffect` chains (with API < 31 `ColorMatrixColorFilter` fallback and `ViewPool` cleanup), global `ResizeObserver` / `NativeResizeObserver` bound to `HostHandle` layout events (plus SSR-safe `expo-svelte/universal` web counterpart), `HostHandle.getTextLayout?()`, and experimental iOS 18.4+ `TextInput` Smart Replies props (`conversationContext`, `onInsertInputSuggestion`).
+- **Commit-ordered `<List>` viewport-hold and velocity overscan (`#169`).** Added `preventBlankFrames` (defaulting to `true` when `recycle` is enabled) combining velocity-scaled directional overscan with commit-ordered native `ScrollView` edge clamping (48 ms bounded fail-safe, monotonic non-backwards movement past stale boundaries, programmatic `scrollTo` disarm, and `ViewPool` generation reset on Android and iOS).
+- **Declarative frame-0 `StartupChrome` pre-paint on Android and iOS (`#173`).** Added `saveStartupChrome(manifest | null)` to persist a compact native UI shell (background, header bar, bottom tab bar, and up to 16 rounded placeholder blocks) attached in `MainActivity.onCreate` / `SvelteStartupChromeSubscriber` (with `UIScene` activation fallback), dismissed atomically on the first Fabric commit with a 3-second fail-safe.
+- **Android Tier 3 adaptive `configChanges` defaults and `doctor` check (`#171`).** Enabled `androidAdaptiveConfigChanges` by default in the Expo plugin to write `orientation|screenLayout|screenSize|smallestScreenSize|density`, clear `resizeableActivity="false"`, and avoid unrequested portrait locks, paired with a `doctor` manifest check.
+- **Universal `.web.*` shims, `<Portal>`/`useBackHandler`, native `WebSocket`, and HTML/CSS/SVG lowering (`#156`–`#168`).** Added `expo-svelte/universal` with SSR-safe web counterparts (`List`, `Portal`, `PortalHost`, `insets`, `windowSize`, `colorScheme`, `direction`, `lang`, `cssVar`/`tokens`, `useBackHandler`, `ResizeObserver`, `useRouter`), native zero-copy binary `WebSocket` (`SvelteWebSocket`), `<Portal>`/`<PortalHost>` with LIFO `useBackHandler` and modal accessibility isolation, HTML `<img>` lowering, CSS Grid / `transform-origin` / `:focus-within` / `aria-*:` / `data-*:` / `:root[lang]` / `ring-*` / `border-curve` / `min()`-`max()`-`clamp()` / `hairline` / reactive CSS custom properties, HTML `<input>`/`<textarea>` defaults and `dir` BiDi isolation with multi-font fallback stacks, scoped `<style>` compilation on native, and opt-in build-time monochrome SVG rasterization.
+
+### Changed
+
+- **Vite 8 Rust Oxc offload and virtual-load filtering (`#172`).** Offloaded AST parsing, TypeScript stripping, ES2018 async-generator lowering, and Hermes loop block-scoping detection to Rolldown's bundled Rust Oxc bridge (zero new npm dependencies), filtered virtual loads, reduced `resolve.ts` syscalls, and narrowed Babel to Flow, RN codegen, Worklets, and captured loop closures.
+- **Documentation site & video player polish.** Upgraded the interactive device player (`PhoneVideo`) with scrub controls, slow motion, lightbox, and side-by-side iOS/Android comparison, and documented all new APIs, config options, and universal exports.
+
+### Fixed
+
+- **Android batched sheet velocity and multi-touch release (`#155`).** Sampled full `MotionEvent` history inside a 64-slot ring buffer (`SheetVelocity`) with release-time staleness checks and down-pointer lift reset so 240 Hz and batched drags produce consistent fling velocities.
+- **Cross-layer hardening across CSS, `ResizeObserver`, `StartupChrome`, `<List>`, and HMR.** Fixed `filter` `hueRotate` / `dropShadow` RN `processFilter.js` compatibility, `polyfills.ts` override of configurable RN canary `ResizeObserver`, Android Activity-recreation `StartupChrome` dismissal, `<List>` `contentContainerStyle` padding bounds and `ViewPool` generation reuse, and Oxc concise-method loop-closure detection plus HMR `strippedOutputById` tracking.
+
 ## 0.4.0-rc.19 - 2026-12-16
 
 ### Added
