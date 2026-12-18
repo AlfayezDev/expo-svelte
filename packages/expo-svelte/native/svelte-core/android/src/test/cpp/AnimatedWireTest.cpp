@@ -253,7 +253,12 @@ int main(int argc, char **argv) {
     Stream all;
     all.append(a).append(b).append(c);
     Result r = run(all);
-    expectTyped("neighbours", r, "tag=20;opacity=1.000000 | tag=22;transform=3.000000,0.000000,1.000000,1.000000,0.000000");
+    // The non-typed view flushes staged typed view `a` first so rejections keep strict FIFO order ahead of `b`, then flushes `c`.
+    CHECK(r.flushed.size() == 2, "neighbours: %zu flushes", r.flushed.size());
+    if (r.flushed.size() == 2) {
+      expectTyped("neighbours-before", Result{{}, {}, {r.flushed[0]}}, "tag=20;opacity=1.000000");
+      expectTyped("neighbours-after", Result{{}, {}, {r.flushed[1]}}, "tag=22;transform=3.000000,0.000000,1.000000,1.000000,0.000000");
+    }
     expectRestEquals("border-colour-view", r, b);
   }
   {

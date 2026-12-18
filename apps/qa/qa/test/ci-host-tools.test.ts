@@ -11,6 +11,8 @@ let counter = 0;
 
 const kotlinVersion = /^KOTLIN_VERSION=(\S+)$/m.exec(readFileSync(script, "utf8"))?.[1] ?? "";
 const jsonVersion = /^JSON_VERSION=(\S+)$/m.exec(readFileSync(script, "utf8"))?.[1] ?? "";
+const okhttpVersion = /^OKHTTP_VERSION=(\S+)$/m.exec(readFileSync(script, "utf8"))?.[1] ?? "";
+const okioVersion = /^OKIO_VERSION=(\S+)$/m.exec(readFileSync(script, "utf8"))?.[1] ?? "";
 
 function executable(path: string, body: string): void {
 	mkdirSync(join(path, ".."), { recursive: true });
@@ -36,6 +38,8 @@ function machine(served: string | null, kotlincSays: string = `kotlinc-jvm ${kot
 		const kotlinc = join(cache, `kotlinc-${kotlinVersion}`, "kotlinc", "bin", "kotlinc");
 		executable(kotlinc, `echo "info: ${kotlincSays}" >&2`);
 		writeFileSync(join(cache, `json-${jsonVersion}.jar`), "jar");
+		writeFileSync(join(cache, `okhttp-${okhttpVersion}.jar`), "jar");
+		writeFileSync(join(cache, `okio-jvm-${okioVersion}.jar`), "jar");
 		return kotlinc;
 	};
 	mkdirSync(cache, { recursive: true });
@@ -51,6 +55,8 @@ describe("host-tools.sh", () => {
 		expect(kotlinVersion).toBe("2.1.20");
 		expect(/^KOTLIN_SHA256=[0-9a-f]{64}$/m.test(text)).toBe(true);
 		expect(/^JSON_SHA256=[0-9a-f]{64}$/m.test(text)).toBe(true);
+		expect(/^OKHTTP_SHA256=[0-9a-f]{64}$/m.test(text)).toBe(true);
+		expect(/^OKIO_SHA256=[0-9a-f]{64}$/m.test(text)).toBe(true);
 	});
 	test("refuses a download that is not the pinned file and installs nothing", () => {
 		const tampered = machine("not the compiler");
@@ -74,7 +80,9 @@ describe("host-tools.sh", () => {
 		const result = installed.run();
 		expect(result.status).toBe(0);
 		expect(installed.downloads()).toEqual([]);
-		expect(result.stdout).toBe(`export PATH="${join(kotlinc, "..")}:$PATH" ORG_JSON_JAR="${join(installed.cache, `json-${jsonVersion}.jar`)}"\n`);
+		expect(result.stdout).toBe(
+			`export PATH="${join(kotlinc, "..")}:$PATH" ORG_JSON_JAR="${join(installed.cache, `json-${jsonVersion}.jar`)}" OKHTTP_JAR="${join(installed.cache, `okhttp-${okhttpVersion}.jar`)}" OKIO_JAR="${join(installed.cache, `okio-jvm-${okioVersion}.jar`)}"\n`,
+		);
 		expect(result.stderr).toContain(kotlinVersion);
 	});
 	test("in a workflow it adds kotlinc to PATH and sets the jar for the steps after it", () => {
@@ -86,7 +94,9 @@ describe("host-tools.sh", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toBe("");
 		expect(readFileSync(path, "utf8")).toBe(`${join(kotlinc, "..")}\n`);
-		expect(readFileSync(env, "utf8")).toBe(`ORG_JSON_JAR=${join(installed.cache, `json-${jsonVersion}.jar`)}\n`);
+		expect(readFileSync(env, "utf8")).toBe(
+			`ORG_JSON_JAR=${join(installed.cache, `json-${jsonVersion}.jar`)}\nOKHTTP_JAR=${join(installed.cache, `okhttp-${okhttpVersion}.jar`)}\nOKIO_JAR=${join(installed.cache, `okio-jvm-${okioVersion}.jar`)}\n`,
+		);
 	});
 	test("a kotlinc of another version stops it", () => {
 		const other = machine(null, "kotlinc-jvm 1.9.0 (JRE 17)");

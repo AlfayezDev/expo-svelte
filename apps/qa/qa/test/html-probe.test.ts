@@ -169,7 +169,7 @@ describe("the HTML checks on the host: the real table, lowering, renderer and Fa
 	}, 60_000);
 
 	test("a flex row the host does not lay out as items (its spans become one line) fails the row check", async () => {
-		const reports = await ran(builtTable(), [{ file: /fabric\/html-flow\.ts$/, from: 'return layout.keyword === "flex" || layout.keyword === "inline-flex" || (layout.flexKeys?.size ?? 0) > 0;', to: "return false;" }]);
+		const reports = await ran(builtTable(), [{ file: /fabric\/html-flow\.ts$/, from: 'return layout.keyword === "flex" || layout.keyword === "inline-flex" || layout.keyword === "grid" || layout.keyword === "inline-grid" || (layout.flexKeys?.size ?? 0) > 0;', to: "return false;" }]);
 		expect(failed(reports)).toContain(row);
 		expect(failed(reports)).not.toContain(block);
 	}, 60_000);

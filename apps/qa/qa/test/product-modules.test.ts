@@ -104,7 +104,11 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		for (const variant of ["production", "qa"] as const) {
 			const sweep = resolved("apple", configuredExclude(variant)).modules.find((module) => module.packageName === library) as { appDelegateSubscribers?: string[]; swiftModuleNames?: string[] } | undefined;
 			// and push's, which is a stub that forwards nothing in a build without push (SVELTE_PUSH, the config plugin's capabilities.push); Expo 59 qualifies subscribers with the Swift module name.
-			expect(sweep?.appDelegateSubscribers).toEqual(["SvelteCore::SvelteCaptureSubscriber", "SvelteCore::SveltePushAppDelegateSubscriber"]);
+			expect(sweep?.appDelegateSubscribers).toEqual([
+				"SvelteCore::SvelteCaptureSubscriber",
+				"SvelteCore::SveltePushAppDelegateSubscriber",
+				"SvelteCore::SvelteStartupChromeSubscriber",
+			]);
 			// the Swift module the generated provider imports: the library's one pod (its Objective-C++ screens are in it too, outside the module's headers)
 			expect(sweep?.swiftModuleNames).toEqual(["SvelteCore"]);
 		}
@@ -139,10 +143,10 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"keyboardDrive", "keyboardMotionNext",
 		// zero-clone visual batches (`AnimatedWire`) and frame-0 UI-thread `active:`/`focus:` visual deltas
 		"flushVisualBatch", "setInteractiveState",
-		// UI-thread scroll-driven visual bindings (`ScrollDrive`) and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
-		"scrollDrive", "engineAnimate", "engineCancelAnim", "engineArmFlip",
-		// native startup chrome manifest persistence and frame-0 navigation mount boost
-		"saveStartupChrome", "boostMount",
+		// UI-thread scroll-driven visual bindings (`ScrollDrive`), commit-ordered viewport holds (`ViewportHold`), and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
+		"scrollDrive", "setViewportHold", "clearViewportHold", "engineAnimate", "engineCancelAnim", "engineArmFlip",
+		// native startup chrome manifest persistence/dismissal, app locale, and frame-0 navigation mount boost
+		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "boostMount",
 	];
 	const engineSource = () => readFileSync(resolve(libraryDirectory, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt"), "utf8");
 	/** Every `Function(...)` and `AsyncFunction(...)` the module defines, and the lab check it opens with (the first statement after the lambda's parameters), if any. */
