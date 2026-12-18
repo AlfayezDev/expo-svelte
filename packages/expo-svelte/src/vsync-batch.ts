@@ -119,6 +119,7 @@ export function createVsyncBatch<T>(
           }
         } else {
           drain();
+          if (disposed || keyedIndex === null) return;
         }
       }
       keyedIndex.set(k, queue.length);
@@ -130,7 +131,10 @@ export function createVsyncBatch<T>(
     if (queue.length >= maxQueue) {
       if (overflow === "drop-newest") return;
       if (overflow === "drop-oldest") queue.shift();
-      else drain();
+      else {
+        drain();
+        if (disposed) return;
+      }
     }
     queue.push(item);
     ensureScheduled();

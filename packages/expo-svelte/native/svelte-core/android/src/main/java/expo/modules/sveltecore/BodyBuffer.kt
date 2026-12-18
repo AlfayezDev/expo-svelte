@@ -188,7 +188,15 @@ internal class BodyBuffer(
           writeSpilledBatch()
           val filling = bufferToFill()
           if (filling != null) {
-            n = if (filling.hasRemaining()) source.read(filling) else -1
+            if (filling.hasRemaining()) {
+              n = source.read(filling)
+            } else {
+              // Probe past Content-Length: genuine EOF returns -1; any additional byte is a framing overrun.
+              val probe = ByteArray(1)
+              val extra = source.read(probe, 0, 1)
+              if (extra > 0) throw FetchError(FetchCodes.NETWORK, "The body is longer than its Content-Length")
+              n = extra
+            }
           } else {
             val bytes = scratch ?: ByteArray(CHUNK).also { scratch = it }
             n = source.read(bytes, 0, bytes.size)

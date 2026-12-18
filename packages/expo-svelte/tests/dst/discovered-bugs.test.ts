@@ -26,6 +26,27 @@ const hasTool = (name: string): boolean => spawnSync("which", [name], { stdio: "
 const HAS_KOTLIN = hasTool("kotlinc") && hasTool("java");
 const HAS_CPP = hasTool("g++");
 
+/** Bugs already fixed in production and graduated from `test.failing` to permanent passing `test` specs. */
+const GRADUATED = new Set<string>([
+  // Wave 1 — 14 Critical (Memory Safety, Crashes, OTA & Data Loss)
+  "BUG-TS-11",
+  "BUG-TS-16",
+  "BUG-TS-23",
+  "BUG-TS-24",
+  "BUG-TS-25",
+  "BUG-KT-01",
+  "BUG-KT-05",
+  "BUG-KT-07",
+  "BUG-KT-13",
+  "BUG-KT-14",
+  "BUG-KT-15",
+  "BUG-CPP-02",
+  "BUG-CPP-04",
+  "BUG-CPP-09",
+]);
+
+const spec = (id: string) => (GRADUATED.has(id) ? test : test.failing);
+
 const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-01", "src/fabric/host.ts: F_VISUAL_AHEAD revert + layout commit leaves native opacity/bg stuck"],
   ["BUG-TS-02", "src/fabric/responder.ts: multi-touch dropped topTouchEnd permanently wedges responder"],
@@ -90,7 +111,7 @@ const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string
 
 describe("Layer 1 (TypeScript) — 29 pinned real production bug repro capsules", () => {
   for (const [id, title] of TS_BUGS) {
-    test.failing(`${id}: ${title}`, async () => {
+    spec(id)(`${id}: ${title}`, async () => {
       const capsule = readReproCapsule(resolve(REPRO_DIR, `${id}.json`));
       const domain = getDomain(capsule.domain);
       const result = await runSeed(domain, {
@@ -107,7 +128,7 @@ describe("Layer 1 (TypeScript) — 29 pinned real production bug repro capsules"
 
 describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 pinned real native Android bug probes", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
-    test.failing(`${id}: ${title}`, () => {
+    spec(id)(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
     });
@@ -116,7 +137,7 @@ describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 pinned real native Android 
 
 describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 9 pinned real native Android/iOS bug probes", () => {
   for (const [id, suite, title] of CPP_BUGS) {
-    test.failing(`${id}: ${title}`, () => {
+    spec(id)(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
     });

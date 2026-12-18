@@ -55,33 +55,69 @@ class A11yRecords {
 
   /** Decodes record [id] whose payload starts at [at]; returns the index after it. */
   fun decode(id: Int, ops: IntArray, at: Int, strings: Array<String>): Int {
+    if (at < 0 || at > ops.size) return ops.size
     var i = at
     touched = true
     when (id) {
-      STATE -> { hasState = true; state = ops[i++] }
-      VALUE -> {
-        valueMask = ops[i++]
-        if (valueMask and A11yRules.VALUE_MIN != 0) min = ops[i++]
-        if (valueMask and A11yRules.VALUE_MAX != 0) max = ops[i++]
-        if (valueMask and A11yRules.VALUE_NOW != 0) now = ops[i++]
-        if (valueMask and A11yRules.VALUE_TEXT != 0) valueText = strings[ops[i++]]
+      STATE -> {
+        if (i >= ops.size) return ops.size
+        hasState = true; state = ops[i++]
       }
-      HINT -> hint = strings[ops[i++]]
+      VALUE -> {
+        if (i >= ops.size) return ops.size
+        val mask = ops[i++]
+        valueMask = mask
+        if (mask and A11yRules.VALUE_MIN != 0) {
+          if (i >= ops.size) return ops.size
+          min = ops[i++]
+        }
+        if (mask and A11yRules.VALUE_MAX != 0) {
+          if (i >= ops.size) return ops.size
+          max = ops[i++]
+        }
+        if (mask and A11yRules.VALUE_NOW != 0) {
+          if (i >= ops.size) return ops.size
+          now = ops[i++]
+        }
+        if (mask and A11yRules.VALUE_TEXT != 0) {
+          if (i >= ops.size) return ops.size
+          val textIdx = ops[i++]
+          if (textIdx !in strings.indices) return ops.size
+          valueText = strings[textIdx]
+        }
+      }
+      HINT -> {
+        if (i >= ops.size) return ops.size
+        val hintIdx = ops[i++]
+        if (hintIdx !in strings.indices) return ops.size
+        hint = strings[hintIdx]
+      }
       ACTIONS -> {
+        if (i >= ops.size) return ops.size
         val n = ops[i++]
+        if (n < 0 || n.toLong() * 2L > (ops.size - i).toLong()) return ops.size
         val names = arrayOfNulls<String>(n)
         val labels = arrayOfNulls<String>(n)
         for (k in 0 until n) {
-          names[k] = strings[ops[i++]]
-          val label = ops[i++]
-          labels[k] = if (label >= 0) strings[label] else null
+          val nameIdx = ops[i++]
+          val labelIdx = ops[i++]
+          if (nameIdx !in strings.indices) return ops.size
+          if (labelIdx >= 0 && labelIdx !in strings.indices) return ops.size
+          names[k] = strings[nameIdx]
+          labels[k] = if (labelIdx >= 0) strings[labelIdx] else null
         }
         @Suppress("UNCHECKED_CAST")
         actionNames = names as Array<String>
         actionLabels = labels
       }
-      MODE -> mode = ops[i++]
-      ROLE -> role = ops[i++]
+      MODE -> {
+        if (i >= ops.size) return ops.size
+        mode = ops[i++]
+      }
+      ROLE -> {
+        if (i >= ops.size) return ops.size
+        role = ops[i++]
+      }
       else -> throw IllegalStateException("SvelteEngine: not an accessibility record: $id")
     }
     return i

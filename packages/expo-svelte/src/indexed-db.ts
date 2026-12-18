@@ -465,6 +465,11 @@ class PolyfillIDBObjectStore {
     const encodedKey = encodeKey(resolvedKey);
     const encodedVal = encodeValue(value);
     return this.transaction._enqueue(this, () => {
+      const prev = this.storeBackend.get(encodedKey);
+      this.transaction._recordUndo(() => {
+        if (prev === undefined) this.storeBackend.remove(encodedKey);
+        else this.storeBackend.set(encodedKey, prev);
+      });
       this.storeBackend.set(encodedKey, encodedVal);
       return resolvedKey;
     });
@@ -479,6 +484,9 @@ class PolyfillIDBObjectStore {
       if (this.storeBackend.get(encodedKey) !== undefined) {
         throw domException("Key already exists in the object store.", "ConstraintError");
       }
+      this.transaction._recordUndo(() => {
+        this.storeBackend.remove(encodedKey);
+      });
       this.storeBackend.set(encodedKey, encodedVal);
       return resolvedKey;
     });
@@ -537,10 +545,23 @@ class PolyfillIDBObjectStore {
     this.assertWritable();
     return this.transaction._enqueue(this, () => {
       if (!isKeyRange(query)) {
-        this.storeBackend.remove(encodeKey(query));
+        const rawKey = encodeKey(query);
+        const prev = this.storeBackend.get(rawKey);
+        if (prev !== undefined) {
+          this.transaction._recordUndo(() => {
+            this.storeBackend.set(rawKey, prev);
+          });
+        }
+        this.storeBackend.remove(rawKey);
         return undefined;
       }
       for (const entry of this.matchedEntries(query)) {
+        const prev = this.storeBackend.get(entry.rawKey);
+        if (prev !== undefined) {
+          this.transaction._recordUndo(() => {
+            this.storeBackend.set(entry.rawKey, prev);
+          });
+        }
         this.storeBackend.remove(entry.rawKey);
       }
       return undefined;
@@ -550,6 +571,16 @@ class PolyfillIDBObjectStore {
   clear(): PolyfillIDBRequest<undefined> {
     this.assertWritable();
     return this.transaction._enqueue(this, () => {
+      const snapshot: Array<[string, Uint8Array]> = [];
+      for (const rawKey of this.storeBackend.keys()) {
+        const prev = this.storeBackend.get(rawKey);
+        if (prev !== undefined) snapshot.push([rawKey, prev]);
+      }
+      if (snapshot.length > 0) {
+        this.transaction._recordUndo(() => {
+          for (const [rawKey, prev] of snapshot) this.storeBackend.set(rawKey, prev);
+        });
+      }
       this.storeBackend.clear();
       return undefined;
     });
@@ -559,10 +590,13 @@ class PolyfillIDBObjectStore {
     const req = new PolyfillIDBRequest<unknown>();
     req.source = this;
     req.transaction = this.transaction;
-    const entries = this.matchedEntries(query);
-    if (direction === "prev" || direction === "prevunique") entries.reverse();
+    let entries: Array<{ rawKey: string; key: IDBValidKey }> | null = null;
     let index = 0;
     const step = () => {
+      if (entries === null) {
+        entries = this.matchedEntries(query);
+        if (direction === "prev" || direction === "prevunique") entries.reverse();
+      }
       if (index >= entries.length) {
         req._succeed(null);
         return;
@@ -606,6 +640,7 @@ class PolyfillIDBTransaction extends MiniEventTarget {
   private readonly scopeNames: string[];
   private readonly storeCache = new Map<string, PolyfillIDBObjectStore>();
   private readonly queue: Array<() => void> = [];
+  private readonly undoLog: Array<() => void> = [];
   private aborted = false;
   private finished = false;
   private drainScheduled = false;
@@ -621,6 +656,17 @@ class PolyfillIDBTransaction extends MiniEventTarget {
 
   _addScope(name: string): void {
     if (!this.scopeNames.includes(name)) this.scopeNames.push(name);
+  }
+
+  _recordUndo(undo: () => void): void {
+    if (this.mode !== "readonly") this.undoLog.push(undo);
+  }
+
+  private rollback(): void {
+    for (let i = this.undoLog.length - 1; i >= 0; i--) {
+      this.undoLog[i]!();
+    }
+    this.undoLog.length = 0;
   }
 
   objectStore(name: string): PolyfillIDBObjectStore {
@@ -640,6 +686,7 @@ class PolyfillIDBTransaction extends MiniEventTarget {
     this.aborted = true;
     this.finished = true;
     this.queue.length = 0;
+    this.rollback();
     scheduleTask(() => { this.emit("abort"); });
   }
 
@@ -665,6 +712,7 @@ class PolyfillIDBTransaction extends MiniEventTarget {
         req._fail(error);
         this.emit("error");
         this.aborted = true;
+        this.rollback();
       }
     });
     this.scheduleDrain();
@@ -694,8 +742,13 @@ class PolyfillIDBTransaction extends MiniEventTarget {
         return;
       }
       this.finished = true;
-      if (this.aborted) this.emit("abort");
-      else this.emit("complete");
+      if (this.aborted) {
+        this.rollback();
+        this.emit("abort");
+      } else {
+        this.undoLog.length = 0;
+        this.emit("complete");
+      }
     });
   }
 }
@@ -893,7 +946,22 @@ export function createIndexedDB(backend: IndexedDBBackend): IDBFactory {
                 conn.onversionchange?.({ type: "versionchange", oldVersion, newVersion: targetVersion, target: conn });
               }
             }
-            saveMeta();
+            const prevMeta: DbMeta | undefined = existing
+              ? {
+                  version: existing.version,
+                  stores: Object.fromEntries(Object.entries(existing.stores).map(([k, v]) => [k, { ...v }])),
+                }
+              : undefined;
+            const rollbackMeta = () => {
+              // Remove any stores newly created during the aborted upgrade and restore previous schema metadata.
+              for (const storeName of Object.keys(meta.stores)) {
+                if (!prevMeta || !Object.hasOwn(prevMeta.stores, storeName)) {
+                  backend.openStore(storeStorageId(name, storeName)).clear();
+                }
+              }
+              if (prevMeta) writeMeta(name, prevMeta);
+              else metaStore.remove(`db:${name}`);
+            };
             const upgradeTx = new PolyfillIDBTransaction(db, Object.keys(meta.stores), "versionchange");
             db._setUpgradeTx(upgradeTx);
             try {
@@ -901,14 +969,18 @@ export function createIndexedDB(backend: IndexedDBBackend): IDBFactory {
             } catch (err) {
               db._setUpgradeTx(null);
               upgradeTx.abort();
+              rollbackMeta();
               req.transaction = null;
               req._fail(err instanceof Error ? err : new Error(String(err)));
               return;
             }
             db._setUpgradeTx(null);
-            saveMeta();
-            upgradeTx.addEventListener("complete", finishOpen);
+            upgradeTx.addEventListener("complete", () => {
+              saveMeta();
+              finishOpen();
+            });
             upgradeTx.addEventListener("abort", () => {
+              rollbackMeta();
               req.transaction = null;
               req._fail(upgradeTx.error ?? domException("The upgrade transaction was aborted.", "AbortError"));
             });

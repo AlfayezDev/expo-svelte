@@ -74,10 +74,14 @@ inline Owner Ownership::resolve(
   if (roots_.count(tag)) return Owner::Root;
   if (descendants_.count(tag)) return Owner::Descendant;
   // Under a foreign node a node is a descendant even when its own component is foreign (a map's marker): React Native
-  // mounts it into its parent. The parent's owner comes from the same rules, so a chain resolves bottom up.
-  auto parent = parentOf.find(tag);
-  if (parent != parentOf.end() && parent->second != tag) {
-    if (resolve(parent->second, namedInBatch.count(parent->second) != 0, parentOf, namedInBatch) != Owner::Engine) {
+  // mounts it into its parent. Walk iteratively with a hard upper bound so corrupt parent cycles cannot overflow the stack.
+  Tag cur = tag;
+  const size_t maxHops = parentOf.size();
+  for (size_t hops = 0; hops < maxHops; ++hops) {
+    auto parent = parentOf.find(cur);
+    if (parent == parentOf.end() || parent->second == cur || parent->second == tag) break;
+    cur = parent->second;
+    if (roots_.count(cur) || descendants_.count(cur) || namedInBatch.count(cur)) {
       return Owner::Descendant;
     }
   }

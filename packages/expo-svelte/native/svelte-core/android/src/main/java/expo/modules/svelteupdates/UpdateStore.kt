@@ -106,15 +106,15 @@ internal class UpdateStore(private val root: File) {
       return Index(
         clientId = json.getString("clientId"),
         buildTime = json.optLong("buildTime", 0),
-        embeddedCreatedAt = if (json.has("embeddedCreatedAt")) json.getLong("embeddedCreatedAt") else null,
-        pending = json.optString("pending").takeIf { it.isNotEmpty() },
+        embeddedCreatedAt = if (json.has("embeddedCreatedAt") && !json.isNull("embeddedCreatedAt")) json.getLong("embeddedCreatedAt") else null,
+        pending = if (json.isNull("pending")) null else json.optString("pending").takeIf { it.isNotEmpty() },
         pendingFatal = json.optBoolean("pendingFatal", false),
         unconfirmed = counts,
         failedIds = json.getJSONArray("failedIds").let { ids -> (0 until ids.length()).mapTo(mutableListOf()) { ids.getString(it) } },
         serverDefinedHeaders = json.optJSONObject("serverDefinedHeaders"),
         manifestFilters = json.optJSONObject("manifestFilters"),
         updates = updates,
-        resetToken = json.optString("resetToken").takeIf { it.isNotEmpty() },
+        resetToken = if (json.isNull("resetToken")) null else json.optString("resetToken").takeIf { it.isNotEmpty() },
       )
     } catch (_: JSONException) {
       File(root, "index.json.corrupt").writeText(text)
@@ -189,9 +189,10 @@ internal class UpdateStore(private val root: File) {
       }
     }
     // A new binary has a new embedded bundle; a rollback directive applied to the old one says nothing about it.
+    // Ignore the uninitialized sentinel `0L` so recording `buildTime` for the first time does not wipe a pending rollback.
     if (index.buildTime != buildTime) {
+      if (index.buildTime != 0L) index.embeddedCreatedAt = null
       index.buildTime = buildTime
-      index.embeddedCreatedAt = null
       changed = true
     }
     var reason: String? = null
@@ -287,7 +288,8 @@ internal class UpdateStore(private val root: File) {
     check(bundleFile(update).isFile) { "Update ${update.id} has no bundle" }
     for ((key, extension) in update.assets) if (key != update.launchAssetKey) check(assetFile(key, extension).isFile) { "Update ${update.id} is missing asset $key$extension" }
     val index = read()
-    index.updates[update.id] = update
+    val previouslyFailed = index.updates[update.id]?.status == "failed" || update.id in index.failedIds
+    index.updates[update.id] = if (previouslyFailed) update.copy(status = "failed") else update
     write(index)
   }
 

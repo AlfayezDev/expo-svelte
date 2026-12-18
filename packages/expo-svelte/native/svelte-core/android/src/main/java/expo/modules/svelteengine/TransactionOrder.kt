@@ -75,21 +75,31 @@ internal class TransactionOrder<T : Any>(
   private fun take(budgeted: Boolean, all: Boolean) {
     if (applying) return
     applying = true
+    var threw = true
     try {
       val start = now()
       var applied = 0
       while (true) {
-        if (budgeted && held) return // release() posts the next message
-        if (!all && applied > 0) return
+        if (budgeted && held) {
+          threw = false
+          return // release() posts the next message
+        }
+        if (!all && applied > 0) {
+          threw = false
+          return
+        }
         if (budgeted && applied > 0 && now() - start >= budgetNanos && pending.isNotEmpty()) {
           post(drain)
+          threw = false
           return
         }
         apply(pending.poll() ?: break)
         applied++
       }
+      threw = false
     } finally {
       applying = false
+      if (threw && !held && pending.isNotEmpty()) post(drain)
     }
   }
 

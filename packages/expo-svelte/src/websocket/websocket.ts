@@ -341,6 +341,10 @@ export class SvelteWebSocket {
           if (this._readyState === SvelteWebSocket.OPEN) {
             this._native.sendBinary(new Uint8Array(buf));
           }
+        } catch {
+          // A failed Blob read must not poison `_pendingSendChain`, wedge subsequent sends,
+          // leak `_bufferedAmount`, or surface an unhandled rejection.
+          this.dispatchEvent({ type: "error", target: this, currentTarget: this });
         } finally {
           this._bufferedAmount = Math.max(0, this._bufferedAmount - size);
         }

@@ -50,29 +50,38 @@ class StyleRecords {
 
   /** Decodes record [id] whose payload starts at [at]; returns the index after it. */
   fun decode(id: Int, ops: IntArray, at: Int): Int {
+    if (at < 0 || at > ops.size) return ops.size
     var i = at
     touched = true
     when (id) {
       BOX_SHADOW -> {
+        if (i >= ops.size) return ops.size
         val n = ops[i++]
-        shadows = ops.copyOfRange(i, i + n * SHADOW_INTS)
-        i += n * SHADOW_INTS
+        if (n < 0 || n.toLong() * SHADOW_INTS.toLong() > (ops.size - i).toLong()) return ops.size
+        val span = n * SHADOW_INTS
+        shadows = ops.copyOfRange(i, i + span)
+        i += span
       }
       BORDER_SIDES -> {
+        if (i + 6 > ops.size) return ops.size
         hasSides = true
         borderStyle = ops[i]; sideMask = ops[i + 1]
         for (k in 0..3) sideColors[k] = ops[i + 2 + k]
         i += 6
       }
       TRANSFORM_ORIGIN -> {
+        if (i + 4 > ops.size) return ops.size
         originXUnit = ops[i]; originX = Float.fromBits(ops[i + 1])
         originYUnit = ops[i + 2]; originY = Float.fromBits(ops[i + 3])
         i += 4
       }
       FILTER -> {
+        if (i >= ops.size) return ops.size
         val n = ops[i++]
-        filters = ops.copyOfRange(i, i + n * FILTER_INTS)
-        i += n * FILTER_INTS
+        if (n < 0 || n.toLong() * FILTER_INTS.toLong() > (ops.size - i).toLong()) return ops.size
+        val span = n * FILTER_INTS
+        filters = ops.copyOfRange(i, i + span)
+        i += span
       }
       else -> throw IllegalStateException("SvelteEngine: unknown style record $id")
     }

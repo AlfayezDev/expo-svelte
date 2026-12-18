@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 // Decisions of the UIKit bridges that need no UIKit: they are plain functions so that test/records_dump.cpp can run them.
@@ -52,9 +53,13 @@ inline StackPlan planStack(const std::vector<int> &current, const std::vector<in
 /// ("auto"), the height of the content; never above `maximum` (the largest detent UIKit allows: on iOS 26 a floating sheet
 /// stops a little below the top safe area line) nor above `available`, never below zero.
 inline double detentHeight(double fraction, double available, double maximum, double content) {
-  const double top = std::max(0.0, available);
-  const double wanted = fraction < 0 ? content : top * std::clamp(fraction > 0 ? fraction : 0.0, 0.0, 1.0);
-  return std::clamp(wanted, 0.0, std::min(top, std::max(0.0, maximum)));
+  const double top = std::isfinite(available) ? std::max(0.0, available) : 0.0;
+  const double maxBound = std::isfinite(maximum) ? std::max(0.0, maximum) : 0.0;
+  const double limit = std::min(top, maxBound);
+  if (!std::isfinite(fraction)) return 0.0;
+  const double safeContent = std::isfinite(content) ? content : 0.0;
+  const double wanted = fraction < 0 ? safeContent : top * std::clamp(fraction > 0 ? fraction : 0.0, 0.0, 1.0);
+  return std::clamp(wanted, 0.0, limit);
 }
 
 }  // namespace svelte

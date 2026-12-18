@@ -443,9 +443,17 @@ size_t split(
     staging.ints[0] = static_cast<int32_t>(staging.spans.size());
     staging.rejected.clear();
     flush(staging.ints.data(), staging.ints.size(), staging.rejected);
+    std::vector<uint8_t> emitted(staging.spans.size(), 0);
     for (const int32_t ordinal : staging.rejected) {
       if (ordinal < 0 || static_cast<size_t>(ordinal) >= staging.spans.size()) continue;
-      const ViewSpan &span = staging.spans[static_cast<size_t>(ordinal)];
+      const size_t idx = static_cast<size_t>(ordinal);
+      if (emitted[idx]) continue;
+      emitted[idx] = 1;
+      const ViewSpan &span = staging.spans[idx];
+      if (restI + (span.intEnd - span.intBegin) > intCount ||
+          restD + (span.doubleEnd - span.doubleBegin) > doubleCount) {
+        continue;
+      }
       passThrough(span.intBegin, span.intEnd, span.doubleBegin, span.doubleEnd);
     }
     staging.ints.assign(1, 0);
