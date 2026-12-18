@@ -175,6 +175,7 @@
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "bun test --timeout 60000",
+    "dst": "bun tests/dst/cli.ts",
     "lint": "eslint .",
     "build": "node scripts/build-node.ts"
   },

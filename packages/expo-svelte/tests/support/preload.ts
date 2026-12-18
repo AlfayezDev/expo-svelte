@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { beginTest, endTest, restoreStrays } from "./host.ts";
+import { installRnNetworkShims } from "./rn-network-shims.ts";
 import { beginTimers, endTimers } from "./timers.ts";
+
+installRnNetworkShims();
 
 // Bun (1.3) with a cold transpiler cache gives the first `require` of the library's `app.plugin.js` (an ES module, which Expo's plugin resolver requires when `getConfig` applies
 // the plugins) an object without its default export, and keeps that object for every later require of the run: Metro's reading of the app config (push, the optional libraries)

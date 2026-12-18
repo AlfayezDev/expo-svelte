@@ -52,6 +52,7 @@ apps/qa/libs/
 # Testing
 coverage
 /test-results/
+/packages/expo-svelte/tests/dst/.repros/
 
 # Debug logs
 npm-debug.log*
