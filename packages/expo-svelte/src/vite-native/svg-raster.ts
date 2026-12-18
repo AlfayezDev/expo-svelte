@@ -29,15 +29,24 @@ export type StaticMonochromeIcon = {
   readonly defaultStrokeLinecap: "butt" | "round" | "square";
   readonly defaultStrokeLinejoin: "miter" | "round" | "bevel";
   readonly nodes: readonly IconNodeTuple[];
+  /** True when extracted from `@lucide/svelte` v1's `<script module> export const __iconData = ...`. */
+  readonly lucideDataExport?: boolean;
 };
 
 const SUPPORTED_PRIMITIVES = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
 const IGNORED_META_TAGS = new Set(["title", "desc", "metadata"]);
+const UNSUPPORTED_PRESENTATION_ATTRS = new Set([
+  "style", "stroke-dasharray", "stroke-dashoffset", "clip-path", "mask", "filter", "vector-effect",
+]);
 const DEFAULT_ICON_PIXEL_SIZE = 72;
 const MIN_ICON_PIXEL_SIZE = 24;
 const MAX_ICON_PIXEL_SIZE = 256;
 const SUPERSAMPLE = 4;
 const MAX_FLATTEN_STEPS = 256;
+
+function clampPixelSize(size: number | undefined): number {
+  return Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(size ?? DEFAULT_ICON_PIXEL_SIZE)));
+}
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -509,6 +518,7 @@ export function parseSvgPath(d: string, tol = 0.08): Subpath[] | null {
     }
     prevCmd = cmd;
   }
+  if (pos < len) return null;
   return subpaths;
 }
 
@@ -656,11 +666,12 @@ function rectSubpath(x: number, y: number, w: number, h: number, rxIn: number, r
 }
 
 function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | number>>): Subpath[] | null {
-  const num = (k: string, def = 0): number => {
+  const num = (k: string, def = 0): number | null => {
     const v = attrs[k];
     if (v === undefined) return def;
+    if (typeof v === "string" && v.trim() === "") return null;
     const n = Number(v);
-    return Number.isFinite(n) ? n : def;
+    return Number.isFinite(n) ? n : null;
   };
   let subpaths: Subpath[] | null;
   if (tag === "path") {
@@ -668,23 +679,37 @@ function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | num
     if (typeof d !== "string") return null;
     subpaths = parseSvgPath(d);
   } else if (tag === "circle") {
+    const cx = num("cx");
+    const cy = num("cy");
     const r = num("r", 0);
-    if (r < 0) return null;
-    subpaths = r === 0 ? [{ points: [[num("cx"), num("cy")]], closed: false }] : [ellipseSubpath(num("cx"), num("cy"), r, r)];
+    if (cx === null || cy === null || r === null || r < 0) return null;
+    subpaths = r === 0 ? [{ points: [[cx, cy]], closed: false }] : [ellipseSubpath(cx, cy, r, r)];
   } else if (tag === "ellipse") {
+    const cx = num("cx");
+    const cy = num("cy");
     const rx = num("rx", 0);
     const ry = num("ry", 0);
-    if (rx <= 0 || ry <= 0) return [];
-    subpaths = [ellipseSubpath(num("cx"), num("cy"), rx, ry)];
+    if (cx === null || cy === null || rx === null || ry === null || rx < 0 || ry < 0) return null;
+    if (rx === 0 || ry === 0) return [];
+    subpaths = [ellipseSubpath(cx, cy, rx, ry)];
   } else if (tag === "rect") {
+    const x = num("x");
+    const y = num("y");
     const w = num("width", 0);
     const h = num("height", 0);
-    if (w <= 0 || h <= 0) return [];
+    if (x === null || y === null || w === null || h === null || w < 0 || h < 0) return null;
+    if (w === 0 || h === 0) return [];
     const rxRaw = attrs.rx !== undefined ? num("rx", 0) : attrs.ry !== undefined ? num("ry", 0) : 0;
     const ryRaw = attrs.ry !== undefined ? num("ry", 0) : rxRaw;
-    subpaths = [rectSubpath(num("x"), num("y"), w, h, rxRaw, ryRaw)];
+    if (rxRaw === null || ryRaw === null || rxRaw < 0 || ryRaw < 0) return null;
+    subpaths = [rectSubpath(x, y, w, h, rxRaw, ryRaw)];
   } else if (tag === "line") {
-    subpaths = [{ points: [[num("x1"), num("y1")], [num("x2"), num("y2")]], closed: false }];
+    const x1 = num("x1");
+    const y1 = num("y1");
+    const x2 = num("x2");
+    const y2 = num("y2");
+    if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+    subpaths = [{ points: [[x1, y1], [x2, y2]], closed: false }];
   } else if (tag === "polyline" || tag === "polygon") {
     const raw = attrs.points;
     if (typeof raw !== "string") return null;
@@ -710,9 +735,16 @@ function nodeToSubpaths(tag: string, attrs: Readonly<Record<string, string | num
   return subpaths;
 }
 
+function isValidUnitOpacity(raw: string | number | undefined): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw === "string" && raw.trim() === "") return false;
+  const n = Number(raw);
+  return Number.isFinite(n);
+}
+
 /** Rasterizes a `StaticMonochromeIcon` into a 4×4 supersampled white-RGB RGBA PNG buffer. */
 export function rasterizeMonochromeIcon(icon: StaticMonochromeIcon, targetPixelSize = DEFAULT_ICON_PIXEL_SIZE): { png: Uint8Array; pixelWidth: number; pixelHeight: number } {
-  const maxPx = Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(targetPixelSize)));
+  const maxPx = clampPixelSize(targetPixelSize);
   const [vbX, vbY, vbW, vbH] = icon.viewBox;
   const safeW = vbW > 0 ? vbW : 24;
   const safeH = vbH > 0 ? vbH : 24;
@@ -741,7 +773,7 @@ export function rasterizeMonochromeIcon(icon: StaticMonochromeIcon, targetPixelS
     const fillOpacity = Math.max(0, Math.min(1, baseOpacity * (attrs["fill-opacity"] !== undefined ? Number(attrs["fill-opacity"]) : 1)));
     const strokeOpacity = Math.max(0, Math.min(1, baseOpacity * (attrs["stroke-opacity"] !== undefined ? Number(attrs["stroke-opacity"]) : 1)));
     const evenOdd = String(attrs["fill-rule"] ?? "").trim().toLowerCase() === "evenodd";
-    const linecap = (String(attrs["stroke-linecap"] ?? icon.defaultStrokeLinecap).trim().toLowerCase() as "butt" | "round" | "square");
+    const linecap = normalizeLinecap(attrs["stroke-linecap"] ?? icon.defaultStrokeLinecap);
     const halfStroke = hasStroke ? strokeWidth / 2 : 0;
     const halfSq = halfStroke * halfStroke;
     const segs = hasStroke ? buildSegments(subpaths, halfStroke) : [];
@@ -824,62 +856,131 @@ function normalizeLinejoin(raw: unknown): "miter" | "round" | "bevel" {
   return s === "miter" || s === "bevel" ? s : "round";
 }
 
-/** Evaluates a static AST literal for Lucide's `const iconNode = [[tag, { ... }], ...]`. */
-function extractStaticLucideNodeArray(scriptCode: string): IconNodeTuple[] | null {
-  const parsed = parseAstSync(scriptCode, "icon.ts", { lang: "ts", sourceType: "module" });
-  if (!parsed) return null;
-  let found: IconNodeTuple[] | null = null;
+type LucideExtracted = {
+  readonly name?: string;
+  readonly size: number;
+  readonly viewBox?: readonly [number, number, number, number];
+  readonly nodes: readonly IconNodeTuple[];
+  readonly lucideDataExport: boolean;
+};
+
+function readStaticLiteral(node: AstNode | null | undefined): string | number | null {
+  const str = readStringLiteral(node);
+  if (str !== null) return str;
+  const num = readNumericLiteral(node);
+  if (num !== null) return num;
+  if (node && node.type === "UnaryExpression" && node.operator === "-") {
+    const argNum = readNumericLiteral(node.argument as AstNode | undefined);
+    if (argNum !== null) return -argNum;
+  }
+  return null;
+}
+
+function unwrapTsExpr(node: AstNode | null | undefined): AstNode | null | undefined {
+  let cur = node;
+  while (cur && (cur.type === "TSAsExpression" || cur.type === "TSSatisfiesExpression" || cur.type === "TSNonNullExpression" || cur.type === "ParenthesizedExpression")) {
+    cur = cur.expression as AstNode | undefined;
+  }
+  return cur;
+}
+
+function parseStaticIconNodeArray(arrayNode: AstNode | null | undefined, seenColor: { value?: string }): IconNodeTuple[] | null {
+  const unwrapped = unwrapTsExpr(arrayNode);
+  if (!unwrapped || unwrapped.type !== "ArrayExpression" || !Array.isArray(unwrapped.elements)) return null;
+  const tuples: IconNodeTuple[] = [];
+  for (const el of unwrapped.elements as (AstNode | null)[]) {
+    if (!el || el.type !== "ArrayExpression" || !Array.isArray(el.elements) || el.elements.length !== 2) return null;
+    const tag = readStringLiteral(el.elements[0] as AstNode | undefined);
+    const attrsNode = unwrapTsExpr(el.elements[1] as AstNode | undefined);
+    if (tag === null || !SUPPORTED_PRIMITIVES.has(tag)) return null;
+    if (!attrsNode || attrsNode.type !== "ObjectExpression" || !Array.isArray(attrsNode.properties)) return null;
+    const attrs: Record<string, string | number> = {};
+    for (const prop of attrsNode.properties as AstNode[]) {
+      if (!isObjectPropertyNode(prop) || prop.computed) return null;
+      const key = readKeyName(prop.key as AstNode | undefined);
+      const val = readStaticLiteral(prop.value as AstNode | undefined);
+      if (key === null || val === null) return null;
+      if (UNSUPPORTED_PRESENTATION_ATTRS.has(key)) return null;
+      if ((key === "opacity" || key === "fill-opacity" || key === "stroke-opacity") && !isValidUnitOpacity(val)) return null;
+      if ((key === "fill" || key === "stroke") && !isMonochromePaint(val, seenColor)) return null;
+      if (key === "transform" && parseSvgTransform(val) === null) return null;
+      attrs[key] = val;
+    }
+    tuples.push([tag, attrs]);
+  }
+  return tuples.length > 0 ? tuples : null;
+}
+
+/**
+ * Evaluates static AST literals for both `@lucide/svelte` v0.x/v1.30 (`const iconNode = [[tag, { ... }], ...]`)
+ * and `@lucide/svelte` v1.x (`export const __iconData = { name, size, node: [[tag, { ... }], ...] }`).
+ */
+function extractStaticLucideFromScripts(code: string): LucideExtracted | null {
+  const scriptRe = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g;
+  let match: RegExpExecArray | null;
+  let found: LucideExtracted | null = null;
   const seenColor: { value?: string } = {};
 
-  const readLiteral = (node: AstNode | null | undefined): string | number | null => {
-    const str = readStringLiteral(node);
-    if (str !== null) return str;
-    const num = readNumericLiteral(node);
-    if (num !== null) return num;
-    if (node && node.type === "UnaryExpression" && node.operator === "-") {
-      const argNum = readNumericLiteral(node.argument as AstNode | undefined);
-      if (argNum !== null) return -argNum;
-    }
-    return null;
-  };
+  while ((match = scriptRe.exec(code)) !== null) {
+    const parsed = parseAstSync(match[1], "icon.ts", { lang: "ts", sourceType: "module" });
+    if (!parsed) continue;
+    const body = Array.isArray(parsed.program.body) ? (parsed.program.body as AstNode[]) : [];
+    for (const stmt of body) {
+      const declStmt = stmt.type === "ExportNamedDeclaration" ? (stmt.declaration as AstNode | undefined) : stmt;
+      if (!declStmt || declStmt.type !== "VariableDeclaration" || !Array.isArray(declStmt.declarations)) continue;
+      for (const decl of declStmt.declarations as AstNode[]) {
+        const id = decl.id as AstNode | undefined;
+        const init = unwrapTsExpr(decl.init as AstNode | undefined);
+        if (!id || id.type !== "Identifier" || !init) continue;
 
-  const body = Array.isArray(parsed.program.body) ? (parsed.program.body as AstNode[]) : [];
-  for (const stmt of body) {
-    if (stmt.type !== "VariableDeclaration" || !Array.isArray(stmt.declarations)) continue;
-    for (const decl of stmt.declarations as AstNode[]) {
-      const id = decl.id as AstNode | undefined;
-      const init = decl.init as AstNode | undefined;
-      if (!id || id.type !== "Identifier" || id.name !== "iconNode" || !init || init.type !== "ArrayExpression") continue;
-      const elements = Array.isArray(init.elements) ? (init.elements as (AstNode | null)[]) : [];
-      const tuples: IconNodeTuple[] = [];
-      for (const el of elements) {
-        if (!el || el.type !== "ArrayExpression" || !Array.isArray(el.elements) || el.elements.length !== 2) return null;
-        const tag = readStringLiteral(el.elements[0] as AstNode | undefined);
-        const attrsNode = el.elements[1] as AstNode | undefined;
-        if (tag === null || !SUPPORTED_PRIMITIVES.has(tag)) return null;
-        if (!attrsNode || attrsNode.type !== "ObjectExpression" || !Array.isArray(attrsNode.properties)) return null;
-        const attrs: Record<string, string | number> = {};
-        for (const prop of attrsNode.properties as AstNode[]) {
-          if (!isObjectPropertyNode(prop) || prop.computed) return null;
-          const key = readKeyName(prop.key as AstNode | undefined);
-          const val = readLiteral(prop.value as AstNode | undefined);
-          if (key === null || val === null) return null;
-          if (key === "style") return null;
-          if ((key === "fill" || key === "stroke") && !isMonochromePaint(val, seenColor)) return null;
-          if (key === "transform" && parseSvgTransform(val) === null) return null;
-          attrs[key] = val;
+        if (id.name === "__iconData" && init.type === "ObjectExpression" && Array.isArray(init.properties)) {
+          let name: string | undefined;
+          let size = 24;
+          let viewBox: readonly [number, number, number, number] | undefined;
+          let nodes: IconNodeTuple[] | null = null;
+          for (const prop of init.properties as AstNode[]) {
+            if (!isObjectPropertyNode(prop) || prop.computed) continue;
+            const key = readKeyName(prop.key as AstNode | undefined);
+            if (key === "node") {
+              nodes = parseStaticIconNodeArray(prop.value as AstNode | undefined, seenColor);
+              if (!nodes) return null;
+            } else if (key === "name") {
+              const s = readStringLiteral(prop.value as AstNode | undefined);
+              if (s !== null) name = s;
+            } else if (key === "size") {
+              const n = readNumericLiteral(prop.value as AstNode | undefined);
+              if (n !== null && n > 0) size = n;
+            } else if (key === "viewBox") {
+              const vb = parseViewBox(readStringLiteral(prop.value as AstNode | undefined) ?? undefined);
+              if (vb) viewBox = vb;
+            }
+          }
+          if (nodes) {
+            return { name, size, viewBox, nodes, lucideDataExport: true };
+          }
+        } else if ((id.name === "iconNode" || id.name === "__iconNode") && init.type === "ArrayExpression") {
+          const nodes = parseStaticIconNodeArray(init, seenColor);
+          if (!nodes) return null;
+          found = { size: 24, nodes, lucideDataExport: false };
         }
-        tuples.push([tag, attrs]);
       }
-      if (tuples.length > 0) found = tuples;
     }
   }
   return found;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: structural Svelte AST walk
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type SvelteAstNode = { type: string; [key: string]: any };
+type SvelteAstNode = {
+  type: string;
+  name?: string;
+  data?: unknown;
+  attributes?: readonly SvelteAstNode[];
+  value?: boolean | SvelteAstNode | readonly SvelteAstNode[];
+  fragment?: { nodes?: readonly SvelteAstNode[] };
+};
+
+function isIgnorableSvelteNode(node: SvelteAstNode): boolean {
+  return node.type === "Comment" || (node.type === "Text" && String(node.data ?? "").trim() === "");
+}
 
 function staticTextAttr(attr: SvelteAstNode): string | null {
   if (attr.type !== "Attribute") return null;
@@ -889,7 +990,7 @@ function staticTextAttr(attr: SvelteAstNode): string | null {
     if (attr.value.length === 1 && attr.value[0]?.type === "Text") return String(attr.value[0].data);
     return null;
   }
-  if (attr.value && typeof attr.value === "object" && attr.value.type === "Text") return String(attr.value.data);
+  if (attr.value && typeof attr.value === "object" && "type" in attr.value && attr.value.type === "Text") return String(attr.value.data);
   return null;
 }
 
@@ -899,27 +1000,27 @@ function staticTextAttr(attr: SvelteAstNode): string | null {
  * filtered, or unsupported components so they fall through to `react-native-svg`.
  */
 export function extractStaticMonochromeIcon(code: string, filename: string): StaticMonochromeIcon | null {
-  // `@lucide/svelte` / `lucide-svelte` wrapper `<Icon name="..." {...props} iconNode={iconNode} />`
-  if (code.includes("iconNode") && /<Icon\b/.test(code) && !code.includes("<svg")) {
-    const scriptMatch = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/.exec(code);
-    if (!scriptMatch) return null;
-    const nodes = extractStaticLucideNodeArray(scriptMatch[1]);
-    if (!nodes) return null;
-    for (const [tag, attrs] of nodes) {
+  // `@lucide/svelte` v0.x/v1.30 (`iconNode={iconNode}`) and v1.x (`export const __iconData = { name, size, node }` + `icon={__iconData}`).
+  if ((code.includes("__iconData") || code.includes("iconNode")) && /<Icon\b/.test(code) && !code.includes("<svg")) {
+    const lucide = extractStaticLucideFromScripts(code);
+    if (!lucide) return null;
+    for (const [tag, attrs] of lucide.nodes) {
       if (nodeToSubpaths(tag, attrs) === null) return null;
     }
     const nameMatch = /<Icon\b[^>]*\bname=["']([^"']+)["']/.exec(code);
+    const viewBox = lucide.viewBox ?? ([0, 0, lucide.size, lucide.size] as const);
     return {
-      name: nameMatch?.[1],
-      viewBox: [0, 0, 24, 24],
-      defaultWidth: 24,
-      defaultHeight: 24,
+      name: lucide.name ?? nameMatch?.[1],
+      viewBox,
+      defaultWidth: lucide.size,
+      defaultHeight: lucide.size,
       defaultFill: "none",
       defaultStroke: "currentColor",
       defaultStrokeWidth: 2,
       defaultStrokeLinecap: "round",
       defaultStrokeLinejoin: "round",
-      nodes,
+      nodes: lucide.nodes,
+      lucideDataExport: lucide.lucideDataExport,
     };
   }
 
@@ -931,16 +1032,15 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
   } catch {
     return null;
   }
-  const topNodes = (ast.fragment?.nodes ?? []).filter(
-    (n: SvelteAstNode) => n.type !== "Comment" && !(n.type === "Text" && String(n.data).trim() === ""),
-  );
+  const topNodes = (ast.fragment?.nodes ?? []).filter((n) => !isIgnorableSvelteNode(n));
   if (topNodes.length !== 1 || topNodes[0]?.type !== "RegularElement" || topNodes[0]?.name !== "svg") return null;
   const svgEl = topNodes[0];
   const rootAttrs: Record<string, string> = {};
   for (const attr of svgEl.attributes ?? []) {
-    if (attr.type === "SpreadAttribute") continue;
+    if (attr.type === "SpreadAttribute" || !attr.name) continue;
     const text = staticTextAttr(attr);
     if (text === null) continue; // dynamic width/size/class/color on root `<svg>` are handled by `<RasterIcon>`
+    if (UNSUPPORTED_PRESENTATION_ATTRS.has(attr.name)) return null;
     rootAttrs[attr.name] = text;
   }
   const viewBox = parseViewBox(rootAttrs.viewBox);
@@ -971,8 +1071,9 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
       const attrs: Record<string, string> = { ...inherited };
       for (const attr of child.attributes ?? []) {
         const val = staticTextAttr(attr);
-        if (val === null) return false;
-        if (attr.name === "style") return false;
+        if (val === null || !attr.name) return false;
+        if (UNSUPPORTED_PRESENTATION_ATTRS.has(attr.name)) return false;
+        if ((attr.name === "opacity" || attr.name === "fill-opacity" || attr.name === "stroke-opacity") && !isValidUnitOpacity(val)) return false;
         if ((attr.name === "fill" || attr.name === "stroke") && !isMonochromePaint(val, seenColor)) return false;
         if (attr.name === "transform") {
           if (parseSvgTransform(val) === null) return false;
@@ -986,7 +1087,7 @@ export function extractStaticMonochromeIcon(code: string, filename: string): Sta
         continue;
       }
       if (!SUPPORTED_PRIMITIVES.has(tag)) return false;
-      if ((child.fragment?.nodes ?? []).some((n: SvelteAstNode) => n.type !== "Comment" && !(n.type === "Text" && String(n.data).trim() === ""))) {
+      if ((child.fragment?.nodes ?? []).some((n) => !isIgnorableSvelteNode(n))) {
         return false;
       }
       if (nodeToSubpaths(tag, attrs) === null) return false;
@@ -1032,7 +1133,7 @@ export function tryRasterizeIconComponent(
   const icon = extractStaticMonochromeIcon(code, filename);
   if (!icon) return null;
 
-  const pixelSize = Math.max(MIN_ICON_PIXEL_SIZE, Math.min(MAX_ICON_PIXEL_SIZE, Math.round(options.pixelSize ?? DEFAULT_ICON_PIXEL_SIZE)));
+  const pixelSize = clampPixelSize(options.pixelSize);
   const digestInput = JSON.stringify({
     v: 1,
     pixelSize,
@@ -1058,12 +1159,21 @@ export function tryRasterizeIconComponent(
   }
 
   const viewBoxStr = icon.viewBox.join(" ");
+  const moduleScript = icon.lucideDataExport
+    ? [
+        `<script module lang="ts">`,
+        `  export const __iconData = ${JSON.stringify({ ...(icon.name ? { name: icon.name } : {}), size: icon.defaultWidth, node: icon.nodes })};`,
+        `  export const __iconNode = __iconData.node;`,
+        `</script>`,
+      ]
+    : [];
   const generated = [
+    ...moduleScript,
     `<script lang="ts">`,
     `  import { RasterIcon } from "expo-svelte/core";`,
     `  import asset from ${JSON.stringify(assetPath)};`,
     `  let props = $props();`,
-    `  const iconNode = ${JSON.stringify(icon.nodes)};`,
+    `  const iconNode = ${icon.lucideDataExport ? "__iconData.node" : JSON.stringify(icon.nodes)};`,
     `</script>`,
     `<RasterIcon`,
     `  {asset}`,
@@ -1114,6 +1224,7 @@ function loadLucideExportMap(projectRoot: string): ReadonlyMap<string, string> |
     if (!existsSync(file)) continue;
     try {
       const content = readFileSync(file, "utf8");
+      exportRe.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = exportRe.exec(content)) !== null) {
         map.set(m[1], m[2]);
@@ -1129,11 +1240,12 @@ function fallbackLucideSlug(name: string): string | null {
   if (LUCIDE_NON_ICON_EXPORTS.has(name) || !/^[A-Z]/.test(name)) return null;
   let stem = name;
   if (stem.startsWith("Lucide") && stem.length > 6 && /^[A-Z]/.test(stem[6])) stem = stem.slice(6);
-  else if (stem.endsWith("Icon") && stem.length > 4) stem = stem.slice(0, -4);
+  if (stem.endsWith("Icon") && stem.length > 4) stem = stem.slice(0, -4);
   return stem
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-    .replace(/([a-zA-Z])(\d)/g, "$1-$2")
+    .replace(/([a-zA-Z])(\d)/g, (full, a: string, d: string, offset: number, str: string) =>
+      a === "x" && offset > 0 && /\d/.test(str[offset - 1]) ? full : `${a}-${d}`)
     .toLowerCase();
 }
 
@@ -1168,7 +1280,14 @@ export function rewriteLucideBarrelImports(
     const remainingSpecs: string[] = [];
     for (const spec of specifiers) {
       if (spec.type !== "ImportSpecifier") return; // namespace/default import stays untouched
-      if (spec.importKind === "type") continue;
+      if (spec.importKind === "type") {
+        const imported = readKeyName(spec.imported as AstNode | undefined);
+        const localNode = spec.local as AstNode | undefined;
+        const local = localNode && typeof localNode.name === "string" ? localNode.name : null;
+        if (!imported || !local) return;
+        remainingSpecs.push(imported === local ? `type ${local}` : `type ${imported} as ${local}`);
+        continue;
+      }
       const imported = readKeyName(spec.imported as AstNode | undefined);
       const localNode = spec.local as AstNode | undefined;
       const local = localNode && typeof localNode.name === "string" ? localNode.name : null;

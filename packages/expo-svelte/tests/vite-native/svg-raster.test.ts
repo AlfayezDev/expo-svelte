@@ -148,6 +148,50 @@ const iconNode = [["path", { "d": "M20 6 9 17l-5-5" }]];
     expect(extracted).not.toBeNull();
     expect(extracted!.name).toBe("check");
     expect(extracted!.nodes).toEqual([["path", { d: "M20 6 9 17l-5-5" }]]);
+    expect(extracted!.lucideDataExport).toBe(false);
+
+    // `@lucide/svelte` v1.89+ format: `<script module lang="ts">export const __iconData = { name, size, node }</script>` + `<Icon {...props} icon={__iconData} />`
+    const lucideV1Check = `<!--
+@lucide/svelte v1.89.0 - ISC
+-->
+<script module lang="ts">export const __iconData = { "name": "check", "size": 24, "node": [["path", { "d": "M20 6 9 17l-5-5" }]] };
+export const __iconNode = __iconData.node;
+</script>
+<script lang="ts">import Icon from '../Icon.svelte';
+let props = $props();
+</script>
+<Icon {...props} icon={__iconData} />`;
+
+    const extractedV1 = extractStaticMonochromeIcon(lucideV1Check, "/app/node_modules/@lucide/svelte/dist/icons/check.svelte");
+    expect(extractedV1).not.toBeNull();
+    expect(extractedV1!.name).toBe("check");
+    expect(extractedV1!.defaultWidth).toBe(24);
+    expect(extractedV1!.defaultHeight).toBe(24);
+    expect(extractedV1!.viewBox).toEqual([0, 0, 24, 24]);
+    expect(extractedV1!.nodes).toEqual([["path", { d: "M20 6 9 17l-5-5" }]]);
+    expect(extractedV1!.lucideDataExport).toBe(true);
+
+    // `@lucide/svelte` v1 custom size and multi-color rejection
+    const lucideV1CustomSize = `<script module lang="ts">export const __iconData = { "name": "dot", "size": 16, "node": [["circle", { "cx": 8, "cy": 8, "r": 3 }]] };</script>
+<script lang="ts">import Icon from '../Icon.svelte'; let props = $props();</script>
+<Icon {...props} icon={__iconData} />`;
+    const extractedV1Sized = extractStaticMonochromeIcon(lucideV1CustomSize, "/app/node_modules/@lucide/svelte/dist/icons/dot.svelte");
+    expect(extractedV1Sized).not.toBeNull();
+    expect(extractedV1Sized!.viewBox).toEqual([0, 0, 16, 16]);
+    expect(extractedV1Sized!.defaultWidth).toBe(16);
+
+    const lucideV1DualColor = `<script module lang="ts">export const __iconData = { "name": "dual", "size": 24, "node": [["path", { "d": "M20 6 9 17l-5-5", "stroke": "#2563eb" }], ["circle", { "cx": 12, "cy": 12, "r": 4, "fill": "#ef4444" }]] };</script>
+<script lang="ts">import Icon from '../Icon.svelte'; let props = $props();</script>
+<Icon {...props} icon={__iconData} />`;
+    expect(extractStaticMonochromeIcon(lucideV1DualColor, "/app/node_modules/@lucide/svelte/dist/icons/dual.svelte")).toBeNull();
+
+    // `tryRasterizeIconComponent` preserves `<script module>` `__iconData` and `__iconNode` named exports for `@lucide/svelte` v1
+    const v1Cache = join(makeTmpDir(), ".expo-svelte", "cache");
+    const v1Raster = tryRasterizeIconComponent(lucideV1Check, "/app/node_modules/@lucide/svelte/dist/icons/check.svelte", { cacheDir: v1Cache });
+    expect(v1Raster).not.toBeNull();
+    expect(v1Raster!.code).toContain("export const __iconData =");
+    expect(v1Raster!.code).toContain("export const __iconNode = __iconData.node;");
+    expect(existsSync(v1Raster!.assetPath)).toBe(true);
 
     const inlineFilled = `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M5 12h14v2H5z" /></svg>`;
     const extractedInline = extractStaticMonochromeIcon(inlineFilled, "/app/node_modules/my-icons/Check.svelte");
@@ -168,6 +212,11 @@ const iconNode = [["path", { "d": "M20 6 9 17l-5-5", "stroke": "#2563eb" }], ["c
     const dynamicIcon = `<script lang="ts">let { iconNode = [] } = $props();</script>
 <svg viewBox="0 0 24 24">{#each iconNode as [tag, attrs]}<svelte:element this={tag} {...attrs} />{/each}</svg>`;
     expect(extractStaticMonochromeIcon(dynamicIcon, "/app/node_modules/@lucide/svelte/dist/Icon.svelte")).toBeNull();
+
+    // Reject percentage geometry, non-numeric opacity, and unsupported SVG presentation attributes (`stroke-dasharray`, `clip-path`).
+    expect(extractStaticMonochromeIcon(`<svg viewBox="0 0 24 24"><circle cx="50%" cy="50%" r="40%" /></svg>`, "/app/node_modules/my-icons/Pct.svelte")).toBeNull();
+    expect(extractStaticMonochromeIcon(`<svg viewBox="0 0 24 24"><path d="M2 12h20" stroke-dasharray="2 2" /></svg>`, "/app/node_modules/my-icons/Dash.svelte")).toBeNull();
+    expect(extractStaticMonochromeIcon(`<svg viewBox="0 0 24 24"><path d="M2 12h20" opacity="50%" /></svg>`, "/app/node_modules/my-icons/BadOp.svelte")).toBeNull();
 
     // Reject gradient SVG
     const gradientSvg = `<svg viewBox="0 0 24 24"><defs><linearGradient id="g"><stop offset="0" stop-color="#000" /></linearGradient></defs><rect x="2" y="2" width="20" height="20" fill="url(#g)" /></svg>`;
@@ -205,21 +254,32 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     expect(discovered!.height).toBe(24);
   });
 
-  test("rewrites @lucide/svelte barrel imports into direct subpath imports while keeping non-icon exports untouched", () => {
+  test("rewrites @lucide/svelte barrel imports into direct subpath imports while keeping non-icon and inline type exports untouched", () => {
     const repoRoot = resolve(import.meta.dirname, "../../../..");
-    const code = [
-      `import { Check, ChevronRight as CR, LucideMail, Icon, setLucideContext } from "@lucide/svelte";`,
+    const tsCode = [
+      `import { Check, ChevronRight as CR, LucideMail, Icon, setLucideContext, type IconProps } from "@lucide/svelte";`,
       `import { AArrowDown } from "@lucide/svelte/icons";`,
       `export const used = [Check, CR, LucideMail, Icon, setLucideContext, AArrowDown];`,
+      `export type T = IconProps;`,
     ].join("\n");
 
-    const rewritten = rewriteLucideBarrelImports(code, "/app/src/Screen.svelte.js", repoRoot);
-    expect(rewritten).not.toBeNull();
-    expect(rewritten!).toContain('import Check from "@lucide/svelte/icons/check";');
-    expect(rewritten!).toContain('import CR from "@lucide/svelte/icons/chevron-right";');
-    expect(rewritten!).toContain('import LucideMail from "@lucide/svelte/icons/mail";');
-    expect(rewritten!).toContain('import AArrowDown from "@lucide/svelte/icons/a-arrow-down";');
-    expect(rewritten!).toContain('import { Icon, setLucideContext } from "@lucide/svelte";');
+    const rewrittenTs = rewriteLucideBarrelImports(tsCode, "/app/src/Screen.ts", repoRoot);
+    expect(rewrittenTs).not.toBeNull();
+    expect(rewrittenTs!).toContain('import Check from "@lucide/svelte/icons/check";');
+    expect(rewrittenTs!).toContain('import CR from "@lucide/svelte/icons/chevron-right";');
+    expect(rewrittenTs!).toContain('import LucideMail from "@lucide/svelte/icons/mail";');
+    expect(rewrittenTs!).toContain('import AArrowDown from "@lucide/svelte/icons/a-arrow-down";');
+    expect(rewrittenTs!).toContain('import { Icon, setLucideContext, type IconProps } from "@lucide/svelte";');
+
+    const jsCode = [
+      `import { Check, ChevronRight as CR, Icon } from "@lucide/svelte";`,
+      `export const used = [Check, CR, Icon];`,
+    ].join("\n");
+    const rewrittenJs = rewriteLucideBarrelImports(jsCode, "/app/src/Screen.svelte.js", repoRoot);
+    expect(rewrittenJs).not.toBeNull();
+    expect(rewrittenJs!).toContain('import Check from "@lucide/svelte/icons/check";');
+    expect(rewrittenJs!).toContain('import CR from "@lucide/svelte/icons/chevron-right";');
+    expect(rewrittenJs!).toContain('import { Icon } from "@lucide/svelte";');
   });
 
   test("mounts RasterIcon via <RCTImageView tintColor> with zero RNSVG views, inherits currentColor + size + rtl:rotate-180, and falls back to RNSVG on custom strokeWidth/fill", async () => {

@@ -30,6 +30,7 @@ interface Props {
     strokeLinejoin?: string;
     "stroke-linejoin"?: string;
     absoluteStrokeWidth?: boolean;
+    nonScalingStroke?: boolean;
     class?: ClassValue;
     style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;

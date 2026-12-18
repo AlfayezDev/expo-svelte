@@ -10,7 +10,7 @@ import {
 import {
   exportNative,
   syncNative
-} from "./chunks/chunk-EPH7QVK2.js";
+} from "./chunks/chunk-S5EPHNIX.js";
 import "./chunks/chunk-N4LYWA6A.js";
 import {
   assertCustomRenderer

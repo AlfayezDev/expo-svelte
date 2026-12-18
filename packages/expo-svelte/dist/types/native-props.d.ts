@@ -4,10 +4,12 @@
  */
 export declare function createNativeProps(): (attributes: object) => Record<string, unknown>;
 /**
- * The React Native props of a host element: the legacy `nativeProps` object overlaid with every other attribute
- * (Svelte internals, `class`, `id`, `data-*` and `children` are not React Native props; the style of `class` comes as `nativeClass`).
- * `ref` stays in the result for the host to peel off. Svelte stringifies a `style` attribute on every element,
- * so a string `style` is dropped and `nativeStyle` carries a style object for the lowering preprocessor. The markers of a lowered HTML element (`nativeHtml`, `nativeForm`, `lower-html.ts`)
- * are the host's and the renderer's to read, and `nativeBase` is a style under the element's class and style (the default of an `hr`).
+ * The React Native props of a host element: the legacy `nativeProps` object overlaid with every other attribute.
+ * Svelte internals, `class`, `id`, `children`, and `data-*` are omitted, except `data-testid` which forwards to native
+ * `testID` when no explicit `testID` is set. `ref` stays in the result for the host to peel off (callback or boxed
+ * object ref). Svelte stringifies a `style` attribute on every element, so a string `style` is dropped and
+ * `nativeStyle` (or `nativeUiStyle` for UI-thread drive bindings) carries the style object. Host markers
+ * (`nativeHtml`, `nativeRasterIcon`, `nativeForm`, `nativeButton`, `nativeUiDrive`) stay on the node for the host and
+ * renderer to read, `nativeClass` carries compiled class styles, and `nativeBase` carries element defaults (e.g. `hr`).
  */
 export declare function mergeHostProps(attributes: Readonly<Record<string, unknown>>): Record<string, unknown>;

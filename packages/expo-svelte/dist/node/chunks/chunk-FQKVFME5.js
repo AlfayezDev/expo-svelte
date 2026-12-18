@@ -8,7 +8,7 @@ import {
   patchCopyPropsForHermes,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-DYRYFWCG.js";
+} from "./chunk-PYWWIHPG.js";
 import {
   platformExtensions
 } from "./chunk-BPAS5ZQT.js";

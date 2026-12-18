@@ -69,6 +69,7 @@
     strokeLinejoin?: string;
     "stroke-linejoin"?: string;
     absoluteStrokeWidth?: boolean;
+    nonScalingStroke?: boolean;
     class?: ClassValue;
     style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;
@@ -104,6 +105,7 @@
     strokeLinejoin,
     "stroke-linejoin": strokeLinejoinAttr,
     absoluteStrokeWidth = false,
+    nonScalingStroke = false,
     class: cls,
     style,
     onclick,
@@ -133,7 +135,7 @@
   });
 
   const needsSvgFallback = $derived.by(() => {
-    if (children !== undefined || animatedProps !== undefined || ref !== undefined) return true;
+    if (children !== undefined || animatedProps !== undefined || ref !== undefined || nonScalingStroke) return true;
     if (Math.abs(effectiveStrokeWidth - defaultStrokeWidth) > 1e-4) return true;
     const cap = strokeLinecap ?? strokeLinecapAttr;
     if (cap !== undefined && cap !== defaultStrokeLinecap) return true;
