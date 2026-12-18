@@ -1,6 +1,7 @@
 package expo.modules.svelteengine.views
 
 import expo.modules.svelteengine.A11y
+import expo.modules.svelteengine.FilterStyle
 
 import android.view.View
 import android.view.ViewGroup

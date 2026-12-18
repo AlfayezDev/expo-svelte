@@ -74,8 +74,8 @@ object StartupChrome {
     val view = overlayRef?.get()
     overlayRef = null
     if (view == null) return
-    val remove = { (view.parent as? ViewGroup)?.removeView(view) }
-    if (Looper.myLooper() == Looper.getMainLooper()) remove() else mainHandler.post(remove)
+    val remove = Runnable { (view.parent as? ViewGroup)?.removeView(view) }
+    if (Looper.myLooper() == Looper.getMainLooper()) remove.run() else mainHandler.post(remove)
   }
 
   /** Builds a zero-touch, accessibility-hidden, safe-area-aware native shell view matching the last settled chrome. */
