@@ -4,6 +4,13 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.23 - 2026-12-18
+
+### Fixed
+
+- **iOS `ScrollDrive` late-mount retry & multi-window view lookup (#174).** Replaced one-shot hold-only retry in `SvelteScrollDriveModule.swift` with a coalesced, generation-guarded, bounded retry schedule (`SvelteScrollDriveRules.mountRetryDelaysSec`) for both `scrollDrive` bindings and `setViewportHold`, running initial `evaluate` once `scrollTag` and all driven `targetTag` views mount (including pushed `<Screen>` transitions), re-attaching KVO if a `UIScrollView` instance is replaced, and cancelling pending retries on `unbind`/`clear`. Updated `SvelteVisualApplier.findView(tag:)` to fall back to non-key scene windows for presented sheets/modals.
+- **53 cross-layer runtime, native Kotlin, and C++20 bugs resolved via 3-layer DST (VOPR).** Hardened Fabric/Responder/Router/Portal/List/Vsync/Push/WebSocket/Updates/IDB runtime invariants, Kotlin OTA/TransactionOrder/Wire/Anim/WebSocket/Push edge cases, and C++20 `AnimatedBridge`/`ForeignSplit`/Nav parity under ASan+UBSan.
+
 ## 0.4.0-rc.21 - 2026-12-18
 
 ### Fixed

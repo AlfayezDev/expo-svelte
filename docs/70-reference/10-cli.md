@@ -93,7 +93,7 @@ vendored packages
   pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and the bundler stubs them
 
 build integration
-  pass  expo-svelte 0.4.0-rc.21 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.23 is a dependency of the app
   pass  vite.config.ts uses expoSvelte (Vite 8 native bundler)
   pass  app.json lists the expo-svelte plugin
   pass  android/app/src/main/AndroidManifest.xml has Tier 3 adaptive configChanges flags
