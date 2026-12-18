@@ -17,6 +17,8 @@
 -keep class expo.modules.svelteengine.TextLayouts {
   public static float[] measureDirect(...);
   public static long measureDirectSingle(...);
+  public static void clearDirectPreparedBatch();
+  public static java.lang.Object[] takeDirectPreparedBatch(int[]);
 }
 -keep class expo.modules.svelteengine.MountingManager {
   public void onTransaction(int, int[], java.lang.String[], java.lang.Object[]);

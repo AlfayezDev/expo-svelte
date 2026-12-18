@@ -344,6 +344,28 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect(st.ktLive).toBe(st.cppLive);
 			expect(st.ktViews).toBe(st.cppLive);
 
+			// Regression check: unlinking children MUST emit OP_DELETE so Kotlin ViewPool recycles views & live counts return to baseline!
+			const ephemeral = el('native-view', { style: { width: 40, height: 40, backgroundColor: '#112233' } });
+			appendChild(root, ephemeral);
+			host.onInvalidate(root, 'children');
+			host.flushAll();
+			const afterAdd = await transport.drainToNative(c, k, host, 1);
+			expect(afterAdd.cppLive).toBe(st.cppLive + 1);
+			expect(afterAdd.ktViews).toBe(st.ktViews + 1);
+
+			if (ephemeral.previousSibling) ephemeral.previousSibling.nextSibling = ephemeral.nextSibling;
+			if (ephemeral.nextSibling) ephemeral.nextSibling.previousSibling = ephemeral.previousSibling;
+			if (root.firstChild === ephemeral) root.firstChild = ephemeral.nextSibling;
+			if (root.lastChild === ephemeral) root.lastChild = ephemeral.previousSibling;
+			ephemeral.parent = null;
+			ephemeral.previousSibling = null;
+			ephemeral.nextSibling = null;
+			host.onInvalidate(root, 'children');
+			host.flushAll();
+			const afterDel = await transport.drainToNative(c, k, host, 1);
+			expect(afterDel.cppLive).toBe(st.cppLive);
+			expect(afterDel.ktViews).toBe(st.ktViews);
+
 			// Teardown surface -> prove ZERO Yoga/View/SlotAllocator leaks!
 			host.stopSurface(1);
 			await k.send('STOP_SURF 1');

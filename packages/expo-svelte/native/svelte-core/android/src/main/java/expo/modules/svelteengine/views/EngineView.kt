@@ -79,6 +79,9 @@ class NodeState {
   var viewFlags = 0
 
   var drawable: GradientDrawable? = null
+  /** Last color and uniform corner radius actually written into [drawable]; persists across [reset] for pool reuse. */
+  var drawableBg = 0
+  var drawableRadius = 0f
   var bg = 0
   val radii = FloatArray(4)
   val border = FloatArray(4)

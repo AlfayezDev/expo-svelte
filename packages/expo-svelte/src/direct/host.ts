@@ -7,7 +7,7 @@
  */
 
 import { navLayoutStyle, normalizeNavSpec } from "../nav-spec.ts";
-import { mergeHostProps } from "../native-props.ts";
+import { mergeHostProps, peekMergedHostProps } from "../native-props.ts";
 import type { Invalidation, NativeNode } from "../renderer.ts";
 import {
   detectFirstStrongDir,
@@ -182,6 +182,9 @@ const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-expo-view": Kind.Foreign,
 };
 
+const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
+const EMPTY_CLAMP: { clampLines?: number; clampMode?: string } = Object.freeze({});
+
 const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 1, right: 2, center: 3, justify: 4 };
 const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { head: 1, middle: 2, tail: 3, clip: 4 };
 const RESIZE_MODE_CODE: Readonly<Record<string, number>> = { cover: 0, contain: 1, stretch: 2, repeat: 3, center: 4 };
@@ -244,6 +247,8 @@ export class DirectHost {
   readonly atomPool = new DirectStyleAtomPool();
 
   private readonly surfaces = new Map<number, SurfaceRecord>();
+  private readonly surfaceByRoot = new Map<NativeNode, SurfaceRecord>();
+  private singleSurface: SurfaceRecord | null = null;
   private readonly nodeMap = new WeakMap<NativeNode, NodeRecord>();
   private readonly recordByTag = new Map<number, NodeRecord>();
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
@@ -251,6 +256,7 @@ export class DirectHost {
   private readonly layoutNodes = new Set<NodeRecord>();
   private readonly seenStyleRefs = new WeakSet<StyleObject>();
   private readonly autoAtomByStyleRef = new WeakMap<StyleObject, number>();
+  private clampNodeCount = 0;
 
   private txSeq = 1;
   private flushScheduled = false;
@@ -314,6 +320,8 @@ export class DirectHost {
       nodes: new Set(),
     };
     this.surfaces.set(surfaceId, surf);
+    this.surfaceByRoot.set(rootNode, surf);
+    this.singleSurface = this.surfaces.size === 1 ? surf : null;
     this.flushSurface(surfaceId);
   }
 
@@ -363,6 +371,9 @@ export class DirectHost {
         this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
         rec.scrollContent = null;
       }
+      if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
+        if (this.clampNodeCount > 0) this.clampNodeCount--;
+      }
       this.layoutNodes.delete(rec);
       this.resizeNodes.delete(rec);
       this.recordByTag.delete(rec.tag);
@@ -371,6 +382,8 @@ export class DirectHost {
     }
     surf.nodes.clear();
     this.surfaces.delete(surfaceId);
+    this.surfaceByRoot.delete(surf.rootNode);
+    this.singleSurface = this.surfaces.size === 1 ? (this.surfaces.values().next().value ?? null) : null;
 
     this.writer.reset();
     this.writer.destroySurface(surfaceId);
@@ -382,26 +395,34 @@ export class DirectHost {
 
   /** Receives Svelte renderer invalidations (`setInvalidationSink`). */
   onInvalidate(node: NativeNode, reason: Invalidation): void {
-    const surf = this.findSurfaceForNode(node);
-    if (!surf) return;
     const rec = this.nodeMap.get(node);
     if (rec) {
+      const surf = this.surfaces.get(rec.surfaceId);
+      if (!surf) return;
       if (reason === "props" || reason === "animation") rec.propsDirty = true;
       if (reason === "children") rec.childrenDirty = true;
       if (reason === "text") rec.textDirty = true;
       this.markAncestorsSubtreeDirty(node);
-    } else {
-      // Text node or transparent `native-slot` changed: dirty the nearest native ancestor!
-      const anc = this.nearestNativeRecord(node.parent);
-      if (anc) {
-        if (anc.kind === Kind.Text) anc.textDirty = true;
-        else anc.childrenDirty = true;
-        this.markAncestorsSubtreeDirty(anc.node);
-      } else {
-        const rootRec = this.nodeMap.get(surf.rootNode);
-        if (rootRec) rootRec.childrenDirty = true;
-      }
+      surf.dirty = true;
+      this.scheduleFlush();
+      return;
     }
+    // Unmounted/text/transparent node: resolve nearest mounted ancestor first (O(depth) with 0 Map iterators).
+    const anc = this.nearestNativeRecord(node.parent);
+    if (anc) {
+      const surf = this.surfaces.get(anc.surfaceId);
+      if (!surf) return;
+      if (anc.kind === Kind.Text) anc.textDirty = true;
+      else anc.childrenDirty = true;
+      this.markAncestorsSubtreeDirty(anc.node);
+      surf.dirty = true;
+      this.scheduleFlush();
+      return;
+    }
+    const surf = this.findSurfaceForNode(node);
+    if (!surf) return;
+    const rootRec = this.nodeMap.get(surf.rootNode);
+    if (rootRec) rootRec.childrenDirty = true;
     surf.dirty = true;
     this.scheduleFlush();
   }
@@ -730,6 +751,11 @@ export class DirectHost {
       this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
       rec.scrollContent = null;
     }
+    if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
+      if (this.clampNodeCount > 0) this.clampNodeCount--;
+      rec.clampLines = undefined;
+      rec.clampMode = undefined;
+    }
     this.writer.deleteNode(rec.tag, rec.gen);
     this.layoutNodes.delete(rec);
     this.resizeNodes.delete(rec);
@@ -748,12 +774,13 @@ export class DirectHost {
   }
 
   private findSurfaceForNode(node: NativeNode): SurfaceRecord | null {
+    if (this.surfaces.size === 0) return null;
+    // MUST walk `parent` links (never shortcut via `nodeMap`) so unlinked nodes return `null` and trigger `teardownSubtree`!
     let top: NativeNode = node;
     while (top.parent) top = top.parent;
-    for (const surf of this.surfaces.values()) {
-      if (surf.rootNode === top) return surf;
-    }
-    return null;
+    const single = this.singleSurface;
+    if (single !== null) return single.rootNode === top ? single : null;
+    return this.surfaceByRoot.get(top) ?? null;
   }
 
   private nearestNativeRecord(node: NativeNode | null): NodeRecord | null {
@@ -779,6 +806,7 @@ export class DirectHost {
 
   /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode` (fixes `host.ts:1057`). */
   private inheritedClampAbove(node: NativeNode): { clampLines?: number; clampMode?: string } {
+    if (this.clampNodeCount === 0) return {};
     let cur = node.parent;
     while (cur) {
       if (isTransparentNode(cur)) {
@@ -878,9 +906,9 @@ export class DirectHost {
     rec.lastBaseInherited = inherited;
     rec.subtreeDirty = false;
 
-    // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides).
-    const attrs = isFragmentSurfaceRoot ? {} : mergeHostProps(node.peekProps());
-    const navSpec = isFragmentSurfaceRoot ? null : normalizeNavSpec(node.name, attrs);
+    // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides, zero-copy when only `nativeProps`).
+    const attrs = isFragmentSurfaceRoot ? EMPTY_ATTRS : peekMergedHostProps(node.peekProps());
+    const navSpec = !isFragmentSurfaceRoot && NAV_TAG_NAMES.has(node.name) ? normalizeNavSpec(node.name, attrs) : null;
     const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
     // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
@@ -950,10 +978,15 @@ export class DirectHost {
       style = mutableStyle;
     }
 
+    const hadClamp = rec.clampLines !== undefined || rec.clampMode !== undefined;
     const styleLines = typeof style.numberOfLines === "number" && style.numberOfLines > 0 ? style.numberOfLines : undefined;
     const styleEllipsize = typeof style.ellipsizeMode === "string" ? style.ellipsizeMode : undefined;
     rec.clampLines = styleLines ?? (typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0 ? attrs.numberOfLines : undefined);
     rec.clampMode = styleEllipsize ?? (typeof attrs.ellipsizeMode === "string" ? attrs.ellipsizeMode : undefined);
+    const hasClampNow = rec.clampLines !== undefined || rec.clampMode !== undefined;
+    if (hasClampNow !== hadClamp) {
+      this.clampNodeCount += hasClampNow ? 1 : -1;
+    }
 
     // Track `onLayout` subscription in O(1) — Svelte 5 registers `<View onLayout={fn}>` under `"Layout"` (capital L)!
     const hasLayout =
@@ -998,8 +1031,7 @@ export class DirectHost {
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
     if (rec.kind === Kind.Text) {
       if (rec.textDirty || inheritedChanged || !rec.committedOnCore) {
-        const spec = this.buildParagraphSpec(rec, node, attrs, style, nextInherited);
-        this.writer.setTextFragments(rec.tag, spec);
+        this.emitTextFragments(rec, node, attrs, style, nextInherited);
         rec.textDirty = false;
       }
       return rec;
@@ -1252,6 +1284,68 @@ export class DirectHost {
     };
   }
 
+  private emitTextFragments(
+    rec: NodeRecord,
+    node: NativeNode,
+    attrs: Readonly<Record<string, unknown>>,
+    style: StyleObject,
+    inherited: TextInheritedStyle,
+  ): void {
+    // Zero-allocation fast path for 99% of mobile `<Text>` nodes: single direct non-empty text child.
+    const first = node.firstChild;
+    if (first && first.kind === "text" && first.nextSibling === null) {
+      const rawText = first.textValue;
+      if (rawText.length > 0) {
+        const aboveClamp = this.clampNodeCount > 0 ? this.inheritedClampAbove(node) : EMPTY_CLAMP;
+        const maxLines =
+          typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
+            ? attrs.numberOfLines | 0
+            : (rec.clampLines ?? aboveClamp.clampLines ?? 0);
+        const ellipsizeRaw =
+          typeof attrs.ellipsizeMode === "string"
+            ? attrs.ellipsizeMode
+            : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
+        const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 3) : 0;
+        const declaredDir = normalizeHtmlDir(attrs.dir) ?? inherited.dir;
+        const resolvedDir: "ltr" | "rtl" =
+          declaredDir === "auto" ? (detectFirstStrongDir(rawText) ?? "ltr") : (declaredDir ?? "ltr");
+        let textOut = rawText;
+        if (declaredDir !== undefined) {
+          const prefix = paragraphBidiPrefix(rawText, resolvedDir);
+          if (prefix) textOut = `${prefix}${rawText}`;
+        }
+        const align = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0;
+        const fam = inherited.fontFamily ? resolveFontFamilyForText(inherited.fontFamily, textOut) : undefined;
+        this.writer.setTextSingleFragment(
+          rec.tag,
+          align,
+          maxLines,
+          ellipsize,
+          style.includeFontPadding !== false,
+          attrs.adjustsFontSizeToFit === true,
+          typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
+          resolvedDir === "rtl" ? 1 : 0,
+          textOut,
+          inherited.fontSizeDp,
+          inherited.color,
+          inherited.fontWeight,
+          inherited.italic,
+          fam,
+          inherited.letterSpacingDp,
+          inherited.lineHeightDp,
+          inherited.allowFontScaling,
+          inherited.maxFontSizeMultiplier,
+          inherited.textFlags,
+          inherited.textTransform,
+          rec.tag,
+        );
+        return;
+      }
+    }
+    const spec = this.buildParagraphSpec(rec, node, attrs, style, inherited);
+    this.writer.setTextFragments(rec.tag, spec);
+  }
+
   private buildParagraphSpec(
     rec: NodeRecord,
     node: NativeNode,
@@ -1338,7 +1432,7 @@ export class DirectHost {
       } else if (isTransparentNode(ch)) {
         this.collectTextFragments(ch, paragraphTag, inherited, nestedSpan, out);
       } else if (ch.kind === "element" && ch.name === "native-text") {
-        const attrs = mergeHostProps(ch.peekProps());
+        const attrs = peekMergedHostProps(ch.peekProps());
         const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
         const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
         const isLink = typeof attrs.href === "string" || typeof attrs.onPress === "function" || ch.listeners.has("press");
@@ -1569,22 +1663,39 @@ export class DirectHost {
   }
 
   private notifyLayoutHandlers(surfaceId: number): void {
-    if (this.layoutNodes.size === 0) return;
-    const readFrame = this.ctx.transport.getLayoutFrame
-      ? (tag: number) => this.ctx.transport.getLayoutFrame!(tag)
-      : (tag: number) => this.ctx.transport.getBoundingClientRect(tag, false);
-    for (const rec of [...this.layoutNodes]) {
-      if (rec.surfaceId !== surfaceId) continue;
-      const rect = readFrame(rec.tag);
-      if (!rect) continue;
+    const count = this.layoutNodes.size;
+    if (count === 0) return;
+    const getFrame = this.ctx.transport.getLayoutFrame;
+    const dispatchOne = (rec: NodeRecord): void => {
+      if (rec.surfaceId !== surfaceId) return;
+      const rect = getFrame ? getFrame(rec.tag) : this.ctx.transport.getBoundingClientRect(rec.tag, false);
+      if (!rect) return;
       const prev = rec.lastLayoutRect;
       if (prev && prev.x === rect.x && prev.y === rect.y && prev.width === rect.width && prev.height === rect.height) {
-        continue;
+        return;
       }
       rec.lastLayoutRect = rect;
-      this.dispatchNativeEvent(rec.tag, "onLayout", {
-        layout: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      });
+      const node = rec.node;
+      const eventObj = { nativeEvent: { layout: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }, target: node, currentTarget: node };
+      const attrs = peekMergedHostProps(node.peekProps());
+      if (typeof attrs.onLayout === "function") {
+        (attrs.onLayout as (e: unknown) => void)(eventObj);
+      } else if (node.listeners.has("Layout")) {
+        node.dispatcher("Layout")(eventObj);
+      } else if (node.listeners.has("layout")) {
+        node.dispatcher("layout")(eventObj);
+      }
+    };
+    if (count === 1) {
+      for (const rec of this.layoutNodes) dispatchOne(rec);
+      return;
+    }
+    const list: NodeRecord[] = [];
+    for (const rec of this.layoutNodes) {
+      if (rec.surfaceId === surfaceId) list.push(rec);
+    }
+    for (let i = 0; i < list.length; i++) {
+      dispatchOne(list[i]!);
     }
   }
 

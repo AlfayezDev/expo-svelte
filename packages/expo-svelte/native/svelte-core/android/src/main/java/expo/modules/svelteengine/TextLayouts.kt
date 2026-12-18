@@ -45,6 +45,7 @@ object TextLayouts {
   private val typefaceLock = Any()
   private val typefaceCache = HashMap<String, Typeface>()
   @Volatile private var fonts = FontSnapshot(null, emptySet(), emptyMap())
+  @Volatile private var initializedAssets: AssetManager? = null
 
   private fun splitCamelName(compact: String): String {
     val out = StringBuilder(compact.length + 4)
@@ -64,6 +65,11 @@ object TextLayouts {
   }
 
   fun init(assetManager: AssetManager) {
+    if (initializedAssets === assetManager) return
+    synchronized(typefaceLock) {
+      if (initializedAssets === assetManager) return
+      initializedAssets = assetManager
+    }
     val loaded = HashMap<String, Typeface>()
     val roots = HashSet<String>()
     try {
@@ -311,9 +317,53 @@ object TextLayouts {
     }
   }
 
-  /** The prepared layout of the spec when React Native built one; drawn as is with its own vertical offset. */
-  private fun prepared(spec: TextSpec): BuiltText? {
+  /**
+   * Pre-built Direct Engine text layout transferred directly from JS-thread Yoga measurement to UI-thread
+   * `EngineText.rebuild()` via Record 22 (`objects[]`), eliminating duplicate `StaticLayout` builds and
+   * `TextLayouts.cache` hash/lock overhead while validating exact width compatibility on resize.
+   */
+  private class DirectPrepared(
+    val built: BuiltText,
+    val expectedWidth: Int,
+    val minWidth: Int,
+    val singleLineLeftLtr: Boolean,
+  ) {
+    fun matches(width: Int, spec: TextSpec): Boolean {
+      if (spec.vAlign != 0 || spec.fit) return false
+      if (width == expectedWidth) return true
+      return singleLineLeftLtr && width >= minWidth
+    }
+  }
+
+  private val directPreparedLock = Any()
+  private val directBatchPrepared = ArrayList<DirectPrepared?>(64)
+
+  @DoNotStrip
+  @JvmStatic
+  fun clearDirectPreparedBatch() {
+    synchronized(directPreparedLock) {
+      directBatchPrepared.clear()
+    }
+  }
+
+  @DoNotStrip
+  @JvmStatic
+  fun takeDirectPreparedBatch(handles: IntArray): Array<Any?> {
+    synchronized(directPreparedLock) {
+      val size = directBatchPrepared.size
+      val out = Array<Any?>(handles.size) { i ->
+        val h = handles[i]
+        if (h >= 0 && h < size) directBatchPrepared[h] else null
+      }
+      directBatchPrepared.clear()
+      return out
+    }
+  }
+
+  /** The prepared layout of the spec when React Native or Direct Engine built one; drawn as is with its own vertical offset. */
+  private fun prepared(spec: TextSpec, width: Int): BuiltText? {
     val o = spec.prepared ?: return null
+    if (o is DirectPrepared) return if (o.matches(width, spec)) o.built else null
     val l = Prepared.layout(o) ?: return null
     return BuiltText(l, Prepared.verticalOffset(o))
   }
@@ -443,7 +493,7 @@ object TextLayouts {
    * is immutable once built and drawn from the main thread only, so views share cached ones.
    */
   fun build(spec: TextSpec, width: Int, height: Int, density: Float = Resources.getSystem().displayMetrics.density): BuiltText? {
-    prepared(spec)?.let { return it }
+    prepared(spec, width)?.let { return it }
     val frags = spec.fragments ?: return null
     if (frags.isEmpty() || width <= 0) return null
     val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, width, height, density) }
@@ -587,6 +637,7 @@ object TextLayouts {
     heightPx: Float,
     heightMode: Int,
     density: Float,
+    batchHandle: Int,
   ): Long {
     if (text.isEmpty()) return 0L
     val safeDensity = if (density.isFinite() && density > 0f) density else 1f
@@ -638,6 +689,25 @@ object TextLayouts {
       1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
       2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
       else -> rawH
+    }
+    val minW = ceil(maxLineW).toInt()
+    val singleLineLeftLtr = layout.lineCount == 1 && align == 0 && !rtl && maxLines == 0 && vAlign == 0 && !fit
+    if (singleLineLeftLtr && constrainedWidth) {
+      // Yoga pixel-rounds frames (`round(x+w) - round(x)`), which can be 1px narrower than `ceil(widthPx)`.
+      // Cache under the rounded width too so C++ `singleCache_` hits still hit `TextLayouts.cache` on draw.
+      val roundedW = widthPx.roundToInt()
+      if (roundedW > 0 && roundedW != availWidthPx && roundedW >= minW) {
+        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
+        val present = synchronized(cacheLock) { cache.containsKey(probe) }
+        if (!present) store(probe.snapshot(), built)
+      }
+    }
+    if (batchHandle >= 0 && vAlign == 0 && !fit) {
+      val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
+      synchronized(directPreparedLock) {
+        while (directBatchPrepared.size <= batchHandle) directBatchPrepared.add(null)
+        directBatchPrepared[batchHandle] = entry
+      }
     }
     val wBits = (measuredW / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
     val hBits = (measuredH / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL

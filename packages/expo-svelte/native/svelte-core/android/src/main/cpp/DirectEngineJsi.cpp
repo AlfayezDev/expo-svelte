@@ -43,6 +43,40 @@ struct JTextLayouts : jni::JavaClass<JTextLayouts> {
 // with a 256-slot C++ direct-mapped cache eliminating duplicate Yoga flex double-measurement JNI calls.
 class AndroidHostMeasurer final : public HostMeasurer {
  public:
+  void beginBatch() noexcept {
+    nextPreparedHandle_ = 0;
+    hasPrepared_ = false;
+  }
+
+  bool hasPrepared() const noexcept { return hasPrepared_; }
+
+  void clearPreparedOnKotlin() noexcept {
+    if (!hasPrepared_) return;
+    hasPrepared_ = false;
+    nextPreparedHandle_ = 0;
+    try {
+      static const auto cls = JTextLayouts::javaClassStatic();
+      static const auto clearFn = cls->getStaticMethod<void()>("clearDirectPreparedBatch");
+      clearFn(cls);
+    } catch (...) {
+    }
+  }
+
+  jni::local_ref<jni::JArrayClass<jni::JObject>> takePreparedOnKotlin(const std::vector<int32_t> &handles) {
+    hasPrepared_ = false;
+    nextPreparedHandle_ = 0;
+    if (handles.empty()) {
+      clearPreparedOnKotlin();
+      return jni::JArrayClass<jni::JObject>::newArray(0);
+    }
+    static const auto cls = JTextLayouts::javaClassStatic();
+    static const auto takeFn = cls->getStaticMethod<
+        jni::JArrayClass<jni::JObject>(jni::alias_ref<jintArray>)>("takeDirectPreparedBatch");
+    auto jHandles = jni::JArrayInt::newArray(handles.size());
+    jHandles->setRegion(0, handles.size(), handles.data());
+    return takeFn(cls, jHandles);
+  }
+
   MeasureResult measureText(
       const ParagraphSpec &spec,
       float widthDp,
@@ -120,7 +154,13 @@ class AndroidHostMeasurer final : public HostMeasurer {
             jint,
             jfloat,
             jint,
-            jfloat)>("measureDirectSingle");
+            jfloat,
+            jint)>("measureDirectSingle");
+
+        const int32_t batchHandle = (spec.textAlignVertical == 0 && !spec.adjustsFontSizeToFit)
+            ? nextPreparedHandle_++
+            : -1;
+        if (batchHandle >= 0) hasPrepared_ = true;
 
         auto jText = jni::make_jstring(f.text);
         auto jFam = f.fontFamily.empty() ? jni::local_ref<jni::JString>{} : jni::make_jstring(f.fontFamily);
@@ -150,7 +190,8 @@ class AndroidHostMeasurer final : public HostMeasurer {
             static_cast<jint>(widthMode),
             heightPx,
             static_cast<jint>(heightMode),
-            safeDensity);
+            safeDensity,
+            batchHandle);
         const uint32_t wBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) >> 32);
         const uint32_t hBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) & 0xFFFFFFFFULL);
         float outW = 0.f;
@@ -173,7 +214,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
         slot.fontFamily = f.fontFamily;
         slot.outW = outW;
         slot.outH = outH;
-        return {outW, outH, -1};
+        return {outW, outH, batchHandle};
       } catch (const std::exception &ex) {
         __android_log_print(ANDROID_LOG_WARN, kDirectTag, "measureDirectSingle JNI fallback: %s", ex.what());
         return fallback_.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, fontScale, rtl);
@@ -402,6 +443,8 @@ class AndroidHostMeasurer final : public HostMeasurer {
   SingleCacheEntry singleCache_[kSingleCacheSize]{};
   float cachedDensity_ = -1.f;
   float cachedFontScale_ = -1.f;
+  int32_t nextPreparedHandle_ = 0;
+  bool hasPrepared_ = false;
   DeterministicHostMeasurer fallback_{};
 };
 
@@ -500,7 +543,15 @@ void submitOutBatchToKotlin(const jni::global_ref<JMountingManager::javaobject> 
     jStrings->setElement(i, *jni::make_jstring(batch.strings[i]));
   }
 
-  auto jObjects = jni::JArrayClass<jni::JObject>::newArray(0);
+  jni::local_ref<jni::JArrayClass<jni::JObject>> jObjects;
+  if (batch.preparedObjects.empty()) {
+    if (androidMeasurerSingleton().hasPrepared()) {
+      androidMeasurerSingleton().clearPreparedOnKotlin();
+    }
+    jObjects = jni::JArrayClass<jni::JObject>::newArray(0);
+  } else {
+    jObjects = androidMeasurerSingleton().takePreparedOnKotlin(batch.preparedObjects);
+  }
   onTx(mgr, batch.surfaceId, jOps, jStrings, jObjects);
 }
 
@@ -616,6 +667,7 @@ class DirectEngineHostObject final : public jsi::HostObject {
               }
 
               scratchOutBatch_.clear();
+              androidMeasurerSingleton().beginBatch();
               const CoreStatus st = core_.execCommands(
                   cmdPtr, cmdCount,
                   scratchStrings_.data(), static_cast<uint32_t>(scratchStrings_.size()),
@@ -624,6 +676,8 @@ class DirectEngineHostObject final : public jsi::HostObject {
               auto mgr = currentMountingManager();
               if (st == CoreStatus::Ok && !scratchOutBatch_.ops.empty()) {
                 submitOutBatchToKotlin(mgr, scratchOutBatch_);
+              } else if (androidMeasurerSingleton().hasPrepared()) {
+                androidMeasurerSingleton().clearPreparedOnKotlin();
               }
 
               // Drain Kotlin-confirmed deleted/exited slots ONLY when pending reclaims exist (0 JNI cost on mount/update!).
@@ -664,6 +718,7 @@ class DirectEngineHostObject final : public jsi::HostObject {
 
               return result;
             } catch (const std::exception &ex) {
+              androidMeasurerSingleton().clearPreparedOnKotlin();
               __android_log_print(ANDROID_LOG_ERROR, kDirectTag, "submitBatch exception: %s", ex.what());
               return makeErr(CoreStatus::LayoutException);
             }

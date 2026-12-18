@@ -89,6 +89,50 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val handler = Handler(Looper.getMainLooper())
   private val boost = MountBoost(handler)
   private val registry = SparseArray<View>(512)
+  /** O(1) Direct Engine generational slot table (Law 3): zero SparseArray binary search or array shifts. */
+  private var directViews = arrayOfNulls<View>(256)
+  private var directTags = IntArray(256)
+  private var directCount = 0
+
+  private fun putView(tag: Int, view: View) {
+    if (DirectHandle.isDirectTag(tag)) {
+      val slot = DirectHandle.slotOf(tag)
+      if (slot >= directViews.size) {
+        var next = directViews.size
+        while (next <= slot) next = next shl 1
+        directViews = directViews.copyOf(next)
+        directTags = directTags.copyOf(next)
+      }
+      if (directViews[slot] == null) directCount++
+      directViews[slot] = view
+      directTags[slot] = tag
+      return
+    }
+    registry.put(tag, view)
+  }
+
+  private fun getView(tag: Int): View? {
+    if (DirectHandle.isDirectTag(tag)) {
+      val slot = DirectHandle.slotOf(tag)
+      return if (slot < directViews.size && directTags[slot] == tag) directViews[slot] else null
+    }
+    return registry.get(tag)
+  }
+
+  private fun removeViewByTag(tag: Int): View? {
+    if (DirectHandle.isDirectTag(tag)) {
+      val slot = DirectHandle.slotOf(tag)
+      if (slot >= directViews.size || directTags[slot] != tag) return null
+      val view = directViews[slot]
+      directViews[slot] = null
+      directTags[slot] = 0
+      if (view != null) directCount--
+      return view
+    }
+    val view = registry.get(tag)
+    if (view != null) registry.remove(tag)
+    return view
+  }
   private val scratch = PropSet()
   private val dirtyTexts = ArrayList<EngineText>()
   private var native: SvelteEngineNative? = null
@@ -241,8 +285,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (StartupChromeRules.shouldShow(spec, firstMountApplied)) root.showStartupChrome(spec)
   }
 
-  /** The mounted view for a React tag (main thread only), or null. Used by Commands. */
-  fun viewFor(tag: Int): View? = registry.get(tag)
+  /** The mounted view for a React or Direct tag (main thread only), or null. Used by Commands. */
+  fun viewFor(tag: Int): View? = getView(tag)
 
   /**
    * Installs react-native-gesture-handler's root helper on [root] (SPEC.md, "Gestures", Android contract item 4); true once
@@ -292,7 +336,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
    * animation that outlives its node). Main thread only.
    */
   fun stats(): Map<String, Int> = mapOf(
-    "alive" to registry.size(),
+    "alive" to (registry.size() + directCount),
     "pooled" to pool.size,
     "held" to pool.heldCount,
     "created" to viewsCreated,
@@ -326,7 +370,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
    * late write cannot land on another node.
    */
   fun applyAnimated(tag: Int, props: com.facebook.react.bridge.ReadableMap): Boolean {
-    val view = registry.get(tag)
+    val view = getView(tag)
     if (view == null) {
       // A view React Native's mounting owns (inside a foreign view): Reanimated's own path writes it.
       if (native?.isForeign(tag) == true) return false
@@ -363,7 +407,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       earlyAnimated.removeAt(i)
       earlyAt.remove(tag)
       expiredWrites++
-      if (loggedUnknownAnimated++ < 3) Log.w("SvelteEngine", "animated write for tag $tag, no view was mounted for it (registry size ${registry.size()}), dropped")
+      if (loggedUnknownAnimated++ < 3) Log.w("SvelteEngine", "animated write for tag $tag, no view was mounted for it (registry size ${registry.size() + directCount}), dropped")
     }
   }
 
@@ -427,7 +471,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   private fun applyViewportHold(tx: Transaction.ViewportHold) {
-    val view = registry.get(tx.tag) ?: return
+    val view = getView(tx.tag) ?: return
     val bridge = when (view) {
       is EngineScroll -> view.bridge
       is EngineHScroll -> view.bridge
@@ -465,7 +509,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         if (at + 2 > ints.size) break
         val tag = ints[at]
         val records = ints[at + 1]
-        val view = registry.get(tag)
+        val view = getView(tag)
         val next = if (view != null && visualWriter.bind(view)) {
           applied++
           val res = AnimatedWire.decodeRecords(ints, at + 2, records, visualWriter, ints.size)
@@ -503,7 +547,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   private fun applyInteractiveState(tx: Transaction.InteractiveState) {
-    val view = registry.get(tx.tag) ?: return
+    val view = getView(tx.tag) ?: return
     val st = (view as? EngineNode)?.node ?: return
     InteractiveVisual.configure(view, st, tx.active, tx.focus, tx.focusActive, tx.disabled)
   }
@@ -605,11 +649,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           OP_DELETE -> {
             val d0 = System.nanoTime()
             val tag = ops[i++]
-            val view = registry.get(tag)
+            val view = removeViewByTag(tag)
             (view as? EngineModal)?.onDrop()
             (view as? EngineForeign)?.let { foreign.dropped(tag, it) }
             if (view is EngineScreen) dropPending(view)
-            registry.remove(tag)
             if (view != null) {
               root.forgetPress(view)
               scrollDrive.viewDeleted(tag)
@@ -642,8 +685,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           OP_INSERT -> {
             val d0 = System.nanoTime()
             val parentTag = ops[i++]; val childTag = ops[i++]; val index = ops[i++]
-            val child = registry.get(childTag)
-            val parent = if (parentTag == surfaceId) root else registry.get(parentTag) as? ViewGroup
+            val child = getView(childTag)
+            val parent = if (parentTag == surfaceId) root else getView(parentTag) as? ViewGroup
             if (child != null && parent != null) {
               (child.parent as? ViewGroup)?.removeView(child)
               // Fabric inserts top-down: the screen arrives before its subtree. Attaching it at the end of the batch
@@ -658,8 +701,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           }
           OP_REMOVE -> {
             val parentTag = ops[i++]; val childTag = ops[i++]; val index = ops[i++]
-            val child = registry.get(childTag)
-            val parent = if (parentTag == surfaceId) root else registry.get(parentTag) as? ViewGroup
+            val child = getView(childTag)
+            val parent = if (parentTag == surfaceId) root else getView(parentTag) as? ViewGroup
             if (parent is EngineStack && child is EngineScreen) {
               // A screen whose REMOVE arrives in the batch that inserted it never reaches the stack.
               if (!dropPending(child)) parent.removeScreen(child) // keeps the view attached while its exit plays; the DELETE that follows only drops the registry entry
@@ -675,13 +718,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             p.reset()
             i = Props.decode(ops, i, n, strings, objects, p)
             decodeNs += System.nanoTime() - d0
-            registry.get(tag)?.let { applyProps(it, kind, p, false) }
+            getView(tag)?.let { applyProps(it, kind, p, false) }
             update++
           }
           OP_UPDATE_LAYOUT -> {
             val d0 = System.nanoTime()
             val tag = ops[i]
-            applyLayout(registry.get(tag), ops, i + 1)
+            applyLayout(getView(tag), ops, i + 1)
             i += 10
             layoutNs += System.nanoTime() - d0
             layout++
@@ -692,7 +735,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             p.reset()
             i = Props.decode(ops, i, n, strings, objects, p)
             decodeNs += System.nanoTime() - d0
-            val v = registry.get(tag)
+            val v = getView(tag)
             if (v is EngineText && kind == KIND_TEXT) {
               v.spec = Props.textSpecFrom(p)
               markDirty(v)
@@ -861,9 +904,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (view !is EngineForeign) view.id = GestureRules.viewId(tag)
     if (view.isSaveEnabled) view.isSaveEnabled = false
     viewsCreated++
-    registry.put(tag, view)
+    putView(tag, view)
     applyProps(view, kind, p, true)
-    replayEarlyAnimated(tag, view)
+    if (earlyAnimated.size() > 0) replayEarlyAnimated(tag, view)
     keyboard.viewCreated(tag)
     scrollDrive.viewCreated(tag)
     if (view is EngineForeign) foreign.created(tag, view)

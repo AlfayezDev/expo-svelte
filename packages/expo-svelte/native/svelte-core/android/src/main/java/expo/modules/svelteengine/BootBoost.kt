@@ -42,7 +42,7 @@ object BootBoost {
    * `loadReactNative` needs next) and the app's (`appmodules`, which links the codegen libraries) first, because the main thread waits for them;
    * then Hermes (the pool thread's first step, about 70 ms later) and the Expo modules' (the JavaScript thread's, about 170 ms later).
    */
-  private val LIBRARIES = listOf("react_featureflagsjni", "appmodules", "hermesinstancejni", "expo-modules-core")
+  private val LIBRARIES = listOf("react_featureflagsjni", "appmodules", "hermesinstancejni", "expo-modules-core", "svelteengine")
 
   private class AndroidEnvironment : BootEnvironment {
     @Volatile var context: Context? = null

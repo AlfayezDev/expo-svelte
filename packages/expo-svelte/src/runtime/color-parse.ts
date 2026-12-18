@@ -139,10 +139,17 @@ export function parseColorRgba(color: string): number | undefined {
   return named;
 }
 
+const COLOR_ARGB_CACHE = new Map<string, number>();
+const COLOR_ARGB_CACHE_MAX = 256;
+
 /** Parses a CSS color string or numeric ARGB int into a signed 32-bit `0xAARRGGBB` int (0 on unknown). */
 export function parseColorArgb(color: string | number): number {
   if (typeof color === "number") return color | 0;
+  const cached = COLOR_ARGB_CACHE.get(color);
+  if (cached !== undefined) return cached;
   const known = parseColorRgba(color);
-  if (known === undefined) return 0;
-  return (((known << 24) | (known >>> 8)) >>> 0) | 0;
+  const argb = known === undefined ? 0 : ((((known << 24) | (known >>> 8)) >>> 0) | 0);
+  if (COLOR_ARGB_CACHE.size >= COLOR_ARGB_CACHE_MAX) COLOR_ARGB_CACHE.clear();
+  COLOR_ARGB_CACHE.set(color, argb);
+  return argb;
 }

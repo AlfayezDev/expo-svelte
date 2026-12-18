@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import expo.modules.svelteengine.Affinity
+import expo.modules.svelteengine.TextLayouts
 
 /**
  * Builds the view the first screen of the app creates, once, on a thread of its own while the JavaScript thread is still starting.
@@ -43,6 +44,8 @@ object ViewWarmup {
       warming.set(true)
       try {
         Affinity.keepOffBigCores()
+        // Preload bundled TTF/OTF typefaces off the JS thread before `SvelteEngineModule.install()` constructs `MountingManager`.
+        TextLayouts.init(context.assets)
         val view = EngineSpinner(context, 0)
         if (!mounted) held = view
       } catch (error: Throwable) {

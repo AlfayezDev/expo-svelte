@@ -10,7 +10,26 @@ function plainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && !("_isReanimatedSharedValue" in value) && !isUiSignal(value);
 }
 
+function cloneFirstStyle(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = cloneFirstStyle(value[i]);
+    return out;
+  }
+  if (!plainRecord(value)) return value;
+  if (stateStylesOf(value) !== undefined || dynamicStyleOf(value) !== undefined) return value;
+  const next: Record<string, unknown> = {};
+  for (const key in value) {
+    const v = value[key];
+    next[key] = v !== null && typeof v === "object" ? cloneFirstStyle(v) : v;
+  }
+  return next;
+}
+
 function retainStyle(value: unknown, previous: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (previous === undefined) return cloneFirstStyle(value);
   if (Array.isArray(value)) {
     const old: unknown[] = Array.isArray(previous) ? previous : [];
     let same = old.length === value.length;
@@ -26,12 +45,14 @@ function retainStyle(value: unknown, previous: unknown): unknown {
     // Cached class styles with out-of-band interactive/attribute state maps are immutable; keep their WeakMap identity.
     if (stateStylesOf(value) !== undefined || dynamicStyleOf(value) !== undefined) return value;
     const prevIsPlain = plainRecord(previous);
-    const old = prevIsPlain ? previous : {};
+    if (!prevIsPlain) return cloneFirstStyle(value);
+    const old = previous;
     const next: Record<string, unknown> = {};
     let count = 0;
-    let same = prevIsPlain;
+    let same = true;
     for (const key in value) {
-      const item = retainStyle(value[key], old[key]);
+      const raw = value[key];
+      const item = raw !== null && typeof raw === "object" ? retainStyle(raw, old[key]) : raw;
       next[key] = item;
       count++;
       if (same && (!Object.hasOwn(old, key) || !Object.is(item, old[key]))) same = false;
@@ -51,18 +72,27 @@ function prependStyle(existing: unknown, layer: unknown): unknown {
  */
 export function createNativeProps() {
   let previous: Record<string, unknown> | undefined;
-  return (attributes: object): Record<string, unknown> => {
-    const old = previous ?? {};
+  return (attributes: object, ref?: unknown): Record<string, unknown> => {
     const next: Record<string, unknown> = { ...attributes };
+    if (ref !== undefined) next.ref = ref;
     if ("class" in next) {
       const fromClass = classStyle(next.class, next.style);
       delete next.class;
       if (fromClass !== undefined) next.style = prependStyle(next.style, fromClass);
     }
-    if ("style" in next) next.style = retainStyle(next.style, old.style);
+    if ("style" in next) next.style = retainStyle(next.style, previous?.style);
     if (previous) {
-      const keys = Object.keys(next);
-      if (keys.length === Object.keys(old).length && keys.every((key) => Object.hasOwn(old, key) && Object.is(next[key], old[key]))) return previous;
+      const old = previous;
+      let count = 0;
+      let same = true;
+      for (const key in next) {
+        count++;
+        if (!Object.hasOwn(old, key) || !Object.is(next[key], old[key])) {
+          same = false;
+          break;
+        }
+      }
+      if (same && count === Object.keys(old).length) return previous;
     }
     previous = next;
     return next;
@@ -133,4 +163,33 @@ export function mergeHostProps(attributes: Readonly<Record<string, unknown>>): R
   const base = attributes.nativeBase;
   if (base != null) merged.style = prependStyle(merged.style, base);
   return merged;
+}
+
+const EMPTY_READONLY_PROPS: Readonly<Record<string, unknown>> = Object.freeze({});
+
+/**
+ * Zero-allocation read-only fast path of `mergeHostProps` for callers that NEVER mutate the returned
+ * record (e.g. `DirectHost`). When an element carries only `nativeProps` without `data-testid` or UI
+ * signals (the exact shape `<View>`, `<Text>`, and `<native-view nativeProps={...}>` emit), returns
+ * `attributes.nativeProps` directly with zero object clones or key iterations.
+ */
+export function peekMergedHostProps(attributes: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const legacy = attributes.nativeProps;
+  let extraKeys = false;
+  let anyKeys = false;
+  for (const key in attributes) {
+    anyKeys = true;
+    if (key !== "nativeProps") {
+      extraKeys = true;
+      break;
+    }
+  }
+  if (!anyKeys) return EMPTY_READONLY_PROPS;
+  if (!extraKeys && legacy && typeof legacy === "object") {
+    const rec = legacy as Record<string, unknown>;
+    if (!("data-testid" in rec) && (rec.style === undefined || !hasUiSignal(rec.style))) {
+      return rec;
+    }
+  }
+  return mergeHostProps(attributes);
 }

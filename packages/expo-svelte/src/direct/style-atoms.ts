@@ -131,20 +131,6 @@ const LENGTH_PROPS: Readonly<Record<string, StylePropIdValue>> = {
   flexBasis: StylePropId.FlexBasis,
 };
 
-function parseLength(v: unknown): [unit: number, val: number] {
-  if (typeof v === "number" && Number.isFinite(v)) return [ValueUnit.Point, v];
-  if (typeof v === "string") {
-    if (v === "auto") return [ValueUnit.Auto, 0];
-    if (v.endsWith("%")) {
-      const n = Number.parseFloat(v.slice(0, -1));
-      if (Number.isFinite(n)) return [ValueUnit.Percent, n];
-    }
-    const n = Number.parseFloat(v);
-    if (Number.isFinite(n)) return [ValueUnit.Point, n];
-  }
-  return [ValueUnit.Undefined, 0];
-}
-
 function extractTransform(raw: unknown): [tx: number, ty: number, sx: number, sy: number, rot: number] {
   let tx = 0; let ty = 0; let sx = 1; let sy = 1; let rot = 0;
   if (!Array.isArray(raw)) return [tx, ty, sx, sy, rot];
@@ -235,70 +221,155 @@ interface PropSink {
   putFloat(v: number): void;
 }
 
-/** Encodes a single style key/value into `(propId, payload...)`; returns `true` if recognized as a binary style op. */
-function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyle: StyleObject): boolean {
-  if (Object.hasOwn(LENGTH_PROPS, key)) {
-    const [unit, num] = parseLength(val);
-    sink.emitSet(LENGTH_PROPS[key]!);
-    sink.putInt(unit);
-    sink.putFloat(num);
-    return true;
+function emitLengthVal(sink: PropSink, v: unknown): void {
+  if (typeof v === "number" && Number.isFinite(v)) {
+    sink.putInt(ValueUnit.Point);
+    sink.putFloat(v);
+    return;
   }
-  if (Object.hasOwn(MARGIN_EDGES, key)) {
-    const [unit, num] = parseLength(val);
-    sink.emitSet(StylePropId.Margin);
-    sink.putInt(MARGIN_EDGES[key]!);
-    sink.putInt(unit);
-    sink.putFloat(num);
-    return true;
+  if (typeof v === "string") {
+    if (v === "auto") {
+      sink.putInt(ValueUnit.Auto);
+      sink.putFloat(0);
+      return;
+    }
+    if (v.endsWith("%")) {
+      const n = Number.parseFloat(v.slice(0, -1));
+      if (Number.isFinite(n)) {
+        sink.putInt(ValueUnit.Percent);
+        sink.putFloat(n);
+        return;
+      }
+    }
+    const n = Number.parseFloat(v);
+    if (Number.isFinite(n)) {
+      sink.putInt(ValueUnit.Point);
+      sink.putFloat(n);
+      return;
+    }
   }
-  if (Object.hasOwn(PADDING_EDGES, key)) {
-    const [unit, num] = parseLength(val);
-    sink.emitSet(StylePropId.Padding);
-    sink.putInt(PADDING_EDGES[key]!);
-    sink.putInt(unit);
-    sink.putFloat(num);
-    return true;
-  }
-  if (Object.hasOwn(POSITION_EDGES, key)) {
-    const [unit, num] = parseLength(val);
-    sink.emitSet(StylePropId.Position);
-    sink.putInt(POSITION_EDGES[key]!);
-    sink.putInt(unit);
-    sink.putFloat(num);
-    return true;
-  }
-  if (Object.hasOwn(BORDER_WIDTH_EDGES, key)) {
-    const num = typeof val === "number" && Number.isFinite(val) ? val : 0;
-    sink.emitSet(StylePropId.BorderWidth);
-    sink.putInt(BORDER_WIDTH_EDGES[key]!);
-    sink.putFloat(num);
-    return true;
-  }
-  if (Object.hasOwn(BORDER_RADIUS_EDGES, key)) {
-    const num = typeof val === "number" && Number.isFinite(val) ? val : 0;
-    sink.emitSet(StylePropId.BorderRadiusEdge);
-    sink.putInt(BORDER_RADIUS_EDGES[key]!);
-    sink.putFloat(num);
-    return true;
-  }
-  if (Object.hasOwn(BORDER_COLOR_EDGES, key)) {
-    const argb = typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0;
-    sink.emitSet(StylePropId.BorderColorEdge);
-    sink.putInt(BORDER_COLOR_EDGES[key]!);
-    sink.putInt(argb);
-    return true;
-  }
-  if (Object.hasOwn(GAP_GUTTERS, key)) {
-    const [unit, num] = parseLength(val);
-    sink.emitSet(StylePropId.Gap);
-    sink.putInt(GAP_GUTTERS[key]!);
-    sink.putInt(unit);
-    sink.putFloat(num);
-    return true;
-  }
+  sink.putInt(ValueUnit.Undefined);
+  sink.putFloat(0);
+}
 
+function emitLengthProp(sink: PropSink, propId: StylePropIdValue, val: unknown): boolean {
+  sink.emitSet(propId);
+  emitLengthVal(sink, val);
+  return true;
+}
+
+function emitEdgeLength(sink: PropSink, propId: StylePropIdValue, edge: number, val: unknown): boolean {
+  sink.emitSet(propId);
+  sink.putInt(edge);
+  emitLengthVal(sink, val);
+  return true;
+}
+
+function emitEdgeFloat(sink: PropSink, propId: StylePropIdValue, edge: number, val: unknown): boolean {
+  sink.emitSet(propId);
+  sink.putInt(edge);
+  sink.putFloat(typeof val === "number" && Number.isFinite(val) ? val : 0);
+  return true;
+}
+
+function emitEdgeColor(sink: PropSink, edge: number, val: unknown): boolean {
+  sink.emitSet(StylePropId.BorderColorEdge);
+  sink.putInt(edge);
+  sink.putInt(typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
+  return true;
+}
+
+/** Encodes a single style key/value into `(propId, payload...)` via a single O(1) switch with zero tuple allocations. */
+function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyle: StyleObject): boolean {
   switch (key) {
+    // Fast skip for text-only style keys (encoded in `setTextFragments`, never box props).
+    case "color":
+    case "fontSize":
+    case "fontWeight":
+    case "fontStyle":
+    case "fontFamily":
+    case "letterSpacing":
+    case "lineHeight":
+    case "textAlign":
+    case "textDecorationLine":
+    case "textTransform":
+    case "includeFontPadding":
+      return false;
+
+    // Hot paint & layout props first.
+    case "backgroundColor":
+      if (typeof val === "string" || typeof val === "number") {
+        sink.emitSet(StylePropId.BackgroundColor); sink.putInt(parseColorArgb(val)); return true;
+      }
+      return false;
+    case "padding": return emitEdgeLength(sink, StylePropId.Padding, 8, val);
+    case "paddingHorizontal": return emitEdgeLength(sink, StylePropId.Padding, 6, val);
+    case "paddingVertical": return emitEdgeLength(sink, StylePropId.Padding, 7, val);
+    case "paddingLeft": return emitEdgeLength(sink, StylePropId.Padding, 0, val);
+    case "paddingTop": return emitEdgeLength(sink, StylePropId.Padding, 1, val);
+    case "paddingRight": return emitEdgeLength(sink, StylePropId.Padding, 2, val);
+    case "paddingBottom": return emitEdgeLength(sink, StylePropId.Padding, 3, val);
+    case "paddingStart": return emitEdgeLength(sink, StylePropId.Padding, 4, val);
+    case "paddingEnd": return emitEdgeLength(sink, StylePropId.Padding, 5, val);
+
+    case "borderRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 0, val);
+    case "borderTopLeftRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 1, val);
+    case "borderTopRightRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 2, val);
+    case "borderBottomRightRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 3, val);
+    case "borderBottomLeftRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 4, val);
+    case "borderTopStartRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 5, val);
+    case "borderTopEndRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 6, val);
+    case "borderBottomStartRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 7, val);
+    case "borderBottomEndRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 8, val);
+
+    case "width": return emitLengthProp(sink, StylePropId.Width, val);
+    case "height": return emitLengthProp(sink, StylePropId.Height, val);
+    case "minWidth": return emitLengthProp(sink, StylePropId.MinWidth, val);
+    case "minHeight": return emitLengthProp(sink, StylePropId.MinHeight, val);
+    case "maxWidth": return emitLengthProp(sink, StylePropId.MaxWidth, val);
+    case "maxHeight": return emitLengthProp(sink, StylePropId.MaxHeight, val);
+    case "flexBasis": return emitLengthProp(sink, StylePropId.FlexBasis, val);
+
+    case "margin": return emitEdgeLength(sink, StylePropId.Margin, 8, val);
+    case "marginHorizontal": return emitEdgeLength(sink, StylePropId.Margin, 6, val);
+    case "marginVertical": return emitEdgeLength(sink, StylePropId.Margin, 7, val);
+    case "marginLeft": return emitEdgeLength(sink, StylePropId.Margin, 0, val);
+    case "marginTop": return emitEdgeLength(sink, StylePropId.Margin, 1, val);
+    case "marginRight": return emitEdgeLength(sink, StylePropId.Margin, 2, val);
+    case "marginBottom": return emitEdgeLength(sink, StylePropId.Margin, 3, val);
+    case "marginStart": return emitEdgeLength(sink, StylePropId.Margin, 4, val);
+    case "marginEnd": return emitEdgeLength(sink, StylePropId.Margin, 5, val);
+
+    case "gap": return emitEdgeLength(sink, StylePropId.Gap, 2, val);
+    case "rowGap": return emitEdgeLength(sink, StylePropId.Gap, 1, val);
+    case "columnGap": return emitEdgeLength(sink, StylePropId.Gap, 0, val);
+
+    case "left": return emitEdgeLength(sink, StylePropId.Position, 0, val);
+    case "top": return emitEdgeLength(sink, StylePropId.Position, 1, val);
+    case "right": return emitEdgeLength(sink, StylePropId.Position, 2, val);
+    case "bottom": return emitEdgeLength(sink, StylePropId.Position, 3, val);
+    case "start": return emitEdgeLength(sink, StylePropId.Position, 4, val);
+    case "end": return emitEdgeLength(sink, StylePropId.Position, 5, val);
+    case "insetHorizontal": return emitEdgeLength(sink, StylePropId.Position, 6, val);
+    case "insetVertical": return emitEdgeLength(sink, StylePropId.Position, 7, val);
+    case "inset": return emitEdgeLength(sink, StylePropId.Position, 8, val);
+
+    case "borderWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 8, val);
+    case "borderLeftWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 0, val);
+    case "borderTopWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 1, val);
+    case "borderRightWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 2, val);
+    case "borderBottomWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 3, val);
+    case "borderStartWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 4, val);
+    case "borderEndWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 5, val);
+
+    case "borderColor": return emitEdgeColor(sink, 0, val);
+    case "borderLeftColor": return emitEdgeColor(sink, 1, val);
+    case "borderTopColor": return emitEdgeColor(sink, 2, val);
+    case "borderRightColor": return emitEdgeColor(sink, 3, val);
+    case "borderBottomColor": return emitEdgeColor(sink, 4, val);
+    case "borderStartColor": return emitEdgeColor(sink, 5, val);
+    case "borderEndColor": return emitEdgeColor(sink, 6, val);
+
     case "flexDirection":
       if (typeof val === "string" && Object.hasOwn(FLEX_DIR_CODE, val)) {
         sink.emitSet(StylePropId.FlexDirection); sink.putInt(FLEX_DIR_CODE[val]!); return true;
@@ -367,11 +438,6 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
     case "aspectRatio":
       if (typeof val === "number" && Number.isFinite(val)) {
         sink.emitSet(StylePropId.AspectRatio); sink.putFloat(val); return true;
-      }
-      return false;
-    case "backgroundColor":
-      if (typeof val === "string" || typeof val === "number") {
-        sink.emitSet(StylePropId.BackgroundColor); sink.putInt(parseColorArgb(val)); return true;
       }
       return false;
     case "opacity":

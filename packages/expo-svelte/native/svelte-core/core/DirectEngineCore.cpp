@@ -2521,7 +2521,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_, fuseText, activeFontScale_);
       aux_[slot].createdOnWire = true;
       aux_[slot].propsDirty = false;
-      if (fuseText) aux_[slot].stateDirty = false;
+      if (fuseText) {
+        aux_[slot].stateDirty = false;
+        aux_[slot].lastPreparedHandle = -1;
+      }
     }
   }
 
@@ -2704,6 +2707,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         outBatch.putInt(rootTag);
         outBatch.putInt(kind);
         encodeStateForSlot(outBatch, rootSlot, activeDensity_, activeFontScale_, activeRtl_);
+        aux_[rootSlot].lastPreparedHandle = -1;
       }
       const CommittedLayout lm = computeCommittedLayout(rootSlot, activeDensity_);
       encodeLayoutOp(outBatch, rootTag, lm);
@@ -2748,6 +2752,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         outBatch.putInt(chKind);
         encodeStateForSlot(outBatch, ch, activeDensity_, activeFontScale_, activeRtl_);
         aux_[ch].stateDirty = false;
+        aux_[ch].lastPreparedHandle = -1;
       }
       const CommittedLayout lm = computeCommittedLayout(ch, activeDensity_);
       encodeLayoutOp(outBatch, chTag, lm);
@@ -2788,6 +2793,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(kind);
       encodeStateForSlot(outBatch, slot, activeDensity_, activeFontScale_, activeRtl_);
       a.stateDirty = false;
+      a.lastPreparedHandle = -1;
     }
     if (ranLayout || !a.committedLayout.valid || configDirty) {
       YGNodeRef yg = ygNodes_[slot];

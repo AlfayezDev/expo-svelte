@@ -290,7 +290,7 @@ object Props {
     // background, radii, border: the engine's plain background, its own drawable, or React Native's own drawables (BoxStyle.kt, BoxDrawable.kt, SPEC.md "Box styles")
     val shadows = p.style.shadows
     val widest = StyleRules.widest(p.border)
-    if (widest > 0f || shadows != null) StyleRules.sideColors(p.style, p.borderColor, p.sideColors) else p.sideColors.fill(0)
+    if (widest > 0f || shadows != null) StyleRules.sideColors(p.style, p.borderColor, p.sideColors)
     val kind = StyleRules.boxKind(shadows, p.border, p.sideColors, p.style.borderStyle, p.radii)
     val react = kind == StyleRules.BOX_REACT
     if (st.boxStyle && !react) BoxStyle.drop(view, st)
@@ -304,18 +304,28 @@ object Props {
       p.border.copyInto(st.border)
       st.borderColor = p.borderColor
       st.bg = p.bg
-      val need = (p.bg ushr 24) != 0 || p.radii[0] > 0f
+      val radius = p.radii[0]
+      val need = (p.bg ushr 24) != 0 || radius > 0f
       if (need) {
         var d = st.drawable
+        val freshDrawable = d == null
         if (d == null) {
           d = GradientDrawable()
           st.drawable = d
           view.background = d
         }
-        if (bgChanged) d.setColor(p.bg)
-        if (radiiChanged) d.cornerRadius = p.radii[0]
+        if (freshDrawable || st.drawableBg != p.bg) {
+          d.setColor(p.bg)
+          st.drawableBg = p.bg
+        }
+        if (freshDrawable || st.drawableRadius != radius) {
+          d.cornerRadius = radius
+          st.drawableRadius = radius
+        }
       } else if (st.drawable != null) {
         st.drawable = null
+        st.drawableBg = 0
+        st.drawableRadius = 0f
         view.background = null
       }
     }
@@ -330,7 +340,7 @@ object Props {
     if (st.scrollOverlay != null) ScrollDrive.reapplyOpacity(view, st)
 
     // transform, about the origin (the centre unless `transformOrigin` says otherwise)
-    st.rememberStyle(p.style)
+    if (st.style != null || p.style.touched) st.rememberStyle(p.style)
     val t = p.transform
     st.baseTx = t[0]; st.baseTy = t[1]; st.baseSx = t[2]; st.baseSy = t[3]; st.baseRot = t[4]
     if (view !is EngineScreen) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
@@ -387,7 +397,7 @@ object Props {
       A11y.setClickable(view, p.viewFlags and VIEW_FLAG_CLICKABLE != 0)
     }
     A11y.apply(view, st, p)
-    FilterStyle.apply(view, st, p.style.filters)
+    if (p.style.filters != null || st.appliedFilters != null) FilterStyle.apply(view, st, p.style.filters)
     if (st.interactive != null) InteractiveVisual.onBaseCommon(view, st, p)
   }
 

@@ -71,6 +71,12 @@ object A11y {
   private val NONE = A11yRecords()
 
   fun apply(view: View, st: NodeState, p: PropSet) {
+    // Zero-work fast path for plain views with no accessibility/testID props on either old or new state.
+    if (p.testID == null && p.label == null && p.role == null && p.accessible == 0 && !p.a11y.touched &&
+      st.testID == null && st.label == null && st.role == null && st.a11y == null && !st.a11yDelegate
+    ) {
+      return
+    }
     if (view.tag != p.testID) view.tag = p.testID
     val a = if (p.a11y.touched) p.a11y else NONE
     val before = st.a11y ?: NONE

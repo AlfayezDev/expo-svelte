@@ -33,6 +33,8 @@ internal object BoxStyle {
     if (fresh) {
       // The plain background goes: React Native's drawables are layered over whatever the view has.
       st.drawable = null
+      st.drawableBg = 0
+      st.drawableRadius = 0f
       view.background = null
       st.boxStyle = true
     }
@@ -134,6 +136,8 @@ internal object BoxStyle {
       box = BoxDrawable()
       // The plain background goes: the drawable is the view's background.
       st.drawable = null
+      st.drawableBg = 0
+      st.drawableRadius = 0f
       view.background = box
       st.engineBox = box
     }

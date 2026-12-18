@@ -15,4 +15,4 @@
   } & ClassProps = $props();
   const resolveProps = createNativeProps();
 </script>
-<native-view nativeProps={resolveProps({ ...attributes, ref })}>{@render children?.()}</native-view>
+<native-view nativeProps={resolveProps(attributes, ref)}>{@render children?.()}</native-view>

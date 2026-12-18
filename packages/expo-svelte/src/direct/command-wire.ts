@@ -225,6 +225,65 @@ export class CommandWriter {
     }
   }
 
+  /** Zero-allocation fast path for single-fragment plain text (99% of mobile `<Text>` nodes). */
+  setTextSingleFragment(
+    tag: number,
+    alignment: number,
+    maxLines: number,
+    ellipsize: number,
+    includeFontPadding: boolean,
+    adjustsFontSizeToFit: boolean,
+    minimumFontSizePx: number,
+    baseWritingDirection: number,
+    text: string,
+    fontSizeDp: number,
+    color: number,
+    fontWeight: number,
+    italic: boolean,
+    fontFamily: string | undefined,
+    letterSpacingDp: number,
+    lineHeightDp: number,
+    allowFontScaling: boolean,
+    maxFontSizeMultiplier: number,
+    flags: number,
+    transform: number,
+    targetTag: number,
+  ): void {
+    const textIdx = this.addString(text);
+    const famIdx = fontFamily ? this.addString(fontFamily) : -1;
+    this.ensure(27);
+    const buf = this.buf;
+    let i = this.len;
+    buf[i++] = CmdOp.SetTextFragments;
+    buf[i++] = tag | 0;
+    buf[i++] = alignment | 0;
+    buf[i++] = maxLines | 0;
+    buf[i++] = ellipsize | 0;
+    buf[i++] = 1; // breakStrategy
+    buf[i++] = includeFontPadding ? 1 : 0;
+    buf[i++] = 0; // hyphenation
+    buf[i++] = adjustsFontSizeToFit ? 1 : 0;
+    buf[i++] = floatToBits(minimumFontSizePx);
+    buf[i++] = 0; // textAlignVertical
+    buf[i++] = baseWritingDirection | 0;
+    buf[i++] = 1; // fragment count
+    buf[i++] = textIdx;
+    buf[i++] = floatToBits(fontSizeDp);
+    buf[i++] = color | 0;
+    buf[i++] = fontWeight | 0;
+    buf[i++] = italic ? 1 : 0;
+    buf[i++] = famIdx;
+    buf[i++] = floatToBits(letterSpacingDp);
+    buf[i++] = floatToBits(lineHeightDp);
+    buf[i++] = allowFontScaling ? 1 : 0;
+    buf[i++] = floatToBits(maxFontSizeMultiplier);
+    buf[i++] = flags | 0;
+    buf[i++] = transform | 0;
+    buf[i++] = targetTag | 0;
+    buf[i++] = 0; // isLink
+    this.len = i;
+  }
+
   setModalSize(tag: number, widthDp: number, heightDp: number): void {
     this.ensure(4);
     this.buf[this.len++] = CmdOp.SetModalSize;
