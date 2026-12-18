@@ -1,0 +1,503 @@
+#pragma once
+
+// Shared Platform-Neutral C++20 Direct Svelte Engine Core (`DirectEngineCore.h`).
+//
+// Owns:
+//   - Generational SoA `NodeArena` (explicit 5-state lifetime FSM, bit-packed tags, FIFO freeList)
+//   - Private standalone Yoga tree (`YGNodeRef` per active slot, strict 0-leak tracking)
+//   - Tier-1 `StyleAtomPool` + Tier-2 binary property decoder (`CMD_SET_PROP` / `CMD_UNSET_PROP`)
+//   - Pluggable `HostMeasurer` (Text, Input, Switch/Spinner intrinsic, Foreign leaf)
+//   - Typed `NavBinaryWire` (records 110, 120..129, zero nativeID string parsing)
+//   - Iterative topological snapshot differ emitting `OP_CREATE..OP_END` batches
+//   - Synchronous JS-thread layout readback (`getBoundingClientRect`, `measure`)
+//   - Deterministic IEEE-754 `stateDigest64()` for single-seed E2E DST
+//
+// ZERO React Native Fabric, Folly, JSI, JNI, or Android headers.
+
+#include "CoreA11yWire.h"
+#include "CoreStyleWire.h"
+#include "NavBinaryWire.h"
+#include "NodeArena.h"
+#include "StyleAtomPool.h"
+#include "TextMeasurer.h"
+#include "WireConstants.h"
+
+#include <yoga/Yoga.h>
+
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace expo::sveltecore {
+
+// -----------------------------------------------------------------------------
+// Inbound style / prop property IDs (`CMD_SET_PROP`, `CMD_UNSET_PROP`, `StyleAtomPool`)
+// -----------------------------------------------------------------------------
+enum StylePropId : int32_t {
+  // Paint / common props (mirroring PropRecordId where applicable)
+  kPropBackgroundColor = 1,
+  kPropOpacity = 2,
+  kPropBorderRadiusEdge = 3,   // edge(0=all,1=tl,2=tr,3=br,4=bl,5=ts,6=te,7=bs,8=be), valueFloatDp
+  kPropBorderColorEdge = 5,    // edge(0=all,1=L,2=T,3=R,4=B,5=Start,6=End), argbInt
+  kPropTransform = 6,          // txDp, tyDp, sx, sy, rotDeg (5 float-bits)
+  kPropPointerEvents = 8,      // 0 auto, 1 none, 2 box-none, 3 box-only
+  kPropElevation = 9,          // zIndexFloat, elevationDpFloat
+  kPropTestId = 10,            // strIdx
+  kPropAccessibilityLabel = 11,// strIdx
+  kPropAccessible = 12,        // 0/1
+  kPropAccessibilityRole = 13, // strIdx
+  kPropHitSlop = 14,           // L, T, R, B float dp
+  kPropViewFlags = 15,         // bitmask (1 offscreenAlpha, 2 hwTex, 4 clickable)
+  kPropA11yState = 16,         // bitmask (disabled|selected|busy|checked|expanded)
+  kPropA11yHint = 18,          // strIdx
+  kPropA11yMode = 25,          // liveRegion | (important << 2)
+  kPropA11yRole = 26,          // roleOrdinal
+  kPropBorderStyle = 141,      // 0 solid, 1 dashed, 2 dotted
+  kPropTransformOrigin = 142,  // xUnit, xFloat, yUnit, yFloat
+  kPropBoxShadow = 140,        // count, then 6 ints/floats per layer
+  kPropFilter = 143,           // count, then 5 ints/floats per item
+
+  // Scroll props (30..39)
+  kPropScrollHorizontal = 30,
+  kPropScrollIndicator = 31,
+  kPropScrollEnabled = 32,
+  kPropScrollThrottle = 33,
+  kPropScrollContentOffset = 34,  // xDp, yDp
+  kPropScrollSnap = 35,           // paging, intervalDp, align, disableMom, snapStart, snapEnd
+  kPropScrollDeceleration = 37,   // float
+  kPropScrollKeyboardDismiss = 38,
+  kPropScrollOverScroll = 39,
+
+  // View-kind props (40..100)
+  kPropInputTextStyle = 40,       // fontSizeDp, hasColor, color, weight, italic, familyStrIdx, letterSpacingDp, lineHeightDp, align, allowScale, maxScale
+  kPropInputTextProp = 41,        // textStrIdx, eventCount
+  kPropInputPlaceholder = 42,     // placeholderStrIdx, hasColor, color
+  kPropInputBehavior = 43,        // secure, multiline, editable, maxLen, includeFontPadding
+  kPropInputKeyboard = 44,        // keyboardCode, autoCapitalizeCode, autoCorrectCode
+  kPropInputReturnKey = 45,       // returnKeyCode, submitBehavior
+  kPropInputColors = 46,          // hasSel, selArgb, hasCur, curArgb
+  kPropInputFocusFlags = 47,      // autoFocus, selectOnFocus, caretHidden
+  kPropInputSelection = 49,       // code, start, end
+  kPropInputAutofill = 50,        // autoCompleteStrIdx, importantCode, softInputCode
+  kPropInputEvents = 51,          // contentSizeCode, scrollCode
+  kPropInputAlignment = 52,       // alignVertical, writingDir
+  kPropSwitchValue = 60,
+  kPropSwitchEnabled = 61,
+  kPropSwitchThumb = 62,          // hasColor, argb
+  kPropSwitchTrackFalse = 63,     // hasColor, argb
+  kPropSwitchTrackTrue = 64,      // hasColor, argb
+  kPropSwitchTrackTint = 65,      // hasColor, argb
+  kPropSpinnerStyle = 70,
+  kPropSpinnerAnimating = 71,
+  kPropSpinnerColor = 72,         // hasColor, argb
+  kPropSpinnerProgress = 73,      // indeterminate, progressFloat
+  kPropImageSource = 80,          // uriStrIdx, widthDp, heightDp, scale
+  kPropImageResizeMode = 81,
+  kPropImageTint = 82,            // hasColor, argb
+  kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
+
+  // Yoga layout props (1000..1050)
+  kStyleWidth = 1000,             // unit(0 undef, 1 pt, 2 pct, 3 auto), valFloat
+  kStyleHeight = 1001,
+  kStyleMinWidth = 1002,
+  kStyleMinHeight = 1003,
+  kStyleMaxWidth = 1004,
+  kStyleMaxHeight = 1005,
+  kStyleFlexBasis = 1006,
+  kStyleFlexDirection = 1010,     // 0 col, 1 col-rev, 2 row, 3 row-rev
+  kStyleJustifyContent = 1011,    // 0 start, 1 center, 2 end, 3 space-between, 4 space-around, 5 space-evenly
+  kStyleAlignItems = 1012,        // 0 auto, 1 flex-start, 2 center, 3 flex-end, 4 stretch, 5 baseline, 6 space-between, 7 space-around, 8 space-evenly
+  kStyleAlignSelf = 1013,
+  kStyleAlignContent = 1014,
+  kStyleFlexWrap = 1015,          // 0 nowrap, 1 wrap, 2 wrap-reverse
+  kStylePositionType = 1016,      // 0 static, 1 relative, 2 absolute
+  kStyleDisplay = 1017,           // 0 flex, 1 none, 2 contents
+  kStyleOverflow = 1018,          // 0 visible, 1 hidden, 2 scroll
+  kStyleDirection = 1019,         // 0 inherit, 1 ltr, 2 rtl
+  kStyleFlex = 1020,              // float
+  kStyleFlexGrow = 1021,          // float
+  kStyleFlexShrink = 1022,        // float
+  kStyleAspectRatio = 1023,       // float
+  kStyleMargin = 1030,            // edge(0..8), unit(0..3), valFloat
+  kStylePadding = 1031,           // edge(0..8), unit(0..2), valFloat
+  kStylePosition = 1032,          // edge(0..8), unit(0..2), valFloat
+  kStyleBorderWidth = 1033,       // edge(0..8), valFloatDp
+  kStyleGap = 1034,               // gutter(0 col, 1 row, 2 all), unit(0..2), valFloat
+};
+
+enum ValueUnit : int32_t {
+  kUnitUndefined = 0,
+  kUnitPoint = 1,
+  kUnitPercent = 2,
+  kUnitAuto = 3,
+};
+
+struct LayoutRect {
+  float x = 0.f;
+  float y = 0.f;
+  float width = 0.f;
+  float height = 0.f;
+};
+
+struct ForeignFrameUpdate {
+  int32_t slotTag = 0;
+  int32_t widthPx = 0;
+  int32_t heightPx = 0;
+  float widthDp = 0.f;
+  float heightDp = 0.f;
+};
+
+// Platform-neutral outbound transaction matching `MountingManager.onTransaction(surfaceId, ops, strings, objects)`.
+struct OutBatch {
+  int32_t surfaceId = 0;
+  uint64_t txSeq = 0;
+  std::vector<int32_t> ops;
+  std::vector<std::string> strings;
+  std::vector<int32_t> preparedObjects;  // Platform handle IDs (e.g. BuiltText index)
+  std::vector<ForeignFrameUpdate> foreignFrames;
+
+  void clear() {
+    ops.clear();
+    strings.clear();
+    preparedObjects.clear();
+    foreignFrames.clear();
+  }
+  void putInt(int32_t v) { ops.push_back(v); }
+  void putFloat(float f) {
+    int32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    ops.push_back(bits);
+  }
+  int32_t addString(const std::string &s) {
+    strings.push_back(s);
+    return static_cast<int32_t>(strings.size() - 1);
+  }
+  int32_t addPreparedObject(int32_t handleId) {
+    preparedObjects.push_back(handleId);
+    return static_cast<int32_t>(preparedObjects.size() - 1);
+  }
+};
+
+struct ScrollState {
+  bool horizontal = false;
+  bool showsIndicator = true;
+  bool scrollEnabled = true;
+  float eventThrottle = 0.f;
+  float contentOffsetX = 0.f;
+  float contentOffsetY = 0.f;
+  bool pagingEnabled = false;
+  float snapToInterval = 0.f;
+  int32_t snapToAlignment = 0;
+  bool disableIntervalMomentum = false;
+  bool snapToStart = true;
+  bool snapToEnd = true;
+  float decelerationRate = 0.998f;
+  int32_t keyboardDismissMode = 0;
+  int32_t overScrollMode = 0;
+};
+
+struct InputState {
+  float fontSizeDp = 14.f;
+  bool hasColor = false;
+  int32_t color = 0;
+  int32_t fontWeight = 0;
+  bool italic = false;
+  std::string fontFamily;
+  float letterSpacingDp = 0.f;
+  float lineHeightDp = 0.f;
+  int32_t textAlign = 0;
+  bool allowFontScaling = true;
+  float maxFontSizeMultiplier = std::numeric_limits<float>::quiet_NaN();
+  std::string text;
+  int32_t mostRecentEventCount = 0;
+  std::string placeholder;
+  bool hasPlaceholderColor = false;
+  int32_t placeholderColor = 0;
+  bool secure = false;
+  bool multiline = false;
+  bool editable = true;
+  int32_t maxLength = -1;
+  bool includeFontPadding = true;
+  int32_t keyboardType = 0;
+  int32_t autoCapitalize = 3;
+  int32_t autoCorrect = -1;
+  int32_t returnKeyType = 0;
+  int32_t submitBehavior = 0;
+  bool hasSelectionColor = false;
+  int32_t selectionColor = 0;
+  bool hasCursorColor = false;
+  int32_t cursorColor = 0;
+  bool autoFocus = false;
+  bool selectTextOnFocus = false;
+  bool caretHidden = false;
+  int32_t selectionCode = -1;
+  int32_t selectionStart = -1;
+  int32_t selectionEnd = -1;
+  std::string autoComplete;
+  int32_t importantForAutofill = 0;
+  int32_t showSoftInputOnFocus = -1;
+  int32_t onContentSizeChangeCode = -1;
+  int32_t onScrollCode = -1;
+  int32_t textAlignVertical = 0;
+  int32_t writingDirection = 0;
+};
+
+struct SwitchState {
+  bool value = false;
+  bool enabled = true;
+  bool hasThumb = false;
+  int32_t thumbColor = 0;
+  bool hasTrackFalse = false;
+  int32_t trackFalse = 0;
+  bool hasTrackTrue = false;
+  int32_t trackTrue = 0;
+  bool hasTrackTint = false;
+  int32_t trackTint = 0;
+};
+
+struct SpinnerState {
+  int32_t styleCode = 0;
+  bool animating = true;
+  bool hasColor = false;
+  int32_t color = 0;
+  bool indeterminate = true;
+  float progress = 0.f;
+};
+
+struct ImageState {
+  std::string uri;
+  float widthDp = 0.f;
+  float heightDp = 0.f;
+  float scale = 1.f;
+  int32_t resizeMode = 0;
+  bool hasTint = false;
+  int32_t tintColor = 0;
+};
+
+struct ModalState {
+  int32_t animationType = 0;
+  bool transparent = false;
+  bool statusBarTranslucent = false;
+  bool navigationBarTranslucent = false;
+  bool hardwareAccelerated = false;
+  bool visible = true;
+  float widthDp = 0.f;
+  float heightDp = 0.f;
+};
+
+struct NodeProps {
+  // Common paint props
+  int32_t backgroundColor = 0;
+  float opacity = 1.f;
+  // Border radii: all, tl, tr, br, bl, ts, te, bs, be (NaN = unset)
+  float radiusAll = 0.f;
+  std::optional<float> radiusTL, radiusTR, radiusBR, radiusBL;
+  std::optional<float> radiusTS, radiusTE, radiusBS, radiusBE;
+  // Border widths (dp): all, L, T, R, B, Start, End
+  std::optional<float> borderAll, borderL, borderT, borderR, borderB, borderStart, borderEnd;
+  // Border colors (ARGB): all, L, T, R, B, Start, End
+  std::optional<int32_t> borderColorAll, borderColorL, borderColorT, borderColorR, borderColorB, borderColorStart, borderColorEnd;
+  int32_t borderStyle = 0;  // 0 solid, 1 dashed, 2 dotted
+  // 2D affine transform & origin
+  float txDp = 0.f, tyDp = 0.f, sx = 1.f, sy = 1.f, rotDeg = 0.f;
+  expo::svelteengine::stylewire::Origin transformOrigin{};
+  std::vector<expo::svelteengine::stylewire::Shadow> shadows;
+  std::vector<expo::svelteengine::stylewire::FilterItem> filters;
+  bool clipsToBounds = false;
+  int32_t pointerEvents = 0;
+  float zIndex = 0.f;
+  float elevationDp = 0.f;
+  float hitSlopL = 0.f, hitSlopT = 0.f, hitSlopR = 0.f, hitSlopB = 0.f;
+  bool accessible = false;
+  int32_t viewFlags = 0;
+  std::string testId;
+  std::string accessibilityLabel;
+  std::string accessibilityRole;
+  a11y::Fields a11y{};
+  bool hasExplicitWidth = false;
+  bool hasExplicitHeight = false;
+  // Optional kind-specific state (allocated only when set)
+  ScrollState scroll{};
+  InputState input{};
+  SwitchState sw{};
+  SpinnerState spinner{};
+  ImageState image{};
+  ModalState modal{};
+};
+
+struct CommittedLayout {
+  bool valid = false;
+  int32_t xPxBits = 0;
+  int32_t yPxBits = 0;
+  int32_t wPxBits = 0;
+  int32_t hPxBits = 0;
+  int32_t padLPxBits = 0;
+  int32_t padTPxBits = 0;
+  int32_t padRPxBits = 0;
+  int32_t padBPxBits = 0;
+  int32_t displayNone = 0;
+  int32_t rtl = 0;
+
+  bool operator==(const CommittedLayout &o) const noexcept {
+    return valid == o.valid && xPxBits == o.xPxBits && yPxBits == o.yPxBits && wPxBits == o.wPxBits &&
+           hPxBits == o.hPxBits && padLPxBits == o.padLPxBits && padTPxBits == o.padTPxBits &&
+           padRPxBits == o.padRPxBits && padBPxBits == o.padBPxBits && displayNone == o.displayNone && rtl == o.rtl;
+  }
+  bool operator!=(const CommittedLayout &o) const noexcept { return !(*this == o); }
+};
+
+class DirectEngineCore {
+ public:
+  explicit DirectEngineCore(HostMeasurer *measurer = nullptr);
+  ~DirectEngineCore();
+
+  DirectEngineCore(const DirectEngineCore &) = delete;
+  DirectEngineCore &operator=(const DirectEngineCore &) = delete;
+
+  // Test/runtime observability
+  const NodeArena &arena() const noexcept { return arena_; }
+  uint32_t yogaAllocatedCount() const noexcept { return yogaAllocatedCount_; }
+  StyleAtomPool &atomPool() noexcept { return atomPool_; }
+
+  // Surface management
+  [[nodiscard]] CoreStatus createSurface(
+      int32_t surfaceId,
+      float widthDp,
+      float heightDp,
+      float density,
+      float fontScale,
+      bool rtl);
+  [[nodiscard]] CoreStatus setSurfaceConfig(
+      int32_t surfaceId,
+      float widthDp,
+      float heightDp,
+      float density,
+      float fontScale,
+      bool rtl);
+  [[nodiscard]] CoreStatus destroySurface(int32_t surfaceId, OutBatch *outBatch = nullptr);
+
+  // Direct API (used by both command decoder and C++ tests/benchmarks)
+  [[nodiscard]] AllocResult createNode(int32_t surfaceId, Kind kind);
+  [[nodiscard]] CoreStatus createNodeAt(int32_t surfaceId, int32_t tag, uint32_t fullGen, Kind kind);
+  [[nodiscard]] CoreStatus deleteNode(int32_t tag, uint32_t fullGen = 0);
+  [[nodiscard]] CoreStatus setChildren(int32_t parentTag, const int32_t *childTags, uint32_t count);
+  [[nodiscard]] CoreStatus setSurfaceRoot(int32_t surfaceId, int32_t rootTag);
+  [[nodiscard]] CoreStatus applyAtom(int32_t tag, uint32_t atomId);
+  [[nodiscard]] CoreStatus setTextParagraph(int32_t tag, ParagraphSpec spec);
+  [[nodiscard]] CoreStatus setNavSpec(int32_t tag, nav::NavSpec spec);
+  [[nodiscard]] CoreStatus setModalSize(int32_t tag, float widthDp, float heightDp);
+  [[nodiscard]] CoreStatus reclaimSlots(const uint16_t *slots, uint32_t count);
+
+  // Execute a packed typed command buffer (`CMD_*`) from JS DirectHost.
+  [[nodiscard]] CoreStatus execCommands(
+      const int32_t *cmds,
+      uint32_t cmdCount,
+      const std::string *strings,
+      uint32_t stringCount,
+      OutBatch *outBatch = nullptr);
+
+  // Run standalone Yoga layout + iterative topological diff -> emit `OP_CREATE..OP_END`.
+  [[nodiscard]] CoreStatus commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch);
+
+  // Thread-safe leaf-locked scroll offset update (Main thread -> leaf lock level 0).
+  void updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept;
+
+  // Synchronous JS-thread layout readback (0 locks on Yoga, 0 Fabric ShadowTree round-trips).
+  bool getBoundingClientRect(int32_t tag, bool includeTransform, LayoutRect &outRect) const noexcept;
+  bool getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept;
+
+  // Deterministic 64-bit FNV-1a digest over arena state + exact IEEE-754 layout float bits.
+  uint64_t stateDigest64() const noexcept;
+
+  // Full TigerStyle invariant check across NodeArena + Yoga node counts.
+  void assertInvariants() const;
+
+  // Test-only mutation hook for anti-theatre DST verification (`0` = production behavior).
+  void setDstMutant(uint32_t mutantId) noexcept { dstMutant_ = mutantId; }
+
+ private:
+  struct YogaMeasureCtx {
+    DirectEngineCore *core = nullptr;
+    uint16_t slot = 0;
+  };
+
+  struct SlotAux {
+    bool propsDirty = true;
+    bool stateDirty = false;
+    bool childrenDirty = false;
+    bool createdOnWire = false;
+    bool insertedOnWire = false;
+    bool pendingDeleteOnWire = false;
+    uint32_t committedParent = kNoSlot;
+    std::vector<uint16_t> committedChildren;
+    CommittedLayout committedLayout{};
+    int32_t lastPreparedHandle = -1;
+    std::unique_ptr<ParagraphSpec> textSpec;
+    std::unique_ptr<nav::NavSpec> navSpec;
+  };
+
+  void ensureParallelCapacity(uint32_t cap);
+  void initSlotStorage(uint16_t slot, Kind kind);
+  void releaseSlotYogaAndAux(uint16_t slot);
+  CoreStatus applyPropStream(
+      uint16_t slot,
+      const int32_t *ops,
+      uint32_t opCount,
+      const std::string *strings,
+      uint32_t stringCount,
+      bool isUnset);
+  CoreStatus applySingleProp(
+      uint16_t slot,
+      int32_t propId,
+      const int32_t *ops,
+      uint32_t &cursor,
+      uint32_t end,
+      const std::string *strings,
+      uint32_t stringCount);
+  CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
+  void syncYogaChildrenForSlot(uint16_t slot);
+  void syncYogaBordersForRtl(uint16_t slot, bool rtl);
+  void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl) const;
+  void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
+  CommittedLayout computeCommittedLayout(uint16_t slot, float scale) const noexcept;
+  void encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const;
+
+  static YGSize yogaMeasureTrampoline(
+      YGNodeConstRef node,
+      float width,
+      YGMeasureMode widthMode,
+      float height,
+      YGMeasureMode heightMode);
+
+  DeterministicHostMeasurer defaultMeasurer_{};
+  HostMeasurer *measurer_ = nullptr;
+  YGConfigRef ygConfig_ = nullptr;
+  NodeArena arena_{};
+  StyleAtomPool atomPool_{};
+
+  std::vector<YGNodeRef> ygNodes_;
+  std::vector<YGNodeRef> modalRootYg_;
+  std::vector<std::unique_ptr<YogaMeasureCtx>> measureCtx_;
+  std::vector<NodeProps> props_;
+  std::vector<SlotAux> aux_;
+  std::vector<uint16_t> pendingDeleteQueue_;
+  uint32_t yogaAllocatedCount_ = 0;
+
+  // Surface config currently active during `YGNodeCalculateLayout` (JS thread only).
+  float activeDensity_ = 1.f;
+  float activeFontScale_ = 1.f;
+  bool activeRtl_ = false;
+
+  // Leaf-locked scroll offsets (lock level 0: never acquires any other lock or calls JNI).
+  mutable std::mutex scrollMutex_;
+  std::vector<float> scrollOffsetX_;
+  std::vector<float> scrollOffsetY_;
+
+  uint32_t dstMutant_ = 0;
+};
+
+}  // namespace expo::sveltecore
