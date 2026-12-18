@@ -26,7 +26,7 @@ pnpm android        # or: pnpm ios
 
 **The guide** is in [docs/](docs/10-getting-started/10-introduction.md), and published at <https://expo-svelte.alfayez.dev>. It has the shape of SvelteKit's: getting started (what it is, creating a project, project structure, coming from the web), core concepts (routing, styling, loading data, state), a page for every component, native features (native libraries and views, [React components](docs/40-native-features/25-react-components.md) such as Skia and WebGPU, SVG, animation, gestures, platform APIs including live RTL/LTR direction, Web APIs including IndexedDB, updates), building and releasing, troubleshooting, and a reference for the command line, the configuration and every module. `apps/docs` is the site; [its README](apps/docs/README.md) says how to add a page.
 
-**The example app** is `apps/example`, one short screen per feature (its [README](apps/example/README.md) lists them). From a checkout: `pnpm install --frozen-lockfile`, then `pnpm --dir apps/example android` or `ios`. Self-hosted package tarballs are published at <https://expo-svelte.alfayez.dev/releases/> (`latest.json` and `SHA256SUMS`).
+**The example app** is `apps/example`, one short screen per feature (its [README](apps/example/README.md) lists them). From a checkout: `pnpm install --frozen-lockfile`, then `pnpm --dir apps/example android` or `ios`.
 
 **Not working yet**
 

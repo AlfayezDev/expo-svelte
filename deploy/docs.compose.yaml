@@ -5,8 +5,6 @@ services:
       dockerfile: deploy/Dockerfile
       target: docs
     restart: unless-stopped
-    volumes:
-      - expo-svelte-releases:/usr/share/nginx/releases:ro
     networks:
       - dokploy-network
     labels:
@@ -22,9 +20,6 @@ services:
       - traefik.http.routers.svelte-native-docs-http.middlewares=redirect-to-https@file
       - traefik.http.routers.svelte-native-docs-http.service=svelte-native-docs
 
-volumes:
-  expo-svelte-releases:
-    external: true
 networks:
   dokploy-network:
     external: true

@@ -10,7 +10,7 @@
 #   git       the library is installed as a pnpm git dependency of this repository's own commit:
 #               pnpm add "git+file://<repo>#<commit>&path:packages/expo-svelte"
 #             apps install it from the private repository the same way:
-#               pnpm add "git+ssh://git@github.com/AlfayezDev/svelte-native.git#<tag>&path:packages/expo-svelte"
+#               pnpm add "git+ssh://git@github.com/AlfayezDev/expo-svelte.git#<tag>&path:packages/expo-svelte"
 #
 #   starter   the path the guide (docs/10-getting-started/20-creating-a-project.md) gives a person, from a SvelteKit project and not from the template:
 #               pnpm dlx sv create <app> --template minimal --types ts --no-add-ons --install pnpm

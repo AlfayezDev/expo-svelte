@@ -6,7 +6,7 @@
   "homepage": "https://expo-svelte.alfayez.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AlfayezDev/svelte-native.git",
+    "url": "git+https://github.com/AlfayezDev/expo-svelte.git",
     "directory": "packages/expo-svelte"
   },
   "bugs": {

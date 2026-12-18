@@ -6,8 +6,6 @@ services:
       target: release
     restart: "no"
     env_file: .env
-    volumes:
-      - expo-svelte-releases:/releases
 
   gate:
     image: alpine:3.21
@@ -16,7 +14,3 @@ services:
     depends_on:
       release:
         condition: service_completed_successfully
-
-volumes:
-  expo-svelte-releases:
-    external: true
