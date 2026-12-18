@@ -33,21 +33,6 @@ export type ResponderTree<Node> = {
 
 type NativeTouchEvent = { touches?: { identifier?: number }[]; changedTouches?: { identifier?: number }[]; identifier?: number; target?: unknown; timestamp?: number };
 const changedIds = (event: NativeTouchEvent): number[] => event.changedTouches?.length ? event.changedTouches.map((t) => t.identifier ?? 0) : [event.identifier ?? 0];
-function reconcileActiveTouches(active: Set<number>, event: NativeTouchEvent, exclude?: readonly number[]): void {
-  if (!Array.isArray(event.touches)) return;
-  if (event.touches.length === 0) {
-    active.clear();
-    return;
-  }
-  const live = new Set<number>();
-  for (const t of event.touches) {
-    if (typeof t?.identifier !== "number") return;
-    live.add(t.identifier);
-  }
-  for (const id of [...active]) {
-    if (!live.has(id) && (!exclude || !exclude.includes(id))) active.delete(id);
-  }
-}
 
 export function createResponder<Node extends object>(tree: ResponderTree<Node>) {
   let responder: Node | null = null;
@@ -55,6 +40,8 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
   let blocking = false;
   /** Identifiers of the fingers down, as React Native's touch history tracks them: the gesture ends when the last one lifts. */
   const active = new Set<number>();
+  /** True once a multi-finger event reports `touches.length > 1`, proving the host populates full `nativeEvent.touches` arrays. */
+  let authoritativeTouches = false;
   /** The responder was unmounted and dropped: the rest of that gesture is nobody's (no new responder is negotiated from its moves), until every finger is up. */
   let orphaned = false;
 
@@ -141,8 +128,11 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
         case "topTouchStart": {
           const ne = nativeEvent as NativeTouchEvent;
           const down = changedIds(ne);
-          // Reconcile against nativeEvent.touches so any earlier pointer whose topTouchEnd was dropped by the OS cannot wedge `active`.
-          reconcileActiveTouches(active, ne, down);
+          if (Array.isArray(ne.touches) && ne.touches.length > 1) authoritativeTouches = true;
+          if (authoritativeTouches && Array.isArray(ne.touches)) {
+            const live = new Set(ne.touches.map((t) => t.identifier).filter((id): id is number => typeof id === "number"));
+            for (const id of [...active]) if (!live.has(id) && !down.includes(id)) active.delete(id);
+          }
           // A finger that goes down again without having come up: its end never arrived (native drops the touches of a node that was deleted while it was pressed), and the
           // gesture it belonged to is over. The same finger is the same pointer id, which is how a lost end is told from a second finger.
           if (down.some((id) => active.has(id))) { active.clear(); dropIfUnmounted(); }
@@ -177,9 +167,13 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
         case "topTouchEnd": {
           const ne = nativeEvent as NativeTouchEvent;
           for (const id of changedIds(ne)) active.delete(id);
-          reconcileActiveTouches(active, ne);
+          // When the platform reports full multi-touch arrays and now reports zero touches on glass, clear any dropped pointer IDs.
+          if (authoritativeTouches && Array.isArray(ne.touches) && ne.touches.length === 0) active.clear();
           dropIfUnmounted();
-          if (active.size === 0) orphaned = false;
+          if (active.size === 0) {
+            orphaned = false;
+            authoritativeTouches = false;
+          }
           if (!responder) return false;
           if (active.size === 0) release(nativeEvent, "onResponderRelease");
           else call(responder, "onResponderMove", makeEvent(responder, target, nativeEvent));
@@ -188,6 +182,7 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
         case "topTouchCancel": {
           active.clear();
           orphaned = false;
+          authoritativeTouches = false;
           dropIfUnmounted();
           if (!responder) return false;
           release(nativeEvent, "onResponderTerminate");

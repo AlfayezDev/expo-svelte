@@ -319,7 +319,7 @@ const wireInt = (raw: string | undefined, fallback: number): number => {
   return Number.isNaN(value) ? fallback : value;
 };
 const argb = (raw: string | undefined): [number, number] => {
-  if (!raw || !/^[0-9a-f]{8}$/.test(raw)) return [0, 0];
+  if (!raw || !/^[0-9a-fA-F]{8}$/.test(raw)) return [0, 0];
   const rgba = Number.parseInt(raw, 16);
   return [1, (((rgba & 255) << 24) | (rgba >>> 8)) >>> 0];
 };

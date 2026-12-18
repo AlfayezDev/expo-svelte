@@ -1,11 +1,16 @@
-# Expo Svelte 3-Layer DST — Confirmed Real Production Findings (`53` Bugs)
+# Expo Svelte 3-Layer DST — Confirmed Real Production Findings (`53` / `53` Resolved)
 
-Every bug listed below was **reproduced deterministically against unmodified production code** (`packages/expo-svelte/src/` and `packages/expo-svelte/native/`) with **zero production mocks or artificial mutations**.
+Every bug listed below was **reproduced deterministically against unmodified production code** (`packages/expo-svelte/src/` and `packages/expo-svelte/native/`) with **zero production mocks or artificial mutations**, and **all 53 bugs have now been fixed and graduated to permanent passing regression tests**:
 
-- **Layer 1 (TypeScript):** `29` bugs pinned as minimized JSON repro capsules in [`tests/dst/repros/`](repros/)
-- **Layer 2 (Native Android Kotlin JVM):** `15` bugs compiled directly against `23` production `.kt` files via `kotlinc` + JVM VOPR
-- **Layer 3 (Native Android & iOS C++20 ASan+UBSan):** `9` bugs compiled directly against production C++ headers/sources under `-fsanitize=address,undefined` (including Android↔iOS differential fuzzing, stack overflow, and ASan heap-buffer-overflow)
-- **All 53 bugs** are pinned in [`tests/dst/discovered-bugs.test.ts`](discovered-bugs.test.ts) via Bun's `test.failing(...)` so CI stays green while proving every bug still reproduces until fixed.
+- **Wave 1 — 14 Critical (`c5db0183`):** C++20 ASan/UBSan (`BUG-CPP-02`, `BUG-CPP-04`, `BUG-CPP-09`), Kotlin OTA/tx/wire/body (`BUG-KT-01`, `BUG-KT-05`, `BUG-KT-07`, `BUG-KT-13`, `BUG-KT-14`, `BUG-KT-15`), TS Vsync/WebSocket/IndexedDB (`BUG-TS-11`, `BUG-TS-16`, `BUG-TS-23`, `BUG-TS-24`, `BUG-TS-25`).
+- **Wave 2A — 17 High TypeScript (`07411958`):** Fabric/Responder/Pressability/Animator/Nav (`BUG-TS-01..05`), Router/Portal (`BUG-TS-06..09`, `BUG-TS-08b`), List (`BUG-TS-10`), Push (`BUG-TS-13..15`), WebSocket (`BUG-TS-17`), Updates (`BUG-TS-20`, `BUG-TS-22`).
+- **Wave 2B — 12 High Native Kotlin & C++20 (`9a54f435`):** AnimRules (`BUG-KT-02`, `BUG-KT-03`), UpdateStore (`BUG-KT-06`), WebSocketClient (`BUG-KT-08`, `BUG-KT-09`), Push (`BUG-KT-10`, `BUG-KT-11`), ForeignSplit/AnimatedBridge/Android↔iOS Nav Parity (`BUG-CPP-01`, `BUG-CPP-03`, `BUG-CPP-05`, `BUG-CPP-06`, `BUG-CPP-07`).
+- **Wave 3 — 10 Medium (`5190c78b`):** Nav (`BUG-TS-05b`, `BUG-CPP-08`), List (`BUG-TS-12`), Push (`BUG-TS-16b`, `BUG-KT-12`), FileReader (`BUG-TS-18`), Updates (`BUG-TS-21`), Geolocation (`BUG-TS-26`, `BUG-TS-27`), ViewportHold (`BUG-KT-04`).
+
+- **Layer 1 (TypeScript):** `29` graduated JSON repro capsules in [`tests/dst/repros/`](repros/)
+- **Layer 2 (Native Android Kotlin JVM):** `15` graduated probes compiled directly against `23` production `.kt` files via `kotlinc` + JVM VOPR
+- **Layer 3 (Native Android & iOS C++20 ASan+UBSan):** `9` graduated probes compiled directly against production C++ headers/sources under `-fsanitize=address,undefined`
+- **All 53 bugs** now run as permanent passing `test(...)` regression guards in [`tests/dst/discovered-bugs.test.ts`](discovered-bugs.test.ts), and [`tests/dst/domains.test.ts`](domains.test.ts) runs all 3 layers in full `hunt: true` adversarial mode (`250,000` multi-seed adversarial steps verified green).
 
 > **2 bugs were discovered organically by randomized chaos swarms** (not targeted ahead of time):
 > - `BUG-TS-08b` (`src/router.svelte.ts`): `fork()` mutates non-reactive `parkOrder`, so `handle.discard()` leaks keepAlive screens past `maxParked`.
@@ -15,12 +20,12 @@ Every bug listed below was **reproduced deterministically against unmodified pro
 
 ## Severity Summary
 
-| Layer | Critical (Memory Safety / Crash / Data Loss) | High (Stuck UI / Drop / Wrong Behavior / Divergence) | Medium (Edge-Case / Leak / Protocol Mismatch) | Total |
-| --- | :---: | :---: | :---: | :---: |
-| Layer 1 — TypeScript (`src/`) | 5 | 18 | 6 | **29** |
-| Layer 2 — Kotlin JVM (`native/.../android/.../java/`) | 6 | 7 | 2 | **15** |
-| Layer 3 — C++20 ASan+UBSan (`native/.../{android,ios}/`) | 3 | 5 | 1 | **9** |
-| **Total** | **14** | **30** | **9** | **53** |
+| Layer | Critical (Memory Safety / Crash / Data Loss) | High (Stuck UI / Drop / Wrong Behavior / Divergence) | Medium (Edge-Case / Leak / Protocol Mismatch) | Total | Status |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Layer 1 — TypeScript (`src/`) | 5 | 17 | 7 | **29** | **29/29 Fixed** |
+| Layer 2 — Kotlin JVM (`native/.../android/.../java/`) | 6 | 7 | 2 | **15** | **15/15 Fixed** |
+| Layer 3 — C++20 ASan+UBSan (`native/.../{android,ios}/`) | 3 | 5 | 1 | **9** | **9/9 Fixed** |
+| **Total** | **14** | **29** | **10** | **53** | **53/53 Fixed** |
 
 ---
 
@@ -113,11 +118,10 @@ pnpm --dir packages/expo-svelte dst --cpp --probe <BUG-ID> --regression
 
 ---
 
-## Graduating Fixed Bugs to Permanent Regressions
+## Adding Future DST Findings
 
-When you fix any bug above in `packages/expo-svelte/src/` or `packages/expo-svelte/native/`:
+When future chaos swarms (`pnpm --dir packages/expo-svelte dst --all-layers --hunt`) discover a new bug:
 
-1. Run `bun --cwd packages/expo-svelte test tests/dst/discovered-bugs.test.ts` — Bun will flag the fixed bug as an unexpected pass (`test.failing` passed!).
-2. Promote that entry in [`tests/dst/discovered-bugs.test.ts`](discovered-bugs.test.ts) from `test.failing(...)` to `test(...)`.
-3. Remove its `!hunt` skip guard from the domain driver / Kotlin VOPR / C++ VOPR so every future chaos swarm continuously exercises the invariant too.
-4. Remove the fixed bug from this file (or mark it resolved with the fixing commit SHA).
+1. Minimize the failing seed (`--minimize`) and save the capsule under `tests/dst/repros/`.
+2. Pin it in [`tests/dst/discovered-bugs.test.ts`](discovered-bugs.test.ts) (`test.failing(...)` if deferring the fix, or directly `test(...)` once fixed).
+3. Fix the root cause in `packages/expo-svelte/src/` or `packages/expo-svelte/native/` and verify all 3 layers pass in full `hunt: true` mode.

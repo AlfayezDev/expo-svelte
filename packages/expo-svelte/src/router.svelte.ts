@@ -234,34 +234,26 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     set(next: readonly NativeLocation[], retire = reportsExit, park = false): void {
       navigations++;
       let retired = false;
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient local maps inside set()
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient local map inside set()
       const reused = new Map<NativeLocation, RouterScreen>();
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient local maps inside set()
-      const leavingAfter = new Map<NativeLocation | null, RouterScreen[]>();
+      const leavingList: RouterScreen[] = [];
       const parkedList: RouterScreen[] = [];
-      let lastActive: NativeLocation | null = null;
-      const pushLeaving = (anchor: NativeLocation | null, screen: RouterScreen) => {
-        const bucket = leavingAfter.get(anchor);
-        if (bucket) bucket.push(screen);
-        else leavingAfter.set(anchor, [screen]);
-      };
       for (const screen of screens) {
         if (screen.leaving) {
-          pushLeaving(lastActive, screen);
+          leavingList.push(screen);
         } else if (next.includes(screen.entry)) {
           dropParkedKey(screen.entry.key);
           const canGoBack = canGoBackAt(next.indexOf(screen.entry));
           // A kept entry can move down the stack (a reset keeps one screen): the first screen of a nested stack navigator goes back through its own screen.
           if (screen.entry.navigator?.kind === "stack") screen.entry.navigator.stack.setBaseBack(canGoBack);
           reused.set(screen.entry, canGoBack === screen.canGoBack && !screen.parked ? screen : { entry: screen.entry, canGoBack, leaving: false });
-          lastActive = screen.entry;
         } else if (screen.parked) {
           // Keep parked entries unless a live screen already holds the same href.
           if (maxParked > 0 && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) parkedList.push(screen);
           else dropParkedKey(screen.entry.key);
         } else if (retire) {
           if (park && parkable(screen.entry)) markParkPending(screen.entry.key);
-          pushLeaving(lastActive, { ...screen, leaving: true });
+          leavingList.push({ ...screen, leaving: true });
           retired = true;
         } else if (park && parkable(screen.entry) && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) {
           touchParked(screen.entry.key);
@@ -269,19 +261,9 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
         }
       }
       // Emit active screens in exact `next` order so reclaiming parked screens preserves native Stack z-order,
-      // keeping leaving screens directly above their previous anchor while their exit animation completes.
-      const list: RouterScreen[] = [];
-      const leadingLeaving = leavingAfter.get(null);
-      if (leadingLeaving) list.push(...leadingLeaving);
-      next.forEach((entry, index) => {
-        list.push(reused.get(entry) ?? { entry, canGoBack: canGoBackAt(index), leaving: false });
-        const after = leavingAfter.get(entry);
-        if (after) list.push(...after);
-      });
-      for (const [anchor, group] of leavingAfter) {
-        if (anchor !== null && !next.includes(anchor)) list.push(...group);
-      }
-      list.push(...parkedList);
+      // followed by leaving screens (which animate out above the new active stack) and parked keep-alive screens.
+      const list: RouterScreen[] = next.map((entry, index) => reused.get(entry) ?? { entry, canGoBack: canGoBackAt(index), leaving: false });
+      list.push(...leavingList, ...parkedList);
       entries = next;
       show(enforceParkedCap(list));
       if (retired) {

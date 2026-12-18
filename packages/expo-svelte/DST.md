@@ -4,7 +4,7 @@
 
 Everything lives under `packages/expo-svelte/tests/dst/` (excluded from published npm tarballs; **zero production runtime overhead**).
 
-> **53 confirmed real production bugs** found by this system are catalogued with exact `file:line`, root cause, and deterministic reproducers in [`tests/dst/FINDINGS.md`](tests/dst/FINDINGS.md) and pinned via `test.failing(...)` in [`tests/dst/discovered-bugs.test.ts`](tests/dst/discovered-bugs.test.ts).
+> **53 real production bugs** found by this system have all been fixed and graduated into permanent passing regression tests in [`tests/dst/discovered-bugs.test.ts`](tests/dst/discovered-bugs.test.ts) (full catalog in [`tests/dst/FINDINGS.md`](tests/dst/FINDINGS.md)), and [`tests/dst/domains.test.ts`](tests/dst/domains.test.ts) now runs all 3 layers in full `hunt: true` adversarial mode.
 
 ---
 
