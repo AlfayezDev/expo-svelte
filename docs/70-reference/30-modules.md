@@ -80,7 +80,7 @@ SVG with react-native-svg, which the library carries itself: `Svg`, `G`, `Path`,
 
 ## expo-svelte/universal
 
-Cross-platform reactive primitives that run on iOS, Android, and SvelteKit web (SSR-safe browser implementations with zero React Native imports in web bundles). [Sharing web and native code](sharing-code).
+Cross-platform components and reactive state that run on iOS, Android, and SvelteKit web (SSR-safe browser implementations with zero React Native imports in web bundles). [Sharing web and native code](sharing-code).
 
 | Export | Description |
 | --- | --- |

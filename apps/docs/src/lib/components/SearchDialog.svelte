@@ -47,6 +47,7 @@
 				await module.init();
 				return module;
 			} catch {
+				pagefind = undefined;
 				return undefined;
 			}
 		})();
@@ -163,7 +164,7 @@
 			placeholder="Search the documentation"
 			aria-label="Search the documentation"
 			aria-expanded={rows.length > 0}
-			aria-controls="search-results"
+			aria-controls={rows.length ? "search-results" : undefined}
 			aria-activedescendant={rows[active]?.id}
 			autocomplete="off"
 			autocapitalize="off"
@@ -183,7 +184,7 @@
 						<a id={row.id} class="row" href={row.url} role="option" aria-selected={index === active} onclick={() => {
 							navigating = true;
 							search.open = false;
-						}} onmousemove={() => (active = index)}>
+						}} onpointerenter={() => (active = index)}>
 							<span class="row-icon">{#if row.isPage}<FileText size={15} />{:else}<Hash size={15} />{/if}</span>
 							<span class="row-text">
 								<span class="row-title">{row.title}<span class="row-crumb">{row.crumb}</span></span>
@@ -195,16 +196,25 @@
 					</li>
 				{/each}
 			</ul>
+		{:else if status === "searching"}
+			<p class="note">Searching…</p>
 		{:else if status === "unavailable"}
-			<p class="note">Search is built with the site. Run <code>pnpm --dir apps/docs build</code> and <code>preview</code> to use it here.</p>
+			{#if import.meta.env.DEV}
+				<p class="note">Search is built with the site. Run <code>pnpm --dir apps/docs build</code> and <code>pnpm --dir apps/docs preview</code> to use it here.</p>
+			{:else}
+				<p class="note">
+					Search couldn’t load.
+					<button class="retry" type="button" onclick={() => void run(query.trim())}>Try again</button>
+				</p>
+			{/if}
 		{:else if status === "empty"}
 			<p class="note">Nothing matches “{query.trim()}”.</p>
 		{:else if status === "idle"}
-			<p class="note">Type to search the guide.</p>
+			<p class="note">Type to search the documentation.</p>
 		{/if}
 	</div>
 
-	<p class="sr-only" role="status">{status === "results" ? `${rows.length} results` : status === "empty" ? "No results" : ""}</p>
+	<p class="sr-only" role="status">{status === "results" ? (rows.length === 1 ? "1 result" : `${rows.length} results`) : status === "empty" ? "No results" : ""}</p>
 
 	<div class="hints" aria-hidden="true">
 		<span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
@@ -234,7 +244,7 @@
 	}
 
 	.dialog::backdrop {
-		background: oklch(0 0 0 / 0.44);
+		background: var(--docs-backdrop);
 	}
 
 	.field {
@@ -253,6 +263,12 @@
 	.field:focus-within {
 		border-color: var(--docs-text-default);
 		box-shadow: 0 0 0 1px var(--docs-text-default);
+	}
+
+	@media (forced-colors: active) {
+		.field:focus-within {
+			outline: 2px solid Highlight;
+		}
 	}
 
 	.field > :global(svg) {
@@ -438,6 +454,25 @@
 		font: 13px var(--docs-mono);
 		background: var(--docs-bg-element);
 		border-radius: var(--docs-radius-xs);
+	}
+
+	.retry {
+		margin-inline-start: 6px;
+		padding: 2px 8px;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--docs-link);
+		background: none;
+		border: 1px solid var(--docs-border);
+		border-radius: var(--docs-radius-xs);
+		cursor: pointer;
+	}
+
+	@media (hover: hover) {
+		.retry:hover {
+			background: var(--docs-bg-subtle);
+			border-color: var(--docs-border-strong);
+		}
 	}
 
 	.hints {

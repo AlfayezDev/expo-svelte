@@ -22,8 +22,8 @@
 			<a class="wordmark" href={resolve("/")}>
 				<svg class="mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
 					<rect width="32" height="32" rx="8" fill="var(--accent)" />
-					<rect x="10" y="5.5" width="12" height="21" rx="3" fill="none" stroke="#fff" stroke-width="2" />
-					<rect x="13.5" y="22" width="5" height="1.8" rx=".9" fill="#fff" />
+					<rect x="10" y="5.5" width="12" height="21" rx="3" fill="none" stroke="var(--accent-button-fg)" stroke-width="2" />
+					<rect x="13.5" y="22" width="5" height="1.8" rx=".9" fill="var(--accent-button-fg)" />
 				</svg>
 				<span>Expo Svelte</span>
 			</a>
@@ -224,6 +224,16 @@
 		white-space: nowrap;
 	}
 
+	/* Below 400px inside docs, the mobile drawer footer already carries the GitHub link; keep Search, Theme, and Menu from clipping. */
+	@media (max-width: 399.98px) {
+		.header-inner {
+			gap: 8px;
+		}
+		.header:not(.contained) .link {
+			display: none;
+		}
+	}
+
 	@media (min-width: 788px) {
 		.header-inner {
 			gap: 16px;
@@ -241,11 +251,25 @@
 		.search-trigger {
 			justify-content: flex-start;
 			width: 224px;
-			height: 34px;
 			padding: 0 8px 0 11px;
 			color: var(--docs-text-tertiary);
 			background: var(--docs-bg-subtle);
 			border-color: var(--docs-border);
+		}
+		.search-label {
+			display: inline;
+			flex: 1;
+			text-align: start;
+		}
+		.search-keys {
+			display: flex;
+			gap: 3px;
+		}
+	}
+
+	@media (min-width: 788px) and (pointer: fine) {
+		.search-trigger {
+			height: 34px;
 		}
 		.search-trigger::before,
 		.icon-button::before,
@@ -258,15 +282,6 @@
 		.link {
 			height: 34px;
 			min-width: 34px;
-		}
-		.search-label {
-			display: inline;
-			flex: 1;
-			text-align: start;
-		}
-		.search-keys {
-			display: flex;
-			gap: 3px;
 		}
 	}
 

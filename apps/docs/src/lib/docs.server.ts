@@ -282,7 +282,7 @@ function render(file: File, section: string): Rendered {
 				anchors.add(id);
 				if (depth === 2 || depth === 3) headings.push({ id, text: plain, depth });
 				const inner = this.parser.parseInline(tokens);
-				return `<h${depth} id="${id}">${inner}<a class="permalink" href="#${id}" aria-label="Link to this section">${icons.link}</a></h${depth}>\n`;
+				return `<h${depth} id="${id}">${inner}<a class="permalink" href="#${id}" aria-label="Link to ${escapeHtml(plain)}">${icons.link}</a></h${depth}>\n`;
 			},
 			code({ text, lang }) {
 				const [language = "", ...flags] = (lang ?? "").trim().split(/\s+/);
@@ -361,7 +361,7 @@ function render(file: File, section: string): Rendered {
 		}
 	}
 
-	const html = marked.parser(tokens).replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>");
+	const html = marked.parser(tokens).replace(/<table>/g, '<div class="table-wrap" tabindex="0"><table>').replace(/<\/table>/g, "</table></div>");
 	const described = description ? { html: marked.parseInline(description, { async: false }), text: inlineText(Lexer.lexInline(description)) } : undefined;
 	return { slug: file.slug, title: file.title, section, html, headings, description: described, anchors, links, file };
 }
@@ -452,14 +452,20 @@ function videoOf(file: File): Page["video"] {
 let repositoryRoot: string | null | undefined;
 function updatedOf(path: string): Page["updated"] {
 	if (repositoryRoot === null) return undefined;
+	const git = (args: string[], cwd: string) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+	if (repositoryRoot === undefined) {
+		try {
+			repositoryRoot = git(["rev-parse", "--show-toplevel"], process.cwd());
+		} catch {
+			repositoryRoot = null;
+			return undefined;
+		}
+	}
 	try {
-		const git = (args: string[], cwd: string) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		repositoryRoot ??= git(["rev-parse", "--show-toplevel"], process.cwd());
 		const iso = git(["log", "-1", "--format=%cI", "--", path], repositoryRoot);
 		if (!iso) return undefined;
 		return { iso, label: new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) };
 	} catch {
-		repositoryRoot = null;
 		return undefined;
 	}
 }
@@ -509,7 +515,8 @@ export function getLlmsTxt(): string {
 			lines.push(`## ${section}`, "");
 		}
 		const summary = page.description?.text.replace(/\s+/g, " ");
-		const short = summary && summary.length > 160 ? `${summary.slice(0, summary.lastIndexOf(" ", 157))}...` : summary;
+		const cut = summary && summary.length > 160 ? summary.lastIndexOf(" ", 157) : -1;
+		const short = summary && summary.length > 160 ? `${summary.slice(0, cut > 96 ? cut : 157).trimEnd()}…` : summary;
 		lines.push(`- [${page.title}](${where(page.slug)})${short ? `: ${short}` : ""}`);
 	}
 	return `${lines.join("\n")}\n`;

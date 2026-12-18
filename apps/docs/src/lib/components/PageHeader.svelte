@@ -56,7 +56,7 @@
 	.section-label {
 		font-size: 13.5px;
 		font-weight: 500;
-		color: var(--docs-link);
+		color: var(--docs-text-secondary);
 	}
 
 	.platform-note {

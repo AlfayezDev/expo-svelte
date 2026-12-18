@@ -33,7 +33,7 @@
 		if ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			search.open = !search.open;
-		} else if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+		} else if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector("dialog[open]")) {
 			event.preventDefault();
 			search.open = true;
 		}
@@ -49,7 +49,7 @@
 	<link rel="preload" href={monoLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 </svelte:head>
 
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip-link" href="#main" inert={inDocs && drawer.open}>Skip to content</a>
 <Header {inDocs} areas={data.areas} />
 {#if inDocs && drawer.open}
 	<MobileDrawer areas={data.areas} />

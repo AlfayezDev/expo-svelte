@@ -45,8 +45,8 @@
 	{/snippet}
 	{#snippet children(close)}
 		<button type="button" role="menuitem" onclick={() => copy(close)}><Copy size={15} />Copy Markdown</button>
-		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />View Markdown<SquareArrowOutUpRight class="copy-external" size={12} /></a>
-		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />llms.txt<SquareArrowOutUpRight class="copy-external" size={12} /></a>
+		<a role="menuitem" href={url} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />View Markdown<span class="sr-only"> (opens in a new tab)</span><SquareArrowOutUpRight class="copy-external" size={12} aria-hidden="true" /></a>
+		<a role="menuitem" href={resolve("/llms.txt")} target="_blank" rel="noreferrer" onclick={close}><FileText size={15} />llms.txt<span class="sr-only"> (opens in a new tab)</span><SquareArrowOutUpRight class="copy-external" size={12} aria-hidden="true" /></a>
 	{/snippet}
 </Dropdown>
 

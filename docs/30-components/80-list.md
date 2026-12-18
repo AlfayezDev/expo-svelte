@@ -126,8 +126,8 @@ With `recycle`, the list keeps a fixed set of row wrappers and gives them new it
 
 When `preventBlankFrames` is enabled (the default when `recycle={true}`, and opt-in for non-recycled lists), `List` pairs velocity-scaled directional overscan with a commit-ordered native `ScrollView` viewport-hold on Android and iOS:
 
-- After each window commit, `List` sends the populated scroll range `[minOffset, maxOffset]` with a monotonic generation counter. On Android, `MountingManager` queues the range inside the same `TransactionOrder` as Fabric commits so bounds never overtake unmounted rows.
-- During a fast fling, the native scroll view clamps at the committed edge for up to 48 ms while waking JavaScript to commit the next window. If JavaScript stalls longer than 48 ms, the fail-safe releases the clamp automatically so scrolling never freezes.
-- Programmatic `scrollToIndex`, `scrollToOffset`, and `scrollToEnd` calls disarm the hold immediately.
+- After each window commit, `List` sends the populated scroll range `[minOffset, maxOffset]` with a monotonic generation counter. On Android, the range is ordered behind the Fabric commit for those rows so bounds never overtake unmounted views.
+- During a fast fling, the native scroll view clamps at the committed edge for up to 48 ms while waking JavaScript to commit the next window. If JavaScript stalls longer than 48 ms, the fail-safe releases the clamp so scrolling never freezes.
+- Programmatic `scrollToIndex` and `scrollToOffset` calls disarm the hold.
 
 Pull to refresh isn't supported yet.

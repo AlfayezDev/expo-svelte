@@ -9,6 +9,7 @@
 	import type { Platform, VideoSource } from "#lib/docs.server";
 	import { PLATFORM_LABELS } from "#lib/site";
 	import { media, setVideoPlatform } from "#lib/state/prefs.svelte";
+	import { search } from "#lib/state/ui.svelte";
 	import { formatTime, progressOf, seekTimeForProgress, stepTime, VIDEO_ASPECT } from "#lib/video";
 
 	let {
@@ -28,6 +29,8 @@
 	let rootEl = $state<HTMLDivElement>();
 	let dialogEl = $state<HTMLDialogElement>();
 	let expandButtonEl = $state<HTMLButtonElement>();
+	let inlineScrubberEl = $state<HTMLInputElement>();
+	let modalScrubberEl = $state<HTMLInputElement>();
 
 	let hydrated = $state(false);
 	let inView = $state(false);
@@ -92,14 +95,38 @@
 		return map[activePlatform] ?? activeElements(isModal)[0];
 	}
 
-	function syncMetricsFromPrimary(isModal: boolean) {
+	function applyScrubberDom(el: HTMLInputElement | undefined, fraction: number) {
+		if (!el) return;
+		const clamped = Math.min(1, Math.max(0, fraction));
+		el.value = String(Math.round(clamped * 1000));
+		el.style.setProperty("--progress", `${(clamped * 100).toFixed(2)}%`);
+	}
+
+	function playElement(el: HTMLVideoElement) {
+		el.muted = true;
+		el.playbackRate = playbackRate;
+		void el.play().catch((err: unknown) => {
+			if (err instanceof DOMException && err.name === "AbortError") return;
+			playing = false;
+			pausedByUser = true;
+		});
+	}
+
+	function syncMetricsFromPrimary(isModal: boolean, commitProgress = true) {
 		const primary = primaryElement(isModal);
 		if (!primary) return;
 		const nextDuration = Number.isFinite(primary.duration) && primary.duration > 0 ? primary.duration : 0;
 		const nextCurrent = Number.isFinite(primary.currentTime) && primary.currentTime > 0 ? primary.currentTime : 0;
-		duration = nextDuration;
-		currentTime = nextCurrent;
-		progress = progressOf(nextCurrent, nextDuration);
+		const nextProgress = progressOf(nextCurrent, nextDuration);
+		if (nextDuration !== duration) duration = nextDuration;
+		if (Math.floor(nextCurrent) !== Math.floor(currentTime) || (nextCurrent === 0 && currentTime !== 0)) {
+			currentTime = nextCurrent;
+		}
+		if (commitProgress) {
+			progress = nextProgress;
+		} else {
+			applyScrubberDom(isModal ? modalScrubberEl : inlineScrubberEl, nextProgress);
+		}
 	}
 
 	function seekElements(isModal: boolean, fraction: number) {
@@ -107,6 +134,7 @@
 		const pending = isModal ? pendingSeekModal : pendingSeekInline;
 		const primary = primaryElement(isModal);
 		progress = clamped;
+		applyScrubberDom(isModal ? modalScrubberEl : inlineScrubberEl, clamped);
 
 		for (const el of activeElements(isModal)) {
 			const platform = el.dataset.platform as Platform | undefined;
@@ -147,17 +175,11 @@
 			pausedByUser = true;
 			playing = false;
 			for (const el of els) el.pause();
+			syncMetricsFromPrimary(isModal);
 		} else {
 			userStarted = true;
 			pausedByUser = false;
-			for (const el of els) {
-				el.muted = true;
-				el.playbackRate = playbackRate;
-				void el.play().catch(() => {
-					playing = false;
-					pausedByUser = true;
-				});
-			}
+			for (const el of els) playElement(el);
 		}
 	}
 
@@ -167,6 +189,7 @@
 
 	function openLightbox() {
 		if (!dialogEl || dialogEl.open) return;
+		syncMetricsFromPrimary(false);
 		modalCompare = effectiveInlineCompare;
 		const carryProgress = progress;
 		for (const source of sources) {
@@ -181,6 +204,7 @@
 	}
 
 	function handleDialogClose() {
+		syncMetricsFromPrimary(true);
 		const carryProgress = progress;
 		for (const source of sources) {
 			const modalEl = modalVideos[source.platform];
@@ -232,7 +256,7 @@
 	}
 
 	function handleTimeUpdate(isModal: boolean, event: Event) {
-		if (scrubbing) return;
+		if (scrubbing || playing) return;
 		const el = event.currentTarget as HTMLVideoElement;
 		if (isModal === modalOpen && el === primaryElement(isModal)) {
 			syncMetricsFromPrimary(isModal);
@@ -250,6 +274,7 @@
 	}
 
 	function handleWindowKeydown(event: KeyboardEvent) {
+		if (search.open) return;
 		if (modalOpen) {
 			handleKeydown(true, event);
 			return;
@@ -262,6 +287,7 @@
 	function handleKeydown(isModal: boolean, event: KeyboardEvent) {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		const target = event.target as HTMLElement | null;
+		if (target?.closest("input:not([type='range']), textarea, select, [contenteditable]")) return;
 		const onRange = target instanceof HTMLInputElement && target.type === "range";
 		const onButton = target instanceof HTMLButtonElement;
 
@@ -346,12 +372,7 @@
 				inlineEl.playbackRate = rate;
 				const isActive = compareInline || source.platform === activePlat;
 				if (isActive && shouldPlayInline) {
-					if (inlineEl.paused) {
-						void inlineEl.play().catch(() => {
-							playing = false;
-							pausedByUser = true;
-						});
-					}
+					if (inlineEl.paused) playElement(inlineEl);
 				} else if (!inlineEl.paused) {
 					inlineEl.pause();
 				}
@@ -363,12 +384,7 @@
 				modalEl.playbackRate = rate;
 				const isActive = compareModal || source.platform === activePlat;
 				if (isActive && shouldPlayModal) {
-					if (modalEl.paused) {
-						void modalEl.play().catch(() => {
-							playing = false;
-							pausedByUser = true;
-						});
-					}
+					if (modalEl.paused) playElement(modalEl);
 				} else if (!modalEl.paused) {
 					modalEl.pause();
 				}
@@ -401,12 +417,12 @@
 		return () => document.documentElement.classList.remove("video-dialog-open");
 	});
 
-	// Smooth 60fps scrubber updates only while actively playing and visible.
+	// Smooth 60fps scrubber DOM updates only while actively playing and visible; Svelte time state ticks at 1 Hz.
 	$effect(() => {
 		if (!playing || scrubbing || (!inView && !modalOpen)) return;
 		let frame = 0;
 		const tick = () => {
-			syncMetricsFromPrimary(modalOpen);
+			syncMetricsFromPrimary(modalOpen, false);
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
@@ -470,6 +486,7 @@
 
 	<div class="dock">
 		<input
+			bind:this={inlineScrubberEl}
 			class="scrubber"
 			type="range"
 			min="0"
@@ -482,6 +499,7 @@
 			oninput={(event) => handleScrubInput(false, event)}
 			onchange={handleScrubEnd}
 			onpointerup={handleScrubEnd}
+			onpointercancel={handleScrubEnd}
 			onblur={handleScrubEnd}
 		/>
 		<div class="controls">
@@ -511,7 +529,7 @@
 					type="button"
 					class="ctrl-btn speed-btn"
 					aria-pressed={slowMo}
-					aria-label={slowMo ? "Switch to normal speed (1x)" : "Slow motion (0.5x)"}
+					aria-label={slowMo ? "Play at 1× speed" : "Play at 0.5× speed"}
 					onclick={toggleSpeed}
 				>
 					{slowMo ? "0.5×" : "1×"}
@@ -520,7 +538,7 @@
 					bind:this={expandButtonEl}
 					type="button"
 					class="ctrl-btn"
-					aria-label="Inspect {title} larger"
+					aria-label="Expand {title} video"
 					onclick={openLightbox}
 				>
 					<Maximize2 size={14} aria-hidden="true" />
@@ -618,78 +636,78 @@
 				{/if}
 			{/each}
 		</div>
-	{/if}
+		<div class="lightbox-foot">
+			<div class="dock lightbox-dock">
+				<input
+					bind:this={modalScrubberEl}
+					class="scrubber"
+					type="range"
+					min="0"
+					max="1000"
+					step="1"
+					value={Math.round(progress * 1000)}
+					style:--progress="{(progress * 100).toFixed(2)}%"
+					aria-label="Seek {title} recording"
+					aria-valuetext="{formatTime(currentTime)} of {formatTime(duration)}"
+					oninput={(event) => handleScrubInput(true, event)}
+					onchange={handleScrubEnd}
+					onpointerup={handleScrubEnd}
+					onpointercancel={handleScrubEnd}
+					onblur={handleScrubEnd}
+				/>
+				<div class="controls">
+					<div class="ctrl-left">
+						<button
+							type="button"
+							class="ctrl-btn"
+							aria-label={playing ? `Pause ${title}` : `Play ${title}`}
+							onclick={() => togglePlay(true)}
+						>
+							{#if playing}
+								<Pause size={15} aria-hidden="true" />
+							{:else}
+								<Play size={15} aria-hidden="true" />
+							{/if}
+						</button>
+						<button
+							type="button"
+							class="ctrl-btn"
+							aria-label="Restart {title}"
+							onclick={() => restartActive(true)}
+						>
+							<RotateCcw size={14} aria-hidden="true" />
+						</button>
+						<span class="time" aria-live="off">
+							{#if duration > 0}
+								{formatTime(currentTime)}<span class="time-sep">/</span>{formatTime(duration)}
+							{:else}
+								0:00
+							{/if}
+						</span>
+					</div>
 
-	<div class="lightbox-foot">
-		<div class="dock lightbox-dock">
-			<input
-				class="scrubber"
-				type="range"
-				min="0"
-				max="1000"
-				step="1"
-				value={Math.round(progress * 1000)}
-				style:--progress="{(progress * 100).toFixed(2)}%"
-				aria-label="Seek {title} recording"
-				aria-valuetext="{formatTime(currentTime)} of {formatTime(duration)}"
-				oninput={(event) => handleScrubInput(true, event)}
-				onchange={handleScrubEnd}
-				onpointerup={handleScrubEnd}
-				onblur={handleScrubEnd}
-			/>
-			<div class="controls">
-				<div class="ctrl-left">
-					<button
-						type="button"
-						class="ctrl-btn"
-						aria-label={playing ? `Pause ${title}` : `Play ${title}`}
-						onclick={() => togglePlay(true)}
-					>
-						{#if playing}
-							<Pause size={15} aria-hidden="true" />
-						{:else}
-							<Play size={15} aria-hidden="true" />
-						{/if}
-					</button>
-					<button
-						type="button"
-						class="ctrl-btn"
-						aria-label="Restart {title}"
-						onclick={() => restartActive(true)}
-					>
-						<RotateCcw size={14} aria-hidden="true" />
-					</button>
-					<span class="time" aria-live="off">
-						{#if duration > 0}
-							{formatTime(currentTime)}<span class="time-sep">/</span>{formatTime(duration)}
-						{:else}
-							0:00
-						{/if}
-					</span>
-				</div>
-
-				<div class="ctrl-right">
-					<button
-						type="button"
-						class="ctrl-btn speed-btn"
-						aria-pressed={slowMo}
-						aria-label={slowMo ? "Switch to normal speed (1x)" : "Slow motion (0.5x)"}
-						onclick={toggleSpeed}
-					>
-						{slowMo ? "0.5×" : "1×"}
-					</button>
+					<div class="ctrl-right">
+						<button
+							type="button"
+							class="ctrl-btn speed-btn"
+							aria-pressed={slowMo}
+							aria-label={slowMo ? "Play at 1× speed" : "Play at 0.5× speed"}
+							onclick={toggleSpeed}
+						>
+							{slowMo ? "0.5×" : "1×"}
+						</button>
+					</div>
 				</div>
 			</div>
-		</div>
 
-		<div class="lightbox-hints" aria-hidden="true">
-			<span><kbd>space</kbd> to play</span>
-			<span><kbd>←</kbd><kbd>→</kbd> to step</span>
-			<span><kbd>s</kbd> for 0.5×</span>
-			<span><kbd>r</kbd> to restart</span>
-			<span><kbd>esc</kbd> to close</span>
+			<div class="lightbox-hints" aria-hidden="true">
+				<span><kbd>space</kbd> {playing ? "pause" : "play"}</span>
+				<span><kbd>←</kbd><kbd>→</kbd> step</span>
+				<span><kbd>s</kbd> 0.5×</span>
+				<span><kbd>esc</kbd> close</span>
+			</div>
 		</div>
-	</div>
+	{/if}
 </dialog>
 
 <style>
@@ -730,12 +748,14 @@
 	/* Specimen bezel: concentric outer shell + inner screen edge, zero fake hardware notches. */
 	.bezel {
 		padding: 5px;
-		background: light-dark(oklch(0.165 0.006 55), oklch(0.095 0.005 55));
+		background: var(--docs-bezel-bg);
 		border-radius: 25px;
-		box-shadow:
-			0 0 0 1px light-dark(oklch(0.16 0.006 55 / 0.16), oklch(1 0 0 / 0.13)),
-			0 12px 28px light-dark(oklch(0.2 0.01 55 / 0.13), oklch(0 0 0 / 0.48)),
-			0 2px 6px light-dark(oklch(0.2 0.01 55 / 0.07), oklch(0 0 0 / 0.28));
+		box-shadow: var(--docs-bezel-shadow);
+	}
+
+	.bezel:has(.screen-hit:focus-visible) {
+		outline: 2px solid var(--docs-text-default);
+		outline-offset: 3px;
 	}
 
 	.screen {
@@ -797,8 +817,10 @@
 	}
 
 	.screen-hit:focus-visible {
-		outline: 2px solid var(--docs-text-default);
-		outline-offset: 6px;
+		outline: none;
+		box-shadow:
+			inset 0 0 0 3px var(--accent-button-fg),
+			inset 0 0 0 5px var(--docs-text-default);
 	}
 
 	.play-badge {
@@ -808,8 +830,8 @@
 		width: 48px;
 		height: 48px;
 		padding-inline-start: 2px;
-		color: oklch(0.99 0.002 55);
-		background: oklch(0.14 0.006 55 / 0.86);
+		color: var(--accent-button-fg);
+		background: var(--docs-play-bg);
 		border-radius: 999px;
 		box-shadow: 0 4px 12px oklch(0 0 0 / 0.28);
 		transition: transform var(--docs-ease), background-color var(--docs-ease);
@@ -817,12 +839,12 @@
 
 	@media (hover: hover) {
 		.screen-hit:hover .play-badge {
-			background: oklch(0.11 0.006 55 / 0.94);
+			background: var(--docs-play-bg-hover);
 		}
 	}
 
 	.screen-hit:active .play-badge {
-		transform: scale(0.96);
+		transform: scale(0.97);
 	}
 
 	.platform-caption {
@@ -858,6 +880,7 @@
 		margin: 0;
 		padding: 0 4px;
 		background: transparent;
+		touch-action: pan-y;
 		cursor: pointer;
 	}
 
@@ -929,6 +952,7 @@
 	}
 
 	.ctrl-btn {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -988,7 +1012,7 @@
 	.lightbox {
 		width: min(440px, calc(100vw - 24px));
 		max-width: none;
-		max-height: calc(100dvh - 24px);
+		max-height: calc(100dvh - 32px);
 		margin: auto;
 		padding: 0;
 		color: var(--docs-text-default);
@@ -1009,7 +1033,7 @@
 	}
 
 	.lightbox::backdrop {
-		background: oklch(0 0 0 / 0.44);
+		background: var(--docs-backdrop);
 	}
 
 	.lightbox-head {
@@ -1120,19 +1144,18 @@
 		border-radius: 28px;
 	}
 
-	.modal-screen {
-		width: min(calc(100vw - 80px), 330px, calc(66dvh * 634 / 1280));
-		border-radius: 22px;
-	}
-
+	.modal-screen,
 	.modal-screen[data-platform="android"] {
-		width: min(calc(100vw - 80px), 330px, calc(66dvh * 618 / 1280));
+		width: auto;
+		height: min(60dvh, 560px);
+		max-width: calc(100vw - 80px);
+		border-radius: 22px;
 	}
 
 	.lightbox[data-compare="true"] .modal-screen,
 	.lightbox[data-compare="true"] .modal-screen[data-platform="android"] {
 		width: auto;
-		height: min(62dvh, 580px, calc((100vw - 120px) * 0.94));
+		height: min(58dvh, 540px, calc((100vw - 120px) * 0.94));
 	}
 
 	.lightbox-foot {
@@ -1145,15 +1168,13 @@
 		--thumb-ring: var(--docs-bg-overlay);
 		width: 100%;
 		padding: 4px 12px 6px;
-		background: transparent;
-		border: 0;
-		border-radius: 0;
 	}
 
 	.lightbox-hints {
 		display: none;
-		flex-wrap: wrap;
-		gap: 14px;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
 		padding: 8px 16px 10px;
 		font-size: 12px;
 		color: var(--docs-text-tertiary);
@@ -1164,6 +1185,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
+		white-space: nowrap;
 	}
 
 	@media (hover: hover) and (min-width: 788px) {
@@ -1180,16 +1202,21 @@
 			width: 224px;
 		}
 		.scrubber {
-			height: 20px;
+			height: 28px;
 		}
 		.ctrl-btn {
-			min-width: 30px;
-			height: 30px;
+			min-width: 32px;
+			height: 32px;
 			padding: 0 6px;
 		}
+		.ctrl-btn::before {
+			content: "";
+			position: absolute;
+			inset: -4px;
+		}
 		.speed-btn {
-			min-width: 38px;
-			height: 28px;
+			min-width: 40px;
+			height: 30px;
 		}
 		.lightbox-switch button {
 			min-width: auto;
@@ -1207,7 +1234,6 @@
 		.scrubber::-webkit-slider-thumb {
 			transition: none;
 		}
-		.screen-hit:hover .play-badge,
 		.screen-hit:active .play-badge,
 		.scrubber:hover::-webkit-slider-thumb {
 			transform: none;

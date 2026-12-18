@@ -58,9 +58,10 @@
 
 	<div class="tree" bind:this={tree}>
 		{#each activeArea?.sections ?? [] as section (section.id)}
+			{@const sectionTitleId = `section-${uid}-${section.id}`}
 			<div class="section">
-				<h2 class="section-title">{section.title}</h2>
-				<ul>
+				<p class="section-title" id={sectionTitleId}>{section.title}</p>
+				<ul aria-labelledby={sectionTitleId}>
 					{#each section.items as entry ("pages" in entry ? `group:${entry.title}` : `page:${entry.slug}`)}
 						{#if "pages" in entry}
 							{@const key = groupKey(section.id, entry.title)}

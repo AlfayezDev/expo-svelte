@@ -124,6 +124,7 @@
 
 .copy {
 	position: relative;
+	flex: none;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -214,6 +215,13 @@
 
 /* On a phone the header keeps its icon, and the label is for screen readers. */
 @media (max-width: 467.98px) {
+	.terminal-title {
+		display: none;
+	}
+	.terminal-head {
+		justify-content: space-between;
+		padding-inline: 8px 4px;
+	}
 	.terminal-head .copy-label,
 	.code-head .copy-label {
 		position: absolute;
@@ -262,10 +270,18 @@
 	display: flex;
 	align-items: stretch;
 	align-self: stretch;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
 	gap: 2px;
 }
 
+.pm-tabs::-webkit-scrollbar {
+	display: none;
+}
+
 .pm-tabs button {
+	flex: none;
 	display: inline-flex;
 	align-items: center;
 	padding: 0 9px;
@@ -281,6 +297,10 @@
 	transition:
 		color var(--docs-ease),
 		border-color var(--docs-ease);
+}
+
+.pm-tabs button:focus-visible {
+	outline-offset: -2px;
 }
 
 /* Without the script of app.html (no JavaScript) no pm- class is set: npm, the commands as they are written. */

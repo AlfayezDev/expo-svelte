@@ -46,7 +46,7 @@ A `View` can't hold text directly. A string outside a [`Text`](text) isn't drawn
 | `pointerEvents` | `'auto' \| 'none' \| 'box-none' \| 'box-only'` | `'auto'` | Whether the view and its children take touches. `'box-none'`: the children do, the view doesn't. |
 | `collapsable` | `boolean` | `true` | A view that only lays out its children can be removed from the native tree. Set `false` when you need its native view, to measure or capture it. |
 | `accessible`, `accessibilityLabel`, `accessibilityRole`, `accessibilityHint`, `accessibilityState` | | | What a screen reader says for the view. |
-| `testID` | `string` | | An id for end-to-end tests. |
+| `testID` | `string` | | An id for end-to-end tests. Lowered HTML elements also forward `data-testid` to `testID`. |
 
 It also takes the other props of React Native's [`View`](https://reactnative.dev/docs/view).
 
@@ -84,7 +84,7 @@ The press props of a `View` are the same as [`Pressable`'s](pressable#props). To
 | `dispatchCommand(name, args)` | Sends a command to the native view. |
 | `tag` | The native view's number. |
 
-You can also pass a `HostHandle` directly to `new ResizeObserver(...)` to watch layout changes without wiring an `onLayout` prop ([Web APIs](web-apis#resizeobserver)).
+You can also pass a `HostHandle` to `new ResizeObserver(...)` to watch layout changes without wiring an `onLayout` prop ([Web APIs](web-apis#resizeobserver)).
 
 ```svelte
 <script lang="ts">

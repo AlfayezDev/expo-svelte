@@ -39,7 +39,7 @@ A `TextInput` has no border or padding of its own. Give it a style, and a `minHe
 | `onChangeText` | `(text: string) => void` | | Called on every edit, after the bound `value` is updated. |
 | `onChange` | `(event) => void` | | Called on every edit before `onChangeText`, with `event.nativeEvent.text` and `eventCount`. It doesn't replace `onChangeText` or `bind:value`. |
 | `placeholder` | `string` | | Shown while the field is empty. |
-| `placeholderTextColor` | `string` | a grey of the mode | The placeholder's colour: without one, the system's placeholder grey on iOS and 40 % of the mode's text colour on Android. The typed text's is `style.color`, and without one it is the system's text colour in the app's light or dark mode, as a `Text`'s. |
+| `placeholderTextColor` | `string` | a grey of the mode | The placeholder's colour: without one, the system's placeholder grey on iOS and 40% of the mode's text colour on Android. The typed text's is `style.color`, and without one it is the system's text colour in the app's light or dark mode, as a `Text`'s. |
 | `multiline` | `boolean` | `false` | Allows several lines. Return inserts a line break instead of submitting. |
 | `maxLength` | `number` | | The most characters the field accepts. |
 | `editable` | `boolean` | `true` | `false` makes the field read-only. |
@@ -61,8 +61,8 @@ A `TextInput` has no border or padding of its own. Give it a style, and a `minHe
 | `ref` | `(handle \| null) => void` | | Receives the field's handle. See [ref](#ref). |
 | `style` | `TextStyle` | | Text style and layout. |
 | `class` | `ClassValue` | | A list of classes (a string, an array, or an object, as on a DOM element in Svelte). Their style goes under `style`, which wins. Needs the `css` option ([Classes](styling#classes)). |
-| `conversationContext` | `readonly unknown[]` | | Experimental (iOS 18.4+ / RN-next). Conversation history passed to the native Smart Replies keyboard suggestion engine. |
-| `onInsertInputSuggestion` | `(event: { nativeEvent?: { text?: string } }) => void` | | Experimental (iOS 18.4+ / RN-next). Fires when the user accepts a native keyboard reply suggestion. |
+| `conversationContext` | `readonly unknown[]` | | Experimental (iOS 18.4+). Conversation history passed to the native Smart Replies keyboard suggestion engine. |
+| `onInsertInputSuggestion` | `(event: { nativeEvent?: { text?: string } }) => void` | | Experimental (iOS 18.4+). Fires when the user accepts a native keyboard reply suggestion. |
 | `accessibilityLabel` | `string` | | What a screen reader calls the field. A placeholder isn't a label. |
 
 It also takes the other props of React Native's [`TextInput`](https://reactnative.dev/docs/textinput).

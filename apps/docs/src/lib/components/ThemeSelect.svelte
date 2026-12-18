@@ -122,7 +122,7 @@
 		display: none;
 	}
 
-	@media (min-width: 788px) {
+	@media (min-width: 788px) and (pointer: fine) {
 		:global(.theme-trigger) {
 			height: 34px;
 			min-width: 34px;

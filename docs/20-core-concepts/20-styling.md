@@ -116,9 +116,9 @@ Your theme works as on the web: `@theme { --color-brand: oklch(55% 0.2 260); }` 
 
 ### Filters
 
-Tailwind v4 filter utilities (`blur-*`, `brightness-*`, `contrast-*`, `grayscale`, `hue-rotate-*`, `invert`, `saturate-*`, `sepia`, `drop-shadow-*`, and `filter-none`) and inline `filter:` strings compile to React Native's `filter` style array at build time. Multiple utilities on the same element compose cleanly across Tailwind's `--tw-*` filter slots, and `drop-shadow-red-500` overrides the color of `drop-shadow-sm`.
+Tailwind v4 filter utilities (`blur-*`, `brightness-*`, `contrast-*`, `grayscale`, `hue-rotate-*`, `invert`, `saturate-*`, `sepia`, `drop-shadow-*`, and `filter-none`) and inline `filter:` strings compile to React Native's `filter` style array at build time. Multiple utilities on the same element compose across Tailwind's `--tw-*` filter slots, and `drop-shadow-red-500` overrides the color of `drop-shadow-sm`.
 
-- On Android API 31+, `FilterStyle` builds a native `RenderEffect` chain (`blur`, `dropShadow`, and a fused 4x5 `ColorMatrix` for color filters). On Android API 30 and earlier, color filters fall back to a hardware-layer `ColorMatrixColorFilter` while `blur` and `dropShadow` are ignored.
+- On Android API 31+, filters build a native `RenderEffect` chain (`blur`, `dropShadow`, and a fused 4x5 `ColorMatrix` for color filters). On Android API 30 and earlier, color filters fall back to a hardware-layer `ColorMatrixColorFilter` while `blur` and `dropShadow` are ignored.
 - On iOS, React Native 0.89 gates View filters behind its `enableSwiftUIBasedFilters` feature flag.
 
 ### What isn't supported
@@ -171,7 +171,7 @@ React Native's [View style props](https://reactnative.dev/docs/view-style-props)
 
 ## Light and dark mode
 
-What you don't colour follows the app's light or dark mode on its own. A screen without a background takes the one of its stack, or of the screen it is in (a tab's screens look as the screen of the tab bar does), and when there is none, the system's: white or black on iOS (a modal or a sheet that takes the system's is a dark grey in the dark mode, as iOS draws them), Material's surface on Android. A transparent modal, and a screen inside one or inside a `<Modal transparent>`, has none. A `Text` or a `TextInput` without a colour has the system's text colour: black or white on iOS, Material's near-black or near-white on Android. A transparent modal stays transparent.
+What you don't colour follows the app's light or dark mode on its own. A screen without a background takes the one of its stack, or of the screen it is in (a tab's screens look as the screen of the tab bar does), and when there is none, the system's: white or black on iOS (a modal or a sheet that takes the system's is a dark grey in the dark mode, as iOS draws them), Material's surface on Android. A transparent modal, and a screen inside one or inside a `<Modal transparent>`, has none. A `Text` or a `TextInput` without a colour has the system's text colour: black or white on iOS, Material's near-black or near-white on Android.
 
 The mode is the app's, set by `userInterfaceStyle` in `app.json`. Expo's default is `"light"`: the app stays light whatever the system says. `"automatic"` follows the system, and `"dark"` stays dark. `expo-svelte init` writes `"automatic"` in the `app.json` it creates. The library's plugin applies it on Android too, where Expo leaves it to `expo-system-ui` (an app that has that package keeps its way).
 

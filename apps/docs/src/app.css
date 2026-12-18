@@ -13,12 +13,20 @@
 
 	--accent: light-dark(oklch(0.555 0.190 34), oklch(0.640 0.210 34));
 	/* Deep enough for >=4.5:1 contrast with light button text and >=3:1 with the ink focus ring in both themes. */
-	--accent-button: light-dark(oklch(0.525 0.192 34), oklch(0.540 0.198 34));
-	--accent-button-hover: light-dark(oklch(0.465 0.188 34), oklch(0.590 0.205 34));
+	--accent-button: light-dark(oklch(0.525 0.192 34), oklch(0.520 0.196 34));
+	--accent-button-hover: light-dark(oklch(0.465 0.188 34), oklch(0.570 0.200 34));
 	--accent-button-fg: oklch(0.99 0.002 55);
 	/* Darker in light mode and brighter in dark mode so link text clears 4.5:1 on both default and tinted backgrounds. */
 	--docs-link: light-dark(oklch(0.505 0.180 34), oklch(0.715 0.175 34));
 	--docs-media-bg: oklch(0.11 0.005 55);
+	--docs-backdrop: oklch(0 0 0 / 0.44);
+	--docs-bezel-bg: light-dark(oklch(0.165 0.006 55), oklch(0.095 0.005 55));
+	--docs-bezel-shadow:
+		0 0 0 1px light-dark(oklch(0.16 0.006 55 / 0.16), oklch(1 0 0 / 0.13)),
+		0 12px 28px light-dark(oklch(0.2 0.01 55 / 0.13), oklch(0 0 0 / 0.48)),
+		0 2px 6px light-dark(oklch(0.2 0.01 55 / 0.07), oklch(0 0 0 / 0.28));
+	--docs-play-bg: oklch(0.14 0.006 55 / 0.86);
+	--docs-play-bg-hover: oklch(0.11 0.006 55 / 0.94);
 	--docs-scrollbar-thumb: light-dark(oklch(0 0 0 / 0.2), oklch(1 0 0 / 0.22));
 
 	--docs-bg-default: light-dark(oklch(0.988 0.004 55), oklch(0.148 0.006 55));
@@ -71,8 +79,8 @@
 @media (color-gamut: p3) {
 	:root {
 		--accent: light-dark(oklch(0.560 0.215 34), oklch(0.650 0.225 34));
-		--accent-button: light-dark(oklch(0.520 0.210 34), oklch(0.545 0.215 34));
-		--accent-button-hover: light-dark(oklch(0.470 0.205 34), oklch(0.595 0.220 34));
+		--accent-button: light-dark(oklch(0.520 0.210 34), oklch(0.525 0.212 34));
+		--accent-button-hover: light-dark(oklch(0.470 0.205 34), oklch(0.570 0.215 34));
 	}
 }
 
@@ -186,20 +194,16 @@ kbd {
 	display: inline;
 }
 
-/* biome-ignore-start lint/complexity/noImportantStyles: must override keyframe animations during reduced motion and transitions during theme flip */
 @media (prefers-reduced-motion: reduce) {
-	*,
-	::before,
-	::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		scroll-behavior: auto !important;
+	html {
+		scroll-behavior: auto;
 	}
 }
 
+/* biome-ignore-start lint/complexity/noImportantStyles: must freeze transitions during theme flip so surfaces and text switch in the same frame */
 :root.theme-switching *,
 :root.theme-switching ::before,
 :root.theme-switching ::after {
 	transition: none !important;
 }
-/* biome-ignore-end lint/complexity/noImportantStyles: global transition overrides */
+/* biome-ignore-end lint/complexity/noImportantStyles: global transition override */

@@ -14,10 +14,13 @@
 		class?: string;
 	} = $props();
 
+	const uid = $props.id();
+	const menuId = `menu-${uid}`;
 	let open = $state(false);
 	let root = $state<HTMLElement>();
 	let button = $state<HTMLButtonElement>();
 	let menu = $state<HTMLElement>();
+	let initialFocus: "first" | "last" | "checked" = "checked";
 
 	function close() {
 		open = false;
@@ -29,7 +32,13 @@
 	$effect(() => {
 		if (!open) return;
 		const list = items();
-		(list.find((item) => item.getAttribute("aria-checked") === "true") ?? list[0])?.focus();
+		const target =
+			initialFocus === "last"
+				? list.at(-1)
+				: initialFocus === "first"
+					? list[0]
+					: (list.find((item) => item.getAttribute("aria-checked") === "true") ?? list[0]);
+		target?.focus();
 	});
 
 	function onwindowpointerdown(event: PointerEvent) {
@@ -37,7 +46,14 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		if (!open) return;
+		if (!open) {
+			if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target === button) {
+				event.preventDefault();
+				initialFocus = event.key === "ArrowUp" ? "last" : "first";
+				open = true;
+			}
+			return;
+		}
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -57,11 +73,22 @@
 <svelte:window onpointerdown={onwindowpointerdown} />
 
 <div class="dropdown" bind:this={root} {onkeydown} role="presentation">
-	<button bind:this={button} class={className} type="button" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
+	<button
+		bind:this={button}
+		class={className}
+		type="button"
+		aria-haspopup="menu"
+		aria-expanded={open}
+		aria-controls={open ? menuId : undefined}
+		onclick={() => {
+			initialFocus = "checked";
+			open = !open;
+		}}
+	>
 		{@render trigger()}
 	</button>
 	{#if open}
-		<div class="dropdown-menu" role="menu" aria-label={label} bind:this={menu}>
+		<div id={menuId} class="dropdown-menu" role="menu" aria-label={label} bind:this={menu}>
 			{@render children(close)}
 		</div>
 	{/if}

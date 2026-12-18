@@ -86,8 +86,8 @@ saveStartupChrome({
 });
 ```
 
-- On Android, `MainActivity.onCreate` attaches the native shell immediately after `super.onCreate` (ahead of React Native's surface setup). On iOS, `SvelteStartupChromeSubscriber` attaches it in `didFinishLaunchingWithOptions` (retrying on `UIScene.didActivateNotification` under SceneDelegate).
-- The overlay dismisses atomically on the first Fabric commit, with a 3-second native fail-safe if JavaScript fails to start.
+- On Android, the native shell attaches during Activity creation ahead of React Native's surface setup. On iOS, it attaches at app launch and retries when the scene activates under SceneDelegate.
+- The overlay dismisses on the first Fabric commit, with a 3-second native fail-safe if JavaScript fails to start.
 - Pass `saveStartupChrome(null)` to clear the saved shell (for example, on sign-out). Malformed payloads fail closed and keep the last valid snapshot intact.
 
 ## While you develop

@@ -8,7 +8,6 @@
 
 	let { headings }: { headings: Heading[] } = $props();
 
-	const HEADER_PX = 60;
 	// Active heading is the last one above a line 5% of the viewport below the sticky header.
 	const ACTIVATION_RATIO = 1 / 20;
 	const SETTLE_MS = 140;
@@ -18,15 +17,23 @@
 	let box = $state<HTMLElement>();
 	let target: string | null = null;
 	let settle: ReturnType<typeof setTimeout> | undefined;
+	let headingEls: (HTMLElement | null)[] = [];
+	let headerPx = 60;
+	let raf = 0;
 
 	const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+	function readHeaderPx() {
+		const raw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--docs-header-height"));
+		headerPx = Number.isFinite(raw) && raw > 0 ? raw : 60;
+	}
 
 	function update() {
 		showTop = scrollY > 120;
 		if (!headings.length) return;
 		const height = innerHeight;
-		const line = HEADER_PX + height * ACTIVATION_RATIO;
-		const tops = headings.map((item) => document.getElementById(item.id)?.getBoundingClientRect().top);
+		const line = headerPx + height * ACTIVATION_RATIO;
+		const tops = headingEls.map((el) => el?.getBoundingClientRect().top);
 
 		let next = 0;
 		for (let i = 0; i < tops.length; i++) {
@@ -66,8 +73,16 @@
 		else if (place > box.scrollTop + lower) box.scrollTo({ top: place - lower, behavior: "auto" });
 	}
 
+	function scheduleUpdate() {
+		if (raf) return;
+		raf = requestAnimationFrame(() => {
+			raf = 0;
+			update();
+		});
+	}
+
 	function onscroll() {
-		update();
+		scheduleUpdate();
 		if (target) {
 			clearTimeout(settle);
 			settle = setTimeout(() => {
@@ -77,18 +92,27 @@
 		}
 	}
 
+	function onresize() {
+		readHeaderPx();
+		scheduleUpdate();
+	}
+
 	$effect(() => {
-		void headings;
+		const current = headings;
 		// `update` reads and writes the active entry, which this effect must not depend on.
 		untrack(() => {
-			active = headings[0]?.id ?? "";
+			readHeaderPx();
+			headingEls = current.map((item) => document.getElementById(item.id));
+			active = current[0]?.id ?? "";
 			update();
 		});
 		addEventListener("scroll", onscroll, { passive: true });
-		addEventListener("resize", update);
+		addEventListener("resize", onresize);
 		return () => {
 			removeEventListener("scroll", onscroll);
-			removeEventListener("resize", update);
+			removeEventListener("resize", onresize);
+			cancelAnimationFrame(raf);
+			raf = 0;
 			clearTimeout(settle);
 			target = null;
 		};
@@ -99,7 +123,7 @@
 		if (!heading) return;
 		target = id;
 		active = id === "top" ? (headings[0]?.id ?? "") : id;
-		const top = id === "top" ? 0 : heading.getBoundingClientRect().top + scrollY - (HEADER_PX + 20);
+		const top = id === "top" ? 0 : heading.getBoundingClientRect().top + scrollY - (headerPx + 20);
 		scrollTo({ top: Math.max(0, top), behavior: reduced() ? "instant" : "smooth" });
 		clearTimeout(settle);
 		settle = setTimeout(() => {
@@ -264,5 +288,20 @@
 	a[aria-current] {
 		color: var(--docs-link);
 		border-inline-start-color: var(--accent);
+	}
+
+	@media (pointer: coarse) {
+		.to-top {
+			width: 44px;
+			height: 44px;
+		}
+		.to-top::before {
+			inset: 0;
+		}
+		a {
+			display: flex;
+			align-items: center;
+			min-height: 44px;
+		}
 	}
 </style>

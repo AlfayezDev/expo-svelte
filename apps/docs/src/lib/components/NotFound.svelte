@@ -4,9 +4,8 @@
 </script>
 
 <main id="main" class="not-found">
-	<p class="status">404</p>
 	<h1>Page not found</h1>
-	<p class="lead">There is no page at this address. It may have moved, or the link may be wrong.</p>
+	<p class="lead">There is no page at this address (404). It may have moved, or the link may be wrong.</p>
 	<div class="actions">
 		<a class="button primary" href={resolve("/docs/[slug]", { slug: "introduction" })}>Read the guide</a>
 		<a class="button" href={resolve("/")}>Home</a>
@@ -22,14 +21,8 @@
 		text-align: center;
 	}
 
-	.status {
-		margin: 0;
-		font: 500 13px/1 var(--docs-mono);
-		color: var(--docs-text-tertiary);
-	}
-
 	h1 {
-		margin: 12px 0 0;
+		margin: 0;
 		font-family: var(--docs-display);
 		font-size: clamp(2rem, 4vw, 2.5rem);
 		line-height: 1.15;

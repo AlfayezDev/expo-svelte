@@ -4,9 +4,11 @@
 	import Sidebar from "./Sidebar.svelte";
 
 	let { areas }: { areas: NavArea[] } = $props();
+	let drawerEl = $state<HTMLDivElement>();
 
 	$effect(() => {
 		document.documentElement.classList.add("drawer-open");
+		drawerEl?.focus();
 		const desktop = matchMedia("(min-width: 1008px)");
 		const onchange = () => {
 			if (desktop.matches) drawer.open = false;
@@ -28,7 +30,7 @@
 
 <svelte:window {onkeydown} />
 
-<div id="mobile-menu" class="drawer">
+<div id="mobile-menu" bind:this={drawerEl} class="drawer" role="dialog" aria-modal="true" aria-label="Navigation" tabindex="-1">
 	<Sidebar {areas} />
 </div>
 

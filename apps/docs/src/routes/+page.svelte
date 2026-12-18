@@ -12,9 +12,7 @@
 	const activeDemo = $derived(data.demos.find((demo) => demo.id === selectedDemoId) ?? data.demos[0]);
 
 	const sections = $derived(data.areas.filter((area) => area.id !== "components").flatMap((area) => area.sections));
-	const leadSection = $derived(sections[0]);
-	const restSections = $derived(sections.slice(1));
-	const leadPages = $derived<NavPage[]>(leadSection ? leadSection.items.flatMap((item) => ("pages" in item ? item.pages : [item])) : []);
+	const leadPages = $derived<NavPage[]>(sections[0] ? sections[0].items.flatMap((item) => ("pages" in item ? item.pages : [item])) : []);
 
 	const componentGroups = $derived<NavGroup[]>(
 		(data.areas.find((area) => area.id === "components")?.sections ?? []).flatMap((section) =>
@@ -44,7 +42,7 @@
 		<div class="hero-copy">
 			<h1>Svelte 5, compiled to native iOS and Android views.</h1>
 			<p class="lead">
-				Real Fabric views on Hermes, with no WebView and no React reconciler unless you import <code>expo-svelte/react</code>. Built on Expo's prebuild, autolinking, and EAS pipeline.
+				Real Fabric views on Hermes, with no WebView and no React reconciler unless you import <code>expo-svelte/react</code>. Built on Expo’s prebuild, autolinking, and EAS pipeline.
 			</p>
 			<div class="cta">
 				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project</a>
@@ -103,32 +101,30 @@
 
 	<section class="directory">
 		<h2>Guide</h2>
-		{#if leadSection}
-			<div class="lead-section">
-				<span class="index-num">01</span>
-				<div class="lead-section-body">
-					<a class="section-name" href={resolve("/docs/[slug]", { slug: leadSection.first.slug })}>{leadSection.title}</a>
-					<p class="section-desc">{leadSection.description}</p>
-					<ul class="lead-links">
-						{#each leadPages as entry (entry.slug)}
-							<li><a href={resolve("/docs/[slug]", { slug: entry.slug })}>{entry.title}</a></li>
-						{/each}
-					</ul>
-				</div>
-			</div>
-		{/if}
-
-		<ol class="section-list" start="2">
-			{#each restSections as section, index (section.id)}
+		<ul class="section-list">
+			{#each sections as section, index (section.id)}
 				<li>
-					<a class="section-entry" href={resolve("/docs/[slug]", { slug: section.first.slug })}>
-						<span class="index-num">{String(index + 2).padStart(2, "0")}</span>
-						<span class="section-name">{section.title}</span>
-						<span class="section-desc">{section.description}</span>
-					</a>
+					{#if index === 0}
+						<div class="lead-section">
+							<a class="section-name" href={resolve("/docs/[slug]", { slug: section.first.slug })}>{section.title}</a>
+							<div class="lead-section-body">
+								<p class="section-desc">{section.description}</p>
+								<ul class="lead-links">
+									{#each leadPages as entry (entry.slug)}
+										<li><a href={resolve("/docs/[slug]", { slug: entry.slug })}>{entry.title}</a></li>
+									{/each}
+								</ul>
+							</div>
+						</div>
+					{:else}
+						<a class="section-entry" href={resolve("/docs/[slug]", { slug: section.first.slug })}>
+							<span class="section-name">{section.title}</span>
+							<span class="section-desc">{section.description}</span>
+						</a>
+					{/if}
 				</li>
 			{/each}
-		</ol>
+		</ul>
 	</section>
 
 	<section class="components-section">
@@ -161,7 +157,7 @@
 	.home {
 		max-width: 1240px;
 		margin: 0 auto;
-		padding: 0 16px max(64px, env(safe-area-inset-bottom));
+		padding: 0 max(16px, env(safe-area-inset-right)) max(64px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 	}
 
 	.hero {
@@ -331,6 +327,11 @@
 		}
 	}
 
+	.demo-tabs button:focus-visible,
+	.platform-tabs button:focus-visible {
+		outline-offset: -2px;
+	}
+
 	.demo-tabs button[aria-pressed="true"],
 	:global(:root:not([data-video])) .platform-tabs button[data-platform="ios"],
 	:global(:root[data-video="ios"]) .platform-tabs button[data-platform="ios"],
@@ -444,21 +445,16 @@
 		text-wrap: balance;
 	}
 
-	.index-num {
-		font-family: var(--docs-mono);
-		font-size: 12px;
-		font-weight: 500;
-		font-variant-numeric: tabular-nums;
-		color: var(--accent);
-	}
-
 	.lead-section {
 		display: grid;
-		grid-template-columns: 32px minmax(0, 1fr);
-		gap: 12px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6px 16px;
 		align-items: baseline;
 		padding: 20px 0 24px;
-		border-top: 1px solid var(--docs-border);
+	}
+
+	.lead-section-body {
+		min-width: 0;
 	}
 
 	.section-name {
@@ -478,7 +474,7 @@
 	}
 
 	.section-desc {
-		margin: 5px 0 0;
+		margin: 0;
 		font-size: 14.5px;
 		line-height: 1.55;
 		color: var(--docs-text-secondary);
@@ -509,7 +505,7 @@
 	@media (min-width: 788px) and (pointer: fine) {
 		.lead-links {
 			gap: 8px 18px;
-			margin-top: 14px;
+			margin-top: 12px;
 		}
 		.lead-links a {
 			min-height: auto;
@@ -526,25 +522,21 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+		border-top: 1px solid var(--docs-border);
 		border-bottom: 1px solid var(--docs-border);
 	}
 
-	.section-list li {
+	.section-list > li + li {
 		border-top: 1px solid var(--docs-border-secondary);
 	}
 
 	.section-entry {
 		display: grid;
-		grid-template-columns: 32px minmax(0, 1fr);
-		gap: 4px 12px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 4px 16px;
 		align-items: baseline;
 		padding: 18px 0;
 		text-decoration: none;
-	}
-
-	.section-entry .section-desc {
-		grid-column: 2;
-		margin: 0;
 	}
 
 	.component-groups {
@@ -655,13 +647,7 @@
 
 	@media (min-width: 788px) {
 		.home {
-			padding: 0 32px max(84px, env(safe-area-inset-bottom));
-		}
-		.button.primary {
-			min-height: 40px;
-		}
-		.text-link {
-			min-height: auto;
+			padding: 0 max(32px, env(safe-area-inset-right)) max(84px, env(safe-area-inset-bottom)) max(32px, env(safe-area-inset-left));
 		}
 		.hero {
 			padding: 48px 0 56px;
@@ -689,16 +675,23 @@
 			border-top: 0;
 			border-inline-start: 1px solid var(--docs-border-secondary);
 		}
+		.lead-section,
 		.section-entry {
-			grid-template-columns: 32px 200px minmax(0, 1fr);
+			grid-template-columns: 200px minmax(0, 1fr);
 			gap: 12px 16px;
-		}
-		.section-entry .section-desc {
-			grid-column: 3;
 		}
 		.component-groups {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 			gap: 32px;
+		}
+	}
+
+	@media (min-width: 788px) and (pointer: fine) {
+		.button.primary {
+			min-height: 40px;
+		}
+		.text-link {
+			min-height: auto;
 		}
 	}
 

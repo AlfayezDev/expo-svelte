@@ -147,7 +147,7 @@ Nothing is opened until `indexedDB` is first read, so an app that never uses it 
 <View ref={(handle) => (box = handle)} style={{ flex: 1 }} />
 ```
 
-Repeated layouts with the same `x`, `y`, `width`, and `height` are deduplicated, `unobserve(target)` cancels any pending microtask entry for that target, and unmounting a view drops its host subscription automatically. On native builds, `polyfills.ts` overrides any configurable `globalThis.ResizeObserver` (including React Native canary builds whose observer rejects non-`ReactNativeElement` handles) so `HostHandle` targets work reliably. On the web, `expo-svelte/universal` delegates to the browser's `ResizeObserver` and becomes a no-op during SSR.
+Repeated layouts with the same `x`, `y`, `width`, and `height` are deduplicated, `unobserve(target)` cancels any pending microtask entry for that target, and unmounting a view drops its host subscription. On native builds, Expo Svelte installs its observer over any configurable `globalThis.ResizeObserver` so `HostHandle` targets work across React Native releases. On the web, `expo-svelte/universal` delegates to the browser's `ResizeObserver` and becomes a no-op during SSR.
 
 ## navigator
 

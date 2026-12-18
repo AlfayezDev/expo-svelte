@@ -58,7 +58,7 @@ Expo Svelte targets Expo SDK 59 and React Native 0.89, on Android and iOS phones
 Not there yet:
 
 - No Fast Refresh. Saving a file reloads the app's root, and component state is lost.
-- Phones only: tablet and foldable layouts, and tvOS, are not supported yet.
+- tvOS is not supported yet, and tablet and foldable layouts are not yet verified on hardware.
 - Screen reader support is checked by automated tests, not yet by people using TalkBack and VoiceOver.
 - Svelte transitions play on HTML elements only, and a few CSS properties, such as `filter`, don't animate: see [Svelte transitions](animation#svelte-transitions).
 - No DOM libraries and no Expo dev client. React components work only through [`expo-svelte/react`](react-components).

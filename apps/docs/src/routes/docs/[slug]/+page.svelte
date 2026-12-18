@@ -18,13 +18,13 @@
 </script>
 
 <svelte:head>
-	<title>{data.page.title} • Expo Svelte</title>
+	<title>{data.page.title} · Expo Svelte</title>
 	{#if description}<meta name="description" content={description} />{/if}
 	{#if data.page.canonical}<link rel="canonical" href={data.page.canonical} />{/if}
 	<link rel="alternate" type="text/markdown" href={resolve("/docs/[slug].md", { slug: data.page.slug })} />
 	<meta property="og:type" content="article" />
 	<meta property="og:site_name" content="Expo Svelte" />
-	<meta property="og:title" content="{data.page.title} • Expo Svelte" />
+	<meta property="og:title" content="{data.page.title} · Expo Svelte" />
 	{#if description}<meta property="og:description" content={description} />{/if}
 	{#if data.page.canonical}<meta property="og:url" content={data.page.canonical} />{/if}
 	<meta name="twitter:card" content="summary" />
@@ -48,7 +48,7 @@
 <style>
 	.main {
 		min-width: 0;
-		padding: 24px 16px 64px;
+		padding: 24px max(16px, env(safe-area-inset-right)) 64px max(16px, env(safe-area-inset-left));
 	}
 
 	.content {
@@ -58,7 +58,7 @@
 
 	@media (min-width: 1008px) {
 		.main {
-			padding: 36px 48px 72px;
+			padding: 36px max(48px, env(safe-area-inset-right)) 72px max(48px, env(safe-area-inset-left));
 		}
 	}
 </style>

@@ -106,14 +106,12 @@
 		text-align: end;
 	}
 
-	/* On a narrow column the next page comes first, as the thing most readers want. */
 	@media (max-width: 787.98px) {
 		.pager {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.next {
 			grid-column: auto;
-			order: -1;
 			justify-content: space-between;
 			text-align: start;
 		}
