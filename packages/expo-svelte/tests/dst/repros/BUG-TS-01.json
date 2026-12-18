@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-01] Native box opacity stuck at 0.5 after F_VISUAL_AHEAD revert (expected 1) {\"tick\":2,\"drawn\":{\"bg\":-14326805,\"opacity\":0.5,\"radius\":12,\"padding\":24},\"oracleBox\":{\"bg\":\"#ffffff\",\"opacity\":1,\"radius\":12,\"padding\":24,\"showExtraChild\":true}}",
+  "ops": [
+    {
+      "kind": "paint-only",
+      "bg": "#2563eb",
+      "opacity": 0.5,
+      "radius": 12
+    },
+    {
+      "kind": "revert-paint-with-layout",
+      "bg": "#ffffff",
+      "opacity": 1,
+      "padding": 24,
+      "showExtraChild": true
+    }
+  ]
+}

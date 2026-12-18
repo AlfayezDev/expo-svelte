@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-03] Pressability.receive() overwrote reset() with stale next state after sideEffects() (actual=\"RESPONDER_ACTIVE_PRESS_IN\", expected=\"NOT_RESPONDER\")",
+  "ops": [
+    {
+      "kind": "press-reentrant-reset"
+    }
+  ]
+}

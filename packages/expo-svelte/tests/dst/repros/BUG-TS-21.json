@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "updates-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-21] checkForUpdateAsync() with noUpdateAvailable clobbered client.pending from true back to false while U1 is still staged (actual=false, expected=true)",
+  "ops": [
+    {
+      "kind": "check-preserves-pending"
+    }
+  ]
+}

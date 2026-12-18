@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "domain": "router-portal",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-06] router.navigate(\"/b\") silently dropped after prepareLink+discardLink (actual=\"/\", expected=\"/b\")",
+  "ops": [
+    {
+      "kind": "link-hover-cancel-then-goto",
+      "href": "/b"
+    }
+  ]
+}

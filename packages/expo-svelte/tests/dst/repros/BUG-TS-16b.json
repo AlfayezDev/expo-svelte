@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "push-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-16b] Slower earlier opened() hook resolved last and overwrote newer notification tap {\"delivered\":[\"https://app.invalid/second-latest\",\"https://app.invalid/first-stale\"]}",
+  "ops": [
+    {
+      "kind": "out-of-order-opened-hooks"
+    }
+  ]
+}

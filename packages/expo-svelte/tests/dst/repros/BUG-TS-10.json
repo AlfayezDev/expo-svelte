@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "domain": "list-vsync",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-10] List.svelte firedFor permanently disabled onEndReached after refreshing with a new same-length items array {\"before\":1,\"after\":1}",
+  "ops": [
+    {
+      "kind": "refresh-same-length-list",
+      "gen": 2
+    }
+  ]
+}

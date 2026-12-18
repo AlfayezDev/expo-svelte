@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "updates-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-20] updates/client.ts evaluate() ignored persisted store.metadata.manifestFilters when response omitted header and accepted mismatched branch='staging' (actual=true, expected=false)",
+  "ops": [
+    {
+      "kind": "persisted-manifest-filters"
+    }
+  ]
+}

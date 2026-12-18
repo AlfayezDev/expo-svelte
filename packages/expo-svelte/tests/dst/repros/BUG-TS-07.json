@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "router-portal",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-07] Reclaiming parked keepAlive screens corrupted native Stack screen z-order vs entries (actual=\"[\\\"/\\\",\\\"/a\\\",\\\"/b\\\",\\\"/c\\\"]\", expected=\"[\\\"/\\\",\\\"/a\\\",\\\"/c\\\",\\\"/b\\\"]\")",
+  "ops": [
+    {
+      "kind": "keepalive-park-and-reclaim"
+    }
+  ]
+}

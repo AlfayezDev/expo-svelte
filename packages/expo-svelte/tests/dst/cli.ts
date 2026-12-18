@@ -1,13 +1,18 @@
 #!/usr/bin/env bun
 /**
- * Expo Svelte VOPR / Deterministic Simulation Testing CLI (`pnpm --dir packages/expo-svelte dst`).
+ * Expo Svelte Zero-Theatre 3-Layer DST / VOPR CLI (`pnpm --dir packages/expo-svelte dst`).
+ *
+ * Layers:
+ * - Layer 1 (TS): Real `src/` production state machines (`fabric-host`, `router-portal`, `list-vsync`,
+ *   `push-client`, `fetch-websocket`, `updates-client`, `storage-geo`).
+ * - Layer 2 (Kotlin): Real `native/svelte-core/` `.kt` files compiled directly with `kotlinc` + JVM VOPR.
+ * - Layer 3 (C++): Real `native/svelte-core/` Android & iOS C++20 headers compiled with ASan+UBSan.
  *
  * Examples:
- *   bun tests/dst/cli.ts --domain all --swarm 25 --ticks 100
- *   bun tests/dst/cli.ts --domain fabric-visual --seed 0x1a2b --ticks 200 --faults chaos
- *   bun tests/dst/cli.ts --domain all --determinism --swarm 5 --ticks 80
- *   bun tests/dst/cli.ts --repro tests/dst/.repros/repro-router-nav-0x1.json --minimize --emit-test
- *   bun tests/dst/cli.ts --native --native-suite android:engine
+ *   pnpm --dir packages/expo-svelte dst --all-layers --hunt              # Full 3-layer bug hunt
+ *   pnpm --dir packages/expo-svelte dst --all-layers --regression        # Full 3-layer CI regression gate
+ *   pnpm --dir packages/expo-svelte dst --domain router-portal --seed 0x1 --minimize --emit-test
+ *   pnpm --dir packages/expo-svelte dst --repro tests/dst/repros/BUG-TS-06.json
  */
 
 import { createRequire } from "node:module";
@@ -44,212 +49,227 @@ import {
   writeReproCapsule,
   type FaultProfileName,
 } from "./kernel/index.ts";
-import { NATIVE_SUITES, runNativeDstSuites } from "./native-runner.ts";
+import { NATIVE_SUITES, runCppVopr, runKotlinVopr, runNativeDstSuites } from "./native-runner.ts";
 
 const REPRO_DIR = resolve(import.meta.dirname, ".repros");
 
 function printHelp(): void {
   console.log(`Usage: expo-svelte dst [options]
 
-Domains:
+Layer 1 TS Domains (real src/ drivers):
   ${DOMAIN_NAMES.join(", ")}, all
 
 Options:
-  --domain <name|all>       Domain to simulate (default: all)
-  --swarm <N>               Number of consecutive seeds to run (default: 10)
-  --ticks <T>               Operations per seed (default: 100)
-  --seed <u64>              Run a single explicit 64-bit seed (decimal or 0x hex)
-  --base-seed <u64>         Starting seed for --swarm (default: 1)
-  --faults <calm|normal|chaos>  NativeBus fault profile (default: normal)
-  --mutation <id>           Inject a named anti-theatre mutation (expects failure)
-  --determinism             Verify 2x replay produces bit-exact stateDigest + traceDigest
-  --minimize                Automatically delta-debug any failure to minimal op sequence
-  --repro <file>            Replay a saved JSON repro capsule
-  --emit-test               Emit a bun:test regression snippet for a failing/repro capsule
-  --native                  Also run native Android Kotlin/C++ and iOS Swift host DST suites
-  --native-suite <filter>   Narrow --native (e.g. android:engine, android, ios)
-  --json                    Machine-readable JSON output
-  -h, --help                Show this help
-
-Native suites:
-  ${NATIVE_SUITES.map((s) => s.id).join(", ")}
-`);
+  --domain <name|all>          TS domain to simulate (default: all)
+  --swarm <N>                  Consecutive seeds per TS domain (default: 10)
+  --ticks <T>                  Operations per seed (default: 50)
+  --seed <u64>                 Single explicit 64-bit seed (decimal or 0x hex)
+  --base-seed <u64>            Starting seed for --swarm (default: 1)
+  --faults <calm|normal|chaos> NativeBus fault profile (default: chaos)
+  --hunt                       Enable ALL real bug-hunting invariants (default)
+  --regression                 Skip catalogued unfixed bugs (CI regression mode)
+  --determinism                Verify 2x replay produces bit-exact stateDigest + traceDigest
+  --minimize                   Delta-debug any TS failure to minimal op trace
+  --repro <file>               Replay a saved JSON repro capsule
+  --emit-test                  Print a standalone bun:test snippet for a failure / repro
+  --kotlin                     Run Layer 2 real Kotlin JVM VOPR fuzzer
+  --cpp                        Run Layer 3 real C++20 ASan+UBSan VOPR fuzzer
+  --all-layers                 Run Layer 1 (TS) + Layer 2 (Kotlin) + Layer 3 (C++)
+  --native-suite <name>        Filter Kotlin/C++ VOPR suite (or legacy --legacy-native)
+  --probe <BUG-ID>             Target a specific Kotlin/C++ bug probe (e.g. BUG-CPP-04)
+  --legacy-native              Run legacy native/svelte-core host shell scripts
+  --json                       Emit machine-readable JSON summary
+  --help                       Show this help`);
 }
 
-function parseArgs(argv: readonly string[]) {
-  const opts: {
-    domain: string;
-    swarm: number;
-    ticks: number;
-    seed?: string;
-    baseSeed: string;
-    faults: FaultProfileName;
-    mutation?: string;
-    determinism: boolean;
-    minimize: boolean;
-    repro?: string;
-    emitTest: boolean;
-    native: boolean;
-    nativeSuite?: string;
-    json: boolean;
-    help: boolean;
-  } = {
+type CliArgs = {
+  domain: string;
+  swarm: number;
+  ticks: number;
+  seed?: string;
+  baseSeed: string;
+  faults: FaultProfileName;
+  hunt: boolean;
+  determinism: boolean;
+  minimize: boolean;
+  repro?: string;
+  emitTest: boolean;
+  kotlin: boolean;
+  cpp: boolean;
+  legacyNative: boolean;
+  nativeSuite?: string;
+  probe?: string;
+  json: boolean;
+  help: boolean;
+};
+
+function parseArgs(argv: readonly string[]): CliArgs {
+  const out: CliArgs = {
     domain: "all",
     swarm: 10,
-    ticks: 100,
+    ticks: 50,
     baseSeed: "1",
-    faults: "normal",
+    faults: "chaos",
+    hunt: true,
     determinism: false,
     minimize: false,
     emitTest: false,
-    native: false,
+    kotlin: false,
+    cpp: false,
+    legacyNative: false,
     json: false,
     help: false,
   };
-
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    const next = () => {
-      const val = argv[++i];
-      if (val === undefined) throw new Error(`Missing value for ${arg}`);
-      return val;
-    };
-    switch (arg) {
-      case "-h":
+    const a = argv[i]!;
+    switch (a) {
       case "--help":
-        opts.help = true;
+      case "-h":
+        out.help = true;
         break;
       case "--domain":
-        opts.domain = next();
+        out.domain = argv[++i] ?? "all";
         break;
       case "--swarm":
-        opts.swarm = Number(next());
+        out.swarm = Number(argv[++i] ?? 10);
         break;
       case "--ticks":
-        opts.ticks = Number(next());
+        out.ticks = Number(argv[++i] ?? 50);
         break;
       case "--seed":
-        opts.seed = next();
+        out.seed = argv[++i];
         break;
       case "--base-seed":
-        opts.baseSeed = next();
+        out.baseSeed = argv[++i] ?? "1";
         break;
       case "--faults": {
-        const f = next();
+        const f = argv[++i];
         if (f !== "calm" && f !== "normal" && f !== "chaos") throw new Error(`Invalid --faults "${f}"`);
-        opts.faults = f;
+        out.faults = f;
         break;
       }
-      case "--mutation":
-        opts.mutation = next();
+      case "--hunt":
+        out.hunt = true;
+        break;
+      case "--regression":
+        out.hunt = false;
         break;
       case "--determinism":
-        opts.determinism = true;
+        out.determinism = true;
         break;
       case "--minimize":
-        opts.minimize = true;
+        out.minimize = true;
         break;
       case "--repro":
-        opts.repro = next();
+        out.repro = argv[++i];
         break;
       case "--emit-test":
-        opts.emitTest = true;
+        out.emitTest = true;
         break;
+      case "--kotlin":
+        out.kotlin = true;
+        break;
+      case "--cpp":
+        out.cpp = true;
+        break;
+      case "--all-layers":
+        out.kotlin = true;
+        out.cpp = true;
+        break;
+      case "--legacy-native":
       case "--native":
-        opts.native = true;
+        out.legacyNative = true;
         break;
       case "--native-suite":
-        opts.native = true;
-        opts.nativeSuite = next();
+        out.nativeSuite = argv[++i];
+        break;
+      case "--probe":
+        out.probe = argv[++i];
         break;
       case "--json":
-        opts.json = true;
+        out.json = true;
         break;
       default:
-        throw new Error(`Unknown option: ${arg}`);
+        throw new Error(`Unknown flag "${a}". Run with --help for usage.`);
     }
   }
-  return opts;
+  return out;
 }
 
 async function main(): Promise<void> {
-  const opts = parseArgs(process.argv.slice(2));
-  if (opts.help) {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
     printHelp();
-    process.exit(0);
+    return;
   }
 
-  // 1. Repro capsule replay mode (`--repro`).
-  if (opts.repro) {
-    const capsule = readReproCapsule(opts.repro);
+  // 1. Replay a saved JSON repro capsule.
+  if (args.repro) {
+    const capsule = readReproCapsule(resolve(args.repro));
     const domain = getDomain(capsule.domain);
-    const replay = await runSeed(domain, {
+    const res = await runSeed(domain, {
       seed: capsule.seed,
       faults: capsule.faults,
-      mutation: opts.mutation ?? capsule.mutation,
+      hunt: capsule.hunt ?? true,
       ticks: capsule.ops.length,
       ops: capsule.ops,
     });
-    let outputCapsule = capsule;
-    if (!replay.ok && opts.minimize) {
+    if (args.minimize && !res.ok) {
       const shrunk = await shrinkTrace(domain, {
         seed: capsule.seed,
         faults: capsule.faults,
-        mutation: opts.mutation ?? capsule.mutation,
+        hunt: capsule.hunt ?? true,
         ops: capsule.ops,
       });
-      outputCapsule = { ...capsule, ops: shrunk.minimizedOps, failedTick: shrunk.minimizedOps.length, error: shrunk.error };
-      writeReproCapsule(REPRO_DIR, outputCapsule);
+      const updated = { ...capsule, ops: shrunk.minimizedOps, failedTick: shrunk.minimizedOps.length, error: shrunk.error };
+      const savedPath = writeReproCapsule(REPRO_DIR, updated);
+      console.log(`Minimized ${capsule.domain} (${shrunk.originalLen} -> ${shrunk.minimizedOps.length} ops) -> ${savedPath}`);
+      if (args.emitTest) console.log(`\n${emitRegressionTest(updated)}`);
+    } else if (args.emitTest) {
+      console.log(emitRegressionTest(capsule));
     }
-    if (opts.emitTest) {
-      console.log(emitRegressionTest(outputCapsule));
-    } else if (opts.json) {
-      console.log(JSON.stringify({ replay, minimizedOps: outputCapsule.ops.length }, null, 2));
-    } else {
-      console.log(
-        `[repro] ${capsule.domain} seed=${capsule.seed} ops=${outputCapsule.ops.length} -> ${replay.ok ? "PASS" : `FAIL: ${replay.error}`}`,
-      );
-    }
-    process.exit(replay.ok ? 0 : 1);
+    console.log(`[repro] ${capsule.domain} seed=${capsule.seed} ops=${capsule.ops.length} -> ${res.ok ? "PASS" : `FAIL: ${res.error}`}`);
+    process.exit(res.ok ? 0 : 1);
   }
 
-  const targets = opts.domain === "all" ? DOMAINS : [getDomain(opts.domain)];
+  const runTs = args.domain !== "none";
+  const targets = runTs ? (args.domain === "all" ? DOMAINS : [getDomain(args.domain)]) : [];
+  let allOk = true;
   const summary: Record<string, unknown>[] = [];
-  let failed = false;
 
-  // 2. Single explicit seed or swarm execution.
   for (const domain of targets) {
     const t0 = performance.now();
-    if (opts.determinism) {
-      const check = await verifyDeterminism(domain, {
-        seed: opts.seed ?? opts.baseSeed,
-        ticks: opts.ticks,
-        faults: opts.faults,
+    if (args.determinism) {
+      const det = await verifyDeterminism(domain, {
+        seed: args.seed ?? args.baseSeed,
+        ticks: args.ticks,
+        faults: args.faults,
+        hunt: args.hunt,
       });
-      if (!check.ok) failed = true;
-      summary.push({ domain: domain.name, mode: "determinism", ...check, ms: Math.round(performance.now() - t0) });
-      if (!opts.json) {
-        console.log(
-          `${check.ok ? "PASS" : "FAIL"}  ${domain.name.padEnd(20)} determinism digest=${check.digestA} (${Math.round(performance.now() - t0)} ms)`,
-        );
+      const ms = Math.round(performance.now() - t0);
+      if (!det.ok) allOk = false;
+      summary.push({ layer: "ts", domain: domain.name, mode: "determinism", ok: det.ok, digestA: det.digestA, digestB: det.digestB, ms });
+      if (!args.json) {
+        console.log(`${det.ok ? "PASS" : "FAIL"}  ts:${domain.name.padEnd(18)} determinism digest=${det.digestA} (${ms} ms)`);
       }
       continue;
     }
 
-    if (opts.seed !== undefined) {
+    if (args.seed !== undefined) {
       const res = await runSeed(domain, {
-        seed: opts.seed,
-        ticks: opts.ticks,
-        faults: opts.faults,
-        mutation: opts.mutation,
+        seed: args.seed,
+        ticks: args.ticks,
+        faults: args.faults,
+        hunt: args.hunt,
       });
+      const ms = Math.round(performance.now() - t0);
       let reproPath: string | undefined;
       if (!res.ok) {
-        failed = true;
+        allOk = false;
         let ops = res.ops;
         let error = res.error ?? "failed";
-        if (opts.minimize) {
-          const shrunk = await shrinkTrace(domain, { seed: res.seed, faults: res.faults, mutation: opts.mutation, ops });
+        if (args.minimize && ops.length > 1) {
+          const shrunk = await shrinkTrace(domain, { seed: res.seed, faults: res.faults, hunt: args.hunt, ops });
           ops = shrunk.minimizedOps;
           error = shrunk.error;
         }
@@ -258,52 +278,39 @@ async function main(): Promise<void> {
           domain: domain.name,
           seed: res.seed,
           faults: res.faults,
-          mutation: opts.mutation,
-          failedTick: res.failedTick ?? ops.length,
+          hunt: args.hunt,
+          failedTick: ops.length,
           error,
           ops,
         };
         reproPath = writeReproCapsule(REPRO_DIR, capsule);
-        if (opts.emitTest) console.log(emitRegressionTest(capsule));
+        if (args.emitTest && !args.json) console.log(emitRegressionTest(capsule));
       }
-      summary.push({
-        domain: domain.name,
-        seed: res.seed,
-        ok: res.ok,
-        ticks: res.ticks,
-        finalDigest: res.finalDigest,
-        error: res.error,
-        reproPath,
-        ms: Math.round(performance.now() - t0),
-      });
-      if (!opts.json) {
-        console.log(
-          `${res.ok ? "PASS" : "FAIL"}  ${domain.name.padEnd(20)} seed=${res.seed} ticks=${res.ticks} digest=${res.finalDigest} (${Math.round(performance.now() - t0)} ms)${res.error ? `\n      ${res.error}` : ""}${reproPath ? `\n      repro: ${reproPath}` : ""}`,
-        );
+      summary.push({ layer: "ts", domain: domain.name, seed: res.seed, ok: res.ok, ticks: res.ticks, digest: res.finalDigest, error: res.error, reproPath, ms });
+      if (!args.json) {
+        console.log(`${res.ok ? "PASS" : "FAIL"}  ts:${domain.name.padEnd(18)} seed=${res.seed} ticks=${res.ticks} digest=${res.finalDigest} (${ms} ms)`);
+        if (!res.ok) console.log(`      ${res.error}\n      repro: ${reproPath}`);
       }
       continue;
     }
 
     const swarm = await runSwarm(domain, {
-      seeds: opts.swarm,
-      ticks: opts.ticks,
-      baseSeed: opts.baseSeed,
-      faults: opts.faults,
-      mutation: opts.mutation,
+      seeds: args.swarm,
+      ticks: args.ticks,
+      baseSeed: args.baseSeed,
+      faults: args.faults,
+      hunt: args.hunt,
+      requireCoverage: !args.hunt,
     });
+    const ms = Math.round(performance.now() - t0);
     let reproPath: string | undefined;
     if (!swarm.ok) {
-      failed = true;
+      allOk = false;
       if (swarm.failure) {
         let ops = swarm.failure.ops;
         let error = swarm.failure.error ?? "failed";
-        if (opts.minimize) {
-          const shrunk = await shrinkTrace(domain, {
-            seed: swarm.failure.seed,
-            faults: swarm.failure.faults,
-            mutation: opts.mutation,
-            ops,
-          });
+        if (args.minimize && ops.length > 1) {
+          const shrunk = await shrinkTrace(domain, { seed: swarm.failure.seed, faults: swarm.failure.faults, hunt: args.hunt, ops });
           ops = shrunk.minimizedOps;
           error = shrunk.error;
         }
@@ -312,52 +319,75 @@ async function main(): Promise<void> {
           domain: domain.name,
           seed: swarm.failure.seed,
           faults: swarm.failure.faults,
-          mutation: opts.mutation,
-          failedTick: swarm.failure.failedTick ?? ops.length,
+          hunt: args.hunt,
+          failedTick: ops.length,
           error,
           ops,
         };
         reproPath = writeReproCapsule(REPRO_DIR, capsule);
-        if (opts.emitTest) console.log(emitRegressionTest(capsule));
+        if (args.emitTest && !args.json) console.log(emitRegressionTest(capsule));
       }
     }
-    const covHit = domain.requiredCoverage.length - swarm.missingCoverage.length;
-    summary.push({
-      domain: domain.name,
-      ok: swarm.ok,
-      seedsRun: swarm.seedsRun,
-      ticksPerSeed: swarm.ticksPerSeed,
-      coverage: `${covHit}/${domain.requiredCoverage.length}`,
-      missingCoverage: swarm.missingCoverage,
-      error: swarm.failure?.error,
-      reproPath,
-      ms: Math.round(performance.now() - t0),
+    const covCount = Object.values(swarm.coverage).filter((n) => n > 0).length;
+    const reqCount = domain.requiredCoverage.length;
+    summary.push({ layer: "ts", domain: domain.name, ok: swarm.ok, seeds: swarm.seedsRun, ticks: swarm.ticksPerSeed, coverage: `${covCount}/${reqCount}`, missingCoverage: swarm.missingCoverage, reproPath, error: swarm.failure?.error, ms });
+    if (!args.json) {
+      console.log(`${swarm.ok ? "PASS" : "FAIL"}  ts:${domain.name.padEnd(18)} ${swarm.seedsRun} seeds × ${swarm.ticksPerSeed} ticks  cov=${covCount}/${reqCount}  (${ms} ms)`);
+      if (swarm.failure) console.log(`      seed=${swarm.failure.seed} tick=${swarm.failure.failedTick}: ${swarm.failure.error}\n      repro: ${reproPath}`);
+      if (swarm.missingCoverage.length > 0) console.log(`      missing coverage: ${swarm.missingCoverage.join(", ")}`);
+    }
+  }
+
+  // Layer 2: Real Kotlin JVM VOPR
+  if (args.kotlin) {
+    const kt = runKotlinVopr({
+      seed: args.seed ?? args.baseSeed,
+      steps: Math.max(50, args.ticks * 4),
+      suite: args.nativeSuite ?? "all",
+      hunt: args.hunt,
+      probe: args.probe,
     });
-    if (!opts.json) {
-      console.log(
-        `${swarm.ok ? "PASS" : "FAIL"}  ${domain.name.padEnd(20)} ${swarm.seedsRun} seeds × ${swarm.ticksPerSeed} ticks  cov=${covHit}/${domain.requiredCoverage.length}  (${Math.round(performance.now() - t0)} ms)${swarm.missingCoverage.length ? `  missing=[${swarm.missingCoverage.join(", ")}]` : ""}${swarm.failure?.error ? `\n      seed=${swarm.failure.seed}: ${swarm.failure.error}` : ""}${reproPath ? `\n      repro: ${reproPath}` : ""}`,
-      );
+    if (kt.status === "fail") allOk = false;
+    summary.push({ layer: "kotlin", status: kt.status, durationMs: kt.durationMs });
+    if (!args.json) {
+      if (kt.stdout.trim()) process.stdout.write(kt.stdout);
+      if (kt.status === "skip") console.log(`SKIP  kotlin-vopr          (${kt.stderr.trim()})`);
     }
   }
 
-  // 3. Optional native Kotlin / C++ / Swift DST bridge.
-  let nativeReport: ReturnType<typeof runNativeDstSuites> | undefined;
-  if (opts.native) {
-    nativeReport = runNativeDstSuites(opts.nativeSuite);
-    if (!nativeReport.ok) failed = true;
-    if (!opts.json) {
-      for (const r of nativeReport.results) {
-        console.log(
-          `${r.status.toUpperCase().padEnd(4)}  ${r.id.padEnd(20)} (${r.durationMs} ms)${r.detail ? `\n      ${r.detail}` : ""}`,
-        );
+  // Layer 3: Real C++20 ASan+UBSan VOPR & 3-Way Differential
+  if (args.cpp) {
+    const cpp = runCppVopr({
+      seed: args.seed ?? args.baseSeed,
+      steps: Math.max(100, args.ticks * 6),
+      suite: args.nativeSuite ?? "all",
+      hunt: args.hunt,
+      probe: args.probe,
+    });
+    if (cpp.status === "fail") allOk = false;
+    summary.push({ layer: "cpp", status: cpp.status, durationMs: cpp.durationMs });
+    if (!args.json) {
+      if (cpp.stdout.trim()) process.stdout.write(cpp.stdout);
+      if (cpp.status === "skip") console.log(`SKIP  cpp-vopr             (${cpp.stderr.trim()})`);
+    }
+  }
+
+  // Optional legacy scripted native suites
+  if (args.legacyNative) {
+    const nativeRes = runNativeDstSuites(args.nativeSuite);
+    if (!nativeRes.ok) allOk = false;
+    summary.push({ layer: "legacy-native", suites: nativeRes.results, available: NATIVE_SUITES.length });
+    if (!args.json) {
+      for (const r of nativeRes.results) {
+        const badge = r.status === "pass" ? "PASS" : r.status === "skip" ? "SKIP" : "FAIL";
+        console.log(`${badge}  ${r.id.padEnd(20)} (${r.durationMs} ms)`);
+        if (r.detail && r.status !== "pass") console.log(`      ${r.detail.split("\n").join("\n      ")}`);
       }
     }
   }
 
-  if (opts.json) {
-    console.log(JSON.stringify({ ok: !failed, domains: summary, native: nativeReport }, null, 2));
-  }
-  process.exit(failed ? 1 : 0);
+  if (args.json) console.log(JSON.stringify({ ok: allOk, results: summary }, null, 2));
+  process.exit(allOk ? 0 : 1);
 }
 
 await main();

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-02] Responder permanently wedged after multi-touch dropped topTouchEnd (new tap ignored) {\"grantCount\":1,\"beforeTap3\":1,\"releaseCount\":0}",
+  "ops": [
+    {
+      "kind": "multitouch-drop-end"
+    }
+  ]
+}

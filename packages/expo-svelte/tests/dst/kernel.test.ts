@@ -114,15 +114,14 @@ describe("DST Kernel — all 6 deterministic boundaries", () => {
       name: "toy-shrink",
       description: "Verifies ddmin minimizer shrinks 40-op trace down to 2 ops",
       requiredCoverage: [],
-      mutations: ["fail-on-arm-boom"],
-      createSession({ rng, mutation }) {
+      createSession({ rng, hunt }) {
         let armed = false;
         let failed = false;
         return {
           nextOp: () => ({ kind: rng.pick(["noop", "noop", "arm", "boom"] as const) }),
           apply(op) {
             if (op.kind === "arm") armed = true;
-            if (op.kind === "boom" && armed && mutation === "fail-on-arm-boom") failed = true;
+            if (op.kind === "boom" && armed && hunt) failed = true;
           },
           checkInvariants() {
             assertInvariant(!failed, "arm->boom triggered");
@@ -132,7 +131,7 @@ describe("DST Kernel — all 6 deterministic boundaries", () => {
       },
     };
 
-    const det = await verifyDeterminism(toyDomain, { seed: 9, ticks: 30 });
+    const det = await verifyDeterminism(toyDomain, { seed: 9, ticks: 30, hunt: false });
     expect(det.ok).toBe(true);
 
     const longTrace: ToyOp[] = [
@@ -142,7 +141,7 @@ describe("DST Kernel — all 6 deterministic boundaries", () => {
       { kind: "boom" },
       ...Array.from({ length: 10 }, () => ({ kind: "noop" as const })),
     ];
-    const shrunk = await shrinkTrace(toyDomain, { seed: 9, faults: "normal", mutation: "fail-on-arm-boom", ops: longTrace });
+    const shrunk = await shrinkTrace(toyDomain, { seed: 9, faults: "normal", hunt: true, ops: longTrace });
     expect(shrunk.minimizedOps).toEqual([{ kind: "arm" }, { kind: "boom" }]);
 
     // Repro capsule write + read + replay + regression test codegen.
@@ -152,7 +151,7 @@ describe("DST Kernel — all 6 deterministic boundaries", () => {
       domain: toyDomain.name,
       seed: "0x9",
       faults: "normal",
-      mutation: "fail-on-arm-boom",
+      hunt: true,
       failedTick: 2,
       error: shrunk.error,
       ops: shrunk.minimizedOps,
@@ -161,7 +160,7 @@ describe("DST Kernel — all 6 deterministic boundaries", () => {
     const replay = await runSeed(toyDomain, {
       seed: loaded.seed,
       faults: loaded.faults,
-      mutation: loaded.mutation,
+      hunt: loaded.hunt,
       ticks: loaded.ops.length,
       ops: loaded.ops,
     });

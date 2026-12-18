@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "URI error",
+  "ops": [
+    {
+      "kind": "nav-wire-fuzz",
+      "raw": "svelte:header;t=100%ZZ"
+    }
+  ]
+}

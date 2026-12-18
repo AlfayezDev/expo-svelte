@@ -152,8 +152,12 @@ export type DstRunOptions = {
   readonly seed: bigint | number | string;
   readonly ticks: number;
   readonly faults?: FaultProfileName;
-  /** Optional mutation id for anti-theatre negative tests (must cause invariant failure!). */
-  readonly mutation?: string;
+  /**
+   * When `true` (default), enables ALL adversarial ops & strict invariants to hunt real bugs.
+   * When `false`, skips only explicitly catalogued unfixed `knownBugs` triggers so CI regression
+   * swarms catch newly introduced regressions while `discovered-bugs.test.ts` pins known bugs via `test.failing`.
+   */
+  readonly hunt?: boolean;
   /** Optional explicit op trace (used by `--repro` and `shrinkTrace` minimizer). */
   readonly ops?: readonly DstOp[];
 };
@@ -164,24 +168,25 @@ export type DstSession<TOp extends DstOp = DstOp> = {
   /** Applies `op` to the real production system under test + reference oracle. */
   apply(op: TOp, tick: number): void | Promise<void>;
   /** Verifies all invariants against the synchronous reference oracle after `apply`. */
-  checkInvariants(tick: number): void;
+  checkInvariants(tick: number): void | Promise<void>;
   /** Returns canonical deterministic state for `stateDigest()` verification. */
   snapshot(): unknown;
   /** Optional teardown (restores global clock/native modules cleanly). */
-  dispose?(): void;
+  dispose?(): void | Promise<void>;
 };
 
 export type DstDomain<TOp extends DstOp = DstOp> = {
   readonly name: string;
   readonly description: string;
   readonly requiredCoverage: readonly string[];
-  readonly mutations: readonly string[];
+  /** Catalogued unfixed production bug IDs currently pinned in `discovered-bugs.test.ts`. */
+  readonly knownBugs?: readonly string[];
   createSession(params: {
     readonly rng: SimRng;
     readonly faults: FaultProfileName;
     readonly ledger: CoverageLedger;
-    readonly mutation?: string;
-  }): DstSession<TOp>;
+    readonly hunt: boolean;
+  }): DstSession<TOp> | Promise<DstSession<TOp>>;
 };
 
 export type SeedRunResult<TOp extends DstOp = DstOp> = {
@@ -200,10 +205,11 @@ export type SeedRunResult<TOp extends DstOp = DstOp> = {
 
 export type ReproCapsule<TOp extends DstOp = DstOp> = {
   readonly schema: 1;
+  readonly bugId?: string;
   readonly domain: string;
   readonly seed: string;
   readonly faults: FaultProfileName;
-  readonly mutation?: string;
+  readonly hunt?: boolean;
   readonly failedTick: number;
   readonly error: string;
   readonly ops: readonly TOp[];
@@ -216,19 +222,20 @@ export async function runSeed<TOp extends DstOp>(
 ): Promise<SeedRunResult<TOp>> {
   const seed = normalizeSeed(options.seed);
   const faults: FaultProfileName = options.faults ?? "normal";
+  const hunt = options.hunt ?? true;
   const rng = new SimRng(seed);
   const ledger = new CoverageLedger(domain.requiredCoverage);
-  const session = domain.createSession({ rng, faults, ledger, mutation: options.mutation });
+  const session = await domain.createSession({ rng, faults, ledger, hunt });
   const recordedOps: TOp[] = [];
   const totalTicks = options.ops ? options.ops.length : options.ticks;
 
   try {
-    session.checkInvariants(0);
+    await session.checkInvariants(0);
     for (let tick = 1; tick <= totalTicks; tick++) {
       const op = options.ops ? options.ops[tick - 1]! : session.nextOp(tick);
       recordedOps.push(op);
       await session.apply(op, tick);
-      session.checkInvariants(tick);
+      await session.checkInvariants(tick);
     }
     const finalDigest = stateDigest(session.snapshot());
     const traceDigest = stateDigest(recordedOps);
@@ -259,7 +266,7 @@ export async function runSeed<TOp extends DstOp>(
       failedTick: recordedOps.length,
     };
   } finally {
-    session.dispose?.();
+    await session.dispose?.();
   }
 }
 
@@ -283,11 +290,12 @@ export async function runSwarm<TOp extends DstOp>(
     readonly baseSeed?: bigint | number | string;
     readonly faults?: FaultProfileName;
     readonly requireCoverage?: boolean;
-    readonly mutation?: string;
+    readonly hunt?: boolean;
   },
 ): Promise<SwarmResult> {
   const base = normalizeSeed(options.baseSeed ?? 1n);
   const faults: FaultProfileName = options.faults ?? "normal";
+  const hunt = options.hunt ?? true;
   const aggregate = new CoverageLedger(domain.requiredCoverage);
 
   for (let i = 0; i < options.seeds; i++) {
@@ -296,7 +304,7 @@ export async function runSwarm<TOp extends DstOp>(
       seed,
       ticks: options.ticks,
       faults,
-      mutation: options.mutation,
+      hunt,
     });
     for (const [k, v] of Object.entries(res.coverage)) {
       for (let c = 0; c < v; c++) aggregate.hit(k);
@@ -348,7 +356,7 @@ export async function shrinkTrace<TOp extends DstOp>(
   failure: {
     readonly seed: bigint | number | string;
     readonly faults: FaultProfileName;
-    readonly mutation?: string;
+    readonly hunt?: boolean;
     readonly ops: readonly TOp[];
   },
   maxRounds = 64,
@@ -361,7 +369,7 @@ export async function shrinkTrace<TOp extends DstOp>(
       seed: failure.seed,
       ticks: candidate.length,
       faults: failure.faults,
-      mutation: failure.mutation,
+      hunt: failure.hunt ?? true,
       ops: candidate,
     });
     if (!res.ok) {
@@ -412,9 +420,14 @@ export async function shrinkTrace<TOp extends DstOp>(
 }
 
 /** Saves a self-contained JSON repro capsule for instant offline replay (`--repro`). */
-export function writeReproCapsule<TOp extends DstOp>(dir: string, capsule: ReproCapsule<TOp>): string {
+export function writeReproCapsule<TOp extends DstOp>(
+  dir: string,
+  capsule: ReproCapsule<TOp>,
+  fileName?: string,
+): string {
   const safeSeed = capsule.seed.replace(/[^a-zA-Z0-9_-]/g, "");
-  const filePath = join(dir, `repro-${capsule.domain}-${safeSeed}.json`);
+  const name = fileName ?? `repro-${capsule.domain}-${safeSeed}.json`;
+  const filePath = join(dir, name);
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, `${JSON.stringify(capsule, null, 2)}\n`, "utf8");
   return filePath;

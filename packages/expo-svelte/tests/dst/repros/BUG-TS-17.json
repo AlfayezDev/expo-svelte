@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fetch-websocket",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-17] SvelteWebSocket aliased caller's mutable Uint8Array behind queued Blob instead of snapshotting bytes at send() time (actual=\"255,255,255,255\", expected=\"1,2,3,4\")",
+  "ops": [
+    {
+      "kind": "ws-queued-uint8array-aliasing"
+    }
+  ]
+}

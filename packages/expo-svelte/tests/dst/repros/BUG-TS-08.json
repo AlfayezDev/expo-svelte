@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "domain": "router-portal",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-08] Route \"/b\" exists BOTH live and parked simultaneously after pop+repush before exited()",
+  "ops": [
+    {
+      "kind": "pop-then-repush-before-exit",
+      "href": "/b"
+    }
+  ]
+}

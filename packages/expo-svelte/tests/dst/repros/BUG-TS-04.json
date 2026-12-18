@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-04] EngineAnimator ignored native finished=false cancel and falsely fired onfinish via safety timer (actual=1, expected=0)",
+  "ops": [
+    {
+      "kind": "anim-native-cancel"
+    }
+  ]
+}

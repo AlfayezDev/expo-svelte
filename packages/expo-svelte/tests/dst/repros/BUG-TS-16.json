@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fetch-websocket",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-16] Rejected Blob.arrayBuffer() poisoned SvelteWebSocket._pendingSendChain and dropped subsequent ws.send('after-poison') (actual=false, expected=true)",
+  "ops": [
+    {
+      "kind": "ws-rejecting-blob-poison"
+    }
+  ]
+}

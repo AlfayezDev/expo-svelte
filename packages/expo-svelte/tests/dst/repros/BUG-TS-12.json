@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "domain": "list-vsync",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-12] assignRecycleSlots leaked 30 mounted slots for window size 10 across 30 itemTypes {\"slotsLen\":30,\"typeCount\":30}",
+  "ops": [
+    {
+      "kind": "heterogeneous-recycle-scroll",
+      "count": 80,
+      "types": 30
+    }
+  ]
+}

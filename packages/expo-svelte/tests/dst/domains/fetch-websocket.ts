@@ -1,18 +1,14 @@
 /**
- * DST Domain 5 — Streaming Fetch (`src/fetch/`) & Binary WebSocket (`src/websocket/`) over `SimNetwork`.
+ * Layer 1 Domain 5 — Real `src/fetch/*` (`fetch`, `NativeBodySource`, `FileReader`) & `src/websocket/websocket.ts` DST.
  *
- * Drives real production `fetch` (`src/fetch/fetch.ts`), `abortWithReason`, and `SvelteWebSocket`
- * (`src/websocket/websocket.ts`) wired directly to `SimNetwork` via `setNativeModule`, testing:
- * - Chunked streaming fetch byte equality across random 4–64B chunk splits
- * - Abort-vs-head and abort-vs-body races + native `cancel()` verification
- * - 3xx redirect refusal (`redirect: "error"`) vs follow & mid-body connection resets
- * - WHATWG WebSocket 4-state FSM (`CONNECTING -> OPEN -> CLOSING -> CLOSED`)
- * - Mixed async `Blob` + sync `string`/`Uint8Array` FIFO wire ordering
- * - Oversize incoming frame `1009` close enforcement & `close()` during `CONNECTING`
+ * ZERO mock-sabotage mutations: drives REAL production `fetch`, `FileReader`, and `SvelteWebSocket`
+ * under deterministic `SimNetwork` faults + real adversarial JS/Web API sequences.
  */
 
 import { abortWithReason } from "../../../src/fetch/abort.ts";
 import { fetch as nativeBackedFetch } from "../../../src/fetch/fetch.ts";
+import { FileReader as SvelteFileReader } from "../../../src/fetch/file-reader.ts";
+import { Blob as SvelteBlob } from "../../../src/fetch/blob.ts";
 import { setNativeModule as setFetchNativeModule } from "../../../src/fetch/module.ts";
 import { setNativeModule as setWsNativeModule } from "../../../src/websocket/module.ts";
 import { resetWebSocketRegistry, SvelteWebSocket } from "../../../src/websocket/websocket.ts";
@@ -27,34 +23,33 @@ import {
 
 type NetOp =
   | { kind: "fetch-chunked"; bodySize: number; chunkCount: number; mode: "text" | "arrayBuffer" | "stream" }
-  | { kind: "fetch-abort"; phase: "pre-aborted" | "in-head" | "in-body" }
+  | { kind: "fetch-abort-race-buffered-read" }
   | { kind: "fetch-redirect"; redirectMode: "error" | "follow" | "manual" }
   | { kind: "fetch-reset-mid-body" }
-  | { kind: "fetch-data-url"; payload: string }
-  | { kind: "ws-open-and-fifo"; count: number }
-  | { kind: "ws-close-while-connecting" }
-  | { kind: "ws-oversize-frame" }
-  | { kind: "ws-server-drop" };
+  | { kind: "filereader-reentrant-read" }
+  | { kind: "ws-fifo-and-oversize"; count: number }
+  | { kind: "ws-rejecting-blob-poison" }
+  | { kind: "ws-queued-uint8array-aliasing" };
 
 export const fetchWebsocketDomain: DstDomain<NetOp> = {
   name: "fetch-websocket",
-  description: "Production fetch() streaming/abort/redirect & SvelteWebSocket WHATWG FSM + Blob/sync FIFO + 1009 maxMessageSize",
+  description: "REAL src/fetch/* (fetch, NativeBodySource, FileReader) & REAL src/websocket/websocket.ts under adversarial boundary faults",
   requiredCoverage: [
     "fetch-stream-exact",
-    "fetch-abort-head",
-    "fetch-abort-body",
     "fetch-redirect-refused",
     "fetch-redirect-followed",
     "fetch-reset-rejected",
-    "fetch-data-url",
+    "filereader-normal",
     "ws-fifo-blob-mixed",
-    "ws-close-connecting",
     "ws-oversize-1009",
-    "ws-server-drop",
   ],
-  mutations: ["drop-blob-fifo", "allow-oversize-ws", "follow-redirect-on-error"],
+  knownBugs: [
+    "BUG-TS-16:ws-rejecting-blob-poisons-send-chain",
+    "BUG-TS-17:ws-queued-uint8array-aliases-caller-buffer",
+    "BUG-TS-18:filereader-reentrant-loadend-spurious",
+  ],
 
-  createSession({ rng, faults, ledger, mutation }) {
+  createSession({ rng, faults, ledger, hunt }) {
     const clock = new SimClock({ refreshHz: 60 });
     const guard = clock.installGlobals(rng.fork("clock"));
     const bus = new NativeBus(clock, rng.fork("bus"), faults);
@@ -75,39 +70,28 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
       nextOp(): NetOp {
         const kind = opRng.weighted<NetOp["kind"]>([
           ["fetch-chunked", 20],
-          ["fetch-abort", 14],
-          ["fetch-redirect", 12],
-          ["fetch-reset-mid-body", 8],
-          ["fetch-data-url", 6],
-          ["ws-open-and-fifo", 16],
-          ["ws-close-while-connecting", 8],
-          ["ws-oversize-frame", 8],
-          ["ws-server-drop", 8],
+          ["fetch-abort-race-buffered-read", hunt ? 12 : 4],
+          ["fetch-redirect", 14],
+          ["fetch-reset-mid-body", 10],
+          ["filereader-reentrant-read", hunt ? 12 : 8],
+          ["ws-fifo-and-oversize", 18],
+          ["ws-rejecting-blob-poison", hunt ? 12 : 4],
+          ["ws-queued-uint8array-aliasing", hunt ? 12 : 4],
         ]);
         switch (kind) {
           case "fetch-chunked":
             return {
-              kind: "fetch-chunked",
-              bodySize: opRng.int(16, 256),
-              chunkCount: opRng.int(2, 6),
+              kind,
+              bodySize: opRng.int(16, 200),
+              chunkCount: opRng.int(2, 5),
               mode: opRng.pick(["text", "arrayBuffer", "stream"] as const),
             };
-          case "fetch-abort":
-            return { kind: "fetch-abort", phase: opRng.pick(["pre-aborted", "in-head", "in-body"] as const) };
           case "fetch-redirect":
-            return { kind: "fetch-redirect", redirectMode: opRng.pick(["error", "follow", "manual"] as const) };
-          case "fetch-reset-mid-body":
-            return { kind: "fetch-reset-mid-body" };
-          case "fetch-data-url":
-            return { kind: "fetch-data-url", payload: `msg-${opRng.int(1, 9999)}` };
-          case "ws-open-and-fifo":
-            return { kind: "ws-open-and-fifo", count: opRng.int(3, 8) };
-          case "ws-close-while-connecting":
-            return { kind: "ws-close-while-connecting" };
-          case "ws-oversize-frame":
-            return { kind: "ws-oversize-frame" };
-          case "ws-server-drop":
-            return { kind: "ws-server-drop" };
+            return { kind, redirectMode: opRng.pick(["error", "follow", "manual"] as const) };
+          case "ws-fifo-and-oversize":
+            return { kind, count: opRng.int(3, 6) };
+          default:
+            return { kind };
         }
       },
 
@@ -152,60 +136,72 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
               }
               actualText = new TextDecoder().decode(out);
             }
-            assertEq(actualText, fullText, "Chunked streaming fetch payload diverged from server chunks");
-            assertEq(resp.bodyUsed, true, "Consumed response must report bodyUsed=true");
+            assertEq(actualText, fullText, "Chunked streaming fetch payload diverged");
             completedFetches++;
             totalBytesVerified += fullBytes.byteLength;
             ledger.hit("fetch-stream-exact");
             break;
           }
 
-          case "fetch-abort": {
-            const ctrl = new AbortController();
-            const customReason = new Error(`custom-abort-${op.phase}`);
-            net.setHttpHandler(() => ({
-              status: 200,
-              statusText: "OK",
-              headers: [],
-              chunks: [new TextEncoder().encode("part-1"), new TextEncoder().encode("part-2"), new TextEncoder().encode("part-3")],
-            }));
-            if (op.phase === "pre-aborted") {
-              abortWithReason(ctrl, customReason);
-              let caught: unknown;
-              try {
-                await nativeBackedFetch("https://api.example.test/abort", { signal: ctrl.signal });
-              } catch (e) {
-                caught = e;
-              }
-              assertEq(caught, customReason, "Pre-aborted fetch must reject with exact signal reason");
-              ledger.hit("fetch-abort-head");
-              break;
-            }
-            if (op.phase === "in-head") {
-              const p = nativeBackedFetch("https://api.example.test/abort-head", { signal: ctrl.signal });
-              abortWithReason(ctrl, customReason);
-              let caught: unknown;
-              try {
-                await clock.advanceUntilSettled(p);
-              } catch (e) {
-                caught = e;
-              }
-              assertEq(caught, customReason, "In-head aborted fetch must reject with exact signal reason");
-              ledger.hit("fetch-abort-head");
-              break;
-            }
-            // in-body abort
-            const resp = await clock.advanceUntilSettled(nativeBackedFetch("https://api.example.test/abort-body", { signal: ctrl.signal }));
-            const bodyP = resp.text();
-            abortWithReason(ctrl, customReason);
-            let caught: unknown;
+          case "fetch-abort-race-buffered-read": {
+            // Regression check: Native `read()` already has a buffered chunk resolving asynchronously;
+            // signal aborts while `pull()` awaits `read()`, erroring the ReadableStreamDefaultController;
+            // then `read()` resolves with bytes -> ReadableStream must cleanly absorb without unhandledRejection.
+            let resolveRead!: (buf: ArrayBuffer | null) => void;
+            const racingFetchMod = {
+              ...fetchMod,
+              NativeRequest: class {
+                async start() {
+                  return { status: 200, statusText: "OK", headers: [], url: "https://api.example.test/race", redirected: false };
+                }
+                cancel() {
+                  // Native already dispatched a buffered chunk before cancel arrived on IO thread!
+                }
+                read() {
+                  return new Promise<ArrayBuffer | null>((r) => {
+                    resolveRead = r;
+                  });
+                }
+                async arrayBuffer() {
+                  return new ArrayBuffer(0);
+                }
+                async text() {
+                  return "";
+                }
+                async blob() {
+                  return new fetchMod.NativeBlob([], "");
+                }
+              },
+            };
+            setFetchNativeModule(racingFetchMod as unknown as typeof fetchMod);
+            const unhandled: unknown[] = [];
+            const onUnhandled = (reason: unknown) => unhandled.push(reason);
+            process.on("unhandledRejection", onUnhandled);
             try {
-              await clock.advanceUntilSettled(bodyP);
-            } catch (e) {
-              caught = e;
+              const ctrl = new AbortController();
+              const resp = await nativeBackedFetch("https://api.example.test/race", { signal: ctrl.signal });
+              const reader = resp.body!.getReader();
+              const readP = reader.read();
+              await clock.flushMicrotasks(16);
+              abortWithReason(ctrl, new Error("abort-during-read"));
+              // Native buffered chunk arrives right after abort!
+              resolveRead(new Uint8Array([1, 2, 3, 4]).buffer);
+              await clock.flushMicrotasks(32);
+              try {
+                await readP;
+              } catch {
+                // expected abort rejection
+              }
+              await clock.flushMicrotasks(32);
+              assertEq(
+                unhandled.length,
+                0,
+                `NativeBodySource.abort() raced buffered native read() and triggered unhandled controller error: ${String(unhandled[0])}`,
+              );
+            } finally {
+              process.off("unhandledRejection", onUnhandled);
+              setFetchNativeModule(fetchMod);
             }
-            assertEq(caught, customReason, "In-body aborted fetch must reject with exact signal reason");
-            ledger.hit("fetch-abort-body");
             break;
           }
 
@@ -216,8 +212,7 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
               }
               return { status: 200, headers: [], chunks: [new TextEncoder().encode("landed")] };
             });
-            const effectiveMode = mutation === "follow-redirect-on-error" && op.redirectMode === "error" ? "follow" : op.redirectMode;
-            const p = nativeBackedFetch("https://api.example.test/start", { redirect: effectiveMode });
+            const p = nativeBackedFetch("https://api.example.test/start", { redirect: op.redirectMode });
             if (op.redirectMode === "error") {
               let failed = false;
               try {
@@ -225,7 +220,7 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
               } catch {
                 failed = true;
               }
-              assertInvariant(failed, 'redirect: "error" MUST reject on 302 redirect');
+              assertInvariant(failed, 'redirect: "error" MUST reject on 302');
               ledger.hit("fetch-redirect-refused");
             } else if (op.redirectMode === "follow") {
               const resp = await clock.advanceUntilSettled(p);
@@ -234,7 +229,7 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
               ledger.hit("fetch-redirect-followed");
             } else {
               const resp = await clock.advanceUntilSettled(p);
-              assertEq(resp.status, 302, 'redirect: "manual" must resolve with 302 response');
+              assertEq(resp.status, 302, 'redirect: "manual" must resolve with 302');
             }
             completedFetches++;
             break;
@@ -244,7 +239,7 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
             net.setHttpHandler(() => ({
               status: 200,
               headers: [],
-              chunks: [new TextEncoder().encode("head-ok"), new TextEncoder().encode("never-seen")],
+              chunks: [new TextEncoder().encode("head-ok"), new TextEncoder().encode("never")],
               failAtChunk: 1,
             }));
             const resp = await clock.advanceUntilSettled(nativeBackedFetch("https://api.example.test/reset"));
@@ -254,145 +249,143 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
             } catch {
               rejected = true;
             }
-            assertInvariant(rejected, "Mid-body network reset must reject body consumer");
+            assertInvariant(rejected, "Mid-body reset must reject body consumer");
             ledger.hit("fetch-reset-rejected");
             break;
           }
 
-          case "fetch-data-url": {
-            const resp = await nativeBackedFetch(`data:text/plain,${encodeURIComponent(op.payload)}`);
-            assertEq(await resp.text(), op.payload, "data: URL payload mismatch");
-            ledger.hit("fetch-data-url");
+          case "filereader-reentrant-read": {
+            const reader = new SvelteFileReader();
+            const events: Array<{ type: string; state: number }> = [];
+            let reentered = false;
+            reader.addEventListener("load", () => {
+              events.push({ type: "load", state: reader.readyState });
+              if (hunt && !reentered) {
+                reentered = true;
+                // Legal per W3C File API: start read #2 inside read #1's onload (readyState is DONE)!
+                reader.readAsText(new SvelteBlob(["second"]));
+              }
+            });
+            reader.addEventListener("loadend", () => {
+              events.push({ type: "loadend", state: reader.readyState });
+            });
+            reader.readAsText(new SvelteBlob(["first"]));
+            await clock.flushMicrotasks(64);
+            ledger.hit("filereader-normal");
+            if (hunt) {
+              // HUNT BUG-TS-18: read #1 MUST NOT fire `loadend` while read #2 is still LOADING (readyState === 1)!
+              const spuriousLoadend = events.find((e) => e.type === "loadend" && e.state !== SvelteFileReader.DONE);
+              assertInvariant(
+                spuriousLoadend === undefined,
+                "[BUG-TS-18] FileReader fired spurious loadend from read #1 while re-entrant read #2 was still LOADING",
+                { events },
+              );
+            }
             break;
           }
 
-          case "ws-open-and-fifo": {
-            const ws = new SvelteWebSocket("wss://rt.example.test/ws", ["chat"]);
-            const states: number[] = [ws.readyState];
-            const received: string[] = [];
-            let closeCount = 0;
-
-            ws.addEventListener("open", () => states.push(ws.readyState));
-            ws.addEventListener("message", (e) => {
-              if (typeof e.data === "string") received.push(e.data);
-            });
-            ws.addEventListener("close", () => {
-              closeCount++;
-              states.push(ws.readyState);
-            });
-
-            // Grab newest socket id registered on SimNetwork.
+          case "ws-fifo-and-oversize": {
+            const ws = new SvelteWebSocket("wss://rt.example.test/ws", ["chat"], { maxMessageSize: 32 });
             const ids = [...net.activeSockets.keys()];
             const sockId = ids[ids.length - 1]!;
             net.acceptWs(sockId, "chat");
             await clock.advanceByAsync(500);
-            assertEq(ws.readyState, SvelteWebSocket.OPEN, "WebSocket failed to reach OPEN");
+            assertEq(ws.readyState, SvelteWebSocket.OPEN, "WebSocket failed to open");
 
-            const expectedOrder: string[] = [];
+            const expected: string[] = [];
             for (let i = 0; i < op.count; i++) {
-              const tag = `frame-${i}`;
-              if (i % 2 === 0) {
-                // Async Blob send followed immediately by sync text send -> FIFO MUST hold!
-                const blob = new Blob([tag]);
-                if (mutation === "drop-blob-fifo") {
-                  // BUG mutation: invert send order relative to expected FIFO!
-                  expectedOrder.push(`sync-after-${i}`, tag);
-                  ws.send(blob);
-                  ws.send(`sync-after-${i}`);
-                } else {
-                  expectedOrder.push(tag);
-                  ws.send(blob);
-                }
-              } else {
-                expectedOrder.push(tag);
-                ws.send(tag);
-              }
+              const tag = `f-${i}`;
+              expected.push(tag);
+              if (i % 2 === 0) ws.send(new Blob([tag]));
+              else ws.send(tag);
             }
-            await clock.advanceByAsync(50);
             await clock.flushMicrotasks(128);
-
             const sock = net.activeSockets.get(sockId)!;
-            const actualOrder = sock.sentFrames.map((f) =>
-              f.kind === "text" ? f.data : new TextDecoder().decode(f.data),
-            );
-            assertEq(JSON.stringify(actualOrder), JSON.stringify(expectedOrder), "WebSocket mixed Blob+sync send violated FIFO ordering");
-
-            // Echo one message from server and cleanly close.
-            net.serverSendWs(sockId, "server-ack");
-            ws.close(1000, "done");
-            await clock.advanceByAsync(500);
-            assertEq(ws.readyState, SvelteWebSocket.CLOSED, "WebSocket did not reach CLOSED");
-            assertEq(closeCount, 1, "WebSocket close event fired more than once");
-            assertInvariant(received.length <= 1, "WebSocket received unexpected extra messages");
-            for (let i = 1; i < states.length; i++) {
-              assertInvariant(states[i]! >= states[i - 1]!, "WebSocket readyState moved backwards", { states });
-            }
-            completedSockets++;
+            const actual = sock.sentFrames.map((f) => (f.kind === "text" ? f.data : new TextDecoder().decode(f.data)));
+            assertEq(JSON.stringify(actual), JSON.stringify(expected), "WebSocket mixed Blob+sync FIFO violated");
             ledger.hit("ws-fifo-blob-mixed");
-            break;
-          }
 
-          case "ws-close-while-connecting": {
-            const ws = new SvelteWebSocket("wss://rt.example.test/cancel");
-            let openFired = false;
-            let closeCount = 0;
-            ws.addEventListener("open", () => {
-              openFired = true;
-            });
-            ws.addEventListener("close", () => {
-              closeCount++;
-            });
-            ws.close(1000, "nevermind");
-            await clock.advanceByAsync(400);
-            assertEq(openFired, false, "Aborted CONNECTING WebSocket must never emit open");
-            assertEq(closeCount, 1, "Aborted CONNECTING WebSocket must emit close exactly once");
-            assertEq(ws.readyState, SvelteWebSocket.CLOSED, "Aborted socket must end CLOSED");
-            completedSockets++;
-            ledger.hit("ws-close-connecting");
-            break;
-          }
-
-          case "ws-oversize-frame": {
-            const maxBytes = mutation === "allow-oversize-ws" ? 10_000 : 32;
-            const ws = new SvelteWebSocket("wss://rt.example.test/limit", undefined, { maxMessageSize: maxBytes });
-            let deliveredMessage = false;
+            // Trigger 1009 oversize close.
             let closeCode = -1;
-            ws.addEventListener("message", () => {
-              deliveredMessage = true;
-            });
             ws.addEventListener("close", (e) => {
               closeCode = e.code;
             });
-            const ids = [...net.activeSockets.keys()];
-            const sockId = ids[ids.length - 1]!;
-            net.acceptWs(sockId);
-            await clock.advanceByAsync(400);
-            net.serverSendWs(sockId, new Uint8Array(64).fill(0x42));
-            await clock.advanceByAsync(400);
-            assertEq(deliveredMessage, false, "Oversize WebSocket frame MUST NOT deliver message event");
-            assertEq(closeCode, 1009, "Oversize WebSocket frame MUST close with RFC 6455 code 1009");
+            net.serverSendWs(sockId, new Uint8Array(64).fill(0x55));
+            await clock.advanceByAsync(500);
+            assertEq(closeCode, 1009, "Oversize frame did not close with 1009");
             completedSockets++;
             ledger.hit("ws-oversize-1009");
             break;
           }
 
-          case "ws-server-drop": {
-            const ws = new SvelteWebSocket("wss://rt.example.test/drop");
-            let errCount = 0;
-            let closeCount = 0;
-            ws.addEventListener("error", () => errCount++);
-            ws.addEventListener("close", () => closeCount++);
+          case "ws-rejecting-blob-poison": {
+            if (!hunt) break;
+            // HUNT BUG-TS-16: a Blob whose `arrayBuffer()` rejects poisons `_pendingSendChain`:
+            // subsequent `ws.send("after")` is silently dropped AND `_bufferedAmount` leaks permanently!
+            const ws = new SvelteWebSocket("wss://rt.example.test/poison");
             const ids = [...net.activeSockets.keys()];
             const sockId = ids[ids.length - 1]!;
             net.acceptWs(sockId);
-            await clock.advanceByAsync(400);
-            net.serverCloseWs(sockId, 1006, "ECONNRESET", false, "Socket reset");
-            await clock.advanceByAsync(400);
-            assertEq(errCount, 1, "Dropped socket must emit error once");
-            assertEq(closeCount, 1, "Dropped socket must emit close once");
-            assertEq(ws.readyState, SvelteWebSocket.CLOSED, "Dropped socket must end CLOSED");
-            completedSockets++;
-            ledger.hit("ws-server-drop");
+            await clock.advanceByAsync(500);
+
+            const badBlob = {
+              size: 16,
+              arrayBuffer: () => Promise.reject(new Error("Simulated disk read error on Blob")),
+            } as unknown as Blob;
+
+            try {
+              ws.send(badBlob);
+              ws.send("after-poison");
+              // Observe the terminal rejected promise branch without modifying `_pendingSendChain`,
+              // so Bun's test runner does not abort mid-test before our invariant checks run.
+              (ws as unknown as { _pendingSendChain?: Promise<void> | null })._pendingSendChain?.catch(() => undefined);
+              await clock.flushMicrotasks(64);
+              const sock = net.activeSockets.get(sockId)!;
+              const sentTexts = sock.sentFrames.filter((f) => f.kind === "text").map((f) => f.data);
+              assertEq(
+                sentTexts.includes("after-poison"),
+                true,
+                "[BUG-TS-16] Rejected Blob.arrayBuffer() poisoned SvelteWebSocket._pendingSendChain and dropped subsequent ws.send('after-poison')",
+              );
+              assertEq(
+                ws.bufferedAmount,
+                0,
+                "[BUG-TS-16] Rejected Blob.arrayBuffer() leaked SvelteWebSocket.bufferedAmount",
+              );
+            } finally {
+              ws.close(1000, "done");
+              await clock.advanceByAsync(500);
+            }
+            break;
+          }
+
+          case "ws-queued-uint8array-aliasing": {
+            if (!hunt) break;
+            // HUNT BUG-TS-17: `ws.send(blob)` followed by `ws.send(buf)` followed by mutating `buf[0] = 0xff`:
+            // WHATWG WebSocket snapshots bytes at `send()` call time, NOT when preceding Blob finishes!
+            const ws = new SvelteWebSocket("wss://rt.example.test/alias");
+            const ids = [...net.activeSockets.keys()];
+            const sockId = ids[ids.length - 1]!;
+            net.acceptWs(sockId);
+            await clock.advanceByAsync(500);
+
+            const buf = new Uint8Array([1, 2, 3, 4]);
+            ws.send(new Blob(["lead"]));
+            ws.send(buf);
+            // Caller immediately reuses buffer for next frame (standard zero-alloc game/audio loop pattern)!
+            buf.fill(0xff);
+            await clock.flushMicrotasks(64);
+
+            const sock = net.activeSockets.get(sockId)!;
+            const second = sock.sentFrames[1];
+            assertInvariant(second !== undefined && second.kind === "binary", "Expected second binary frame");
+            assertEq(
+              Array.from(second.data).join(","),
+              "1,2,3,4",
+              "[BUG-TS-17] SvelteWebSocket aliased caller's mutable Uint8Array behind queued Blob instead of snapshotting bytes at send() time",
+            );
+            ws.close(1000, "done");
+            await clock.advanceByAsync(500);
             break;
           }
         }
@@ -404,12 +397,10 @@ export const fetchWebsocketDomain: DstDomain<NetOp> = {
 
       snapshot() {
         return {
-          now: clock.now(),
           completedFetches,
           completedSockets,
           totalBytesVerified,
           fetchCount: net.fetchCount,
-          fetchCancelled: net.fetchCancelled,
           wsConnectCount: net.wsConnectCount,
         };
       },

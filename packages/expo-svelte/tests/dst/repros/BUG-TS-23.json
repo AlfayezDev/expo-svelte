@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "domain": "storage-geo",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-23] IndexedDB tx.abort() did not roll back earlier put() for key=\"k0\" (actual=1000041, expected=undefined) {\"after\":1000041}",
+  "ops": [
+    {
+      "kind": "idb-abort-rollback",
+      "key": "k0",
+      "value": 42
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "push-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-13] unsubscribe() raced subscribe(): slow native.unregister() wiped newly registered provider token while PushClient still holds state.token {\"jsToken\":\"tok-v1\",\"providerToken\":null}",
+  "ops": [
+    {
+      "kind": "unsubscribe-vs-subscribe-race"
+    }
+  ]
+}

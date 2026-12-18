@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "storage-geo",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-26] Geolocation.watchPosition({ timeout: 0, maximumAge: 60000 }) fired spurious TIMEOUT (3) despite delivering fresh cached fix (actual=1, expected=0)",
+  "ops": [
+    {
+      "kind": "geo-watch-timeout-zero-with-cache"
+    }
+  ]
+}

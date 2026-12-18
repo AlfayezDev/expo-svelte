@@ -1,23 +1,24 @@
 import type { DstDomain, DstOp } from "../kernel/index.ts";
-import { fabricVisualDomain } from "./fabric-visual.ts";
+import { fabricHostDomain } from "./fabric-host.ts";
 import { fetchWebsocketDomain } from "./fetch-websocket.ts";
-import { listViewportHoldDomain } from "./list-viewport-hold.ts";
-import { motionGesturesDomain } from "./motion-gestures.ts";
-import { pushLifecycleDomain } from "./push-lifecycle.ts";
-import { routerNavDomain } from "./router-nav.ts";
-import { updatesCrashloopDomain } from "./updates-crashloop.ts";
+import { listVsyncDomain } from "./list-vsync.ts";
+import { pushClientDomain } from "./push-client.ts";
+import { routerPortalDomain } from "./router-portal.ts";
+import { storageGeoDomain } from "./storage-geo.ts";
+import { updatesClientDomain } from "./updates-client.ts";
 
-export const DOMAINS: readonly DstDomain<DstOp>[] = [
-  fabricVisualDomain as DstDomain<DstOp>,
-  routerNavDomain as DstDomain<DstOp>,
-  listViewportHoldDomain as DstDomain<DstOp>,
-  pushLifecycleDomain as DstDomain<DstOp>,
-  fetchWebsocketDomain as DstDomain<DstOp>,
-  updatesCrashloopDomain as DstDomain<DstOp>,
-  motionGesturesDomain as DstDomain<DstOp>,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- heterogeneous op unions registered in one table
+export const DOMAINS: readonly DstDomain<any>[] = [
+  fabricHostDomain,
+  routerPortalDomain,
+  listVsyncDomain,
+  pushClientDomain,
+  fetchWebsocketDomain,
+  updatesClientDomain,
+  storageGeoDomain,
 ];
 
-export const DOMAIN_NAMES = DOMAINS.map((d) => d.name);
+export const DOMAIN_NAMES: readonly string[] = DOMAINS.map((d) => d.name);
 
 export function getDomain(name: string): DstDomain<DstOp> {
   const found = DOMAINS.find((d) => d.name === name);

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "updates-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-22] Uppercase iOS native.updateId missed lowercased store.updates lookup, losing launched.metadata={branch:'staging'} and refusing filter-triggered switch to older prod update (actual=false, expected=true)",
+  "ops": [
+    {
+      "kind": "uppercase-ios-update-id"
+    }
+  ]
+}

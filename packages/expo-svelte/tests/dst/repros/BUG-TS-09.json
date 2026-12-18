@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "router-portal",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-09] Hardware Back closed portal p1 instead of visually topmost portal p2 (layer=10, order=2) (actual=\"p1\", expected=\"p2\")",
+  "ops": [
+    {
+      "kind": "portal-layer-back-check"
+    }
+  ]
+}

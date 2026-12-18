@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "storage-geo",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-24] Failed IndexedDB onupgradeneeded persisted bumped version=2, permanently skipping migration on retry (actual=false, expected=true)",
+  "ops": [
+    {
+      "kind": "idb-upgrade-throw-rollback"
+    }
+  ]
+}

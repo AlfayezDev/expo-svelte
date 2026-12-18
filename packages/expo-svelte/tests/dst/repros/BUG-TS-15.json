@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "push-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-15] Notification tap arriving between openLaunchURL() and <Router> addEventListener('url') was silently dropped {\"heard\":[],\"initial\":null}",
+  "ops": [
+    {
+      "kind": "tap-between-launch-url-and-router-mount"
+    }
+  ]
+}

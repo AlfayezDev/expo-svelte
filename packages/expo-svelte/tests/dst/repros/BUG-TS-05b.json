@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "domain": "fabric-host",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-05] decodeRecords produced negative sheetInitialDetent (-1) for svelte:screen;p=sheet;dt=;di=0 {\"raw\":\"svelte:screen;p=sheet;dt=;di=0\",\"sheetRec\":{\"id\":122,\"values\":[0,-1,1,1,0]}}",
+  "ops": [
+    {
+      "kind": "nav-wire-fuzz",
+      "raw": "svelte:screen;p=sheet;dt=;di=0"
+    }
+  ]
+}

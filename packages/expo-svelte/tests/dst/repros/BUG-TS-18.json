@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "fetch-websocket",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-18] FileReader fired spurious loadend from read #1 while re-entrant read #2 was still LOADING {\"events\":[{\"type\":\"load\",\"state\":2},{\"type\":\"loadend\",\"state\":1},{\"type\":\"load\",\"state\":2},{\"type\":\"loadend\",\"state\":2}]}",
+  "ops": [
+    {
+      "kind": "filereader-reentrant-read"
+    }
+  ]
+}

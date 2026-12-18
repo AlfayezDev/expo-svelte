@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "push-client",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-14] Concurrent subscribe({ save: save2 }) coalesced onto in-flight save1 and skipped save2 for new account (actual=0, expected=1)",
+  "ops": [
+    {
+      "kind": "account-switch-concurrent-subscribe"
+    }
+  ]
+}

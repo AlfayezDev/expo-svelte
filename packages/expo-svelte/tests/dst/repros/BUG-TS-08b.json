@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "domain": "router-portal",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: Parked keepAlive screens (5) exceeded cap 4 {\"tick\":11}",
+  "ops": [
+    {
+      "kind": "navigate",
+      "href": "/a"
+    },
+    {
+      "kind": "navigate",
+      "href": "/b"
+    },
+    {
+      "kind": "navigate",
+      "href": "/c"
+    },
+    {
+      "kind": "navigate",
+      "href": "/d"
+    },
+    {
+      "kind": "pop-back",
+      "emitExitedNow": true
+    },
+    {
+      "kind": "pop-back",
+      "emitExitedNow": true
+    },
+    {
+      "kind": "pop-back",
+      "emitExitedNow": true
+    },
+    {
+      "kind": "pop-back",
+      "emitExitedNow": true
+    },
+    {
+      "kind": "prepare-fork-and-discard",
+      "href": "/d"
+    },
+    {
+      "kind": "navigate",
+      "href": "/e"
+    },
+    {
+      "kind": "pop-back",
+      "emitExitedNow": true
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "domain": "storage-geo",
+  "seed": "0x1",
+  "faults": "calm",
+  "hunt": true,
+  "error": "DST INVARIANT VIOLATION: [BUG-TS-27] Geolocation.clearWatch(1) during pending startWatch invoked native.stopWatch 2 times (expected 1) (actual=2, expected=1)",
+  "ops": [
+    {
+      "kind": "geo-clearwatch-during-startwatch"
+    }
+  ]
+}
