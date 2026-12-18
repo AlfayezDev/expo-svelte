@@ -468,7 +468,7 @@ private fun waits() {
   val newer = gate.hold("m3")
   expect("a message delivered twice: the newer hold takes the answer", gate.answer("m3", quiet), true)
   expect("which it gets", gate.await(newer, 1_000), quiet)
-  expect("and the older one runs out", gate.await(older, 50), null)
+  expect("and the older one resolves silently without timing out to default", gate.await(older, 50), Presentation(banner = false, sound = false, badge = false))
 
   val remote = gate.hold("m4")
   thread { Thread.sleep(60); gate.answer("m4", Presentation(banner = false)) }

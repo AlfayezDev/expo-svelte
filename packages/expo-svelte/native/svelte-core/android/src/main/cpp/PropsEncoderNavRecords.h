@@ -55,8 +55,9 @@ struct Parsed {
   std::vector<std::pair<std::string_view, std::string_view>> pairs;
 
   std::optional<std::string_view> find(std::string_view key) const {
-    for (const auto &pair : pairs) {
-      if (pair.first == key) return pair.second;
+    // Scan in reverse so duplicate keys resolve last-wins, matching JS (`navigation.ts`) and iOS (`ExpoSvelteID.cpp`).
+    for (size_t i = pairs.size(); i > 0; --i) {
+      if (pairs[i - 1].first == key) return pairs[i - 1].second;
     }
     return std::nullopt;
   }

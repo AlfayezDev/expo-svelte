@@ -28,9 +28,14 @@ class TapLedger(private val store: TapStore, private val capacity: Int = 32) {
   fun firstTime(id: String): Boolean {
     if (id.contains('\n')) return false
     if (ids.contains(id)) return false
-    ids.add(id)
-    while (ids.size > capacity) ids.removeAt(0)
-    store.save(ArrayList(ids))
+    val next = ArrayList<String>(ids.size + 1)
+    next.addAll(ids)
+    next.add(id)
+    while (next.size > capacity) next.removeAt(0)
+    // Persist BEFORE mutating in-memory `ids` so a transient I/O error leaves state clean for retry.
+    store.save(next)
+    ids.clear()
+    ids.addAll(next)
     return true
   }
 }

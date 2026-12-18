@@ -71,10 +71,8 @@ class Ownership {
 
 inline Owner Ownership::resolve(
     Tag tag, bool named, const std::unordered_map<Tag, Tag> &parentOf, const std::unordered_set<Tag> &namedInBatch) const {
-  if (roots_.count(tag)) return Owner::Root;
-  if (descendants_.count(tag)) return Owner::Descendant;
-  // Under a foreign node a node is a descendant even when its own component is foreign (a map's marker): React Native
-  // mounts it into its parent. Walk iteratively with a hard upper bound so corrupt parent cycles cannot overflow the stack.
+  // Check parent ancestry BEFORE existing `roots_` membership so reparenting a foreign root under a foreign parent
+  // properly demotes it to `Owner::Descendant`. Walk iteratively with a hard upper bound to avoid cycle stack overflow.
   Tag cur = tag;
   const size_t maxHops = parentOf.size();
   for (size_t hops = 0; hops < maxHops; ++hops) {
@@ -85,6 +83,8 @@ inline Owner Ownership::resolve(
       return Owner::Descendant;
     }
   }
+  if (roots_.count(tag)) return Owner::Root;
+  if (descendants_.count(tag)) return Owner::Descendant;
   return named ? Owner::Root : Owner::Engine;
 }
 
@@ -105,8 +105,13 @@ inline void Ownership::classify(const Item *items, size_t count, Owner *owners) 
       case Type::Create:
       case Type::Insert:
       case Type::Update:
-        if (owner == Owner::Root) roots_.insert(item.tag);
-        else if (owner == Owner::Descendant) descendants_.insert(item.tag);
+        if (owner == Owner::Root) {
+          descendants_.erase(item.tag);
+          roots_.insert(item.tag);
+        } else if (owner == Owner::Descendant) {
+          roots_.erase(item.tag);
+          descendants_.insert(item.tag);
+        }
         break;
       case Type::Delete:
         roots_.erase(item.tag);

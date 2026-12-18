@@ -61,6 +61,19 @@ const GRADUATED = new Set<string>([
   "BUG-TS-17",
   "BUG-TS-20",
   "BUG-TS-22",
+  // Wave 2B — 12 High Kotlin & C++20 bugs
+  "BUG-KT-02",
+  "BUG-KT-03",
+  "BUG-KT-06",
+  "BUG-KT-08",
+  "BUG-KT-09",
+  "BUG-KT-10",
+  "BUG-KT-11",
+  "BUG-CPP-01",
+  "BUG-CPP-03",
+  "BUG-CPP-05",
+  "BUG-CPP-06",
+  "BUG-CPP-07",
 ]);
 
 const spec = (id: string) => (GRADUATED.has(id) ? test : test.failing);

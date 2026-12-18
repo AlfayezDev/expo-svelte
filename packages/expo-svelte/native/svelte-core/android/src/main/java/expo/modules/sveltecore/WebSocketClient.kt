@@ -73,6 +73,7 @@ internal class ManagedSocket(
   private val lock = Any()
   private var ws: WebSocket? = null
   private var closed = false
+  private var rejectingIncoming = false
   private var started = false
   private var maxMessageSize = WebSocketRules.DEFAULT_MAX_MESSAGE_SIZE
 
@@ -112,7 +113,15 @@ internal class ManagedSocket(
     val client = manager.deriveClient()
     val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
-        val alive = synchronized(lock) { !closed }
+        val alive = synchronized(lock) {
+          if (closed) {
+            false
+          } else {
+            // Bind `ws` before invoking callbacks so synchronous dispatchers can send inside `onOpen`.
+            if (ws == null) ws = webSocket
+            true
+          }
+        }
         if (!alive) {
           webSocket.cancel()
           return
@@ -124,10 +133,11 @@ internal class ManagedSocket(
 
       override fun onMessage(webSocket: WebSocket, text: String) {
         val limit = synchronized(lock) {
-          if (closed) return
+          if (closed || rejectingIncoming) return
           maxMessageSize
         }
         if (text.toByteArray(Charsets.UTF_8).size > limit) {
+          synchronized(lock) { rejectingIncoming = true }
           webSocket.close(WebSocketRules.CLOSE_MESSAGE_TOO_BIG, "Message exceeds maxMessageSize")
           return
         }
@@ -136,10 +146,11 @@ internal class ManagedSocket(
 
       override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
         val limit = synchronized(lock) {
-          if (closed) return
+          if (closed || rejectingIncoming) return
           maxMessageSize
         }
         if (bytes.size > limit) {
+          synchronized(lock) { rejectingIncoming = true }
           webSocket.close(WebSocketRules.CLOSE_MESSAGE_TOO_BIG, "Message exceeds maxMessageSize")
           return
         }

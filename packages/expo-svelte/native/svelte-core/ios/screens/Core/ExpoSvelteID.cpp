@@ -70,14 +70,15 @@ double number(const std::string &raw) {
   return stop == trimmed.c_str() + trimmed.size() ? value : std::nan("");
 }
 
-// `rrggbbaa` in lower case; anything else is no color.
+// `rrggbbaa` in hex (case-insensitive, matching Android `PropsEncoderNavRecords.h`); anything else is no color.
 Color color(const NativeId &id, const char *key) {
   const std::string *raw = id.find(key);
   if (!raw || raw->size() != 8) return {};
   uint32_t rgba = 0;
   for (char c : *raw) {
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
-    rgba = (rgba << 4) | static_cast<uint32_t>(hexDigit(c));
+    const int digit = hexDigit(c);
+    if (digit < 0) return {};
+    rgba = (rgba << 4) | static_cast<uint32_t>(digit);
   }
   return {true, ((rgba & 0xff) << 24) | (rgba >> 8)};
 }
@@ -188,6 +189,7 @@ ScreenSpec parseScreen(const NativeId &id) {
     } else {
       detents = {0.5, 1};
     }
+    if (detents.empty()) detents = {0.5, 1};
     if (detents.size() > 4) detents.resize(4);
     spec.detents = detents;
     const int last = static_cast<int>(detents.size()) - 1;

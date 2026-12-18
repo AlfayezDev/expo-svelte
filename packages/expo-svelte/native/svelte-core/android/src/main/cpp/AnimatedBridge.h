@@ -469,11 +469,15 @@ size_t split(
     bool readable = reader.readInt(command) && command == stream::kStartOfView && reader.readInt(update.tag) &&
         reader.readView(update);
     if (!readable) {
+      // Flush staged typed views first so any rejected views precede the unreadable tail in `restInts`.
+      deliver();
       // Not a stream this build understands: Reanimated's own parser sees the rest exactly as it was.
       passThrough(viewInt, intCount, viewDouble, doubleCount);
       break;
     }
     if (!update.ok) {
+      // Flush staged typed views before passing through a non-typed view so rejected earlier views keep strict FIFO order.
+      deliver();
       passThrough(viewInt, reader.intPos(), viewDouble, reader.doublePos());
       continue;
     }

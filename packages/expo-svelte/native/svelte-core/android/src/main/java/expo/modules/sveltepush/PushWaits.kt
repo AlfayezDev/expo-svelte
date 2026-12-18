@@ -62,10 +62,13 @@ class ShowGate {
 
   private val holds = ConcurrentHashMap<String, Hold>()
 
-  /** Starts waiting for the answer for message `id`. A second hold of the same id (a message delivered twice) takes the answer; the first ends at its time. */
+  /** Starts waiting for the answer for message `id`. A second hold of the same id supersedes the first immediately with a silent presentation so it never times out into a duplicate default notification. */
   fun hold(id: String): Hold {
     val hold = Hold(id)
-    holds[id] = hold
+    val previous = holds.put(id, hold)
+    if (previous != null && previous.state.compareAndSet(State.Waiting, State.Answered(Presentation(banner = false, sound = false, badge = false)))) {
+      previous.latch.countDown()
+    }
     return hold
   }
 

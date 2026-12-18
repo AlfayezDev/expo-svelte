@@ -302,13 +302,32 @@ class AnimTimeline {
    */
   fun start(spec: AnimTrackSpec, nowMs: Long, sink: Sink): Boolean {
     if (!AnimRules.validSpec(spec)) return false
-    // Replace any existing animation with the same id.
+    // Replace any existing animation with the same id, capturing its previous tag/tracks so dropped tracks are restored.
+    var replacedTag = 0
+    var replacedMask = 0
     for (i in entries.size - 1 downTo 0) {
-      if (entries[i].spec.id == spec.id) entries.removeAt(i)
+      if (entries[i].spec.id == spec.id) {
+        val prev = entries.removeAt(i)
+        replacedTag = prev.spec.tag
+        replacedMask = replacedMask or prev.spec.trackMask
+      }
     }
-    if (entries.size >= AnimRules.MAX_ACTIVE_ANIMS) return false
+    if (entries.size >= AnimRules.MAX_ACTIVE_ANIMS) {
+      if (replacedMask != 0) {
+        val remaining = activeMaskFor(replacedTag)
+        val restore = replacedMask and remaining.inv()
+        if (restore != 0) sink.restoreTracks(replacedTag, restore)
+      }
+      return false
+    }
     val entry = Entry(spec, nowMs)
     entries.add(entry)
+    if (replacedMask != 0) {
+      val remaining = activeMaskFor(replacedTag)
+      val dropped = replacedMask and remaining.inv()
+      if (dropped != 0) sink.restoreTracks(replacedTag, dropped)
+      if (replacedTag != spec.tag && remaining != 0) evaluateTag(replacedTag, nowMs, sink)
+    }
     val total = spec.delayMs + spec.durationMs
     if (total <= 0f) {
       entry.finished = true
@@ -473,8 +492,12 @@ class AnimTimeline {
       val running = AnimRules.sampleAt(e.spec, elapsed, sampleScratch)
       if (!running && !e.finished) {
         e.finished = true
-        val arr = finishedIds ?: IntArray(8).also { finishedIds = it }
-        if (finishedIdsCount < arr.size) arr[finishedIdsCount++] = e.spec.id
+        var arr = finishedIds ?: IntArray(8).also { finishedIds = it }
+        if (finishedIdsCount >= arr.size) {
+          arr = arr.copyOf(arr.size * 2)
+          finishedIds = arr
+        }
+        arr[finishedIdsCount++] = e.spec.id
         if (!AnimRules.hasForwards(e.spec.fill)) {
           expiredMask = expiredMask or e.spec.trackMask
           if (e.spec.id < 0) flipArms[tag]?.let { if (it.activeAnimId == e.spec.id) it.activeAnimId = 0 }

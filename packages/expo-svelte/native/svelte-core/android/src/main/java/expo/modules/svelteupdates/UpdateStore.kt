@@ -276,7 +276,7 @@ internal class UpdateStore(private val root: File) {
     if (filters == null) return true
     val lowered = metadata.keys().asSequence().associateBy { it.lowercase() }
     for (key in filters.keys()) {
-      val own = lowered[key] ?: continue
+      val own = lowered[key.lowercase()] ?: continue
       if (metadata.get(own) != filters.get(key)) return false
     }
     return true
