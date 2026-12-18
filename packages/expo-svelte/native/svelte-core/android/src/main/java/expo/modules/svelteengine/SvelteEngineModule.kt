@@ -46,6 +46,15 @@ class SvelteEngineModule : Module() {
       // `am start ... --ez svelteEngine false` runs the same build on React Native's own mounting layer; `--ez svelteGestures true`
       // (or a link with `?gestures=1`) installs the gesture handler root at start, as the first gesture would, so the lab and
       // the parity suites can measure the engine with it in place.
+      val manifestDirect = try {
+        val ai = reactContext.packageManager.getApplicationInfo(
+          reactContext.packageName,
+          android.content.pm.PackageManager.GET_META_DATA,
+        )
+        ai.metaData?.getBoolean("expo.modules.svelteengine.direct", false) == true
+      } catch (_: Throwable) {
+        false
+      }
       val launch = (appContext.currentActivity ?: reactContext.currentActivity)?.intent
       val lab = LabSwitches.read(
         reactContext.packageName,
@@ -54,6 +63,7 @@ class SvelteEngineModule : Module() {
         gesturesExtra = { launch?.getBooleanExtra("svelteGestures", false) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
         directExtra = { launch?.takeIf { it.hasExtra("svelteDirect") }?.getBooleanExtra("svelteDirect", false) },
+        manifestDirect = manifestDirect,
       )
       if (!lab.engineEnabled) {
         android.util.Log.i("SvelteEngine", "disabled by intent extra; React Native mounting stays active")

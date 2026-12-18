@@ -39,14 +39,25 @@ class LabSwitches(
       gesturesExtra: () -> Boolean?,
       query: (String) -> String?,
       directExtra: () -> Boolean? = { null },
+      manifestDirect: Boolean = false,
     ): LabSwitches {
-      if (!allowed(packageName, debuggable)) return LabSwitches(engineEnabled = true, gesturesAtStart = false)
+      if (!allowed(packageName, debuggable)) {
+        return LabSwitches(engineEnabled = true, gesturesAtStart = false, directEngine = manifestDirect)
+      }
+      val extraDirect = directExtra()
+      val queryDirect = query("direct")
+      val direct = when {
+        extraDirect != null -> extraDirect
+        queryDirect == "1" -> true
+        queryDirect == "0" -> false
+        else -> manifestDirect
+      }
       return LabSwitches(
         engineEnabled = engineExtra() != false,
         gesturesAtStart = gesturesExtra() == true || query("gestures") == "1",
         animatedBoost = query("boost") != "0",
         inputSpare = query("spare") != "0",
-        directEngine = directExtra() == true || query("direct") == "1",
+        directEngine = direct,
       )
     }
   }

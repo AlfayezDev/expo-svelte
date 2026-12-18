@@ -138,6 +138,8 @@ export declare function hostFinishing(): boolean;
 export declare function fabricStats(): {
     waiting: number;
     engineInstalled: boolean;
+    directEngine: boolean;
+    direct: import("../fabric-bridge/direct-runtime.js").DirectRuntimeStats | null;
     animationLoaded: boolean;
     gesturesLoaded: boolean;
     gestures: {

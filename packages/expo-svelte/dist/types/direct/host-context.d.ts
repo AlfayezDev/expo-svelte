@@ -1,0 +1,119 @@
+/**
+ * Injectable `HostContext` and Lockstep Generational SoA `SlotAllocator` (`src/direct/host-context.ts`).
+ *
+ * Zero module-level mutable singletons, zero ambient `Date.now`/`performance.now`/`setTimeout`/`rAF`.
+ * Mirrors `NodeArena.h`'s 5-state slot lifecycle (`FREE -> ALLOCATED -> LIVE -> PENDING_RECLAIM -> FREE`),
+ * FIFO free-ring, and bit-packed `[0x40020000..0x5FFFFFFE]` tags 1:1.
+ *
+ * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ */
+import type { CommandBatchSlice } from "./command-wire.js";
+import type { ForeignSlotAdapter } from "./slot-adapter.js";
+import { type CoreStatusValue, type KindValue } from "./wire-constants.js";
+export interface DirectClock {
+    nowMs(): number;
+}
+export interface DirectScheduler {
+    scheduleMicrotask(fn: () => void): void;
+    setTimeout(fn: () => void, delayMs: number): number;
+    clearTimeout(id: number): void;
+}
+export interface DirectRect {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+}
+export interface DirectCommitResult {
+    readonly status: CoreStatusValue;
+    readonly reclaimedSlots?: readonly number[];
+    readonly foreignFrames?: readonly {
+        readonly slotTag: number;
+        readonly widthPx: number;
+        readonly heightPx: number;
+        readonly widthDp: number;
+        readonly heightDp: number;
+    }[];
+}
+export interface DirectAtomPoolPayload {
+    readonly ops: Int32Array;
+    readonly offsets: Uint32Array;
+    readonly lengths: Uint32Array;
+    readonly metaFlags: Uint32Array;
+    readonly strings: readonly string[];
+}
+/**
+ * Transport boundary from TS `DirectHost` to native `DirectEngineCore` (Android JSI in production,
+ * ASan+UBSan+LSan C++ worker or in-memory transport in single-seed E2E DST).
+ */
+export interface DirectEngineTransport {
+    loadStyleAtomPool?(pool: DirectAtomPoolPayload): CoreStatusValue;
+    submitBatch(batch: CommandBatchSlice): DirectCommitResult;
+    getBoundingClientRect(tag: number, includeTransform: boolean): DirectRect | null;
+    getLayoutFrame?(tag: number): DirectRect | null;
+    holdMounts?(): void;
+    releaseMounts?(): void;
+    dispatchCommand?(tag: number, name: string, args: readonly unknown[]): void;
+    setNativeProps?(tag: number, props: Record<string, unknown>): void;
+    setInteractiveState?(tag: number, active: boolean, focus: boolean, focusActive: boolean, disabled: boolean): void;
+    onFirstCommit?(surfaceId: number): void;
+}
+export interface DirectResolvedAsset {
+    readonly uri?: string;
+    readonly width?: number;
+    readonly height?: number;
+    readonly scale?: number;
+}
+export interface DirectHostContext {
+    readonly clock: DirectClock;
+    readonly scheduler: DirectScheduler;
+    readonly transport: DirectEngineTransport;
+    readonly foreignAdapter: ForeignSlotAdapter | null;
+    readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
+    readonly onError?: (error: unknown) => void;
+    readonly allocator: SlotAllocator;
+}
+export interface AllocatedHandle {
+    readonly slot: number;
+    readonly gen: number;
+    readonly tag: number;
+}
+/**
+ * Lockstep Generational SoA `SlotAllocator` mirroring `native/svelte-core/core/NodeArena.h`.
+ * Uses a FIFO ring buffer so deleted slots wait for Kotlin `reclaimSlots` confirmation and sit at the
+ * tail of the free queue, maximizing reuse distance and making ABA hazards mathematically impossible.
+ */
+export declare class SlotAllocator {
+    private cap;
+    private gens;
+    private states;
+    private kinds;
+    private surfaceIds;
+    private freeRing;
+    private freeHead;
+    private freeTail;
+    private freeCount;
+    private activeCount;
+    private pendingReclaimCount;
+    constructor(initialCapacity?: number);
+    get capacity(): number;
+    get activeSlots(): number;
+    get pendingReclaimSlots(): number;
+    private grow;
+    allocate(surfaceId: number, kind: KindValue): AllocatedHandle;
+    markLive(slot: number): void;
+    /** Transitions a slot to `PendingReclaim` (awaiting native Kotlin ack) OR immediately reclaims if never committed. */
+    release(slot: number, immediateReclaim: boolean): void;
+    reclaimSlot(slot: number): void;
+    reclaimSlots(slots: readonly number[]): void;
+    isTagLive(tag: number): boolean;
+    assertInvariants(): void;
+}
+export declare function createHostContext(deps: {
+    clock?: DirectClock;
+    scheduler?: DirectScheduler;
+    transport: DirectEngineTransport;
+    foreignAdapter?: ForeignSlotAdapter | null;
+    onError?: (error: unknown) => void;
+    initialSlotCapacity?: number;
+}): DirectHostContext;

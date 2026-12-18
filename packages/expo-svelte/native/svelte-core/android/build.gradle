@@ -56,6 +56,14 @@ android {
     buildConfig true
   }
 
+  sourceSets {
+    main {
+      if (findProject(':react-native-gesture-handler') == null) {
+        java.srcDirs += ['src/no-rngh/java']
+      }
+    }
+  }
+
   lintOptions { abortOnError false }
 
   packagingOptions {
@@ -91,9 +99,11 @@ android {
 dependencies {
   // React Native's own dependency list carries OkHttp and Okio as `api`, at the versions its networking is built against (fetch).
   implementation 'com.facebook.react:react-android'
-  // The gesture handler's root helper and scroll hook (SPEC.md, "Gestures"). Compile time only: the library is in the app, and
-  // the engine loads its classes when gestures are first enabled (`EngineGestures`; `EngineScroll` names one interface).
-  compileOnly project(':react-native-gesture-handler')
+  // The gesture handler's root helper and scroll hook (SPEC.md, "Gestures"). Compile time only: the library is in the app
+  // when `fabric` is enabled, and replaced by `src/no-rngh/java` stubs in slim `fabric: false` Direct Engine builds.
+  if (findProject(':react-native-gesture-handler') != null) {
+    compileOnly project(':react-native-gesture-handler')
+  }
   compileOnly 'com.facebook.fbjni:fbjni:0.5.1'
   // Push on Android (PUSH.md): the messaging service and the token calls. Compile time only, because this project is in every app and Firebase must be in none that has no push: the
   // config plugin adds the same dependency, at this version, to the app of `capabilities.push.android` (`pushFirebaseDependency` in `src/capabilities.ts`, which
