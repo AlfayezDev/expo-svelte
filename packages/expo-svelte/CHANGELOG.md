@@ -4,6 +4,14 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.21 - 2026-12-18
+
+### Fixed
+
+- **Build-time monochrome SVG rasterization with `@lucide/svelte` v1 (`__iconData`).** Updated `svg-raster.ts` to extract static icon nodes from both v0.x/v1.30 `iconNode` arrays and `@lucide/svelte` v1.89+ `<script module>` `export const __iconData = { name, size, node }` definitions (preserving `__iconData` and `__iconNode` module exports in generated `<RasterIcon>` wrappers), added `nonScalingStroke` SVG fallback support on `RasterIcon`, preserved inline `type` specifiers in barrel import rewrites, and rejected non-numeric/percentage coordinates, unsupported presentation attributes (`stroke-dasharray`, `style`, `clip-path`, `mask`, `filter`, `vector-effect`), and truncated path parses so complex icons fall back cleanly to `react-native-svg`.
+- **Forward `data-testid` to native `testID` on lowered HTML elements.** Updated `mergeHostProps` in `native-props.ts` to forward `data-testid` (from direct attributes or `nativeProps`) to native `testID` without leaking `data-*` attributes or overriding explicit `testID`, and fixed `retainStyle` / `createNativeProps` key-presence checks for explicit `undefined` values.
+- **Documentation site & reference polish.** Resolved accessibility, dark-mode button hover contrast (`>= 4.78:1`), `320px` responsive overflow, desktop lightbox sizing, coarse-pointer touch targets, and scrubber/TOC performance issues across `apps/docs`, and updated guide/README docs for `data-testid`, `rasterizeSvgPackages`, and factual accuracy.
+
 ## 0.4.0-rc.20 - 2026-12-18
 
 ### Added
