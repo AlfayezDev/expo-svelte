@@ -45,7 +45,7 @@ export function expoViewHandle(host: HostHandle, prototype: object | null): Unty
     if (name in handle) continue;
     handle[name] = typeof member === "function" ? (member as (...args: unknown[]) => unknown).bind(host) : member;
   }
-  Object.defineProperty(handle, "nativeTag", { value: host.tag, enumerable: true });
+  Object.defineProperty(handle, "nativeTag", { get: () => host.tag, enumerable: true, configurable: true });
   return handle as UntypedExpoViewHandle;
 }
 

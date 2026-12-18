@@ -12,7 +12,7 @@
  *   - All 10/10 Permanent Anti-Theatre Mutation Tests (every single mutant FAILS deterministically!)
  */
 
-import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
+import { describe, test, expect, afterAll } from 'bun:test';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { resolve } from 'node:path';
 import * as readline from 'node:readline';
@@ -65,10 +65,6 @@ function fbits(v: number): number {
 function hexEncode(s: string): string {
 	if (s.length === 0) return '-';
 	return Buffer.from(s, 'utf8').toString('hex');
-}
-
-function slotOfTag(tag: number): number {
-	return (tag >>> 1) & 0xffff;
 }
 
 // Deterministic 64-bit SplitMix64 PRNG from a single u64 seed.

@@ -1241,6 +1241,34 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
+    case kPropSwitchThumb: {
+      int32_t has = 0;
+      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.thumbColor)) return CoreStatus::TruncatedCommand;
+      p.sw.hasThumb = has != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropSwitchTrackFalse: {
+      int32_t has = 0;
+      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackFalse)) return CoreStatus::TruncatedCommand;
+      p.sw.hasTrackFalse = has != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropSwitchTrackTrue: {
+      int32_t has = 0;
+      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackTrue)) return CoreStatus::TruncatedCommand;
+      p.sw.hasTrackTrue = has != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropSwitchTrackTint: {
+      int32_t has = 0;
+      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackTint)) return CoreStatus::TruncatedCommand;
+      p.sw.hasTrackTint = has != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
     case kPropSpinnerStyle: {
       if (!readInt(ops, cursor, end, p.spinner.styleCode)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
@@ -1251,6 +1279,20 @@ CoreStatus DirectEngineCore::applySingleProp(
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
       p.spinner.animating = v != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropSpinnerColor: {
+      int32_t has = 0;
+      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.spinner.color)) return CoreStatus::TruncatedCommand;
+      p.spinner.hasColor = has != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropSpinnerProgress: {
+      int32_t indet = 1;
+      if (!readInt(ops, cursor, end, indet) || !readFloat(ops, cursor, end, p.spinner.progress)) return CoreStatus::TruncatedCommand;
+      p.spinner.indeterminate = indet != 0;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }

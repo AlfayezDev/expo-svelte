@@ -1054,7 +1054,10 @@ function splitProps(attributes: Record<string, unknown>, into: State, navigation
   // the C++ default, `clip`, while Android's text view draws with its own, `END`. With `numberOfLines` and no mode, a text too long for its lines was
   // measured at its line count and drawn on more, over whatever came below it (the Web APIs screen's SHA-256 line, 14 Nov 2026).
   if (into.viewName === "RCTText") {
-    const parentState = node?.parent && isHtmlView(node.parent) ? stateOf(node.parent) : null;
+    // Walk past transparent zero-view `native-slot` wrappers so clamped HTML parents propagate `clampLines`/`clampMode`.
+    let clampParent = node?.parent ?? null;
+    while (clampParent && clampParent.kind === "element" && clampParent.name === "native-slot") clampParent = clampParent.parent;
+    const parentState = clampParent && isHtmlView(clampParent) ? stateOf(clampParent) : null;
     if (props.numberOfLines === undefined) {
       const fromStyle = styleValue(props.style, "numberOfLines") ?? parentState?.clampLines;
       if (typeof fromStyle === "number" && fromStyle > 0) props.numberOfLines = fromStyle;
@@ -2444,6 +2447,10 @@ function tryVisualFastPath(node: NativeNode): boolean {
 
   const config = viewConfig(own.viewName);
   const rnProps = splitProps(attrs, own, false, node);
+  // Preserve ResizeObserver opt-in `onLayout` on the post-mount fast path so subscribing post-mount never drops layout events.
+  if (resizeSubscribers.has(own) && rnProps.onLayout === undefined) {
+    rnProps.onLayout = true;
+  }
   if (own.viewName === "AndroidTextInput") withInk(node, own, rnProps);
 
   const displayed = displayedPropsOf(own);
@@ -2586,9 +2593,11 @@ function measurePressRegion(own: State, node: NativeNode, callback: Parameters<H
   let host = node;
   let hosted = own;
   while (hosted.viewName === "RCTVirtualText" && host.parent) {
-    const next = stateOf(host.parent);
-    if (!next) break;
-    host = host.parent;
+    let up: NativeNode | null = host.parent;
+    while (up && up.kind === "element" && up.name === "native-slot") up = up.parent;
+    const next = up ? stateOf(up) : undefined;
+    if (!next || !up) break;
+    host = up;
     hosted = next;
   }
   handleFor(hosted, host).measure(callback);

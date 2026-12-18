@@ -1,0 +1,1219 @@
+/**
+ * Direct Svelte Engine Host (`src/direct/host.ts`) — Pure Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
+ *
+ * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Implements all 18 native view kinds + air-gapped `ForeignSlotAdapter` hook + all 13 preserved
+ * `host.ts` invariants with zero `F_VISUAL_AHEAD`, zero `nativeID` string encoding, and zero global singletons.
+ */
+
+import { navLayoutStyle, normalizeNavSpec } from "../nav-spec.ts";
+import { mergeHostProps } from "../native-props.ts";
+import type { Invalidation, NativeNode } from "../renderer.ts";
+import {
+  detectFirstStrongDir,
+  normalizeHtmlDir,
+  paragraphBidiPrefix,
+  wrapInlineBidi,
+  type HtmlDir,
+} from "../runtime/bidi.ts";
+import { parseColorArgb } from "../runtime/color-parse.ts";
+import { CommandWriter, type EncodedParagraphSpec, type EncodedTextFragment } from "./command-wire.ts";
+import type { DirectHostContext, DirectRect } from "./host-context.ts";
+import { writeNavRecordCommand } from "./nav-binary.ts";
+import {
+  DirectStyleAtomPool,
+  analyzeStyleMeta,
+  encodeStyleDiff,
+  flattenStyle,
+  type StyleObject,
+} from "./style-atoms.ts";
+import {
+  CoreStatus,
+  Kind,
+  StylePropId,
+  ValueUnit,
+  type KindValue,
+} from "./wire-constants.ts";
+
+export interface DirectHostHandle {
+  readonly tag: number;
+  readonly node: NativeNode;
+  measure(cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
+  getBoundingClientRect(): DirectRect;
+  dispatchCommand(name: string, args?: readonly unknown[]): void;
+}
+
+export type DirectResizeListener = (rect: DirectRect) => void;
+
+export interface DirectSurfaceConfig {
+  widthDp: number;
+  heightDp: number;
+  density: number;
+  fontScale: number;
+  rtl: boolean;
+}
+
+interface TextInheritedStyle {
+  color: number;
+  hasExplicitColor: boolean;
+  fontSizeDp: number;
+  fontWeight: number;
+  italic: boolean;
+  fontFamily: string | undefined;
+  letterSpacingDp: number;
+  lineHeightDp: number;
+  allowFontScaling: boolean;
+  maxFontSizeMultiplier: number;
+  textTransform: number;
+  textFlags: number;
+  dir: HtmlDir | undefined;
+}
+
+interface NodeRecord {
+  readonly node: NativeNode;
+  readonly surfaceId: number;
+  readonly kind: KindValue;
+  readonly slot: number;
+  readonly gen: number;
+  readonly tag: number;
+  committedOnCore: boolean;
+  propsDirty: boolean;
+  childrenDirty: boolean;
+  textDirty: boolean;
+  usesDefaultInk: boolean;
+  atomId: number | null;
+  prevStyle: StyleObject | null;
+  prevChildTags: number[];
+  clampLines: number | undefined;
+  clampMode: string | undefined;
+  // Implicit text runs owned by this container when bare text children appear inside a view.
+  implicitRunTags: Array<{ slot: number; gen: number; tag: number; committed: boolean }>;
+  // Foreign view metadata (only set when `kind === Kind.Foreign`).
+  foreignViewName: string | null;
+  foreignMounted: boolean;
+  // Input echo tracking (`nativeInputEcho`).
+  inputEventCount: number;
+  inputLastText: string | undefined;
+  // Last ref callback invoked so unmount passes `null`.
+  activeRef: ((handle: DirectHostHandle | null) => void) | null;
+  handle: DirectHostHandle | null;
+  // Last observed layout rect for `ResizeObserver`.
+  lastRect: DirectRect | null;
+}
+
+interface SurfaceRecord {
+  readonly surfaceId: number;
+  readonly rootNode: NativeNode;
+  config: DirectSurfaceConfig;
+  dirty: boolean;
+  firstCommitSent: boolean;
+  nodes: Set<NodeRecord>;
+}
+
+const NAV_TAG_NAMES = new Set([
+  "native-stack",
+  "native-screen",
+  "native-header",
+  "native-header-left",
+  "native-header-center",
+  "native-header-right",
+  "native-header-search",
+  "native-tabs",
+  "native-tab",
+  "native-tab-icon",
+  "native-toolbar",
+  "native-toolbar-item",
+  "native-toolbar-center",
+]);
+
+const TRANSPARENT_TAGS = new Set(["native-slot", "native-anchor"]);
+
+const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
+  "native-view": Kind.View,
+  "native-pressable": Kind.View,
+  "native-text": Kind.Text,
+  "native-scroll": Kind.Scroll,
+  "native-input": Kind.Input,
+  "native-switch": Kind.Switch,
+  "native-activity-indicator": Kind.Progress,
+  "native-progress": Kind.Progress,
+  "native-image": Kind.Image,
+  "native-modal": Kind.Modal,
+  "native-stack": Kind.Stack,
+  "native-screen": Kind.Screen,
+  "native-header": Kind.Header,
+  "native-header-left": Kind.HeaderSlot,
+  "native-header-center": Kind.HeaderSlot,
+  "native-header-right": Kind.HeaderSlot,
+  "native-header-search": Kind.HeaderSlot,
+  "native-toolbar-center": Kind.HeaderSlot,
+  "native-tabs": Kind.Tabs,
+  "native-tab": Kind.Tab,
+  "native-tab-icon": Kind.TabIcon,
+  "native-toolbar": Kind.Toolbar,
+  "native-toolbar-item": Kind.ToolbarItem,
+  "native-foreign": Kind.Foreign,
+  "native-expo-view": Kind.Foreign,
+};
+
+const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 1, right: 2, center: 3, justify: 4 };
+const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { head: 1, middle: 2, tail: 3, clip: 4 };
+const RESIZE_MODE_CODE: Readonly<Record<string, number>> = { cover: 0, contain: 1, stretch: 2, repeat: 3, center: 4 };
+const TEXT_TRANSFORM_CODE: Readonly<Record<string, number>> = { none: 0, uppercase: 1, lowercase: 2, capitalize: 3 };
+
+function parseFontWeight(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw | 0;
+  if (typeof raw === "string") {
+    if (raw === "bold") return 700;
+    if (raw === "normal") return 400;
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n)) return n;
+  }
+  return 400;
+}
+
+/** Resolves CSS multi-font fallback stack (`"Inter, NotoSansArabic, sans-serif"`) for a fragment's text script. */
+export function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined {
+  if (!fontFamily) return undefined;
+  if (!fontFamily.includes(",")) return fontFamily.trim() || undefined;
+  const parts = fontFamily
+    .split(",")
+    .map((p) => p.trim().replace(/^['"]|['"]$/g, ""))
+    .filter((p) => p.length > 0);
+  if (parts.length === 0) return undefined;
+  // Check if text contains Arabic/Hebrew script and a fallback matches it.
+  let hasArabic = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0x0600 && c <= 0x06ff) { hasArabic = true; break; }
+  }
+  if (hasArabic) {
+    const ar = parts.find((p) => /arab|naskh|kufi|cairo|tajawal|plex.*arab/i.test(p));
+    if (ar) return ar;
+  }
+  return parts[0];
+}
+
+function isTransparentNode(node: NativeNode): boolean {
+  return node.kind === "comment" || node.kind === "fragment" || (node.kind === "element" && TRANSPARENT_TAGS.has(node.name));
+}
+
+function resolveKindForElement(node: NativeNode): KindValue {
+  if (Object.hasOwn(KIND_BY_TAG, node.name)) return KIND_BY_TAG[node.name]!;
+  // Any non-`native-*` custom foreign element defaults to Foreign if foreignViewName present, else View.
+  if (typeof node.getProp("foreignViewName") === "string" || typeof node.getProp("viewName") === "string") {
+    return Kind.Foreign;
+  }
+  return Kind.View;
+}
+
+/**
+ * Pure-Svelte Direct Engine Host (`DirectHost`).
+ * Owns surface trees, maps `NativeNode` mutations to packed `CommandWriter` batches,
+ * syncs Tier-1/Tier-2 CSS atoms, and routes ONLY explicit `<native-foreign>` slots to `ctx.foreignAdapter`.
+ */
+export class DirectHost {
+  private readonly ctx: DirectHostContext;
+  private readonly writer = new CommandWriter(2048);
+  readonly atomPool = new DirectStyleAtomPool();
+
+  private readonly surfaces = new Map<number, SurfaceRecord>();
+  private readonly nodeMap = new WeakMap<NativeNode, NodeRecord>();
+  private readonly recordByTag = new Map<number, NodeRecord>();
+  private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
+
+  private txSeq = 1;
+  private flushScheduled = false;
+  private colorScheme: "light" | "dark" = "light";
+  private atomPoolUploaded = false;
+
+  constructor(ctx: DirectHostContext) {
+    this.ctx = ctx;
+  }
+
+  get currentColorScheme(): "light" | "dark" {
+    return this.colorScheme;
+  }
+
+  /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
+  syncAtomPool(): void {
+    if (this.ctx.transport.loadStyleAtomPool) {
+      const st = this.ctx.transport.loadStyleAtomPool(this.atomPool.toUploadPayload());
+      if (st !== CoreStatus.Ok) {
+        throw new Error(`DirectHost.syncAtomPool failed with CoreStatus=${st}`);
+      }
+      this.atomPoolUploaded = true;
+    }
+  }
+
+  /** Reactive dark-mode ink refresh (`F_INK_RUNS`): marks all default-ink nodes dirty across all surfaces. */
+  setColorScheme(scheme: "light" | "dark"): void {
+    if (this.colorScheme === scheme) return;
+    this.colorScheme = scheme;
+    for (const surf of this.surfaces.values()) {
+      for (const rec of surf.nodes) {
+        if (rec.usesDefaultInk) {
+          rec.propsDirty = true;
+          if (rec.kind === Kind.Text) rec.textDirty = true;
+          surf.dirty = true;
+        }
+      }
+    }
+    this.scheduleFlush();
+  }
+
+  /** Starts a new Direct Engine surface rooted at `rootNode` (`0` Fabric calls). */
+  startSurface(surfaceId: number, rootNode: NativeNode, config: DirectSurfaceConfig): void {
+    if (this.surfaces.has(surfaceId)) {
+      throw new Error(`DirectHost: surface ${surfaceId} already started`);
+    }
+    if (!this.atomPoolUploaded && this.ctx.transport.loadStyleAtomPool) {
+      this.syncAtomPool();
+    }
+    rootNode.surfaceRoot = true;
+    const surf: SurfaceRecord = {
+      surfaceId,
+      rootNode,
+      config: { ...config },
+      dirty: true,
+      firstCommitSent: false,
+      nodes: new Set(),
+    };
+    this.surfaces.set(surfaceId, surf);
+
+    this.writer.reset();
+    this.writer.createSurface(surfaceId, config.widthDp, config.heightDp, config.density, config.fontScale, config.rtl);
+    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (res.status !== CoreStatus.Ok) {
+      throw new Error(`DirectHost.startSurface(${surfaceId}) failed: CoreStatus=${res.status}`);
+    }
+    this.flushSurface(surfaceId);
+  }
+
+  /** Updates runtime surface geometry/DPR/fontScale/RTL (`configChanges`) and marks surface dirty. */
+  setSurfaceConfig(surfaceId: number, patch: Partial<DirectSurfaceConfig>): void {
+    const surf = this.surfaces.get(surfaceId);
+    if (!surf) return;
+    surf.config = { ...surf.config, ...patch };
+    surf.dirty = true;
+    this.writer.reset();
+    this.writer.setSurfaceConfig(
+      surfaceId,
+      surf.config.widthDp,
+      surf.config.heightDp,
+      surf.config.density,
+      surf.config.fontScale,
+      surf.config.rtl,
+    );
+    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (res.status !== CoreStatus.Ok) {
+      throw new Error(`DirectHost.setSurfaceConfig(${surfaceId}) failed: CoreStatus=${res.status}`);
+    }
+    this.scheduleFlush();
+  }
+
+  /** Tears down a surface cleanly: unmounts all foreign slots, nulls refs, releases slots, and destroys native surface. */
+  stopSurface(surfaceId: number): void {
+    const surf = this.surfaces.get(surfaceId);
+    if (!surf) return;
+
+    for (const rec of surf.nodes) {
+      if (rec.activeRef) {
+        const fn = rec.activeRef;
+        rec.activeRef = null;
+        fn(null);
+      }
+      if (rec.foreignMounted) {
+        this.ctx.foreignAdapter?.unmountSlot(rec.tag);
+        rec.foreignMounted = false;
+      }
+      for (const run of rec.implicitRunTags) {
+        this.ctx.allocator.release(run.slot, !run.committed);
+      }
+      rec.implicitRunTags.length = 0;
+      this.recordByTag.delete(rec.tag);
+      this.nodeMap.delete(rec.node);
+      this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
+    }
+    surf.nodes.clear();
+    this.surfaces.delete(surfaceId);
+
+    this.writer.reset();
+    this.writer.destroySurface(surfaceId);
+    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
+      this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
+    }
+  }
+
+  /** Receives Svelte renderer invalidations (`setInvalidationSink`). */
+  onInvalidate(node: NativeNode, reason: Invalidation): void {
+    const surf = this.findSurfaceForNode(node);
+    if (!surf) return;
+    const rec = this.nodeMap.get(node);
+    if (rec) {
+      if (reason === "props" || reason === "animation") rec.propsDirty = true;
+      if (reason === "children") rec.childrenDirty = true;
+      if (reason === "text") rec.textDirty = true;
+    } else {
+      // Text node or transparent `native-slot` changed: dirty the nearest native ancestor!
+      const anc = this.nearestNativeRecord(node.parent);
+      if (anc) {
+        if (anc.kind === Kind.Text) anc.textDirty = true;
+        else anc.childrenDirty = true;
+      }
+    }
+    surf.dirty = true;
+    this.scheduleFlush();
+  }
+
+  /** Handles node unlink (`setUnlinkSink`). */
+  onUnlink(node: NativeNode): void {
+    const rec = this.nodeMap.get(node);
+    if (!rec) return;
+    const surf = this.surfaces.get(rec.surfaceId);
+    if (surf) surf.dirty = true;
+    this.scheduleFlush();
+  }
+
+  /** Subscribes to layout box changes on `node` (fixes `host.ts:2446` post-mount ResizeObserver bug!). */
+  observeResize(node: NativeNode, listener: DirectResizeListener): () => void {
+    let set = this.resizeListeners.get(node);
+    if (!set) {
+      set = new Set();
+      this.resizeListeners.set(node, set);
+    }
+    set.add(listener);
+    const rect = this.getBoundingClientRect(node);
+    if (rect.width > 0 || rect.height > 0) {
+      listener(rect);
+    }
+    return () => {
+      const s = this.resizeListeners.get(node);
+      if (!s) return;
+      s.delete(listener);
+      if (s.size === 0) this.resizeListeners.delete(node);
+    };
+  }
+
+  /** Causal `ViewportHold` pass-through (zero microtask hop hacks). */
+  holdMounts(): void {
+    this.ctx.transport.holdMounts?.();
+  }
+
+  releaseMounts(): void {
+    this.ctx.transport.releaseMounts?.();
+  }
+
+  /** Feeds Kotlin-confirmed `reclaimedSlots` back into the lockstep `SlotAllocator` + C++ `NodeArena`. */
+  reclaimSlots(slots: readonly number[]): void {
+    if (slots.length === 0) return;
+    this.ctx.allocator.reclaimSlots(slots);
+    this.writer.reset();
+    this.writer.reclaimSlots(slots);
+    this.ctx.transport.submitBatch(this.writer.snapshot());
+  }
+
+  /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
+  dispatchNativeEvent(tag: number, eventName: string, payload: Record<string, unknown> = {}): boolean {
+    const rec = this.recordByTag.get(tag);
+    if (!rec) return false;
+    const node = rec.node;
+    if (rec.kind === Kind.Input && eventName === "change") {
+      if (typeof payload.eventCount === "number") rec.inputEventCount = payload.eventCount | 0;
+      if (typeof payload.text === "string") rec.inputLastText = payload.text;
+    }
+    const eventObj = { nativeEvent: payload, target: node, currentTarget: node };
+    const propHandler = node.getProp(eventName);
+    if (typeof propHandler === "function") {
+      (propHandler as (e: unknown) => void)(eventObj);
+      return true;
+    }
+    const stripped = eventName.startsWith("on") ? eventName.slice(2) : eventName;
+    const lower = stripped.charAt(0).toLowerCase() + stripped.slice(1);
+    if (node.listeners.has(lower)) {
+      node.dispatcher(lower)(eventObj);
+      return true;
+    }
+    if (node.listeners.has(stripped)) {
+      node.dispatcher(stripped)(eventObj);
+      return true;
+    }
+    return false;
+  }
+
+  /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
+  getBoundingClientRect(node: NativeNode): DirectRect {
+    const surf = this.findSurfaceForNode(node);
+    if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+    const rec = this.resolvePressableOrNativeRecord(node);
+    if (!rec) return { x: 0, y: 0, width: 0, height: 0 };
+    return this.ctx.transport.getBoundingClientRect(rec.tag, true) ?? { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  /**
+   * Press region measurement walking cleanly past BOTH nested text spans AND zero-view `native-slot`
+   * wrappers (fixes `host.ts:2588`).
+   */
+  measurePressRegion(
+    node: NativeNode,
+    cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void,
+  ): void {
+    const rec = this.resolvePressableOrNativeRecord(node);
+    if (!rec) {
+      cb(0, 0, 0, 0, 0, 0);
+      return;
+    }
+    const r = this.getBoundingClientRect(rec.node);
+    cb(r.x, r.y, r.width, r.height, r.x, r.y);
+  }
+
+  /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
+  tagOf(node: NativeNode): number | null {
+    return this.nodeMap.get(node)?.tag ?? null;
+  }
+
+  /** Flushes all dirty surfaces synchronously. */
+  flushAll(): void {
+    this.flushScheduled = false;
+    for (const surf of this.surfaces.values()) {
+      if (surf.dirty) this.flushSurface(surf.surfaceId);
+    }
+  }
+
+  /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch. */
+  flushSurface(surfaceId: number): void {
+    const surf = this.surfaces.get(surfaceId);
+    if (!surf) return;
+    surf.dirty = false;
+
+    this.writer.reset();
+    const visited = new Set<NodeRecord>();
+    const defaultInk = this.colorScheme === "dark" ? (0xffffffff | 0) : (0xff000000 | 0);
+    const baseInherited: TextInheritedStyle = {
+      color: defaultInk,
+      hasExplicitColor: false,
+      fontSizeDp: 14,
+      fontWeight: 400,
+      italic: false,
+      fontFamily: undefined,
+      letterSpacingDp: 0,
+      lineHeightDp: 0,
+      allowFontScaling: true,
+      maxFontSizeMultiplier: 0,
+      textTransform: 0,
+      textFlags: 0,
+      dir: surf.config.rtl ? "rtl" : "ltr",
+    };
+
+    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, visited);
+    if (rootRec) {
+      this.writer.setChildren(surfaceId, [rootRec.tag]);
+    } else {
+      this.writer.setChildren(surfaceId, []);
+    }
+
+    // Delete any previously live records on this surface that are no longer reachable from `rootNode`.
+    const deleted: NodeRecord[] = [];
+    for (const rec of surf.nodes) {
+      if (!visited.has(rec)) deleted.push(rec);
+    }
+    for (const rec of deleted) {
+      if (rec.activeRef) {
+        const fn = rec.activeRef;
+        rec.activeRef = null;
+        fn(null);
+      }
+      if (rec.foreignMounted) {
+        this.ctx.foreignAdapter?.unmountSlot(rec.tag);
+        rec.foreignMounted = false;
+      }
+      for (const run of rec.implicitRunTags) {
+        this.writer.deleteNode(run.tag, run.gen);
+        this.ctx.allocator.release(run.slot, !run.committed);
+      }
+      rec.implicitRunTags.length = 0;
+      this.writer.deleteNode(rec.tag, rec.gen);
+      this.recordByTag.delete(rec.tag);
+      this.nodeMap.delete(rec.node);
+      surf.nodes.delete(rec);
+      this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
+    }
+
+    const seq = this.txSeq++;
+    this.writer.commit(surfaceId, seq);
+    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (res.status !== CoreStatus.Ok) {
+      const err = new Error(`DirectHost.flushSurface(${surfaceId}) commit failed: CoreStatus=${res.status}`);
+      if (this.ctx.onError) this.ctx.onError(err);
+      else throw err;
+      return;
+    }
+
+    // Mark committed nodes & implicit runs live.
+    for (const rec of visited) {
+      rec.committedOnCore = true;
+      this.ctx.allocator.markLive(rec.slot);
+      for (const run of rec.implicitRunTags) {
+        run.committed = true;
+        this.ctx.allocator.markLive(run.slot);
+      }
+    }
+
+    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`.
+    if (res.foreignFrames && this.ctx.foreignAdapter) {
+      for (const f of res.foreignFrames) {
+        this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
+          widthPx: f.widthPx,
+          heightPx: f.heightPx,
+          widthDp: f.widthDp,
+          heightDp: f.heightDp,
+        });
+      }
+    }
+
+    // Reclaim any synchronously acked slots.
+    if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
+      this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
+    }
+
+    // Fire `StartupChrome` / `onFirstCommit` once per surface.
+    if (!surf.firstCommitSent && visited.size > 0) {
+      surf.firstCommitSent = true;
+      this.ctx.transport.onFirstCommit?.(surfaceId);
+    }
+
+    // Notify any ResizeObserver subscribers whose bounding rect changed.
+    this.notifyResizeObservers(visited);
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    this.ctx.scheduler.scheduleMicrotask(() => {
+      if (this.flushScheduled) this.flushAll();
+    });
+  }
+
+  private findSurfaceForNode(node: NativeNode): SurfaceRecord | null {
+    let top: NativeNode = node;
+    while (top.parent) top = top.parent;
+    for (const surf of this.surfaces.values()) {
+      if (surf.rootNode === top) return surf;
+    }
+    return null;
+  }
+
+  private nearestNativeRecord(node: NativeNode | null): NodeRecord | null {
+    let cur = node;
+    while (cur) {
+      const rec = this.nodeMap.get(cur);
+      if (rec) return rec;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  /** Climbs past `native-slot` and nested text spans to find the enclosing native view with a Yoga frame. */
+  private resolvePressableOrNativeRecord(node: NativeNode): NodeRecord | null {
+    let cur: NativeNode | null = node;
+    while (cur) {
+      const rec = this.nodeMap.get(cur);
+      if (rec) return rec;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode` (fixes `host.ts:1057`). */
+  private inheritedClampAbove(node: NativeNode): { clampLines?: number; clampMode?: string } {
+    let cur = node.parent;
+    while (cur) {
+      if (isTransparentNode(cur)) {
+        cur = cur.parent;
+        continue;
+      }
+      const rec = this.nodeMap.get(cur);
+      if (rec && (rec.clampLines !== undefined || rec.clampMode !== undefined)) {
+        return { clampLines: rec.clampLines, clampMode: rec.clampMode };
+      }
+      break;
+    }
+    return {};
+  }
+
+  private reconcileElement(
+    surf: SurfaceRecord,
+    node: NativeNode,
+    inherited: TextInheritedStyle,
+    visited: Set<NodeRecord>,
+  ): NodeRecord | null {
+    if (node.kind !== "element") return null;
+    let rec = this.nodeMap.get(node);
+    const kind = resolveKindForElement(node);
+
+    if (!rec) {
+      const h = this.ctx.allocator.allocate(surf.surfaceId, kind);
+      rec = {
+        node,
+        surfaceId: surf.surfaceId,
+        kind,
+        slot: h.slot,
+        gen: h.gen,
+        tag: h.tag,
+        committedOnCore: false,
+        propsDirty: true,
+        childrenDirty: true,
+        textDirty: kind === Kind.Text,
+        usesDefaultInk: !inherited.hasExplicitColor && (kind === Kind.Text || kind === Kind.Input),
+        atomId: null,
+        prevStyle: null,
+        prevChildTags: [],
+        clampLines: undefined,
+        clampMode: undefined,
+        implicitRunTags: [],
+        foreignViewName: null,
+        foreignMounted: false,
+        inputEventCount: 0,
+        inputLastText: undefined,
+        activeRef: null,
+        handle: null,
+        lastRect: null,
+      };
+      this.nodeMap.set(node, rec);
+      this.recordByTag.set(rec.tag, rec);
+      surf.nodes.add(rec);
+      this.writer.createNode(surf.surfaceId, rec.tag, rec.gen, rec.kind);
+    }
+
+    visited.add(rec);
+
+    // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides).
+    const attrs = mergeHostProps(node.peekProps());
+    const navSpec = normalizeNavSpec(node.name, attrs);
+    const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
+    const atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
+    const atomStyle = atomId !== null ? this.atomPool.decodeAtom(atomId) : undefined;
+    const style = flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
+
+    // AndroidProgressBar intrinsic default dimensions (Invariant 13).
+    if (rec.kind === Kind.Progress) {
+      const dim = attrs.size === "large" ? 36 : 20;
+      if (style.width === undefined) style.width = dim;
+      if (style.height === undefined) style.height = dim;
+    }
+
+    // Single-line input strips `lineHeight` to match Android single-line centering (Invariant 6).
+    if (rec.kind === Kind.Input && attrs.multiline !== true) {
+      delete style.lineHeight;
+    }
+
+    const { sideMeta } = analyzeStyleMeta(style);
+    rec.clampLines = sideMeta.clampLines ?? (typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0 ? attrs.numberOfLines : undefined);
+    rec.clampMode = sideMeta.clampMode ?? (typeof attrs.ellipsizeMode === "string" ? attrs.ellipsizeMode : undefined);
+
+    // Compute inherited text style for children.
+    const nextInherited = this.deriveTextStyle(inherited, style, attrs);
+    rec.usesDefaultInk = !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input);
+
+    // Emit style & view-kind props when dirty or newly created.
+    if (rec.propsDirty || !rec.committedOnCore) {
+      encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool);
+      rec.atomId = atomId;
+      rec.prevStyle = style;
+      this.encodeCommonAndKindProps(rec, attrs, style, nextInherited, navSpec);
+      rec.propsDirty = false;
+    }
+
+    // Handle ref callback (`earlyRef` invariant).
+    const nextRef = typeof attrs.ref === "function" ? (attrs.ref as (h: DirectHostHandle | null) => void) : null;
+    if (nextRef !== rec.activeRef) {
+      if (rec.activeRef) rec.activeRef(null);
+      rec.activeRef = nextRef;
+      if (nextRef) nextRef(this.handleFor(rec));
+    }
+
+    // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
+    if (rec.kind === Kind.Text) {
+      if (rec.textDirty || !rec.committedOnCore) {
+        const spec = this.buildParagraphSpec(rec, node, attrs, style, nextInherited);
+        this.writer.setTextFragments(rec.tag, spec);
+        rec.textDirty = false;
+      }
+      return rec;
+    }
+
+    // Foreign slots delegate subtree ownership to the air-gapped `ForeignSlotAdapter`.
+    if (rec.kind === Kind.Foreign) {
+      const viewName =
+        typeof attrs.foreignViewName === "string"
+          ? attrs.foreignViewName
+          : typeof attrs.viewName === "string"
+            ? attrs.viewName
+            : node.name;
+      rec.foreignViewName = viewName;
+      if (this.ctx.foreignAdapter) {
+        if (!rec.foreignMounted) {
+          this.ctx.foreignAdapter.mountSlot(rec.tag, viewName, attrs, surf.surfaceId);
+          rec.foreignMounted = true;
+        } else {
+          this.ctx.foreignAdapter.updateSlot(rec.tag, viewName, attrs);
+        }
+      }
+      return rec;
+    }
+
+    // Leaf native kinds do not own native children.
+    if (rec.kind === Kind.Input || rec.kind === Kind.Switch || rec.kind === Kind.Progress || rec.kind === Kind.Image) {
+      return rec;
+    }
+
+    // Container reconciliation: flatten transparent wrappers (`native-slot`, `fragment`, `comment`)
+    // AND wrap contiguous bare text nodes into implicit `Kind.Text` runs (`buildRun` invariant!).
+    const childTags = this.reconcileContainerChildren(surf, rec, node, nextInherited, visited);
+    if (rec.childrenDirty || !rec.committedOnCore || !sameIntArray(rec.prevChildTags, childTags)) {
+      this.writer.setChildren(rec.tag, childTags);
+      rec.prevChildTags = childTags;
+      rec.childrenDirty = false;
+    }
+    return rec;
+  }
+
+  private reconcileContainerChildren(
+    surf: SurfaceRecord,
+    parentRec: NodeRecord,
+    containerNode: NativeNode,
+    inherited: TextInheritedStyle,
+    visited: Set<NodeRecord>,
+  ): number[] {
+    const flatItems: NativeNode[] = [];
+    this.flattenChildren(containerNode, flatItems);
+
+    const outTags: number[] = [];
+    let runCursor = 0;
+    let i = 0;
+    while (i < flatItems.length) {
+      const child = flatItems[i]!;
+      if (child.kind === "text") {
+        // Gather contiguous bare text nodes into one implicit `Kind.Text` run (`buildRun`).
+        let combined = "";
+        while (i < flatItems.length && flatItems[i]!.kind === "text") {
+          combined += flatItems[i]!.textValue;
+          i++;
+        }
+        const trimmed = combined.trim();
+        if (trimmed.length === 0) continue;
+
+        let run = parentRec.implicitRunTags[runCursor];
+        if (!run) {
+          const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
+          run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
+          parentRec.implicitRunTags.push(run);
+          this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
+        }
+        runCursor++;
+
+        const clamp = { clampLines: parentRec.clampLines, clampMode: parentRec.clampMode };
+        const dir = inherited.dir === "auto" ? (detectFirstStrongDir(trimmed) ?? "ltr") : (inherited.dir ?? "ltr");
+        const prefix = paragraphBidiPrefix(trimmed, dir);
+        const textOut = prefix ? `${prefix}${trimmed}` : trimmed;
+        const maxLines = clamp.clampLines ?? 0;
+        const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 3) : 0;
+
+        this.writer.setTextFragments(run.tag, {
+          alignment: 0,
+          maxLines,
+          ellipsize,
+          breakStrategy: 1,
+          includeFontPadding: true,
+          hyphenation: 0,
+          adjustsFontSizeToFit: false,
+          minimumFontSizePx: Number.NaN,
+          textAlignVertical: 0,
+          baseWritingDirection: dir === "rtl" ? 1 : 0,
+          fragments: [
+            {
+              text: textOut,
+              fontSizeDp: inherited.fontSizeDp,
+              color: inherited.color,
+              fontWeight: inherited.fontWeight,
+              italic: inherited.italic,
+              fontFamily: resolveFontFamilyForText(inherited.fontFamily, textOut),
+              letterSpacingDp: inherited.letterSpacingDp,
+              lineHeightDp: inherited.lineHeightDp,
+              allowFontScaling: inherited.allowFontScaling,
+              maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
+              flags: inherited.textFlags,
+              transform: inherited.textTransform,
+              targetTag: run.tag,
+              isLink: false,
+            },
+          ],
+        });
+        outTags.push(run.tag);
+      } else {
+        i++;
+        const childRec = this.reconcileElement(surf, child, inherited, visited);
+        if (childRec) outTags.push(childRec.tag);
+      }
+    }
+
+    // Delete any excess implicit text runs that are no longer needed.
+    while (parentRec.implicitRunTags.length > runCursor) {
+      const extra = parentRec.implicitRunTags.pop()!;
+      this.writer.deleteNode(extra.tag, extra.gen);
+      this.ctx.allocator.release(extra.slot, !extra.committed);
+    }
+
+    return outTags;
+  }
+
+  private flattenChildren(parent: NativeNode, out: NativeNode[]): void {
+    for (let ch = parent.firstChild; ch; ch = ch.nextSibling) {
+      if (isTransparentNode(ch)) {
+        this.flattenChildren(ch, out);
+      } else {
+        out.push(ch);
+      }
+    }
+  }
+
+  private deriveTextStyle(base: TextInheritedStyle, style: StyleObject, attrs: Readonly<Record<string, unknown>>): TextInheritedStyle {
+    const hasColor = typeof style.color === "string" || typeof style.color === "number";
+    const color = hasColor ? parseColorArgb(style.color as string | number) : base.color;
+    const fontSizeDp = typeof style.fontSize === "number" && style.fontSize > 0 ? style.fontSize : base.fontSizeDp;
+    const fontWeight = style.fontWeight !== undefined ? parseFontWeight(style.fontWeight) : base.fontWeight;
+    const italic = style.fontStyle !== undefined ? style.fontStyle === "italic" : base.italic;
+    const fontFamily = typeof style.fontFamily === "string" ? style.fontFamily : base.fontFamily;
+    const letterSpacingDp = typeof style.letterSpacing === "number" ? style.letterSpacing : base.letterSpacingDp;
+    const lineHeightDp = typeof style.lineHeight === "number" ? style.lineHeight : base.lineHeightDp;
+    const allowFontScaling = typeof attrs.allowFontScaling === "boolean" ? attrs.allowFontScaling : base.allowFontScaling;
+    const maxFontSizeMultiplier =
+      typeof attrs.maxFontSizeMultiplier === "number" ? attrs.maxFontSizeMultiplier : base.maxFontSizeMultiplier;
+    const textTransform =
+      typeof style.textTransform === "string" && Object.hasOwn(TEXT_TRANSFORM_CODE, style.textTransform)
+        ? TEXT_TRANSFORM_CODE[style.textTransform]!
+        : base.textTransform;
+    let textFlags = base.textFlags;
+    if (typeof style.textDecorationLine === "string") {
+      textFlags = 0;
+      if (style.textDecorationLine.includes("underline")) textFlags |= 1;
+      if (style.textDecorationLine.includes("line-through")) textFlags |= 2;
+    }
+    const dir = normalizeHtmlDir(attrs.dir) ?? base.dir;
+    return {
+      color,
+      hasExplicitColor: hasColor || base.hasExplicitColor,
+      fontSizeDp,
+      fontWeight,
+      italic,
+      fontFamily,
+      letterSpacingDp,
+      lineHeightDp,
+      allowFontScaling,
+      maxFontSizeMultiplier,
+      textTransform,
+      textFlags,
+      dir,
+    };
+  }
+
+  private buildParagraphSpec(
+    rec: NodeRecord,
+    node: NativeNode,
+    attrs: Readonly<Record<string, unknown>>,
+    style: StyleObject,
+    inherited: TextInheritedStyle,
+  ): EncodedParagraphSpec {
+    const fragments: EncodedTextFragment[] = [];
+    this.collectTextFragments(node, rec.tag, inherited, false, fragments);
+
+    // Clamp inheritance walks cleanly past zero-view `native-slot` (`host.ts:1057` fix!).
+    const aboveClamp = this.inheritedClampAbove(node);
+    const maxLines =
+      typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
+        ? attrs.numberOfLines | 0
+        : (rec.clampLines ?? aboveClamp.clampLines ?? 0);
+    const ellipsizeRaw =
+      typeof attrs.ellipsizeMode === "string"
+        ? attrs.ellipsizeMode
+        : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
+    const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 3) : 0;
+
+    // Resolve paragraph BiDi direction + Android prefix mark when needed.
+    const fullText = fragments.map((f) => f.text).join("");
+    const declaredDir = normalizeHtmlDir(attrs.dir) ?? inherited.dir;
+    const resolvedDir: "ltr" | "rtl" =
+      declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : (declaredDir ?? "ltr");
+    if (fragments.length > 0 && declaredDir !== undefined) {
+      const prefix = paragraphBidiPrefix(fullText, resolvedDir);
+      if (prefix) {
+        const first = fragments[0]!;
+        fragments[0] = { ...first, text: `${prefix}${first.text}` };
+      }
+    }
+
+    const align = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0;
+    return {
+      alignment: align,
+      maxLines,
+      ellipsize,
+      breakStrategy: 1,
+      includeFontPadding: style.includeFontPadding !== false,
+      hyphenation: 0,
+      adjustsFontSizeToFit: attrs.adjustsFontSizeToFit === true,
+      minimumFontSizePx: typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
+      textAlignVertical: 0,
+      baseWritingDirection: resolvedDir === "rtl" ? 1 : 0,
+      fragments,
+    };
+  }
+
+  private collectTextFragments(
+    node: NativeNode,
+    paragraphTag: number,
+    inherited: TextInheritedStyle,
+    nestedSpan: boolean,
+    out: EncodedTextFragment[],
+  ): void {
+    for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.kind === "text") {
+        if (ch.textValue.length === 0) continue;
+        const txt = nestedSpan && inherited.dir ? wrapInlineBidi(ch.textValue, inherited.dir) : ch.textValue;
+        out.push({
+          text: txt,
+          fontSizeDp: inherited.fontSizeDp,
+          color: inherited.color,
+          fontWeight: inherited.fontWeight,
+          italic: inherited.italic,
+          fontFamily: resolveFontFamilyForText(inherited.fontFamily, txt),
+          letterSpacingDp: inherited.letterSpacingDp,
+          lineHeightDp: inherited.lineHeightDp,
+          allowFontScaling: inherited.allowFontScaling,
+          maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
+          flags: inherited.textFlags,
+          transform: inherited.textTransform,
+          targetTag: paragraphTag,
+          isLink: false,
+        });
+      } else if (isTransparentNode(ch)) {
+        this.collectTextFragments(ch, paragraphTag, inherited, nestedSpan, out);
+      } else if (ch.kind === "element" && ch.name === "native-text") {
+        const attrs = mergeHostProps(ch.peekProps());
+        const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
+        const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
+        const isLink = typeof attrs.href === "string" || typeof attrs.onPress === "function" || ch.listeners.has("press");
+        const startLen = out.length;
+        this.collectTextFragments(ch, paragraphTag, spanInherited, true, out);
+        if (isLink) {
+          for (let k = startLen; k < out.length; k++) {
+            out[k] = { ...out[k]!, isLink: true };
+          }
+        }
+      }
+    }
+  }
+
+  private encodeCommonAndKindProps(
+    rec: NodeRecord,
+    attrs: Readonly<Record<string, unknown>>,
+    style: StyleObject,
+    inherited: TextInheritedStyle,
+    navSpec: ReturnType<typeof normalizeNavSpec>,
+  ): void {
+    const w = this.writer;
+    const tag = rec.tag;
+
+    // Common accessibility & testID props (`data-testid` forwarded cleanly via `mergeHostProps`).
+    if (typeof attrs.testID === "string") {
+      w.beginSetProp(tag, StylePropId.TestId);
+      w.putInt(w.addString(attrs.testID));
+    }
+    if (typeof attrs.accessibilityLabel === "string") {
+      w.beginSetProp(tag, StylePropId.AccessibilityLabel);
+      w.putInt(w.addString(attrs.accessibilityLabel));
+    }
+    if (typeof attrs.accessible === "boolean") {
+      w.beginSetProp(tag, StylePropId.Accessible);
+      w.putInt(attrs.accessible ? 1 : 0);
+    }
+    if (typeof attrs.accessibilityRole === "string") {
+      w.beginSetProp(tag, StylePropId.AccessibilityRole);
+      w.putInt(w.addString(attrs.accessibilityRole));
+    }
+
+    // Navigation binary record (zero `nativeID` URI string encoding!).
+    if (navSpec) {
+      writeNavRecordCommand(w, tag, navSpec);
+      return;
+    }
+
+    // Pressable clickable flag (excluding `navigationTags` so nav controls never steal taps!).
+    const hasPress =
+      !NAV_TAG_NAMES.has(rec.node.name) &&
+      (typeof attrs.onPress === "function" ||
+        typeof attrs.onLongPress === "function" ||
+        rec.node.listeners.has("press") ||
+        rec.node.listeners.has("click"));
+    if (hasPress) {
+      w.beginSetProp(tag, StylePropId.ViewFlags);
+      w.putInt(4); // clickable bit
+    }
+
+    switch (rec.kind) {
+      case Kind.Scroll: {
+        w.beginSetProp(tag, StylePropId.ScrollHorizontal);
+        w.putInt(attrs.horizontal === true ? 1 : 0);
+        w.beginSetProp(tag, StylePropId.ScrollEnabled);
+        w.putInt(attrs.scrollEnabled === false ? 0 : 1);
+        if (typeof attrs.scrollEventThrottle === "number") {
+          w.beginSetProp(tag, StylePropId.ScrollThrottle);
+          w.putInt(attrs.scrollEventThrottle | 0);
+        }
+        break;
+      }
+      case Kind.Input: {
+        const textStr = typeof attrs.value === "string" ? attrs.value : typeof attrs.defaultValue === "string" ? attrs.defaultValue : "";
+        w.beginSetProp(tag, StylePropId.InputTextProp);
+        w.putInt(w.addString(textStr));
+        w.putInt(rec.inputEventCount);
+
+        w.beginSetProp(tag, StylePropId.InputTextStyle);
+        w.putFloat(inherited.fontSizeDp);
+        w.putInt(1);
+        w.putInt(inherited.color);
+        w.putInt(inherited.fontWeight);
+        w.putInt(inherited.italic ? 1 : 0);
+        w.putInt(inherited.fontFamily ? w.addString(inherited.fontFamily) : -1);
+        w.putFloat(inherited.letterSpacingDp);
+        w.putFloat(inherited.lineHeightDp);
+        w.putInt(typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0);
+        w.putInt(inherited.allowFontScaling ? 1 : 0);
+        w.putFloat(inherited.maxFontSizeMultiplier);
+
+        if (typeof attrs.placeholder === "string") {
+          const hasPhColor = typeof attrs.placeholderTextColor === "string" || typeof attrs.placeholderTextColor === "number";
+          w.beginSetProp(tag, StylePropId.InputPlaceholder);
+          w.putInt(w.addString(attrs.placeholder));
+          w.putInt(hasPhColor ? 1 : 0);
+          w.putInt(hasPhColor ? parseColorArgb(attrs.placeholderTextColor as string | number) : 0);
+        }
+        w.beginSetProp(tag, StylePropId.InputBehavior);
+        w.putInt(attrs.secureTextEntry === true ? 1 : 0);
+        w.putInt(attrs.multiline === true ? 1 : 0);
+        w.putInt(attrs.editable === false ? 0 : 1);
+        w.putInt(typeof attrs.maxLength === "number" ? attrs.maxLength | 0 : -1);
+        w.putInt(style.includeFontPadding !== false ? 1 : 0);
+        break;
+      }
+      case Kind.Switch: {
+        w.beginSetProp(tag, StylePropId.SwitchValue);
+        w.putInt(attrs.value === true ? 1 : 0);
+        w.beginSetProp(tag, StylePropId.SwitchEnabled);
+        w.putInt(attrs.disabled === true ? 0 : 1);
+        break;
+      }
+      case Kind.Progress: {
+        w.beginSetProp(tag, StylePropId.SpinnerStyle);
+        w.putInt(attrs.size === "large" ? 1 : 0);
+        w.beginSetProp(tag, StylePropId.SpinnerAnimating);
+        w.putInt(attrs.animating === false ? 0 : 1);
+        if (typeof attrs.color === "string" || typeof attrs.color === "number") {
+          w.beginSetProp(tag, StylePropId.SpinnerColor);
+          w.putInt(1);
+          w.putInt(parseColorArgb(attrs.color));
+        }
+        break;
+      }
+      case Kind.Image: {
+        const src = attrs.source as { uri?: string; width?: number; height?: number; scale?: number } | string | undefined;
+        const uri = typeof src === "string" ? src : typeof src?.uri === "string" ? src.uri : "";
+        const wDp = typeof src === "object" && typeof src?.width === "number" ? src.width : 0;
+        const hDp = typeof src === "object" && typeof src?.height === "number" ? src.height : 0;
+        const scale = typeof src === "object" && typeof src?.scale === "number" ? src.scale : 1;
+        w.beginSetProp(tag, StylePropId.ImageSource);
+        w.putInt(uri.length > 0 ? w.addString(uri) : -1);
+        w.putFloat(wDp);
+        w.putFloat(hDp);
+        w.putFloat(scale);
+        if (typeof attrs.resizeMode === "string" && Object.hasOwn(RESIZE_MODE_CODE, attrs.resizeMode)) {
+          w.beginSetProp(tag, StylePropId.ImageResizeMode);
+          w.putInt(RESIZE_MODE_CODE[attrs.resizeMode]!);
+        }
+        const tint = attrs.tintColor ?? style.tintColor;
+        if (typeof tint === "string" || typeof tint === "number") {
+          w.beginSetProp(tag, StylePropId.ImageTint);
+          w.putInt(1);
+          w.putInt(parseColorArgb(tint));
+        }
+        break;
+      }
+      case Kind.Modal: {
+        const anim = attrs.animationType === "slide" ? 1 : attrs.animationType === "fade" ? 2 : 0;
+        w.beginSetProp(tag, StylePropId.ModalProps);
+        w.putInt(anim);
+        w.putInt(attrs.transparent === true ? 1 : 0);
+        w.putInt(attrs.statusBarTranslucent === true ? 1 : 0);
+        w.putInt(attrs.navigationBarTranslucent === true ? 1 : 0);
+        w.putInt(attrs.hardwareAccelerated === true ? 1 : 0);
+        w.putInt(attrs.visible === false ? 0 : 1);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private handleFor(rec: NodeRecord): DirectHostHandle {
+    if (rec.handle) return rec.handle;
+    const getTag = () =>
+      rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
+    const getRect = () => this.getBoundingClientRect(rec.node);
+    const dispatch = (name: string, args: readonly unknown[]) => {
+      if (rec.kind === Kind.Foreign) this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
+    };
+    const handle: DirectHostHandle = {
+      get tag() {
+        return getTag();
+      },
+      node: rec.node,
+      measure(cb) {
+        const r = getRect();
+        cb(r.x, r.y, r.width, r.height, r.x, r.y);
+      },
+      getBoundingClientRect() {
+        return getRect();
+      },
+      dispatchCommand(name, args = []) {
+        dispatch(name, args);
+      },
+    };
+    rec.handle = handle;
+    return handle;
+  }
+
+  private notifyResizeObservers(visited: Set<NodeRecord>): void {
+    for (const rec of visited) {
+      const listeners = this.resizeListeners.get(rec.node);
+      if (!listeners || listeners.size === 0) continue;
+      const rect = this.ctx.transport.getBoundingClientRect(rec.tag, false);
+      if (!rect) continue;
+      const prev = rec.lastRect;
+      if (prev && prev.x === rect.x && prev.y === rect.y && prev.width === rect.width && prev.height === rect.height) {
+        continue;
+      }
+      rec.lastRect = rect;
+      for (const fn of [...listeners]) fn(rect);
+    }
+  }
+}
+
+function sameIntArray(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export { ValueUnit };

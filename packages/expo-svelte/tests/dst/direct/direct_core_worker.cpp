@@ -118,6 +118,46 @@ int main() {
           static_cast<unsigned>(res.handle.slot),
           res.handle.gen);
       std::fflush(stdout);
+    } else if (cmd == "LOAD_ATOMS") {
+      size_t nOps = 0, nAtoms = 0, nStrs = 0;
+      iss >> nOps;
+      std::vector<int32_t> ops(nOps);
+      for (size_t i = 0; i < nOps; ++i) iss >> ops[i];
+      iss >> nAtoms;
+      std::vector<uint32_t> offsets(nAtoms), lengths(nAtoms), metas(nAtoms);
+      for (size_t i = 0; i < nAtoms; ++i) iss >> offsets[i];
+      for (size_t i = 0; i < nAtoms; ++i) iss >> lengths[i];
+      for (size_t i = 0; i < nAtoms; ++i) iss >> metas[i];
+      iss >> nStrs;
+      std::vector<std::string> strs(nStrs);
+      for (size_t i = 0; i < nStrs; ++i) {
+        std::string tok;
+        iss >> tok;
+        strs[i] = tok == "-" ? std::string() : hexDecode(tok);
+      }
+      const CoreStatus st = core->atomPool().load(
+          ops.data(), static_cast<uint32_t>(ops.size()),
+          offsets.data(), lengths.data(), metas.data(), static_cast<uint32_t>(nAtoms),
+          strs.data(), static_cast<uint32_t>(strs.size()));
+      std::printf("OK %u\n", static_cast<unsigned>(st));
+      std::fflush(stdout);
+    } else if (cmd == "SUBMIT_BATCH") {
+      size_t nCmds = 0;
+      iss >> nCmds;
+      std::vector<int32_t> cmds(nCmds);
+      for (size_t i = 0; i < nCmds; ++i) iss >> cmds[i];
+      size_t nStrs = 0;
+      iss >> nStrs;
+      std::vector<std::string> strs(nStrs);
+      for (size_t i = 0; i < nStrs; ++i) {
+        std::string tok;
+        iss >> tok;
+        strs[i] = tok == "-" ? std::string() : hexDecode(tok);
+      }
+      batch.clear();
+      const CoreStatus st = core->execCommands(
+          cmds.data(), static_cast<uint32_t>(cmds.size()), strs.data(), static_cast<uint32_t>(strs.size()), &batch);
+      printBatchResponse(*core, st, batch);
     } else if (cmd == "EXEC") {
       size_t nCmds = 0;
       iss >> nCmds;
