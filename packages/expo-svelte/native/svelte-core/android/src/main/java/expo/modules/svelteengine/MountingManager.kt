@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ThemedReactContext
+import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.EngineForeign
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineHeader
@@ -40,6 +41,7 @@ import expo.modules.svelteengine.views.EngineView
 import expo.modules.svelteengine.views.InputWarmup
 import expo.modules.svelteengine.views.Frames
 import expo.modules.svelteengine.views.ViewPool
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.roundToInt
 
 private const val OP_CREATE = 1
@@ -92,6 +94,34 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private var native: SvelteEngineNative? = null
   private val pool = ViewPool()
 
+  /** True when launched with Direct Svelte Engine Core active (`LabSwitches.directEngine`). */
+  val isDirectEngine: Boolean get() = lab.directEngine
+
+  /** Direct Engine native->JS event sink wired by [SvelteEngineModule] (zero Fabric EventEmitters). */
+  var onDirectEvent: ((tag: Int, name: String, payloadJson: String) -> Unit)? = null
+
+  /** Kotlin-confirmed deleted/exited Direct slot indices drained by C++ `DirectEngineJsi` on the JS thread. */
+  private val reclaimedDirectSlots = ConcurrentLinkedQueue<Int>()
+  private val heldDirectSlots = HashMap<View, Int>(8)
+
+  @DoNotStrip
+  @Suppress("unused")
+  fun onDirectEvent(tag: Int, name: String, payloadJson: String) {
+    onDirectEvent?.invoke(tag, name, payloadJson)
+  }
+
+  @DoNotStrip
+  @Suppress("unused")
+  fun drainReclaimedDirectSlots(): IntArray {
+    if (reclaimedDirectSlots.isEmpty()) return IntArray(0)
+    val list = ArrayList<Int>(16)
+    while (true) {
+      val s = reclaimedDirectSlots.poll() ?: break
+      list.add(s)
+    }
+    return IntArray(list.size) { list[it] }
+  }
+
   /** Views other libraries own, mounted by React Native's own mounting (SPEC.md, "Foreign views"). */
   val foreign = ForeignViews()
 
@@ -140,6 +170,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   init {
     TextLayouts.init(reactContext.assets)
+    root.onSurfaceSizeChanged = { sid, widthDp, heightDp, density, fontScale, rtl ->
+      if (lab.directEngine && sid > 0) {
+        val json = "{\"widthDp\":$widthDp,\"heightDp\":$heightDp,\"density\":$density,\"fontScale\":$fontScale,\"rtl\":$rtl}"
+        onDirectEvent?.invoke(sid, "surfaceConfig", json)
+      }
+    }
     appContext.registerComponentCallbacks(object : ComponentCallbacks2 {
       override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
@@ -156,7 +192,19 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           EngineInput.discardSpare()
           handler.post { themed?.let { InputWarmup.stock(it, 0L) } }
         }
-        handler.post { TextLayouts.clearCache() }
+        handler.post {
+          TextLayouts.clearCache()
+          if (lab.directEngine && root.surfaceId > 0 && root.width > 0 && root.height > 0) {
+            val dm = reactContext.resources.displayMetrics
+            val d = if (dm.density > 0f) dm.density else 1f
+            val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
+            val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val wDp = root.width / d
+            val hDp = root.height / d
+            val json = "{\"widthDp\":$wDp,\"heightDp\":$hDp,\"density\":$d,\"fontScale\":$fs,\"rtl\":$rtl}"
+            onDirectEvent?.invoke(root.surfaceId, "surfaceConfig", json)
+          }
+        }
       }
 
       @Deprecated("Superseded by onTrimMemory")
@@ -491,9 +539,23 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Views deleted while a screen's exit still showed them come back to the pool after the exit. */
   private val sweepPool = Runnable {
     sweepQueued = false
-    if (pool.sweep()) scheduleSweep()
+    val stillHeld = pool.sweep()
+    flushDetachedDirectSlots()
+    if (stillHeld || heldDirectSlots.isNotEmpty()) scheduleSweep()
   }
   private var sweepQueued = false
+
+  private fun flushDetachedDirectSlots() {
+    if (heldDirectSlots.isEmpty()) return
+    val it = heldDirectSlots.entries.iterator()
+    while (it.hasNext()) {
+      val entry = it.next()
+      if (!entry.key.isAttachedToWindow) {
+        reclaimedDirectSlots.add(entry.value)
+        it.remove()
+      }
+    }
+  }
 
   private fun scheduleSweep() {
     if (sweepQueued) return
@@ -507,7 +569,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       root.dismissStartupChrome()
     }
     if (StartupChrome.isOverlayShowing()) StartupChrome.dismissActivityOverlay()
-    if (pool.hasHeld) pool.sweep()
+    if (pool.hasHeld || heldDirectSlots.isNotEmpty()) {
+      pool.sweep()
+      flushDetachedDirectSlots()
+    }
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
     Trace.beginSection("SvelteEngine.mount")
     val t0 = System.nanoTime()
@@ -515,7 +580,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     var createNs = 0L; var insertNs = 0L; var layoutNs = 0L; var deleteNs = 0L; var textsNs = 0L; var screensNs = 0L
     var create = 0; var update = 0; var layout = 0; var insert = 0; var remove = 0; var delete = 0
     // The surface changes when the Activity is recreated (a font-scale change): touches go to the one that mounts.
-    if (root.surfaceId != surfaceId) root.surfaceId = surfaceId
+    if (root.surfaceId != surfaceId) {
+      root.surfaceId = surfaceId
+      if (lab.directEngine && surfaceId > 0 && root.width > 0 && root.height > 0) {
+        root.reportDirectSurfaceConfig()
+      }
+    }
     val p = scratch
     var i = 0
     try {
@@ -551,7 +621,20 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               deletedNext = (deletedNext + 1) % DELETED_TAGS
               // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
               if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
-              if (pool.release(view)) scheduleSweep()
+              val held = pool.release(view)
+              if (DirectHandle.isDirectTag(tag)) {
+                val slot = DirectHandle.slotOf(tag)
+                if (held || view.isAttachedToWindow) {
+                  heldDirectSlots[view] = slot
+                  scheduleSweep()
+                } else {
+                  reclaimedDirectSlots.add(slot)
+                }
+              } else if (held) {
+                scheduleSweep()
+              }
+            } else if (DirectHandle.isDirectTag(tag)) {
+              reclaimedDirectSlots.add(DirectHandle.slotOf(tag))
             }
             deleteNs += System.nanoTime() - d0
             delete++
@@ -675,7 +758,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     // with the coordinator's mutex held, and `UIManager::reportMount` takes that mutex again (a deadlock, an ANR after 5 s,
     // the landscape layout never applied).
     val mounted = surfaceId
-    handler.post { native?.reportMount(mounted) }
+    if (!lab.directEngine || (native?.foreignCount() ?: 0) > 0) {
+      handler.post { native?.reportMount(mounted) }
+    }
     events.induce()
   }
 

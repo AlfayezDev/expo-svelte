@@ -32,7 +32,7 @@ class SvelteEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SvelteEngine")
 
-    Events("insets", "endVisible", "scrollThreshold", "animFinish")
+    Events("insets", "endVisible", "scrollThreshold", "animFinish", "directEvent")
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
@@ -53,6 +53,7 @@ class SvelteEngineModule : Module() {
         engineExtra = { launch?.takeIf { it.hasExtra("svelteEngine") }?.getBooleanExtra("svelteEngine", true) },
         gesturesExtra = { launch?.getBooleanExtra("svelteGestures", false) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
+        directExtra = { launch?.takeIf { it.hasExtra("svelteDirect") }?.getBooleanExtra("svelteDirect", false) },
       )
       if (!lab.engineEnabled) {
         android.util.Log.i("SvelteEngine", "disabled by intent extra; React Native mounting stays active")
@@ -66,6 +67,17 @@ class SvelteEngineModule : Module() {
       manager.foreign.install(fabric) // the listener list is thread safe; installed before any foreign component can register
       manager.events.install(fabric)
       engine.install(fabric, reanimatedReady == true)
+      manager.onDirectEvent = { tag, name, payload ->
+        sendEvent("directEvent", mapOf("tag" to tag, "name" to name, "payload" to payload))
+      }
+      if (lab.directEngine) {
+        val jsPtr = reactContext.javaScriptContextHolder?.get() ?: 0L
+        if (jsPtr != 0L) {
+          engine.installDirect(jsPtr)
+        } else {
+          android.util.Log.w("SvelteEngine", "directEngine requested but javaScriptContextHolder returned 0")
+        }
+      }
       mountingManager = manager
       native = engine
       manager.keyboard.endVisible = { tag, visible -> sendEvent("endVisible", mapOf("tag" to tag, "visible" to visible)) }

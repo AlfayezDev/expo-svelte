@@ -5,6 +5,7 @@
 #include <chrono>
 #include <vector>
 
+#include "DirectEngineJsi.h"
 #include "SvelteEngineNative.h"
 
 using namespace facebook;
@@ -89,6 +90,40 @@ void SvelteEngineNative::dispatchTouch(
   }
 
   for (Tag target : eventTargets) {
+    if (isDirectTag(target)) {
+      static constexpr const char *kTouchNames[4] = {"touchStart", "touchMove", "touchEnd", "touchCancel"};
+      const char *evName = (type >= 0 && type < 4) ? kTouchNames[type] : "touchCancel";
+      auto mkDynTouch = [&](int i) -> folly::dynamic {
+        return folly::dynamic::object("identifier", id[i])("target", tg[i])(
+            "pageX", static_cast<double>(px[i]))("pageY", static_cast<double>(py[i]))(
+            "locationX", static_cast<double>(lx[i]))("locationY", static_cast<double>(ly[i]))(
+            "timestamp", timestampMs);
+      };
+      folly::dynamic touches = folly::dynamic::array();
+      folly::dynamic changed = folly::dynamic::array();
+      folly::dynamic targetTouches = folly::dynamic::array();
+      for (int i = 0; i < count; ++i) {
+        const bool isChanged = type == kMove || type == kCancel || i == changedIndex;
+        const bool inTouches = type != kCancel && !(type == kEnd && i == changedIndex);
+        if (isChanged) changed.push_back(mkDynTouch(i));
+        if (inTouches) {
+          auto td = mkDynTouch(i);
+          if (tg[i] == target) targetTouches.push_back(td);
+          touches.push_back(std::move(td));
+        }
+      }
+      const int primaryIdx = single ? changedIndex : 0;
+      dispatchDirectEvent(
+          target,
+          evName,
+          folly::dynamic::object("target", target)("timestamp", timestampMs)(
+              "identifier", id[primaryIdx])(
+              "pageX", static_cast<double>(px[primaryIdx]))("pageY", static_cast<double>(py[primaryIdx]))(
+              "locationX", static_cast<double>(lx[primaryIdx]))("locationY", static_cast<double>(ly[primaryIdx]))(
+              "touches", std::move(touches))("changedTouches", std::move(changed))(
+              "targetTouches", std::move(targetTouches)));
+      continue;
+    }
     auto emitter = delegate_->emitterFor(target);
     if (!emitter) {
       __android_log_print(ANDROID_LOG_WARN, kTag, "dispatchTouch: no event emitter for tag %d", target);

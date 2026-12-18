@@ -68,8 +68,17 @@ export interface DirectEngineTransport {
   getBoundingClientRect(tag: number, includeTransform: boolean): DirectRect | null;
   holdMounts?(): void;
   releaseMounts?(): void;
+  dispatchCommand?(tag: number, name: string, args: readonly unknown[]): void;
+  setNativeProps?(tag: number, props: Record<string, unknown>): void;
   setInteractiveState?(tag: number, active: boolean, focus: boolean, focusActive: boolean, disabled: boolean): void;
   onFirstCommit?(surfaceId: number): void;
+}
+
+export interface DirectResolvedAsset {
+  readonly uri?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly scale?: number;
 }
 
 export interface DirectHostContext {
@@ -77,6 +86,7 @@ export interface DirectHostContext {
   readonly scheduler: DirectScheduler;
   readonly transport: DirectEngineTransport;
   readonly foreignAdapter: ForeignSlotAdapter | null;
+  readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
   readonly onError?: (error: unknown) => void;
   readonly allocator: SlotAllocator;
 }

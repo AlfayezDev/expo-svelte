@@ -22,6 +22,7 @@ import { NativeNode } from '../../../src/renderer.ts';
 import {
 	DirectHost,
 	DirectStyleAtomPool,
+	CmdOp,
 	CoreStatus,
 	createHostContext,
 	resolveFontFamilyForText,
@@ -30,7 +31,9 @@ import {
 	type DirectCommitResult,
 	type DirectEngineTransport,
 	type DirectRect,
+	type GlobalDirectEngineJsi,
 } from '../../../src/direct/index.ts';
+import { createDirectRuntime } from '../../../src/fabric-bridge/direct-runtime.ts';
 import {
 	encodeNavSpecToNativeId,
 	normalizeNavSpec,
@@ -510,4 +513,138 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 		}
 	});
+
+	test('Live DirectRuntimeController: fragment root mount, auto-Tier-1 CSS atoms, Pressability touch/click, input onChangeText, surfaceConfig & 0 Fabric calls', async () => {
+		const { cpp: c, kt: k } = ensureWorkers();
+		await c.send('RESET');
+		await k.send('RESET');
+
+		const atomUploads: number[] = [];
+		const queuedBatches: Array<{ cmds: number[]; strings: string[] }> = [];
+		const rects = new Map<number, DirectRect>();
+
+		const jsi: GlobalDirectEngineJsi = {
+			loadStyleAtomPool(ops, offsets, lengths, metaFlags, strings) {
+				atomUploads.push(offsets.length);
+				void ops;
+				void lengths;
+				void metaFlags;
+				void strings;
+				return CoreStatus.Ok;
+			},
+			submitBatch(cmds, strings) {
+				queuedBatches.push({ cmds: Array.from(cmds), strings: [...strings] });
+				return { status: CoreStatus.Ok, reclaimedSlots: [] };
+			},
+			getBoundingClientRect(tag) {
+				return rects.get(tag) ?? { x: 0, y: 0, width: 120, height: 48 };
+			},
+			reclaimSlots() {
+				return CoreStatus.Ok;
+			},
+		};
+
+		const listeners = new Map<string, (ev: { tag?: number; name?: string; payload?: string }) => void>();
+		let pressedCount = 0;
+		let clickedCount = 0;
+		let changedText = '';
+		const sharedCardStyle = { width: 120, height: 48, backgroundColor: '#224466', borderRadius: 12 };
+
+		const runtime = createDirectRuntime({
+			jsi,
+			engineModule: {
+				addListener(eventName, listener) {
+					listeners.set(eventName, listener);
+					return { remove: () => listeners.delete(eventName) };
+				},
+			},
+			readWindowConfig: () => ({ widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false }),
+			subscribeColorScheme: () => () => {},
+		});
+
+		const fragRoot = new NativeNode('fragment');
+		const btn = el('native-pressable', {
+			style: sharedCardStyle,
+			onPress: () => {
+				pressedCount++;
+			},
+		}, [el('native-text', {}, [txt('Tap me')])]);
+		const card2 = el('native-view', { style: sharedCardStyle });
+		const input = el('native-input', {
+			value: 'hi',
+			onChangeText: (t: string) => {
+				changedText = t;
+			},
+		});
+		const clickTarget = el('native-pressable', {
+			style: sharedCardStyle,
+			onPress: () => {
+				clickedCount++;
+			},
+		});
+		appendChild(fragRoot, btn);
+		appendChild(fragRoot, card2);
+		appendChild(fragRoot, input);
+		appendChild(fragRoot, clickTarget);
+
+		runtime.host.startSurface(11, fragRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+
+		expect(runtime.host.atomPool.size).toBe(1);
+		expect(atomUploads.some((n) => n >= 1)).toBe(true);
+
+		const btnTag = runtime.host.tagOf(btn)!;
+		const inputTag = runtime.host.tagOf(input)!;
+		const clickTag = runtime.host.tagOf(clickTarget)!;
+		expect(btnTag).toBeGreaterThan(0);
+		expect(runtime.host.nodeForTag(btnTag)).toBe(btn);
+
+		const emit = listeners.get('directEvent')!;
+		expect(emit).toBeDefined();
+		emit({
+			tag: btnTag,
+			name: 'touchStart',
+			payload: JSON.stringify({ identifier: 1, pageX: 20, pageY: 20, touches: [{ identifier: 1, pageX: 20, pageY: 20 }], changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }], timestamp: 100 }),
+		});
+		emit({
+			tag: btnTag,
+			name: 'touchEnd',
+			payload: JSON.stringify({ identifier: 1, pageX: 20, pageY: 20, touches: [], changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }], timestamp: 140 }),
+		});
+		expect(pressedCount).toBe(1);
+
+		emit({ tag: clickTag, name: 'click', payload: JSON.stringify({ target: clickTag }) });
+		expect(clickedCount).toBe(1);
+
+		emit({ tag: inputTag, name: 'change', payload: JSON.stringify({ text: 'hello direct', eventCount: 3 }) });
+		expect(changedText).toBe('hello direct');
+
+		const batchesBeforeResize = queuedBatches.length;
+		emit({ tag: 11, name: 'surfaceConfig', payload: JSON.stringify({ widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1.1, rtl: true }) });
+		expect(queuedBatches.length).toBeGreaterThan(batchesBeforeResize);
+
+		// Regression guard: Android ScrollView hosts strictly ONE direct child (implicit Kind.View content container).
+		const multiScroll = el('native-scroll', { contentContainerStyle: { padding: 12 } }, [
+			el('native-text', {}, [txt('Item 1')]),
+			el('native-text', {}, [txt('Item 2')]),
+			el('native-text', {}, [txt('Item 3')]),
+		]);
+		appendChild(fragRoot, multiScroll);
+		runtime.host.onInvalidate(fragRoot, 'children');
+		runtime.host.flushSurface(11);
+		const scrollTag = runtime.host.tagOf(multiScroll)!;
+		expect(scrollTag).toBeGreaterThan(0);
+		// Verify the latest batch sets strictly 1 child on `scrollTag` (`CmdOp.SetChildren == 4`).
+		const lastCmds = queuedBatches[queuedBatches.length - 1]!.cmds;
+		let scrollChildCount = -1;
+		for (let i = 0; i + 2 < lastCmds.length; i++) {
+			if (lastCmds[i] === CmdOp.SetChildren && lastCmds[i + 1] === scrollTag) {
+				scrollChildCount = lastCmds[i + 2]!;
+			}
+		}
+		expect(scrollChildCount).toBe(1);
+
+		runtime.host.stopSurface(11);
+		runtime.dispose();
+		expect(runtime.stats().foreignSlots).toBe(0);
+	}, 30_000);
 });

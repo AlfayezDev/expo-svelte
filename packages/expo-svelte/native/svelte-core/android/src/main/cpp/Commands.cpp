@@ -1,6 +1,7 @@
 #include <react/renderer/components/scrollview/ScrollViewState.h>
 #include <react/renderer/core/ConcreteState.h>
 
+#include "DirectEngineJsi.h"
 #include "SvelteEngineNative.h"
 
 using namespace facebook;
@@ -13,6 +14,10 @@ namespace expo::svelteengine {
 // measure/measureInWindow of descendants stay correct while the list is scrolled. The Java StateWrapper is not needed:
 // the delegate keeps the C++ State of every ScrollView it mounted and ConcreteState::updateState is thread-safe.
 void SvelteEngineNative::updateScrollState(jint tag, jfloat offsetX, jfloat offsetY) {
+  if (isDirectTag(tag)) {
+    updateDirectScrollOffset(tag, offsetX, offsetY);
+    return;
+  }
   auto state = delegate_->scrollStateFor(tag);
   if (!state) {
     return;

@@ -12,3 +12,13 @@
 # EventBeat.kt finds the batch listeners of React Native's Fabric event dispatcher by the name of a private field. R8 renames it (`h0`), the lookup fails, and layout events
 # then arrive a frame late (a warning in the log, no crash). The class keeps its name too, so the warning and a later look at the dispatcher read the real one.
 -keepclassmembers class com.facebook.react.uimanager.events.FabricEventDispatcher { java.util.concurrent.CopyOnWriteArrayList postEventDispatchListeners; }
+
+# Direct Svelte Engine JNI entry points called from C++20 `DirectEngineJsi.cpp` by class & method name.
+-keep class expo.modules.svelteengine.TextLayouts {
+  public static float[] measureDirect(...);
+}
+-keep class expo.modules.svelteengine.MountingManager {
+  public void onTransaction(int, int[], java.lang.String[], java.lang.Object[]);
+  public void onDirectEvent(int, java.lang.String, java.lang.String);
+  public int[] drainReclaimedDirectSlots();
+}

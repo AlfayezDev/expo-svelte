@@ -176,6 +176,10 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     notifyDirectSurfaceConfig(width, height)
   }
 
+  internal fun reportDirectSurfaceConfig() {
+    notifyDirectSurfaceConfig(width, height)
+  }
+
   private fun notifyDirectSurfaceConfig(wPx: Int, hPx: Int) {
     val cb = onSurfaceSizeChanged ?: return
     if (surfaceId == 0 || wPx <= 0 || hPx <= 0) return

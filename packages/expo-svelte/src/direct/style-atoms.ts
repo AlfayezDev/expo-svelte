@@ -467,6 +467,10 @@ export class DirectStyleAtomPool {
   private atoms: BakedAtom[] = [];
   private frozenStyles: Readonly<Record<string, unknown>>[] = [];
 
+  get size(): number {
+    return this.atoms.length;
+  }
+
   /** Bakes one static merged style object into an immutable Tier-1 atom ID. */
   bake(mergedStyle: StyleObject): BakedAtom {
     if (this.atoms.length >= MAX_ATOMS_IN_POOL) {

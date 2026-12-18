@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "DirectEngineJsi.h"
 #include "InputEvents.h"
 #include "PropsEncoderNavRecords.h"
 
@@ -18,6 +19,10 @@ namespace {
 
 // Dispatches `topXxx` on the emitter of [tag]; the host maps it to the `onXxx` attribute.
 void dispatch(jint tag, const char *name, folly::dynamic payload) {
+  if (isDirectTag(tag)) {
+    dispatchDirectEvent(tag, name, payload);
+    return;
+  }
   auto emitter = emitterForTag(tag);
   if (!emitter) return;
   emitter->dispatchEvent(std::string(name), std::move(payload));

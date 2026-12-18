@@ -4,3 +4,4 @@
 export * from "./foreign-slot-adapter.ts";
 export * from "./reanimated-direct.ts";
 export * from "./navigation-ios-id.ts";
+export * from "./direct-runtime.ts";

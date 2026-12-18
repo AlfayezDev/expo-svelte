@@ -15,6 +15,9 @@ class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: Moun
 
   external fun install(fabricUIManager: FabricUIManager, reanimatedReady: Boolean)
 
+  /** Installs Direct Svelte Engine Core (`globalThis.__svelteDirectEngine`) onto Hermes's JSI runtime (JS thread). */
+  external fun installDirect(jsContextPtr: Long)
+
   /**
    * All active pointers of one gesture; per-pointer arrays are read up to [count]. type: 0 start, 1 move, 2 end,
    * 3 cancel. [changedIndex] is the pressed/lifted pointer for start/end (-1 otherwise). [targets] are the tags fixed

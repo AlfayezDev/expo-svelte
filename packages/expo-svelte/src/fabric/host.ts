@@ -142,6 +142,7 @@ import renderer, { InstantAnimation, NativeNode, resolveSourceObject, setAnimati
 import { applyInlineStyle, effectiveStyle, parseOrigin, transformOps, transformRect, type Rect } from "./dom-style.ts";
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
+import { maybeInstallDirectRuntime, type DirectEngineModuleLike, type DirectRuntimeController } from "../fabric-bridge/direct-runtime.ts";
 
 type FabricNode = object;
 type Binding = {
@@ -656,6 +657,7 @@ function registerForeign(viewName: string): void {
   if (engineInstalled) engineModule?.registerForeign?.(viewName);
 }
 let engineTried = false;
+let directRuntime: DirectRuntimeController | null = null;
 const stats = { flushes: 0, lastFlushMs: 0, lastCreated: 0, lastCloned: 0, lastCompleted: 0, payloadMs: 0, createMs: 0, appendMs: 0, completeMs: 0 };
 /** When `globalThis.__svelteFabricProfile` is set, each flush also records time spent in payload building and in each binding call. */
 const profiling = () => (globalThis as { __svelteFabricProfile?: boolean }).__svelteFabricProfile === true;
@@ -721,7 +723,7 @@ export function navigationAdopted(adoption: Adoption | undefined): void {
 }
 /** Whether the host's window went away because the user left (Back, a swipe from Recents) and not because it is being recreated: Android's `Activity.isFinishing`. */
 export function hostFinishing(): boolean { return engineModule?.finishing?.() === true; }
-export function fabricStats() { return { ...stats, waiting: waiting.length, engineInstalled, animationLoaded: animation !== null, gesturesLoaded: gestures !== null, gestures: gestures?.stats() ?? null }; }
+export function fabricStats() { return { ...stats, waiting: waiting.length, engineInstalled, directEngine: directRuntime !== null, direct: directRuntime?.stats() ?? null, animationLoaded: animation !== null, gesturesLoaded: gestures !== null, gestures: gestures?.stats() ?? null }; }
 /**
  * Spike instrumentation: the cost of the Fabric binding itself, per call, measured without Svelte.
  * Nodes created here are never committed; they are released when garbage collected.
@@ -756,7 +758,7 @@ export function microbench(count = 900): Record<string, number> | null {
   result.count = count;
   return result;
 }
-(globalThis as { __svelteFabric?: { stats: typeof fabricStats; microbench: typeof microbench; engine: boolean } }).__svelteFabric = { stats: fabricStats, microbench, engine: false };
+(globalThis as { __svelteFabric?: { stats: typeof fabricStats; microbench: typeof microbench; engine: boolean; directEngine?: boolean } }).__svelteFabric = { stats: fabricStats, microbench, engine: false, directEngine: false };
 
 function allocateTag(): number {
   const tag = nextTag;
@@ -2358,6 +2360,10 @@ let flushing = false;
 let layoutPending = false;
 /** Commits every pending change in one Fabric transaction per root. */
 export function flush(): void {
+  if (directRuntime) {
+    directRuntime.flush();
+    return;
+  }
   if (flushing) return;
   flushScheduled = false;
   if (!binding || dirty.size === 0) return;
@@ -2938,6 +2944,39 @@ let bootLogged = false;
 
 /** Mounts a Svelte component as the content of a Fabric surface and returns the component's exports. */
 export function startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown> {
+  const hasDirectGlobal = typeof (globalThis as { __svelteDirectEngine?: unknown }).__svelteDirectEngine === "object" && (globalThis as { __svelteDirectEngine?: unknown }).__svelteDirectEngine !== null;
+  if (!binding && !hasDirectGlobal) throw new Error("nativeFabricUIManager is not installed; the Fabric host needs the new architecture");
+  if (!engineTried) {
+    engineTried = true;
+    const engine = probeEngine() as { install: (reanimatedReady: boolean) => boolean; dispatchCommand?: (tag: number, name: string, args: unknown[]) => void } | null;
+    reanimatedAtInstall = typeof (globalThis as { __reanimatedModuleProxy?: unknown }).__reanimatedModuleProxy !== "undefined";
+    engineInstalled = engine ? engine.install(reanimatedAtInstall) : false;
+    engineModule = engine as typeof engineModule;
+    directRuntime = (engineInstalled || hasDirectGlobal)
+      ? maybeInstallDirectRuntime(engineModule as DirectEngineModuleLike | null, { resolveAssetSource })
+      : null;
+    setEngineAnimatorHost(engineInstalled ? engineModule : null);
+    setMountBooster(engineInstalled && engineModule?.boostMount ? () => { engineModule?.boostMount?.(); } : null);
+    // Now, when Reanimated is already loaded (a load that came before the engine did); at the load otherwise, whoever makes it.
+    onReanimatedLoaded(announceReanimated);
+    const published = (globalThis as { __svelteFabric?: { engine: boolean; directEngine?: boolean } }).__svelteFabric;
+    if (published) {
+      published.engine = engineInstalled;
+      published.directEngine = directRuntime !== null;
+    }
+  }
+  if (directRuntime) {
+    const instance = directRuntime.startSurface(rootTag, App, props);
+    if (!bootLogged) {
+      bootLogged = true;
+      mark("first commit");
+      console.log(`[Svelte boot] ${bootSummary()} (directEngine=true)`);
+      onFirstCommit();
+      setTimeout(runBootTasks, 0);
+    }
+    requireOptionalNativeModule<{ hide: () => void }>("ExpoSplashScreen")?.hide();
+    return instance;
+  }
   if (!binding) throw new Error("nativeFabricUIManager is not installed; the Fabric host needs the new architecture");
   if (!handlerRegistered) { binding.registerEventHandler(dispatchEvent); handlerRegistered = true; }
   setInvalidationSink(onInvalidate);
@@ -2945,19 +2984,6 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
   setUnlinkSink(onUnlink);
   setAnimationDriver(animationDriver);
   setRefSink(earlyRef);
-  if (!engineTried) {
-    engineTried = true;
-    const engine = probeEngine() as { install: (reanimatedReady: boolean) => boolean; dispatchCommand?: (tag: number, name: string, args: unknown[]) => void } | null;
-    reanimatedAtInstall = typeof (globalThis as { __reanimatedModuleProxy?: unknown }).__reanimatedModuleProxy !== "undefined";
-    engineInstalled = engine ? engine.install(reanimatedAtInstall) : false;
-    engineModule = engine as typeof engineModule;
-    setEngineAnimatorHost(engineInstalled ? engineModule : null);
-    setMountBooster(engineInstalled && engineModule?.boostMount ? () => { engineModule?.boostMount?.(); } : null);
-    // Now, when Reanimated is already loaded (a load that came before the engine did); at the load otherwise, whoever makes it.
-    onReanimatedLoaded(announceReanimated);
-    const published = (globalThis as { __svelteFabric?: { engine: boolean } }).__svelteFabric;
-    if (published) published.engine = engineInstalled;
-  }
   const node = new NativeNode("fragment");
   node.surfaceRoot = true;
   const root: Root = { rootTag, node, instance: null };
@@ -2996,6 +3022,10 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
  * Used by `expo-svelte/react` in `resetAfterCommit` so shadow nodes exist before React layout effects and refs (e.g. Reanimated `useAnimatedRef`) run.
  */
 export function flushHostNode(node: NativeNode): void {
+  if (directRuntime) {
+    directRuntime.flush();
+    return;
+  }
   if (flushing || !binding) return;
   let top = node;
   while (top.parent) top = top.parent;
@@ -3028,6 +3058,10 @@ export function hostHandleFor(node: NativeNode): HostHandle {
 }
 
 export function stopSurface(rootTag: number): void {
+  if (directRuntime) {
+    directRuntime.stopSurface(rootTag);
+    return;
+  }
   const root = roots.get(rootTag);
   if (!root || !binding) return;
   if (root.instance) void unmount(root.instance);

@@ -16,6 +16,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.common.assets.ReactFontManager as CommonReactFontManager
 import com.facebook.react.views.text.ReactFontManager
 import java.lang.reflect.Method
@@ -33,6 +34,7 @@ class BuiltText(val layout: Layout, val verticalOffset: Float)
  * attributes in the same order, `includeFontPadding`, break strategy, hyphenation, justification and alignment rules,
  * so the draw matches what Yoga measured through that class.
  */
+@DoNotStrip
 object TextLayouts {
   private class FontSnapshot(
     val assets: AssetManager?,
@@ -456,6 +458,100 @@ object TextLayouts {
     }
     store(probe.snapshot(), built)
     return built
+  }
+
+  /**
+   * Thread-safe JNI entry called by C++20 `DirectEngineCore`'s `AndroidHostMeasurer` on the JS thread.
+   * Builds and caches the exact `StaticLayout` via [build] so `EngineText.rebuild()` hits the same
+   * cached [BuiltText] on draw (zero duplicate StaticLayout construction, 100% measure == draw parity).
+   * Returns `[measuredWidthDp, measuredHeightDp]`.
+   */
+  @DoNotStrip
+  @JvmStatic
+  fun measureDirect(
+    texts: Array<String>,
+    fontSizesPx: FloatArray,
+    colors: IntArray,
+    weights: IntArray,
+    italics: BooleanArray,
+    families: Array<String?>,
+    letterSpacingsPx: FloatArray,
+    lineHeightsPx: FloatArray,
+    flags: IntArray,
+    transforms: IntArray,
+    align: Int,
+    maxLines: Int,
+    ellipsize: Int,
+    breakStrategy: Int,
+    includeFontPadding: Boolean,
+    hyphenation: Int,
+    fit: Boolean,
+    minFontSizePx: Float,
+    vAlign: Int,
+    rtl: Boolean,
+    widthPx: Float,
+    widthMode: Int,
+    heightPx: Float,
+    heightMode: Int,
+    density: Float,
+  ): FloatArray {
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val count = texts.size
+    if (count == 0) return floatArrayOf(0f, 0f)
+
+    val spec = TextSpec()
+    spec.align = align
+    spec.maxLines = maxLines
+    spec.ellipsize = ellipsize
+    spec.breakStrategy = breakStrategy
+    spec.includeFontPadding = includeFontPadding
+    spec.hyphenation = hyphenation
+    spec.fit = fit
+    spec.minFontSize = minFontSizePx
+    spec.vAlign = vAlign
+    spec.rtl = rtl
+    val frags = ArrayList<Fragment>(count)
+    for (i in 0 until count) {
+      val f = Fragment(
+        text = texts[i],
+        size = fontSizesPx[i],
+        color = colors[i],
+        weight = weights[i],
+        italic = italics[i],
+        family = families[i],
+        letterSpacing = letterSpacingsPx[i],
+        lineHeight = lineHeightsPx[i],
+      )
+      f.flags = flags[i]
+      f.transform = transforms[i]
+      frags.add(f)
+    }
+    spec.fragments = frags
+
+    // MeasureMode: 0 = Undefined, 1 = Exactly, 2 = AtMost
+    val constrainedWidth = widthMode != 0 && widthPx.isFinite() && widthPx > 0f
+    val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
+    val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
+
+    val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return floatArrayOf(0f, 0f)
+    val layout = built.layout
+    var maxLineW = 0f
+    for (l in 0 until layout.lineCount) {
+      val lw = layout.getLineWidth(l)
+      if (lw > maxLineW) maxLineW = lw
+    }
+    val measuredW = when (widthMode) {
+      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else ceil(maxLineW)
+      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(ceil(maxLineW), widthPx) else ceil(maxLineW)
+      else -> ceil(maxLineW)
+    }
+    val rawH = layout.height.toFloat()
+    val measuredH = when (heightMode) {
+      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
+      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
+      else -> rawH
+    }
+    return floatArrayOf(measuredW / safeDensity, measuredH / safeDensity)
   }
 
   /** Drops every cached layout (memory pressure or configuration change). */

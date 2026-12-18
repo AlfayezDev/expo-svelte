@@ -30,6 +30,7 @@ import {
 import {
   CoreStatus,
   Kind,
+  MAX_ATOMS_IN_POOL,
   StylePropId,
   ValueUnit,
   type KindValue,
@@ -37,10 +38,19 @@ import {
 
 export interface DirectHostHandle {
   readonly tag: number;
+  readonly _nativeTag: number;
+  readonly __nativeTag: number;
   readonly node: NativeNode;
   measure(cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
+  measureInWindow(cb: (x: number, y: number, w: number, h: number) => void): void;
   getBoundingClientRect(): DirectRect;
+  unstable_getBoundingClientRect(): DirectRect;
   dispatchCommand(name: string, args?: readonly unknown[]): void;
+  scrollTo(options?: { x?: number; y?: number; animated?: boolean } | number, deprecatedY?: number, deprecatedAnimated?: boolean): void;
+  scrollToEnd(options?: { animated?: boolean }): void;
+  focus(): void;
+  blur(): void;
+  setNativeProps(props: Record<string, unknown>): void;
 }
 
 export type DirectResizeListener = (rect: DirectRect) => void;
@@ -88,13 +98,23 @@ interface NodeRecord {
   clampMode: string | undefined;
   // Implicit text runs owned by this container when bare text children appear inside a view.
   implicitRunTags: Array<{ slot: number; gen: number; tag: number; committed: boolean }>;
+  // Implicit single `Kind.View` content container owned by `Kind.Scroll` (`ScrollView` can host only 1 direct child on Android).
+  scrollContent: {
+    slot: number;
+    gen: number;
+    tag: number;
+    committed: boolean;
+    prevStyle: StyleObject | null;
+    prevChildTags: number[];
+  } | null;
   // Foreign view metadata (only set when `kind === Kind.Foreign`).
   foreignViewName: string | null;
   foreignMounted: boolean;
   // Input echo tracking (`nativeInputEcho`).
   inputEventCount: number;
   inputLastText: string | undefined;
-  // Last ref callback invoked so unmount passes `null`.
+  // Last ref prop observed (`fn` or `{ current }`) so unchanged object refs do not churn on re-render.
+  activeRefRaw: unknown;
   activeRef: ((handle: DirectHostHandle | null) => void) | null;
   handle: DirectHostHandle | null;
   // Last observed layout rect for `ResizeObserver`.
@@ -221,11 +241,13 @@ export class DirectHost {
   private readonly nodeMap = new WeakMap<NativeNode, NodeRecord>();
   private readonly recordByTag = new Map<number, NodeRecord>();
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
+  private readonly autoAtomByStyleRef = new WeakMap<StyleObject, number>();
 
   private txSeq = 1;
   private flushScheduled = false;
   private colorScheme: "light" | "dark" = "light";
   private atomPoolUploaded = false;
+  private atomPoolDirty = false;
 
   constructor(ctx: DirectHostContext) {
     this.ctx = ctx;
@@ -243,6 +265,7 @@ export class DirectHost {
         throw new Error(`DirectHost.syncAtomPool failed with CoreStatus=${st}`);
       }
       this.atomPoolUploaded = true;
+      this.atomPoolDirty = false;
     }
   }
 
@@ -321,6 +344,7 @@ export class DirectHost {
       if (rec.activeRef) {
         const fn = rec.activeRef;
         rec.activeRef = null;
+        rec.activeRefRaw = null;
         fn(null);
       }
       if (rec.foreignMounted) {
@@ -331,6 +355,10 @@ export class DirectHost {
         this.ctx.allocator.release(run.slot, !run.committed);
       }
       rec.implicitRunTags.length = 0;
+      if (rec.scrollContent) {
+        this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
+        rec.scrollContent = null;
+      }
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
       this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
@@ -419,27 +447,41 @@ export class DirectHost {
     const rec = this.recordByTag.get(tag);
     if (!rec) return false;
     const node = rec.node;
-    if (rec.kind === Kind.Input && eventName === "change") {
+    const stripped = eventName.startsWith("on") && eventName.length > 2 ? eventName.slice(2) : eventName;
+    const lower = stripped.charAt(0).toLowerCase() + stripped.slice(1);
+    const onPropName = `on${stripped.charAt(0).toUpperCase()}${stripped.slice(1)}`;
+    const isChange = lower === "change";
+    if (rec.kind === Kind.Input && isChange) {
       if (typeof payload.eventCount === "number") rec.inputEventCount = payload.eventCount | 0;
       if (typeof payload.text === "string") rec.inputLastText = payload.text;
     }
     const eventObj = { nativeEvent: payload, target: node, currentTarget: node };
-    const propHandler = node.getProp(eventName);
-    if (typeof propHandler === "function") {
-      (propHandler as (e: unknown) => void)(eventObj);
-      return true;
-    }
-    const stripped = eventName.startsWith("on") ? eventName.slice(2) : eventName;
-    const lower = stripped.charAt(0).toLowerCase() + stripped.slice(1);
-    if (node.listeners.has(lower)) {
+    const attrs = mergeHostProps(node.peekProps());
+    let handled = false;
+    const directProp = attrs[eventName] ?? attrs[onPropName] ?? node.getProp(eventName) ?? node.getProp(onPropName);
+    if (typeof directProp === "function") {
+      (directProp as (e: unknown) => void)(eventObj);
+      handled = true;
+    } else if (node.listeners.has(lower)) {
       node.dispatcher(lower)(eventObj);
-      return true;
-    }
-    if (node.listeners.has(stripped)) {
+      handled = true;
+    } else if (node.listeners.has(stripped)) {
       node.dispatcher(stripped)(eventObj);
-      return true;
+      handled = true;
     }
-    return false;
+    if (isChange) {
+      const changeText = attrs.onChangeText ?? node.getProp("onChangeText");
+      if (typeof changeText === "function" && typeof payload.text === "string") {
+        (changeText as (t: string) => void)(payload.text);
+        handled = true;
+      }
+      const valueChange = attrs.onValueChange ?? node.getProp("onValueChange");
+      if (typeof valueChange === "function" && typeof payload.value === "boolean") {
+        (valueChange as (v: boolean) => void)(payload.value);
+        handled = true;
+      }
+    }
+    return handled;
   }
 
   /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
@@ -471,6 +513,29 @@ export class DirectHost {
   /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
   tagOf(node: NativeNode): number | null {
     return this.nodeMap.get(node)?.tag ?? null;
+  }
+
+  /** Resolves a live Direct tag back to its Svelte `NativeNode`, or `null` if unmounted. */
+  nodeForTag(tag: number): NativeNode | null {
+    return this.recordByTag.get(tag)?.node ?? null;
+  }
+
+  /** Returns true while `node` is attached under an active Direct surface root. */
+  isLiveNode(node: NativeNode): boolean {
+    return this.findSurfaceForNode(node) !== null;
+  }
+
+  /** Updates a Modal's detached Yoga root size in dp (sent from Android `EngineModal` via Direct event). */
+  setModalSize(tag: number, widthDp: number, heightDp: number): void {
+    const rec = this.recordByTag.get(tag);
+    if (!rec || rec.kind !== Kind.Modal) return;
+    const surf = this.surfaces.get(rec.surfaceId);
+    if (!surf) return;
+    this.writer.reset();
+    this.writer.setModalSize(tag, widthDp, heightDp);
+    this.ctx.transport.submitBatch(this.writer.snapshot());
+    surf.dirty = true;
+    this.scheduleFlush();
   }
 
   /** Flushes all dirty surfaces synchronously. */
@@ -513,6 +578,11 @@ export class DirectHost {
       this.writer.setChildren(surfaceId, []);
     }
 
+    // Upload any newly auto-baked Tier-1 CSS atoms before submitting the command batch referencing them.
+    if (this.atomPoolDirty && this.ctx.transport.loadStyleAtomPool) {
+      this.syncAtomPool();
+    }
+
     // Delete any previously live records on this surface that are no longer reachable from `rootNode`.
     const deleted: NodeRecord[] = [];
     for (const rec of surf.nodes) {
@@ -522,6 +592,7 @@ export class DirectHost {
       if (rec.activeRef) {
         const fn = rec.activeRef;
         rec.activeRef = null;
+        rec.activeRefRaw = null;
         fn(null);
       }
       if (rec.foreignMounted) {
@@ -533,6 +604,11 @@ export class DirectHost {
         this.ctx.allocator.release(run.slot, !run.committed);
       }
       rec.implicitRunTags.length = 0;
+      if (rec.scrollContent) {
+        this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
+        this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
+        rec.scrollContent = null;
+      }
       this.writer.deleteNode(rec.tag, rec.gen);
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
@@ -557,6 +633,10 @@ export class DirectHost {
       for (const run of rec.implicitRunTags) {
         run.committed = true;
         this.ctx.allocator.markLive(run.slot);
+      }
+      if (rec.scrollContent) {
+        rec.scrollContent.committed = true;
+        this.ctx.allocator.markLive(rec.scrollContent.slot);
       }
     }
 
@@ -648,9 +728,10 @@ export class DirectHost {
     inherited: TextInheritedStyle,
     visited: Set<NodeRecord>,
   ): NodeRecord | null {
-    if (node.kind !== "element") return null;
+    const isFragmentSurfaceRoot = node === surf.rootNode && node.kind === "fragment";
+    if (node.kind !== "element" && !isFragmentSurfaceRoot) return null;
     let rec = this.nodeMap.get(node);
-    const kind = resolveKindForElement(node);
+    const kind = isFragmentSurfaceRoot ? Kind.View : resolveKindForElement(node);
 
     if (!rec) {
       const h = this.ctx.allocator.allocate(surf.surfaceId, kind);
@@ -672,10 +753,12 @@ export class DirectHost {
         clampLines: undefined,
         clampMode: undefined,
         implicitRunTags: [],
+        scrollContent: null,
         foreignViewName: null,
         foreignMounted: false,
         inputEventCount: 0,
         inputLastText: undefined,
+        activeRefRaw: null,
         activeRef: null,
         handle: null,
         lastRect: null,
@@ -689,12 +772,41 @@ export class DirectHost {
     visited.add(rec);
 
     // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides).
-    const attrs = mergeHostProps(node.peekProps());
-    const navSpec = normalizeNavSpec(node.name, attrs);
+    const attrs = isFragmentSurfaceRoot ? {} : mergeHostProps(node.peekProps());
+    const navSpec = isFragmentSurfaceRoot ? null : normalizeNavSpec(node.name, attrs);
     const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
-    const atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
+    let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
+    // Automatic Tier-1 CSS atom promotion for repeated static Tailwind class objects (`Variant.staticStyle`):
+    // when a pure static object (`>= 2` props) has no inline override or navBox, bake once into `atomPool`
+    // so repeated list rows/cards emit a single 3-int `CMD_APPLY_ATOM` instead of 30+ `CMD_SET_PROP` ops.
+    if (
+      atomId === null &&
+      this.ctx.transport.loadStyleAtomPool !== undefined &&
+      !isFragmentSurfaceRoot &&
+      navBox === null &&
+      !node.dom?.inline &&
+      attrs.style !== null &&
+      typeof attrs.style === "object" &&
+      !Array.isArray(attrs.style)
+    ) {
+      const staticObj = attrs.style as StyleObject;
+      const cachedId = this.autoAtomByStyleRef.get(staticObj);
+      if (cachedId !== undefined) {
+        atomId = cachedId;
+      } else if (this.atomPool.size < MAX_ATOMS_IN_POOL) {
+        const keyCount = Object.keys(staticObj).length;
+        if (keyCount >= 2 && keyCount <= 32) {
+          const baked = this.atomPool.bake(staticObj);
+          this.autoAtomByStyleRef.set(staticObj, baked.atomId);
+          this.atomPoolDirty = true;
+          atomId = baked.atomId;
+        }
+      }
+    }
     const atomStyle = atomId !== null ? this.atomPool.decodeAtom(atomId) : undefined;
-    const style = flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
+    const style = isFragmentSurfaceRoot
+      ? { flex: 1, width: "100%", height: "100%" }
+      : flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
 
     // AndroidProgressBar intrinsic default dimensions (Invariant 13).
     if (rec.kind === Kind.Progress) {
@@ -706,6 +818,11 @@ export class DirectHost {
     // Single-line input strips `lineHeight` to match Android single-line centering (Invariant 6).
     if (rec.kind === Kind.Input && attrs.multiline !== true) {
       delete style.lineHeight;
+    }
+
+    // Horizontal ScrollView lays out along the row axis in Yoga unless explicitly overridden.
+    if (rec.kind === Kind.Scroll && attrs.horizontal === true && style.flexDirection === undefined) {
+      style.flexDirection = "row";
     }
 
     const { sideMeta } = analyzeStyleMeta(style);
@@ -725,10 +842,19 @@ export class DirectHost {
       rec.propsDirty = false;
     }
 
-    // Handle ref callback (`earlyRef` invariant).
-    const nextRef = typeof attrs.ref === "function" ? (attrs.ref as (h: DirectHostHandle | null) => void) : null;
-    if (nextRef !== rec.activeRef) {
+    // Handle ref callback or `{ current }` ref object (`earlyRef` invariant).
+    const rawRef = attrs.ref ?? null;
+    if (rawRef !== rec.activeRefRaw) {
       if (rec.activeRef) rec.activeRef(null);
+      rec.activeRefRaw = rawRef;
+      const nextRef: ((h: DirectHostHandle | null) => void) | null =
+        typeof rawRef === "function"
+          ? (rawRef as (h: DirectHostHandle | null) => void)
+          : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
+            ? (h: DirectHostHandle | null) => {
+                (rawRef as { current: DirectHostHandle | null }).current = h;
+              }
+            : null;
       rec.activeRef = nextRef;
       if (nextRef) nextRef(this.handleFor(rec));
     }
@@ -771,6 +897,35 @@ export class DirectHost {
     // Container reconciliation: flatten transparent wrappers (`native-slot`, `fragment`, `comment`)
     // AND wrap contiguous bare text nodes into implicit `Kind.Text` runs (`buildRun` invariant!).
     const childTags = this.reconcileContainerChildren(surf, rec, node, nextInherited, visited);
+    if (rec.kind === Kind.Scroll) {
+      // Android `ScrollView` / `HorizontalScrollView` can host strictly ONE direct child (`RCTScrollContentView`).
+      let sc = rec.scrollContent;
+      const scCreated = sc === null;
+      if (!sc) {
+        const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.View);
+        sc = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false, prevStyle: null, prevChildTags: [] };
+        rec.scrollContent = sc;
+        this.writer.createNode(surf.surfaceId, sc.tag, sc.gen, Kind.View);
+      }
+      const contentStyle = flattenStyle([
+        attrs.horizontal === true ? { flexDirection: "row" } : null,
+        attrs.contentContainerStyle,
+      ]);
+      if (scCreated || rec.propsDirty || !sc.committed || !sameStyleShallow(sc.prevStyle, contentStyle)) {
+        encodeStyleDiff(this.writer, sc.tag, sc.prevStyle, contentStyle, null, null);
+        sc.prevStyle = contentStyle;
+      }
+      if (scCreated || rec.childrenDirty || !sc.committed || !sameIntArray(sc.prevChildTags, childTags)) {
+        this.writer.setChildren(sc.tag, childTags);
+        sc.prevChildTags = childTags;
+      }
+      if (scCreated || !rec.committedOnCore || rec.prevChildTags.length !== 1 || rec.prevChildTags[0] !== sc.tag) {
+        this.writer.setChildren(rec.tag, [sc.tag]);
+        rec.prevChildTags = [sc.tag];
+      }
+      rec.childrenDirty = false;
+      return rec;
+    }
     if (rec.childrenDirty || !rec.committedOnCore || !sameIntArray(rec.prevChildTags, childTags)) {
       this.writer.setChildren(rec.tag, childTags);
       rec.prevChildTags = childTags;
@@ -1126,11 +1281,15 @@ export class DirectHost {
         break;
       }
       case Kind.Image: {
-        const src = attrs.source as { uri?: string; width?: number; height?: number; scale?: number } | string | undefined;
-        const uri = typeof src === "string" ? src : typeof src?.uri === "string" ? src.uri : "";
-        const wDp = typeof src === "object" && typeof src?.width === "number" ? src.width : 0;
-        const hDp = typeof src === "object" && typeof src?.height === "number" ? src.height : 0;
-        const scale = typeof src === "object" && typeof src?.scale === "number" ? src.scale : 1;
+        const rawSrc = attrs.source;
+        const resolved =
+          typeof rawSrc === "number" && this.ctx.resolveAssetSource
+            ? this.ctx.resolveAssetSource(rawSrc)
+            : (rawSrc as { uri?: string; width?: number; height?: number; scale?: number } | string | undefined);
+        const uri = typeof resolved === "string" ? resolved : typeof resolved?.uri === "string" ? resolved.uri : "";
+        const wDp = typeof resolved === "object" && typeof resolved?.width === "number" ? resolved.width : 0;
+        const hDp = typeof resolved === "object" && typeof resolved?.height === "number" ? resolved.height : 0;
+        const scale = typeof resolved === "object" && typeof resolved?.scale === "number" ? resolved.scale : 1;
         w.beginSetProp(tag, StylePropId.ImageSource);
         w.putInt(uri.length > 0 ? w.addString(uri) : -1);
         w.putFloat(wDp);
@@ -1171,9 +1330,19 @@ export class DirectHost {
     const getRect = () => this.getBoundingClientRect(rec.node);
     const dispatch = (name: string, args: readonly unknown[]) => {
       if (rec.kind === Kind.Foreign) this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
+      else this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
+    };
+    const setNative = (props: Record<string, unknown>) => {
+      if (rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(rec.tag, props);
     };
     const handle: DirectHostHandle = {
       get tag() {
+        return getTag();
+      },
+      get _nativeTag() {
+        return getTag();
+      },
+      get __nativeTag() {
         return getTag();
       },
       node: rec.node,
@@ -1181,11 +1350,34 @@ export class DirectHost {
         const r = getRect();
         cb(r.x, r.y, r.width, r.height, r.x, r.y);
       },
+      measureInWindow(cb) {
+        const r = getRect();
+        cb(r.x, r.y, r.width, r.height);
+      },
       getBoundingClientRect() {
+        return getRect();
+      },
+      unstable_getBoundingClientRect() {
         return getRect();
       },
       dispatchCommand(name, args = []) {
         dispatch(name, args);
+      },
+      scrollTo(options, deprecatedY, deprecatedAnimated) {
+        const spec = typeof options === "number" ? { x: options, y: deprecatedY, animated: deprecatedAnimated } : (options ?? {});
+        dispatch("scrollTo", [spec.x ?? 0, spec.y ?? 0, spec.animated !== false]);
+      },
+      scrollToEnd(options) {
+        dispatch("scrollToEnd", [options?.animated !== false]);
+      },
+      focus() {
+        dispatch("focus", []);
+      },
+      blur() {
+        dispatch("blur", []);
+      },
+      setNativeProps(props) {
+        setNative(props);
       },
     };
     rec.handle = handle;
@@ -1214,6 +1406,21 @@ function sameIntArray(a: readonly number[], b: readonly number[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean {
+  if (a === null) return false;
+  let countA = 0;
+  for (const k in a) {
+    if (!Object.hasOwn(a, k)) continue;
+    countA++;
+    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
+  }
+  let countB = 0;
+  for (const k in b) {
+    if (Object.hasOwn(b, k)) countB++;
+  }
+  return countA === countB;
 }
 
 export { ValueUnit };

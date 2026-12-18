@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 
+#include "DirectEngineJsi.h"
 #include "PropsEncoderViews.h"
 
 using namespace facebook;
@@ -58,6 +59,26 @@ void input(
     jint eventCount,
     jint selStart,
     jint selEnd) {
+  if (isDirectTag(tag)) {
+    switch (kind) {
+      case 0:
+        dispatchDirectEvent(tag, "change",
+            folly::dynamic::object("text", toStd(text))("eventCount", eventCount)("target", tag)(
+                "selection", folly::dynamic::object("start", selStart)("end", selEnd)));
+        break;
+      case 1: dispatchDirectEvent(tag, "focus", folly::dynamic::object("target", tag)); break;
+      case 2: dispatchDirectEvent(tag, "blur", folly::dynamic::object("target", tag)); break;
+      case 3: dispatchDirectEvent(tag, "endEditing", folly::dynamic::object("target", tag)("text", toStd(text))); break;
+      case 4: dispatchDirectEvent(tag, "submitEditing", folly::dynamic::object("target", tag)("text", toStd(text))); break;
+      case 5: dispatchDirectEvent(tag, "keyPress", folly::dynamic::object("key", toStd(text))); break;
+      case 6:
+        dispatchDirectEvent(tag, "selectionChange",
+            folly::dynamic::object("selection", folly::dynamic::object("start", selStart)("end", selEnd)));
+        break;
+      default: break;
+    }
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   switch (kind) {
@@ -86,6 +107,12 @@ void input(
 // An input's content size in dp, React Native's ReactContentSizeChangedEvent: `topContentSizeChange { contentSize: { width, height }, target }`. That event does not
 // override `canCoalesce`, so it is a unique event: one JavaScript has not read yet is replaced by the newer size.
 void inputContentSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat heightDp) {
+  if (isDirectTag(tag)) {
+    dispatchDirectEvent(tag, "contentSizeChange",
+        folly::dynamic::object("contentSize", folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)))(
+            "target", tag));
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   sendUnique(*emitter, "contentSizeChange",
@@ -97,6 +124,14 @@ void inputContentSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat h
 // content size, the velocity, the inset). `responderIgnoreScroll` is true while the feature flag `shouldTriggerResponderTransferOnScrollAndroid` is off, its default.
 // Unique like every scroll event (`canCoalesce`): the newest offset replaces one JavaScript has not read yet.
 void inputScroll(jni::alias_ref<jclass>, jint tag, jfloat xDp, jfloat yDp, jfloat widthDp, jfloat heightDp) {
+  if (isDirectTag(tag)) {
+    const double timestamp = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    dispatchDirectEvent(tag, "scroll",
+        folly::dynamic::object("contentOffset", folly::dynamic::object("x", static_cast<double>(xDp))("y", static_cast<double>(yDp)))(
+            "layoutMeasurement", folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)))(
+            "target", tag)("timestamp", timestamp)("responderIgnoreScroll", true));
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   // Milliseconds of the uptime clock, as SystemClock.uptimeMillis (the clock of MotionEvent times).
@@ -110,6 +145,10 @@ void inputScroll(jni::alias_ref<jclass>, jint tag, jfloat xDp, jfloat yDp, jfloa
 }
 
 void switchChange(jni::alias_ref<jclass>, jint tag, jboolean value) {
+  if (isDirectTag(tag)) {
+    dispatchDirectEvent(tag, "change", folly::dynamic::object("value", value == JNI_TRUE)("target", tag));
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   // AndroidSwitchEventEmitter::onChange: topChange { value, target }
@@ -126,6 +165,19 @@ void image(
     jfloat height,
     jni::alias_ref<jstring> uri,
     jni::alias_ref<jstring> error) {
+  if (isDirectTag(tag)) {
+    switch (kind) {
+      case 0: dispatchDirectEvent(tag, "loadStart", folly::dynamic::object("target", tag)); break;
+      case 1:
+        dispatchDirectEvent(tag, "load",
+            folly::dynamic::object("source", folly::dynamic::object("uri", toStd(uri))("width", static_cast<double>(width))("height", static_cast<double>(height))));
+        break;
+      case 2: dispatchDirectEvent(tag, "error", folly::dynamic::object("error", toStd(error))); break;
+      case 3: dispatchDirectEvent(tag, "loadEnd", folly::dynamic::object("target", tag)); break;
+      default: break;
+    }
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   auto imageEmitter = std::static_pointer_cast<const ImageEventEmitter>(emitter);
@@ -153,6 +205,11 @@ void image(
 
 // Modal kinds (ViewEvents.MODAL_*): 0 requestClose, 1 show, 2 dismiss.
 void modal(jni::alias_ref<jclass>, jint tag, jint kind) {
+  if (isDirectTag(tag)) {
+    static constexpr const char *kNames[3] = {"requestClose", "show", "dismiss"};
+    if (kind >= 0 && kind < 3) dispatchDirectEvent(tag, kNames[kind], folly::dynamic::object("target", tag));
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   auto modalEmitter = std::static_pointer_cast<const ModalHostViewEventEmitter>(emitter);
@@ -166,12 +223,21 @@ void modal(jni::alias_ref<jclass>, jint tag, jint kind) {
 
 // An accessibility action the user chose (`accessibilityActions`): React Native's AccessibilityActionEvent, `topAccessibilityAction { actionName }`.
 void accessibilityAction(jni::alias_ref<jclass>, jint tag, jni::alias_ref<jstring> name) {
+  if (isDirectTag(tag)) {
+    dispatchDirectEvent(tag, "accessibilityAction", folly::dynamic::object("actionName", toStd(name)));
+    return;
+  }
   auto emitter = emitterFor(tag);
   if (!emitter) return;
   send(*emitter, "accessibilityAction", folly::dynamic::object("actionName", toStd(name)));
 }
 
 void modalSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat heightDp) {
+  if (isDirectTag(tag)) {
+    dispatchDirectEvent(tag, "modalSize",
+        folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)));
+    return;
+  }
   if (!updateModalSize(tag, widthDp, heightDp)) {
     __android_log_print(ANDROID_LOG_WARN, kTag, "modalSize: no state for tag %d", tag);
   }

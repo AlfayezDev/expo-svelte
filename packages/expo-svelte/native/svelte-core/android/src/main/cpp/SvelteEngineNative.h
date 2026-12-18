@@ -45,6 +45,8 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
   ~SvelteEngineNative();
 
   void install(facebook::jni::alias_ref<facebook::react::JFabricUIManager::javaobject> fabricUIManager, jboolean reanimatedReady);
+  // Installs Direct Svelte Engine Core JSI host object (`globalThis.__svelteDirectEngine`) on Hermes JS thread.
+  void installDirect(jlong jsContextPtr);
   // Multi-pointer touch: per-pointer arrays are read up to `count` entries (see TouchDispatch.cpp).
   void dispatchTouch(
       jint surfaceId,
@@ -79,6 +81,7 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
   explicit SvelteEngineNative(facebook::jni::global_ref<JMountingManager::javaobject> mountingManager);
 
   std::shared_ptr<MountingDelegate> delegate_;
+  facebook::jni::global_ref<JMountingManager::javaobject> mountingManager_;
   std::shared_ptr<facebook::react::UIManager> uiManager_;
   std::shared_ptr<facebook::react::Scheduler> scheduler_;
   std::unique_ptr<SurfaceHook> hook_;
