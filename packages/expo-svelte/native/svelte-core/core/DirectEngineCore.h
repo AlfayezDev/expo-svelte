@@ -505,7 +505,7 @@ class DirectEngineCore {
   CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
-  void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl);
+  void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   CommittedLayout computeCommittedLayout(uint16_t slot, float scale) const noexcept;
   void encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const;
@@ -548,6 +548,8 @@ class DirectEngineCore {
   std::vector<uint16_t> scratchSurfaceDeletes_;
   std::vector<PendingDelete> scratchRemainingDeletes_;
   std::vector<uint16_t> scratchNewChildren_;
+  std::vector<int32_t> scratchSlotToNextIdx_;
+  std::vector<uint8_t> scratchKeepOld_;
 
   // Surface config currently active during `YGNodeCalculateLayout` (JS thread only).
   float activeDensity_ = 1.f;

@@ -554,6 +554,96 @@ object TextLayouts {
     return floatArrayOf(measuredW / safeDensity, measuredH / safeDensity)
   }
 
+  /**
+   * Zero-array scalar JNI fast path for single-fragment plain text (99% of Yoga text measurements).
+   * Packs `(widthDp.toRawBits() << 32) | heightDp.toRawBits()` into a single `Long`, avoiding
+   * 11 Java array allocations per text measurement while still populating [cache] for draw parity.
+   */
+  @DoNotStrip
+  @JvmStatic
+  fun measureDirectSingle(
+    text: String,
+    fontSizePx: Float,
+    color: Int,
+    weight: Int,
+    italic: Boolean,
+    family: String?,
+    letterSpacingPx: Float,
+    lineHeightPx: Float,
+    flags: Int,
+    transform: Int,
+    align: Int,
+    maxLines: Int,
+    ellipsize: Int,
+    breakStrategy: Int,
+    includeFontPadding: Boolean,
+    hyphenation: Int,
+    fit: Boolean,
+    minFontSizePx: Float,
+    vAlign: Int,
+    rtl: Boolean,
+    widthPx: Float,
+    widthMode: Int,
+    heightPx: Float,
+    heightMode: Int,
+    density: Float,
+  ): Long {
+    if (text.isEmpty()) return 0L
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val spec = TextSpec()
+    spec.align = align
+    spec.maxLines = maxLines
+    spec.ellipsize = ellipsize
+    spec.breakStrategy = breakStrategy
+    spec.includeFontPadding = includeFontPadding
+    spec.hyphenation = hyphenation
+    spec.fit = fit
+    spec.minFontSize = minFontSizePx
+    spec.vAlign = vAlign
+    spec.rtl = rtl
+    val f = Fragment(
+      text = text,
+      size = fontSizePx,
+      color = color,
+      weight = weight,
+      italic = italic,
+      family = if (family.isNullOrEmpty()) null else family,
+      letterSpacing = letterSpacingPx,
+      lineHeight = lineHeightPx,
+    )
+    f.flags = flags
+    f.transform = transform
+    val frags = ArrayList<Fragment>(1)
+    frags.add(f)
+    spec.fragments = frags
+
+    val constrainedWidth = widthMode != 0 && widthPx.isFinite() && widthPx > 0f
+    val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
+    val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
+
+    val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return 0L
+    val layout = built.layout
+    var maxLineW = 0f
+    for (l in 0 until layout.lineCount) {
+      val lw = layout.getLineWidth(l)
+      if (lw > maxLineW) maxLineW = lw
+    }
+    val measuredW = when (widthMode) {
+      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else ceil(maxLineW)
+      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(ceil(maxLineW), widthPx) else ceil(maxLineW)
+      else -> ceil(maxLineW)
+    }
+    val rawH = layout.height.toFloat()
+    val measuredH = when (heightMode) {
+      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
+      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
+      else -> rawH
+    }
+    val wBits = (measuredW / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
+    val hBits = (measuredH / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
+    return (wBits shl 32) or hBits
+  }
+
   /** Drops every cached layout (memory pressure or configuration change). */
   fun clearCache() {
     synchronized(cacheLock) {

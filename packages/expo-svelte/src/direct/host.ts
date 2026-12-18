@@ -22,7 +22,6 @@ import type { DirectHostContext, DirectRect } from "./host-context.ts";
 import { writeNavRecordCommand } from "./nav-binary.ts";
 import {
   DirectStyleAtomPool,
-  analyzeStyleMeta,
   encodeStyleDiff,
   flattenStyle,
   type StyleObject,
@@ -90,10 +89,15 @@ interface NodeRecord {
   propsDirty: boolean;
   childrenDirty: boolean;
   textDirty: boolean;
+  subtreeDirty: boolean;
   usesDefaultInk: boolean;
+  hasLayoutHandler: boolean;
   atomId: number | null;
   prevStyle: StyleObject | null;
   prevChildTags: number[];
+  prevChildRecords: NodeRecord[];
+  lastBaseInherited: TextInheritedStyle | null;
+  lastDerivedInherited: TextInheritedStyle | null;
   clampLines: number | undefined;
   clampMode: string | undefined;
   // Implicit text runs owned by this container when bare text children appear inside a view.
@@ -117,8 +121,9 @@ interface NodeRecord {
   activeRefRaw: unknown;
   activeRef: ((handle: DirectHostHandle | null) => void) | null;
   handle: DirectHostHandle | null;
-  // Last observed layout rect for `ResizeObserver`.
+  // Last observed layout rects for `ResizeObserver` and `onLayout`.
   lastRect: DirectRect | null;
+  lastLayoutRect: DirectRect | null;
 }
 
 interface SurfaceRecord {
@@ -126,6 +131,7 @@ interface SurfaceRecord {
   readonly rootNode: NativeNode;
   config: DirectSurfaceConfig;
   dirty: boolean;
+  createdOnCore: boolean;
   firstCommitSent: boolean;
   nodes: Set<NodeRecord>;
 }
@@ -241,6 +247,9 @@ export class DirectHost {
   private readonly nodeMap = new WeakMap<NativeNode, NodeRecord>();
   private readonly recordByTag = new Map<number, NodeRecord>();
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
+  private readonly resizeNodes = new Set<NodeRecord>();
+  private readonly layoutNodes = new Set<NodeRecord>();
+  private readonly seenStyleRefs = new WeakSet<StyleObject>();
   private readonly autoAtomByStyleRef = new WeakMap<StyleObject, number>();
 
   private txSeq = 1;
@@ -278,6 +287,7 @@ export class DirectHost {
         if (rec.usesDefaultInk) {
           rec.propsDirty = true;
           if (rec.kind === Kind.Text) rec.textDirty = true;
+          this.markAncestorsSubtreeDirty(rec.node);
           surf.dirty = true;
         }
       }
@@ -285,12 +295,12 @@ export class DirectHost {
     this.scheduleFlush();
   }
 
-  /** Starts a new Direct Engine surface rooted at `rootNode` (`0` Fabric calls). */
+  /** Starts a new Direct Engine surface rooted at `rootNode` (`0` Fabric calls, single batched commit). */
   startSurface(surfaceId: number, rootNode: NativeNode, config: DirectSurfaceConfig): void {
     if (this.surfaces.has(surfaceId)) {
       throw new Error(`DirectHost: surface ${surfaceId} already started`);
     }
-    if (!this.atomPoolUploaded && this.ctx.transport.loadStyleAtomPool) {
+    if (!this.atomPoolUploaded && this.atomPool.size > 0 && this.ctx.transport.loadStyleAtomPool) {
       this.syncAtomPool();
     }
     rootNode.surfaceRoot = true;
@@ -299,17 +309,11 @@ export class DirectHost {
       rootNode,
       config: { ...config },
       dirty: true,
+      createdOnCore: false,
       firstCommitSent: false,
       nodes: new Set(),
     };
     this.surfaces.set(surfaceId, surf);
-
-    this.writer.reset();
-    this.writer.createSurface(surfaceId, config.widthDp, config.heightDp, config.density, config.fontScale, config.rtl);
-    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
-    if (res.status !== CoreStatus.Ok) {
-      throw new Error(`DirectHost.startSurface(${surfaceId}) failed: CoreStatus=${res.status}`);
-    }
     this.flushSurface(surfaceId);
   }
 
@@ -359,6 +363,8 @@ export class DirectHost {
         this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
         rec.scrollContent = null;
       }
+      this.layoutNodes.delete(rec);
+      this.resizeNodes.delete(rec);
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
       this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
@@ -383,12 +389,17 @@ export class DirectHost {
       if (reason === "props" || reason === "animation") rec.propsDirty = true;
       if (reason === "children") rec.childrenDirty = true;
       if (reason === "text") rec.textDirty = true;
+      this.markAncestorsSubtreeDirty(node);
     } else {
       // Text node or transparent `native-slot` changed: dirty the nearest native ancestor!
       const anc = this.nearestNativeRecord(node.parent);
       if (anc) {
         if (anc.kind === Kind.Text) anc.textDirty = true;
         else anc.childrenDirty = true;
+        this.markAncestorsSubtreeDirty(anc.node);
+      } else {
+        const rootRec = this.nodeMap.get(surf.rootNode);
+        if (rootRec) rootRec.childrenDirty = true;
       }
     }
     surf.dirty = true;
@@ -397,11 +408,38 @@ export class DirectHost {
 
   /** Handles node unlink (`setUnlinkSink`). */
   onUnlink(node: NativeNode): void {
+    const anc = this.nearestNativeRecord(node.parent);
+    if (anc) {
+      if (anc.kind === Kind.Text) anc.textDirty = true;
+      else anc.childrenDirty = true;
+      this.markAncestorsSubtreeDirty(anc.node);
+      const surf = this.surfaces.get(anc.surfaceId);
+      if (surf) surf.dirty = true;
+      this.scheduleFlush();
+      return;
+    }
     const rec = this.nodeMap.get(node);
     if (!rec) return;
     const surf = this.surfaces.get(rec.surfaceId);
-    if (surf) surf.dirty = true;
+    if (surf) {
+      const rootRec = this.nodeMap.get(surf.rootNode);
+      if (rootRec) rootRec.childrenDirty = true;
+      surf.dirty = true;
+    }
     this.scheduleFlush();
+  }
+
+  /** Bubbles `subtreeDirty` up to the surface root, stopping at the first ancestor already marked dirty (O(depth)). */
+  private markAncestorsSubtreeDirty(node: NativeNode): void {
+    let cur = node.parent;
+    while (cur) {
+      const rec = this.nodeMap.get(cur);
+      if (rec) {
+        if (rec.subtreeDirty) return;
+        rec.subtreeDirty = true;
+      }
+      cur = cur.parent;
+    }
   }
 
   /** Subscribes to layout box changes on `node` (fixes `host.ts:2446` post-mount ResizeObserver bug!). */
@@ -412,6 +450,8 @@ export class DirectHost {
       this.resizeListeners.set(node, set);
     }
     set.add(listener);
+    const existingRec = this.nodeMap.get(node);
+    if (existingRec) this.resizeNodes.add(existingRec);
     const rect = this.getBoundingClientRect(node);
     if (rect.width > 0 || rect.height > 0) {
       listener(rect);
@@ -420,7 +460,11 @@ export class DirectHost {
       const s = this.resizeListeners.get(node);
       if (!s) return;
       s.delete(listener);
-      if (s.size === 0) this.resizeListeners.delete(node);
+      if (s.size === 0) {
+        this.resizeListeners.delete(node);
+        const r = this.nodeMap.get(node);
+        if (r) this.resizeNodes.delete(r);
+      }
     };
   }
 
@@ -546,14 +590,26 @@ export class DirectHost {
     }
   }
 
-  /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch. */
+  /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch (O(dirty)). */
   flushSurface(surfaceId: number): void {
     const surf = this.surfaces.get(surfaceId);
     if (!surf) return;
     surf.dirty = false;
 
     this.writer.reset();
-    const visited = new Set<NodeRecord>();
+    if (!surf.createdOnCore) {
+      this.writer.createSurface(
+        surfaceId,
+        surf.config.widthDp,
+        surf.config.heightDp,
+        surf.config.density,
+        surf.config.fontScale,
+        surf.config.rtl,
+      );
+    }
+
+    const newlyCreated: NodeRecord[] = [];
+    const pendingRemoval: NodeRecord[] = [];
     const defaultInk = this.colorScheme === "dark" ? (0xffffffff | 0) : (0xff000000 | 0);
     const baseInherited: TextInheritedStyle = {
       color: defaultInk,
@@ -571,11 +627,10 @@ export class DirectHost {
       dir: surf.config.rtl ? "rtl" : "ltr",
     };
 
-    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, visited);
-    if (rootRec) {
-      this.writer.setChildren(surfaceId, [rootRec.tag]);
-    } else {
-      this.writer.setChildren(surfaceId, []);
+    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, newlyCreated, pendingRemoval);
+    if (!surf.createdOnCore) {
+      if (rootRec) this.writer.setChildren(surfaceId, [rootRec.tag]);
+      else this.writer.setChildren(surfaceId, []);
     }
 
     // Upload any newly auto-baked Tier-1 CSS atoms before submitting the command batch referencing them.
@@ -583,37 +638,12 @@ export class DirectHost {
       this.syncAtomPool();
     }
 
-    // Delete any previously live records on this surface that are no longer reachable from `rootNode`.
-    const deleted: NodeRecord[] = [];
-    for (const rec of surf.nodes) {
-      if (!visited.has(rec)) deleted.push(rec);
-    }
-    for (const rec of deleted) {
-      if (rec.activeRef) {
-        const fn = rec.activeRef;
-        rec.activeRef = null;
-        rec.activeRefRaw = null;
-        fn(null);
-      }
-      if (rec.foreignMounted) {
-        this.ctx.foreignAdapter?.unmountSlot(rec.tag);
-        rec.foreignMounted = false;
-      }
-      for (const run of rec.implicitRunTags) {
-        this.writer.deleteNode(run.tag, run.gen);
-        this.ctx.allocator.release(run.slot, !run.committed);
-      }
-      rec.implicitRunTags.length = 0;
-      if (rec.scrollContent) {
-        this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
-        this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
-        rec.scrollContent = null;
-      }
-      this.writer.deleteNode(rec.tag, rec.gen);
-      this.recordByTag.delete(rec.tag);
-      this.nodeMap.delete(rec.node);
-      surf.nodes.delete(rec);
-      this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
+    // Recursively tear down only subtrees that were actually unlinked (never moved to another live parent!).
+    for (let i = 0; i < pendingRemoval.length; i++) {
+      const cand = pendingRemoval[i]!;
+      if (this.nodeMap.get(cand.node) !== cand) continue;
+      if (this.findSurfaceForNode(cand.node) === surf) continue;
+      this.teardownSubtree(surf, cand);
     }
 
     const seq = this.txSeq++;
@@ -625,16 +655,20 @@ export class DirectHost {
       else throw err;
       return;
     }
+    surf.createdOnCore = true;
 
-    // Mark committed nodes & implicit runs live.
-    for (const rec of visited) {
+    // Mark newly created nodes & implicit sub-nodes live.
+    for (let i = 0; i < newlyCreated.length; i++) {
+      const rec = newlyCreated[i]!;
       rec.committedOnCore = true;
       this.ctx.allocator.markLive(rec.slot);
       for (const run of rec.implicitRunTags) {
-        run.committed = true;
-        this.ctx.allocator.markLive(run.slot);
+        if (!run.committed) {
+          run.committed = true;
+          this.ctx.allocator.markLive(run.slot);
+        }
       }
-      if (rec.scrollContent) {
+      if (rec.scrollContent && !rec.scrollContent.committed) {
         rec.scrollContent.committed = true;
         this.ctx.allocator.markLive(rec.scrollContent.slot);
       }
@@ -658,13 +692,51 @@ export class DirectHost {
     }
 
     // Fire `StartupChrome` / `onFirstCommit` once per surface.
-    if (!surf.firstCommitSent && visited.size > 0) {
+    if (!surf.firstCommitSent && surf.nodes.size > 0) {
       surf.firstCommitSent = true;
       this.ctx.transport.onFirstCommit?.(surfaceId);
     }
 
-    // Notify any ResizeObserver subscribers whose bounding rect changed.
-    this.notifyResizeObservers(visited);
+    // Notify only subscribed `onLayout` and `ResizeObserver` nodes (O(subscribed), never O(total_tree)!).
+    this.notifyLayoutHandlers(surfaceId);
+    this.notifyResizeObservers();
+  }
+
+  private teardownSubtree(surf: SurfaceRecord, rec: NodeRecord): void {
+    for (let i = 0; i < rec.prevChildRecords.length; i++) {
+      const ch = rec.prevChildRecords[i]!;
+      if (this.nodeMap.get(ch.node) === ch && this.findSurfaceForNode(ch.node) !== surf) {
+        this.teardownSubtree(surf, ch);
+      }
+    }
+    rec.prevChildRecords = [];
+    if (rec.activeRef) {
+      const fn = rec.activeRef;
+      rec.activeRef = null;
+      rec.activeRefRaw = null;
+      fn(null);
+    }
+    if (rec.foreignMounted) {
+      this.ctx.foreignAdapter?.unmountSlot(rec.tag);
+      rec.foreignMounted = false;
+    }
+    for (const run of rec.implicitRunTags) {
+      this.writer.deleteNode(run.tag, run.gen);
+      this.ctx.allocator.release(run.slot, !run.committed);
+    }
+    rec.implicitRunTags.length = 0;
+    if (rec.scrollContent) {
+      this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
+      this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
+      rec.scrollContent = null;
+    }
+    this.writer.deleteNode(rec.tag, rec.gen);
+    this.layoutNodes.delete(rec);
+    this.resizeNodes.delete(rec);
+    this.recordByTag.delete(rec.tag);
+    this.nodeMap.delete(rec.node);
+    surf.nodes.delete(rec);
+    this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
   }
 
   private scheduleFlush(): void {
@@ -726,12 +798,26 @@ export class DirectHost {
     surf: SurfaceRecord,
     node: NativeNode,
     inherited: TextInheritedStyle,
-    visited: Set<NodeRecord>,
+    newlyCreated: NodeRecord[],
+    pendingRemoval: NodeRecord[],
   ): NodeRecord | null {
     const isFragmentSurfaceRoot = node === surf.rootNode && node.kind === "fragment";
     if (node.kind !== "element" && !isFragmentSurfaceRoot) return null;
     let rec = this.nodeMap.get(node);
     const kind = isFragmentSurfaceRoot ? Kind.View : resolveKindForElement(node);
+
+    // O(dirty) fast skip: clean committed subtree with unchanged inherited text style does ZERO work & allocations!
+    if (
+      rec &&
+      rec.committedOnCore &&
+      !rec.propsDirty &&
+      !rec.childrenDirty &&
+      !rec.textDirty &&
+      !rec.subtreeDirty &&
+      sameTextInherited(rec.lastBaseInherited, inherited)
+    ) {
+      return rec;
+    }
 
     if (!rec) {
       const h = this.ctx.allocator.allocate(surf.surfaceId, kind);
@@ -746,10 +832,15 @@ export class DirectHost {
         propsDirty: true,
         childrenDirty: true,
         textDirty: kind === Kind.Text,
+        subtreeDirty: false,
         usesDefaultInk: !inherited.hasExplicitColor && (kind === Kind.Text || kind === Kind.Input),
+        hasLayoutHandler: false,
         atomId: null,
         prevStyle: null,
         prevChildTags: [],
+        prevChildRecords: [],
+        lastBaseInherited: null,
+        lastDerivedInherited: null,
         clampLines: undefined,
         clampMode: undefined,
         implicitRunTags: [],
@@ -762,23 +853,38 @@ export class DirectHost {
         activeRef: null,
         handle: null,
         lastRect: null,
+        lastLayoutRect: null,
       };
       this.nodeMap.set(node, rec);
       this.recordByTag.set(rec.tag, rec);
       surf.nodes.add(rec);
+      if (this.resizeListeners.has(node)) this.resizeNodes.add(rec);
+      newlyCreated.push(rec);
       this.writer.createNode(surf.surfaceId, rec.tag, rec.gen, rec.kind);
+    } else if (rec.committedOnCore && !rec.propsDirty && !rec.childrenDirty && !rec.textDirty && sameTextInherited(rec.lastBaseInherited, inherited)) {
+      // Pure pass-through ancestor on the path to a dirty descendant: zero prop/style merging!
+      rec.subtreeDirty = false;
+      const childInh = rec.lastDerivedInherited ?? inherited;
+      for (let i = 0; i < rec.prevChildRecords.length; i++) {
+        const ch = rec.prevChildRecords[i]!;
+        if (ch.propsDirty || ch.childrenDirty || ch.textDirty || ch.subtreeDirty || !ch.committedOnCore) {
+          this.reconcileElement(surf, ch.node, childInh, newlyCreated, pendingRemoval);
+        }
+      }
+      return rec;
     }
 
-    visited.add(rec);
+    const inheritedChanged = !sameTextInherited(rec.lastBaseInherited, inherited);
+    rec.lastBaseInherited = inherited;
+    rec.subtreeDirty = false;
 
     // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides).
     const attrs = isFragmentSurfaceRoot ? {} : mergeHostProps(node.peekProps());
     const navSpec = isFragmentSurfaceRoot ? null : normalizeNavSpec(node.name, attrs);
     const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
-    // Automatic Tier-1 CSS atom promotion for repeated static Tailwind class objects (`Variant.staticStyle`):
-    // when a pure static object (`>= 2` props) has no inline override or navBox, bake once into `atomPool`
-    // so repeated list rows/cards emit a single 3-int `CMD_APPLY_ATOM` instead of 30+ `CMD_SET_PROP` ops.
+    // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
+    // genuinely reused across >= 2 elements (hoisted Tailwind styles), never ephemeral inline object literals!
     if (
       atomId === null &&
       this.ctx.transport.loadStyleAtomPool !== undefined &&
@@ -793,48 +899,78 @@ export class DirectHost {
       const cachedId = this.autoAtomByStyleRef.get(staticObj);
       if (cachedId !== undefined) {
         atomId = cachedId;
-      } else if (this.atomPool.size < MAX_ATOMS_IN_POOL) {
-        const keyCount = Object.keys(staticObj).length;
-        if (keyCount >= 2 && keyCount <= 32) {
-          const baked = this.atomPool.bake(staticObj);
-          this.autoAtomByStyleRef.set(staticObj, baked.atomId);
-          this.atomPoolDirty = true;
-          atomId = baked.atomId;
+      } else if (this.seenStyleRefs.has(staticObj)) {
+        if (this.atomPool.size < MAX_ATOMS_IN_POOL) {
+          const keyCount = Object.keys(staticObj).length;
+          if (keyCount >= 2 && keyCount <= 32) {
+            const baked = this.atomPool.bake(staticObj);
+            this.autoAtomByStyleRef.set(staticObj, baked.atomId);
+            this.atomPoolDirty = true;
+            atomId = baked.atomId;
+          }
         }
+      } else {
+        this.seenStyleRefs.add(staticObj);
       }
     }
     const atomStyle = atomId !== null ? this.atomPool.decodeAtom(atomId) : undefined;
-    const style = isFragmentSurfaceRoot
-      ? { flex: 1, width: "100%", height: "100%" }
-      : flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
-
-    // AndroidProgressBar intrinsic default dimensions (Invariant 13).
-    if (rec.kind === Kind.Progress) {
-      const dim = attrs.size === "large" ? 36 : 20;
-      if (style.width === undefined) style.width = dim;
-      if (style.height === undefined) style.height = dim;
+    let style: StyleObject;
+    if (isFragmentSurfaceRoot) {
+      style = { flex: 1, width: "100%", height: "100%" };
+    } else if (
+      navBox === null &&
+      atomStyle === undefined &&
+      !node.dom?.inline &&
+      attrs.style !== null &&
+      attrs.style !== undefined &&
+      typeof attrs.style === "object" &&
+      !Array.isArray(attrs.style) &&
+      rec.kind !== Kind.Progress &&
+      rec.kind !== Kind.Input &&
+      rec.kind !== Kind.Scroll
+    ) {
+      // Zero-allocation fast path for plain single style objects (avoids 4-tuple array + shallow clone on every row!).
+      style = attrs.style as StyleObject;
+    } else {
+      const mutableStyle = flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
+      // AndroidProgressBar intrinsic default dimensions (Invariant 13).
+      if (rec.kind === Kind.Progress) {
+        const dim = attrs.size === "large" ? 36 : 20;
+        if (mutableStyle.width === undefined) mutableStyle.width = dim;
+        if (mutableStyle.height === undefined) mutableStyle.height = dim;
+      }
+      // Single-line input strips `lineHeight` to match Android single-line centering (Invariant 6).
+      if (rec.kind === Kind.Input && attrs.multiline !== true) {
+        delete mutableStyle.lineHeight;
+      }
+      // Horizontal ScrollView lays out along the row axis in Yoga unless explicitly overridden.
+      if (rec.kind === Kind.Scroll && attrs.horizontal === true && mutableStyle.flexDirection === undefined) {
+        mutableStyle.flexDirection = "row";
+      }
+      style = mutableStyle;
     }
 
-    // Single-line input strips `lineHeight` to match Android single-line centering (Invariant 6).
-    if (rec.kind === Kind.Input && attrs.multiline !== true) {
-      delete style.lineHeight;
-    }
+    const styleLines = typeof style.numberOfLines === "number" && style.numberOfLines > 0 ? style.numberOfLines : undefined;
+    const styleEllipsize = typeof style.ellipsizeMode === "string" ? style.ellipsizeMode : undefined;
+    rec.clampLines = styleLines ?? (typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0 ? attrs.numberOfLines : undefined);
+    rec.clampMode = styleEllipsize ?? (typeof attrs.ellipsizeMode === "string" ? attrs.ellipsizeMode : undefined);
 
-    // Horizontal ScrollView lays out along the row axis in Yoga unless explicitly overridden.
-    if (rec.kind === Kind.Scroll && attrs.horizontal === true && style.flexDirection === undefined) {
-      style.flexDirection = "row";
+    // Track `onLayout` subscription in O(1) — Svelte 5 registers `<View onLayout={fn}>` under `"Layout"` (capital L)!
+    const hasLayout =
+      typeof attrs.onLayout === "function" || node.listeners.has("Layout") || node.listeners.has("layout");
+    if (hasLayout !== rec.hasLayoutHandler) {
+      rec.hasLayoutHandler = hasLayout;
+      if (hasLayout) this.layoutNodes.add(rec);
+      else this.layoutNodes.delete(rec);
     }
-
-    const { sideMeta } = analyzeStyleMeta(style);
-    rec.clampLines = sideMeta.clampLines ?? (typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0 ? attrs.numberOfLines : undefined);
-    rec.clampMode = sideMeta.clampMode ?? (typeof attrs.ellipsizeMode === "string" ? attrs.ellipsizeMode : undefined);
 
     // Compute inherited text style for children.
     const nextInherited = this.deriveTextStyle(inherited, style, attrs);
+    rec.lastDerivedInherited = nextInherited;
     rec.usesDefaultInk = !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input);
 
     // Emit style & view-kind props when dirty or newly created.
-    if (rec.propsDirty || !rec.committedOnCore) {
+    if (rec.propsDirty || !rec.committedOnCore || (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input))) {
       encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool);
       rec.atomId = atomId;
       rec.prevStyle = style;
@@ -861,7 +997,7 @@ export class DirectHost {
 
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
     if (rec.kind === Kind.Text) {
-      if (rec.textDirty || !rec.committedOnCore) {
+      if (rec.textDirty || inheritedChanged || !rec.committedOnCore) {
         const spec = this.buildParagraphSpec(rec, node, attrs, style, nextInherited);
         this.writer.setTextFragments(rec.tag, spec);
         rec.textDirty = false;
@@ -896,7 +1032,26 @@ export class DirectHost {
 
     // Container reconciliation: flatten transparent wrappers (`native-slot`, `fragment`, `comment`)
     // AND wrap contiguous bare text nodes into implicit `Kind.Text` runs (`buildRun` invariant!).
-    const childTags = this.reconcileContainerChildren(surf, rec, node, nextInherited, visited);
+    const oldChildren = rec.prevChildRecords;
+    const nextChildRecords: NodeRecord[] = [];
+    const childTags = this.reconcileContainerChildren(
+      surf,
+      rec,
+      node,
+      nextInherited,
+      newlyCreated,
+      pendingRemoval,
+      nextChildRecords,
+    );
+    if (oldChildren.length > 0) {
+      const nextSet = new Set(nextChildRecords);
+      for (let i = 0; i < oldChildren.length; i++) {
+        const oldRec = oldChildren[i]!;
+        if (!nextSet.has(oldRec)) pendingRemoval.push(oldRec);
+      }
+    }
+    rec.prevChildRecords = nextChildRecords;
+
     if (rec.kind === Kind.Scroll) {
       // Android `ScrollView` / `HorizontalScrollView` can host strictly ONE direct child (`RCTScrollContentView`).
       let sc = rec.scrollContent;
@@ -905,13 +1060,14 @@ export class DirectHost {
         const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.View);
         sc = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false, prevStyle: null, prevChildTags: [] };
         rec.scrollContent = sc;
+        newlyCreated.push(rec);
         this.writer.createNode(surf.surfaceId, sc.tag, sc.gen, Kind.View);
       }
       const contentStyle = flattenStyle([
         attrs.horizontal === true ? { flexDirection: "row" } : null,
         attrs.contentContainerStyle,
       ]);
-      if (scCreated || rec.propsDirty || !sc.committed || !sameStyleShallow(sc.prevStyle, contentStyle)) {
+      if (scCreated || !sc.committed || !sameStyleShallow(sc.prevStyle, contentStyle)) {
         encodeStyleDiff(this.writer, sc.tag, sc.prevStyle, contentStyle, null, null);
         sc.prevStyle = contentStyle;
       }
@@ -939,7 +1095,9 @@ export class DirectHost {
     parentRec: NodeRecord,
     containerNode: NativeNode,
     inherited: TextInheritedStyle,
-    visited: Set<NodeRecord>,
+    newlyCreated: NodeRecord[],
+    pendingRemoval: NodeRecord[],
+    outChildRecords: NodeRecord[],
   ): number[] {
     const flatItems: NativeNode[] = [];
     this.flattenChildren(containerNode, flatItems);
@@ -964,6 +1122,7 @@ export class DirectHost {
           const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
           run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
           parentRec.implicitRunTags.push(run);
+          newlyCreated.push(parentRec);
           this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
         }
         runCursor++;
@@ -1008,8 +1167,11 @@ export class DirectHost {
         outTags.push(run.tag);
       } else {
         i++;
-        const childRec = this.reconcileElement(surf, child, inherited, visited);
-        if (childRec) outTags.push(childRec.tag);
+        const childRec = this.reconcileElement(surf, child, inherited, newlyCreated, pendingRemoval);
+        if (childRec) {
+          outChildRecords.push(childRec);
+          outTags.push(childRec.tag);
+        }
       }
     }
 
@@ -1034,6 +1196,23 @@ export class DirectHost {
   }
 
   private deriveTextStyle(base: TextInheritedStyle, style: StyleObject, attrs: Readonly<Record<string, unknown>>): TextInheritedStyle {
+    // Zero-allocation fast path for plain layout containers (`<native-view>`) that carry no inheritable text props.
+    if (
+      style.color === undefined &&
+      style.fontSize === undefined &&
+      style.fontWeight === undefined &&
+      style.fontStyle === undefined &&
+      style.fontFamily === undefined &&
+      style.letterSpacing === undefined &&
+      style.lineHeight === undefined &&
+      style.textTransform === undefined &&
+      style.textDecorationLine === undefined &&
+      attrs.allowFontScaling === undefined &&
+      attrs.maxFontSizeMultiplier === undefined &&
+      attrs.dir === undefined
+    ) {
+      return base;
+    }
     const hasColor = typeof style.color === "string" || typeof style.color === "number";
     const color = hasColor ? parseColorArgb(style.color as string | number) : base.color;
     const fontSizeDp = typeof style.fontSize === "number" && style.fontSize > 0 ? style.fontSize : base.fontSizeDp;
@@ -1095,8 +1274,13 @@ export class DirectHost {
         : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
     const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 3) : 0;
 
-    // Resolve paragraph BiDi direction + Android prefix mark when needed.
-    const fullText = fragments.map((f) => f.text).join("");
+    // Resolve paragraph BiDi direction + Android prefix mark when needed (zero array alloc for 1-fragment text).
+    const fullText =
+      fragments.length === 0
+        ? ""
+        : fragments.length === 1
+          ? fragments[0]!.text
+          : fragments.map((f) => f.text).join("");
     const declaredDir = normalizeHtmlDir(attrs.dir) ?? inherited.dir;
     const resolvedDir: "ltr" | "rtl" =
       declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : (declaredDir ?? "ltr");
@@ -1384,10 +1568,34 @@ export class DirectHost {
     return handle;
   }
 
-  private notifyResizeObservers(visited: Set<NodeRecord>): void {
-    for (const rec of visited) {
+  private notifyLayoutHandlers(surfaceId: number): void {
+    if (this.layoutNodes.size === 0) return;
+    const readFrame = this.ctx.transport.getLayoutFrame
+      ? (tag: number) => this.ctx.transport.getLayoutFrame!(tag)
+      : (tag: number) => this.ctx.transport.getBoundingClientRect(tag, false);
+    for (const rec of [...this.layoutNodes]) {
+      if (rec.surfaceId !== surfaceId) continue;
+      const rect = readFrame(rec.tag);
+      if (!rect) continue;
+      const prev = rec.lastLayoutRect;
+      if (prev && prev.x === rect.x && prev.y === rect.y && prev.width === rect.width && prev.height === rect.height) {
+        continue;
+      }
+      rec.lastLayoutRect = rect;
+      this.dispatchNativeEvent(rec.tag, "onLayout", {
+        layout: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      });
+    }
+  }
+
+  private notifyResizeObservers(): void {
+    if (this.resizeNodes.size === 0) return;
+    for (const rec of [...this.resizeNodes]) {
       const listeners = this.resizeListeners.get(rec.node);
-      if (!listeners || listeners.size === 0) continue;
+      if (!listeners || listeners.size === 0) {
+        this.resizeNodes.delete(rec);
+        continue;
+      }
       const rect = this.ctx.transport.getBoundingClientRect(rec.tag, false);
       if (!rect) continue;
       const prev = rec.lastRect;
@@ -1398,6 +1606,26 @@ export class DirectHost {
       for (const fn of [...listeners]) fn(rect);
     }
   }
+}
+
+function sameTextInherited(a: TextInheritedStyle | null, b: TextInheritedStyle): boolean {
+  if (a === null) return false;
+  if (a === b) return true;
+  return (
+    a.color === b.color &&
+    a.hasExplicitColor === b.hasExplicitColor &&
+    a.fontSizeDp === b.fontSizeDp &&
+    a.fontWeight === b.fontWeight &&
+    a.italic === b.italic &&
+    a.fontFamily === b.fontFamily &&
+    a.letterSpacingDp === b.letterSpacingDp &&
+    a.lineHeightDp === b.lineHeightDp &&
+    a.allowFontScaling === b.allowFontScaling &&
+    a.maxFontSizeMultiplier === b.maxFontSizeMultiplier &&
+    a.textTransform === b.textTransform &&
+    a.textFlags === b.textFlags &&
+    a.dir === b.dir
+  );
 }
 
 function sameIntArray(a: readonly number[], b: readonly number[]): boolean {

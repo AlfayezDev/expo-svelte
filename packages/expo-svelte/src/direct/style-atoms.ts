@@ -538,6 +538,14 @@ export class DirectStyleAtomPool {
  *   3. Emits `CMD_UNSET_PROP` for every key present in `prevStyle` that is absent from `nextStyle`
  *      (guaranteeing `undefined` / `null` resets to default/`YGUndefined` instead of leaving stale values!).
  */
+let scratchSinkWriter: CommandWriter | null = null;
+let scratchSinkTag = 0;
+const scratchPropSink: PropSink = {
+  emitSet(propId) { scratchSinkWriter!.beginSetProp(scratchSinkTag, propId); },
+  putInt(v) { scratchSinkWriter!.putInt(v); },
+  putFloat(v) { scratchSinkWriter!.putFloat(v); },
+};
+
 export function encodeStyleDiff(
   w: CommandWriter,
   tag: number,
@@ -563,11 +571,9 @@ export function encodeStyleDiff(
     }
   }
 
-  const sink: PropSink = {
-    emitSet: (propId) => w.beginSetProp(tag, propId),
-    putInt: (v) => w.putInt(v),
-    putFloat: (v) => w.putFloat(v),
-  };
+  scratchSinkWriter = w;
+  scratchSinkTag = tag;
+  const sink = scratchPropSink;
 
   let elevationEmitted = false;
   for (const key in nextStyle) {

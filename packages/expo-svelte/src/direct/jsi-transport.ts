@@ -56,16 +56,22 @@ export function createJsiDirectTransport(
   jsi: GlobalDirectEngineJsi,
   hooks: JsiDirectTransportHooks = {},
 ): DirectEngineTransport {
+  // Cache JSI HostFunctions once at startup so hot commits never re-invoke `HostObject::get(...)`.
+  const loadAtomPoolFn = jsi.loadStyleAtomPool.bind(jsi);
+  const submitBatchFn = jsi.submitBatch.bind(jsi);
+  const getRectFn = jsi.getBoundingClientRect.bind(jsi);
+  const getLayoutFrameFn = jsi.getLayoutFrame ? jsi.getLayoutFrame.bind(jsi) : undefined;
   return {
     loadStyleAtomPool(pool: DirectAtomPoolPayload): CoreStatusValue {
-      return jsi.loadStyleAtomPool(pool.ops, pool.offsets, pool.lengths, pool.metaFlags, pool.strings);
+      return loadAtomPoolFn(pool.ops, pool.offsets, pool.lengths, pool.metaFlags, pool.strings);
     },
     submitBatch(batch: CommandBatchSlice): DirectCommitResult {
-      return jsi.submitBatch(batch.cmds, batch.strings);
+      return submitBatchFn(batch.cmds, batch.strings);
     },
     getBoundingClientRect(tag: number, includeTransform: boolean): DirectRect | null {
-      return jsi.getBoundingClientRect(tag, includeTransform);
+      return getRectFn(tag, includeTransform);
     },
+    getLayoutFrame: getLayoutFrameFn,
     holdMounts: hooks.holdMounts,
     releaseMounts: hooks.releaseMounts,
     dispatchCommand: hooks.dispatchCommand,

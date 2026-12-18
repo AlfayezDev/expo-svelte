@@ -38,8 +38,9 @@ struct JTextLayouts : jni::JavaClass<JTextLayouts> {
   static constexpr auto kJavaDescriptor = "Lexpo/modules/svelteengine/TextLayouts;";
 };
 
-// Thread-safe JNI measurer routing Yoga `kText` measurement to `TextLayouts.measureDirect(...)`
-// (which populates `TextLayouts.cache` for O(1) measure == draw `StaticLayout` reuse on Android).
+// Thread-safe JNI measurer routing Yoga `kText` measurement to `TextLayouts.measureDirectSingle(...)`
+// (zero-array scalar fast path for single-fragment text) or `measureDirect(...)` (multi-fragment),
+// with a 256-slot C++ direct-mapped cache eliminating duplicate Yoga flex double-measurement JNI calls.
 class AndroidHostMeasurer final : public HostMeasurer {
  public:
   MeasureResult measureText(
@@ -53,6 +54,132 @@ class AndroidHostMeasurer final : public HostMeasurer {
       bool rtl) override {
     if (spec.fragments.empty()) return {0.f, 0.f, -1};
     const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
+    const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
+    const float widthPx = std::isfinite(widthDp) ? widthDp * safeDensity : 0.f;
+    const float heightPx = std::isfinite(heightDp) ? heightDp * safeDensity : 0.f;
+
+    // Fast scalar JNI path + C++ cache for single-fragment plain text (99% of mobile text nodes).
+    if (spec.fragments.size() == 1) {
+      const auto &f = spec.fragments[0];
+      if (f.text.empty()) return {0.f, 0.f, -1};
+      const float mult = DeterministicHostMeasurer::effectiveFontScale(
+          fontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+      const float sizePx = f.fontSizeDp * mult * safeDensity;
+      const float letterPx = f.letterSpacingDp * mult * safeDensity;
+      const float linePx = f.lineHeightDp * mult * safeDensity;
+
+      // Invalidate C++ cache if density/fontScale changed globally.
+      if (cachedDensity_ != safeDensity || cachedFontScale_ != fontScale) {
+        for (auto &e : singleCache_) e.valid = false;
+        cachedDensity_ = safeDensity;
+        cachedFontScale_ = fontScale;
+      }
+
+      const uint64_t h = hashSingleKey(
+          f.text, f.fontFamily, sizePx, f.fontWeight, f.italic, letterPx, linePx,
+          f.flags, f.transform, spec.alignment, spec.maxLines, spec.ellipsize,
+          spec.breakStrategy, spec.includeFontPadding, spec.hyphenation,
+          spec.adjustsFontSizeToFit, spec.minimumFontSizePx, spec.textAlignVertical,
+          effectiveRtl, widthPx, static_cast<int32_t>(widthMode), heightPx, static_cast<int32_t>(heightMode));
+      auto &slot = singleCache_[h & (kSingleCacheSize - 1)];
+      if (slot.valid && slot.hash == h &&
+          slot.widthMode == static_cast<int32_t>(widthMode) &&
+          slot.heightMode == static_cast<int32_t>(heightMode) &&
+          slot.widthPx == widthPx && slot.heightPx == heightPx &&
+          slot.sizePx == sizePx && slot.fontWeight == f.fontWeight &&
+          slot.italic == f.italic && slot.rtl == effectiveRtl &&
+          slot.maxLines == spec.maxLines && slot.text == f.text &&
+          slot.fontFamily == f.fontFamily) {
+        return {slot.outW, slot.outH, -1};
+      }
+
+      try {
+        static const auto cls = JTextLayouts::javaClassStatic();
+        static const auto fnSingle = cls->getStaticMethod<jlong(
+            jni::alias_ref<jni::JString>,
+            jfloat,
+            jint,
+            jint,
+            jboolean,
+            jni::alias_ref<jni::JString>,
+            jfloat,
+            jfloat,
+            jint,
+            jint,
+            jint,
+            jint,
+            jint,
+            jint,
+            jboolean,
+            jint,
+            jboolean,
+            jfloat,
+            jint,
+            jboolean,
+            jfloat,
+            jint,
+            jfloat,
+            jint,
+            jfloat)>("measureDirectSingle");
+
+        auto jText = jni::make_jstring(f.text);
+        auto jFam = f.fontFamily.empty() ? jni::local_ref<jni::JString>{} : jni::make_jstring(f.fontFamily);
+        const jlong packed = fnSingle(
+            cls,
+            jText,
+            sizePx,
+            f.color,
+            f.fontWeight,
+            f.italic ? JNI_TRUE : JNI_FALSE,
+            jFam,
+            letterPx,
+            linePx,
+            f.flags,
+            f.transform,
+            spec.alignment,
+            spec.maxLines,
+            spec.ellipsize,
+            spec.breakStrategy,
+            spec.includeFontPadding ? JNI_TRUE : JNI_FALSE,
+            spec.hyphenation,
+            spec.adjustsFontSizeToFit ? JNI_TRUE : JNI_FALSE,
+            spec.minimumFontSizePx,
+            spec.textAlignVertical,
+            effectiveRtl ? JNI_TRUE : JNI_FALSE,
+            widthPx,
+            static_cast<jint>(widthMode),
+            heightPx,
+            static_cast<jint>(heightMode),
+            safeDensity);
+        const uint32_t wBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) >> 32);
+        const uint32_t hBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) & 0xFFFFFFFFULL);
+        float outW = 0.f;
+        float outH = 0.f;
+        std::memcpy(&outW, &wBits, sizeof(float));
+        std::memcpy(&outH, &hBits, sizeof(float));
+
+        slot.valid = true;
+        slot.hash = h;
+        slot.widthMode = static_cast<int32_t>(widthMode);
+        slot.heightMode = static_cast<int32_t>(heightMode);
+        slot.widthPx = widthPx;
+        slot.heightPx = heightPx;
+        slot.sizePx = sizePx;
+        slot.fontWeight = f.fontWeight;
+        slot.italic = f.italic;
+        slot.rtl = effectiveRtl;
+        slot.maxLines = spec.maxLines;
+        slot.text = f.text;
+        slot.fontFamily = f.fontFamily;
+        slot.outW = outW;
+        slot.outH = outH;
+        return {outW, outH, -1};
+      } catch (const std::exception &ex) {
+        __android_log_print(ANDROID_LOG_WARN, kDirectTag, "measureDirectSingle JNI fallback: %s", ex.what());
+        return fallback_.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, fontScale, rtl);
+      }
+    }
+
     try {
       static const auto cls = JTextLayouts::javaClassStatic();
       static const auto fn = cls->getStaticMethod<jfloatArray(
@@ -124,10 +251,6 @@ class AndroidHostMeasurer final : public HostMeasurer {
       auto jTransforms = jni::JArrayInt::newArray(n);
       jTransforms->setRegion(0, n, transforms.data());
 
-      const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
-      const float widthPx = std::isfinite(widthDp) ? widthDp * safeDensity : 0.f;
-      const float heightPx = std::isfinite(heightDp) ? heightDp * safeDensity : 0.f;
-
       auto resArr = fn(
           cls,
           jTexts,
@@ -192,6 +315,93 @@ class AndroidHostMeasurer final : public HostMeasurer {
   }
 
  private:
+  static constexpr size_t kSingleCacheSize = 256;
+  static_assert((kSingleCacheSize & (kSingleCacheSize - 1)) == 0);
+
+  struct SingleCacheEntry {
+    bool valid = false;
+    uint64_t hash = 0;
+    int32_t widthMode = 0;
+    int32_t heightMode = 0;
+    float widthPx = 0.f;
+    float heightPx = 0.f;
+    float sizePx = 0.f;
+    int32_t fontWeight = 0;
+    bool italic = false;
+    bool rtl = false;
+    int32_t maxLines = 0;
+    std::string text;
+    std::string fontFamily;
+    float outW = 0.f;
+    float outH = 0.f;
+  };
+
+  static uint64_t fnvMix(uint64_t h, uint64_t v) noexcept {
+    h ^= v;
+    return h * 1099511628211ULL;
+  }
+
+  static uint32_t fbits(float v) noexcept {
+    uint32_t b = 0;
+    std::memcpy(&b, &v, sizeof(float));
+    return b;
+  }
+
+  static uint64_t hashSingleKey(
+      const std::string &text,
+      const std::string &fam,
+      float sizePx,
+      int32_t weight,
+      bool italic,
+      float letterPx,
+      float linePx,
+      int32_t flags,
+      int32_t transform,
+      int32_t align,
+      int32_t maxLines,
+      int32_t ellipsize,
+      int32_t breakStrategy,
+      bool includeFontPadding,
+      int32_t hyphenation,
+      bool fit,
+      float minFontSizePx,
+      int32_t vAlign,
+      bool rtl,
+      float widthPx,
+      int32_t widthMode,
+      float heightPx,
+      int32_t heightMode) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : text) h = fnvMix(h, c);
+    h = fnvMix(h, 0xff);
+    for (unsigned char c : fam) h = fnvMix(h, c);
+    h = fnvMix(h, fbits(sizePx));
+    h = fnvMix(h, static_cast<uint32_t>(weight));
+    h = fnvMix(h, italic ? 1 : 0);
+    h = fnvMix(h, fbits(letterPx));
+    h = fnvMix(h, fbits(linePx));
+    h = fnvMix(h, static_cast<uint32_t>(flags));
+    h = fnvMix(h, static_cast<uint32_t>(transform));
+    h = fnvMix(h, static_cast<uint32_t>(align));
+    h = fnvMix(h, static_cast<uint32_t>(maxLines));
+    h = fnvMix(h, static_cast<uint32_t>(ellipsize));
+    h = fnvMix(h, static_cast<uint32_t>(breakStrategy));
+    h = fnvMix(h, includeFontPadding ? 1 : 0);
+    h = fnvMix(h, static_cast<uint32_t>(hyphenation));
+    h = fnvMix(h, fit ? 1 : 0);
+    h = fnvMix(h, fbits(minFontSizePx));
+    h = fnvMix(h, static_cast<uint32_t>(vAlign));
+    h = fnvMix(h, rtl ? 1 : 0);
+    h = fnvMix(h, fbits(widthPx));
+    h = fnvMix(h, static_cast<uint32_t>(widthMode));
+    h = fnvMix(h, fbits(heightPx));
+    h = fnvMix(h, static_cast<uint32_t>(heightMode));
+    return h;
+  }
+
+  SingleCacheEntry singleCache_[kSingleCacheSize]{};
+  float cachedDensity_ = -1.f;
+  float cachedFontScale_ = -1.f;
   DeterministicHostMeasurer fallback_{};
 };
 
@@ -363,32 +573,71 @@ class DirectEngineHostObject final : public jsi::HostObject {
             };
             if (count < 2) return makeErr(CoreStatus::TruncatedCommand);
             try {
-              std::vector<int32_t> cmds;
-              std::vector<std::string> strs;
-              if (!readWordArray(runtime, args[0], cmds) || !readStringArray(runtime, args[1], strs)) {
+              // Zero-copy pointer slice for TypedArray/ArrayBuffer when aligned, falling back to `scratchCmds_`.
+              const int32_t *cmdPtr = nullptr;
+              uint32_t cmdCount = 0;
+              bool zeroCopy = false;
+              if (args[0].isObject()) {
+                auto obj = args[0].asObject(runtime);
+                if (obj.isArrayBuffer(runtime)) {
+                  auto ab = obj.getArrayBuffer(runtime);
+                  cmdPtr = reinterpret_cast<const int32_t *>(ab.data(runtime));
+                  cmdCount = static_cast<uint32_t>(ab.size(runtime) / sizeof(int32_t));
+                  zeroCopy = true;
+                } else if (obj.hasProperty(runtime, "buffer") && obj.hasProperty(runtime, "byteLength")) {
+                  auto bufVal = obj.getProperty(runtime, "buffer");
+                  if (bufVal.isObject()) {
+                    auto bufObj = bufVal.asObject(runtime);
+                    if (bufObj.isArrayBuffer(runtime)) {
+                      auto ab = bufObj.getArrayBuffer(runtime);
+                      const size_t byteOffset = obj.hasProperty(runtime, "byteOffset")
+                          ? static_cast<size_t>(obj.getProperty(runtime, "byteOffset").asNumber())
+                          : 0;
+                      const size_t byteLength = static_cast<size_t>(obj.getProperty(runtime, "byteLength").asNumber());
+                      const size_t abSize = ab.size(runtime);
+                      if ((byteOffset & 3u) == 0 && byteOffset <= abSize && byteLength <= abSize - byteOffset) {
+                        cmdPtr = reinterpret_cast<const int32_t *>(ab.data(runtime) + byteOffset);
+                        cmdCount = static_cast<uint32_t>(byteLength / sizeof(int32_t));
+                        zeroCopy = true;
+                      }
+                    }
+                  }
+                }
+              }
+              if (!zeroCopy) {
+                if (!readWordArray(runtime, args[0], scratchCmds_)) {
+                  return makeErr(CoreStatus::TruncatedCommand);
+                }
+                cmdPtr = scratchCmds_.data();
+                cmdCount = static_cast<uint32_t>(scratchCmds_.size());
+              }
+              if (!readStringArray(runtime, args[1], scratchStrings_)) {
                 return makeErr(CoreStatus::TruncatedCommand);
               }
 
-              OutBatch batch;
+              scratchOutBatch_.clear();
               const CoreStatus st = core_.execCommands(
-                  cmds.data(), static_cast<uint32_t>(cmds.size()),
-                  strs.data(), static_cast<uint32_t>(strs.size()),
-                  &batch);
+                  cmdPtr, cmdCount,
+                  scratchStrings_.data(), static_cast<uint32_t>(scratchStrings_.size()),
+                  &scratchOutBatch_);
 
               auto mgr = currentMountingManager();
-              if (st == CoreStatus::Ok && !batch.ops.empty()) {
-                submitOutBatchToKotlin(mgr, batch);
+              if (st == CoreStatus::Ok && !scratchOutBatch_.ops.empty()) {
+                submitOutBatchToKotlin(mgr, scratchOutBatch_);
               }
 
-              // Drain Kotlin-confirmed deleted/exited slots and reclaim them in C++ NodeArena before returning to JS.
-              auto reclaimed = drainKotlinReclaimedSlots(mgr);
-              if (!reclaimed.empty()) {
-                (void)core_.reclaimSlots(reclaimed.data(), static_cast<uint32_t>(reclaimed.size()));
+              // Drain Kotlin-confirmed deleted/exited slots ONLY when pending reclaims exist (0 JNI cost on mount/update!).
+              std::vector<uint16_t> reclaimed;
+              if (core_.arena().pendingReclaimCount() > 0) {
+                reclaimed = drainKotlinReclaimedSlots(mgr);
+                if (!reclaimed.empty()) {
+                  (void)core_.reclaimSlots(reclaimed.data(), static_cast<uint32_t>(reclaimed.size()));
+                }
               }
 
               auto result = jsi::Object(runtime);
               result.setProperty(runtime, "status", static_cast<int>(st));
-              result.setProperty(runtime, "opCount", static_cast<int>(batch.ops.size()));
+              result.setProperty(runtime, "opCount", static_cast<int>(scratchOutBatch_.ops.size()));
 
               if (!reclaimed.empty()) {
                 auto recArr = jsi::Array(runtime, reclaimed.size());
@@ -398,10 +647,10 @@ class DirectEngineHostObject final : public jsi::HostObject {
                 result.setProperty(runtime, "reclaimedSlots", std::move(recArr));
               }
 
-              if (!batch.foreignFrames.empty()) {
-                auto ffArr = jsi::Array(runtime, batch.foreignFrames.size());
-                for (size_t i = 0; i < batch.foreignFrames.size(); ++i) {
-                  const auto &ff = batch.foreignFrames[i];
+              if (!scratchOutBatch_.foreignFrames.empty()) {
+                auto ffArr = jsi::Array(runtime, scratchOutBatch_.foreignFrames.size());
+                for (size_t i = 0; i < scratchOutBatch_.foreignFrames.size(); ++i) {
+                  const auto &ff = scratchOutBatch_.foreignFrames[i];
                   auto item = jsi::Object(runtime);
                   item.setProperty(runtime, "slotTag", ff.slotTag);
                   item.setProperty(runtime, "widthPx", ff.widthPx);
@@ -477,6 +726,9 @@ class DirectEngineHostObject final : public jsi::HostObject {
 
  private:
   DirectEngineCore &core_;
+  std::vector<int32_t> scratchCmds_;
+  std::vector<std::string> scratchStrings_;
+  OutBatch scratchOutBatch_;
 };
 
 }  // namespace

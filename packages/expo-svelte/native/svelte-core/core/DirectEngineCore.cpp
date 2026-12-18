@@ -2008,7 +2008,13 @@ void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const Committe
   out.putInt(lm.displayNone);
 }
 
-void DirectEngineCore::encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl) {
+void DirectEngineCore::encodePropsForSlot(
+    OutBatch &out,
+    uint16_t slot,
+    float scale,
+    bool rtl,
+    bool includeTextFragments,
+    float fontScale) {
   Records r(out);
   const NodeProps &p = props_[slot];
   const Kind kind = arena_.kindOf(slot);
@@ -2161,15 +2167,55 @@ void DirectEngineCore::encodePropsForSlot(OutBatch &out, uint16_t slot, float sc
     out.putInt(ts.alignment);
     out.putInt(ts.maxLines);
     out.putInt(ts.ellipsize);
-    r.begin(kRecParagraphExtra);
-    out.putInt(ts.breakStrategy);
-    out.putInt(ts.includeFontPadding ? 1 : 0);
-    out.putInt(ts.hyphenation);
-    out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
-    out.putFloat(ts.minimumFontSizePx);
-    out.putInt(ts.textAlignVertical);
     const int32_t paraRtl = ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (rtl ? 1 : 0);
-    out.putInt(paraRtl);
+    const bool hasExtra = ts.breakStrategy != 1 || !ts.includeFontPadding || ts.hyphenation != 0 ||
+        ts.adjustsFontSizeToFit || !std::isnan(ts.minimumFontSizePx) || ts.textAlignVertical != 0 || paraRtl != 0;
+    if (hasExtra) {
+      r.begin(kRecParagraphExtra);
+      out.putInt(ts.breakStrategy);
+      out.putInt(ts.includeFontPadding ? 1 : 0);
+      out.putInt(ts.hyphenation);
+      out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
+      out.putFloat(ts.minimumFontSizePx);
+      out.putInt(ts.textAlignVertical);
+      out.putInt(paraRtl);
+    }
+    if (includeTextFragments) {
+      const int32_t slotTag = arena_.tagOf(slot);
+      for (const auto &f : ts.fragments) {
+        const float mult = DeterministicHostMeasurer::effectiveFontScale(
+            fontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+        r.begin(kRecFragment);
+        out.putInt(out.addString(f.text));
+        out.putFloat(sanitizeFloat(f.fontSizeDp * mult * scale));
+        out.putInt(f.color);
+        out.putInt(f.fontWeight);
+        out.putInt(f.italic ? 1 : 0);
+        out.putInt(f.fontFamily.empty() ? -1 : out.addString(f.fontFamily));
+        out.putFloat(sanitizeFloat(f.letterSpacingDp * mult * scale));
+        out.putFloat(sanitizeFloat(f.lineHeightDp * mult * scale));
+        const bool hasFragExtra = f.flags != 0 || f.transform != 0 || f.backgroundColor != 0 ||
+            !std::isnan(f.opacity) || f.shadowDxDp != 0.f || f.shadowDyDp != 0.f ||
+            f.shadowRadiusDp != 0.f || f.shadowColor != 0 || f.fontVariant != 0;
+        if (hasFragExtra) {
+          r.begin(kRecFragmentExtra);
+          out.putInt(f.flags);
+          out.putInt(f.transform);
+          out.putInt(f.backgroundColor);
+          out.putFloat(f.opacity);
+          out.putFloat(sanitizeFloat(f.shadowDxDp * scale));
+          out.putFloat(sanitizeFloat(f.shadowDyDp * scale));
+          out.putFloat(sanitizeFloat(f.shadowRadiusDp * scale));
+          out.putInt(f.shadowColor);
+          out.putInt(f.fontVariant);
+        }
+        a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : slotTag, f.isLink);
+      }
+      if (aux_[slot].lastPreparedHandle >= 0) {
+        r.begin(kRecPreparedLayout);
+        out.putInt(out.addPreparedObject(aux_[slot].lastPreparedHandle));
+      }
+    }
   } else if (kind == kScroll) {
     const auto &sc = p.scroll;
     r.begin(kRecHorizontal);
@@ -2308,15 +2354,21 @@ void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float sc
     out.putInt(ts.alignment);
     out.putInt(ts.maxLines);
     out.putInt(ts.ellipsize);
-    r.begin(kRecParagraphExtra);
-    out.putInt(ts.breakStrategy);
-    out.putInt(ts.includeFontPadding ? 1 : 0);
-    out.putInt(ts.hyphenation);
-    out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
-    out.putFloat(ts.minimumFontSizePx);
-    out.putInt(ts.textAlignVertical);
-    out.putInt(ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (rtl ? 1 : 0));
+    const int32_t paraRtl = ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (rtl ? 1 : 0);
+    const bool hasExtra = ts.breakStrategy != 1 || !ts.includeFontPadding || ts.hyphenation != 0 ||
+        ts.adjustsFontSizeToFit || !std::isnan(ts.minimumFontSizePx) || ts.textAlignVertical != 0 || paraRtl != 0;
+    if (hasExtra) {
+      r.begin(kRecParagraphExtra);
+      out.putInt(ts.breakStrategy);
+      out.putInt(ts.includeFontPadding ? 1 : 0);
+      out.putInt(ts.hyphenation);
+      out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
+      out.putFloat(ts.minimumFontSizePx);
+      out.putInt(ts.textAlignVertical);
+      out.putInt(paraRtl);
+    }
 
+    const int32_t slotTag = arena_.tagOf(slot);
     for (const auto &f : ts.fragments) {
       const float mult = DeterministicHostMeasurer::effectiveFontScale(fontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
       r.begin(kRecFragment);
@@ -2328,17 +2380,22 @@ void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float sc
       out.putInt(f.fontFamily.empty() ? -1 : out.addString(f.fontFamily));
       out.putFloat(sanitizeFloat(f.letterSpacingDp * mult * scale));
       out.putFloat(sanitizeFloat(f.lineHeightDp * mult * scale));
-      r.begin(kRecFragmentExtra);
-      out.putInt(f.flags);
-      out.putInt(f.transform);
-      out.putInt(f.backgroundColor);
-      out.putFloat(f.opacity);
-      out.putFloat(sanitizeFloat(f.shadowDxDp * scale));
-      out.putFloat(sanitizeFloat(f.shadowDyDp * scale));
-      out.putFloat(sanitizeFloat(f.shadowRadiusDp * scale));
-      out.putInt(f.shadowColor);
-      out.putInt(f.fontVariant);
-      a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : arena_.tagOf(slot), f.isLink);
+      const bool hasFragExtra = f.flags != 0 || f.transform != 0 || f.backgroundColor != 0 ||
+          !std::isnan(f.opacity) || f.shadowDxDp != 0.f || f.shadowDyDp != 0.f ||
+          f.shadowRadiusDp != 0.f || f.shadowColor != 0 || f.fontVariant != 0;
+      if (hasFragExtra) {
+        r.begin(kRecFragmentExtra);
+        out.putInt(f.flags);
+        out.putInt(f.transform);
+        out.putInt(f.backgroundColor);
+        out.putFloat(f.opacity);
+        out.putFloat(sanitizeFloat(f.shadowDxDp * scale));
+        out.putFloat(sanitizeFloat(f.shadowDyDp * scale));
+        out.putFloat(sanitizeFloat(f.shadowRadiusDp * scale));
+        out.putInt(f.shadowColor);
+        out.putInt(f.fontVariant);
+      }
+      a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : slotTag, f.isLink);
     }
     if (aux_[slot].lastPreparedHandle >= 0) {
       r.begin(kRecPreparedLayout);
@@ -2452,7 +2509,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   };
   if (dstMutant_ == 3) emitPendingDeletes();
 
-  // 3. Emit OP_CREATE for every newly created slot (clears propsDirty so OP_INSERT never double-encodes!).
+  // 3. Emit OP_CREATE for every newly created slot (fuses `kText` fragments into OP_CREATE so brand-new text never emits a second OP_UPDATE_STATE!).
   for (uint16_t slot : ordered) {
     if (!aux_[slot].createdOnWire) {
       const int32_t tag = arena_.tagOf(slot);
@@ -2460,9 +2517,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(kOpCreate);
       outBatch.putInt(tag);
       outBatch.putInt(kind);
-      encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_);
+      const bool fuseText = (kind == kText && aux_[slot].textSpec != nullptr);
+      encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_, fuseText, activeFontScale_);
       aux_[slot].createdOnWire = true;
       aux_[slot].propsDirty = false;
+      if (fuseText) aux_[slot].stateDirty = false;
     }
   }
 
@@ -2553,7 +2612,29 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
     }
 
+    // General O(oldN + newN) minimal surviving-children diff: keep every surviving child whose
+    // target order is strictly increasing attached on Kotlin (0 redundant removeView/addView!).
+    if (scratchSlotToNextIdx_.size() < aux_.size()) {
+      scratchSlotToNextIdx_.assign(aux_.size(), -1);
+    }
+    for (size_t j = 0; j < newN; ++j) {
+      scratchSlotToNextIdx_[nextChildren[j]] = static_cast<int32_t>(j);
+    }
+    scratchKeepOld_.assign(oldN, 0);
+    int32_t lastTarget = -1;
+    for (size_t i = 0; i < oldN; ++i) {
+      const uint16_t oldCh = a.committedChildren[i];
+      const int32_t target = (oldCh < scratchSlotToNextIdx_.size()) ? scratchSlotToNextIdx_[oldCh] : -1;
+      if (target > lastTarget && aux_[oldCh].committedParent == slot && aux_[oldCh].insertedOnWire) {
+        scratchKeepOld_[i] = 1;
+        lastTarget = target;
+      }
+    }
+    for (size_t j = 0; j < newN; ++j) {
+      scratchSlotToNextIdx_[nextChildren[j]] = -1;
+    }
     for (size_t i = oldN; i > 0; --i) {
+      if (scratchKeepOld_[i - 1] != 0) continue;
       const uint16_t oldCh = a.committedChildren[i - 1];
       outBatch.putInt(kOpRemove);
       outBatch.putInt(parentTag);
@@ -2564,7 +2645,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         aux_[oldCh].insertedOnWire = false;
       }
     }
-    a.committedChildren.clear();
+    size_t writePos = 0;
+    for (size_t i = 0; i < oldN; ++i) {
+      if (scratchKeepOld_[i] != 0) {
+        a.committedChildren[writePos++] = a.committedChildren[i];
+      }
+    }
+    a.committedChildren.resize(writePos);
   }
 
   // 4c. Safety net: detach any child about to be inserted that still has a `committedParent` != `slot`.
@@ -2612,7 +2699,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         encodePropsForSlot(outBatch, rootSlot, activeDensity_, activeRtl_);
         aux_[rootSlot].propsDirty = false;
       }
-      if (kindHasState(kind)) {
+      if (kindHasState(kind) && aux_[rootSlot].stateDirty) {
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(rootTag);
         outBatch.putInt(kind);
@@ -2655,7 +2742,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         aux_[ch].propsDirty = false;
       }
 
-      if (kindHasState(chKind) && (aux_[ch].stateDirty || !aux_[ch].committedLayout.valid)) {
+      if (kindHasState(chKind) && (aux_[ch].stateDirty || (chKind != kText && !aux_[ch].committedLayout.valid))) {
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(chTag);
         outBatch.putInt(chKind);

@@ -628,9 +628,21 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			el('native-text', {}, [txt('Item 2')]),
 			el('native-text', {}, [txt('Item 3')]),
 		]);
+		let onLayoutRect: { x: number; y: number; width: number; height: number } | null = null;
+		const layoutRow = el('native-view', {
+			style: { width: 100, height: 40, backgroundColor: '#111111' }, // ephemeral inline style: must NOT bloat atomPool!
+			onLayout: (ev: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => {
+				onLayoutRect = ev.nativeEvent.layout;
+			},
+		});
 		appendChild(fragRoot, multiScroll);
+		appendChild(fragRoot, layoutRow);
 		runtime.host.onInvalidate(fragRoot, 'children');
 		runtime.host.flushSurface(11);
+		// Ephemeral inline style (seen once) must NOT bake a duplicate atom into `atomPool` (stays 1 for `sharedCardStyle`!).
+		expect(runtime.host.atomPool.size).toBe(1);
+		// `onLayout` must fire with the Yoga layout rect immediately after commit!
+		expect(onLayoutRect).toEqual({ x: 0, y: 0, width: 120, height: 48 });
 		const scrollTag = runtime.host.tagOf(multiScroll)!;
 		expect(scrollTag).toBeGreaterThan(0);
 		// Verify the latest batch sets strictly 1 child on `scrollTag` (`CmdOp.SetChildren == 4`).

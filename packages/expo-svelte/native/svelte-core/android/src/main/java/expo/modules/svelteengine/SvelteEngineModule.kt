@@ -64,9 +64,6 @@ class SvelteEngineModule : Module() {
       val manager = MountingManager(reactContext, lab)
       val engine = SvelteEngineNative(fabric, manager)
       manager.attach(engine)
-      manager.foreign.install(fabric) // the listener list is thread safe; installed before any foreign component can register
-      manager.events.install(fabric)
-      engine.install(fabric, reanimatedReady == true)
       manager.onDirectEvent = { tag, name, payload ->
         sendEvent("directEvent", mapOf("tag" to tag, "name" to name, "payload" to payload))
       }
@@ -77,6 +74,10 @@ class SvelteEngineModule : Module() {
         } else {
           android.util.Log.w("SvelteEngine", "directEngine requested but javaScriptContextHolder returned 0")
         }
+      } else {
+        manager.foreign.install(fabric) // the listener list is thread safe; installed before any foreign component can register
+        manager.events.install(fabric)
+        engine.install(fabric, reanimatedReady == true)
       }
       mountingManager = manager
       native = engine

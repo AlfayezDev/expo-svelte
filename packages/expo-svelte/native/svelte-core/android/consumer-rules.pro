@@ -16,6 +16,7 @@
 # Direct Svelte Engine JNI entry points called from C++20 `DirectEngineJsi.cpp` by class & method name.
 -keep class expo.modules.svelteengine.TextLayouts {
   public static float[] measureDirect(...);
+  public static long measureDirectSingle(...);
 }
 -keep class expo.modules.svelteengine.MountingManager {
   public void onTransaction(int, int[], java.lang.String[], java.lang.Object[]);

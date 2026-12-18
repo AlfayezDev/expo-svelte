@@ -66,6 +66,7 @@ export interface DirectEngineTransport {
   loadStyleAtomPool?(pool: DirectAtomPoolPayload): CoreStatusValue;
   submitBatch(batch: CommandBatchSlice): DirectCommitResult;
   getBoundingClientRect(tag: number, includeTransform: boolean): DirectRect | null;
+  getLayoutFrame?(tag: number): DirectRect | null;
   holdMounts?(): void;
   releaseMounts?(): void;
   dispatchCommand?(tag: number, name: string, args: readonly unknown[]): void;
