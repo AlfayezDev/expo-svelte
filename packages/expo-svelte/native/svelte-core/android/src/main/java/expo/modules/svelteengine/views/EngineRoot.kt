@@ -81,6 +81,12 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   var surfaceId = 0
   private val density = resources.displayMetrics.density
 
+  /**
+   * Direct Engine surface geometry/config callback (replaces `ReactSurfaceView.onMeasure` when Direct Core
+   * drives Yoga layout on the JS thread without Fabric).
+   */
+  var onSurfaceSizeChanged: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, fontScale: Float, rtl: Boolean) -> Unit)? = null
+
   /** The gesture handler's root helper; null until [MountingManager.enableGestures]. */
   internal var gestures: GestureRoot? = null
 
@@ -157,11 +163,27 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     startupShell?.layout(0, 0, right - left, bottom - top)
   }
 
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (w != oldw || h != oldh) notifyDirectSurfaceConfig(w, h)
+  }
+
   // A switch between light and night while the app runs reaches the views, not a new activity (React Native's template handles `uiMode`):
   // the bars' `auto` style is written again for the new appearance.
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     SystemBars.invalidate(this)
+    notifyDirectSurfaceConfig(width, height)
+  }
+
+  private fun notifyDirectSurfaceConfig(wPx: Int, hPx: Int) {
+    val cb = onSurfaceSizeChanged ?: return
+    if (surfaceId == 0 || wPx <= 0 || hPx <= 0) return
+    val dm = resources.displayMetrics
+    val d = if (dm.density > 0f) dm.density else 1f
+    val fs = resources.configuration.fontScale.let { if (it > 0f) it else 1f }
+    val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+    cb(surfaceId, wPx / d, hPx / d, d, fs, rtl)
   }
 
   // Modal layers --------------------------------------------------------------------------------------------------
@@ -216,9 +238,13 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     }
   }
 
-  /** Drops any tracked native `active:` press for a view being deleted or pooled. */
+  /** Drops any tracked native `active:` press AND active touch pointer slots for a view being deleted or pooled. */
   internal fun forgetPress(view: View) {
     pressTracker.forget(view)
+    val tag = tagOf(view)
+    for (i in count - 1 downTo 0) {
+      if (views[i] === view || (tag != 0 && tags[i] == tag)) remove(i)
+    }
   }
 
   /** Called by a scroll view that took over the gesture: JavaScript gets one cancel for all active touches. */

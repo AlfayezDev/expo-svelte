@@ -17,6 +17,8 @@ class LabSwitches(
   val animatedBoost: Boolean = true,
   /** False when the lab switched off the input that is built ahead of time (`?spare=0`). */
   val inputSpare: Boolean = true,
+  /** True when the lab enabled the Direct Svelte Engine Core (`--ez svelteDirect true` / `?direct=1`). */
+  val directEngine: Boolean = false,
 ) {
   companion object {
     /** The QA variant's package (`app.config.ts`: `dev.alfayez.exposvelte.qa` unless `APP_VARIANT=production`). */
@@ -36,6 +38,7 @@ class LabSwitches(
       engineExtra: () -> Boolean?,
       gesturesExtra: () -> Boolean?,
       query: (String) -> String?,
+      directExtra: () -> Boolean? = { null },
     ): LabSwitches {
       if (!allowed(packageName, debuggable)) return LabSwitches(engineEnabled = true, gesturesAtStart = false)
       return LabSwitches(
@@ -43,6 +46,7 @@ class LabSwitches(
         gesturesAtStart = gesturesExtra() == true || query("gestures") == "1",
         animatedBoost = query("boost") != "0",
         inputSpare = query("spare") != "0",
+        directEngine = directExtra() == true || query("direct") == "1",
       )
     }
   }

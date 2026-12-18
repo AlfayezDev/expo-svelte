@@ -62,17 +62,25 @@ export function deferNitroLibraries(config: AutolinkingConfig): AutolinkingConfi
   return { ...config, dependencies: relinked };
 }
 
-/** The `--link <name>` pairs in front of the config command (the optional libraries that are on), and the command that follows them. */
-export function splitLinks(argv: readonly string[]): { link: string[]; command: string[] } {
+/** The `--link <name>` / `--no-fabric` options in front of the config command, and the command that follows them. */
+export function splitLinks(argv: readonly string[]): { link: string[]; fabric: boolean; command: string[] } {
   const link: string[] = [];
+  let fabric = true;
   let index = 0;
-  while (argv[index] === "--link") {
-    const name = argv[index + 1];
-    if (name === undefined) break;
-    link.push(name);
-    index += 2;
+  while (index < argv.length) {
+    if (argv[index] === "--link") {
+      const name = argv[index + 1];
+      if (name === undefined) break;
+      link.push(name);
+      index += 2;
+    } else if (argv[index] === "--no-fabric") {
+      fabric = false;
+      index += 1;
+    } else {
+      break;
+    }
   }
-  return { link, command: argv.slice(index) };
+  return { link, fabric, command: argv.slice(index) };
 }
 
 /**
@@ -80,7 +88,7 @@ export function splitLinks(argv: readonly string[]): { link: string[]; command: 
  * not a JSON object is printed as it came (the build then fails on it where it would have). An app that declares a vendored package itself is refused (`VendoredCollision`).
  */
 function runAutolinking(name: string, platform: LinkPlatform, given: readonly string[], transform: (config: AutolinkingConfig) => AutolinkingConfig): number {
-  const { link, command } = splitLinks(given);
+  const { link, fabric, command } = splitLinks(given);
   const [program, ...args] = command;
   if (!program) {
     console.error(`expo-svelte ${name}: no command (${platform === "android" ? "settings.gradle" : "the Podfile"} gives it React Native's config command)`);
@@ -107,7 +115,7 @@ function runAutolinking(name: string, platform: LinkPlatform, given: readonly st
     return 0;
   }
   try {
-    process.stdout.write(JSON.stringify(transform(linkVendored(config as AutolinkingConfig, platform, undefined, link))));
+    process.stdout.write(JSON.stringify(transform(linkVendored(config as AutolinkingConfig, platform, undefined, link, { fabric }))));
   } catch (error) {
     if (!(error instanceof VendoredCollision)) throw error;
     console.error(`expo-svelte ${name}: ${error.message}`);

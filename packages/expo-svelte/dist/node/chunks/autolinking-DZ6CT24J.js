@@ -1,7 +1,7 @@
 import {
   VendoredCollision,
   linkVendored
-} from "./chunk-MWM7LIBP.js";
+} from "./chunk-ZXBTDMG5.js";
 import "./chunk-VV3FTVYI.js";
 
 // src/autolinking.ts
@@ -33,17 +33,25 @@ function deferNitroLibraries(config) {
 }
 function splitLinks(argv) {
   const link = [];
+  let fabric = true;
   let index = 0;
-  while (argv[index] === "--link") {
-    const name = argv[index + 1];
-    if (name === void 0) break;
-    link.push(name);
-    index += 2;
+  while (index < argv.length) {
+    if (argv[index] === "--link") {
+      const name = argv[index + 1];
+      if (name === void 0) break;
+      link.push(name);
+      index += 2;
+    } else if (argv[index] === "--no-fabric") {
+      fabric = false;
+      index += 1;
+    } else {
+      break;
+    }
   }
-  return { link, command: argv.slice(index) };
+  return { link, fabric, command: argv.slice(index) };
 }
 function runAutolinking(name, platform, given, transform) {
-  const { link, command } = splitLinks(given);
+  const { link, fabric, command } = splitLinks(given);
   const [program, ...args] = command;
   if (!program) {
     console.error(`expo-svelte ${name}: no command (${platform === "android" ? "settings.gradle" : "the Podfile"} gives it React Native's config command)`);
@@ -70,7 +78,7 @@ function runAutolinking(name, platform, given, transform) {
     return 0;
   }
   try {
-    process.stdout.write(JSON.stringify(transform(linkVendored(config, platform, void 0, link))));
+    process.stdout.write(JSON.stringify(transform(linkVendored(config, platform, void 0, link, { fabric }))));
   } catch (error) {
     if (!(error instanceof VendoredCollision)) throw error;
     console.error(`expo-svelte ${name}: ${error.message}`);

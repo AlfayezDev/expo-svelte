@@ -38,6 +38,12 @@ class ForeignViews : UIManagerListener {
   // Set on the thread that installs the engine, read on the main thread.
   @Volatile private var fabric: FabricUIManager? = null
 
+  /** Explicit Direct-slot to Fabric-island binding (`slotTag != foreignRootTag` by construction). */
+  data class SlotBinding(val slotTag: Int, val foreignSurfaceId: Int, val foreignRootTag: Int)
+
+  /** Direct Engine slot bindings keyed by Direct `slotTag` (`[0x40020000..0x5FFFFFFE]`). */
+  private val slotBindings = SparseArray<SlotBinding>(4)
+
   /** Every live frame, by React tag. */
   private val live = SparseArray<EngineForeign>(4)
 
@@ -64,9 +70,23 @@ class ForeignViews : UIManagerListener {
   fun uninstall() {
     fabric?.removeUIManagerEventListener(this)
     fabric = null
+    slotBindings.clear()
     live.clear()
     waiting.clear()
   }
+
+  /** Associates a Direct Engine `EngineSlot` tag with its disjoint Fabric foreign island root tag. */
+  fun bindSlot(slotTag: Int, foreignSurfaceId: Int, foreignRootTag: Int) {
+    slotBindings.put(slotTag, SlotBinding(slotTag, foreignSurfaceId, foreignRootTag))
+  }
+
+  fun unbindSlot(slotTag: Int) {
+    slotBindings.remove(slotTag)
+  }
+
+  fun foreignRootForSlot(slotTag: Int): Int = slotBindings.get(slotTag)?.foreignRootTag ?: slotTag
+
+  fun slotBindingCount(): Int = slotBindings.size()
 
   /** The engine created the frame of foreign node [tag]. */
   fun created(tag: Int, frame: EngineForeign) {
@@ -92,8 +112,8 @@ class ForeignViews : UIManagerListener {
     frame.release()
   }
 
-  /** The view React Native created for [tag], or null while it has not. */
-  private fun resolve(tag: Int): View? = fabric?.resolveView(tag)
+  /** The view React Native created for [tag] (resolving explicit Direct `SlotBinding` when present), or null while it has not. */
+  private fun resolve(tag: Int): View? = fabric?.resolveView(foreignRootForSlot(tag))
 
   /** The view React Native made for foreign node [tag] or for a node inside a foreign view, for the lab's readback ([Inspect]); null for an engine node. */
   fun viewFor(tag: Int): View? = live.get(tag)?.content ?: resolve(tag)

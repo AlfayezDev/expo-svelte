@@ -9,7 +9,7 @@ export type { LibrariesOption, LibraryOptions } from "./libraries.ts";
 import { EXTRA_KEY, type RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
-import { collisionMessage, declaredVendored, optionalPackages, vendoredPackage } from "./vendored.ts";
+import { collisionMessage, declaredVendored, fabricBridgePackages, optionalPackages, vendoredPackage } from "./vendored.ts";
 
 export type ViewRecycling = { view?: boolean; text?: boolean; image?: boolean; scrollView?: boolean };
 export type ExpoSvelteOptions = {
@@ -96,6 +96,12 @@ export type ExpoSvelteOptions = {
    * `windowSize` reactively without recreating the Activity. Defaults to `true`; pass `false` to opt out.
    */
   androidAdaptiveConfigChanges?: boolean;
+  /**
+   * Opt-in slim Direct Engine gate on Android: pass `fabric: false` on pure-Svelte Android apps to omit
+   * `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` from Android
+   * autolinking and disable the Worklets Babel pass (~16 MB APK + ~90 ms UI-VM boot saved). Defaults to `true`.
+   */
+  fabric?: boolean;
 };
 
 /**
@@ -419,15 +425,17 @@ const communityCall = "expoSvelteConfigCommand + expoSvelteCommunityCommand, exp
  * number of values, so without a `--` in front the paths would be read as names to leave out and the modules would not be found: the first search path is that `--`. The block's
  * lock files include `settings.gradle` itself: React Native keeps the command's output until a lock file changes, and a changed `libraries` changes the `--link` arguments.
  */
-export function applyHeadlessSettings(contents: string, extra: readonly string[] = [], links?: LibraryLinks): string {
+export function applyHeadlessSettings(contents: string, extra: readonly string[] = [], links?: LibraryLinks, fabric = true): string {
   const stripped = contents.replace(blockPattern(gradleBegin, gradleEnd), "").replace(/autolinkLibrariesFromCommand\((?:(?:expoSvelte|svelteNative)ConfigCommand \+ )?expoAutolinking\.rnConfigCommand \+ (?:expoSvelte|svelteNative)ExcludeArgs(?:, (?:expoSvelte|svelteNative)AppRoot\.asFile, (?:expoSvelte|svelteNative)LockFiles)?\)/, "autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")
     .replace(`autolinkLibrariesFromCommand(${communityCall})`, "autolinkLibrariesFromCommand()");
   const anchor = /^extensions\.configure\(com\.facebook\.react\.ReactSettingsExtension\)/m.exec(stripped);
   if (!anchor || !stripped.includes("autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")) throw new Error("Svelte native could not find the autolinking block in settings.gradle");
   const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
-  const list = quoted([...new Set([...headlessExcludedPackages, ...extra, ...(links?.expoOff ?? [])])]);
+  const fabricExcludes = fabric ? [] : fabricBridgePackages;
+  const list = quoted([...new Set([...headlessExcludedPackages, ...fabricExcludes, ...extra, ...(links?.expoOff ?? [])])]);
   const expoModules = links?.expo ?? [];
   const reactNative = links?.reactNative ?? [];
+  const fabricFlag = fabric ? "" : ', "--no-fabric"';
   const block = [
     gradleBegin,
     `def expoSvelteExclude = [${list}]`,
@@ -442,7 +450,7 @@ export function applyHeadlessSettings(contents: string, extra: readonly string[]
           'def expoSvelteLibrary = new File(expoSvelteCli).getParentFile().getParentFile().getParentFile()',
           'expoAutolinking.searchPaths = ["--"] + expoSvelteExpoModules.collect { new File(expoSvelteLibrary, "vendor/" + it).toString() }',
         ]),
-    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
+    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${fabricFlag}${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
     'def expoSvelteCommunityCommand = (System.getProperty("os.name").toLowerCase().contains("windows") ? ["cmd", "/c"] : []) + ["npx", "@react-native-community/cli", "config"]',
     // React Native keeps the command's output until a lockfile of the app changes: React Native's own list, the CLI, and this file, so that a new version of the
     // library (a workspace or file: dependency changes no lockfile) and a changed `libraries` (the `--link` arguments above) run the command again.
@@ -817,7 +825,9 @@ export function applyIosDirectionConfig(
 const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, options) => {
   if (options?.sodiumEnabled !== undefined && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== undefined && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
+  if (options?.fabric !== undefined && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
   const sodium = options?.sodiumEnabled === true;
+  const fabric = options?.fabric !== false;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
@@ -874,7 +884,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     }]);
   }
   config = withSettingsGradle(config, (config) => {
-    config.modResults.contents = applyHeadlessSettings(config.modResults.contents, options?.autolinkingExclude, links);
+    config.modResults.contents = applyHeadlessSettings(config.modResults.contents, options?.autolinkingExclude, links, fabric);
     return config;
   });
   config = withPodfile(config, (config) => {

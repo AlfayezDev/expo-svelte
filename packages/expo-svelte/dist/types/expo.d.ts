@@ -94,6 +94,12 @@ export type ExpoSvelteOptions = {
      * `windowSize` reactively without recreating the Activity. Defaults to `true`; pass `false` to opt out.
      */
     androidAdaptiveConfigChanges?: boolean;
+    /**
+     * Opt-in slim Direct Engine gate on Android: pass `fabric: false` on pure-Svelte Android apps to omit
+     * `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` from Android
+     * autolinking and disable the Worklets Babel pass (~16 MB APK + ~90 ms UI-VM boot saved). Defaults to `true`.
+     */
+    fabric?: boolean;
 };
 /**
  * The Android build is headless: no React host, so native boot is trimmed. AndroidX `EmojiCompatInitializer` is removed,
@@ -154,7 +160,7 @@ export declare function applySceneDelegate(contents: string): string;
  * number of values, so without a `--` in front the paths would be read as names to leave out and the modules would not be found: the first search path is that `--`. The block's
  * lock files include `settings.gradle` itself: React Native keeps the command's output until a lock file changes, and a changed `libraries` changes the `--link` arguments.
  */
-export declare function applyHeadlessSettings(contents: string, extra?: readonly string[], links?: LibraryLinks): string;
+export declare function applyHeadlessSettings(contents: string, extra?: readonly string[], links?: LibraryLinks, fabric?: boolean): string;
 /**
  * `Podfile`: the packages Expo's `use_expo_modules!` and the React Native config command (`expo-modules-autolinking
  * react-native-config`) leave out. With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the command is the community CLI's own, which

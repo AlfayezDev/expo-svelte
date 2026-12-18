@@ -65,6 +65,8 @@ export type ViteNativeOptions = {
   entryFile?: string;
   /** Load `resolve.alias`, `define`, and `expoSvelte(...)` options from `vite.config.*` (default `true`). */
   loadViteConfig?: boolean;
+  /** Enable React Native Fabric / Reanimated / Worklets bridge (default `true`; set `false` for slim Direct-only Android). */
+  fabric?: boolean;
 };
 
 export type UserViteNativeConfig = {
@@ -297,6 +299,7 @@ export type ResolvedNativeOptions = {
   cacheDir: string;
   resetCache: boolean;
   entryFile?: string;
+  fabric: boolean;
 };
 
 type PackageManifest = {
@@ -424,6 +427,9 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
 
   const stubbedPackages = options.stubbedPackages ?? [];
 
+  const pluginFabric = "unknown" in read ? undefined : typeof read.options?.fabric === "boolean" ? read.options.fabric : undefined;
+  const fabric = options.fabric ?? pluginFabric ?? true;
+
   return {
     root,
     platform: options.platform,
@@ -450,5 +456,6 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
     resetCache: options.resetCache ?? false,
     entryFile: options.entryFile,
+    fabric,
   };
 }

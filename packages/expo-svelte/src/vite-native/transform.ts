@@ -803,13 +803,15 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
+  // Under slim Direct-only Android builds (`fabric: false`), skip the Reanimated/Worklets Babel pass completely.
+  const enableWorklets = options.fabric !== false || options.platform !== "android";
   const plugins: Plugin[] = [
     ...(codegenPlugin ? [codegenPlugin] : []),
     flowPlugin,
     sveltePlugin,
     rnImportsPlugin,
     ...(lucideBarrelPlugin ? [lucideBarrelPlugin] : []),
-    workletsPlugin,
+    ...(enableWorklets ? [workletsPlugin] : []),
     hermesCompatPlugin,
   ];
   return { plugins, stats };

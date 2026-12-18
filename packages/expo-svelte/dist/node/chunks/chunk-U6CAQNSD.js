@@ -4,7 +4,7 @@ import {
   enabledLibraries,
   libraryNames,
   pushPlatformsOf
-} from "./chunk-GKEXAJPV.js";
+} from "./chunk-DZOAOUZL.js";
 import {
   lowerWithMap
 } from "./chunk-RSODR5VA.js";
@@ -27,13 +27,13 @@ import {
   redirectVendoredNodeModule,
   rewriteResolvedFile,
   splitCompoundExt
-} from "./chunk-BPAS5ZQT.js";
+} from "./chunk-HMQUWMYM.js";
 import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-MGR3X3P5.js";
+} from "./chunk-AB6S2AOY.js";
 import {
   buildClasses
 } from "./chunk-4SCLHBDQ.js";
@@ -49,7 +49,7 @@ import {
   vendoredImport,
   vendoredRoot,
   withRequired
-} from "./chunk-MWM7LIBP.js";
+} from "./chunk-ZXBTDMG5.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";
@@ -514,6 +514,8 @@ function resolveNativeOptions(options) {
   const libraries = options.libraries !== void 0 ? withRequired(options.libraries) : "unknown" in read ? void 0 : enabledLibraries(read.options)?.enabled;
   const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
   const stubbedPackages = options.stubbedPackages ?? [];
+  const pluginFabric = "unknown" in read ? void 0 : typeof read.options?.fabric === "boolean" ? read.options.fabric : void 0;
+  const fabric = options.fabric ?? pluginFabric ?? true;
   return {
     root,
     platform: options.platform,
@@ -539,7 +541,8 @@ function resolveNativeOptions(options) {
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join2(root, ".expo-svelte", "cache"),
     resetCache: options.resetCache ?? false,
-    entryFile: options.entryFile
+    entryFile: options.entryFile,
+    fabric
   };
 }
 
@@ -4141,13 +4144,14 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  const enableWorklets = options.fabric !== false || options.platform !== "android";
   const plugins = [
     ...codegenPlugin ? [codegenPlugin] : [],
     flowPlugin,
     sveltePlugin,
     rnImportsPlugin,
     ...lucideBarrelPlugin ? [lucideBarrelPlugin] : [],
-    workletsPlugin,
+    ...enableWorklets ? [workletsPlugin] : [],
     hermesCompatPlugin
   ];
   return { plugins, stats };

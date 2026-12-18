@@ -163,6 +163,12 @@ var vendoredPackages = [
 var vendoredNames = vendoredPackages.map((vendored) => vendored.name);
 var optionalPackages = vendoredPackages.filter((vendored) => vendored.optional !== void 0);
 var alwaysLinkedPackages = vendoredPackages.filter((vendored) => vendored.optional === void 0);
+var fabricBridgePackages = [
+  "react-native-gesture-handler",
+  "react-native-worklets",
+  "react-native-reanimated"
+];
+var fabricBridgeSet = new Set(fabricBridgePackages);
 var vendoredPackage = (name) => vendoredPackages.find((vendored) => vendored.name === name);
 var vendorDirectory = (root = packageRoot) => join(root, "vendor");
 var vendoredRoot = (name, root = packageRoot) => join(vendorDirectory(root), name);
@@ -287,10 +293,12 @@ function withRequired(names) {
   for (const name of names) add(name);
   return [...all];
 }
-function linkVendored(config, platform, root = packageRoot, linked = []) {
+function linkVendored(config, platform, root = packageRoot, linked = [], options) {
+  const omitFabricBridge = platform === "android" && options?.fabric === false;
   const on = new Set(withRequired(linked));
   const entries = vendoredPackages.flatMap((vendored) => {
     if (vendored.optional !== void 0 && !on.has(vendored.name)) return [];
+    if (omitFabricBridge && fabricBridgeSet.has(vendored.name)) return [];
     const dependency = vendoredDependency(vendored, platform, root);
     return dependency ? [[vendored.name, dependency]] : [];
   });
@@ -301,6 +309,9 @@ function linkVendored(config, platform, root = packageRoot, linked = []) {
     if (declared.length > 0) throw new VendoredCollision(declared);
   }
   for (const vendored of optionalPackages) if (!on.has(vendored.name)) delete dependencies[vendored.name];
+  if (omitFabricBridge) {
+    for (const name of fabricBridgePackages) delete dependencies[name];
+  }
   const sorted = Object.entries({ ...dependencies, ...Object.fromEntries(entries) }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return { ...config, dependencies: Object.fromEntries(sorted) };
 }

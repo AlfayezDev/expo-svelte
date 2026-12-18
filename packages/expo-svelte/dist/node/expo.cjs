@@ -752,7 +752,7 @@ function withRequired(names) {
   for (const name of names) add(name);
   return [...all];
 }
-var import_node_fs4, import_node_path4, vendoredPackages, vendoredNames, optionalPackages, alwaysLinkedPackages, vendoredPackage, vendorDirectory, vendoredRoot, readJson;
+var import_node_fs4, import_node_path4, vendoredPackages, vendoredNames, optionalPackages, alwaysLinkedPackages, fabricBridgePackages, fabricBridgeSet, vendoredPackage, vendorDirectory, vendoredRoot, readJson;
 var init_vendored = __esm({
   "src/vendored.ts"() {
     "use strict";
@@ -801,6 +801,12 @@ var init_vendored = __esm({
     vendoredNames = vendoredPackages.map((vendored) => vendored.name);
     optionalPackages = vendoredPackages.filter((vendored) => vendored.optional !== void 0);
     alwaysLinkedPackages = vendoredPackages.filter((vendored) => vendored.optional === void 0);
+    fabricBridgePackages = [
+      "react-native-gesture-handler",
+      "react-native-worklets",
+      "react-native-reanimated"
+    ];
+    fabricBridgeSet = new Set(fabricBridgePackages);
     vendoredPackage = (name) => vendoredPackages.find((vendored) => vendored.name === name);
     vendorDirectory = (root = packageRoot) => (0, import_node_path4.join)(root, "vendor");
     vendoredRoot = (name, root = packageRoot) => (0, import_node_path4.join)(vendorDirectory(root), name);
@@ -1724,14 +1730,16 @@ ${sceneUiKitImport}${stripped.slice(importEnd, declarationEnd)}
 ${block}${stripped.slice(declarationEnd)}`;
 }
 var communityCall = "expoSvelteConfigCommand + expoSvelteCommunityCommand, expoSvelteAppRoot.asFile, expoSvelteLockFiles";
-function applyHeadlessSettings(contents, extra = [], links) {
+function applyHeadlessSettings(contents, extra = [], links, fabric = true) {
   const stripped = contents.replace(blockPattern(gradleBegin, gradleEnd), "").replace(/autolinkLibrariesFromCommand\((?:(?:expoSvelte|svelteNative)ConfigCommand \+ )?expoAutolinking\.rnConfigCommand \+ (?:expoSvelte|svelteNative)ExcludeArgs(?:, (?:expoSvelte|svelteNative)AppRoot\.asFile, (?:expoSvelte|svelteNative)LockFiles)?\)/, "autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)").replace(`autolinkLibrariesFromCommand(${communityCall})`, "autolinkLibrariesFromCommand()");
   const anchor = /^extensions\.configure\(com\.facebook\.react\.ReactSettingsExtension\)/m.exec(stripped);
   if (!anchor || !stripped.includes("autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")) throw new Error("Svelte native could not find the autolinking block in settings.gradle");
   const quoted = (names) => names.map((name) => `"${name}"`).join(", ");
-  const list = quoted([.../* @__PURE__ */ new Set([...headlessExcludedPackages, ...extra, ...links?.expoOff ?? []])]);
+  const fabricExcludes = fabric ? [] : fabricBridgePackages;
+  const list = quoted([.../* @__PURE__ */ new Set([...headlessExcludedPackages, ...fabricExcludes, ...extra, ...links?.expoOff ?? []])]);
   const expoModules = links?.expo ?? [];
   const reactNative = links?.reactNative ?? [];
+  const fabricFlag = fabric ? "" : ', "--no-fabric"';
   const block = [
     gradleBegin,
     `def expoSvelteExclude = [${list}]`,
@@ -1744,7 +1752,7 @@ function applyHeadlessSettings(contents, extra = [], links) {
       "def expoSvelteLibrary = new File(expoSvelteCli).getParentFile().getParentFile().getParentFile()",
       'expoAutolinking.searchPaths = ["--"] + expoSvelteExpoModules.collect { new File(expoSvelteLibrary, "vendor/" + it).toString() }'
     ],
-    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
+    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${fabricFlag}${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
     'def expoSvelteCommunityCommand = (System.getProperty("os.name").toLowerCase().contains("windows") ? ["cmd", "/c"] : []) + ["npx", "@react-native-community/cli", "config"]',
     // React Native keeps the command's output until a lockfile of the app changes: React Native's own list, the CLI, and this file, so that a new version of the
     // library (a workspace or file: dependency changes no lockfile) and a changed `libraries` (the `--link` arguments above) run the command again.
@@ -2024,7 +2032,9 @@ function applyIosDirectionConfig(infoPlist, locales = []) {
 var withExpoSvelte = (config, options) => {
   if (options?.sodiumEnabled !== void 0 && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== void 0 && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
+  if (options?.fabric !== void 0 && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
   const sodium = options?.sodiumEnabled === true;
+  const fabric = options?.fabric !== false;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
@@ -2080,7 +2090,7 @@ var withExpoSvelte = (config, options) => {
     }]);
   }
   config = (0, import_config_plugins3.withSettingsGradle)(config, (config2) => {
-    config2.modResults.contents = applyHeadlessSettings(config2.modResults.contents, options?.autolinkingExclude, links);
+    config2.modResults.contents = applyHeadlessSettings(config2.modResults.contents, options?.autolinkingExclude, links, fabric);
     return config2;
   });
   config = (0, import_config_plugins3.withPodfile)(config, (config2) => {

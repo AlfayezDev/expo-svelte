@@ -57,6 +57,11 @@ export declare const vendoredNames: readonly string[];
 /** The packages an app turns on (`libraries` of the plugin options), and the ones every app links. */
 export declare const optionalPackages: readonly VendoredPackage[];
 export declare const alwaysLinkedPackages: readonly VendoredPackage[];
+/**
+ * Fabric/Reanimated/RNGH packages that pure-Svelte Android Direct Engine builds (`fabric: false`)
+ * omit from autolinking (~16 MB + ~90 ms UI-VM boot saved while keeping iOS untouched).
+ */
+export declare const fabricBridgePackages: readonly string[];
 /** The registry entry of a vendored package, by its name. */
 export declare const vendoredPackage: (name: string) => VendoredPackage | undefined;
 /** `vendor/` of the package. `root` is the package's directory (this one, unless a test gives another). */
@@ -115,5 +120,7 @@ export declare function withRequired(names: Iterable<string>): string[];
  * `VendoredCollision`: the app would be building a second copy it believes is the one it chose, turned on or not.
  * The input is not changed.
  */
-export declare function linkVendored<Config extends LinkableConfig>(config: Config, platform: LinkPlatform, root?: string, linked?: Iterable<string>): Config;
+export declare function linkVendored<Config extends LinkableConfig>(config: Config, platform: LinkPlatform, root?: string, linked?: Iterable<string>, options?: {
+    fabric?: boolean;
+}): Config;
 export {};

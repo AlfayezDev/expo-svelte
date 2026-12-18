@@ -108,6 +108,17 @@ export const vendoredNames: readonly string[] = vendoredPackages.map((vendored) 
 export const optionalPackages: readonly VendoredPackage[] = vendoredPackages.filter((vendored) => vendored.optional !== undefined);
 export const alwaysLinkedPackages: readonly VendoredPackage[] = vendoredPackages.filter((vendored) => vendored.optional === undefined);
 
+/**
+ * Fabric/Reanimated/RNGH packages that pure-Svelte Android Direct Engine builds (`fabric: false`)
+ * omit from autolinking (~16 MB + ~90 ms UI-VM boot saved while keeping iOS untouched).
+ */
+export const fabricBridgePackages: readonly string[] = [
+  "react-native-gesture-handler",
+  "react-native-worklets",
+  "react-native-reanimated",
+];
+const fabricBridgeSet: ReadonlySet<string> = new Set(fabricBridgePackages);
+
 /** The registry entry of a vendored package, by its name. */
 export const vendoredPackage = (name: string): VendoredPackage | undefined => vendoredPackages.find((vendored) => vendored.name === name);
 
@@ -285,10 +296,18 @@ export function withRequired(names: Iterable<string>): string[] {
  * `VendoredCollision`: the app would be building a second copy it believes is the one it chose, turned on or not.
  * The input is not changed.
  */
-export function linkVendored<Config extends LinkableConfig>(config: Config, platform: LinkPlatform, root: string = packageRoot, linked: Iterable<string> = []): Config {
+export function linkVendored<Config extends LinkableConfig>(
+  config: Config,
+  platform: LinkPlatform,
+  root: string = packageRoot,
+  linked: Iterable<string> = [],
+  options?: { fabric?: boolean },
+): Config {
+  const omitFabricBridge = platform === "android" && options?.fabric === false;
   const on = new Set(withRequired(linked));
   const entries = vendoredPackages.flatMap((vendored) => {
     if (vendored.optional !== undefined && !on.has(vendored.name)) return [];
+    if (omitFabricBridge && fabricBridgeSet.has(vendored.name)) return [];
     const dependency = vendoredDependency(vendored, platform, root);
     return dependency ? [[vendored.name, dependency] as const] : [];
   });
@@ -299,6 +318,9 @@ export function linkVendored<Config extends LinkableConfig>(config: Config, plat
     if (declared.length > 0) throw new VendoredCollision(declared);
   }
   for (const vendored of optionalPackages) if (!on.has(vendored.name)) delete dependencies[vendored.name];
+  if (omitFabricBridge) {
+    for (const name of fabricBridgePackages) delete dependencies[name];
+  }
   // The config command lists its dependencies by name; so does this.
   const sorted = Object.entries({ ...dependencies, ...Object.fromEntries(entries) }).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return { ...config, dependencies: Object.fromEntries(sorted) };

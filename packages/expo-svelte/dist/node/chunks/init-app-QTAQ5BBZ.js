@@ -8,7 +8,7 @@ import {
 import {
   collisionMessage,
   vendoredNames
-} from "./chunk-MWM7LIBP.js";
+} from "./chunk-ZXBTDMG5.js";
 import {
   isMobileLayoutFile,
   isMobilePageFile
