@@ -1,5 +1,6 @@
 #include "ExpoSvelteID.h"
 
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -194,7 +195,7 @@ ScreenSpec parseScreen(const NativeId &id) {
     spec.detents = detents;
     const int last = static_cast<int>(detents.size()) - 1;
     const int initial = integer(id, "di", 0);
-    spec.initialDetent = initial < last ? initial : last;
+    spec.initialDetent = std::clamp(initial, 0, last);
     spec.grabber = integer(id, "gr", form ? 0 : 1);
     spec.dismissible = integer(id, "dm", 1);
     spec.noBackdrop = integer(id, "bd", 0);

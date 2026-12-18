@@ -21,25 +21,26 @@ class ViewportHoldState {
   var minOffsetPx: Int = UNBOUNDED_MIN
   var maxOffsetPx: Int = UNBOUNDED_MAX
   var generation: Int = 0
-  var holdStartedAtMs: Long = 0L
+  var holdStartedAtMs: Long = UNSET_MS
   var clampedEdge: Int = 0 // -1 clamped at min, +1 clamped at max, 0 unclamped
   var timeoutMs: Long = DEFAULT_TIMEOUT_MS
-  var lastWakeAtMs: Long = 0L
+  var lastWakeAtMs: Long = UNSET_MS
 
   fun reset() {
     active = false
     minOffsetPx = UNBOUNDED_MIN
     maxOffsetPx = UNBOUNDED_MAX
     generation = 0
-    holdStartedAtMs = 0L
+    holdStartedAtMs = UNSET_MS
     clampedEdge = 0
     timeoutMs = DEFAULT_TIMEOUT_MS
-    lastWakeAtMs = 0L
+    lastWakeAtMs = UNSET_MS
   }
 
   companion object {
     const val UNBOUNDED_MIN = Int.MIN_VALUE
     const val UNBOUNDED_MAX = Int.MAX_VALUE
+    const val UNSET_MS = -1L
     const val DEFAULT_TIMEOUT_MS = 48L
     const val MIN_TIMEOUT_MS = 16L
     const val MAX_TIMEOUT_MS = 80L
@@ -82,7 +83,7 @@ object ViewportHoldRules {
     // Reject inverted finite range fail-closed (disarm hold rather than trapping scroll).
     if (minPx != ViewportHoldState.UNBOUNDED_MIN && maxPx != ViewportHoldState.UNBOUNDED_MAX && minPx > maxPx) {
       state.active = false
-      state.holdStartedAtMs = 0L
+      state.holdStartedAtMs = ViewportHoldState.UNSET_MS
       state.generation = generation
       return false
     }
@@ -98,7 +99,7 @@ object ViewportHoldRules {
     state.maxOffsetPx = maxPx
     state.timeoutMs = timeoutMs.coerceIn(ViewportHoldState.MIN_TIMEOUT_MS, ViewportHoldState.MAX_TIMEOUT_MS)
     if (widenedClampedEdge) {
-      state.holdStartedAtMs = 0L
+      state.holdStartedAtMs = ViewportHoldState.UNSET_MS
       state.clampedEdge = 0
     }
     state.active = minPx != ViewportHoldState.UNBOUNDED_MIN || maxPx != ViewportHoldState.UNBOUNDED_MAX
@@ -108,9 +109,9 @@ object ViewportHoldRules {
   /** Disarms hold (used on programmatic `scrollTo`, `scrollToEnd`, unmount, or `ViewPool` recycle). */
   fun clear(state: ViewportHoldState) {
     state.active = false
-    state.holdStartedAtMs = 0L
+    state.holdStartedAtMs = ViewportHoldState.UNSET_MS
     state.clampedEdge = 0
-    state.lastWakeAtMs = 0L
+    state.lastWakeAtMs = ViewportHoldState.UNSET_MS
   }
 
   /**
@@ -132,7 +133,7 @@ object ViewportHoldRules {
     val hi = state.maxOffsetPx
     val bounded = min(hi, max(lo, desiredPx))
     if (bounded == desiredPx) {
-      state.holdStartedAtMs = 0L
+      state.holdStartedAtMs = ViewportHoldState.UNSET_MS
       state.clampedEdge = 0
       return ViewportClampResult(desiredPx, clamped = false, timedOut = false, shouldWakeJs = false)
     }
@@ -140,26 +141,26 @@ object ViewportHoldRules {
     // Never yank backwards opposite the scroll delta when currentPx is already past the stale boundary
     // (e.g. after a 48 ms fail-safe release or variable-height content shrinkage); pass through and wake JS.
     if (currentPx != Int.MIN_VALUE && ((edge == 1 && currentPx > hi) || (edge == -1 && currentPx < lo))) {
-      val wake = nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS || state.lastWakeAtMs == 0L
+      val wake = state.lastWakeAtMs == ViewportHoldState.UNSET_MS || nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS
       if (wake) state.lastWakeAtMs = nowMs
       return ViewportClampResult(desiredPx, clamped = false, timedOut = false, shouldWakeJs = wake)
     }
-    if (state.holdStartedAtMs == 0L) {
+    if (state.holdStartedAtMs == ViewportHoldState.UNSET_MS) {
       state.holdStartedAtMs = nowMs
       state.clampedEdge = edge
-      val wake = nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS || state.lastWakeAtMs == 0L
+      val wake = state.lastWakeAtMs == ViewportHoldState.UNSET_MS || nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS
       if (wake) state.lastWakeAtMs = nowMs
       return ViewportClampResult(bounded, clamped = true, timedOut = false, shouldWakeJs = wake)
     }
     if (nowMs - state.holdStartedAtMs >= state.timeoutMs) {
       // Bounded fail-safe release: disarm until next JS commit pushes fresh bounds.
       state.active = false
-      state.holdStartedAtMs = 0L
+      state.holdStartedAtMs = ViewportHoldState.UNSET_MS
       state.clampedEdge = 0
       return ViewportClampResult(desiredPx, clamped = false, timedOut = true, shouldWakeJs = true)
     }
     state.clampedEdge = edge
-    val wake = nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS
+    val wake = state.lastWakeAtMs == ViewportHoldState.UNSET_MS || nowMs - state.lastWakeAtMs >= ViewportHoldState.WAKE_INTERVAL_MS
     if (wake) state.lastWakeAtMs = nowMs
     return ViewportClampResult(bounded, clamped = true, timedOut = false, shouldWakeJs = wake)
   }

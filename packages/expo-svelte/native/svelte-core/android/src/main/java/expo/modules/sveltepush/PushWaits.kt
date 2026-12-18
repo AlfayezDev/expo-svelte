@@ -3,6 +3,7 @@ package expo.modules.sveltepush
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -12,30 +13,36 @@ import java.util.concurrent.atomic.AtomicReference
  * is what lets a hook run in a process nobody started a screen in; the wait ends at the limit (a hook that never finishes must not hold the process for ever).
  */
 class BackgroundWaits {
+  private class Wait {
+    val latch = CountDownLatch(1)
+    val completed = AtomicBoolean(false)
+  }
+
   private val counter = AtomicLong()
-  private val latches = ConcurrentHashMap<String, CountDownLatch>()
+  private val latches = ConcurrentHashMap<String, Wait>()
 
   /** A new completion id, known to [done] from now on, so that an answer that comes before the wait starts is not lost. */
   fun open(): String {
     val id = "background-${counter.incrementAndGet()}"
-    latches[id] = CountDownLatch(1)
+    latches[id] = Wait()
     return id
   }
 
   /** Blocks until [done] is called for this id, or `timeoutMs` passes. True when the hook finished, false when the wait ran out. The id is closed either way. */
   fun await(id: String, timeoutMs: Long): Boolean {
-    val latch = latches[id] ?: return false
+    val wait = latches[id] ?: return false
     try {
-      return latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+      return wait.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
     } finally {
-      latches.remove(id)
+      latches.remove(id, wait)
     }
   }
 
-  /** The hook settled. False for an id that is not waited on (it ran out, or was never opened): there is nothing to release. */
+  /** The hook settled. True exactly once for an open id; false if already completed, timed out, or never opened. */
   fun done(id: String): Boolean {
-    val latch = latches[id] ?: return false
-    latch.countDown()
+    val wait = latches[id] ?: return false
+    if (!wait.completed.compareAndSet(false, true)) return false
+    wait.latch.countDown()
     return true
   }
 }

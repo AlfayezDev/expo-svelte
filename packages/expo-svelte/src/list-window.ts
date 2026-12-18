@@ -146,13 +146,21 @@ export function assignRecycleSlots(
     return -1;
   };
 
+  const highCardinalityCap = Math.max(minPool, winLen * 2);
+  const seenTypes = new Set<string | number>();
+  for (let s = 0; s < next.length; s++) seenTypes.add(next[s]!.type);
+
   for (let idx = first; idx <= last; idx++) {
     if (covered[idx - first]) continue;
     const wantedType = typeOf(idx);
+    seenTypes.add(wantedType);
     let picked = takeMatching(freed, wantedType);
     if (picked < 0) picked = takeMatching(idle, wantedType);
-    if (picked < 0 && !typeAt && freed.length > 0) picked = freed.shift()!;
-    if (picked < 0 && !typeAt && idle.length > 0) picked = idle.shift()!;
+    // Keep strict per-slot type affinity for typical low-cardinality lists (<= 4 itemTypes),
+    // but bound memory when scrolling across high-cardinality itemTypes by reclaiming off-window slots.
+    const reclaimCrossType = !typeAt || (seenTypes.size > 4 && next.length >= highCardinalityCap);
+    if (picked < 0 && reclaimCrossType && idle.length > 0) picked = idle.shift()!;
+    if (picked < 0 && reclaimCrossType && freed.length > 0) picked = freed.shift()!;
     if (picked >= 0) {
       next[picked]!.index = idx;
       next[picked]!.type = wantedType;

@@ -54,8 +54,10 @@ const DEFAULT_CONCURRENCY = 4;
 export function createUpdates({ native, fetch, log = () => undefined, concurrency = DEFAULT_CONCURRENCY }: UpdatesDeps) {
   const enabled = native?.isEnabled === true ? native : null;
   const channel = enabled?.requestHeaders["expo-channel-name"] ?? null;
-  // Whether an update that has not launched yet is known: one a check found or a fetch downloaded, or a rollback to the embedded bundle. Every evaluation of the server's answer sets it.
+  // Whether an update that has not launched yet is known: one a check found or a fetch downloaded, or a rollback to the embedded bundle.
   let pending = false;
+  // Once a fetch commits an update or rollback on disk, it stays staged for the next launch even if a later check gets `noUpdateAvailable`.
+  let staged = false;
   const listeners = new Set<() => void>();
   const setPending = (value: boolean) => {
     if (value === pending) return;
@@ -103,7 +105,7 @@ export function createUpdates({ native, fetch, log = () => undefined, concurrenc
   async function checkForUpdateAsync(): Promise<UpdateCheckResult> {
     if (!enabled) return { isAvailable: false, manifest: undefined, isRollBackToEmbedded: false, reason: "updatesDisabled" };
     const { evaluation } = await evaluate(enabled);
-    setPending(evaluation.kind !== "none");
+    setPending(staged || evaluation.kind !== "none");
     switch (evaluation.kind) {
       case "update": return { isAvailable: true, manifest: evaluation.manifest.raw, isRollBackToEmbedded: false, reason: undefined };
       case "rollback": return { isAvailable: false, manifest: undefined, isRollBackToEmbedded: true, reason: undefined };
@@ -162,12 +164,14 @@ export function createUpdates({ native, fetch, log = () => undefined, concurrenc
     let result: UpdateFetchResult = { isNew: false, manifest: undefined, isRollBackToEmbedded: false };
     if (evaluation.kind === "rollback") {
       await active.rollBackToEmbedded(evaluation.commitTime);
+      staged = true;
       result = { isNew: false, manifest: undefined, isRollBackToEmbedded: true };
     } else if (evaluation.kind === "update") {
       if (!evaluation.downloaded) await download(active, evaluation.manifest);
+      staged = true;
       result = { isNew: true, manifest: evaluation.manifest.raw, isRollBackToEmbedded: false };
     }
-    setPending(evaluation.kind !== "none");
+    setPending(staged || evaluation.kind !== "none");
     // Even a response that only says "no update" can carry new filters or server-defined headers; a header it lacks keeps the stored value.
     const metadata: StoredMetadata = { serverDefinedHeaders: response.headers.serverDefinedHeaders, manifestFilters: response.headers.manifestFilters };
     if (metadata.serverDefinedHeaders || metadata.manifestFilters) await active.saveMetadata(JSON.stringify(metadata));

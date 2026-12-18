@@ -170,6 +170,7 @@ export class FileReader extends EventTarget {
         state.readyState = DONE;
         this.dispatchEvent(progressEvent("error", 0, size));
       }
+      if (state.generation !== generation) return;
       this.dispatchEvent(progressEvent("loadend", state.error === null ? size : 0, size));
     })();
   }

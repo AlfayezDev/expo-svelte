@@ -258,7 +258,7 @@ int32_t encodeRecords(Sink &out, std::string_view id) {
       w.integer(count);
       for (float detent : detents) w.real(detent);
       int32_t initial = wireInt(parsed->find("di"), 0);
-      w.integer(initial < count - 1 ? initial : count - 1);
+      w.integer(initial < 0 ? 0 : (initial < count - 1 ? initial : count - 1));
       w.integer("gr", form ? 0 : 1);
       w.integer("dm", 1);
       w.integer("bd", 0);

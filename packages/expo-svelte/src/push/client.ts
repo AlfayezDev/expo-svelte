@@ -202,6 +202,8 @@ export class PushClient {
   #urlListeners = 0;
   /** Tap link emitted while zero external `"url"` listeners were attached (e.g. between `getInitialURL()` and `<Router>` mount). */
   #undelivered: { scope: unknown; url: string } | undefined;
+  /** Monotonic tap sequence so a slower earlier `opened()` hook cannot clobber a newer tap. */
+  #tapSeq = 0;
   /** Whether the app has had a router: an app that never does (it reads `Linking` itself) has every tap heard, as the platform's listeners are all there is. */
   #routed = false;
 
@@ -436,8 +438,9 @@ export class PushClient {
 
   /** A tap with the app running: the link reaches the `url` listeners, the router's among them, or waits for the router that will read it as its launch. */
   async #tapped(message: PushMessage): Promise<void> {
+    const seq = ++this.#tapSeq;
     const link = await this.#opened(message);
-    if (link === null) return;
+    if (link === null || seq !== this.#tapSeq) return;
     // Judged after the hook: a router may have mounted while it ran. The user's last tap is where they meant to go, so a held link is replaced by a newer one.
     if (this.#heard()) {
       this.#options.linking.emit("url", { url: link });

@@ -20,23 +20,22 @@ function extractDigests(output: string): string[] {
 }
 
 /**
- * 3-Layer Regression & Determinism Gate (TS + Kotlin JVM + C++20 ASan/UBSan).
+ * 3-Layer Full Adversarial & Determinism Gate (TS + Kotlin JVM + C++20 ASan/UBSan).
  *
- * Runs with `hunt: false` so CI catches any NEW regressions across real `src/` & `native/` code
- * while all 52 confirmed unfixed latent bugs are pinned explicitly with `test.failing(...)` in
- * `tests/dst/discovered-bugs.test.ts` and hunted live via `pnpm dst --all-layers --hunt`.
+ * Runs with `hunt: true` across ALL 3 layers now that all 53 originally discovered bugs have been
+ * fixed and graduated to permanent passing regression tests in `tests/dst/discovered-bugs.test.ts`.
  */
-describe("Expo Svelte Layer 1 DST — 7 real production TS domains (regression & determinism)", () => {
+describe("Expo Svelte Layer 1 DST — 7 real production TS domains (full adversarial chaos & determinism)", () => {
   for (const domain of DOMAINS) {
     describe(domain.name, () => {
-      test("passes chaos swarm with 100% required coverage ledger (zero new regressions)", async () => {
+      test("passes full adversarial chaos swarm with 100% required coverage ledger", async () => {
         const res = await runSwarm(domain, {
           seeds: 8,
           ticks: 45,
           baseSeed: 0x100n,
           faults: "chaos",
           requireCoverage: true,
-          hunt: false,
+          hunt: true,
         });
         expect(res.failure?.error ?? "", `seed ${res.failure?.seed ?? ""}`).toBe("");
         expect(res.missingCoverage).toEqual([]);
@@ -48,7 +47,7 @@ describe("Expo Svelte Layer 1 DST — 7 real production TS domains (regression &
           seed: "0x7f4a_7c15_cafe_0001",
           ticks: 35,
           faults: "chaos",
-          hunt: false,
+          hunt: true,
         });
         expect(det.ok).toBe(true);
         expect(det.digestA).toBe(det.digestB);
@@ -59,10 +58,10 @@ describe("Expo Svelte Layer 1 DST — 7 real production TS domains (regression &
 });
 
 describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (8 native Android suites)", () => {
-  test("passes all 8 production Kotlin suites cleanly with bit-exact 2x replay determinism", () => {
-    const runA = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: false });
+  test("passes all 8 production Kotlin suites in full hunt mode with bit-exact 2x replay determinism", () => {
+    const runA = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: true });
     expect(runA.status, `${runA.stdout}\n${runA.stderr}`).toBe("pass");
-    const runB = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: false });
+    const runB = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: true });
     expect(runB.status, `${runB.stdout}\n${runB.stderr}`).toBe("pass");
 
     const digestsA = extractDigests(runA.stdout);
@@ -73,10 +72,10 @@ describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (8 nat
 });
 
 describe.if(HAS_CPP)("Expo Svelte Layer 3 DST — Real C++20 ASan+UBSan VOPR (4 native Android/iOS suites)", () => {
-  test("passes all 4 production C++ suites under ASan+UBSan with bit-exact 2x replay determinism", () => {
-    const runA = runCppVopr({ seed: "0x7f4a_7c15_cafe_0003", steps: 500, suite: "all", hunt: false });
+  test("passes all 4 production C++ suites in full hunt mode under ASan+UBSan with bit-exact 2x replay determinism", () => {
+    const runA = runCppVopr({ seed: "0x7f4a_7c15_cafe_0003", steps: 500, suite: "all", hunt: true });
     expect(runA.status, `${runA.stdout}\n${runA.stderr}`).toBe("pass");
-    const runB = runCppVopr({ seed: "0x7f4a_7c15_cafe_0003", steps: 500, suite: "all", hunt: false });
+    const runB = runCppVopr({ seed: "0x7f4a_7c15_cafe_0003", steps: 500, suite: "all", hunt: true });
     expect(runB.status, `${runB.stdout}\n${runB.stderr}`).toBe("pass");
 
     const digestsA = extractDigests(runA.stdout);

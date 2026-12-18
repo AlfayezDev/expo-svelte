@@ -506,18 +506,19 @@ export class Geolocation {
     }
     this.#listen();
     try {
-      watch.started = true;
       // No distance filter: every position the platform reports, as a browser delivers them.
       await this.#native.startWatch(id, { accuracy: watch.options.accuracy, distanceInterval: 0 });
-      // Cleared while the native watch was starting: stop it now that it exists.
+      // Cleared while the native watch was starting: stop it once now that it exists.
       if (!current()) {
         this.#native.stopWatch(id).catch(() => {});
         return;
       }
+      watch.started = true;
       // The timeout counts from when the watch runs: not while Android's dialog that asks to turn on better accuracy is up (so a native start that never
-      // answers, a dialog left open, reports nothing until it does).
-      this.#arm(id, watch);
+      // answers, a dialog left open, reports nothing until it does). If a fresh app-cached fix already answered a `timeout: 0` watch, do not immediately emit TIMEOUT.
+      if (!(cached && watch.options.timeout === 0)) this.#arm(id, watch);
     } catch (error) {
+      watch.started = true;
       fail(failure(error));
       if (current()) this.clearWatch(id);
     }

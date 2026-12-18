@@ -6,16 +6,12 @@ import { readReproCapsule, runSeed } from "./kernel/index.ts";
 import { runCppVopr, runKotlinVopr } from "./native-runner.ts";
 
 /**
- * Discovered Real Production Bugs — Pinned across all 3 Layers (TS, Kotlin JVM, C++20 ASan+UBSan).
+ * Discovered Real Production Bugs — All 53 Graduated to Permanent Passing Regression Tests
+ * across all 3 Layers (TS, Kotlin JVM, C++20 ASan+UBSan).
  *
- * ZERO theatre: every `test.failing(...)` below replays a REAL failing reproducer directly against
- * unmodified production code (`src/`, `native/svelte-core/android/`, `native/svelte-core/ios/`).
- *
- * Graduation workflow (when fixing a bug):
- * 1. Fix the root cause in `src/` or `native/`.
- * 2. Run `bun test tests/dst/discovered-bugs.test.ts` — Bun will report an unexpected PASS on that bug!
- * 3. Change `test.failing(...)` -> `test(...)` (and remove the bug from the domain's `knownBugs` / `!hunt` skip)
- *    so the reproducer becomes a permanent regression guard forever.
+ * ZERO theatre: every `test(...)` below replays a REAL historical failing reproducer directly against
+ * live production code (`src/`, `native/svelte-core/android/`, `native/svelte-core/ios/`), ensuring
+ * none of the 53 fixed bugs can ever regress.
  *
  * Full root-cause catalog & source file:line citations live in `tests/dst/FINDINGS.md`.
  */
@@ -25,58 +21,6 @@ const REPRO_DIR = resolve(import.meta.dirname, "repros");
 const hasTool = (name: string): boolean => spawnSync("which", [name], { stdio: "ignore" }).status === 0;
 const HAS_KOTLIN = hasTool("kotlinc") && hasTool("java");
 const HAS_CPP = hasTool("g++");
-
-/** Bugs already fixed in production and graduated from `test.failing` to permanent passing `test` specs. */
-const GRADUATED = new Set<string>([
-  // Wave 1 — 14 Critical (Memory Safety, Crashes, OTA & Data Loss)
-  "BUG-TS-11",
-  "BUG-TS-16",
-  "BUG-TS-23",
-  "BUG-TS-24",
-  "BUG-TS-25",
-  "BUG-KT-01",
-  "BUG-KT-05",
-  "BUG-KT-07",
-  "BUG-KT-13",
-  "BUG-KT-14",
-  "BUG-KT-15",
-  "BUG-CPP-02",
-  "BUG-CPP-04",
-  "BUG-CPP-09",
-  // Wave 2A — 17 High TypeScript bugs
-  "BUG-TS-01",
-  "BUG-TS-02",
-  "BUG-TS-03",
-  "BUG-TS-04",
-  "BUG-TS-05",
-  "BUG-TS-06",
-  "BUG-TS-07",
-  "BUG-TS-08",
-  "BUG-TS-08b",
-  "BUG-TS-09",
-  "BUG-TS-10",
-  "BUG-TS-13",
-  "BUG-TS-14",
-  "BUG-TS-15",
-  "BUG-TS-17",
-  "BUG-TS-20",
-  "BUG-TS-22",
-  // Wave 2B — 12 High Kotlin & C++20 bugs
-  "BUG-KT-02",
-  "BUG-KT-03",
-  "BUG-KT-06",
-  "BUG-KT-08",
-  "BUG-KT-09",
-  "BUG-KT-10",
-  "BUG-KT-11",
-  "BUG-CPP-01",
-  "BUG-CPP-03",
-  "BUG-CPP-05",
-  "BUG-CPP-06",
-  "BUG-CPP-07",
-]);
-
-const spec = (id: string) => (GRADUATED.has(id) ? test : test.failing);
 
 const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-01", "src/fabric/host.ts: F_VISUAL_AHEAD revert + layout commit leaves native opacity/bg stuck"],
@@ -140,9 +84,9 @@ const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string
   ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns NaN on NaN fraction (std::clamp precondition UB)"],
 ];
 
-describe("Layer 1 (TypeScript) — 29 pinned real production bug repro capsules", () => {
+describe("Layer 1 (TypeScript) — 29 graduated real production bug regression capsules", () => {
   for (const [id, title] of TS_BUGS) {
-    spec(id)(`${id}: ${title}`, async () => {
+    test(`${id}: ${title}`, async () => {
       const capsule = readReproCapsule(resolve(REPRO_DIR, `${id}.json`));
       const domain = getDomain(capsule.domain);
       const result = await runSeed(domain, {
@@ -157,18 +101,18 @@ describe("Layer 1 (TypeScript) — 29 pinned real production bug repro capsules"
   }
 });
 
-describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 pinned real native Android bug probes", () => {
+describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 graduated real native Android bug regressions", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
-    spec(id)(`${id}: ${title}`, () => {
+    test(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
     });
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 9 pinned real native Android/iOS bug probes", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 9 graduated real native Android/iOS bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
-    spec(id)(`${id}: ${title}`, () => {
+    test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
     });

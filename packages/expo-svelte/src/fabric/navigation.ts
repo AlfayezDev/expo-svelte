@@ -557,9 +557,11 @@ export function decodeRecords(nativeID: string): { kind: number; records: NavRec
       records.push({ id: 110, values: [wireInt(pairs.a, 2), PRESENTATION_CODE[pairs.p] ?? 0, wireInt(pairs.g, 1), ANIMATION_CODE[pairs.s] ?? 0, wireInt(pairs.b, 1)] });
       if (pairs.p === "sheet" || pairs.p === "formSheet") {
         const form = pairs.p === "formSheet";
-        const detents = form ? [1] : pairs.dt === undefined ? [...SHEET_DEFAULT_DETENTS] : decodeList(pairs.dt).map((item) => item === "auto" ? "auto" : Number(item));
+        const parsedDetents = form ? [1] : pairs.dt === undefined ? [...SHEET_DEFAULT_DETENTS] : decodeList(pairs.dt).map((item) => item === "auto" ? "auto" : Number(item));
+        const detents = parsedDetents.length > 0 ? parsedDetents : [...SHEET_DEFAULT_DETENTS];
         const fractions = detents.slice(0, SHEET_MAX_DETENTS).map((item) => item === "auto" ? -1 : item);
-        records.push({ id: 122, values: [fractions.length, ...fractions, Math.min(wireInt(pairs.di, 0), fractions.length - 1), wireInt(pairs.gr, form ? 0 : 1), wireInt(pairs.dm, 1), wireInt(pairs.bd, 0)] });
+        const initialDetent = Math.max(0, Math.min(wireInt(pairs.di, 0), fractions.length - 1));
+        records.push({ id: 122, values: [fractions.length, ...fractions, initialDetent, wireInt(pairs.gr, form ? 0 : 1), wireInt(pairs.dm, 1), wireInt(pairs.bd, 0)] });
       }
       if (["ss", "sx", "nc", "ns"].some((key) => pairs[key] !== undefined)) {
         records.push({ id: 125, values: [barCode(pairs.ss), wireInt(pairs.sx, 0), ...argb(pairs.nc), barCode(pairs.ns)] });
