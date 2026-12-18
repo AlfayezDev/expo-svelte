@@ -412,12 +412,209 @@ describe("iOS svelte-core visual, scroll, and keyboard modules", () => {
     expect(scrollSwift).toContain('Name("SvelteScrollDrive")');
     expect(scrollSwift).toContain('Events("scrollThreshold")');
     expect(scrollSwift).toContain('Function("scrollDrive")');
+    expect(scrollSwift).toContain("syncAndObserve(scrollTag: scrollTag, forceEvaluate: true, nextAttempt: 0)");
+    expect(scrollSwift).toContain("SvelteScrollDriveRules.mountRetryDelaysSec");
+    expect(scrollSwift).toContain("observedScrollViews[scrollTag]?.value !== sv");
+    expect(scrollSwift).toContain("private func evaluate(scrollTag: Int, offset: CGPoint) -> Bool");
     expect(scrollRules).toContain("propBorderColor = 8");
+    expect(scrollRules).toContain("mountRetryDelaysSec: [Double]");
+    expect(visualSwift).toContain("windows.reversed() where !window.isKeyWindow");
 
     expect(kbSwift).toContain('Name("SvelteKeyboardDrive")');
     expect(kbSwift).toContain('Function("keyboardDrive")');
     expect(kbSwift).toContain("keyboardWillChangeFrameNotification");
 
     expect(navSwift).toContain('Function("saveStartupChrome")');
+  });
+
+  test("iOS ScrollDrive retry/queue model handles delayed scrollTag, delayed targetTag, burst coalescing, replaced UIScrollView, and unbind-before-mount (#174)", () => {
+    // Exact mirror of `SvelteScrollDriveModule.swift`'s bounded coalesced retry state machine.
+    const delaysMs = [0, 16, 32, 64, 128, 256, 500];
+    type MockScrollView = { id: number; offsetY: number; observers: Set<() => void> };
+    const mountedScrollViews = new Map<number, MockScrollView>();
+    const mountedTargets = new Map<number, { alpha: number }>();
+
+    const bindings = new Map<number, Array<{ id: number; targetTag: number; op: string }>>();
+    const holds = new Map<number, boolean>();
+    const observations = new Map<number, { sv: MockScrollView; dispose: () => void }>();
+    const retryTimers = new Map<number, { gen: number; attempt: number; fireAtMs: number; cancelled: boolean }>();
+    let nextRetryGen = 0;
+    let nowMs = 0;
+    let scheduledTimerCount = 0;
+    let evaluateCount = 0;
+
+    const hasActiveWork = (scrollTag: number) =>
+      (bindings.get(scrollTag)?.length ?? 0) > 0 || holds.get(scrollTag) === true;
+
+    const cancelRetry = (scrollTag: number) => {
+      const cur = retryTimers.get(scrollTag);
+      if (cur) cur.cancelled = true;
+      retryTimers.delete(scrollTag);
+    };
+
+    const detachObserver = (scrollTag: number) => {
+      cancelRetry(scrollTag);
+      const obs = observations.get(scrollTag);
+      if (obs) {
+        obs.dispose();
+        observations.delete(scrollTag);
+      }
+    };
+
+    const evaluate = (scrollTag: number, offsetY: number): boolean => {
+      const list = bindings.get(scrollTag);
+      if (!list || list.length === 0) return true;
+      evaluateCount++;
+      let allFound = true;
+      for (const b of list) {
+        if (b.op === "threshold") continue;
+        const target = mountedTargets.get(b.targetTag);
+        if (!target) {
+          allFound = false;
+          continue;
+        }
+        target.alpha = Math.min(1, Math.max(0, offsetY / 100));
+      }
+      return allFound;
+    };
+
+    const scheduleRetry = (scrollTag: number, attempt: number) => {
+      if (attempt < 0 || attempt >= delaysMs.length || !hasActiveWork(scrollTag)) return;
+      const existing = retryTimers.get(scrollTag);
+      if (existing && !existing.cancelled && existing.attempt === attempt) return;
+      cancelRetry(scrollTag);
+      const gen = ++nextRetryGen;
+      scheduledTimerCount++;
+      retryTimers.set(scrollTag, { gen, attempt, fireAtMs: nowMs + delaysMs[attempt]!, cancelled: false });
+    };
+
+    const syncAndObserve = (scrollTag: number, forceEvaluate: boolean, nextAttempt: number) => {
+      if (!hasActiveWork(scrollTag)) {
+        detachObserver(scrollTag);
+        return;
+      }
+      const sv = mountedScrollViews.get(scrollTag);
+      if (!sv) {
+        const obs = observations.get(scrollTag);
+        if (obs) {
+          obs.dispose();
+          observations.delete(scrollTag);
+        }
+        scheduleRetry(scrollTag, nextAttempt);
+        return;
+      }
+      let attachedNow = false;
+      const existingObs = observations.get(scrollTag);
+      if (!existingObs || existingObs.sv !== sv) {
+        existingObs?.dispose();
+        const cb = () => {
+          evaluate(scrollTag, sv.offsetY);
+        };
+        sv.observers.add(cb);
+        observations.set(scrollTag, { sv, dispose: () => sv.observers.delete(cb) });
+        attachedNow = true;
+      }
+      const hasBindings = (bindings.get(scrollTag)?.length ?? 0) > 0;
+      if (hasBindings && (forceEvaluate || attachedNow)) {
+        if (evaluate(scrollTag, sv.offsetY)) cancelRetry(scrollTag);
+        else scheduleRetry(scrollTag, nextAttempt);
+      } else if (!hasBindings) {
+        cancelRetry(scrollTag);
+      }
+    };
+
+    const advanceTo = (targetMs: number) => {
+      while (true) {
+        let earliestTag = -1;
+        let earliestTime = Infinity;
+        for (const [tag, t] of retryTimers) {
+          if (!t.cancelled && t.fireAtMs <= targetMs && t.fireAtMs < earliestTime) {
+            earliestTime = t.fireAtMs;
+            earliestTag = tag;
+          }
+        }
+        if (earliestTag < 0) break;
+        const timer = retryTimers.get(earliestTag)!;
+        nowMs = timer.fireAtMs;
+        retryTimers.delete(earliestTag);
+        if (timer.cancelled) continue;
+        if (!hasActiveWork(earliestTag)) {
+          detachObserver(earliestTag);
+          continue;
+        }
+        syncAndObserve(earliestTag, true, timer.attempt + 1);
+      }
+      nowMs = targetMs;
+    };
+
+    // 1. Pushed <Screen> mounts scrollTag 2 frames (25ms) late and header blur targetTag 3 frames (45ms) late.
+    //    Register 3 bindings in one burst -> must coalesce into 1 scheduled retry (not 3).
+    bindings.set(10, [
+      { id: 1, targetTag: 20, op: "interpolate" },
+      { id: 2, targetTag: 20, op: "color" },
+      { id: 3, targetTag: 21, op: "interpolate" },
+    ]);
+    syncAndObserve(10, true, 0);
+    syncAndObserve(10, true, 0);
+    syncAndObserve(10, true, 0);
+    expect(scheduledTimerCount).toBe(1);
+    expect(observations.has(10)).toBe(false);
+
+    // Mount scrollView at t=25ms (between attempt 1@16ms and attempt 2@48ms), initially scrolled to y=50.
+    advanceTo(20);
+    expect(observations.has(10)).toBe(false);
+    const sv1: MockScrollView = { id: 1, offsetY: 50, observers: new Set() };
+    mountedScrollViews.set(10, sv1);
+    mountedTargets.set(20, { alpha: -1 });
+    // targetTag 21 is NOT mounted yet!
+    advanceTo(50);
+    expect(observations.get(10)?.sv).toBe(sv1);
+    expect(mountedTargets.get(20)?.alpha).toBe(0.5); // initial evaluate ran on late attach!
+    expect(retryTimers.has(10)).toBe(true); // still retrying for missing targetTag 21!
+
+    // Activating viewport hold while targetTag 21 retry is pending must NOT cancel targetTag 21's retry.
+    holds.set(10, true);
+    syncAndObserve(10, false, 0);
+    expect(retryTimers.has(10)).toBe(true);
+
+    // Mount targetTag 21 at t=90ms -> retry resolves and cancels cleanly.
+    mountedTargets.set(21, { alpha: -1 });
+    advanceTo(150);
+    expect(mountedTargets.get(21)?.alpha).toBe(0.5);
+    expect(retryTimers.has(10)).toBe(false);
+
+    // Scrolling now drives both targets via live KVO observer.
+    sv1.offsetY = 80;
+    for (const cb of sv1.observers) cb();
+    expect(mountedTargets.get(20)?.alpha).toBe(0.8);
+    expect(mountedTargets.get(21)?.alpha).toBe(0.8);
+
+    // 2. Unbind BEFORE scrollTag ever mounts cancels pending retry and attaches 0 zombie observers.
+    bindings.set(30, [{ id: 9, targetTag: 31, op: "interpolate" }]);
+    syncAndObserve(30, true, 0);
+    expect(retryTimers.has(30)).toBe(true);
+    bindings.delete(30);
+    detachObserver(30);
+    mountedScrollViews.set(30, { id: 2, offsetY: 10, observers: new Set() });
+    advanceTo(1500);
+    expect(observations.has(30)).toBe(false);
+    expect(mountedScrollViews.get(30)?.observers.size).toBe(0);
+
+    // 3. Replaced UIScrollView instance on the same tag detaches old KVO and observes the new one.
+    const sv2: MockScrollView = { id: 3, offsetY: 100, observers: new Set() };
+    mountedScrollViews.set(10, sv2);
+    syncAndObserve(10, true, 0);
+    expect(sv1.observers.size).toBe(0);
+    expect(sv2.observers.size).toBe(1);
+    expect(mountedTargets.get(20)?.alpha).toBe(1);
+
+    // 4. Bounded retry exhaustion: view that never mounts stops after all 7 delays with 0 leaked timers.
+    const evalBefore = evaluateCount;
+    bindings.set(40, [{ id: 12, targetTag: 41, op: "interpolate" }]);
+    syncAndObserve(40, true, 0);
+    advanceTo(5000);
+    expect(retryTimers.has(40)).toBe(false);
+    expect(observations.has(40)).toBe(false);
+    expect(evaluateCount).toBe(evalBefore);
   });
 });

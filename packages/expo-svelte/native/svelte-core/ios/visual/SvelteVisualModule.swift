@@ -23,16 +23,24 @@ public final class SvelteVisualModule: Module {
 final class SvelteVisualApplier {
   static let shared = SvelteVisualApplier()
 
-  private var keyWindow: UIWindow? {
+  private var allWindows: [UIWindow] {
     UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap { $0.windows }
-      .first { $0.isKeyWindow }
   }
 
   func findView(tag: Int) -> UIView? {
-    guard tag > 0, let root = keyWindow else { return nil }
-    return root.viewWithTag(tag)
+    guard tag > 0 else { return nil }
+    let windows = allWindows
+    if let key = windows.first(where: { $0.isKeyWindow }), let view = key.viewWithTag(tag) {
+      return view
+    }
+    for window in windows.reversed() where !window.isKeyWindow {
+      if let view = window.viewWithTag(tag) {
+        return view
+      }
+    }
+    return nil
   }
 
   func applyBatch(_ ints: [Int32]) {

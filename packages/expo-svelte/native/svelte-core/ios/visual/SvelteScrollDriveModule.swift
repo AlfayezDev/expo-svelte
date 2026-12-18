@@ -85,11 +85,21 @@ private final class ScrollDriver {
     var clampedEdge = 0 // -1 min, +1 max, 0 unclamped
   }
 
+  private final class WeakScrollView {
+    weak var value: UIScrollView?
+    init(_ value: UIScrollView) { self.value = value }
+  }
+
   private let onThreshold: (Int, Int, Int, Bool) -> Void
   private var bindings: [Int: [Binding]] = [:]
   private var holds: [Int: HoldEntry] = [:]
   private var clampingTags = Set<Int>()
   private var observations: [Int: NSKeyValueObservation] = [:]
+  private var observedScrollViews: [Int: WeakScrollView] = [:]
+  private var retryItems: [Int: DispatchWorkItem] = [:]
+  private var retryAttempt: [Int: Int] = [:]
+  private var retryGen: [Int: Int] = [:]
+  private var nextRetryGen = 0
 
   init(onThreshold: @escaping (Int, Int, Int, Bool) -> Void) {
     self.onThreshold = onThreshold
@@ -107,10 +117,7 @@ private final class ScrollDriver {
     guard list.count < SvelteScrollDriveRules.maxBindingsPerScroll else { return }
     list.append(binding)
     bindings[scrollTag] = list
-    ensureObserving(scrollTag: scrollTag)
-    if let sv = findScrollView(tag: scrollTag) {
-      evaluate(scrollTag: scrollTag, offset: sv.contentOffset)
-    }
+    syncAndObserve(scrollTag: scrollTag, forceEvaluate: true, nextAttempt: 0)
   }
 
   func setViewportHold(scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int, horizontal: Bool) {
@@ -139,22 +146,47 @@ private final class ScrollDriver {
     }
     entry.active = (hasMin || hasMax) && !(hasMin && hasMax && minPt > maxPt)
     holds[scrollTag] = entry
-    if entry.active { ensureObserving(scrollTag: scrollTag, retryIfMissing: true) }
+    if entry.active {
+      syncAndObserve(scrollTag: scrollTag, forceEvaluate: false, nextAttempt: 0)
+    } else if !hasActiveWork(scrollTag: scrollTag) {
+      detachObserver(scrollTag: scrollTag)
+    }
   }
 
   func clearViewportHold(scrollTag: Int) {
     holds.removeValue(forKey: scrollTag)
-    if bindings[scrollTag]?.isEmpty ?? true {
-      observations.removeValue(forKey: scrollTag)?.invalidate()
+    if !hasActiveWork(scrollTag: scrollTag) {
+      detachObserver(scrollTag: scrollTag)
     }
   }
 
   func clear() {
+    retryItems.values.forEach { $0.cancel() }
+    retryItems.removeAll()
+    retryAttempt.removeAll()
+    retryGen.removeAll()
     observations.values.forEach { $0.invalidate() }
     observations.removeAll()
+    observedScrollViews.removeAll()
     bindings.removeAll()
     holds.removeAll()
     clampingTags.removeAll()
+  }
+
+  private func hasActiveWork(scrollTag: Int) -> Bool {
+    !(bindings[scrollTag]?.isEmpty ?? true) || holds[scrollTag]?.active == true
+  }
+
+  private func cancelRetry(scrollTag: Int) {
+    retryGen.removeValue(forKey: scrollTag)
+    retryItems.removeValue(forKey: scrollTag)?.cancel()
+    retryAttempt.removeValue(forKey: scrollTag)
+  }
+
+  private func detachObserver(scrollTag: Int) {
+    cancelRetry(scrollTag: scrollTag)
+    observations.removeValue(forKey: scrollTag)?.invalidate()
+    observedScrollViews.removeValue(forKey: scrollTag)
   }
 
   private func unbind(scrollTag: Int, targetTag: Int, id: Int) {
@@ -162,8 +194,8 @@ private final class ScrollDriver {
     list.removeAll { (targetTag <= 0 || $0.targetTag == targetTag) && (id < 0 || $0.id == id) }
     if list.isEmpty {
       bindings.removeValue(forKey: scrollTag)
-      if holds[scrollTag]?.active != true {
-        observations.removeValue(forKey: scrollTag)?.invalidate()
+      if !hasActiveWork(scrollTag: scrollTag) {
+        detachObserver(scrollTag: scrollTag)
       }
     } else {
       bindings[scrollTag] = list
@@ -176,21 +208,71 @@ private final class ScrollDriver {
     return view.subviews.first { $0 is UIScrollView } as? UIScrollView
   }
 
-  private func ensureObserving(scrollTag: Int, retryIfMissing: Bool = false) {
-    if observations[scrollTag] != nil { return }
-    guard let sv = findScrollView(tag: scrollTag) else {
-      if retryIfMissing {
-        DispatchQueue.main.async { [weak self] in
-          guard let self = self, self.holds[scrollTag]?.active == true else { return }
-          self.ensureObserving(scrollTag: scrollTag, retryIfMissing: false)
-        }
+  private func scheduleRetry(scrollTag: Int, attempt: Int) {
+    let delays = SvelteScrollDriveRules.mountRetryDelaysSec
+    guard attempt >= 0, attempt < delays.count, hasActiveWork(scrollTag: scrollTag) else { return }
+    if retryItems[scrollTag] != nil && retryAttempt[scrollTag] == attempt { return }
+    cancelRetry(scrollTag: scrollTag)
+    nextRetryGen &+= 1
+    let gen = nextRetryGen
+    retryGen[scrollTag] = gen
+    retryAttempt[scrollTag] = attempt
+    let delay = delays[attempt]
+    let item = DispatchWorkItem { [weak self] in
+      guard let self = self, self.retryGen[scrollTag] == gen else { return }
+      self.retryGen.removeValue(forKey: scrollTag)
+      self.retryItems.removeValue(forKey: scrollTag)
+      self.retryAttempt.removeValue(forKey: scrollTag)
+      guard self.hasActiveWork(scrollTag: scrollTag) else {
+        self.detachObserver(scrollTag: scrollTag)
+        return
       }
+      self.syncAndObserve(scrollTag: scrollTag, forceEvaluate: true, nextAttempt: attempt + 1)
+    }
+    retryItems[scrollTag] = item
+    if delay <= 0 {
+      DispatchQueue.main.async(execute: item)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+  }
+
+  private func syncAndObserve(scrollTag: Int, forceEvaluate: Bool, nextAttempt: Int) {
+    guard hasActiveWork(scrollTag: scrollTag) else {
+      detachObserver(scrollTag: scrollTag)
       return
     }
-    observations[scrollTag] = sv.observe(\.contentOffset, options: [.old, .new]) { [weak self, weak sv] _, change in
-      guard let self = self, let pt = change.newValue else { return }
-      if let sv = sv { self.enforceHold(scrollTag: scrollTag, sv: sv, prevOffset: change.oldValue, offset: pt) }
-      self.evaluate(scrollTag: scrollTag, offset: sv?.contentOffset ?? pt)
+    guard let sv = findScrollView(tag: scrollTag) else {
+      if observations[scrollTag] != nil {
+        observations.removeValue(forKey: scrollTag)?.invalidate()
+        observedScrollViews.removeValue(forKey: scrollTag)
+      }
+      scheduleRetry(scrollTag: scrollTag, attempt: nextAttempt)
+      return
+    }
+
+    var attachedNow = false
+    if observations[scrollTag] == nil || observedScrollViews[scrollTag]?.value !== sv {
+      observations.removeValue(forKey: scrollTag)?.invalidate()
+      observedScrollViews[scrollTag] = WeakScrollView(sv)
+      observations[scrollTag] = sv.observe(\.contentOffset, options: [.old, .new]) { [weak self, weak sv] _, change in
+        guard let self = self, let pt = change.newValue else { return }
+        if let sv = sv { self.enforceHold(scrollTag: scrollTag, sv: sv, prevOffset: change.oldValue, offset: pt) }
+        self.evaluate(scrollTag: scrollTag, offset: sv?.contentOffset ?? pt)
+      }
+      attachedNow = true
+    }
+
+    let hasBindings = !(bindings[scrollTag]?.isEmpty ?? true)
+    if hasBindings && (forceEvaluate || attachedNow) {
+      let allTargetsFound = evaluate(scrollTag: scrollTag, offset: sv.contentOffset)
+      if allTargetsFound {
+        cancelRetry(scrollTag: scrollTag)
+      } else {
+        scheduleRetry(scrollTag: scrollTag, attempt: nextAttempt)
+      }
+    } else if !hasBindings {
+      cancelRetry(scrollTag: scrollTag)
     }
   }
 
@@ -240,12 +322,14 @@ private final class ScrollDriver {
     sv.bounds = b
   }
 
-  private func evaluate(scrollTag: Int, offset: CGPoint) {
-    guard let list = bindings[scrollTag], !list.isEmpty else { return }
+  @discardableResult
+  private func evaluate(scrollTag: Int, offset: CGPoint) -> Bool {
+    guard let list = bindings[scrollTag], !list.isEmpty else { return true }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
+    var allTargetsFound = true
     for b in list {
       let scrollVal = b.axis == SvelteScrollDriveRules.axisX ? Double(offset.x) : Double(offset.y)
       if b.op == "threshold" {
@@ -253,7 +337,10 @@ private final class ScrollDriver {
         if cross != 0 { onThreshold(b.scrollTag, b.targetTag, b.id, cross > 0) }
         continue
       }
-      guard let target = SvelteVisualApplier.shared.findView(tag: b.targetTag) else { continue }
+      guard let target = SvelteVisualApplier.shared.findView(tag: b.targetTag) else {
+        allTargetsFound = false
+        continue
+      }
       switch b.op {
       case "interpolate":
         let v = SvelteScrollDriveRules.interpolate(scrollVal, inputs: b.inputs, outputs: b.outputs, extrapLeft: b.extrapLeft, extrapRight: b.extrapRight)
@@ -273,6 +360,7 @@ private final class ScrollDriver {
         break
       }
     }
+    return allTargetsFound
   }
 
   private func applyScalar(_ view: UIView, prop: Int, value: CGFloat) {
