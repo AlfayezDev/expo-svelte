@@ -282,6 +282,34 @@ class NodeArena {
     return CoreStatus::Ok;
   }
 
+  [[nodiscard]] CoreStatus prependChild(uint16_t parent, uint16_t child) noexcept {
+    if (parent == child) return CoreStatus::InvalidStateTransition;
+    if (state_[parent] != SlotState::Allocated && state_[parent] != SlotState::Live) {
+      return CoreStatus::InvalidStateTransition;
+    }
+    if (state_[child] != SlotState::Allocated && state_[child] != SlotState::Live) {
+      return CoreStatus::InvalidStateTransition;
+    }
+    uint32_t cur = parent;
+    uint32_t depth = 1;
+    while (cur != kNoSlot) {
+      if (cur == child) return CoreStatus::InvalidStateTransition;
+      cur = parent_[cur];
+      ++depth;
+      if (depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+    }
+    unlinkFromParent(child);
+    parent_[child] = parent;
+    const uint32_t head = firstChild_[parent];
+    prevSibling_[child] = kNoSlot;
+    nextSibling_[child] = head;
+    if (head != kNoSlot) prevSibling_[head] = child;
+    else lastChild_[parent] = child;
+    firstChild_[parent] = child;
+    ++childCount_[parent];
+    return CoreStatus::Ok;
+  }
+
   // Direct read/write accessors to parallel SoA arrays.
   uint32_t genOf(uint16_t s) const noexcept { return gen_[s]; }
   int32_t tagOf(uint16_t s) const noexcept { return packDirectTag(s, gen_[s]); }

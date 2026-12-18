@@ -63,7 +63,7 @@ export function deferNitroLibraries(config: AutolinkingConfig): AutolinkingConfi
 }
 
 /** The `--link <name>` / `--no-fabric` options in front of the config command, and the command that follows them. */
-export function splitLinks(argv: readonly string[]): { link: string[]; fabric: boolean; command: string[] } {
+export function splitLinks(argv: readonly string[]): { link: string[]; command: string[]; fabric?: boolean } {
   const link: string[] = [];
   let fabric = true;
   let index = 0;
@@ -80,7 +80,8 @@ export function splitLinks(argv: readonly string[]): { link: string[]; fabric: b
       break;
     }
   }
-  return { link, fabric, command: argv.slice(index) };
+  const command = argv.slice(index);
+  return fabric ? { link, command } : { link, command, fabric: false };
 }
 
 /**
@@ -115,7 +116,7 @@ function runAutolinking(name: string, platform: LinkPlatform, given: readonly st
     return 0;
   }
   try {
-    process.stdout.write(JSON.stringify(transform(linkVendored(config as AutolinkingConfig, platform, undefined, link, { fabric }))));
+    process.stdout.write(JSON.stringify(transform(linkVendored(config as AutolinkingConfig, platform, undefined, link, { fabric: fabric !== false }))));
   } catch (error) {
     if (!(error instanceof VendoredCollision)) throw error;
     console.error(`expo-svelte ${name}: ${error.message}`);

@@ -446,7 +446,7 @@ async function runSingleSeedEpisode(
 	const activeSurfaces: number[] = [];
 	const roots = new Map<number, number>(); // sid -> rootTag
 	const nodes = new Map<number, OracleNode>(); // tag -> OracleNode
-	const exitingSlots = new Set<number>();
+	const exitingSlots = new Map<number, number>(); // slot -> surfaceId
 	const delayedReclaims: number[] = [];
 
 	const spawnSurface = async (sid: number) => {
@@ -719,7 +719,7 @@ async function runSingleSeedEpisode(
 				expect(b.status).toBe(0);
 				await h.submitMount(sid, txSeq - 1, b, exitScreens);
 				if (exitScreens) {
-					for (const s of deletedScreens) exitingSlots.add(s);
+					for (const s of deletedScreens) exitingSlots.set(s, sid);
 					cov.exitingScreenLifecycle++;
 				}
 			}
@@ -800,11 +800,15 @@ async function runSingleSeedEpisode(
 			for (const s of p.reclaims) delayedReclaims.push(s);
 
 			if (exitingSlots.size > 0 && rng.chance(1, 2)) {
-				const arr = [...exitingSlots];
+				const arr = [...exitingSlots.keys()];
 				const slot = rng.pick(arr);
-				exitingSlots.delete(slot);
 				const rec = await h.finishExit(slot);
-				for (const s of rec) delayedReclaims.push(s);
+				// Only remove from `exitingSlots` once the `OP_DELETE` batch has actually applied and transitioned
+				// `slot` out of `STATE_EXITING` (if `OP_DELETE` is still queued behind `holdDepth > 0`, retry later!).
+				if (rec.length > 0) {
+					exitingSlots.delete(slot);
+					for (const s of rec) delayedReclaims.push(s);
+				}
 			}
 
 			// Reorder and flush a subset of delayed reclaims back to C++ `NodeArena`.
@@ -846,9 +850,11 @@ async function runSingleSeedEpisode(
 				for (const s of ks.reclaims) delayedReclaims.push(s);
 				for (const [tag, n] of [...nodes.entries()]) {
 					if (n.surfaceId === dropSid) {
-						exitingSlots.delete(n.slot);
 						nodes.delete(tag);
 					}
+				}
+				for (const [s, ownerSid] of [...exitingSlots.entries()]) {
+					if (ownerSid === dropSid) exitingSlots.delete(s);
 				}
 				roots.delete(dropSid);
 				activeSurfaces.splice(activeSurfaces.indexOf(dropSid), 1);
@@ -871,7 +877,7 @@ async function runSingleSeedEpisode(
 		for (const s of p.reclaims) delayedReclaims.push(s);
 		if (p.pending === 0) break;
 	}
-	for (const slot of [...exitingSlots]) {
+	for (const slot of [...exitingSlots.keys()]) {
 		const rec = await h.finishExit(slot);
 		for (const s of rec) delayedReclaims.push(s);
 		exitingSlots.delete(slot);

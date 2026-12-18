@@ -283,7 +283,6 @@ describe('Phase 4 Opt-In `fabric: false` Slim Direct-Only Plugin Gate', () => {
 		});
 		expect(splitLinks(['--link', 'expo-blur', 'npx', 'expo'])).toEqual({
 			link: ['expo-blur'],
-			fabric: true,
 			command: ['npx', 'expo'],
 		});
 	});

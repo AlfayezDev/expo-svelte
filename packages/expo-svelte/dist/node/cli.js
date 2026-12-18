@@ -47,11 +47,11 @@ if (command === "push") {
   await exitAfterFlush(await runPush(root, args));
 }
 if (command === "android-autolinking") {
-  const { runAndroidAutolinking } = await import("./chunks/autolinking-DZ6CT24J.js");
+  const { runAndroidAutolinking } = await import("./chunks/autolinking-S7LTYWF2.js");
   await exitAfterFlush(runAndroidAutolinking(args));
 }
 if (command === "ios-autolinking") {
-  const { runIosAutolinking } = await import("./chunks/autolinking-DZ6CT24J.js");
+  const { runIosAutolinking } = await import("./chunks/autolinking-S7LTYWF2.js");
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {

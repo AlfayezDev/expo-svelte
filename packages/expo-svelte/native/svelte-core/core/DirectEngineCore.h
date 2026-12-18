@@ -320,13 +320,52 @@ struct NodeProps {
   a11y::Fields a11y{};
   bool hasExplicitWidth = false;
   bool hasExplicitHeight = false;
-  // Optional kind-specific state (allocated only when set)
+  bool propsTouched = false;
+  // Optional kind-specific state (reset selectively by `reset(prevKind)` so kView recycles skip heavy structs)
   ScrollState scroll{};
   InputState input{};
   SwitchState sw{};
   SpinnerState spinner{};
   ImageState image{};
   ModalState modal{};
+
+  void reset(Kind prevKind) {
+    if (!propsTouched) return;
+    backgroundColor = 0;
+    opacity = 1.f;
+    radiusAll = 0.f;
+    radiusTL.reset(); radiusTR.reset(); radiusBR.reset(); radiusBL.reset();
+    radiusTS.reset(); radiusTE.reset(); radiusBS.reset(); radiusBE.reset();
+    borderAll.reset(); borderL.reset(); borderT.reset(); borderR.reset();
+    borderB.reset(); borderStart.reset(); borderEnd.reset();
+    borderColorAll.reset(); borderColorL.reset(); borderColorT.reset(); borderColorR.reset();
+    borderColorB.reset(); borderColorStart.reset(); borderColorEnd.reset();
+    borderStyle = 0;
+    txDp = 0.f; tyDp = 0.f; sx = 1.f; sy = 1.f; rotDeg = 0.f;
+    transformOrigin = expo::svelteengine::stylewire::Origin{};
+    if (!shadows.empty()) shadows.clear();
+    if (!filters.empty()) filters.clear();
+    clipsToBounds = false;
+    pointerEvents = 0;
+    zIndex = 0.f;
+    elevationDp = 0.f;
+    hitSlopL = 0.f; hitSlopT = 0.f; hitSlopR = 0.f; hitSlopB = 0.f;
+    accessible = false;
+    viewFlags = 0;
+    if (!testId.empty()) testId.clear();
+    if (!accessibilityLabel.empty()) accessibilityLabel.clear();
+    if (!accessibilityRole.empty()) accessibilityRole.clear();
+    a11y = a11y::Fields{};
+    hasExplicitWidth = false;
+    hasExplicitHeight = false;
+    if (prevKind == kScroll) scroll = ScrollState{};
+    else if (prevKind == kInput) input = InputState{};
+    else if (prevKind == kSwitch) sw = SwitchState{};
+    else if (prevKind == kProgress) spinner = SpinnerState{};
+    else if (prevKind == kImage) image = ImageState{};
+    else if (prevKind == kModal) modal = ModalState{};
+    propsTouched = false;
+  }
 };
 
 struct CommittedLayout {
@@ -432,6 +471,7 @@ class DirectEngineCore {
     bool createdOnWire = false;
     bool insertedOnWire = false;
     bool pendingDeleteOnWire = false;
+    uint32_t emittedMask = 0;
     uint32_t committedParent = kNoSlot;
     std::vector<uint16_t> committedChildren;
     CommittedLayout committedLayout{};
@@ -443,6 +483,9 @@ class DirectEngineCore {
   void ensureParallelCapacity(uint32_t cap);
   void initSlotStorage(uint16_t slot, Kind kind);
   void releaseSlotYogaAndAux(uint16_t slot, bool preserveCommittedChildren = false);
+  YGNodeRef allocYgNode();
+  void freeYgNode(YGNodeRef node);
+  void drainYgNodePool();
   CoreStatus applyPropStream(
       uint16_t slot,
       const int32_t *ops,
@@ -457,11 +500,12 @@ class DirectEngineCore {
       uint32_t &cursor,
       uint32_t end,
       const std::string *strings,
-      uint32_t stringCount);
+      uint32_t stringCount,
+      bool rtl);
   CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
-  void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl) const;
+  void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   CommittedLayout computeCommittedLayout(uint16_t slot, float scale) const noexcept;
   void encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const;
@@ -481,6 +525,7 @@ class DirectEngineCore {
 
   std::vector<YGNodeRef> ygNodes_;
   std::vector<YGNodeRef> modalRootYg_;
+  std::vector<YGNodeRef> ygNodePool_;
   std::vector<std::unique_ptr<YogaMeasureCtx>> measureCtx_;
   std::vector<NodeProps> props_;
   std::vector<SlotAux> aux_;
@@ -491,10 +536,26 @@ class DirectEngineCore {
   std::vector<PendingDelete> pendingDeleteQueue_;
   uint32_t yogaAllocatedCount_ = 0;
 
+  // Reusable zero-allocation scratch buffers for `commit()` (TigerStyle Rule 4).
+  struct DfsFrame {
+    uint16_t slot = 0;
+    uint32_t depth = 0;
+  };
+  std::vector<uint16_t> scratchOrdered_;
+  std::vector<DfsFrame> scratchStack_;
+  std::vector<uint16_t> scratchKids_;
+  std::vector<uint16_t> scratchNextChildren_;
+  std::vector<uint16_t> scratchSurfaceDeletes_;
+  std::vector<PendingDelete> scratchRemainingDeletes_;
+  std::vector<uint16_t> scratchNewChildren_;
+
   // Surface config currently active during `YGNodeCalculateLayout` (JS thread only).
   float activeDensity_ = 1.f;
+  float lastPointScaleFactor_ = 1.f;
   float activeFontScale_ = 1.f;
   bool activeRtl_ = false;
+  bool surfaceLayoutConfigDirty_[kMaxSurfaces] = {};
+  uint32_t activeModalCount_ = 0;
 
   // Leaf-locked scroll offsets (lock level 0: never acquires any other lock or calls JNI).
   mutable std::mutex scrollMutex_;
