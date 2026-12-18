@@ -303,7 +303,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   }
 }
 
-void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot) {
+void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommittedChildren) {
   if (ygNodes_[slot] != nullptr) {
     if (YGNodeRef parentYg = YGNodeGetParent(ygNodes_[slot])) {
       YGNodeRemoveChild(parentYg, ygNodes_[slot]);
@@ -325,7 +325,9 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot) {
   }
   aux_[slot].textSpec.reset();
   aux_[slot].navSpec.reset();
-  aux_[slot].committedChildren.clear();
+  if (!preserveCommittedChildren) {
+    aux_[slot].committedChildren.clear();
+  }
   aux_[slot].committedParent = kNoSlot;
   aux_[slot].committedLayout = CommittedLayout{};
   aux_[slot].createdOnWire = false;
@@ -483,6 +485,20 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       assert(r == CoreStatus::Ok);
     }
   }
+  // Purge any already-pending deletes belonging to this surface so another surface's commit never sees them.
+  {
+    std::vector<PendingDelete> remaining;
+    remaining.reserve(pendingDeleteQueue_.size());
+    for (const auto &pd : pendingDeleteQueue_) {
+      if (pd.surfaceId == surfaceId) {
+        aux_[pd.slot].committedChildren.clear();
+        aux_[pd.slot].pendingDeleteOnWire = false;
+      } else {
+        remaining.push_back(pd);
+      }
+    }
+    pendingDeleteQueue_ = std::move(remaining);
+  }
   if (outBatch) outBatch->putInt(kOpEnd);
   arena_.deactivateSurface(static_cast<uint32_t>(idx));
   return CoreStatus::Ok;
@@ -513,7 +529,9 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
 
   // If this node was the surface root, clear `rootSlot`.
   const uint8_t surfIdx = arena_.surfaceIdxOf(slot);
+  int32_t ownerSid = -1;
   if (auto *surf = arena_.surfaceAt(surfIdx)) {
+    ownerSid = surf->surfaceId;
     if (surf->rootSlot == slot) surf->rootSlot = kNoSlot;
   }
 
@@ -528,13 +546,15 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   }
 
   const bool wasCreatedOnWire = aux_[slot].createdOnWire;
-  releaseSlotYogaAndAux(slot);
+  // Preserve `committedChildren` until `commit(ownerSid)` emits `OP_REMOVE(this, child)`
+  // BEFORE any `OP_INSERT` (reparented children) and BEFORE `OP_DELETE(this)`.
+  releaseSlotYogaAndAux(slot, /*preserveCommittedChildren=*/wasCreatedOnWire);
   const CoreStatus st = arena_.transitionToPendingReclaim(slot);
   if (st != CoreStatus::Ok) return st;
 
   if (wasCreatedOnWire) {
     aux_[slot].pendingDeleteOnWire = true;
-    pendingDeleteQueue_.push_back(slot);
+    pendingDeleteQueue_.push_back({ownerSid, slot});
   } else {
     // Deleted before ever committed to Kotlin: safe to immediately return to FIFO freeList.
     const CoreStatus r = arena_.reclaimSlot(slot);
@@ -1588,6 +1608,138 @@ CoreStatus DirectEngineCore::execCommands(
         if (st != CoreStatus::Ok) return st;
         break;
       }
+      case kCmdSetNavRecord: {
+        int32_t tag = 0, navKind = 0;
+        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, navKind)) {
+          return CoreStatus::TruncatedCommand;
+        }
+        nav::NavSpec spec;
+        spec.kind = static_cast<Kind>(navKind);
+        auto readOptColor = [&](nav::OptColor &c) -> bool {
+          int32_t has = 0;
+          if (!readInt(cmds, cursor, cmdCount, has) || !readInt(cmds, cursor, cmdCount, c.argb)) return false;
+          c.set = has != 0;
+          return true;
+        };
+        switch (spec.kind) {
+          case kScreen: {
+            auto &sc = spec.screen;
+            int32_t hasBars = 0;
+            if (!readInt(cmds, cursor, cmdCount, sc.activityState) ||
+                !readInt(cmds, cursor, cmdCount, sc.presentation) ||
+                !readInt(cmds, cursor, cmdCount, sc.gestureEnabled) ||
+                !readInt(cmds, cursor, cmdCount, sc.animation) ||
+                !readInt(cmds, cursor, cmdCount, sc.nativeBack) ||
+                !readInt(cmds, cursor, cmdCount, sc.detentCount) ||
+                sc.detentCount < 0 || sc.detentCount > nav::kMaxSheetDetents) {
+              return CoreStatus::TruncatedCommand;
+            }
+            for (int32_t d = 0; d < sc.detentCount; ++d) {
+              if (!readFloat(cmds, cursor, cmdCount, sc.detents[d])) return CoreStatus::TruncatedCommand;
+            }
+            if (!readInt(cmds, cursor, cmdCount, sc.initialDetent) ||
+                !readInt(cmds, cursor, cmdCount, sc.grabber) ||
+                !readInt(cmds, cursor, cmdCount, sc.dismissible) ||
+                !readInt(cmds, cursor, cmdCount, sc.noBackdrop) ||
+                !readInt(cmds, cursor, cmdCount, hasBars)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            sc.hasSystemBars = hasBars != 0;
+            if (sc.hasSystemBars) {
+              if (!readInt(cmds, cursor, cmdCount, sc.statusBarStyle) ||
+                  !readInt(cmds, cursor, cmdCount, sc.statusBarHidden) ||
+                  !readOptColor(sc.navBarColor) ||
+                  !readInt(cmds, cursor, cmdCount, sc.navBarStyle)) {
+                return CoreStatus::TruncatedCommand;
+              }
+            }
+            break;
+          }
+          case kHeader: {
+            auto &h = spec.header;
+            if (!readInt(cmds, cursor, cmdCount, h.flags) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasTitle, h.title) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasSubtitle, h.subtitle) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasBackTitle, h.backTitle) ||
+                !readOptColor(h.tintColor) || !readOptColor(h.bgColor) ||
+                !readInt(cmds, cursor, cmdCount, h.slotMask)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            break;
+          }
+          case kHeaderSlot: {
+            auto &sl = spec.slot;
+            int32_t isSearch = 0;
+            if (!readInt(cmds, cursor, cmdCount, sl.slotCode) ||
+                !readInt(cmds, cursor, cmdCount, isSearch) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, sl.hasPlaceholder, sl.placeholder) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, sl.hasValue, sl.value) ||
+                !readInt(cmds, cursor, cmdCount, sl.eventCount)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            sl.isSearch = isSearch != 0;
+            break;
+          }
+          case kTabs: {
+            auto &t = spec.tabs;
+            if (!readInt(cmds, cursor, cmdCount, t.selectedIndex) ||
+                !readInt(cmds, cursor, cmdCount, t.selectCount) ||
+                !readOptColor(t.tintColor) || !readOptColor(t.inactiveTintColor) ||
+                !readOptColor(t.bgColor) || !readInt(cmds, cursor, cmdCount, t.hideLabels)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            break;
+          }
+          case kTab: {
+            auto &tb = spec.tab;
+            int32_t hasBadge = 0;
+            bool badgeStrPresent = false;
+            if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasKey, tb.key) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasTitle, tb.title) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasIcon, tb.icon) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasSelectedIcon, tb.selectedIcon) ||
+                !readInt(cmds, cursor, cmdCount, tb.iconIsView) ||
+                !readInt(cmds, cursor, cmdCount, hasBadge) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, badgeStrPresent, tb.badge) ||
+                !readInt(cmds, cursor, cmdCount, tb.disabled)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            tb.hasBadge = hasBadge != 0;
+            break;
+          }
+          case kToolbar: {
+            auto &bar = spec.toolbar;
+            if (!readInt(cmds, cursor, cmdCount, bar.flags) ||
+                !readOptColor(bar.tintColor) || !readOptColor(bar.bgColor) ||
+                !readInt(cmds, cursor, cmdCount, bar.slotMask)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            break;
+          }
+          case kToolbarItem: {
+            auto &it = spec.toolbarItem;
+            int32_t hasBadge = 0;
+            bool badgeStrPresent = false;
+            if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasKey, it.key) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasTitle, it.title) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasIcon, it.icon) ||
+                !readInt(cmds, cursor, cmdCount, it.iconIsView) ||
+                !readInt(cmds, cursor, cmdCount, hasBadge) ||
+                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, badgeStrPresent, it.badge) ||
+                !readInt(cmds, cursor, cmdCount, it.disabled) ||
+                !readInt(cmds, cursor, cmdCount, it.spacer)) {
+              return CoreStatus::TruncatedCommand;
+            }
+            it.hasBadge = hasBadge != 0;
+            break;
+          }
+          default:
+            return CoreStatus::InvalidKind;
+        }
+        const CoreStatus st = setNavSpec(tag, std::move(spec));
+        if (st != CoreStatus::Ok) return st;
+        break;
+      }
       case kCmdSetModalSize: {
         int32_t tag = 0; float w = 0.f, h = 0.f;
         if (!readInt(cmds, cursor, cmdCount, tag) || !readFloat(cmds, cursor, cmdCount, w) ||
@@ -1886,7 +2038,14 @@ void DirectEngineCore::encodePropsForSlot(OutBatch &out, uint16_t slot, float sc
     out.putInt(m.visible ? 1 : 0);
   } else if (isNavKind(kind) && aux_[slot].navSpec) {
     NavSinkAdapter sink{out};
-    r.count += nav::encodeNavRecords(sink, *aux_[slot].navSpec);
+    if (dstMutant_ == 5 && kind == kScreen) {
+      // Mutant #5: skew activityState/initialDetent clamp parity across NavBinaryWire.
+      nav::NavSpec skewed = *aux_[slot].navSpec;
+      skewed.screen.activityState = (skewed.screen.activityState + 1) % 3;
+      r.count += nav::encodeNavRecords(sink, skewed);
+    } else {
+      r.count += nav::encodeNavRecords(sink, *aux_[slot].navSpec);
+    }
   }
   r.finish();
 }
@@ -2003,14 +2162,29 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
   }
 
+  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation!).
+  std::vector<uint16_t> surfaceDeletes;
+  {
+    std::vector<PendingDelete> remaining;
+    remaining.reserve(pendingDeleteQueue_.size());
+    for (const auto &pd : pendingDeleteQueue_) {
+      if (pd.surfaceId == surfaceId) {
+        surfaceDeletes.push_back(pd.slot);
+      } else {
+        remaining.push_back(pd);
+      }
+    }
+    pendingDeleteQueue_ = std::move(remaining);
+  }
+
   // Optional mutant #3: deliberately emit DELETE before REMOVE to prove DST catches ordering bugs.
   auto emitPendingDeletes = [&]() {
-    for (uint16_t slot : pendingDeleteQueue_) {
+    for (uint16_t slot : surfaceDeletes) {
       outBatch.putInt(kOpDelete);
       outBatch.putInt(arena_.tagOf(slot));
       aux_[slot].pendingDeleteOnWire = false;
+      aux_[slot].committedChildren.clear();
     }
-    pendingDeleteQueue_.clear();
   };
   if (dstMutant_ == 3) emitPendingDeletes();
 
@@ -2027,11 +2201,31 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
   }
 
-  // 4. Emit OP_REMOVE STRICTLY BEFORE any OP_INSERT or OP_DELETE (preserves reparenting safety!).
+  // 4. Emit ALL OP_REMOVEs STRICTLY BEFORE any OP_INSERT or OP_DELETE (guarantees 0 double-parenting!).
+  // 4a. Detach committed children of parents being deleted in this commit (critical when a child is
+  //     reparented out of `parentA` while `parentA` is deleted in the same commit!).
+  for (uint16_t delSlot : surfaceDeletes) {
+    auto &a = aux_[delSlot];
+    if (a.committedChildren.empty()) continue;
+    const int32_t parentTag = arena_.tagOf(delSlot);
+    for (size_t i = a.committedChildren.size(); i > 0; --i) {
+      const uint16_t oldCh = a.committedChildren[i - 1];
+      outBatch.putInt(kOpRemove);
+      outBatch.putInt(parentTag);
+      outBatch.putInt(arena_.tagOf(oldCh));
+      outBatch.putInt(static_cast<int32_t>(i - 1));
+      if (aux_[oldCh].committedParent == delSlot) {
+        aux_[oldCh].committedParent = kNoSlot;
+        aux_[oldCh].insertedOnWire = false;
+      }
+    }
+    a.committedChildren.clear();
+  }
+
+  // 4b. Detach committed children of any live parent whose child list changed or contains deleted slots.
   for (uint16_t slot : ordered) {
     auto &a = aux_[slot];
     if (!a.childrenDirty && !a.committedChildren.empty()) {
-      // Also check if any committed child was deleted.
       bool anyDeleted = false;
       for (uint16_t oldCh : a.committedChildren) {
         if (arena_.stateOf(oldCh) == SlotState::PendingReclaim || arena_.stateOf(oldCh) == SlotState::Free) {
@@ -2040,8 +2234,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         }
       }
       if (!anyDeleted) continue;
+      a.childrenDirty = true;
     }
-    if (!a.childrenDirty && a.committedChildren.empty()) continue;
+    if (!a.childrenDirty) continue;
 
     std::vector<uint16_t> nextChildren;
     for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
@@ -2058,10 +2253,41 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(parentTag);
       outBatch.putInt(arena_.tagOf(oldCh));
       outBatch.putInt(static_cast<int32_t>(i - 1));
-      aux_[oldCh].insertedOnWire = false;
-      aux_[oldCh].committedParent = kNoSlot;
+      if (aux_[oldCh].committedParent == slot) {
+        aux_[oldCh].committedParent = kNoSlot;
+        aux_[oldCh].insertedOnWire = false;
+      }
     }
     a.committedChildren.clear();
+  }
+
+  // 4c. Safety net: if any child about to be inserted still has a `committedParent` (e.g., moved out of
+  //     a detached non-deleted ancestor not in `ordered`), emit `OP_REMOVE` from that old parent first.
+  for (uint16_t slot : ordered) {
+    if (!aux_[slot].childrenDirty) continue;
+    for (uint32_t ch32 = arena_.firstChildOf(slot); ch32 != kNoSlot;
+         ch32 = arena_.nextSiblingOf(static_cast<uint16_t>(ch32))) {
+      const uint16_t ch = static_cast<uint16_t>(ch32);
+      const uint32_t oldP32 = aux_[ch].committedParent;
+      if (oldP32 != kNoSlot && oldP32 < aux_.size()) {
+        const uint16_t oldP = static_cast<uint16_t>(oldP32);
+        auto &oldKids = aux_[oldP].committedChildren;
+        int32_t oldIdx = -1;
+        for (size_t k = 0; k < oldKids.size(); ++k) {
+          if (oldKids[k] == ch) {
+            oldIdx = static_cast<int32_t>(k);
+            oldKids.erase(oldKids.begin() + static_cast<ptrdiff_t>(k));
+            break;
+          }
+        }
+        outBatch.putInt(kOpRemove);
+        outBatch.putInt(arena_.tagOf(oldP));
+        outBatch.putInt(arena_.tagOf(ch));
+        outBatch.putInt(oldIdx >= 0 ? oldIdx : 0);
+        aux_[ch].committedParent = kNoSlot;
+        aux_[ch].insertedOnWire = false;
+      }
+    }
   }
 
   // 5. Emit root OP_INSERT + child OP_INSERTs (with full props/state/layout on insert, matching MountingDelegate).

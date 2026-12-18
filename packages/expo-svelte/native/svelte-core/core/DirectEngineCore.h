@@ -442,7 +442,7 @@ class DirectEngineCore {
 
   void ensureParallelCapacity(uint32_t cap);
   void initSlotStorage(uint16_t slot, Kind kind);
-  void releaseSlotYogaAndAux(uint16_t slot);
+  void releaseSlotYogaAndAux(uint16_t slot, bool preserveCommittedChildren = false);
   CoreStatus applyPropStream(
       uint16_t slot,
       const int32_t *ops,
@@ -484,7 +484,11 @@ class DirectEngineCore {
   std::vector<std::unique_ptr<YogaMeasureCtx>> measureCtx_;
   std::vector<NodeProps> props_;
   std::vector<SlotAux> aux_;
-  std::vector<uint16_t> pendingDeleteQueue_;
+  struct PendingDelete {
+    int32_t surfaceId = 0;
+    uint16_t slot = 0;
+  };
+  std::vector<PendingDelete> pendingDeleteQueue_;
   uint32_t yogaAllocatedCount_ = 0;
 
   // Surface config currently active during `YGNodeCalculateLayout` (JS thread only).

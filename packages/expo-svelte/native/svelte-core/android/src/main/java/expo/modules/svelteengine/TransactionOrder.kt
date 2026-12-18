@@ -1,6 +1,7 @@
 package expo.modules.svelteengine
 
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The mounting transactions of the engine, applied in the order Fabric pulled them (SPEC.md, "Transaction order").
@@ -49,8 +50,14 @@ internal class TransactionOrder<T : Any>(
   /** The message a [release] posts: what was held belongs together, and it applies all of it, within the budget. */
   private val drain = Runnable { take(budgeted = true, all = true) }
 
-  /** Whether messages leave the queue alone: set by [hold], from any thread. */
-  @Volatile private var held = false
+  /** Nesting depth of active [hold] calls; 0 means unheld. Bounded by [MAX_HOLD_DEPTH]. Any thread. */
+  private val holdDepth = AtomicInteger(0)
+
+  /** Test-only DST mutant switch (0 = production behavior, 71 = boolean-hold regression, 72 = skip finally drain). */
+  internal var dstMutant: Int = 0
+
+  /** Current hold depth (for diagnostics and DST invariants). */
+  fun currentHoldDepth(): Int = holdDepth.get()
 
   /** Main thread only: an [apply] that submits a transaction is not applied inside itself. */
   private var applying = false
@@ -58,17 +65,36 @@ internal class TransactionOrder<T : Any>(
   /** Queues [transaction] behind the ones already queued; the main thread applies it, and everything before it, before it returns. */
   fun submit(transaction: T) {
     pending.add(transaction)
-    if (!onMain() || applying) { if (!held) post(applyOne) } else take(budgeted = false, all = true)
+    if (!onMain() || applying) { if (holdDepth.get() == 0) post(applyOne) } else take(budgeted = false, all = true)
   }
 
-  /** What is queued from now on is applied only after [release], or by the main thread's own [submit]. Any thread. */
+  /** What is queued from now on is applied only after matching [release] calls (or main thread's own [submit]). Any thread. */
   fun hold() {
-    held = true
+    while (true) {
+      val cur = holdDepth.get()
+      if (dstMutant == 71) {
+        holdDepth.set(1)
+        return
+      }
+      if (cur >= MAX_HOLD_DEPTH) return
+      if (holdDepth.compareAndSet(cur, cur + 1)) return
+    }
   }
 
-  /** Ends a [hold]: one message applies what is queued (all of it, within the budget). Any thread; with nothing queued nothing happens. */
+  /** Ends one nested [hold]: when depth reaches 0, one message drains what is queued within the budget. Any thread. */
   fun release() {
-    held = false
+    val next = if (dstMutant == 71) {
+      holdDepth.set(0)
+      0
+    } else {
+      holdDepth.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
+    }
+    if (next == 0 && !pending.isEmpty()) post(drain)
+  }
+
+  /** Force-clears all nested holds (e.g., hold timeout safety valve). */
+  fun releaseAll() {
+    holdDepth.set(0)
     if (!pending.isEmpty()) post(drain)
   }
 
@@ -80,7 +106,7 @@ internal class TransactionOrder<T : Any>(
       val start = now()
       var applied = 0
       while (true) {
-        if (budgeted && held) {
+        if (budgeted && holdDepth.get() > 0) {
           threw = false
           return // release() posts the next message
         }
@@ -99,12 +125,14 @@ internal class TransactionOrder<T : Any>(
       threw = false
     } finally {
       applying = false
-      if (threw && !held && pending.isNotEmpty()) post(drain)
+      if (threw && dstMutant != 72 && holdDepth.get() == 0 && pending.isNotEmpty()) post(drain)
     }
   }
 
   companion object {
     /** 50 ms: a few frames, long enough for the commits a hold kept together, short enough that a long held queue does not hold the looper for good. */
     const val DEFAULT_BUDGET_NANOS = 50_000_000L
+    /** Hard upper bound on nested holds matching `WireConstants.h` (`kMaxHoldDepth`). */
+    const val MAX_HOLD_DEPTH = 64
   }
 }
