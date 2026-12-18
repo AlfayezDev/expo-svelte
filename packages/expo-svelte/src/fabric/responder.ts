@@ -31,8 +31,23 @@ export type ResponderTree<Node> = {
   abandon?(node: Node): void;
 };
 
-type NativeTouchEvent = { touches?: unknown[]; changedTouches?: { identifier?: number }[]; identifier?: number; target?: unknown; timestamp?: number };
+type NativeTouchEvent = { touches?: { identifier?: number }[]; changedTouches?: { identifier?: number }[]; identifier?: number; target?: unknown; timestamp?: number };
 const changedIds = (event: NativeTouchEvent): number[] => event.changedTouches?.length ? event.changedTouches.map((t) => t.identifier ?? 0) : [event.identifier ?? 0];
+function reconcileActiveTouches(active: Set<number>, event: NativeTouchEvent, exclude?: readonly number[]): void {
+  if (!Array.isArray(event.touches)) return;
+  if (event.touches.length === 0) {
+    active.clear();
+    return;
+  }
+  const live = new Set<number>();
+  for (const t of event.touches) {
+    if (typeof t?.identifier !== "number") return;
+    live.add(t.identifier);
+  }
+  for (const id of [...active]) {
+    if (!live.has(id) && (!exclude || !exclude.includes(id))) active.delete(id);
+  }
+}
 
 export function createResponder<Node extends object>(tree: ResponderTree<Node>) {
   let responder: Node | null = null;
@@ -124,7 +139,10 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
       const event = makeEvent(target, target, nativeEvent);
       switch (topLevelType) {
         case "topTouchStart": {
-          const down = changedIds(nativeEvent as NativeTouchEvent);
+          const ne = nativeEvent as NativeTouchEvent;
+          const down = changedIds(ne);
+          // Reconcile against nativeEvent.touches so any earlier pointer whose topTouchEnd was dropped by the OS cannot wedge `active`.
+          reconcileActiveTouches(active, ne, down);
           // A finger that goes down again without having come up: its end never arrived (native drops the touches of a node that was deleted while it was pressed), and the
           // gesture it belonged to is over. The same finger is the same pointer id, which is how a lost end is told from a second finger.
           if (down.some((id) => active.has(id))) { active.clear(); dropIfUnmounted(); }
@@ -157,7 +175,9 @@ export function createResponder<Node extends object>(tree: ResponderTree<Node>) 
           return true;
         }
         case "topTouchEnd": {
-          for (const id of changedIds(nativeEvent as NativeTouchEvent)) active.delete(id);
+          const ne = nativeEvent as NativeTouchEvent;
+          for (const id of changedIds(ne)) active.delete(id);
+          reconcileActiveTouches(active, ne);
           dropIfUnmounted();
           if (active.size === 0) orphaned = false;
           if (!responder) return false;

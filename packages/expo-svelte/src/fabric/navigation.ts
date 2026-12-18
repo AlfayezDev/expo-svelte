@@ -288,7 +288,13 @@ export function parseNativeID(id: string): { kind: string; pairs: Record<string,
   }
   return { kind, pairs };
 }
-export const decodeValue = (raw: string): string => decodeURIComponent(raw);
+export const decodeValue = (raw: string): string => {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
 export const decodeList = (raw: string): string[] => raw === "" ? [] : raw.split(",").map(decodeValue);
 
 /** `rrggbbaa` for `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `transparent` and React Native's processed `0xAARRGGBB` numbers; undefined for anything else. */

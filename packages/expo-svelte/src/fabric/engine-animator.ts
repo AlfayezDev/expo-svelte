@@ -186,6 +186,7 @@ function ensureFinishListener(engine: EngineAnimatorHost): void {
     const pb = activeById.get(event.id);
     if (!pb) return;
     if (event.finished) pb.finish();
+    else pb.cancelFromNative();
   });
 }
 
@@ -249,6 +250,15 @@ class EnginePlayback implements NativeAnimation {
     activeById.delete(this.id);
     this.detach();
     if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);
+  }
+
+  /** Native reported `finished: false` (interrupted/cancelled): disarm safety timer and detach without firing `onfinish`. */
+  cancelFromNative(): void {
+    if (this.playState === "idle") return;
+    this.playState = "idle";
+    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+    activeById.delete(this.id);
+    this.detach();
   }
 
   private detach(): void {

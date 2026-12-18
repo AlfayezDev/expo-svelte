@@ -2127,6 +2127,15 @@ function build(
     const childrenDirty = (current.flags & F_CHILDREN_DIRTY) !== 0;
     const checkingProps = current.propsDirty || lone !== null || (current.flags & F_LONE) !== 0;
     let payload = checkingProps ? diffPayload(current.props, rnProps, config) : null;
+    if (checkingProps && (current.flags & F_VISUAL_AHEAD) !== 0) {
+      const aheadProps = visualAhead.get(current);
+      if (aheadProps) {
+        // Native view was mutated ahead of Fabric via `flushVisualBatch`; diff against what native
+        // actually draws so reverting a visual prop back to `current.props` still reaches native.
+        const visualResync = diffPayload(aheadProps, rnProps, config);
+        if (visualResync) payload = payload ? { ...visualResync, ...payload } : visualResync;
+      }
+    }
     if (checkingProps && current.viewName === "AndroidTextInput" && (current.flags & F_VISUAL_AHEAD) !== 0) {
       const echo = nativeInputEcho.get(current);
       if (echo && rnProps.text !== echo.text) {

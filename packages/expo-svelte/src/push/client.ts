@@ -181,10 +181,12 @@ export class PushClient {
   #save: ((token: PushToken) => unknown) | null = null;
   /** `tokenKey` of the token last saved successfully: `undefined` until read from the storage. */
   #saved: string | null | undefined;
-  /** The saves waiting or in flight by `tokenKey`, so that a second `subscribe` (or a rotation) of the same token does not send it twice. */
-  #saving = new Map<string, Promise<void>>();
+  /** The saves waiting or in flight by `tokenKey`, tracking `save` identity so an account switch (`save2 !== save1`) still runs while identical callers coalesce. */
+  #saving = new Map<string, { save: (token: PushToken) => unknown; promise: Promise<void> }>();
   /** The end of the queue of saves: the next save starts when it settles (it never rejects), so two are never in flight at once. */
   #saves: Promise<void> = Promise.resolve();
+  /** Serializes native `unregister()` before any subsequent `subscribe()`'s `register()` so slow unregister never wipes a newer token. */
+  #providerOp: Promise<void> = Promise.resolve();
   /** Counts the rotations handled: a `subscribe` whose `register()` was in flight for one holds the newer token, not the one `register()` came back with. */
   #rotations = 0;
   /** Counts `unsubscribe`s: a `subscribe` or a save that began before one must not register or remember anything after it. */
@@ -196,6 +198,10 @@ export class PushClient {
   #held: string | undefined;
   /** The last link the platform delivered before the first read, kept for it (`#feedLinking`). */
   #early: string | null = null;
+  /** External `"url"` listeners currently attached to `Linking` (excludes PushClient's own pre-launch listener). */
+  #urlListeners = 0;
+  /** Tap link emitted while zero external `"url"` listeners were attached (e.g. between `getInitialURL()` and `<Router>` mount). */
+  #undelivered: { scope: unknown; url: string } | undefined;
   /** Whether the app has had a router: an app that never does (it reads `Linking` itself) has every tap heard, as the platform's listeners are all there is. */
   #routed = false;
 
@@ -239,6 +245,9 @@ export class PushClient {
     const generation = this.#generation;
     // `unsubscribe` may run while this waits (a sign-out while signing in): what it registers would belong to nobody.
     if (!(await this.#permitted(native)) || generation !== this.#generation) return null;
+    // Wait for any in-flight `native.unregister()` to finish before calling `native.register()`.
+    await this.#providerOp;
+    if (generation !== this.#generation) return null;
     this.#save = save;
     const rotations = this.#rotations;
     const registered = await native.register();
@@ -258,7 +267,11 @@ export class PushClient {
     this.#saved = null;
     this.#options.storage()?.removeItem(SAVED_TOKEN_KEY);
     this.#options.state.token = null;
-    await this.#options.native?.unregister();
+    const native = this.#options.native;
+    if (!native) return;
+    const op = this.#providerOp.then(() => native.unregister());
+    this.#providerOp = op.catch(() => {});
+    await op;
   }
 
   /** Calls `listener` with each message that arrives while the app is in the foreground, once the `foreground` hook has decided how it shows. Returns what stops it. */
@@ -309,7 +322,8 @@ export class PushClient {
     const key = tokenKey(token);
     if (key === this.#savedKey()) return Promise.resolve();
     const waiting = this.#saving.get(key);
-    if (waiting !== undefined) return waiting;
+    if (waiting !== undefined && waiting.save === save) return waiting.promise;
+    const distinctConcurrentSave = waiting !== undefined;
     const generation = this.#generation;
     /** Whether `token` is still the one to save: not after an `unsubscribe`, and not once the provider has replaced it. */
     const current = (): boolean => {
@@ -317,14 +331,18 @@ export class PushClient {
       return generation === this.#generation && now !== null && key === tokenKey(now);
     };
     const run = async (): Promise<void> => {
-      if (!current() || key === this.#savedKey()) return;
+      if (!current()) return;
+      if (!distinctConcurrentSave && key === this.#savedKey()) return;
       await save(token);
       if (!current()) return;
       this.#saved = key;
       this.#options.storage()?.setItem(SAVED_TOKEN_KEY, key);
     };
-    const done: Promise<void> = this.#saves.then(run).finally(() => { if (this.#saving.get(key) === done) this.#saving.delete(key); });
-    this.#saving.set(key, done);
+    const done: Promise<void> = this.#saves.then(run).finally(() => {
+      const entry = this.#saving.get(key);
+      if (entry?.promise === done) this.#saving.delete(key);
+    });
+    this.#saving.set(key, { save, promise: done });
     this.#saves = done.catch(() => {});
     return done;
   }
@@ -421,8 +439,16 @@ export class PushClient {
     const link = await this.#opened(message);
     if (link === null) return;
     // Judged after the hook: a router may have mounted while it ran. The user's last tap is where they meant to go, so a held link is replaced by a newer one.
-    if (this.#heard()) this.#options.linking.emit("url", { url: link });
-    else this.#held = link;
+    if (this.#heard()) {
+      this.#options.linking.emit("url", { url: link });
+      if (this.#urlListeners === 0) {
+        // `getInitialURL()` already ran for this scope, but `<Router>` has not attached its `"url"` listener yet;
+        // replay once the first external `"url"` listener attaches so the tap is not silently dropped.
+        this.#undelivered = { scope: this.#scope(), url: link };
+      }
+    } else {
+      this.#held = link;
+    }
   }
 
   /** The link of the notification whose tap launched the process, taken from the native module now: its hook has run (or runs) and the answer is the link after it. */
@@ -472,7 +498,27 @@ export class PushClient {
   #feedLinking(native: NativePushModule): void {
     const linking = this.#options.linking;
     const platform = linking.getInitialURL.bind(linking);
-    let listening: Subscription | null = linking.addEventListener("url", ({ url }) => { this.#early = url; });
+    const addListener = linking.addEventListener.bind(linking);
+    let listening: Subscription | null = addListener("url", ({ url }) => { this.#early = url; });
+    linking.addEventListener = (type, listener) => {
+      const sub = addListener(type, listener);
+      if (type !== "url") return sub;
+      this.#urlListeners++;
+      const pending = this.#undelivered;
+      if (pending !== undefined && pending.scope === this.#scope()) {
+        this.#undelivered = undefined;
+        listener({ url: pending.url });
+      }
+      let removed = false;
+      return {
+        remove: () => {
+          if (removed) return;
+          removed = true;
+          this.#urlListeners = Math.max(0, this.#urlListeners - 1);
+          sub.remove();
+        },
+      };
+    };
     linking.getInitialURL = async () => {
       listening?.remove();
       listening = null;

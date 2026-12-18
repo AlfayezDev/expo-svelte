@@ -20,7 +20,7 @@ export type PortalEntry = {
 };
 
 const backing: PortalEntry[] = [];
-const backUnsubscribers: Record<number, () => void> = Object.create(null);
+const layerBackUnsubscribers: Record<number, () => void> = Object.create(null);
 const hostIds: number[] = [];
 
 let nextPortalId = 1;
@@ -38,27 +38,41 @@ function publish(): void {
   entriesSnapshot = backing.slice();
 }
 
-function syncPortalBack(id: number, layer: number, closable: boolean): void {
-  const prev = backUnsubscribers[id];
-  if (prev !== undefined) {
-    prev();
-    delete backUnsubscribers[id];
+/** Keeps one coordinated BackHandler per layer with >=1 closable portal, dispatching to the visually topmost portal (`order` descending). */
+function syncLayerBackHandlers(): void {
+  const activeLayers: Record<number, true> = Object.create(null);
+  for (const item of backing) {
+    if (item.onRequestClose !== undefined) activeLayers[item.layer] = true;
   }
-  if (!closable) return;
-  const unsub = registerBackHandler(
-    () => {
-      const current = backing.find((item) => item.id === id);
-      if (current?.onRequestClose === undefined) return false;
-      if (current.dismissKeyboardOnBack && keyboard().isVisible()) {
-        keyboard().dismiss();
-        return true;
-      }
-      current.onRequestClose();
-      return true;
-    },
-    { priority: PORTAL_BACK_PRIORITY + layer },
-  );
-  backUnsubscribers[id] = unsub;
+  for (const key of Object.keys(layerBackUnsubscribers)) {
+    const layer = Number(key);
+    if (!activeLayers[layer]) {
+      layerBackUnsubscribers[layer]!();
+      delete layerBackUnsubscribers[layer];
+    }
+  }
+  for (const key of Object.keys(activeLayers)) {
+    const layer = Number(key);
+    if (layerBackUnsubscribers[layer] !== undefined) continue;
+    const unsub = registerBackHandler(
+      () => {
+        // `backing` is sorted ascending by `(layer, order)`; reverse scan picks the visually topmost closable portal in this layer.
+        for (let i = backing.length - 1; i >= 0; i--) {
+          const current = backing[i]!;
+          if (current.layer !== layer || current.onRequestClose === undefined) continue;
+          if (current.dismissKeyboardOnBack && keyboard().isVisible()) {
+            keyboard().dismiss();
+            return true;
+          }
+          current.onRequestClose();
+          return true;
+        }
+        return false;
+      },
+      { priority: PORTAL_BACK_PRIORITY + layer },
+    );
+    layerBackUnsubscribers[layer] = unsub;
+  }
 }
 
 export function allocPortalId(): number {
@@ -72,27 +86,18 @@ export function allocPortalOrder(): number {
 /** Inserts or updates a portal entry synchronously in `(layer, order)` z-order. */
 export function upsertPortal(entry: PortalEntry): void {
   const index = backing.findIndex((item) => item.id === entry.id);
-  const prev = index === -1 ? undefined : backing[index];
   if (index === -1) backing.push(entry);
   else backing[index] = entry;
   sortBacking();
-  const prevClosable = prev?.onRequestClose !== undefined;
-  const nextClosable = entry.onRequestClose !== undefined;
-  if (prev === undefined || prev.layer !== entry.layer || prevClosable !== nextClosable) {
-    syncPortalBack(entry.id, entry.layer, nextClosable);
-  }
+  syncLayerBackHandlers();
   publish();
 }
 
 export function removePortal(id: number): void {
-  const unsub = backUnsubscribers[id];
-  if (unsub !== undefined) {
-    unsub();
-    delete backUnsubscribers[id];
-  }
   const index = backing.findIndex((item) => item.id === id);
   if (index === -1) return;
   backing.splice(index, 1);
+  syncLayerBackHandlers();
   publish();
 }
 

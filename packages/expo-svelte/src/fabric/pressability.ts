@@ -153,8 +153,8 @@ export class Pressability {
     if (!this.responding && signal === "RESPONDER_RELEASE") return;
     if (next === "ERROR") return; // React Native throws an invariant here; a host must not crash the app on a stray event
     if (prev !== next) {
-      this.sideEffects(prev, next, signal, event);
       this.state = next;
+      this.sideEffects(prev, next, signal, event);
     }
   }
 

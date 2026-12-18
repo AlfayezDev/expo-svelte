@@ -112,6 +112,7 @@
   /** `initialScrollIndex` is done with: its jump was sent, or the list had rows at its first layout with none to scroll to, or the app scrolled it itself. Reactive: the window follows the jump until then. */
   let initialSent = $state(false);
   let firedFor = -1;
+  let firedForItems: readonly T[] | undefined;
 
   // Height table: measured sizes by row key, plus a cached prefix-sum array that is rebuilt from the first changed index.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read inside a derived that is invalidated through `version`
@@ -368,10 +369,11 @@
 
   function checkEnd() {
     // Not while the jump waits: the list is at 0 until it is sent, and what is at the end of a list that is about to be somewhere else is not what the app asked about.
-    if (!onEndReached || !viewport || !count || firedFor === count || waiting) return;
+    if (!onEndReached || !viewport || !count || (firedFor === count && firedForItems === items) || waiting) return;
     const remaining = headerSize + layout.total - (scroll + viewport);
     if (remaining <= onEndReachedThreshold * viewport) {
       firedFor = count;
+      firedForItems = items;
       onEndReached();
     }
   }

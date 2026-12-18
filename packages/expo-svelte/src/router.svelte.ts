@@ -161,36 +161,40 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
   const maxParked = Math.max(0, Math.min(MAX_KEEP_ALIVE, Math.floor(keepAliveLimit)));
   let entries = $state.raw<readonly NativeLocation[]>(initial);
   let screens = $state.raw<readonly RouterScreen[]>(initial.map((entry, index) => ({ entry, canGoBack: canGoBackAt(index), leaving: false })));
-  /** Keys of leaving screens that should transition to parked keep-alive when their native exit finishes. */
-  const parkPending: number[] = [];
-  /** Exact LRU order of currently parked screen keys (index 0 = least recently used, evicted first). */
-  const parkOrder: number[] = [];
+  /** Keys of leaving screens that should transition to parked keep-alive when their native exit finishes (reactive so Svelte `fork()` rolls back atomically on discard). */
+  let parkPending = $state.raw<readonly number[]>([]);
+  /** Exact LRU order of currently parked screen keys (index 0 = least recently used, evicted first; reactive so Svelte `fork()` rolls back atomically on discard). */
+  let parkOrder = $state.raw<readonly number[]>([]);
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
   const parkable = (entry: NativeLocation) => maxParked > 0 && entry.presentation === "push" && entry.navigator === undefined;
-  const markParkPending = (key: number) => { if (!parkPending.includes(key)) parkPending.push(key); };
+  const markParkPending = (key: number) => { if (!parkPending.includes(key)) parkPending = [...parkPending, key]; };
   const takeParkPending = (key: number): boolean => {
     const at = parkPending.indexOf(key);
     if (at < 0) return false;
-    parkPending.splice(at, 1);
+    parkPending = [...parkPending.slice(0, at), ...parkPending.slice(at + 1)];
     return true;
   };
   const touchParked = (key: number) => {
     const at = parkOrder.indexOf(key);
-    if (at >= 0) parkOrder.splice(at, 1);
-    parkOrder.push(key);
+    parkOrder = at >= 0 ? [...parkOrder.slice(0, at), ...parkOrder.slice(at + 1), key] : [...parkOrder, key];
   };
   const dropParkedKey = (key: number) => {
     const at = parkOrder.indexOf(key);
-    if (at >= 0) parkOrder.splice(at, 1);
+    if (at >= 0) parkOrder = [...parkOrder.slice(0, at), ...parkOrder.slice(at + 1)];
   };
   /** Enforces the bounded LRU keep-alive cap (oldest parked screen evicted first). */
   function enforceParkedCap(list: RouterScreen[]): RouterScreen[] {
     if (maxParked === 0) return list;
+    // Reconcile `parkOrder` with actual parked screens in `list` so cap enforcement is exact even across forks.
+    const parkedKeys = list.filter((s) => s.parked).map((s) => s.entry.key);
+    const ordered = parkOrder.filter((k) => parkedKeys.includes(k));
+    for (const k of parkedKeys) if (!ordered.includes(k)) ordered.push(k);
     const victims: number[] = [];
-    while (parkOrder.length > maxParked) {
-      const oldest = parkOrder.shift();
+    while (ordered.length > maxParked) {
+      const oldest = ordered.shift();
       if (oldest !== undefined) victims.push(oldest);
     }
+    parkOrder = ordered;
     return victims.length === 0 ? list : list.filter((s) => !(s.parked && victims.includes(s.entry.key)));
   }
   /** Makes `next` the screens, and frees the navigators of the entries that are gone. */
@@ -221,8 +225,8 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     },
     /** Drops all parked keep-alive screens immediately (e.g. on reset or memory trim). */
     trimKeepAlive(): void {
-      parkPending.length = 0;
-      parkOrder.length = 0;
+      parkPending = [];
+      parkOrder = [];
       if (!screens.some((screen) => screen.parked)) return;
       show(screens.filter((screen) => !screen.parked));
     },
@@ -230,33 +234,54 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     set(next: readonly NativeLocation[], retire = reportsExit, park = false): void {
       navigations++;
       let retired = false;
-      const list: RouterScreen[] = [];
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient local maps inside set()
+      const reused = new Map<NativeLocation, RouterScreen>();
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient local maps inside set()
+      const leavingAfter = new Map<NativeLocation | null, RouterScreen[]>();
+      const parkedList: RouterScreen[] = [];
+      let lastActive: NativeLocation | null = null;
+      const pushLeaving = (anchor: NativeLocation | null, screen: RouterScreen) => {
+        const bucket = leavingAfter.get(anchor);
+        if (bucket) bucket.push(screen);
+        else leavingAfter.set(anchor, [screen]);
+      };
       for (const screen of screens) {
-        if (screen.leaving) list.push(screen);
-        else if (next.includes(screen.entry)) {
+        if (screen.leaving) {
+          pushLeaving(lastActive, screen);
+        } else if (next.includes(screen.entry)) {
           dropParkedKey(screen.entry.key);
           const canGoBack = canGoBackAt(next.indexOf(screen.entry));
           // A kept entry can move down the stack (a reset keeps one screen): the first screen of a nested stack navigator goes back through its own screen.
           if (screen.entry.navigator?.kind === "stack") screen.entry.navigator.stack.setBaseBack(canGoBack);
-          list.push(canGoBack === screen.canGoBack && !screen.parked ? screen : { entry: screen.entry, canGoBack, leaving: false });
+          reused.set(screen.entry, canGoBack === screen.canGoBack && !screen.parked ? screen : { entry: screen.entry, canGoBack, leaving: false });
+          lastActive = screen.entry;
         } else if (screen.parked) {
-          // Keep parked entries unless a reset clears them (`park` false with empty-history reset is handled by caller calling trimKeepAlive).
-          if (maxParked > 0 && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) list.push(screen);
+          // Keep parked entries unless a live screen already holds the same href.
+          if (maxParked > 0 && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) parkedList.push(screen);
           else dropParkedKey(screen.entry.key);
         } else if (retire) {
           if (park && parkable(screen.entry)) markParkPending(screen.entry.key);
-          list.push({ ...screen, leaving: true });
+          pushLeaving(lastActive, { ...screen, leaving: true });
           retired = true;
-        } else if (park && parkable(screen.entry)) {
+        } else if (park && parkable(screen.entry) && !next.some((e) => hrefOf(e) === hrefOf(screen.entry))) {
           touchParked(screen.entry.key);
-          list.push({ entry: screen.entry, canGoBack: false, leaving: false, parked: true });
+          parkedList.push({ entry: screen.entry, canGoBack: false, leaving: false, parked: true });
         }
       }
-      // A new entry goes right after the one below it in the stack, so a screen pushed while another leaves sits under it.
+      // Emit active screens in exact `next` order so reclaiming parked screens preserves native Stack z-order,
+      // keeping leaving screens directly above their previous anchor while their exit animation completes.
+      const list: RouterScreen[] = [];
+      const leadingLeaving = leavingAfter.get(null);
+      if (leadingLeaving) list.push(...leadingLeaving);
       next.forEach((entry, index) => {
-        if (list.some((screen) => screen.entry === entry)) return;
-        list.splice(index === 0 ? 0 : list.findIndex((screen) => screen.entry === next[index - 1]) + 1, 0, { entry, canGoBack: canGoBackAt(index), leaving: false });
+        list.push(reused.get(entry) ?? { entry, canGoBack: canGoBackAt(index), leaving: false });
+        const after = leavingAfter.get(entry);
+        if (after) list.push(...after);
       });
+      for (const [anchor, group] of leavingAfter) {
+        if (anchor !== null && !next.includes(anchor)) list.push(...group);
+      }
+      list.push(...parkedList);
       entries = next;
       show(enforceParkedCap(list));
       if (retired) {
@@ -287,15 +312,18 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     },
     /** The stack is not on screen (its `<Router>` unmounted): the screens still leaving have no native stack to report their exit, so they go at once. */
     dropLeaving(): void {
-      parkPending.length = 0;
+      parkPending = [];
       if (!screens.some((screen) => screen.leaving)) return;
       show(screens.filter((screen) => !screen.leaving));
       clearTimeout(exitTimer);
     },
     /** The native stack finished taking a popped screen away: its page unmounts now, or transitions to parked keep-alive. */
     exited(key: number): void {
-      if (!screens.some((screen) => screen.leaving && screen.entry.key === key)) return;
-      const shouldPark = takeParkPending(key);
+      const leaving = screens.find((screen) => screen.leaving && screen.entry.key === key);
+      if (!leaving) return;
+      const leavingHref = hrefOf(leaving.entry);
+      const alreadyLive = screens.some((screen) => !screen.leaving && !screen.parked && hrefOf(screen.entry) === leavingHref);
+      const shouldPark = takeParkPending(key) && !alreadyLive;
       if (shouldPark) touchParked(key);
       const next = shouldPark
         ? enforceParkedCap(screens.map((screen) => (screen.entry.key === key ? { entry: screen.entry, canGoBack: false, leaving: false, parked: true } : screen)))
@@ -306,8 +334,8 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
     /** The stack's component is gone: its exit timer and those of the navigators it still holds stop. */
     dispose(): void {
       clearTimeout(exitTimer);
-      parkPending.length = 0;
-      parkOrder.length = 0;
+      parkPending = [];
+      parkOrder = [];
       for (const screen of screens) release(screen.entry);
     },
   };
@@ -648,6 +676,7 @@ function createStore(tree: StackNode, keepAliveLimit = 0) {
     function settle(): void {
       settled = true;
       if (preparing === handle) preparing = undefined;
+      if (autoPrepared && autoPrepared.handle === publicHandle) autoPrepared = undefined;
       resolveReady(false);
     }
     function discard(): void {
@@ -707,7 +736,8 @@ function createStore(tree: StackNode, keepAliveLimit = 0) {
         resolveReady(false);
       }
     })();
-    return { ready, commit, discard };
+    const publicHandle: PreparedNavigation = { ready, commit, discard };
+    return publicHandle;
   }
 
   /** Touch-down auto-prepare invoked by `host.ts` (`onPressIn` on `<a href>` / `<Pressable href>`). Fail-safe on unknown hrefs. */

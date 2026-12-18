@@ -374,16 +374,24 @@ export class SvelteWebSocket {
 
     if (this._pendingSendChain !== null) {
       // Preserve strict FIFO ordering behind an in-flight async `Blob.arrayBuffer()` read.
-      const byteSize =
+      // Per WHATWG WebSocket, snapshot binary buffers at `send()` time so later caller mutations cannot corrupt queued frames.
+      const snapshot: string | Uint8Array =
         typeof data === "string"
-          ? utf8ByteLength(data)
-          : data instanceof ArrayBuffer || ArrayBuffer.isView(data)
-            ? data.byteLength
-            : utf8ByteLength(String(data));
+          ? data
+          : data instanceof Uint8Array
+            ? data.slice()
+            : ArrayBuffer.isView(data)
+              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+              : data instanceof ArrayBuffer
+                ? new Uint8Array(data).slice()
+                : String(data);
+      const byteSize = typeof snapshot === "string" ? utf8ByteLength(snapshot) : snapshot.byteLength;
       this._bufferedAmount += byteSize;
       const next = this._pendingSendChain.then(() => {
         try {
-          sendSync();
+          if (this._readyState !== SvelteWebSocket.OPEN) return;
+          if (typeof snapshot === "string") this._native.sendText(snapshot);
+          else this._native.sendBinary(snapshot);
         } finally {
           this._bufferedAmount = Math.max(0, this._bufferedAmount - byteSize);
         }

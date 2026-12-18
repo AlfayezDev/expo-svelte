@@ -43,6 +43,24 @@ const GRADUATED = new Set<string>([
   "BUG-CPP-02",
   "BUG-CPP-04",
   "BUG-CPP-09",
+  // Wave 2A — 17 High TypeScript bugs
+  "BUG-TS-01",
+  "BUG-TS-02",
+  "BUG-TS-03",
+  "BUG-TS-04",
+  "BUG-TS-05",
+  "BUG-TS-06",
+  "BUG-TS-07",
+  "BUG-TS-08",
+  "BUG-TS-08b",
+  "BUG-TS-09",
+  "BUG-TS-10",
+  "BUG-TS-13",
+  "BUG-TS-14",
+  "BUG-TS-15",
+  "BUG-TS-17",
+  "BUG-TS-20",
+  "BUG-TS-22",
 ]);
 
 const spec = (id: string) => (GRADUATED.has(id) ? test : test.failing);

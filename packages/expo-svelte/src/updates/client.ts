@@ -78,9 +78,9 @@ export function createUpdates({ native, fetch, log = () => undefined, concurrenc
       serverDefinedHeaders: store.metadata.serverDefinedHeaders,
     };
     const response = await requestUpdate(fetch, context);
-    const filters = response.headers.manifestFilters;
+    const filters = response.headers.manifestFilters ?? store.metadata.manifestFilters;
     const embedded: Candidate = { createdAt: store.embeddedCreatedAt, metadata: {} };
-    const stored = active.updateId ? store.updates[active.updateId] : undefined;
+    const stored = active.updateId ? (store.updates[active.updateId] ?? store.updates[active.updateId.toLowerCase()]) : undefined;
     const launched: Candidate = active.updateId === null ? embedded : { createdAt: stored?.createdAt ?? active.createdAt, metadata: stored?.metadata ?? {} };
     const none = (reason: NotAvailableReason): Evaluation => ({ kind: "none", reason });
 
