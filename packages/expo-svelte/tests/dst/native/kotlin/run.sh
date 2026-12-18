@@ -15,6 +15,9 @@ OKHTTP="${OKHTTP_JAR:-$(find "$GRADLE_CACHE/com.squareup.okhttp3/okhttp" -name '
 OKIO="${OKIO_JAR:-$(find "$GRADLE_CACHE/com.squareup.okio/okio" -name 'okio-jvm-*.jar' ! -name '*-sources.jar' 2>/dev/null | head -n 1)}"
 JSON_JAR="${ORG_JSON_JAR:-$(find "$GRADLE_CACHE/org.json/json" -name 'json-*.jar' ! -name '*-sources.jar' 2>/dev/null | head -n 1)}"
 ANDROID_JAR="${ANDROID_JAR:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/sdk}}/platforms/android-36/android.jar}"
+if [ ! -f "$ANDROID_JAR" ]; then
+  ANDROID_JAR="$(bash "$PKG/tests/dst/direct/stubs/build-stub.sh")"
+fi
 
 if [ -z "$OKHTTP" ] || [ -z "$OKIO" ] || [ -z "$JSON_JAR" ] || [ ! -f "$ANDROID_JAR" ]; then
   echo "kotlin-vopr: missing host JAR(s): okhttp='$OKHTTP' okio='$OKIO' json='$JSON_JAR' android='$ANDROID_JAR'" >&2

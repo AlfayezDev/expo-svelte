@@ -21,6 +21,15 @@ import { formatSeed, fnv1a64String, normalizeSeed, SimRng } from "./rng.ts";
 const MASK64 = 0xffff_ffff_ffff_ffffn;
 const FNV_OFFSET_64 = 0xcbf2_9ce4_8422_2325n;
 const FNV_PRIME_64 = 0x0000_0100_0000_01b3n;
+const F64_SCRATCH_BUF = new ArrayBuffer(8);
+const F64_SCRATCH_VIEW = new DataView(F64_SCRATCH_BUF);
+
+function float64CanonicalBitsHex(n: number): string {
+  if (Number.isNaN(n)) return "7ff8000000000000";
+  const normalized = Object.is(n, -0) ? 0 : n;
+  F64_SCRATCH_VIEW.setFloat64(0, normalized, false);
+  return F64_SCRATCH_VIEW.getBigUint64(0, false).toString(16).padStart(16, "0");
+}
 
 /** Fail-loud TigerStyle invariant assertion with structured context. */
 export function assertInvariant(condition: unknown, message: string, context?: Record<string, unknown>): asserts condition {
@@ -56,8 +65,8 @@ function hashValue(value: unknown, acc: bigint): bigint {
   if (t === "boolean") return mixTag(h, value ? "bool:1;" : "bool:0;");
   if (t === "number") {
     const n = value as number;
-    const canon = Number.isNaN(n) ? "NaN" : Object.is(n, -0) ? "0" : Number.isInteger(n) ? String(n) : n.toFixed(6);
-    return mixTag(h, `num:${canon};`);
+    // Hash exact IEEE-754 binary64 bits (canonicalizing NaN and -0) so f32/f64 rounding drift is never masked.
+    return mixTag(h, `f64:${float64CanonicalBitsHex(n)};`);
   }
   if (t === "bigint") return mixTag(h, `big:${(value as bigint).toString(16)};`);
   if (t === "string") return mixTag(h, `str:${(value as string).length}:${value as string};`);

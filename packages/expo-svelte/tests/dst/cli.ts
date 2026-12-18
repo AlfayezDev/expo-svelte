@@ -300,7 +300,7 @@ async function main(): Promise<void> {
       baseSeed: args.baseSeed,
       faults: args.faults,
       hunt: args.hunt,
-      requireCoverage: !args.hunt,
+      requireCoverage: true,
     });
     const ms = Math.round(performance.now() - t0);
     let reproPath: string | undefined;

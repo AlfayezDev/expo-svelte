@@ -61,9 +61,9 @@ describe("dist/node holds the Node-side code and none of the React Native runtim
     }
   });
 
-  test("none of them reaches the Fabric host, the components or a Svelte file: those stay TypeScript for the native bundler", () => {
+  test("none of them reaches the Fabric/Direct host, runtime, components or a Svelte file: those stay TypeScript for the native bundler", () => {
     for (const file of filesUnder(outputDirectory)) {
-      expect(inlined(file).filter((module) => /^src\/(fabric|components|gestures|updates)\/|\.svelte/.test(module)), file).toEqual([]);
+      expect(inlined(file).filter((module) => /^src\/(fabric|direct|fabric-bridge|runtime|components|gestures|updates)\/|\.svelte/.test(module)), file).toEqual([]);
     }
   });
 

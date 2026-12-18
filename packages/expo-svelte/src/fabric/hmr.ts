@@ -8,6 +8,7 @@
  */
 import { initFailure, initSettling, retryInit } from "../app-hooks.ts";
 import { hmrState } from "../hmr-state.ts";
+import { registerErrorScreen, registerRemountHook } from "../runtime/error-screen-hook.ts";
 import { hostFinishing, hostNavigation, navigationAdopted, startSurface, stopSurface } from "./host.ts";
 import ErrorScreen from "./ErrorScreen.svelte";
 
@@ -165,3 +166,6 @@ export function showError(error: unknown, rootTags: number[] = [...hmrState().su
   }
   return shown;
 }
+
+registerErrorScreen(showError);
+registerRemountHook(remountSurfaces);

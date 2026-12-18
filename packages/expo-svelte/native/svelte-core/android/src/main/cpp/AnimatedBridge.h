@@ -438,6 +438,7 @@ size_t split(
 
   staging.ints.assign(1, 0);
   staging.spans.clear();
+  std::vector<ViewSpan> restSpans;
   const auto deliver = [&]() {
     if (staging.spans.empty()) return;
     staging.ints[0] = static_cast<int32_t>(staging.spans.size());
@@ -449,12 +450,7 @@ size_t split(
       const size_t idx = static_cast<size_t>(ordinal);
       if (emitted[idx]) continue;
       emitted[idx] = 1;
-      const ViewSpan &span = staging.spans[idx];
-      if (restI + (span.intEnd - span.intBegin) > intCount ||
-          restD + (span.doubleEnd - span.doubleBegin) > doubleCount) {
-        continue;
-      }
-      passThrough(span.intBegin, span.intEnd, span.doubleBegin, span.doubleEnd);
+      restSpans.push_back(staging.spans[idx]);
     }
     staging.ints.assign(1, 0);
     staging.spans.clear();
@@ -469,16 +465,12 @@ size_t split(
     bool readable = reader.readInt(command) && command == stream::kStartOfView && reader.readInt(update.tag) &&
         reader.readView(update);
     if (!readable) {
-      // Flush staged typed views first so any rejected views precede the unreadable tail in `restInts`.
-      deliver();
       // Not a stream this build understands: Reanimated's own parser sees the rest exactly as it was.
-      passThrough(viewInt, intCount, viewDouble, doubleCount);
+      restSpans.push_back(ViewSpan{viewInt, intCount, viewDouble, doubleCount});
       break;
     }
     if (!update.ok) {
-      // Flush staged typed views before passing through a non-typed view so rejected earlier views keep strict FIFO order.
-      deliver();
-      passThrough(viewInt, reader.intPos(), viewDouble, reader.doublePos());
+      restSpans.push_back(ViewSpan{viewInt, reader.intPos(), viewDouble, reader.doublePos()});
       continue;
     }
     if (staging.ints.size() + kMaxViewInts > kBufferInts) deliver();
@@ -489,6 +481,24 @@ size_t split(
     staging.spans.push_back(ViewSpan{viewInt, reader.intPos(), viewDouble, reader.doublePos()});
   }
   deliver();
+  // Emit all non-typed, rejected, and truncated spans in strict original FIFO input order
+  // without splitting adjacent typed views into extra JNI flushes.
+  for (size_t i = 1; i < restSpans.size(); ++i) {
+    const ViewSpan key = restSpans[i];
+    size_t j = i;
+    while (j > 0 && restSpans[j - 1].intBegin > key.intBegin) {
+      restSpans[j] = restSpans[j - 1];
+      --j;
+    }
+    restSpans[j] = key;
+  }
+  for (const ViewSpan &span : restSpans) {
+    if (restI + (span.intEnd - span.intBegin) > intCount ||
+        restD + (span.doubleEnd - span.doubleBegin) > doubleCount) {
+      continue;
+    }
+    passThrough(span.intBegin, span.intEnd, span.doubleBegin, span.doubleEnd);
+  }
   *restDoubleCount = restD;
   return restI;
 }

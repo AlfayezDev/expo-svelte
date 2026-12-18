@@ -34,10 +34,15 @@ class BuiltText(val layout: Layout, val verticalOffset: Float)
  * so the draw matches what Yoga measured through that class.
  */
 object TextLayouts {
+  private class FontSnapshot(
+    val assets: AssetManager?,
+    val bundledFontBases: Set<String>,
+    val bundledTypefaces: Map<String, Typeface>,
+  )
+
+  private val typefaceLock = Any()
   private val typefaceCache = HashMap<String, Typeface>()
-  private var assets: AssetManager? = null
-  private var bundledFontBases: Set<String> = emptySet()
-  private var bundledTypefaces: Map<String, Typeface> = emptyMap()
+  @Volatile private var fonts = FontSnapshot(null, emptySet(), emptyMap())
 
   private fun splitCamelName(compact: String): String {
     val out = StringBuilder(compact.length + 4)
@@ -57,7 +62,6 @@ object TextLayouts {
   }
 
   fun init(assetManager: AssetManager) {
-    assets = assetManager
     val loaded = HashMap<String, Typeface>()
     val roots = HashSet<String>()
     try {
@@ -83,9 +87,12 @@ object TextLayouts {
     } catch (_: Throwable) {
       // Ignore missing assets/fonts directory.
     }
-    bundledTypefaces = loaded
-    bundledFontBases = loaded.keys
-    typefaceCache.clear()
+    // Publish the immutable font snapshot atomically before clearing the typeface cache so
+    // concurrent JS-thread Yoga text measurement and main-thread rendering never see torn maps.
+    fonts = FontSnapshot(assetManager, HashSet(loaded.keys), HashMap(loaded))
+    synchronized(typefaceLock) {
+      typefaceCache.clear()
+    }
 
     // Register bundled static font stems and family roots (both compact like "GeistMono" and spaced like "Geist Mono")
     // with React Native's ReactFontManager so Yoga's TextLayoutManager / PreparedLayout measures and draws the exact
@@ -112,7 +119,8 @@ object TextLayouts {
    * (e.g. `"ReadexPro"` + `600` -> `"ReadexPro-SemiBold"`, `"Geist Mono"` -> `"GeistMono-Regular"`)
    * so `ReactFontManager` does not miss `*_bold.ttf` and fall back to system Roboto/Noto.
    */
-  private fun resolveBundledFamily(family: String, weight: Int): String? {
+  private fun resolveBundledFamily(snap: FontSnapshot, family: String, weight: Int): String? {
+    val bundledFontBases = snap.bundledFontBases
     if (bundledFontBases.isEmpty()) return null
     val compact = family.replace(" ", "")
     // Exact asset already requested at regular weight: keep as-is unless weight asks for a heavier static file.
@@ -139,44 +147,56 @@ object TextLayouts {
 
   internal fun typeface(family: String?, weight: Int, italic: Boolean): Typeface {
     val key = "$family|$weight|$italic"
-    typefaceCache[key]?.let { return it }
+    synchronized(typefaceLock) {
+      typefaceCache[key]?.let { return it }
+    }
+    val snap = fonts
     val w = if (weight <= 0) 400 else weight
-    val tf: Typeface = if (family != null && assets != null) {
-      val resolved = resolveBundledFamily(family, w)
-      val direct = if (resolved != null) bundledTypefaces[resolved] else null
+    val snapAssets = snap.assets
+    val tf: Typeface = if (family != null && snapAssets != null) {
+      val resolved = resolveBundledFamily(snap, family, w)
+      val direct = if (resolved != null) snap.bundledTypefaces[resolved] else null
       if (direct != null) {
         if (italic) Typeface.create(direct, Typeface.ITALIC) else direct
       } else {
         @Suppress("DEPRECATION")
-        ReactFontManager.getInstance().getTypeface(family, w, italic, assets!!)
+        ReactFontManager.getInstance().getTypeface(family, w, italic, snapAssets)
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       Typeface.create(Typeface.DEFAULT, w, italic)
     } else {
       Typeface.create(Typeface.DEFAULT, if (w >= 600) (if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD) else (if (italic) Typeface.ITALIC else Typeface.NORMAL))
     }
-    typefaceCache[key] = tf
+    synchronized(typefaceLock) {
+      typefaceCache[key] = tf
+    }
     return tf
   }
 
   /** React Native's pixel font size: `ceil` of the already scaled size (`TextAttributeProps.setFontSize`). */
   private fun pixelSize(size: Float) = ceil(size.toDouble()).toFloat()
 
+  private val featureLock = Any()
   private val featureCache = HashMap<Int, String?>()
 
   /** `FontVariant` bits to `Paint.fontFeatureSettings` (`TextAttributeProps.setFontVariant`). */
   private fun features(bits: Int): String? {
     if (bits == 0) return null
-    return featureCache.getOrPut(bits) {
-      val out = ArrayList<String>(2)
-      if (bits and (1 shl 1) != 0) out.add("'smcp'")
-      if (bits and (1 shl 2) != 0) out.add("'onum'")
-      if (bits and (1 shl 3) != 0) out.add("'lnum'")
-      if (bits and (1 shl 4) != 0) out.add("'tnum'")
-      if (bits and (1 shl 5) != 0) out.add("'pnum'")
-      for (n in 1..20) if (bits and (1 shl (5 + n)) != 0) out.add(String.format(Locale.US, "'ss%02d'", n))
-      if (out.isEmpty()) null else out.joinToString(", ")
+    synchronized(featureLock) {
+      if (featureCache.containsKey(bits)) return featureCache[bits]
     }
+    val out = ArrayList<String>(2)
+    if (bits and (1 shl 1) != 0) out.add("'smcp'")
+    if (bits and (1 shl 2) != 0) out.add("'onum'")
+    if (bits and (1 shl 3) != 0) out.add("'lnum'")
+    if (bits and (1 shl 4) != 0) out.add("'tnum'")
+    if (bits and (1 shl 5) != 0) out.add("'pnum'")
+    for (n in 1..20) if (bits and (1 shl (5 + n)) != 0) out.add(String.format(Locale.US, "'ss%02d'", n))
+    val value = if (out.isEmpty()) null else out.joinToString(", ")
+    synchronized(featureLock) {
+      featureCache[bits] = value
+    }
+    return value
   }
 
   /**
@@ -241,7 +261,7 @@ object TextLayouts {
    * field objects are resolved once from the first instance's class; any failure disables the prepared path (null).
    */
   private object Prepared {
-    private var resolved = false
+    @Volatile private var resolved = false
     private var getLayout: Method? = null
     private var getVerticalOffset: Method? = null
     private var layoutField: java.lang.reflect.Field? = null
@@ -249,18 +269,22 @@ object TextLayouts {
 
     private fun resolve(cls: Class<*>) {
       if (resolved) return
-      resolved = true
-      try {
-        getLayout = cls.getMethod("getLayout")
-        getVerticalOffset = cls.getMethod("getVerticalOffset")
-      } catch (_: Throwable) {
+      synchronized(this) {
+        if (resolved) return
         try {
-          layoutField = cls.getDeclaredField("layout").also { it.isAccessible = true }
-          offsetField = cls.getDeclaredField("verticalOffset").also { it.isAccessible = true }
+          getLayout = cls.getMethod("getLayout")
+          getVerticalOffset = cls.getMethod("getVerticalOffset")
         } catch (_: Throwable) {
-          layoutField = null
-          offsetField = null
+          try {
+            layoutField = cls.getDeclaredField("layout").also { it.isAccessible = true }
+            offsetField = cls.getDeclaredField("verticalOffset").also { it.isAccessible = true }
+          } catch (_: Throwable) {
+            layoutField = null
+            offsetField = null
+          }
         }
+        // Release-publish `resolved` strictly after reflective handles are populated.
+        resolved = true
       }
     }
 
@@ -373,9 +397,10 @@ object TextLayouts {
     width: Int,
     height: Int,
     spec: TextSpec,
+    density: Float,
   ) {
-    val density = Resources.getSystem().displayMetrics.density
-    val minimum = (if (spec.minFontSize.isNaN()) 4f * density else spec.minFontSize).toInt()
+    val safeDensity = if (density > 0f && density.isFinite()) density else Resources.getSystem().displayMetrics.density
+    val minimum = (if (spec.minFontSize.isNaN()) 4f * safeDensity else spec.minFontSize).toInt()
     var largest = minimum
     for (s in spans) largest = max(largest, s.size.toInt())
     var intervalStart = minimum
@@ -415,15 +440,17 @@ object TextLayouts {
    * matters), so a row that mounts again with the same text, style and width draws the layout it had before. A layout
    * is immutable once built and drawn from the main thread only, so views share cached ones.
    */
-  fun build(spec: TextSpec, width: Int, height: Int): BuiltText? {
+  fun build(spec: TextSpec, width: Int, height: Int, density: Float = Resources.getSystem().displayMetrics.density): BuiltText? {
     prepared(spec)?.let { return it }
     val frags = spec.fragments ?: return null
     if (frags.isEmpty() || width <= 0) return null
-    val probe = LayoutKey.probe.also { it.fill(spec, frags, width, height) }
-    cache[probe]?.let { return it }
+    val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, width, height, density) }
+    synchronized(cacheLock) {
+      cache[probe]?.let { return it }
+    }
     Trace.beginSection("SvelteEngine.text.build")
     val built = try {
-      buildUncached(spec, frags, width, height)
+      buildUncached(spec, frags, width, height, density)
     } finally {
       Trace.endSection()
     }
@@ -431,24 +458,29 @@ object TextLayouts {
     return built
   }
 
-  /** Drops every cached layout (memory pressure). */
+  /** Drops every cached layout (memory pressure or configuration change). */
   fun clearCache() {
-    cache.clear()
-    cachedChars = 0
+    synchronized(cacheLock) {
+      cache.clear()
+      cachedChars = 0
+    }
   }
 
+  private val cacheLock = Any()
   private val cache = LinkedHashMap<LayoutKey, BuiltText>(256, 0.75f, true)
   private var cachedChars = 0
 
   private fun store(key: LayoutKey, built: BuiltText) {
-    cache[key] = built
-    cachedChars += key.chars
-    if (cache.size <= MAX_ENTRIES && cachedChars <= MAX_CHARS) return
-    val it = cache.entries.iterator()
-    while (it.hasNext() && (cache.size > MAX_ENTRIES || cachedChars > MAX_CHARS)) {
-      val eldest = it.next()
-      cachedChars -= eldest.key.chars
-      it.remove()
+    synchronized(cacheLock) {
+      cache[key] = built
+      cachedChars += key.chars
+      if (cache.size <= MAX_ENTRIES && cachedChars <= MAX_CHARS) return
+      val it = cache.entries.iterator()
+      while (it.hasNext() && (cache.size > MAX_ENTRIES || cachedChars > MAX_CHARS)) {
+        val eldest = it.next()
+        cachedChars -= eldest.key.chars
+        it.remove()
+      }
     }
   }
 
@@ -474,10 +506,11 @@ object TextLayouts {
     var rtl = false
     var width = 0
     var height = 0
+    var densityBits = 0
     var hash = 0
     var chars = 0
 
-    fun fill(spec: TextSpec, fragments: List<Fragment>, width: Int, height: Int) {
+    fun fill(spec: TextSpec, fragments: List<Fragment>, width: Int, height: Int, density: Float) {
       frags = fragments
       align = spec.align
       maxLines = spec.maxLines
@@ -492,8 +525,10 @@ object TextLayouts {
       this.width = width
       // The box height only shapes the layout for vertical alignment and shrink-to-fit.
       this.height = if (spec.vAlign != 0 || spec.fit) height else 0
+      this.densityBits = if (spec.fit) density.toRawBits() else 0
       var h = width
       h = h * 31 + this.height
+      h = h * 31 + this.densityBits
       h = h * 31 + align
       h = h * 31 + maxLines
       h = h * 31 + ellipsize
@@ -533,7 +568,7 @@ object TextLayouts {
       k.frags = ArrayList(frags)
       k.align = align; k.maxLines = maxLines; k.ellipsize = ellipsize; k.breakStrategy = breakStrategy
       k.includeFontPadding = includeFontPadding; k.hyphenation = hyphenation; k.fit = fit; k.minFontSize = minFontSize
-      k.vAlign = vAlign; k.rtl = rtl; k.width = width; k.height = height; k.hash = hash; k.chars = chars
+      k.vAlign = vAlign; k.rtl = rtl; k.width = width; k.height = height; k.densityBits = densityBits; k.hash = hash; k.chars = chars
       return k
     }
 
@@ -541,7 +576,7 @@ object TextLayouts {
 
     override fun equals(other: Any?): Boolean {
       if (other !is LayoutKey) return false
-      if (hash != other.hash || width != other.width || height != other.height || frags.size != other.frags.size) return false
+      if (hash != other.hash || width != other.width || height != other.height || densityBits != other.densityBits || frags.size != other.frags.size) return false
       if (align != other.align || maxLines != other.maxLines || ellipsize != other.ellipsize || breakStrategy != other.breakStrategy ||
         includeFontPadding != other.includeFontPadding || hyphenation != other.hyphenation || fit != other.fit ||
         minFontSize != other.minFontSize || vAlign != other.vAlign || rtl != other.rtl
@@ -559,11 +594,12 @@ object TextLayouts {
         a.shadowRadius.toRawBits() == b.shadowRadius.toRawBits() && a.shadowColor == b.shadowColor && a.variant == b.variant
 
     companion object {
-      val probe = LayoutKey()
+      private val localProbe = ThreadLocal.withInitial { LayoutKey() }
+      fun threadProbe(): LayoutKey = localProbe.get()!!
     }
   }
 
-  private fun buildUncached(spec: TextSpec, frags: List<Fragment>, width: Int, height: Int): BuiltText {
+  private fun buildUncached(spec: TextSpec, frags: List<Fragment>, width: Int, height: Int, density: Float): BuiltText {
 
     // A text that can end in an ellipsis has its font from a span, as React Native's has, and the view's paint under it; one that can't keeps its font in the paint.
     val bare = TextPaintRules.fontInPaint(frags.size, frags[0].plain, spec.fit, spec.maxLines)
@@ -593,7 +629,7 @@ object TextLayouts {
       text = sb
     }
 
-    if (spec.fit && spans != null && text is Spannable) adjustToFit(text, spans, paint, width, height, spec)
+    if (spec.fit && spans != null && text is Spannable) adjustToFit(text, spans, paint, width, height, spec, density)
     val layout = staticLayout(text, paint, width, spec, true)
     return BuiltText(layout, verticalOffset(layout, spec, height))
   }

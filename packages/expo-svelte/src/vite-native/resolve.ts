@@ -596,9 +596,10 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (kit !== undefined) return kit;
 
       // Direct `expo-svelte` / `expo-svelte/*` package exports (works even from `node_modules/@sveltejs/kit`).
+      // Upgrade to `.android.*` / `.ios.*` / `.native.*` siblings so platform-specific entrypoints resolve cleanly.
       if (moduleName === "expo-svelte" || moduleName.startsWith("expo-svelte/")) {
         const selfTarget = resolveExpoSvelteExport(moduleName);
-        if (selfTarget) return selfTarget;
+        if (selfTarget) return upgradeToPlatformVariant(selfTarget, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       }
 
       // Svelte runtime overrides (`window` -> Dimensions; `svelte/*` -> browser client condition).

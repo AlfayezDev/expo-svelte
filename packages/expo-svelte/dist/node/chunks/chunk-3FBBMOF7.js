@@ -33,7 +33,7 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-S5EPHNIX.js";
+} from "./chunk-MGR3X3P5.js";
 import {
   buildClasses
 } from "./chunk-4SCLHBDQ.js";
@@ -1855,7 +1855,7 @@ function createNativeResolvePlugin(options) {
       if (kit !== void 0) return kit;
       if (moduleName === "expo-svelte" || moduleName.startsWith("expo-svelte/")) {
         const selfTarget = resolveExpoSvelteExport(moduleName);
-        if (selfTarget) return selfTarget;
+        if (selfTarget) return upgradeToPlatformVariant(selfTarget, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       }
       if (moduleName === "svelte/reactivity/window") return sourceFile("reactivity-window.ts");
       if (moduleName === "svelte" || moduleName.startsWith("svelte/")) {

@@ -25,7 +25,8 @@ import RCTNativeAppEventEmitter from "react-native/Libraries/EventEmitter/RCTNat
 import RCTLog from "react-native/Libraries/Utilities/RCTLog";
 import HMRClientProdShim from "react-native/Libraries/Utilities/HMRClientProdShim";
 import "react-native/Libraries/Core/setUpXHR";
-import { AppRegistry } from "./fabric/app-registry.ts";
+import { AppRegistry } from "./runtime/app-registry.ts";
+import { showRuntimeError } from "./runtime/error-screen-hook.ts";
 
 type Globals = {
   RN$Bridgeless?: boolean;
@@ -78,8 +79,11 @@ if (!globals.__fbDisableExceptionsManager) {
     let shown = false;
     if (__DEV__ && isFatal) {
       try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        shown = (require("./fabric/hmr.ts") as typeof import("./fabric/hmr.ts")).showError(e);
+        shown = showRuntimeError(e);
+        if (!shown) {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          shown = (require("./fabric/hmr.ts") as typeof import("./fabric/hmr.ts")).showError(e);
+        }
       } catch (inner) { console.error("Expo Svelte could not show the error screen", inner); }
     }
     // The updates host (`updates/launch.ts`) does not confirm a launch that saw a fatal error.
@@ -133,5 +137,8 @@ register("HMRClient", __DEV__ ? require("react-native/Libraries/Utilities/HMRCli
 register("AppRegistry", AppRegistry);
 globals.RN$AppRegistry = AppRegistry;
 // `AppRegistryBinding::stopSurface` (surface teardown, host reload) calls this global; React Native installs it from its renderer shim.
-globals.RN$stopSurface = (rootTag: number) => { (globalThis as { __svelteFabricStop?: (rootTag: number) => void }).__svelteFabricStop?.(rootTag); };
+globals.RN$stopSurface = (rootTag: number) => {
+  const g = globalThis as { __svelteSurfaceStop?: (rootTag: number) => void; __svelteFabricStop?: (rootTag: number) => void };
+  (g.__svelteSurfaceStop ?? g.__svelteFabricStop)?.(rootTag);
+};
 mark("init");
