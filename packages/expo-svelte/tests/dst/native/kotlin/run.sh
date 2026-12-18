@@ -11,9 +11,17 @@ JAR="$CACHE_DIR/kotlin-vopr.jar"
 mkdir -p "$CACHE_DIR"
 
 GRADLE_CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
-OKHTTP="${OKHTTP_JAR:-$(find "$GRADLE_CACHE/com.squareup.okhttp3/okhttp" -name 'okhttp-*.jar' ! -name '*-sources.jar' 2>/dev/null | head -n 1)}"
-OKIO="${OKIO_JAR:-$(find "$GRADLE_CACHE/com.squareup.okio/okio" -name 'okio-jvm-*.jar' ! -name '*-sources.jar' 2>/dev/null | head -n 1)}"
-JSON_JAR="${ORG_JSON_JAR:-$(find "$GRADLE_CACHE/org.json/json" -name 'json-*.jar' ! -name '*-sources.jar' 2>/dev/null | head -n 1)}"
+find_cached_jar() {
+  local dir="$1" pattern="$2"
+  [ -d "$dir" ] || return 0
+  find "$dir" -name "$pattern" ! -name '*-sources.jar' 2>/dev/null | head -n 1 || true
+}
+OKHTTP="${OKHTTP_JAR:-$(find_cached_jar "$GRADLE_CACHE/com.squareup.okhttp3/okhttp" 'okhttp-*.jar')}"
+OKIO="${OKIO_JAR:-$(find_cached_jar "$GRADLE_CACHE/com.squareup.okio/okio" 'okio-jvm-*.jar')}"
+if [ -z "$OKIO" ]; then
+  OKIO="$(find_cached_jar "$GRADLE_CACHE/com.squareup.okio/okio-jvm" 'okio-jvm-*.jar')"
+fi
+JSON_JAR="${ORG_JSON_JAR:-$(find_cached_jar "$GRADLE_CACHE/org.json/json" 'json-*.jar')}"
 ANDROID_JAR="${ANDROID_JAR:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/sdk}}/platforms/android-36/android.jar}"
 
 if [ -z "$OKHTTP" ] || [ -z "$OKIO" ] || [ -z "$JSON_JAR" ] || [ ! -f "$ANDROID_JAR" ]; then

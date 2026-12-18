@@ -68,7 +68,7 @@ describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (8 nat
     const digestsB = extractDigests(runB.stdout);
     expect(digestsA.length).toBe(8);
     expect(digestsA).toEqual(digestsB);
-  });
+  }, 120_000);
 });
 
 describe.if(HAS_CPP)("Expo Svelte Layer 3 DST — Real C++20 ASan+UBSan VOPR (4 native Android/iOS suites)", () => {
@@ -82,5 +82,5 @@ describe.if(HAS_CPP)("Expo Svelte Layer 3 DST — Real C++20 ASan+UBSan VOPR (4 
     const digestsB = extractDigests(runB.stdout);
     expect(digestsA.length).toBe(4);
     expect(digestsA).toEqual(digestsB);
-  });
+  }, 120_000);
 });

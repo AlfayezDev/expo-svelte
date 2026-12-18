@@ -25,10 +25,18 @@ KOTLIN_URL=https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSIO
 JSON_VERSION=20250517
 JSON_SHA256=3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796
 JSON_URL=https://repo1.maven.org/maven2/org/json/json/$JSON_VERSION/json-$JSON_VERSION.jar
+OKHTTP_VERSION=4.12.0
+OKHTTP_SHA256=b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0
+OKHTTP_URL=https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/$OKHTTP_VERSION/okhttp-$OKHTTP_VERSION.jar
+OKIO_VERSION=3.6.0
+OKIO_SHA256=67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412
+OKIO_URL=https://repo1.maven.org/maven2/com/squareup/okio/okio-jvm/$OKIO_VERSION/okio-jvm-$OKIO_VERSION.jar
 
 DIR=${1:-${NATIVE_QA_HOST_TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/native-qa-host-tools}}
 KOTLINC_HOME=$DIR/kotlinc-$KOTLIN_VERSION
 JSON_JAR=$DIR/json-$JSON_VERSION.jar
+OKHTTP_JAR=$DIR/okhttp-$OKHTTP_VERSION.jar
+OKIO_JAR=$DIR/okio-jvm-$OKIO_VERSION.jar
 
 log() { echo "host-tools: $*" >&2; }
 die() { log "$*"; exit 1; }
@@ -64,6 +72,8 @@ if [ ! -x "$KOTLINC_HOME/kotlinc/bin/kotlinc" ]; then
   rm -f "$zip"
 fi
 [ -f "$JSON_JAR" ] || fetch "$JSON_URL" "$JSON_SHA256" "$JSON_JAR"
+[ -f "$OKHTTP_JAR" ] || fetch "$OKHTTP_URL" "$OKHTTP_SHA256" "$OKHTTP_JAR"
+[ -f "$OKIO_JAR" ] || fetch "$OKIO_URL" "$OKIO_SHA256" "$OKIO_JAR"
 
 # What the tests will find, said now, in this step, rather than as skipped tests later.
 kotlinc_bin=$KOTLINC_HOME/kotlinc/bin
@@ -79,6 +89,8 @@ compgen -G "$android_home/platforms/*/android.jar" >/dev/null || log "warning: n
 if [ -n "${GITHUB_PATH:-}" ] && [ -n "${GITHUB_ENV:-}" ]; then
   echo "$kotlinc_bin" >> "$GITHUB_PATH"
   echo "ORG_JSON_JAR=$JSON_JAR" >> "$GITHUB_ENV"
+  echo "OKHTTP_JAR=$OKHTTP_JAR" >> "$GITHUB_ENV"
+  echo "OKIO_JAR=$OKIO_JAR" >> "$GITHUB_ENV"
 else
-  echo "export PATH=\"$kotlinc_bin:\$PATH\" ORG_JSON_JAR=\"$JSON_JAR\""
+  echo "export PATH=\"$kotlinc_bin:\$PATH\" ORG_JSON_JAR=\"$JSON_JAR\" OKHTTP_JAR=\"$OKHTTP_JAR\" OKIO_JAR=\"$OKIO_JAR\""
 fi
