@@ -13,6 +13,7 @@ export type PortalEntry = {
     readonly modal: boolean;
     readonly onRequestClose?: () => void;
     readonly dismissKeyboardOnBack?: boolean;
+    readonly contexts?: ReadonlyMap<unknown, unknown>;
     readonly children: Snippet;
 };
 export declare function allocPortalId(): number;

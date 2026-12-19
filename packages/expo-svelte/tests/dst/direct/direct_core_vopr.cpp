@@ -1220,6 +1220,192 @@ void testNodeRtlDirectionResolution() {
   std::printf("PASS  direct:node-rtl-direction (Yoga layoutDirection drives paraRtl on RTL surface + LTR subtree)\n");
 }
 
+void testAnimatedTransformRectSync() {
+  DirectEngineCore core;
+  assert(core.createSurface(1, 384.f, 800.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(1, kView);
+  auto slider = core.createNode(1, kView);
+  auto btn = core.createNode(1, kView);
+  assert(root.status == CoreStatus::Ok && slider.status == CoreStatus::Ok && btn.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(root.handle.tag, &slider.handle.tag, 1) == CoreStatus::Ok);
+  assert(core.setChildren(slider.handle.tag, &btn.handle.tag, 1) == CoreStatus::Ok);
+
+  // Slider mounts offscreen at translateX = +384dp (e.g. ConversationSliderHost initial animatedStyle),
+  // child button sits at (16, 20, 120, 44) inside the slider.
+  const int32_t cmds[] = {
+      kCmdSetProp, slider.handle.tag, kStyleWidth, kUnitPoint, fbits(384.f),
+      kCmdSetProp, slider.handle.tag, kStyleHeight, kUnitPoint, fbits(800.f),
+      kCmdSetProp, slider.handle.tag, kPropTransform, fbits(384.f), fbits(0.f), fbits(1.f), fbits(1.f), fbits(0.f),
+      kCmdSetProp, btn.handle.tag, kStylePositionType, 2,
+      kCmdSetProp, btn.handle.tag, kStylePosition, 0, kUnitPoint, fbits(16.f),
+      kCmdSetProp, btn.handle.tag, kStylePosition, 1, kUnitPoint, fbits(20.f),
+      kCmdSetProp, btn.handle.tag, kStyleWidth, kUnitPoint, fbits(120.f),
+      kCmdSetProp, btn.handle.tag, kStyleHeight, kUnitPoint, fbits(44.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch b;
+  assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+  LayoutRect r{};
+  // Before UI-thread animation starts: committed offscreen transform shifts child rect to x = 400.
+  assert(core.getBoundingClientRect(btn.handle.tag, true, r));
+  assert(std::abs(r.x - 400.f) <= 0.001f && std::abs(r.y - 20.f) <= 0.001f);
+
+  // UI-thread Reanimated springs slider onscreen to translateX = 0 -> Pressability.measureRegion must see x = 16!
+  core.setAnimatedTransform(slider.handle.tag, 0.f, 0.f, 1.f, 1.f);
+  assert(core.getBoundingClientRect(btn.handle.tag, true, r));
+  assert(std::abs(r.x - 16.f) <= 0.001f && std::abs(r.y - 20.f) <= 0.001f &&
+         std::abs(r.width - 120.f) <= 0.001f && std::abs(r.height - 44.f) <= 0.001f);
+
+  // Parent animated scale (0.5x around center (192, 400)) scales child rect accurately too.
+  core.setAnimatedTransform(slider.handle.tag, 0.f, 0.f, 0.5f, 0.5f);
+  assert(core.getBoundingClientRect(btn.handle.tag, true, r));
+  assert(std::abs(r.x - (192.f + (16.f - 192.f) * 0.5f)) <= 0.01f);
+  assert(std::abs(r.y - (400.f + (20.f - 400.f) * 0.5f)) <= 0.01f);
+  assert(std::abs(r.width - 60.f) <= 0.01f && std::abs(r.height - 22.f) <= 0.01f);
+
+  // Clearing UI-thread transform reverts to committed transform (txDp = 384).
+  core.clearAnimatedTransform(slider.handle.tag);
+  assert(core.getBoundingClientRect(btn.handle.tag, true, r));
+  assert(std::abs(r.x - 400.f) <= 0.001f);
+
+  // Generation safety: deleting & reclaiming slider slot and writing stale old tag must NEVER override a reused slot!
+  const int32_t staleTag = slider.handle.tag;
+  const uint16_t recycledSlot = slider.handle.slot;
+  core.setAnimatedTransform(staleTag, 0.f, 0.f, 1.f, 1.f);
+  assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
+  assert(core.deleteNode(btn.handle.tag, btn.handle.gen) == CoreStatus::Ok);
+  assert(core.deleteNode(slider.handle.tag, slider.handle.gen) == CoreStatus::Ok);
+  assert(core.commit(1, 2, b) == CoreStatus::Ok);
+  const uint16_t toReclaim[2] = {btn.handle.slot, recycledSlot};
+  assert(core.reclaimSlots(toReclaim, 2) == CoreStatus::Ok);
+
+  // Allocate until the FIFO free ring wraps around and returns `recycledSlot` with a newer generation.
+  Handle fresh{};
+  const uint32_t maxWrap = core.arena().capacity() + 8u;
+  for (uint32_t i = 0; i < maxWrap; ++i) {
+    auto n = core.createNode(1, kView);
+    assert(n.status == CoreStatus::Ok);
+    if (n.handle.slot == recycledSlot) {
+      fresh = n.handle;
+      break;
+    }
+    assert(core.deleteNode(n.handle.tag, n.handle.gen) == CoreStatus::Ok);
+  }
+  assert(fresh.tag != 0 && fresh.tag != staleTag);
+  assert(core.setChildren(root.handle.tag, &fresh.tag, 1) == CoreStatus::Ok);
+  const int32_t freshCmds[] = {
+      kCmdSetProp, fresh.tag, kStyleWidth, kUnitPoint, fbits(100.f),
+      kCmdSetProp, fresh.tag, kStyleHeight, kUnitPoint, fbits(50.f),
+      kCmdSetProp, fresh.tag, kPropTransform, fbits(25.f), fbits(0.f), fbits(1.f), fbits(1.f), fbits(0.f),
+  };
+  assert(core.execCommands(freshCmds, static_cast<uint32_t>(sizeof(freshCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(1, 3, b) == CoreStatus::Ok);
+  // Stale tag write must be ignored by tag-matched lookup.
+  core.setAnimatedTransform(staleTag, 999.f, 999.f, 1.f, 1.f);
+  assert(core.getBoundingClientRect(fresh.tag, true, r));
+  assert(std::abs(r.x - 25.f) <= 0.001f);
+
+  assert(core.destroySurface(1) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:animated-transform-rect (UI-thread translate/scale/clear + stale-gen isolation)\n");
+}
+
+void testDestroySurfaceDetachesRoot() {
+  DirectEngineCore core;
+  OutBatch b;
+  assert(core.createSurface(1, 384.f, 832.f, 2.8125f, 1.f, false) == CoreStatus::Ok);
+  auto root1 = core.createNode(1, kView);
+  auto child1 = core.createNode(1, kView);
+  assert(root1.status == CoreStatus::Ok && child1.status == CoreStatus::Ok);
+  const int32_t mount1[] = {
+      kCmdSetChildren, 1, 1, root1.handle.tag,
+      kCmdSetChildren, root1.handle.tag, 1, child1.handle.tag,
+  };
+  assert(core.execCommands(mount1, static_cast<uint32_t>(sizeof(mount1) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+  // Model Android's persistent EngineRoot child list across Activity finish (destroySurface 1)
+  // and relaunch (createSurface 11).
+  std::vector<int32_t> engineRootChildren;
+  auto applyRootOps = [&](int32_t surfaceId, const OutBatch &batch, bool *sawRemoveBeforeDelete) {
+    bool sawDelete = false;
+    bool removeBeforeDelete = false;
+    size_t i = 0;
+    while (i < batch.ops.size()) {
+      const int32_t op = batch.ops[i++];
+      if (op == kOpEnd) break;
+      if (op == kOpCreate) {
+        i += 2;
+        const int32_t n = batch.ops[i++];
+        // Skip prop words via sentinel-free scan? No — testDestroySurface only inspects
+        // kOpRemove / kOpDelete / kOpInsert in destroy batches and top-level mount batches.
+        (void)n;
+        break;
+      } else if (op == kOpInsert) {
+        const int32_t parentTag = batch.ops[i++];
+        const int32_t childTag = batch.ops[i++];
+        const int32_t idx = batch.ops[i++];
+        if (parentTag == surfaceId) {
+          const size_t pos = static_cast<size_t>(idx) < engineRootChildren.size()
+              ? static_cast<size_t>(idx) : engineRootChildren.size();
+          engineRootChildren.insert(engineRootChildren.begin() + static_cast<ptrdiff_t>(pos), childTag);
+        }
+      } else if (op == kOpRemove) {
+        const int32_t parentTag = batch.ops[i++];
+        const int32_t childTag = batch.ops[i++];
+        const int32_t idx = batch.ops[i++];
+        if (parentTag == surfaceId) {
+          if (!sawDelete) removeBeforeDelete = true;
+          if (static_cast<size_t>(idx) < engineRootChildren.size() && engineRootChildren[idx] == childTag) {
+            engineRootChildren.erase(engineRootChildren.begin() + idx);
+          } else {
+            engineRootChildren.erase(
+                std::remove(engineRootChildren.begin(), engineRootChildren.end(), childTag),
+                engineRootChildren.end());
+          }
+        }
+      } else if (op == kOpDelete) {
+        sawDelete = true;
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    if (sawRemoveBeforeDelete) *sawRemoveBeforeDelete = removeBeforeDelete;
+  };
+
+  // Seed persistent EngineRoot with root1 (committed on surface 1).
+  engineRootChildren.push_back(root1.handle.tag);
+
+  // Destroy surface 1: MUST emit kOpRemove(1, root1.tag, 0) strictly before any kOpDelete.
+  OutBatch destroyBatch;
+  assert(core.destroySurface(1, &destroyBatch) == CoreStatus::Ok);
+  bool removedBeforeDelete = false;
+  applyRootOps(1, destroyBatch, &removedBeforeDelete);
+  assert(removedBeforeDelete);
+  assert(engineRootChildren.empty());
+  assert(core.yogaAllocatedCount() == 0);
+
+  // Relaunch as surface 11: EngineRoot must contain ONLY root11 (zero zombie generation-1 root on top).
+  assert(core.createSurface(11, 384.f, 832.f, 2.8125f, 1.f, false) == CoreStatus::Ok);
+  auto root11 = core.createNode(11, kView);
+  assert(root11.status == CoreStatus::Ok);
+  const int32_t mount11[] = {kCmdSetChildren, 11, 1, root11.handle.tag};
+  assert(core.execCommands(mount11, static_cast<uint32_t>(sizeof(mount11) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(11, 1, b) == CoreStatus::Ok);
+  engineRootChildren.push_back(root11.handle.tag);
+  assert(engineRootChildren.size() == 1 && engineRootChildren[0] == root11.handle.tag);
+
+  assert(core.destroySurface(11, &destroyBatch) == CoreStatus::Ok);
+  removedBeforeDelete = false;
+  applyRootOps(11, destroyBatch, &removedBeforeDelete);
+  assert(removedBeforeDelete);
+  assert(engineRootChildren.empty());
+  std::printf("PASS  direct:destroy-surface-detaches-root (OP_REMOVE before OP_DELETE, 0 zombie EngineRoot children)\n");
+}
+
 void testLeakMutant10() {
   DirectEngineCore core;
   core.setDstMutant(10);
@@ -1244,6 +1430,8 @@ int main(int argc, char **argv) {
   testAnimatedLayoutAndModalBoundary();
   testJustifyAndPercentRadius();
   testNodeRtlDirectionResolution();
+  testAnimatedTransformRectSync();
+  testDestroySurfaceDetachesRoot();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

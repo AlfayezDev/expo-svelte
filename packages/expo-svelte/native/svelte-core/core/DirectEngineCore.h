@@ -467,6 +467,12 @@ class DirectEngineCore {
   // Thread-safe leaf-locked scroll offset update (Main thread -> leaf lock level 0).
   void updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept;
 
+  // Thread-safe leaf-locked UI-thread animated transform override (Reanimated UI runtime -> leaf lock level 0).
+  // Keeps `getBoundingClientRect` and `Pressability.measureRegion` aligned with live UI-thread transforms
+  // (e.g. ConversationSliderHost / MorphTray slides whose initial committed `props_.txDp/tyDp` is offscreen).
+  void setAnimatedTransform(int32_t tag, float txDp, float tyDp, float sx, float sy) noexcept;
+  void clearAnimatedTransform(int32_t tag) noexcept;
+
   // Synchronous JS-thread layout readback (0 locks on Yoga, 0 Fabric ShadowTree round-trips).
   bool getBoundingClientRect(int32_t tag, bool includeTransform, LayoutRect &outRect) const noexcept;
   bool getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept;
@@ -596,10 +602,16 @@ class DirectEngineCore {
   bool surfaceLayoutConfigDirty_[kMaxSurfaces] = {};
   uint32_t activeModalCount_ = 0;
 
-  // Leaf-locked scroll offsets (lock level 0: never acquires any other lock or calls JNI).
+  // Leaf-locked UI-thread overrides (lock level 0: never acquires any other lock or calls JNI).
   mutable std::mutex scrollMutex_;
   std::vector<float> scrollOffsetX_;
   std::vector<float> scrollOffsetY_;
+  // Tag-matched UI-thread animated transforms (`animTransformTag_[slot] == tag` when active, `0` when cleared).
+  std::vector<int32_t> animTransformTag_;
+  std::vector<float> animTxDp_;
+  std::vector<float> animTyDp_;
+  std::vector<float> animSx_;
+  std::vector<float> animSy_;
 
   uint32_t dstMutant_ = 0;
 };

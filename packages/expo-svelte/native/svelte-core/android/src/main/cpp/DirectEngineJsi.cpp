@@ -984,6 +984,11 @@ void installDirectReanimatedGlobals(jsi::Runtime &uiRt) {
               }
 
               if (mask != 0) {
+                if ((mask & kReaMaskTransform) != 0) {
+                  // Leaf-locked (~15 ns): mirror live UI-thread transform into DirectEngineCore so
+                  // `getBoundingClientRect` / `Pressability.measureRegion` never reads stale initial transforms.
+                  directCoreSingleton().setAnimatedTransform(tag, floats[1], floats[2], floats[3], floats[4]);
+                }
                 static const auto fnPaint = JMountingManager::javaClassStatic()->getMethod<void(
                     jint, jint, jni::alias_ref<jfloatArray>, jni::alias_ref<jintArray>)>("applyDirectReanimatedPaint");
                 auto jFloats = jni::JArrayFloat::newArray(16);
@@ -1023,6 +1028,7 @@ void installDirectReanimatedGlobals(jsi::Runtime &uiRt) {
             auto mgr = currentMountingManager();
             if (!mgr) return jsi::Value::undefined();
             try {
+              directCoreSingleton().clearAnimatedTransform(tag);
               static const auto fnClear =
                   JMountingManager::javaClassStatic()->getMethod<void(jint)>("clearDirectReanimated");
               fnClear(mgr, tag);

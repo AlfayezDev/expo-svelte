@@ -757,6 +757,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             (view as? EngineForeign)?.let { foreign.dropped(tag, it) }
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
+              // Belt-and-suspenders: a direct child of the persistent EngineRoot never plays an exit
+              // transition (exiting screens live inside EngineStack), so detach it immediately on
+              // OP_DELETE to prevent a zombie root from blocking touches after Activity relaunch.
+              if (view.parent === root) root.removeView(view)
               root.forgetPress(view)
               scrollDrive.viewDeleted(tag)
               animator.viewDeleted(tag)

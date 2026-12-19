@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from "svelte";
   import { getPortalEntries, isActivePortalHost, registerPortalHost, topModalPortalIndex } from "../portal.web.svelte.ts";
+  import PortalScope from "./PortalScope.svelte";
 
   /**
    * SSR-safe web counterpart of `<PortalHost>`.
@@ -35,7 +36,7 @@
         inert={obscured || undefined}
         style={`position:fixed;inset:0;pointer-events:none;z-index:${1000 + entry.layer};`}
       >
-        {@render entry.children()}
+        <PortalScope contexts={entry.contexts} children={entry.children} />
       </div>
     {/each}
   </div>

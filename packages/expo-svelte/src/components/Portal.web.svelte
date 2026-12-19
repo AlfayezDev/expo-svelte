@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, type Snippet } from "svelte";
+  import { getAllContexts, onDestroy, type Snippet } from "svelte";
   import { allocPortalId, allocPortalOrder, hasMountedPortalHost, removePortal, upsertPortal } from "../portal.web.svelte.ts";
 
   /**
@@ -26,6 +26,7 @@
   } = $props();
 
   const id = allocPortalId();
+  const contexts = getAllContexts();
   let order = 0;
   let active = false;
 
@@ -45,6 +46,7 @@
         modal,
         onRequestClose,
         dismissKeyboardOnBack,
+        contexts,
         children,
       });
     } else if (active) {

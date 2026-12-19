@@ -27,11 +27,26 @@ function findOverlayContainer(rootTag: number): FakeNode | undefined {
   return host.nodes(rootTag).find((n) => n.props.pointerEvents === "box-none" && n.children.every((c) => c.props.pointerEvents === "box-none"));
 }
 
+const CONTEXT_CHILD = `<script lang="ts">
+  import { getContext } from "svelte";
+  const session = getContext<{ user: string } | undefined>("test-session");
+</script>
+<native-view testID="portal-ctx-child" accessibilityLabel={session ? "session:" + session.user : "session:missing"} />`;
+
+const CONTEXT_PROVIDER = `<script lang="ts">
+  import { setContext, type Snippet } from "svelte";
+  let { user, children }: { user: string; children: Snippet } = $props();
+  setContext("test-session", { user });
+</script>
+{@render children()}`;
+
 const FIXTURE = `<script lang="ts">
   import Portal from "expo-svelte/Portal.svelte";
   import PortalHost from "expo-svelte/PortalHost.svelte";
   import { hasActiveModalPortal } from "expo-svelte/portal.svelte.ts";
   import { useBackHandler } from "expo-svelte/back-handler.svelte.ts";
+  import ContextProvider from "virtual:p166-provider.svelte";
+  import ContextChild from "virtual:p166-child.svelte";
 
   let { ctrl }: {
     ctrl: {
@@ -45,6 +60,7 @@ const FIXTURE = `<script lang="ts">
       screenGuard: boolean;
       rebindTick: number;
       dismissKeyboard: boolean;
+      ctxPortal?: boolean;
       events: string[];
     };
   } = $props();
@@ -116,6 +132,12 @@ const FIXTURE = `<script lang="ts">
         </Portal>
       {/key}
     {/if}
+
+    <ContextProvider user="mohammed">
+      <Portal open={Boolean(ctrl.ctxPortal)} layer={2}>
+        <ContextChild />
+      </Portal>
+    </ContextProvider>
   </native-view>
 </PortalHost>`;
 
@@ -130,6 +152,7 @@ type Ctrl = {
   screenGuard: boolean;
   rebindTick: number;
   dismissKeyboard: boolean;
+  ctxPortal?: boolean;
   events: string[];
 };
 
@@ -160,6 +183,18 @@ async function loadHarness(platform: "android" | "ios" = "android"): Promise<Har
       builder.onLoad({ filter: /p166-virtual\.svelte$/ }, async () => {
         const { componentOptions } = await import("../../src/compile-options.ts");
         const out = compile(FIXTURE, componentOptions("p166-virtual.svelte"));
+        return { contents: out.js.code, loader: "js", resolveDir: tests };
+      });
+      builder.onResolve({ filter: /^virtual:p166-provider\.svelte$/ }, () => ({ path: resolve(tests, "components/fixtures/p166-provider.svelte") }));
+      builder.onLoad({ filter: /p166-provider\.svelte$/ }, async () => {
+        const { componentOptions } = await import("../../src/compile-options.ts");
+        const out = compile(CONTEXT_PROVIDER, componentOptions("p166-provider.svelte"));
+        return { contents: out.js.code, loader: "js", resolveDir: tests };
+      });
+      builder.onResolve({ filter: /^virtual:p166-child\.svelte$/ }, () => ({ path: resolve(tests, "components/fixtures/p166-child.svelte") }));
+      builder.onLoad({ filter: /p166-child\.svelte$/ }, async () => {
+        const { componentOptions } = await import("../../src/compile-options.ts");
+        const out = compile(CONTEXT_CHILD, componentOptions("p166-child.svelte"));
         return { contents: out.js.code, loader: "js", resolveDir: tests };
       });
       builder.onResolve({ filter: /^virtual:p166-ctrl\.svelte\.ts$/ }, () => ({ path: resolve(tests, "components/fixtures/p166-ctrl.svelte.ts") }));
@@ -419,6 +454,38 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
     h.stopSurface(82);
   });
 
+  test("preserves Svelte 5 ancestor contexts across <Portal> into an outer <PortalHost>", async () => {
+    const h = await loadHarness("android");
+    const ctrl = h.createCtrl({
+      sheetA: false,
+      sheetB: false,
+      menu: false,
+      toast: false,
+      dialog: false,
+      keyId: 1,
+      showKeyed: false,
+      screenGuard: false,
+      rebindTick: 0,
+      dismissKeyboard: false,
+      ctxPortal: false,
+      events: [],
+    });
+    h.startSurface(30, h.Fixture, { ctrl });
+    await h.tick();
+    expect(findByTestID(30, "portal-ctx-child")).toBeUndefined();
+
+    ctrl.ctxPortal = true;
+    await h.tick();
+    const child = findByTestID(30, "portal-ctx-child");
+    expect(child).toBeDefined();
+    expect(child?.props.accessibilityLabel).toBe("session:mohammed");
+
+    ctrl.ctxPortal = false;
+    await h.tick();
+    expect(findByTestID(30, "portal-ctx-child")).toBeUndefined();
+    h.stopSurface(30);
+  });
+
   test("web counterparts (Portal.web.svelte, PortalHost.web.svelte, back-handler.web.ts) are SSR-safe with zero react-native imports", async () => {
     const pkgRoot = resolve(tests, "..");
     for (const rel of [
@@ -426,6 +493,7 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
       "src/portal.web.svelte.ts",
       "src/components/Portal.web.svelte",
       "src/components/PortalHost.web.svelte",
+      "src/components/PortalScope.svelte",
     ]) {
       const text = readFileSync(resolve(pkgRoot, rel), "utf8");
       expect(text).not.toContain("react-native");
@@ -444,15 +512,16 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
         "../portal.web.svelte.ts",
         "./portal-state.web.mjs",
       );
-      const hostWebSrc = readFileSync(resolve(pkgRoot, "src/components/PortalHost.web.svelte"), "utf8").replace(
-        "../portal.web.svelte.ts",
-        "./portal-state.web.mjs",
-      );
+      const hostWebSrc = readFileSync(resolve(pkgRoot, "src/components/PortalHost.web.svelte"), "utf8")
+        .replace("../portal.web.svelte.ts", "./portal-state.web.mjs")
+        .replace("./PortalScope.svelte", "./PortalScope.mjs");
+      const scopeSrc = readFileSync(resolve(pkgRoot, "src/components/PortalScope.svelte"), "utf8");
       const portalModSrc = readFileSync(resolve(pkgRoot, "src/portal.web.svelte.ts"), "utf8");
       const { compileModule } = await import("svelte/compiler");
       const { transform } = await import("esbuild");
       const jsMod = (await transform(portalModSrc, { loader: "ts" })).code;
       writeFileSync(join(dir, "portal-state.web.mjs"), compileModule(jsMod, { filename: "portal.web.svelte.ts", generate: "server" }).js.code);
+      writeFileSync(join(dir, "PortalScope.mjs"), compile(scopeSrc, { filename: "PortalScope.svelte", generate: "server" }).js.code);
       writeFileSync(join(dir, "Portal.web.mjs"), compile(portalWebSrc, { filename: "Portal.web.svelte", generate: "server" }).js.code);
       writeFileSync(join(dir, "PortalHost.web.mjs"), compile(hostWebSrc, { filename: "PortalHost.web.svelte", generate: "server" }).js.code);
 

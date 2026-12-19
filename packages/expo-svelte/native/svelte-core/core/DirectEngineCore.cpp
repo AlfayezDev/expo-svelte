@@ -376,6 +376,11 @@ void DirectEngineCore::ensureParallelCapacity(uint32_t cap) {
   std::lock_guard<std::mutex> lock(scrollMutex_);
   scrollOffsetX_.resize(cap, 0.f);
   scrollOffsetY_.resize(cap, 0.f);
+  animTransformTag_.resize(cap, 0);
+  animTxDp_.resize(cap, 0.f);
+  animTyDp_.resize(cap, 0.f);
+  animSx_.resize(cap, 1.f);
+  animSy_.resize(cap, 1.f);
 }
 
 void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
@@ -402,6 +407,10 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.textSpec.reset();
   a.navSpec.reset();
   animatedLayoutOverrides_[slot].clear();
+  {
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
+  }
 
   YGNodeRef node = allocYgNode();
   ygNodes_[slot] = node;
@@ -459,6 +468,10 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].textSpec.reset();
   aux_[slot].navSpec.reset();
   animatedLayoutOverrides_[slot].clear();
+  {
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
+  }
   props_[slot].reset(arena_.kindOf(slot));
   if (!preserveCommittedChildren) {
     aux_[slot].committedChildren.clear();
@@ -609,6 +622,21 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
   for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity(); s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
     toTearDown.push_back(static_cast<uint16_t>(s));
   }
+  // Detach the committed root child from the surface host strictly BEFORE emitting kOpDelete
+  // (SPEC.md: REMOVE for the root of a deleted subtree, then DELETE for every node). Without
+  // this OP_REMOVE, Android's persistent EngineRoot retains the dead view hierarchy across
+  // Activity finish/relaunch and stacks it above the new surface, swallowing all touches.
+  if (outBatch && surf->rootSlot != kNoSlot) {
+    const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
+    if (aux_[rootSlot].insertedOnWire && aux_[rootSlot].createdOnWire) {
+      outBatch->putInt(kOpRemove);
+      outBatch->putInt(surfaceId);
+      outBatch->putInt(arena_.tagOf(rootSlot));
+      outBatch->putInt(0);
+      aux_[rootSlot].insertedOnWire = false;
+    }
+  }
+
   for (uint16_t slot : toTearDown) {
     const int32_t tag = arena_.tagOf(slot);
     const bool emitDel = aux_[slot].createdOnWire;
@@ -3435,6 +3463,28 @@ void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float of
   }
 }
 
+void DirectEngineCore::setAnimatedTransform(int32_t tag, float txDp, float tyDp, float sx, float sy) noexcept {
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < animTransformTag_.size()) {
+    animTransformTag_[slot] = tag;
+    animTxDp_[slot] = sanitizeFloat(txDp);
+    animTyDp_[slot] = sanitizeFloat(tyDp);
+    animSx_[slot] = sanitizeFloat(sx);
+    animSy_[slot] = sanitizeFloat(sy);
+  }
+}
+
+void DirectEngineCore::clearAnimatedTransform(int32_t tag) noexcept {
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < animTransformTag_.size() && animTransformTag_[slot] == tag) {
+    animTransformTag_[slot] = 0;
+  }
+}
+
 bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept {
   uint16_t slot = 0;
   if (!arena_.resolveTag(tag, slot)) return false;
@@ -3458,17 +3508,22 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   float w = sanitizeFloat(YGNodeLayoutGetWidth(selfYg));
   float h = sanitizeFloat(YGNodeLayoutGetHeight(selfYg));
 
+  std::lock_guard<std::mutex> lock(scrollMutex_);
   if (includeTransform) {
+    const bool hasAnim = slot < animTransformTag_.size() && animTransformTag_[slot] == tag;
     const auto &p = props_[slot];
+    const float tx = hasAnim ? animTxDp_[slot] : p.txDp;
+    const float ty = hasAnim ? animTyDp_[slot] : p.tyDp;
+    const float sx = hasAnim ? animSx_[slot] : p.sx;
+    const float sy = hasAnim ? animSy_[slot] : p.sy;
     const float cx = x + w * 0.5f;
     const float cy = y + h * 0.5f;
-    w *= std::abs(p.sx);
-    h *= std::abs(p.sy);
-    x = cx - w * 0.5f + p.txDp;
-    y = cy - h * 0.5f + p.tyDp;
+    w *= std::abs(sx);
+    h *= std::abs(sy);
+    x = cx - w * 0.5f + tx;
+    y = cy - h * 0.5f + ty;
   }
 
-  std::lock_guard<std::mutex> lock(scrollMutex_);
   uint32_t cur = arena_.parentOf(slot);
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
@@ -3478,13 +3533,31 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
       x -= scrollOffsetX_[ps];
       y -= scrollOffsetY_[ps];
     }
+    if (includeTransform) {
+      const int32_t pTag = arena_.tagOf(ps);
+      const bool hasAnim = ps < animTransformTag_.size() && animTransformTag_[ps] == pTag;
+      const float pTx = hasAnim ? animTxDp_[ps] : props_[ps].txDp;
+      const float pTy = hasAnim ? animTyDp_[ps] : props_[ps].tyDp;
+      const float pSx = hasAnim ? animSx_[ps] : props_[ps].sx;
+      const float pSy = hasAnim ? animSy_[ps] : props_[ps].sy;
+      if (pSx != 1.f || pSy != 1.f) {
+        const float pw = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetWidth(ygNodes_[ps])) : 0.f;
+        const float ph = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetHeight(ygNodes_[ps])) : 0.f;
+        const float pcx = pw * 0.5f;
+        const float pcy = ph * 0.5f;
+        const float absSx = std::abs(pSx);
+        const float absSy = std::abs(pSy);
+        x = pcx + (x - pcx) * pSx - (pSx < 0.f ? w * absSx : 0.f);
+        y = pcy + (y - pcy) * pSy - (pSy < 0.f ? h * absSy : 0.f);
+        w *= absSx;
+        h *= absSy;
+      }
+      x += pTx;
+      y += pTy;
+    }
     if (ygNodes_[ps] != nullptr) {
       x += sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[ps]));
       y += sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[ps]));
-    }
-    if (includeTransform) {
-      x += props_[ps].txDp;
-      y += props_[ps].tyDp;
     }
     cur = arena_.parentOf(ps);
     ++hops;

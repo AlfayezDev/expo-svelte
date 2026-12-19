@@ -3,6 +3,7 @@
   import type {} from "../elements.d.ts";
   import { createNativeProps } from "../native-props.ts";
   import { getPortalEntries, isActivePortalHost, registerPortalHost, topModalPortalIndex, type PortalEntry } from "../portal.svelte.ts";
+  import PortalScope from "./PortalScope.svelte";
 
   /**
    * Root container for in-tree `<Portal>` overlays.
@@ -70,7 +71,7 @@
 {#if entries.length > 0}
   <native-view nativeProps={overlayProps}>
     {#each entries as entry, index (entry.id)}
-      <native-view nativeProps={layerProps(entry, index, topModal)}>{@render entry.children()}</native-view>
+      <native-view nativeProps={layerProps(entry, index, topModal)}><PortalScope contexts={entry.contexts} children={entry.children} /></native-view>
     {/each}
   </native-view>
 {/if}

@@ -366,10 +366,10 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect(afterDel.cppLive).toBe(st.cppLive);
 			expect(afterDel.ktViews).toBe(st.ktViews);
 
-			// Teardown surface -> prove ZERO Yoga/View/SlotAllocator leaks!
+			// Teardown surface -> prove wire batch (`OP_REMOVE` root + `OP_DELETE`) leaves ZERO Yoga/View/SlotAllocator leaks!
 			host.stopSurface(1);
-			await k.send('STOP_SURF 1');
 			const end = await transport.drainToNative(c, k, host, 1);
+			await k.send('STOP_SURF 1');
 			expect(end.cppLive).toBe(0);
 			expect(end.cppYoga).toBe(0);
 			expect(end.ktLive).toBe(0);
@@ -425,8 +425,8 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(Math.abs(Number(slotInfo[8]) - 1.0)).toBeLessThan(0.001);
 
 		host.stopSurface(1);
-		await k.send('STOP_SURF 1');
 		await transport.drainToNative(c, k, host, 1);
+		await k.send('STOP_SURF 1');
 	}, 30_000);
 
 	test('Preserved host.ts invariants: buildRun, clampLines past native-slot, BiDi, Arabic font stack, F_INK_RUNS, earlyRef & ResizeObserver', async () => {
@@ -497,8 +497,8 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		// Unmount calls ref(null) and leaves 0 leaks.
 		host.stopSurface(1);
 		expect(refReceived).toBeNull();
-		await k.send('STOP_SURF 1');
 		await transport.drainToNative(c, k, host, 1);
+		await k.send('STOP_SURF 1');
 	}, 30_000);
 
 	test('NavSpec 3-way parity: normalizeNavSpec -> encodeNavSpecToNativeId matches navigation.ts decodeRecords across 100 cases', () => {
