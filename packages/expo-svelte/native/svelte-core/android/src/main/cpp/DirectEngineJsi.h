@@ -29,4 +29,24 @@ void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept;
 // straight to JS `DirectHost` via `MountingManager.onDirectEvent` (zero Fabric EventEmitters).
 void dispatchDirectEvent(int32_t tag, const char *eventName, const folly::dynamic &payload);
 
+// Attaches Direct Engine UI-thread Reanimated globals (`__svelteDirectUIUpdate`, `__svelteDirectUIClear`,
+// `__svelteDirectMeasure`) via `dlsym` on `libreanimated.so` (zero compile-time coupling when Reanimated is absent).
+void attachDirectReanimatedUiRuntime() noexcept;
+
+// Dispatches a Direct Engine entering/layout animation synchronously on Reanimated's UI worklet runtime
+// from Android `MountingManager.applyLayout` (UI thread only).
+void dispatchDirectLayoutAnim(
+    int32_t tag,
+    bool isEntering,
+    float curX,
+    float curY,
+    float curW,
+    float curH,
+    float targetX,
+    float targetY,
+    float targetW,
+    float targetH,
+    float winW,
+    float winH) noexcept;
+
 }  // namespace expo::svelteengine

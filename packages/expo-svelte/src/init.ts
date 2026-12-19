@@ -132,8 +132,11 @@ register("RCTLog", RCTLog);
 register("RCTDeviceEventEmitter", RCTDeviceEventEmitter);
 register("RCTNativeAppEventEmitter", RCTNativeAppEventEmitter);
 // Metro drops the development branch from release bundles, so HMRClient stays out of them.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-register("HMRClient", __DEV__ ? require("react-native/Libraries/Utilities/HMRClient").default : HMRClientProdShim);
+// Registered via lazy factory so `HMRClient` never pulls in host/Svelte modules before `polyfills.ts` installs `URL`.
+globals.RN$registerCallableModule?.("HMRClient", () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  __DEV__ ? require("react-native/Libraries/Utilities/HMRClient").default : HMRClientProdShim,
+);
 register("AppRegistry", AppRegistry);
 globals.RN$AppRegistry = AppRegistry;
 // `AppRegistryBinding::stopSurface` (surface teardown, host reload) calls this global; React Native installs it from its renderer shim.

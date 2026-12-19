@@ -8,7 +8,13 @@
  * logs to Vite's terminal.
  */
 import { TurboModuleRegistry } from "./react-native-lite.ts";
-import { remountSurfaces, showError } from "./hmr.ts";
+
+// Lazy: `init.ts` registers `HMRClient` before `polyfills.ts` runs `expo/src/winter`.
+// Importing `./hmr.ts` eagerly pulls in `svelte/reactivity` (`class SvelteURL extends URL`)
+// while `globalThis.URL` is still React Native's string-only `Libraries/Blob/URL`.
+const loadHmr = () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- intentionally lazy to keep `init.ts` free of Svelte/host imports
+  require("./hmr.ts") as typeof import("./hmr.ts");
 
 type LogLevel = "trace" | "info" | "warn" | "error" | "log" | "group" | "groupCollapsed" | "groupEnd" | "debug";
 
@@ -76,7 +82,7 @@ function flushLogs(): void {
 function applyPatch(modules: PatchModule[], invalidated: string[]): void {
   const apply = (globalThis as unknown as DevRuntimeGlobals).__es_apply;
   if (!apply) {
-    remountSurfaces();
+    loadHmr().remountSurfaces();
     return;
   }
   try {
@@ -86,7 +92,7 @@ function applyPatch(modules: PatchModule[], invalidated: string[]): void {
       devSettings?.reload?.();
     }
   } catch (error) {
-    showError(error);
+    loadHmr().showError(error);
   }
 }
 
@@ -117,7 +123,7 @@ function connect(): void {
       if (msg.type === "error") {
         const err = new Error(msg.frame ? `${msg.message}\n\n${msg.frame}` : msg.message);
         err.name = "CompileError";
-        showError(err);
+        loadHmr().showError(err);
         return;
       }
       if (msg.type === "update") {

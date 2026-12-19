@@ -7,6 +7,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import com.facebook.react.bridge.UIManager
 import com.facebook.react.bridge.UIManagerListener
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
@@ -41,8 +43,11 @@ class ForeignViews : UIManagerListener {
   /** Explicit Direct-slot to Fabric-island binding (`slotTag != foreignRootTag` by construction). */
   data class SlotBinding(val slotTag: Int, val foreignSurfaceId: Int, val foreignRootTag: Int)
 
-  /** Direct Engine slot bindings keyed by Direct `slotTag` (`[0x40020000..0x5FFFFFFE]`). */
-  private val slotBindings = SparseArray<SlotBinding>(4)
+  /** Direct Engine slot bindings keyed by Direct `slotTag` (`[0x40020000..0x5FFFFFFE]`), thread-safe across JS & Main. */
+  private val slotBindings = ConcurrentHashMap<Int, SlotBinding>(8)
+
+  /** Direct Engine slots about to be unmounted on Fabric: released back to their holder before `willMountItems` runs. */
+  private val pendingReleases = ConcurrentLinkedQueue<Int>()
 
   /** Every live frame, by React tag. */
   private val live = SparseArray<EngineForeign>(4)
@@ -71,22 +76,58 @@ class ForeignViews : UIManagerListener {
     fabric?.removeUIManagerEventListener(this)
     fabric = null
     slotBindings.clear()
+    pendingReleases.clear()
     live.clear()
     waiting.clear()
   }
 
-  /** Associates a Direct Engine `EngineSlot` tag with its disjoint Fabric foreign island root tag. */
+  /** Associates a Direct Engine `EngineSlot` tag with its disjoint Fabric foreign island root tag. Thread-safe. */
   fun bindSlot(slotTag: Int, foreignSurfaceId: Int, foreignRootTag: Int) {
-    slotBindings.put(slotTag, SlotBinding(slotTag, foreignSurfaceId, foreignRootTag))
+    slotBindings[slotTag] = SlotBinding(slotTag, foreignSurfaceId, foreignRootTag)
+  }
+
+  /** Attempts immediate adoption on the main thread when `bindSlot` arrives after `created(slotTag, frame)`. */
+  fun tryAdoptBound(slotTag: Int) {
+    val frame = live.get(slotTag) ?: return
+    if (frame.content != null) return
+    val view = resolve(slotTag) ?: return
+    waiting.remove(frame)
+    frame.adopt(view)
+    adopted.add(WeakReference(view))
+    adoptedAtMount++
+  }
+
+  /** Queues a Direct foreign slot to return its adopted view to its Fabric holder before Fabric removes it. Thread-safe. */
+  fun prepareUnmount(slotTag: Int) {
+    pendingReleases.add(slotTag)
   }
 
   fun unbindSlot(slotTag: Int) {
     slotBindings.remove(slotTag)
   }
 
-  fun foreignRootForSlot(slotTag: Int): Int = slotBindings.get(slotTag)?.foreignRootTag ?: slotTag
+  fun foreignRootForSlot(slotTag: Int): Int = slotBindings[slotTag]?.foreignRootTag ?: slotTag
 
-  fun slotBindingCount(): Int = slotBindings.size()
+  fun slotBindingCount(): Int = slotBindings.size
+
+  private fun recordDropped(foreignTag: Int) {
+    if (foreignTag == 0) return
+    droppedTags[droppedNext] = foreignTag
+    droppedNext = (droppedNext + 1) % DROPPED_TAGS
+  }
+
+  private fun drainPendingReleases() {
+    while (true) {
+      val slotTag = pendingReleases.poll() ?: break
+      val binding = slotBindings.remove(slotTag)
+      val frame = live.get(slotTag)
+      if (binding != null) recordDropped(binding.foreignRootTag)
+      if (frame != null) {
+        waiting.remove(frame)
+        frame.releaseToOriginalParent()
+      }
+    }
+  }
 
   /** The engine created the frame of foreign node [tag]. */
   fun created(tag: Int, frame: EngineForeign) {
@@ -104,12 +145,17 @@ class ForeignViews : UIManagerListener {
 
   /** The engine deleted the frame of foreign node [tag]; React Native deletes (and drops) the view on its own. */
   fun dropped(tag: Int, frame: EngineForeign) {
-    droppedTags[droppedNext] = tag
-    droppedNext = (droppedNext + 1) % DROPPED_TAGS
+    val binding = slotBindings.remove(tag)
+    if (binding != null) {
+      recordDropped(binding.foreignRootTag)
+      frame.releaseToOriginalParent()
+    } else {
+      recordDropped(tag)
+      frame.release()
+    }
     dropped++
     live.remove(tag)
     waiting.remove(frame)
-    frame.release()
   }
 
   /** The view React Native created for [tag] (resolving explicit Direct `SlotBinding` when present), or null while it has not. */
@@ -140,7 +186,9 @@ class ForeignViews : UIManagerListener {
 
   override fun willDispatchViewUpdates(uiManager: UIManager) {}
 
-  override fun willMountItems(uiManager: UIManager) {}
+  override fun willMountItems(uiManager: UIManager) {
+    drainPendingReleases()
+  }
 
   override fun didDispatchMountItems(uiManager: UIManager) {}
 

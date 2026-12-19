@@ -65,7 +65,7 @@ export const reanimatedStubs: Record<string, string> = {
   "react-native-reanimated/src/common/style/processors/colors": "export const processColorsInProps = () => {};",
   "react-native-reanimated/src/animationBuilder": "export const maybeBuild = (c) => (typeof c?.build === 'function' ? c.build() : c);",
   "react-native-reanimated/src/UpdateLayoutAnimations": `${head} export const updateLayoutAnimations = (viewTag, type, config) => { (A.layoutConfigs ??= []).push({ viewTag, type, config }); };`,
-  "react-native-worklets": "export const makeShareable = (value) => value; export const runOnJS = (fn) => fn; export const scheduleOnRN = (fn, ...args) => fn(...args); export const getUIRuntimeHolder = () => ({ uiRuntimeHolder: true });",
+  "react-native-worklets": "export const makeShareable = (value) => value; export const runOnJS = (fn) => fn; export const scheduleOnRN = (fn, ...args) => fn(...args); export const scheduleOnUI = (fn, ...args) => fn(...args); export const getUIRuntimeHolder = () => ({ uiRuntimeHolder: true });",
   "react-native-reanimated/src/WorkletEventHandler": `${head}
     export class WorkletEventHandler {
       constructor(worklet, eventNames) { this.worklet = worklet; this.eventNames = eventNames; this.tags = new Set(); this.log = [['new', eventNames]]; (A.eventHandlers ??= []).push(this); }

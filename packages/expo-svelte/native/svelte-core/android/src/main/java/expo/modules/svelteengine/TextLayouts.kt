@@ -691,12 +691,15 @@ object TextLayouts {
       else -> rawH
     }
     val minW = ceil(maxLineW).toInt()
-    val singleLineLeftLtr = layout.lineCount == 1 && align == 0 && !rtl && maxLines == 0 && vAlign == 0 && !fit
-    if (singleLineLeftLtr && constrainedWidth) {
+    val ellipsized = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+    // Any un-ellipsized single-line left-aligned LTR layout (even with `maxLines > 0`, e.g. `list-300-clipped`)
+    // is invariant across all wider widths >= minW; RTL / centered / ellipsized layouts still transfer via exact width match.
+    val singleLineLeftLtr = layout.lineCount == 1 && !ellipsized && align == 0 && !rtl && vAlign == 0 && !fit
+    if (constrainedWidth) {
       // Yoga pixel-rounds frames (`round(x+w) - round(x)`), which can be 1px narrower than `ceil(widthPx)`.
       // Cache under the rounded width too so C++ `singleCache_` hits still hit `TextLayouts.cache` on draw.
       val roundedW = widthPx.roundToInt()
-      if (roundedW > 0 && roundedW != availWidthPx && roundedW >= minW) {
+      if (roundedW > 0 && roundedW != availWidthPx && ((singleLineLeftLtr && roundedW >= minW) || (!ellipsized && roundedW >= minW && align == 0 && !rtl))) {
         val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
         val present = synchronized(cacheLock) { cache.containsKey(probe) }
         if (!present) store(probe.snapshot(), built)
@@ -708,6 +711,75 @@ object TextLayouts {
         while (directBatchPrepared.size <= batchHandle) directBatchPrepared.add(null)
         directBatchPrepared[batchHandle] = entry
       }
+    }
+    val wBits = (measuredW / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
+    val hBits = (measuredH / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
+    return (wBits shl 32) or hBits
+  }
+
+  /**
+   * Thread-safe JNI entry measuring an `EngineInput` (`TextInput`) with Android's actual font metrics /
+   * `StaticLayout` so single-line and multiline Composer inputs size identically to `EngineInput` draw.
+   * Returns packed `(widthDpBits << 32) | heightDpBits`.
+   */
+  @DoNotStrip
+  @JvmStatic
+  fun measureInputDirect(
+    text: String,
+    placeholder: String,
+    fontSizePx: Float,
+    lineHeightPx: Float,
+    multiline: Boolean,
+    includeFontPadding: Boolean,
+    widthPx: Float,
+    widthMode: Int,
+    heightPx: Float,
+    heightMode: Int,
+    density: Float,
+  ): Long {
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val sample = when {
+      text.isNotEmpty() -> if (multiline && text.endsWith('\n')) "$text " else text
+      placeholder.isNotEmpty() -> placeholder
+      else -> " "
+    }
+    val spec = TextSpec()
+    spec.maxLines = if (multiline) 0 else 1
+    spec.includeFontPadding = includeFontPadding
+    val f = Fragment(
+      text = sample,
+      size = if (fontSizePx > 0f) fontSizePx else 14f * safeDensity,
+      color = Color.BLACK,
+      weight = 0,
+      italic = false,
+      family = null,
+      letterSpacing = 0f,
+      lineHeight = if (multiline && lineHeightPx > 0f) lineHeightPx else 0f,
+    )
+    val frags = ArrayList<Fragment>(1)
+    frags.add(f)
+    spec.fragments = frags
+    val constrainedWidth = widthMode != 0 && widthPx.isFinite() && widthPx > 0f
+    val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
+    val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
+    val built = build(spec, availWidthPx, availHeightPx, safeDensity)
+    val rawW = if (built != null && built.layout.lineCount > 0) {
+      var m = 0f
+      for (l in 0 until built.layout.lineCount) m = max(m, built.layout.getLineWidth(l))
+      ceil(m)
+    } else {
+      0f
+    }
+    val rawH = max(built?.layout?.height?.toFloat() ?: (fontSizePx * 1.35f), if (multiline && lineHeightPx > 0f) lineHeightPx else 0f)
+    val measuredW = when (widthMode) {
+      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else rawW
+      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(rawW, widthPx) else rawW
+      else -> rawW
+    }
+    val measuredH = when (heightMode) {
+      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
+      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
+      else -> rawH
     }
     val wBits = (measuredW / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
     val hBits = (measuredH / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL

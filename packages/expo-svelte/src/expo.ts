@@ -97,6 +97,12 @@ export type ExpoSvelteOptions = {
    */
   androidAdaptiveConfigChanges?: boolean;
   /**
+   * Opt-in Direct Svelte Engine on Android: routes all Svelte native views through `DirectEngineCore` (C++20
+   * standalone Yoga + generational arena) while keeping Reanimated, RNGH, and hybrid `<Foreign>` views active
+   * when `fabric` is true. Defaults to `!fabric`.
+   */
+  direct?: boolean;
+  /**
    * Opt-in slim Direct Engine gate on Android: pass `fabric: false` on pure-Svelte Android apps to omit
    * `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` from Android
    * autolinking and disable the Worklets Babel pass (~16 MB APK + ~90 ms UI-VM boot saved). Defaults to `true`.
@@ -826,8 +832,10 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   if (options?.sodiumEnabled !== undefined && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== undefined && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
   if (options?.fabric !== undefined && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
+  if (options?.direct !== undefined && typeof options.direct !== "boolean") throw new Error(`Svelte native: direct must be true or false, not ${JSON.stringify(options.direct)}`);
   const sodium = options?.sodiumEnabled === true;
   const fabric = options?.fabric !== false;
+  const direct = options?.direct ?? !fabric;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
@@ -869,7 +877,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     const appMeta = (application as Record<string, unknown>)["meta-data"] as { $: Record<string, string> }[] | undefined;
     const directMetaName = "expo.modules.svelteengine.direct";
     const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    if (!fabric) {
+    if (direct) {
       filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
     }
     if (filteredMeta.length > 0 || appMeta !== undefined) {

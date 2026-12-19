@@ -698,10 +698,19 @@ void testDifferentialLayoutParity() {
       YGNodeRef refRoot = YGNodeNewWithConfig(refCfg);
       YGNodeStyleSetWidth(refRoot, W);
       YGNodeStyleSetHeight(refRoot, H);
-      YGNodeStyleSetFlexDirection(refRoot, static_cast<YGFlexDirection>(flexDir));
-      YGNodeStyleSetJustifyContent(refRoot, static_cast<YGJustify>(justify));
-      YGNodeStyleSetAlignItems(refRoot, static_cast<YGAlign>(align));
-      YGNodeStyleSetFlexWrap(refRoot, static_cast<YGWrap>(wrap));
+      static constexpr YGFlexDirection kRefFlexDirs[4] = {
+          YGFlexDirectionColumn, YGFlexDirectionColumnReverse, YGFlexDirectionRow, YGFlexDirectionRowReverse};
+      static constexpr YGJustify kRefJustifies[6] = {
+          YGJustifyFlexStart, YGJustifyCenter, YGJustifyFlexEnd,
+          YGJustifySpaceBetween, YGJustifySpaceAround, YGJustifySpaceEvenly};
+      static constexpr YGAlign kRefAligns[9] = {
+          YGAlignAuto, YGAlignFlexStart, YGAlignCenter, YGAlignFlexEnd, YGAlignStretch,
+          YGAlignBaseline, YGAlignSpaceBetween, YGAlignSpaceAround, YGAlignSpaceEvenly};
+      static constexpr YGWrap kRefWraps[3] = {YGWrapNoWrap, YGWrapWrap, YGWrapWrapReverse};
+      YGNodeStyleSetFlexDirection(refRoot, kRefFlexDirs[flexDir]);
+      YGNodeStyleSetJustifyContent(refRoot, kRefJustifies[justify]);
+      YGNodeStyleSetAlignItems(refRoot, kRefAligns[align]);
+      YGNodeStyleSetFlexWrap(refRoot, kRefWraps[wrap]);
       YGNodeStyleSetPadding(refRoot, YGEdgeAll, padAll);
       YGNodeStyleSetGap(refRoot, YGGutterAll, gapAll);
       YGNodeStyleSetBorder(refRoot, YGEdgeAll, borderAll);
@@ -1003,6 +1012,214 @@ void testAntiTheatreMutants() {
   std::printf("PASS  direct:anti-theatre-mutants (3/3 non-leak C++ core mutants caught deterministically)\n");
 }
 
+void testAnimatedLayoutAndModalBoundary() {
+  DirectEngineCore core;
+  assert(core.createSurface(1, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(1, kView);
+  auto box = core.createNode(1, kView);
+  auto modal = core.createNode(1, kModal);
+  auto modalChild = core.createNode(1, kView);
+  assert(root.status == CoreStatus::Ok && box.status == CoreStatus::Ok);
+  assert(modal.status == CoreStatus::Ok && modalChild.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+
+  const int32_t initCmds[] = {
+      kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+      kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(640.f),
+      kCmdSetProp, box.handle.tag, kStyleWidth, kUnitPoint, fbits(100.f),
+      kCmdSetProp, box.handle.tag, kStyleHeight, kUnitPoint, fbits(40.f),
+      kCmdSetProp, modalChild.handle.tag, kStyleFlexGrow, fbits(1.f),
+  };
+  assert(core.execCommands(initCmds, static_cast<uint32_t>(sizeof(initCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  const int32_t rootKids[2] = {box.handle.tag, modal.handle.tag};
+  assert(core.setChildren(root.handle.tag, rootKids, 2) == CoreStatus::Ok);
+  assert(core.setChildren(modal.handle.tag, &modalChild.handle.tag, 1) == CoreStatus::Ok);
+
+  OutBatch b;
+  assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+  LayoutRect r0{};
+  assert(core.getLayoutFrame(box.handle.tag, r0));
+  assert(std::abs(r0.width - 100.f) < 0.01f && std::abs(r0.height - 40.f) < 0.01f);
+
+  // 1. UI-thread animated layout override (`width: 100 -> 220`, `height: 40 -> 88`) emits updated frames synchronously.
+  AnimatedLayoutOp animOps[2] = {
+      {kStyleWidth, 0, kUnitPoint, 220.f},
+      {kStyleHeight, 0, kUnitPoint, 88.f},
+  };
+  std::vector<int32_t> frames;
+  assert(core.applyAnimatedLayout(box.handle.tag, animOps, 2, frames) == CoreStatus::Ok);
+  assert(frames.size() >= 10 && frames[0] == box.handle.tag);
+  LayoutRect rAnim{};
+  assert(core.getLayoutFrame(box.handle.tag, rAnim));
+  assert(std::abs(rAnim.width - 220.f) < 0.01f && std::abs(rAnim.height - 88.f) < 0.01f);
+
+  // 2. Concurrent JS prop update on the same node MUST NOT clobber the active UI-thread layout override,
+  //    AND must update the saved base value so `clearAnimatedLayout` restores the NEW base (`150`!).
+  const int32_t jsUpdateCmds[] = {
+      kCmdSetProp, box.handle.tag, kStyleWidth, kUnitPoint, fbits(150.f),
+  };
+  assert(core.execCommands(jsUpdateCmds, 5, nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(1, 2, b) == CoreStatus::Ok);
+  LayoutRect rDuringJs{};
+  assert(core.getLayoutFrame(box.handle.tag, rDuringJs));
+  assert(std::abs(rDuringJs.width - 220.f) < 0.01f);
+
+  // 3. Clearing animated layout restores the latest committed JS base (`width: 150, height: 40`).
+  assert(core.clearAnimatedLayout(box.handle.tag, frames) == CoreStatus::Ok);
+  assert(!frames.empty());
+  LayoutRect rRestored{};
+  assert(core.getLayoutFrame(box.handle.tag, rRestored));
+  assert(std::abs(rRestored.width - 150.f) < 0.01f && std::abs(rRestored.height - 40.f) < 0.01f);
+
+  // 4. `setModalSize` marks modal dirty and re-lays out `modalChild`, and `getBoundingClientRect` stops at `kModal`.
+  assert(core.setModalSize(modal.handle.tag, 320.f, 500.f) == CoreStatus::Ok);
+  assert(core.commit(1, 3, b) == CoreStatus::Ok);
+  LayoutRect mr{};
+  assert(core.getBoundingClientRect(modalChild.handle.tag, true, mr));
+  assert(std::abs(mr.x) < 0.01f && std::abs(mr.y) < 0.01f);
+  assert(std::abs(mr.width - 320.f) < 0.01f && std::abs(mr.height - 500.f) < 0.01f);
+
+  assert(core.destroySurface(1) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:animated-layout-and-modal (UI override, concurrent JS preserve, base restore, modal boundary)\n");
+}
+
+void testJustifyAndPercentRadius() {
+  DirectEngineCore core;
+  assert(core.createSurface(1, 200.f, 200.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(1, kView);
+  auto child = core.createNode(1, kView);
+  assert(root.status == CoreStatus::Ok && child.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(root.handle.tag, &child.handle.tag, 1) == CoreStatus::Ok);
+
+  // Root is 100x100 column with justifyContent=center (code 1) and alignItems=center (code 2).
+  // Child is 32x32 with borderTopLeftRadius="16%" (edge 1, pct 16) + borderRadius=5dp (edge 0, 5dp).
+  const int32_t cmds[] = {
+      kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(100.f),
+      kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(100.f),
+      kCmdSetProp, root.handle.tag, kStyleJustifyContent, 1,
+      kCmdSetProp, root.handle.tag, kStyleAlignItems, 2,
+      kCmdSetProp, child.handle.tag, kStyleWidth, kUnitPoint, fbits(32.f),
+      kCmdSetProp, child.handle.tag, kStyleHeight, kUnitPoint, fbits(32.f),
+      kCmdSetProp, child.handle.tag, kPropBorderRadiusEdge, 0, fbits(5.f),
+      kCmdSetProp, child.handle.tag, kPropBorderRadiusPercent, 1, fbits(16.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch b;
+  assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+  // Child MUST be centered at (34, 34) — NOT pinned to y=0 (catches Yoga 3.x YGJustifyAuto=0 shift!).
+  LayoutRect cr{};
+  assert(core.getLayoutFrame(child.handle.tag, cr));
+  assert(std::abs(cr.x - 34.f) < 0.01f && std::abs(cr.y - 34.f) < 0.01f);
+
+  // OutBatch MUST contain resolved kRecBorderRadius for child with TL = 16% of 32dp * 2x density = 10.24px, TR/BR/BL = 5dp * 2x = 10px!
+  bool foundRadii = false;
+  for (size_t i = 0; i + 5 < b.ops.size(); ++i) {
+    if (b.ops[i] == kRecBorderRadius) {
+      float tl = 0.f, tr = 0.f;
+      std::memcpy(&tl, &b.ops[i + 1], sizeof(float));
+      std::memcpy(&tr, &b.ops[i + 2], sizeof(float));
+      if (std::abs(tl - 10.24f) < 0.05f && std::abs(tr - 10.f) < 0.05f) {
+        foundRadii = true;
+        break;
+      }
+    }
+  }
+  assert(foundRadii);
+
+  // Unsetting justifyContent resets child back to y=0 (`YGJustifyFlexStart`).
+  const int32_t unsetCmds[] = {
+      kCmdUnsetProp, root.handle.tag, kStyleJustifyContent,
+  };
+  assert(core.execCommands(unsetCmds, 3, nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(1, 2, b) == CoreStatus::Ok);
+  assert(core.getLayoutFrame(child.handle.tag, cr));
+  assert(std::abs(cr.y) < 0.01f);
+
+  // Resizing child from 32x32 -> 64x64 MUST re-emit percent border radius (16% of 64dp * 2x = 20.48px)!
+  const int32_t resizeCmds[] = {
+      kCmdSetProp, child.handle.tag, kStyleWidth, kUnitPoint, fbits(64.f),
+      kCmdSetProp, child.handle.tag, kStyleHeight, kUnitPoint, fbits(64.f),
+  };
+  assert(core.execCommands(resizeCmds, 10, nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(1, 3, b) == CoreStatus::Ok);
+  bool foundResizedRadii = false;
+  for (size_t i = 0; i + 5 < b.ops.size(); ++i) {
+    if (b.ops[i] == kRecBorderRadius) {
+      float tl = 0.f;
+      std::memcpy(&tl, &b.ops[i + 1], sizeof(float));
+      if (std::abs(tl - 20.48f) < 0.05f) {
+        foundResizedRadii = true;
+        break;
+      }
+    }
+  }
+  assert(foundResizedRadii);
+
+  assert(core.destroySurface(1) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:justify-and-percent-radius (YGJustify centering, unset reset, %% borderRadius + resize)\n");
+}
+
+void testNodeRtlDirectionResolution() {
+  DirectEngineCore core;
+  // RTL surface (Arabic UI): `paraRtl` MUST follow each node's resolved Yoga `layoutDirection`
+  // (1 on surface-inheriting RTL nodes, 0 inside an explicit `direction: ltr` container).
+  assert(core.createSurface(1, 360.f, 640.f, 2.f, 1.f, true) == CoreStatus::Ok);
+  auto root = core.createNode(1, kView);
+  auto rtlText = core.createNode(1, kText);
+  auto ltrBox = core.createNode(1, kView);
+  auto ltrText = core.createNode(1, kText);
+  assert(root.status == CoreStatus::Ok && rtlText.status == CoreStatus::Ok &&
+         ltrBox.status == CoreStatus::Ok && ltrText.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+  const int32_t rootKids[2] = {rtlText.handle.tag, ltrBox.handle.tag};
+  assert(core.setChildren(root.handle.tag, rootKids, 2) == CoreStatus::Ok);
+  assert(core.setChildren(ltrBox.handle.tag, &ltrText.handle.tag, 1) == CoreStatus::Ok);
+
+  const std::string strings[1] = {"mohammed@alfayez.dev"};
+  const int32_t cmds[] = {
+      kCmdSetProp, ltrBox.handle.tag, kStyleDirection, 1,  // direction: "ltr"
+      // rtlText (inherits surface RTL, baseWritingDirection = -1)
+      kCmdSetTextFragments, rtlText.handle.tag, 0, 0, 0, 1, 1, 0, 0, fbits(0.f), 0, -1, 1,
+      0, fbits(14.f), static_cast<int32_t>(0xFFFFFFFFu), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, rtlText.handle.tag, 0,
+      // ltrText (inside direction: "ltr" container, baseWritingDirection = -1)
+      kCmdSetTextFragments, ltrText.handle.tag, 0, 0, 0, 1, 1, 0, 0, fbits(0.f), 0, -1, 1,
+      0, fbits(14.f), static_cast<int32_t>(0xFFFFFFFFu), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, ltrText.handle.tag, 0,
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), strings, 1) == CoreStatus::Ok);
+  OutBatch b;
+  assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+  // Inspect emitted OP_CREATE records for `rtlText` (must emit kRecParagraphExtra with paraRtl=1)
+  // vs `ltrText` (paraRtl=0 -> omitted or 0 in kRecParagraphExtra).
+  int32_t rtlTextParaRtl = 0;
+  int32_t ltrTextParaRtl = 0;
+  for (size_t i = 0; i + 4 < b.ops.size(); ++i) {
+    if (b.ops[i] == kOpCreate && (b.ops[i + 1] == rtlText.handle.tag || b.ops[i + 1] == ltrText.handle.tag)) {
+      const int32_t tag = b.ops[i + 1];
+      // Scan until next kOpCreate/kOpUpdateLayout/kOpInsert for kRecParagraphExtra (23)
+      for (size_t j = i + 4; j + 7 < b.ops.size(); ++j) {
+        if (b.ops[j] == kOpCreate || b.ops[j] == kOpInsert || b.ops[j] == kOpUpdateLayout || b.ops[j] == kOpEnd) break;
+        if (b.ops[j] == kRecParagraphExtra) {
+          if (tag == rtlText.handle.tag) rtlTextParaRtl = b.ops[j + 7];
+          else ltrTextParaRtl = b.ops[j + 7];
+          break;
+        }
+      }
+    }
+  }
+  assert(rtlTextParaRtl == 1);
+  assert(ltrTextParaRtl == 0);
+
+  assert(core.destroySurface(1) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:node-rtl-direction (Yoga layoutDirection drives paraRtl on RTL surface + LTR subtree)\n");
+}
+
 void testLeakMutant10() {
   DirectEngineCore core;
   core.setDstMutant(10);
@@ -1024,6 +1241,9 @@ int main(int argc, char **argv) {
   testAll19ViewKinds();
   testThreeWayNavParity();
   testDifferentialLayoutParity();
+  testAnimatedLayoutAndModalBoundary();
+  testJustifyAndPercentRadius();
+  testNodeRtlDirectionResolution();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

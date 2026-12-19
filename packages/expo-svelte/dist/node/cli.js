@@ -116,7 +116,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-FX7Z2I6G.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-ZNU7GNJ5.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-FX7Z2I6G.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-ZNU7GNJ5.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

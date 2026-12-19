@@ -17,6 +17,7 @@ import {
   type HtmlDir,
 } from "../runtime/bidi.ts";
 import { parseColorArgb } from "../runtime/color-parse.ts";
+import { resolveFontForText } from "../runtime/font-stack.ts";
 import { CommandWriter, type EncodedParagraphSpec, type EncodedTextFragment } from "./command-wire.ts";
 import type { DirectHostContext, DirectRect } from "./host-context.ts";
 import { writeNavRecordCommand } from "./nav-binary.ts";
@@ -42,13 +43,21 @@ export interface DirectHostHandle {
   readonly node: NativeNode;
   measure(cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
   measureInWindow(cb: (x: number, y: number, w: number, h: number) => void): void;
+  measureLayout(
+    relativeTo: unknown,
+    onSuccess: (x: number, y: number, w: number, h: number) => void,
+    onFail?: () => void,
+  ): void;
   getBoundingClientRect(): DirectRect;
   unstable_getBoundingClientRect(): DirectRect;
   dispatchCommand(name: string, args?: readonly unknown[]): void;
+  position(): number[];
   scrollTo(options?: { x?: number; y?: number; animated?: boolean } | number, deprecatedY?: number, deprecatedAnimated?: boolean): void;
   scrollToEnd(options?: { animated?: boolean }): void;
   focus(): void;
   blur(): void;
+  isFocused(): boolean;
+  setSelection(start: number, end: number): void;
   setNativeProps(props: Record<string, unknown>): void;
 }
 
@@ -71,6 +80,8 @@ interface TextInheritedStyle {
   fontFamily: string | undefined;
   letterSpacingDp: number;
   lineHeightDp: number;
+  lineHeightFactor: number | undefined;
+  letterSpacingEm: number | undefined;
   allowFontScaling: boolean;
   maxFontSizeMultiplier: number;
   textTransform: number;
@@ -94,6 +105,7 @@ interface NodeRecord {
   hasLayoutHandler: boolean;
   atomId: number | null;
   prevStyle: StyleObject | null;
+  prevViewFlags: number;
   prevChildTags: number[];
   prevChildRecords: NodeRecord[];
   lastBaseInherited: TextInheritedStyle | null;
@@ -114,9 +126,10 @@ interface NodeRecord {
   // Foreign view metadata (only set when `kind === Kind.Foreign`).
   foreignViewName: string | null;
   foreignMounted: boolean;
-  // Input echo tracking (`nativeInputEcho`).
+  // Input echo & focus tracking (`nativeInputEcho`, `isFocused`).
   inputEventCount: number;
   inputLastText: string | undefined;
+  focused: boolean;
   // Last ref prop observed (`fn` or `{ current }`) so unchanged object refs do not churn on re-render.
   activeRefRaw: unknown;
   activeRef: ((handle: DirectHostHandle | null) => void) | null;
@@ -185,10 +198,49 @@ const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
 const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 const EMPTY_CLAMP: { clampLines?: number; clampMode?: string } = Object.freeze({});
 
-const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 1, right: 2, center: 3, justify: 4 };
-const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { head: 1, middle: 2, tail: 3, clip: 4 };
-const RESIZE_MODE_CODE: Readonly<Record<string, number>> = { cover: 0, contain: 1, stretch: 2, repeat: 3, center: 4 };
+// Wire enum codes matching `TextLayouts.kt`, `PropsEncoderViews.cpp`, and `EngineImage.kt` bit-for-bit.
+const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 0, center: 1, right: 2, justify: 3 };
+const INPUT_TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, center: 1, right: 2, justify: 3, left: 4 };
+const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { tail: 0, head: 1, middle: 2, clip: 3 };
+const RESIZE_MODE_CODE: Readonly<Record<string, number>> = { cover: 0, contain: 1, stretch: 2, center: 3, repeat: 4 };
 const TEXT_TRANSFORM_CODE: Readonly<Record<string, number>> = { none: 0, uppercase: 1, lowercase: 2, capitalize: 3 };
+const KEYBOARD_TYPE_CODE: Readonly<Record<string, number>> = {
+  default: 0,
+  numeric: 1,
+  "number-pad": 2,
+  "decimal-pad": 3,
+  "email-address": 4,
+  "phone-pad": 5,
+  "visible-password": 6,
+  url: 7,
+};
+const AUTO_CAPITALIZE_CODE: Readonly<Record<string, number>> = { none: 0, characters: 1, words: 2, sentences: 3 };
+const RETURN_KEY_CODE: Readonly<Record<string, number>> = { done: 0, go: 1, next: 2, none: 3, previous: 4, search: 5, send: 6 };
+const SUBMIT_BEHAVIOR_CODE: Readonly<Record<string, number>> = { submit: 1, blurAndSubmit: 2, newline: 3 };
+const IMPORTANT_FOR_AUTOFILL_CODE: Readonly<Record<string, number>> = {
+  auto: 0,
+  no: 1,
+  noExcludeDescendants: 2,
+  yes: 3,
+  yesExcludeDescendants: 4,
+};
+const TEXT_ALIGN_VERTICAL_CODE: Readonly<Record<string, number>> = { auto: 0, top: 1, center: 2, bottom: 3 };
+const WRITING_DIR_CODE: Readonly<Record<string, number>> = { auto: 0, ltr: 1, rtl: 2 };
+const SNAP_ALIGN_CODE: Readonly<Record<string, number>> = { start: 1, center: 2, end: 3 };
+const KEYBOARD_DISMISS_CODE: Readonly<Record<string, number>> = { none: 0, "on-drag": 1, interactive: 2 };
+const OVERSCROLL_CODE: Readonly<Record<string, number>> = { auto: 0, always: 1, never: 2 };
+const LIVE_REGION_CODE: Readonly<Record<string, number>> = { none: 0, polite: 1, assertive: 2 };
+const IMPORTANT_A11Y_CODE: Readonly<Record<string, number>> = { auto: 0, yes: 1, no: 2, "no-hide-descendants": 3 };
+const ARIA_ROLES_MAP: Readonly<Record<string, number>> = Object.fromEntries(
+  [
+    "alert", "alertdialog", "application", "article", "banner", "button", "cell", "checkbox", "columnheader", "combobox", "complementary",
+    "contentinfo", "definition", "dialog", "directory", "document", "feed", "figure", "form", "grid", "group", "heading", "img", "link",
+    "list", "listitem", "log", "main", "marquee", "math", "menu", "menubar", "menuitem", "meter", "navigation", "none", "note", "option",
+    "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup", "rowheader", "scrollbar", "searchbox", "separator",
+    "slider", "spinbutton", "status", "summary", "switch", "tab", "table", "tablist", "tabpanel", "term", "timer", "toolbar", "tooltip",
+    "tree", "treegrid", "treeitem",
+  ].map((name, idx) => [name, idx]),
+);
 
 function parseFontWeight(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) return raw | 0;
@@ -198,29 +250,16 @@ function parseFontWeight(raw: unknown): number {
     const n = Number.parseInt(raw, 10);
     if (Number.isFinite(n)) return n;
   }
-  return 400;
+  // 0 = "not set" (matches PropsEncoder.cpp & Props.kt:59 `frag.styled`).
+  return 0;
 }
 
-/** Resolves CSS multi-font fallback stack (`"Inter, NotoSansArabic, sans-serif"`) for a fragment's text script. */
+/** Resolves CSS multi-font fallback stack (`"Inter, ReadexPro, sans-serif"`) for a fragment's text script. */
 export function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined {
   if (!fontFamily) return undefined;
-  if (!fontFamily.includes(",")) return fontFamily.trim() || undefined;
-  const parts = fontFamily
-    .split(",")
-    .map((p) => p.trim().replace(/^['"]|['"]$/g, ""))
-    .filter((p) => p.length > 0);
-  if (parts.length === 0) return undefined;
-  // Check if text contains Arabic/Hebrew script and a fallback matches it.
-  let hasArabic = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c >= 0x0600 && c <= 0x06ff) { hasArabic = true; break; }
-  }
-  if (hasArabic) {
-    const ar = parts.find((p) => /arab|naskh|kufi|cairo|tajawal|plex.*arab/i.test(p));
-    if (ar) return ar;
-  }
-  return parts[0];
+  const trimmed = fontFamily.trim();
+  if (trimmed.length === 0) return undefined;
+  return resolveFontForText(trimmed, text);
 }
 
 function isTransparentNode(node: NativeNode): boolean {
@@ -250,7 +289,12 @@ export class DirectHost {
   private readonly surfaceByRoot = new Map<NativeNode, SurfaceRecord>();
   private singleSurface: SurfaceRecord | null = null;
   private readonly nodeMap = new WeakMap<NativeNode, NodeRecord>();
+  private readonly earlyHandles = new WeakMap<NativeNode, DirectHostHandle>();
+  private readonly earlyRefRaw = new WeakMap<NativeNode, unknown>();
+  private readonly earlyRefFn = new WeakMap<NativeNode, (h: DirectHostHandle | null) => void>();
+  private readonly pendingRefOps = new Map<NativeNode, Array<() => void>>();
   private readonly recordByTag = new Map<number, NodeRecord>();
+  private readonly implicitParentByTag = new Map<number, NodeRecord>();
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
   private readonly resizeNodes = new Set<NodeRecord>();
   private readonly layoutNodes = new Set<NodeRecord>();
@@ -282,6 +326,21 @@ export class DirectHost {
       this.atomPoolUploaded = true;
       this.atomPoolDirty = false;
     }
+  }
+
+  /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */
+  setDirection(rtl: boolean): void {
+    for (const surf of this.surfaces.values()) {
+      if (surf.config.rtl === rtl) continue;
+      this.setSurfaceConfig(surf.surfaceId, { rtl });
+      for (const rec of surf.nodes) {
+        rec.propsDirty = true;
+        if (rec.kind === Kind.Text) rec.textDirty = true;
+        this.markAncestorsSubtreeDirty(rec.node);
+      }
+      surf.dirty = true;
+    }
+    this.scheduleFlush();
   }
 
   /** Reactive dark-mode ink refresh (`F_INK_RUNS`): marks all default-ink nodes dirty across all surfaces. */
@@ -363,18 +422,24 @@ export class DirectHost {
         this.ctx.foreignAdapter?.unmountSlot(rec.tag);
         rec.foreignMounted = false;
       }
+      this.ctx.hooks?.onNodeUnmounted?.(rec.node, rec.tag);
       for (const run of rec.implicitRunTags) {
+        this.implicitParentByTag.delete(run.tag);
         this.ctx.allocator.release(run.slot, !run.committed);
       }
       rec.implicitRunTags.length = 0;
       if (rec.scrollContent) {
+        this.implicitParentByTag.delete(rec.scrollContent.tag);
         this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
         rec.scrollContent = null;
       }
       if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
         if (this.clampNodeCount > 0) this.clampNodeCount--;
       }
-      this.layoutNodes.delete(rec);
+      this.pendingRefOps.delete(rec.node);
+    this.earlyRefRaw.delete(rec.node);
+    this.earlyRefFn.delete(rec.node);
+    this.layoutNodes.delete(rec);
       this.resizeNodes.delete(rec);
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
@@ -509,13 +574,15 @@ export class DirectHost {
 
   /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
   dispatchNativeEvent(tag: number, eventName: string, payload: Record<string, unknown> = {}): boolean {
-    const rec = this.recordByTag.get(tag);
+    const rec = this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag);
     if (!rec) return false;
     const node = rec.node;
     const stripped = eventName.startsWith("on") && eventName.length > 2 ? eventName.slice(2) : eventName;
     const lower = stripped.charAt(0).toLowerCase() + stripped.slice(1);
     const onPropName = `on${stripped.charAt(0).toUpperCase()}${stripped.slice(1)}`;
     const isChange = lower === "change";
+    if (lower === "focus") rec.focused = true;
+    else if (lower === "blur") rec.focused = false;
     if (rec.kind === Kind.Input && isChange) {
       if (typeof payload.eventCount === "number") rec.inputEventCount = payload.eventCount | 0;
       if (typeof payload.text === "string") rec.inputLastText = payload.text;
@@ -580,9 +647,9 @@ export class DirectHost {
     return this.nodeMap.get(node)?.tag ?? null;
   }
 
-  /** Resolves a live Direct tag back to its Svelte `NativeNode`, or `null` if unmounted. */
+  /** Resolves a live Direct tag (including implicit bare-text runs & scroll content wrappers) back to its Svelte `NativeNode`. */
   nodeForTag(tag: number): NativeNode | null {
-    return this.recordByTag.get(tag)?.node ?? null;
+    return (this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag))?.node ?? null;
   }
 
   /** Returns true while `node` is attached under an active Direct surface root. */
@@ -590,7 +657,39 @@ export class DirectHost {
     return this.findSurfaceForNode(node) !== null;
   }
 
-  /** Updates a Modal's detached Yoga root size in dp (sent from Android `EngineModal` via Direct event). */
+  /** Returns a `DirectHostHandle` for a `NativeNode` (creating a deferred handle if not yet flushed). */
+  handleForNode(node: NativeNode): DirectHostHandle {
+    const rec = this.nodeMap.get(node);
+    if (rec) return this.handleFor(rec);
+    return this.getOrCreateEarlyHandle(node);
+  }
+
+  /** Delivers a deferred `DirectHostHandle` immediately when `ref` is assigned before the first flush (`onMount`). */
+  deliverEarlyRef(node: NativeNode): void {
+    const attrs = peekMergedHostProps(node.peekProps());
+    const rawRef = attrs.ref ?? null;
+    const prevRaw = this.earlyRefRaw.get(node) ?? null;
+    if (rawRef === prevRaw) return;
+    const prevFn = this.earlyRefFn.get(node);
+    if (prevFn) prevFn(null);
+    this.earlyRefRaw.set(node, rawRef);
+    const nextRef: ((h: DirectHostHandle | null) => void) | null =
+      typeof rawRef === "function"
+        ? (rawRef as (h: DirectHostHandle | null) => void)
+        : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
+          ? (h: DirectHostHandle | null) => {
+              (rawRef as { current: DirectHostHandle | null }).current = h;
+            }
+          : null;
+    if (nextRef) {
+      this.earlyRefFn.set(node, nextRef);
+      nextRef(this.handleForNode(node));
+    } else {
+      this.earlyRefFn.delete(node);
+    }
+  }
+
+  /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
   setModalSize(tag: number, widthDp: number, heightDp: number): void {
     const rec = this.recordByTag.get(tag);
     if (!rec || rec.kind !== Kind.Modal) return;
@@ -598,9 +697,27 @@ export class DirectHost {
     if (!surf) return;
     this.writer.reset();
     this.writer.setModalSize(tag, widthDp, heightDp);
-    this.ctx.transport.submitBatch(this.writer.snapshot());
-    surf.dirty = true;
-    this.scheduleFlush();
+    const seq = this.txSeq++;
+    this.writer.commit(surf.surfaceId, seq);
+    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (res.status === CoreStatus.Ok) {
+      if (res.foreignFrames && this.ctx.foreignAdapter) {
+        for (const f of res.foreignFrames) {
+          this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
+            widthPx: f.widthPx,
+            heightPx: f.heightPx,
+            widthDp: f.widthDp,
+            heightDp: f.heightDp,
+          });
+        }
+        this.ctx.foreignAdapter.flushForeign?.(surf.surfaceId);
+      }
+      if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
+        this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
+      }
+      this.notifyLayoutHandlers(surf.surfaceId);
+      this.notifyResizeObservers();
+    }
   }
 
   /** Flushes all dirty surfaces synchronously. */
@@ -631,21 +748,25 @@ export class DirectHost {
 
     const newlyCreated: NodeRecord[] = [];
     const pendingRemoval: NodeRecord[] = [];
-    const defaultInk = this.colorScheme === "dark" ? (0xffffffff | 0) : (0xff000000 | 0);
+    // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
+    const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
     const baseInherited: TextInheritedStyle = {
       color: defaultInk,
       hasExplicitColor: false,
       fontSizeDp: 14,
-      fontWeight: 400,
+      // 0 = "not set" (matches PropsEncoder.cpp:485 & Props.kt:59 so unstyled default text keeps hinted paint).
+      fontWeight: 0,
       italic: false,
       fontFamily: undefined,
       letterSpacingDp: 0,
       lineHeightDp: 0,
+      lineHeightFactor: undefined,
+      letterSpacingEm: undefined,
       allowFontScaling: true,
       maxFontSizeMultiplier: 0,
       textTransform: 0,
       textFlags: 0,
-      dir: surf.config.rtl ? "rtl" : "ltr",
+      dir: undefined,
     };
 
     const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, newlyCreated, pendingRemoval);
@@ -695,22 +816,39 @@ export class DirectHost {
       }
     }
 
-    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`.
-    if (res.foreignFrames && this.ctx.foreignAdapter) {
-      for (const f of res.foreignFrames) {
-        this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
-          widthPx: f.widthPx,
-          heightPx: f.heightPx,
-          widthDp: f.widthDp,
-          heightDp: f.heightDp,
-        });
+    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`, then commit once.
+    if (this.ctx.foreignAdapter) {
+      if (res.foreignFrames) {
+        for (const f of res.foreignFrames) {
+          this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
+            widthPx: f.widthPx,
+            heightPx: f.heightPx,
+            widthDp: f.widthDp,
+            heightDp: f.heightDp,
+          });
+        }
       }
+      this.ctx.foreignAdapter.flushForeign?.(surfaceId);
     }
 
     // Reclaim any synchronously acked slots.
     if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
       this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
     }
+
+    // Drain queued `onMount` handle operations (e.g. `focus()`, `measure()`, `scrollTo()`) now that views exist on core.
+    if (this.pendingRefOps.size > 0) {
+      for (const [node, ops] of [...this.pendingRefOps]) {
+        const rec = this.nodeMap.get(node);
+        if (rec && rec.committedOnCore) {
+          this.pendingRefOps.delete(node);
+          for (let i = 0; i < ops.length; i++) ops[i]!();
+        }
+      }
+    }
+
+    // Run post-flush bridge hooks (Reanimated mapper attachment, RNGH commit/sweep, etc.).
+    this.ctx.hooks?.onPostFlush?.(surfaceId, pendingRemoval.length > 0);
 
     // Fire `StartupChrome` / `onFirstCommit` once per surface.
     if (!surf.firstCommitSent && surf.nodes.size > 0) {
@@ -741,12 +879,15 @@ export class DirectHost {
       this.ctx.foreignAdapter?.unmountSlot(rec.tag);
       rec.foreignMounted = false;
     }
+    this.ctx.hooks?.onNodeUnmounted?.(rec.node, rec.tag);
     for (const run of rec.implicitRunTags) {
+      this.implicitParentByTag.delete(run.tag);
       this.writer.deleteNode(run.tag, run.gen);
       this.ctx.allocator.release(run.slot, !run.committed);
     }
     rec.implicitRunTags.length = 0;
     if (rec.scrollContent) {
+      this.implicitParentByTag.delete(rec.scrollContent.tag);
       this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
       this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
       rec.scrollContent = null;
@@ -757,6 +898,9 @@ export class DirectHost {
       rec.clampMode = undefined;
     }
     this.writer.deleteNode(rec.tag, rec.gen);
+    this.pendingRefOps.delete(rec.node);
+    this.earlyRefRaw.delete(rec.node);
+    this.earlyRefFn.delete(rec.node);
     this.layoutNodes.delete(rec);
     this.resizeNodes.delete(rec);
     this.recordByTag.delete(rec.tag);
@@ -865,6 +1009,7 @@ export class DirectHost {
         hasLayoutHandler: false,
         atomId: null,
         prevStyle: null,
+        prevViewFlags: 0,
         prevChildTags: [],
         prevChildRecords: [],
         lastBaseInherited: null,
@@ -877,6 +1022,7 @@ export class DirectHost {
         foreignMounted: false,
         inputEventCount: 0,
         inputLastText: undefined,
+        focused: false,
         activeRefRaw: null,
         activeRef: null,
         handle: null,
@@ -906,10 +1052,24 @@ export class DirectHost {
     rec.lastBaseInherited = inherited;
     rec.subtreeDirty = false;
 
-    // Resolve merged attributes + styles (Tier-1 atom + Tier-2 overrides, zero-copy when only `nativeProps`).
-    const attrs = isFragmentSurfaceRoot ? EMPTY_ATTRS : peekMergedHostProps(node.peekProps());
+    // Resolve merged attributes + optional bridge hooks (interactive state styles, Reanimated, RNGH).
+    const ownProps = isFragmentSurfaceRoot ? EMPTY_ATTRS : node.peekProps();
+    const rawAttrs = isFragmentSurfaceRoot
+      ? EMPTY_ATTRS
+      : typeof ownProps.nativeBase === "string"
+        ? mergeHostProps({ ...ownProps, nativeBase: resolveNativeBaseStyle(ownProps.nativeBase, surf.config.density) })
+        : peekMergedHostProps(ownProps);
+    const attrs =
+      !isFragmentSurfaceRoot && this.ctx.hooks?.prepareProps
+        ? this.ctx.hooks.prepareProps(node, rec.tag, rec.kind, rawAttrs, !rec.committedOnCore)
+        : rawAttrs;
     const navSpec = !isFragmentSurfaceRoot && NAV_TAG_NAMES.has(node.name) ? normalizeNavSpec(node.name, attrs) : null;
     const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
+    const topPointerEvents = typeof attrs.pointerEvents === "string" ? attrs.pointerEvents : undefined;
+    const htmlContainerDir =
+      (rec.kind === Kind.View || rec.kind === Kind.Scroll) && (attrs.dir === "ltr" || attrs.dir === "rtl")
+        ? attrs.dir
+        : undefined;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
     // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
     // genuinely reused across >= 2 elements (hoisted Tailwind styles), never ephemeral inline object literals!
@@ -919,6 +1079,8 @@ export class DirectHost {
       !isFragmentSurfaceRoot &&
       navBox === null &&
       !node.dom?.inline &&
+      topPointerEvents === undefined &&
+      htmlContainerDir === undefined &&
       attrs.style !== null &&
       typeof attrs.style === "object" &&
       !Array.isArray(attrs.style)
@@ -949,6 +1111,8 @@ export class DirectHost {
       navBox === null &&
       atomStyle === undefined &&
       !node.dom?.inline &&
+      topPointerEvents === undefined &&
+      htmlContainerDir === undefined &&
       attrs.style !== null &&
       attrs.style !== undefined &&
       typeof attrs.style === "object" &&
@@ -960,7 +1124,16 @@ export class DirectHost {
       // Zero-allocation fast path for plain single style objects (avoids 4-tuple array + shallow clone on every row!).
       style = attrs.style as StyleObject;
     } else {
-      const mutableStyle = flattenStyle([navBox, atomStyle, attrs.style, node.dom?.inline]);
+      const domInline = node.dom?.inline ? parseDomInlineStyle(node.dom.inline) : null;
+      const mutableStyle = flattenStyle([navBox, atomStyle, attrs.style, domInline]);
+      // Top-level RN `<View pointerEvents="box-none">` folds into style so `encodeStyleDiff` sets AND unsets it cleanly.
+      if (topPointerEvents !== undefined && mutableStyle.pointerEvents === undefined) {
+        mutableStyle.pointerEvents = topPointerEvents;
+      }
+      // HTML container `<div dir="ltr|rtl">` sets Yoga layout direction (mirrors `src/fabric/host.ts:VIEW_DIR_STYLES`).
+      if (htmlContainerDir !== undefined && mutableStyle.direction === undefined) {
+        mutableStyle.direction = htmlContainerDir;
+      }
       // AndroidProgressBar intrinsic default dimensions (Invariant 13).
       if (rec.kind === Kind.Progress) {
         const dim = attrs.size === "large" ? 36 : 20;
@@ -1000,20 +1173,32 @@ export class DirectHost {
     // Compute inherited text style for children.
     const nextInherited = this.deriveTextStyle(inherited, style, attrs);
     rec.lastDerivedInherited = nextInherited;
-    rec.usesDefaultInk = !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input);
+    const isRasterIcon = rec.kind === Kind.Image && node.getProp("nativeRasterIcon") === true;
+    rec.usesDefaultInk =
+      !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon);
 
     // Emit style & view-kind props when dirty or newly created.
-    if (rec.propsDirty || !rec.committedOnCore || (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input))) {
-      encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool);
+    const propsWereDirty = rec.propsDirty;
+    if (
+      propsWereDirty ||
+      !rec.committedOnCore ||
+      (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon))
+    ) {
+      encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool, nextInherited.color);
       rec.atomId = atomId;
       rec.prevStyle = style;
       this.encodeCommonAndKindProps(rec, attrs, style, nextInherited, navSpec);
       rec.propsDirty = false;
     }
 
-    // Handle ref callback or `{ current }` ref object (`earlyRef` invariant).
+    // Handle ref callback or `{ current }` ref object (`earlyRef` invariant — reuse early handle without duplicate calls).
     const rawRef = attrs.ref ?? null;
-    if (rawRef !== rec.activeRefRaw) {
+    if (rec.activeRefRaw === null && rawRef !== null && this.earlyRefRaw.get(node) === rawRef) {
+      rec.activeRefRaw = rawRef;
+      rec.activeRef = this.earlyRefFn.get(node) ?? null;
+      this.earlyRefRaw.delete(node);
+      this.earlyRefFn.delete(node);
+    } else if (rawRef !== rec.activeRefRaw) {
       if (rec.activeRef) rec.activeRef(null);
       rec.activeRefRaw = rawRef;
       const nextRef: ((h: DirectHostHandle | null) => void) | null =
@@ -1029,8 +1214,9 @@ export class DirectHost {
     }
 
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
+    // Own style updates (e.g. live Light -> Dark `style.color` change) set `propsDirty` without `textDirty` or `inheritedChanged`.
     if (rec.kind === Kind.Text) {
-      if (rec.textDirty || inheritedChanged || !rec.committedOnCore) {
+      if (rec.textDirty || propsWereDirty || inheritedChanged || !rec.committedOnCore) {
         this.emitTextFragments(rec, node, attrs, style, nextInherited);
         rec.textDirty = false;
       }
@@ -1040,20 +1226,28 @@ export class DirectHost {
     // Foreign slots delegate subtree ownership to the air-gapped `ForeignSlotAdapter`.
     if (rec.kind === Kind.Foreign) {
       const viewName =
-        typeof attrs.foreignViewName === "string"
-          ? attrs.foreignViewName
-          : typeof attrs.viewName === "string"
-            ? attrs.viewName
-            : node.name;
+        typeof attrs.component === "string" && attrs.component.length > 0
+          ? attrs.component
+          : typeof attrs.foreignViewName === "string"
+            ? attrs.foreignViewName
+            : typeof attrs.viewName === "string"
+              ? attrs.viewName
+              : node.name;
       rec.foreignViewName = viewName;
       if (this.ctx.foreignAdapter) {
+        // Flow inherited HTML text color into `<native-foreign nativeHtml>` (e.g. `<svg>` `currentColor`).
+        const foreignAttrs =
+          attrs.nativeHtml === true && attrs.color === undefined
+            ? { ...attrs, color: nextInherited.color }
+            : attrs;
         if (!rec.foreignMounted) {
-          this.ctx.foreignAdapter.mountSlot(rec.tag, viewName, attrs, surf.surfaceId);
+          this.ctx.foreignAdapter.mountSlot(rec.tag, viewName, foreignAttrs, surf.surfaceId, node);
           rec.foreignMounted = true;
         } else {
-          this.ctx.foreignAdapter.updateSlot(rec.tag, viewName, attrs);
+          this.ctx.foreignAdapter.updateSlot(rec.tag, viewName, foreignAttrs, node);
         }
       }
+      rec.childrenDirty = false;
       return rec;
     }
 
@@ -1075,6 +1269,9 @@ export class DirectHost {
       pendingRemoval,
       nextChildRecords,
     );
+    if (rec.implicitRunTags.length > 0 && !nextInherited.hasExplicitColor) {
+      rec.usesDefaultInk = true;
+    }
     if (oldChildren.length > 0) {
       const nextSet = new Set(nextChildRecords);
       for (let i = 0; i < oldChildren.length; i++) {
@@ -1092,6 +1289,7 @@ export class DirectHost {
         const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.View);
         sc = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false, prevStyle: null, prevChildTags: [] };
         rec.scrollContent = sc;
+        this.implicitParentByTag.set(sc.tag, rec);
         newlyCreated.push(rec);
         this.writer.createNode(surf.surfaceId, sc.tag, sc.gen, Kind.View);
       }
@@ -1154,17 +1352,19 @@ export class DirectHost {
           const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
           run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
           parentRec.implicitRunTags.push(run);
+          this.implicitParentByTag.set(run.tag, parentRec);
           newlyCreated.push(parentRec);
           this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
         }
         runCursor++;
 
         const clamp = { clampLines: parentRec.clampLines, clampMode: parentRec.clampMode };
-        const dir = inherited.dir === "auto" ? (detectFirstStrongDir(trimmed) ?? "ltr") : (inherited.dir ?? "ltr");
-        const prefix = paragraphBidiPrefix(trimmed, dir);
+        const dir: "ltr" | "rtl" | undefined =
+          inherited.dir === "auto" ? (detectFirstStrongDir(trimmed) ?? "ltr") : inherited.dir;
+        const prefix = dir !== undefined ? paragraphBidiPrefix(trimmed, dir) : undefined;
         const textOut = prefix ? `${prefix}${trimmed}` : trimmed;
         const maxLines = clamp.clampLines ?? 0;
-        const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 3) : 0;
+        const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 0) : 0;
 
         this.writer.setTextFragments(run.tag, {
           alignment: 0,
@@ -1176,7 +1376,9 @@ export class DirectHost {
           adjustsFontSizeToFit: false,
           minimumFontSizePx: Number.NaN,
           textAlignVertical: 0,
-          baseWritingDirection: dir === "rtl" ? 1 : 0,
+          // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
+          // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
+          baseWritingDirection: -1,
           fragments: [
             {
               text: textOut,
@@ -1210,6 +1412,7 @@ export class DirectHost {
     // Delete any excess implicit text runs that are no longer needed.
     while (parentRec.implicitRunTags.length > runCursor) {
       const extra = parentRec.implicitRunTags.pop()!;
+      this.implicitParentByTag.delete(extra.tag);
       this.writer.deleteNode(extra.tag, extra.gen);
       this.ctx.allocator.release(extra.slot, !extra.committed);
     }
@@ -1232,6 +1435,8 @@ export class DirectHost {
     if (
       style.color === undefined &&
       style.fontSize === undefined &&
+      style.fontScale === undefined &&
+      style.fontRelative === undefined &&
       style.fontWeight === undefined &&
       style.fontStyle === undefined &&
       style.fontFamily === undefined &&
@@ -1239,6 +1444,7 @@ export class DirectHost {
       style.lineHeight === undefined &&
       style.textTransform === undefined &&
       style.textDecorationLine === undefined &&
+      style.writingDirection === undefined &&
       attrs.allowFontScaling === undefined &&
       attrs.maxFontSizeMultiplier === undefined &&
       attrs.dir === undefined
@@ -1247,12 +1453,41 @@ export class DirectHost {
     }
     const hasColor = typeof style.color === "string" || typeof style.color === "number";
     const color = hasColor ? parseColorArgb(style.color as string | number) : base.color;
-    const fontSizeDp = typeof style.fontSize === "number" && style.fontSize > 0 ? style.fontSize : base.fontSizeDp;
+    let fontSizeDp = base.fontSizeDp;
+    if (typeof style.fontScale === "number" && style.fontScale > 0) {
+      fontSizeDp = Math.round(fontSizeDp * style.fontScale * 100) / 100;
+    }
+    if (typeof style.fontSize === "number" && style.fontSize > 0) {
+      fontSizeDp = style.fontSize;
+    }
     const fontWeight = style.fontWeight !== undefined ? parseFontWeight(style.fontWeight) : base.fontWeight;
     const italic = style.fontStyle !== undefined ? style.fontStyle === "italic" : base.italic;
     const fontFamily = typeof style.fontFamily === "string" ? style.fontFamily : base.fontFamily;
-    const letterSpacingDp = typeof style.letterSpacing === "number" ? style.letterSpacing : base.letterSpacingDp;
-    const lineHeightDp = typeof style.lineHeight === "number" ? style.lineHeight : base.lineHeightDp;
+    const fontRel = style.fontRelative && typeof style.fontRelative === "object" ? (style.fontRelative as Record<string, unknown>) : null;
+    let lineHeightFactor = base.lineHeightFactor;
+    let letterSpacingEm = base.letterSpacingEm;
+    if (fontRel) {
+      if (typeof fontRel.lineHeight === "number") lineHeightFactor = fontRel.lineHeight;
+      if (typeof fontRel.letterSpacing === "number") letterSpacingEm = fontRel.letterSpacing;
+    }
+    let lineHeightDp = base.lineHeightDp;
+    if (style.lineHeight === null) {
+      // CSS `line-height: normal` resets inherited line-height to the font's natural metrics.
+      lineHeightDp = Number.NaN;
+      lineHeightFactor = undefined;
+    } else if (typeof style.lineHeight === "number") {
+      lineHeightDp = style.lineHeight;
+      lineHeightFactor = undefined;
+    } else if (lineHeightFactor !== undefined) {
+      lineHeightDp = Math.round(fontSizeDp * lineHeightFactor * 100) / 100;
+    }
+    let letterSpacingDp = base.letterSpacingDp;
+    if (typeof style.letterSpacing === "number") {
+      letterSpacingDp = style.letterSpacing;
+      letterSpacingEm = undefined;
+    } else if (letterSpacingEm !== undefined) {
+      letterSpacingDp = Math.round(fontSizeDp * letterSpacingEm * 100) / 100;
+    }
     const allowFontScaling = typeof attrs.allowFontScaling === "boolean" ? attrs.allowFontScaling : base.allowFontScaling;
     const maxFontSizeMultiplier =
       typeof attrs.maxFontSizeMultiplier === "number" ? attrs.maxFontSizeMultiplier : base.maxFontSizeMultiplier;
@@ -1266,7 +1501,9 @@ export class DirectHost {
       if (style.textDecorationLine.includes("underline")) textFlags |= 1;
       if (style.textDecorationLine.includes("line-through")) textFlags |= 2;
     }
-    const dir = normalizeHtmlDir(attrs.dir) ?? base.dir;
+    const styleWD: HtmlDir | undefined =
+      style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
+    const dir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? base.dir;
     return {
       color,
       hasExplicitColor: hasColor || base.hasExplicitColor,
@@ -1276,6 +1513,8 @@ export class DirectHost {
       fontFamily,
       letterSpacingDp,
       lineHeightDp,
+      lineHeightFactor,
+      letterSpacingEm,
       allowFontScaling,
       maxFontSizeMultiplier,
       textTransform,
@@ -1305,12 +1544,14 @@ export class DirectHost {
           typeof attrs.ellipsizeMode === "string"
             ? attrs.ellipsizeMode
             : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
-        const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 3) : 0;
-        const declaredDir = normalizeHtmlDir(attrs.dir) ?? inherited.dir;
-        const resolvedDir: "ltr" | "rtl" =
-          declaredDir === "auto" ? (detectFirstStrongDir(rawText) ?? "ltr") : (declaredDir ?? "ltr");
+        const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 0) : 0;
+        const styleWD: HtmlDir | undefined =
+          style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
+        const declaredDir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? inherited.dir;
+        const resolvedDir: "ltr" | "rtl" | undefined =
+          declaredDir === "auto" ? (detectFirstStrongDir(rawText) ?? "ltr") : declaredDir;
         let textOut = rawText;
-        if (declaredDir !== undefined) {
+        if (resolvedDir !== undefined) {
           const prefix = paragraphBidiPrefix(rawText, resolvedDir);
           if (prefix) textOut = `${prefix}${rawText}`;
         }
@@ -1324,7 +1565,9 @@ export class DirectHost {
           style.includeFontPadding !== false,
           attrs.adjustsFontSizeToFit === true,
           typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
-          resolvedDir === "rtl" ? 1 : 0,
+          // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
+          // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
+          -1,
           textOut,
           inherited.fontSizeDp,
           inherited.color,
@@ -1375,10 +1618,12 @@ export class DirectHost {
         : fragments.length === 1
           ? fragments[0]!.text
           : fragments.map((f) => f.text).join("");
-    const declaredDir = normalizeHtmlDir(attrs.dir) ?? inherited.dir;
-    const resolvedDir: "ltr" | "rtl" =
-      declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : (declaredDir ?? "ltr");
-    if (fragments.length > 0 && declaredDir !== undefined) {
+    const styleWD: HtmlDir | undefined =
+      style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
+    const declaredDir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? inherited.dir;
+    const resolvedDir: "ltr" | "rtl" | undefined =
+      declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : declaredDir;
+    if (fragments.length > 0 && resolvedDir !== undefined) {
       const prefix = paragraphBidiPrefix(fullText, resolvedDir);
       if (prefix) {
         const first = fragments[0]!;
@@ -1397,7 +1642,9 @@ export class DirectHost {
       adjustsFontSizeToFit: attrs.adjustsFontSizeToFit === true,
       minimumFontSizePx: typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
       textAlignVertical: 0,
-      baseWritingDirection: resolvedDir === "rtl" ? 1 : 0,
+      // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
+      // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
+      baseWritingDirection: -1,
       fragments,
     };
   }
@@ -1462,9 +1709,10 @@ export class DirectHost {
       w.beginSetProp(tag, StylePropId.TestId);
       w.putInt(w.addString(attrs.testID));
     }
-    if (typeof attrs.accessibilityLabel === "string") {
+    const a11yLabel = typeof attrs["aria-label"] === "string" ? attrs["aria-label"] : typeof attrs.accessibilityLabel === "string" ? attrs.accessibilityLabel : undefined;
+    if (a11yLabel !== undefined) {
       w.beginSetProp(tag, StylePropId.AccessibilityLabel);
-      w.putInt(w.addString(attrs.accessibilityLabel));
+      w.putInt(w.addString(a11yLabel));
     }
     if (typeof attrs.accessible === "boolean") {
       w.beginSetProp(tag, StylePropId.Accessible);
@@ -1474,6 +1722,71 @@ export class DirectHost {
       w.beginSetProp(tag, StylePropId.AccessibilityRole);
       w.putInt(w.addString(attrs.accessibilityRole));
     }
+    if (typeof attrs.role === "string" && Object.hasOwn(ARIA_ROLES_MAP, attrs.role)) {
+      w.beginSetProp(tag, StylePropId.A11yRole);
+      w.putInt(ARIA_ROLES_MAP[attrs.role]!);
+    }
+    if (typeof attrs.accessibilityHint === "string") {
+      w.beginSetProp(tag, StylePropId.A11yHint);
+      w.putInt(w.addString(attrs.accessibilityHint));
+    }
+    const rawState = attrs.accessibilityState && typeof attrs.accessibilityState === "object"
+      ? (attrs.accessibilityState as Record<string, unknown>)
+      : null;
+    const ariaDisabled = attrs["aria-disabled"] ?? rawState?.disabled ?? (attrs.disabled === true ? true : undefined);
+    const ariaSelected = attrs["aria-selected"] ?? rawState?.selected;
+    const ariaBusy = attrs["aria-busy"] ?? rawState?.busy;
+    const ariaChecked = attrs["aria-checked"] ?? rawState?.checked;
+    const ariaExpanded = attrs["aria-expanded"] ?? rawState?.expanded;
+    if (
+      ariaDisabled !== undefined ||
+      ariaSelected !== undefined ||
+      ariaBusy !== undefined ||
+      ariaChecked !== undefined ||
+      ariaExpanded !== undefined
+    ) {
+      let stateBits = 0;
+      if (ariaDisabled === true) stateBits |= 1;
+      if (ariaSelected === true) stateBits |= 2;
+      if (ariaBusy === true) stateBits |= 4;
+      if (ariaChecked === false) stateBits |= 1 << 3;
+      else if (ariaChecked === true) stateBits |= 2 << 3;
+      else if (ariaChecked === "mixed") stateBits |= 3 << 3;
+      if (ariaExpanded === false) stateBits |= 1 << 5;
+      else if (ariaExpanded === true) stateBits |= 2 << 5;
+      w.beginSetProp(tag, StylePropId.A11yState);
+      w.putInt(stateBits);
+    }
+    const liveRegion = typeof attrs["aria-live"] === "string"
+      ? (LIVE_REGION_CODE[attrs["aria-live"]] ?? 0)
+      : typeof attrs.accessibilityLiveRegion === "string"
+        ? (LIVE_REGION_CODE[attrs.accessibilityLiveRegion] ?? 0)
+        : 0;
+    const importantA11y = attrs["aria-hidden"] === true
+      ? 3
+      : typeof attrs.importantForAccessibility === "string"
+        ? (IMPORTANT_A11Y_CODE[attrs.importantForAccessibility] ?? 0)
+        : 0;
+    if (liveRegion !== 0 || importantA11y !== 0) {
+      w.beginSetProp(tag, StylePropId.A11yMode);
+      w.putInt((liveRegion & 3) | ((importantA11y & 3) << 2));
+    }
+    if (attrs.hitSlop !== undefined && attrs.hitSlop !== null) {
+      let hl = 0; let ht = 0; let hr = 0; let hb = 0;
+      if (typeof attrs.hitSlop === "number" && Number.isFinite(attrs.hitSlop)) {
+        hl = ht = hr = hb = attrs.hitSlop;
+      } else if (typeof attrs.hitSlop === "object") {
+        const hs = attrs.hitSlop as Record<string, unknown>;
+        hl = typeof hs.left === "number" ? hs.left : 0;
+        ht = typeof hs.top === "number" ? hs.top : 0;
+        hr = typeof hs.right === "number" ? hs.right : 0;
+        hb = typeof hs.bottom === "number" ? hs.bottom : 0;
+      }
+      if (hl !== 0 || ht !== 0 || hr !== 0 || hb !== 0) {
+        w.beginSetProp(tag, StylePropId.HitSlop);
+        w.putFloat(hl); w.putFloat(ht); w.putFloat(hr); w.putFloat(hb);
+      }
+    }
 
     // Navigation binary record (zero `nativeID` URI string encoding!).
     if (navSpec) {
@@ -1481,27 +1794,80 @@ export class DirectHost {
       return;
     }
 
-    // Pressable clickable flag (excluding `navigationTags` so nav controls never steal taps!).
+    // View flags: bit 1 offscreenAlpha, bit 2 renderToHardwareTextureAndroid, bit 4 clickable (excluding nav tags!).
     const hasPress =
       !NAV_TAG_NAMES.has(rec.node.name) &&
       (typeof attrs.onPress === "function" ||
         typeof attrs.onLongPress === "function" ||
         rec.node.listeners.has("press") ||
         rec.node.listeners.has("click"));
-    if (hasPress) {
+    const viewFlags =
+      (attrs.needsOffscreenAlphaCompositing === true ? 1 : 0) |
+      (attrs.renderToHardwareTextureAndroid === true ? 2 : 0) |
+      (hasPress ? 4 : 0);
+    if (viewFlags !== rec.prevViewFlags || (!rec.committedOnCore && viewFlags !== 0)) {
+      rec.prevViewFlags = viewFlags;
       w.beginSetProp(tag, StylePropId.ViewFlags);
-      w.putInt(4); // clickable bit
+      w.putInt(viewFlags);
     }
 
     switch (rec.kind) {
       case Kind.Scroll: {
+        const horiz = attrs.horizontal === true;
         w.beginSetProp(tag, StylePropId.ScrollHorizontal);
-        w.putInt(attrs.horizontal === true ? 1 : 0);
+        w.putInt(horiz ? 1 : 0);
+        const showInd = horiz
+          ? attrs.showsHorizontalScrollIndicator !== false
+          : attrs.showsVerticalScrollIndicator !== false;
+        w.beginSetProp(tag, StylePropId.ScrollIndicator);
+        w.putInt(showInd ? 1 : 0);
         w.beginSetProp(tag, StylePropId.ScrollEnabled);
         w.putInt(attrs.scrollEnabled === false ? 0 : 1);
-        if (typeof attrs.scrollEventThrottle === "number") {
+        if (typeof attrs.scrollEventThrottle === "number" && Number.isFinite(attrs.scrollEventThrottle)) {
           w.beginSetProp(tag, StylePropId.ScrollThrottle);
-          w.putInt(attrs.scrollEventThrottle | 0);
+          w.putFloat(attrs.scrollEventThrottle);
+        }
+        if (attrs.contentOffset && typeof attrs.contentOffset === "object") {
+          const co = attrs.contentOffset as { x?: number; y?: number };
+          w.beginSetProp(tag, StylePropId.ScrollContentOffset);
+          w.putFloat(typeof co.x === "number" ? co.x : 0);
+          w.putFloat(typeof co.y === "number" ? co.y : 0);
+        }
+        if (
+          attrs.pagingEnabled === true ||
+          (typeof attrs.snapToInterval === "number" && attrs.snapToInterval > 0) ||
+          typeof attrs.snapToAlignment === "string" ||
+          attrs.disableIntervalMomentum === true ||
+          attrs.snapToStart === false ||
+          attrs.snapToEnd === false
+        ) {
+          w.beginSetProp(tag, StylePropId.ScrollSnap);
+          w.putInt(attrs.pagingEnabled === true ? 1 : 0);
+          w.putFloat(typeof attrs.snapToInterval === "number" ? attrs.snapToInterval : 0);
+          w.putInt(typeof attrs.snapToAlignment === "string" ? (SNAP_ALIGN_CODE[attrs.snapToAlignment] ?? 0) : 0);
+          w.putInt(attrs.disableIntervalMomentum === true ? 1 : 0);
+          w.putInt(attrs.snapToStart === false ? 0 : 1);
+          w.putInt(attrs.snapToEnd === false ? 0 : 1);
+        }
+        if (attrs.decelerationRate !== undefined) {
+          const decel =
+            attrs.decelerationRate === "fast"
+              ? 0.9
+              : attrs.decelerationRate === "normal"
+                ? 0.998
+                : typeof attrs.decelerationRate === "number"
+                  ? attrs.decelerationRate
+                  : 0.998;
+          w.beginSetProp(tag, StylePropId.ScrollDeceleration);
+          w.putFloat(decel);
+        }
+        if (typeof attrs.keyboardDismissMode === "string" && Object.hasOwn(KEYBOARD_DISMISS_CODE, attrs.keyboardDismissMode)) {
+          w.beginSetProp(tag, StylePropId.ScrollKeyboardDismiss);
+          w.putInt(KEYBOARD_DISMISS_CODE[attrs.keyboardDismissMode]!);
+        }
+        if (typeof attrs.overScrollMode === "string" && Object.hasOwn(OVERSCROLL_CODE, attrs.overScrollMode)) {
+          w.beginSetProp(tag, StylePropId.ScrollOverScroll);
+          w.putInt(OVERSCROLL_CODE[attrs.overScrollMode]!);
         }
         break;
       }
@@ -1511,32 +1877,99 @@ export class DirectHost {
         w.putInt(w.addString(textStr));
         w.putInt(rec.inputEventCount);
 
+        const inputFam = inherited.fontFamily ? resolveFontFamilyForText(inherited.fontFamily, textStr || (typeof attrs.placeholder === "string" ? attrs.placeholder : "")) : undefined;
         w.beginSetProp(tag, StylePropId.InputTextStyle);
         w.putFloat(inherited.fontSizeDp);
         w.putInt(1);
         w.putInt(inherited.color);
         w.putInt(inherited.fontWeight);
         w.putInt(inherited.italic ? 1 : 0);
-        w.putInt(inherited.fontFamily ? w.addString(inherited.fontFamily) : -1);
+        w.putInt(inputFam ? w.addString(inputFam) : -1);
         w.putFloat(inherited.letterSpacingDp);
         w.putFloat(inherited.lineHeightDp);
-        w.putInt(typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0);
+        w.putInt(typeof style.textAlign === "string" ? (INPUT_TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0);
         w.putInt(inherited.allowFontScaling ? 1 : 0);
-        w.putFloat(inherited.maxFontSizeMultiplier);
+        w.putFloat(inherited.maxFontSizeMultiplier > 0 ? inherited.maxFontSizeMultiplier : Number.NaN);
 
-        if (typeof attrs.placeholder === "string") {
+        if (typeof attrs.placeholder === "string" || typeof attrs.placeholderTextColor === "string" || typeof attrs.placeholderTextColor === "number") {
           const hasPhColor = typeof attrs.placeholderTextColor === "string" || typeof attrs.placeholderTextColor === "number";
           w.beginSetProp(tag, StylePropId.InputPlaceholder);
-          w.putInt(w.addString(attrs.placeholder));
+          w.putInt(typeof attrs.placeholder === "string" ? w.addString(attrs.placeholder) : -1);
           w.putInt(hasPhColor ? 1 : 0);
           w.putInt(hasPhColor ? parseColorArgb(attrs.placeholderTextColor as string | number) : 0);
         }
         w.beginSetProp(tag, StylePropId.InputBehavior);
         w.putInt(attrs.secureTextEntry === true ? 1 : 0);
         w.putInt(attrs.multiline === true ? 1 : 0);
-        w.putInt(attrs.editable === false ? 0 : 1);
+        w.putInt(attrs.editable === false || attrs.readOnly === true ? 0 : 1);
         w.putInt(typeof attrs.maxLength === "number" ? attrs.maxLength | 0 : -1);
         w.putInt(style.includeFontPadding !== false ? 1 : 0);
+
+        w.beginSetProp(tag, StylePropId.InputKeyboard);
+        w.putInt(typeof attrs.keyboardType === "string" ? (KEYBOARD_TYPE_CODE[attrs.keyboardType] ?? 0) : 0);
+        w.putInt(typeof attrs.autoCapitalize === "string" ? (AUTO_CAPITALIZE_CODE[attrs.autoCapitalize] ?? 3) : 3);
+        w.putInt(attrs.autoCorrect === true ? 1 : attrs.autoCorrect === false ? 2 : -1);
+
+        w.beginSetProp(tag, StylePropId.InputReturnKey);
+        w.putInt(typeof attrs.returnKeyType === "string" ? (RETURN_KEY_CODE[attrs.returnKeyType] ?? 0) : 0);
+        w.putInt(typeof attrs.submitBehavior === "string" ? (SUBMIT_BEHAVIOR_CODE[attrs.submitBehavior] ?? 0) : 0);
+
+        const hasSelC = typeof attrs.selectionColor === "string" || typeof attrs.selectionColor === "number";
+        const hasCurC = typeof attrs.cursorColor === "string" || typeof attrs.cursorColor === "number";
+        if (hasSelC || hasCurC) {
+          w.beginSetProp(tag, StylePropId.InputColors);
+          w.putInt(hasSelC ? 1 : 0);
+          w.putInt(hasSelC ? parseColorArgb(attrs.selectionColor as string | number) : 0);
+          w.putInt(hasCurC ? 1 : 0);
+          w.putInt(hasCurC ? parseColorArgb(attrs.cursorColor as string | number) : 0);
+        }
+        w.beginSetProp(tag, StylePropId.InputFocusFlags);
+        w.putInt(attrs.autoFocus === true ? 1 : 0);
+        w.putInt(attrs.selectTextOnFocus === true ? 1 : 0);
+        w.putInt(attrs.caretHidden === true ? 1 : 0);
+
+        if (attrs.selection && typeof attrs.selection === "object") {
+          const sel = attrs.selection as { start?: number; end?: number };
+          if (typeof sel.start === "number") {
+            w.beginSetProp(tag, StylePropId.InputSelection);
+            w.putInt(1);
+            w.putInt(sel.start | 0);
+            w.putInt(typeof sel.end === "number" ? sel.end | 0 : sel.start | 0);
+          }
+        }
+        const autoComplete = typeof attrs.autoComplete === "string" ? attrs.autoComplete : "";
+        const importantAf = typeof attrs.importantForAutofill === "string" ? (IMPORTANT_FOR_AUTOFILL_CODE[attrs.importantForAutofill] ?? 0) : 0;
+        const softInput = attrs.showSoftInputOnFocus === true ? 1 : attrs.showSoftInputOnFocus === false ? 2 : -1;
+        if (autoComplete.length > 0 || importantAf !== 0 || softInput !== -1) {
+          w.beginSetProp(tag, StylePropId.InputAutofill);
+          w.putInt(autoComplete.length > 0 ? w.addString(autoComplete) : -1);
+          w.putInt(importantAf);
+          w.putInt(softInput);
+        }
+        const hasContentSize = typeof attrs.onContentSizeChange === "function" || rec.node.listeners.has("contentSizeChange");
+        const hasInputScroll = typeof attrs.onScroll === "function" || rec.node.listeners.has("scroll");
+        if (hasContentSize || hasInputScroll) {
+          w.beginSetProp(tag, StylePropId.InputEvents);
+          w.putInt(hasContentSize ? 1 : 0);
+          w.putInt(hasInputScroll ? 1 : 0);
+        }
+        const alignV = typeof style.textAlignVertical === "string"
+          ? (TEXT_ALIGN_VERTICAL_CODE[style.textAlignVertical] ?? 0)
+          : typeof attrs.textAlignVertical === "string"
+            ? (TEXT_ALIGN_VERTICAL_CODE[attrs.textAlignVertical] ?? 0)
+            : 0;
+        const writingDir = typeof style.writingDirection === "string"
+          ? (WRITING_DIR_CODE[style.writingDirection] ?? 0)
+          : attrs.dir === "ltr"
+            ? 1
+            : attrs.dir === "rtl"
+              ? 2
+              : 0;
+        if (alignV !== 0 || writingDir !== 0) {
+          w.beginSetProp(tag, StylePropId.InputAlignment);
+          w.putInt(alignV);
+          w.putInt(writingDir);
+        }
         break;
       }
       case Kind.Switch: {
@@ -1544,11 +1977,33 @@ export class DirectHost {
         w.putInt(attrs.value === true ? 1 : 0);
         w.beginSetProp(tag, StylePropId.SwitchEnabled);
         w.putInt(attrs.disabled === true ? 0 : 1);
+        const thumb = attrs.thumbColor ?? attrs.thumbTintColor;
+        if (typeof thumb === "string" || typeof thumb === "number") {
+          w.beginSetProp(tag, StylePropId.SwitchThumb);
+          w.putInt(1);
+          w.putInt(parseColorArgb(thumb));
+        }
+        const track = attrs.trackColor && typeof attrs.trackColor === "object" ? (attrs.trackColor as { false?: unknown; true?: unknown }) : null;
+        if (track && (typeof track.false === "string" || typeof track.false === "number")) {
+          w.beginSetProp(tag, StylePropId.SwitchTrackFalse);
+          w.putInt(1);
+          w.putInt(parseColorArgb(track.false));
+        }
+        if (track && (typeof track.true === "string" || typeof track.true === "number")) {
+          w.beginSetProp(tag, StylePropId.SwitchTrackTrue);
+          w.putInt(1);
+          w.putInt(parseColorArgb(track.true));
+        }
+        if (typeof attrs.trackTintColor === "string" || typeof attrs.trackTintColor === "number") {
+          w.beginSetProp(tag, StylePropId.SwitchTrackTint);
+          w.putInt(1);
+          w.putInt(parseColorArgb(attrs.trackTintColor));
+        }
         break;
       }
       case Kind.Progress: {
         w.beginSetProp(tag, StylePropId.SpinnerStyle);
-        w.putInt(attrs.size === "large" ? 1 : 0);
+        w.putInt(attrs.size === "large" ? 2 : attrs.size === "small" ? 1 : 0);
         w.beginSetProp(tag, StylePropId.SpinnerAnimating);
         w.putInt(attrs.animating === false ? 0 : 1);
         if (typeof attrs.color === "string" || typeof attrs.color === "number") {
@@ -1563,7 +2018,7 @@ export class DirectHost {
         const resolved =
           typeof rawSrc === "number" && this.ctx.resolveAssetSource
             ? this.ctx.resolveAssetSource(rawSrc)
-            : (rawSrc as { uri?: string; width?: number; height?: number; scale?: number } | string | undefined);
+            : (rawSrc as { uri?: string; width?: number; height?: number; scale?: number; headers?: Record<string, string> } | string | undefined);
         const uri = typeof resolved === "string" ? resolved : typeof resolved?.uri === "string" ? resolved.uri : "";
         const wDp = typeof resolved === "object" && typeof resolved?.width === "number" ? resolved.width : 0;
         const hDp = typeof resolved === "object" && typeof resolved?.height === "number" ? resolved.height : 0;
@@ -1573,15 +2028,37 @@ export class DirectHost {
         w.putFloat(wDp);
         w.putFloat(hDp);
         w.putFloat(scale);
-        if (typeof attrs.resizeMode === "string" && Object.hasOwn(RESIZE_MODE_CODE, attrs.resizeMode)) {
+        const rm = typeof attrs.resizeMode === "string" ? attrs.resizeMode : typeof style.resizeMode === "string" ? style.resizeMode : undefined;
+        if (rm !== undefined && Object.hasOwn(RESIZE_MODE_CODE, rm)) {
           w.beginSetProp(tag, StylePropId.ImageResizeMode);
-          w.putInt(RESIZE_MODE_CODE[attrs.resizeMode]!);
+          w.putInt(RESIZE_MODE_CODE[rm]!);
         }
-        const tint = attrs.tintColor ?? style.tintColor;
-        if (typeof tint === "string" || typeof tint === "number") {
+        const isRasterIcon = rec.node.getProp("nativeRasterIcon") === true;
+        const rawTint =
+          attrs.tintColor ?? style.tintColor ?? (isRasterIcon ? (attrs.color ?? style.color) : undefined);
+        if (isRasterIcon && (rawTint == null || rawTint === "currentColor")) {
+          // Rasterized monochrome SVG icon (`<RasterIcon>`) inherits enclosing HTML text color / reactive system ink.
           w.beginSetProp(tag, StylePropId.ImageTint);
           w.putInt(1);
-          w.putInt(parseColorArgb(tint));
+          w.putInt(inherited.color);
+        } else if (typeof rawTint === "string" || typeof rawTint === "number") {
+          w.beginSetProp(tag, StylePropId.ImageTint);
+          w.putInt(1);
+          w.putInt(rawTint === "currentColor" ? inherited.color : parseColorArgb(rawTint));
+        }
+        const rawHeaders = typeof rawSrc === "object" && rawSrc !== null && "headers" in rawSrc
+          ? (rawSrc as { headers?: Record<string, string> }).headers
+          : undefined;
+        if (rawHeaders && typeof rawHeaders === "object") {
+          const entries = Object.entries(rawHeaders).filter(([, v]) => typeof v === "string");
+          if (entries.length > 0) {
+            w.beginSetProp(tag, StylePropId.ImageHeaders);
+            w.putInt(entries.length);
+            for (const [hk, hv] of entries) {
+              w.putInt(w.addString(hk));
+              w.putInt(w.addString(hv));
+            }
+          }
         }
         break;
       }
@@ -1601,17 +2078,49 @@ export class DirectHost {
     }
   }
 
-  private handleFor(rec: NodeRecord): DirectHostHandle {
-    if (rec.handle) return rec.handle;
-    const getTag = () =>
-      rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
-    const getRect = () => this.getBoundingClientRect(rec.node);
+  private getOrCreateEarlyHandle(node: NativeNode): DirectHostHandle {
+    const existing = this.earlyHandles.get(node);
+    if (existing) return existing;
+    const getRect = () => this.getBoundingClientRect(node);
+    const getRelRect = (target: NativeNode) => this.getBoundingClientRect(target);
+    const getFrame = () => {
+      const surf = this.findSurfaceForNode(node);
+      if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+      const rec = this.nodeMap.get(node);
+      return (rec ? this.ctx.transport.getLayoutFrame?.(rec.tag) : null) ?? getRect();
+    };
+    const isFocusedNow = () => this.nodeMap.get(node)?.focused ?? false;
+    const deferOrRun = (fn: (rec: NodeRecord) => void): void => {
+      const rec = this.nodeMap.get(node);
+      if (rec && rec.committedOnCore) {
+        fn(rec);
+        return;
+      }
+      let q = this.pendingRefOps.get(node);
+      if (!q) {
+        q = [];
+        this.pendingRefOps.set(node, q);
+      }
+      q.push(() => {
+        const live = this.nodeMap.get(node);
+        if (live) fn(live);
+      });
+    };
+    const getTag = () => {
+      const rec = this.nodeMap.get(node);
+      if (!rec) return -1;
+      return rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
+    };
     const dispatch = (name: string, args: readonly unknown[]) => {
-      if (rec.kind === Kind.Foreign) this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
-      else this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
+      deferOrRun((rec) => {
+        if (rec.kind === Kind.Foreign) this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
+        else this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
+      });
     };
     const setNative = (props: Record<string, unknown>) => {
-      if (rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(rec.tag, props);
+      deferOrRun((rec) => {
+        if (rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(rec.tag, props);
+      });
     };
     const handle: DirectHostHandle = {
       get tag() {
@@ -1623,14 +2132,34 @@ export class DirectHost {
       get __nativeTag() {
         return getTag();
       },
-      node: rec.node,
+      node,
       measure(cb) {
-        const r = getRect();
-        cb(r.x, r.y, r.width, r.height, r.x, r.y);
+        deferOrRun(() => {
+          const f = getFrame();
+          const w = getRect();
+          cb(f.x, f.y, w.width, w.height, w.x, w.y);
+        });
       },
       measureInWindow(cb) {
-        const r = getRect();
-        cb(r.x, r.y, r.width, r.height);
+        deferOrRun(() => {
+          const r = getRect();
+          cb(r.x, r.y, r.width, r.height);
+        });
+      },
+      measureLayout(relativeTo, onSuccess, onFail) {
+        deferOrRun(() => {
+          const relNode =
+            relativeTo && typeof relativeTo === "object" && "node" in relativeTo
+              ? (relativeTo as { node?: unknown }).node
+              : relativeTo;
+          if (!relNode || typeof relNode !== "object") {
+            onFail?.();
+            return;
+          }
+          const a = getRect();
+          const b = getRelRect(relNode as NativeNode);
+          onSuccess(a.x - b.x, a.y - b.y, a.width, a.height);
+        });
       },
       getBoundingClientRect() {
         return getRect();
@@ -1640,6 +2169,18 @@ export class DirectHost {
       },
       dispatchCommand(name, args = []) {
         dispatch(name, args);
+      },
+      position() {
+        const indices: number[] = [];
+        let cur: NativeNode | null = node;
+        while (cur && cur.parent) {
+          let idx = 0;
+          for (let s: NativeNode | null = cur.parent.firstChild; s && s !== cur; s = s.nextSibling) idx++;
+          indices.push(idx);
+          cur = cur.parent;
+        }
+        indices.reverse();
+        return indices;
       },
       scrollTo(options, deprecatedY, deprecatedAnimated) {
         const spec = typeof options === "number" ? { x: options, y: deprecatedY, animated: deprecatedAnimated } : (options ?? {});
@@ -1654,10 +2195,26 @@ export class DirectHost {
       blur() {
         dispatch("blur", []);
       },
+      isFocused() {
+        return isFocusedNow();
+      },
+      setSelection(start, end) {
+        deferOrRun((rec) => {
+          dispatch("setTextAndSelection", [rec.inputEventCount, null, start, end]);
+        });
+      },
       setNativeProps(props) {
         setNative(props);
       },
     };
+    Object.setPrototypeOf(handle, HANDLE_PROTOTYPE);
+    this.earlyHandles.set(node, handle);
+    return handle;
+  }
+
+  private handleFor(rec: NodeRecord): DirectHostHandle {
+    if (rec.handle) return rec.handle;
+    const handle = this.getOrCreateEarlyHandle(rec.node);
     rec.handle = handle;
     return handle;
   }
@@ -1731,6 +2288,8 @@ function sameTextInherited(a: TextInheritedStyle | null, b: TextInheritedStyle):
     a.fontFamily === b.fontFamily &&
     a.letterSpacingDp === b.letterSpacingDp &&
     a.lineHeightDp === b.lineHeightDp &&
+    a.lineHeightFactor === b.lineHeightFactor &&
+    a.letterSpacingEm === b.letterSpacingEm &&
     a.allowFontScaling === b.allowFontScaling &&
     a.maxFontSizeMultiplier === b.maxFontSizeMultiplier &&
     a.textTransform === b.textTransform &&
@@ -1761,5 +2320,78 @@ function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean {
   }
   return countA === countB;
 }
+
+const HEADING_FONT_SCALE: Readonly<Record<string, number>> = { h1: 2, h2: 1.5, h3: 1.17, h4: 1, h5: 0.83, h6: 0.67 };
+
+/** Mirrors `src/fabric/host.ts:baseStyle` for HTML elements lowered with `nativeBase="..."` (zero `react-native` import). */
+function resolveNativeBaseStyle(token: string, density: number): StyleObject | null {
+  switch (token) {
+    case "hairline": {
+      const d = density > 0 ? density : 1;
+      const rounded = Math.round(0.4 * d) / d;
+      return { height: Math.max(rounded, 1 / d), backgroundColor: "#c7c7cc", marginVertical: 8 };
+    }
+    case "b":
+    case "strong":
+      return { fontWeight: "700" };
+    case "em":
+    case "i":
+    case "cite":
+    case "dfn":
+    case "var":
+      return { fontStyle: "italic" };
+    case "u":
+    case "ins":
+      return { textDecorationLine: "underline" };
+    case "s":
+    case "del":
+      return { textDecorationLine: "line-through" };
+    case "code":
+    case "kbd":
+    case "samp":
+    case "pre":
+      return { fontFamily: "monospace" };
+    case "small":
+      return { fontScale: 0.8 };
+    case "sub":
+    case "sup":
+      return { fontScale: 0.75 };
+    case "mark":
+      return { backgroundColor: "#ffff00", color: "#000000" };
+    default:
+      return Object.hasOwn(HEADING_FONT_SCALE, token)
+        ? { fontWeight: "700", fontScale: HEADING_FONT_SCALE[token]! }
+        : null;
+  }
+}
+
+/** Converts CSS-string `node.dom.inline` writes (Svelte transitions / `animate:` / `element.inert`) to RN style values. */
+function parseDomInlineStyle(inline: Readonly<Record<string, string>>): StyleObject | null {
+  let out: Record<string, unknown> | null = null;
+  for (const key in inline) {
+    if (!Object.hasOwn(inline, key)) continue;
+    const raw = inline[key];
+    if (typeof raw !== "string" || raw.length === 0) continue;
+    if (key === "width" || key === "height") {
+      const trimmed = raw.trim();
+      if (trimmed.endsWith("%")) {
+        out ??= {};
+        out[key] = trimmed;
+      } else {
+        const n = Number.parseFloat(trimmed);
+        if (Number.isFinite(n)) {
+          out ??= {};
+          out[key] = n;
+        }
+      }
+    } else if (key === "overflow" || key === "position" || key === "pointerEvents") {
+      out ??= {};
+      out[key] = raw;
+    }
+  }
+  return out;
+}
+
+const HANDLE_PROTOTYPE = Object.create(Object.prototype) as object;
 
 export { ValueUnit };

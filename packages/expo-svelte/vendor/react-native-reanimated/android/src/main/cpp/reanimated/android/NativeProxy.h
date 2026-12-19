@@ -61,6 +61,7 @@ class NativeProxy : public jni::HybridClass<NativeProxy>, public std::enable_sha
   std::shared_ptr<NativeProxy> strongThis_;
   jsi::Runtime *rnRuntime_;
   std::shared_ptr<worklets::WorkletRuntime> uiRuntime_;
+  std::shared_ptr<worklets::UIScheduler> uiScheduler_;
   std::shared_ptr<ReanimatedModuleProxy> reanimatedModuleProxy_;
 #ifndef NDEBUG
   void checkJavaVersion();

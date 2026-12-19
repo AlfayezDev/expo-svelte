@@ -134,10 +134,28 @@ void SvelteEngineNative::installDirect(jlong jsContextPtr) {
   installDirectEngineJsi(*rt, mountingManager_);
 }
 
+void SvelteEngineNative::dispatchDirectLayoutAnim(
+    jint tag,
+    jboolean isEntering,
+    jfloat curX,
+    jfloat curY,
+    jfloat curW,
+    jfloat curH,
+    jfloat targetX,
+    jfloat targetY,
+    jfloat targetW,
+    jfloat targetH,
+    jfloat winW,
+    jfloat winH) {
+  expo::svelteengine::dispatchDirectLayoutAnim(
+      tag, isEntering == JNI_TRUE, curX, curY, curW, curH, targetX, targetY, targetW, targetH, winW, winH);
+}
+
 // The Fabric host loaded Reanimated after install. Two empty commits per surface: during the first, Reanimated's
 // commit hook appends its LayoutAnimationsProxy; during the second, ours appends a fresh handle behind it. The
 // animated commit that triggered the load then already runs through the proxy first.
 void SvelteEngineNative::reanimatedLoaded() {
+  attachDirectReanimatedUiRuntime();
   if (!hook_ || !uiManager_) return;
   delegate_->setReanimatedHookFirst(true);
   hook_->scheduleReattach();
@@ -258,6 +276,7 @@ void SvelteEngineNative::registerNatives() {
       makeNativeMethod("initHybrid", SvelteEngineNative::initHybrid),
       makeNativeMethod("install", SvelteEngineNative::install),
       makeNativeMethod("installDirect", SvelteEngineNative::installDirect),
+      makeNativeMethod("dispatchDirectLayoutAnim", SvelteEngineNative::dispatchDirectLayoutAnim),
       makeNativeMethod("dispatchTouch", SvelteEngineNative::dispatchTouch),
       makeNativeMethod("dispatchScroll", SvelteEngineNative::dispatchScroll),
       makeNativeMethod("dispatchClick", SvelteEngineNative::dispatchClick),

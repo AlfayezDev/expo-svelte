@@ -142,7 +142,11 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		// UI-thread scroll-driven visual bindings (`ScrollDrive`) and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
 		"scrollDrive", "engineAnimate", "engineCancelAnim", "engineArmFlip",
 		// native startup chrome manifest persistence and frame-0 navigation mount boost
-		"saveStartupChrome", "boostMount",
+		"saveStartupChrome", "dismissStartupChrome", "boostMount", "setApplicationLocale",
+		// native <List> viewport-hold bounds
+		"setViewportHold", "clearViewportHold",
+		// Direct Engine hybrid foreign slot binding/teardown and UI-thread layout animation flags
+		"bindForeignSlot", "prepareForeignUnmount", "setDirectLayoutAnim",
 	];
 	const engineSource = () => readFileSync(resolve(libraryDirectory, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt"), "utf8");
 	/** Every `Function(...)` and `AsyncFunction(...)` the module defines, and the lab check it opens with (the first statement after the lambda's parameters), if any. */

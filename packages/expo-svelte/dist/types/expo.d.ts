@@ -95,6 +95,12 @@ export type ExpoSvelteOptions = {
      */
     androidAdaptiveConfigChanges?: boolean;
     /**
+     * Opt-in Direct Svelte Engine on Android: routes all Svelte native views through `DirectEngineCore` (C++20
+     * standalone Yoga + generational arena) while keeping Reanimated, RNGH, and hybrid `<Foreign>` views active
+     * when `fabric` is true. Defaults to `!fabric`.
+     */
+    direct?: boolean;
+    /**
      * Opt-in slim Direct Engine gate on Android: pass `fabric: false` on pure-Svelte Android apps to omit
      * `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` from Android
      * autolinking and disable the Worklets Babel pass (~16 MB APK + ~90 ms UI-VM boot saved). Defaults to `true`.

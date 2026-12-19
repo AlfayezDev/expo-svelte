@@ -77,6 +77,8 @@ class SvelteEngineModule : Module() {
       manager.onDirectEvent = { tag, name, payload ->
         sendEvent("directEvent", mapOf("tag" to tag, "name" to name, "payload" to payload))
       }
+      manager.foreign.install(fabric) // always installed so hybrid Direct foreign islands adopt Fabric views cleanly
+      manager.events.install(fabric)
       if (lab.directEngine) {
         val jsPtr = reactContext.javaScriptContextHolder?.get() ?: 0L
         if (jsPtr != 0L) {
@@ -85,8 +87,6 @@ class SvelteEngineModule : Module() {
           android.util.Log.w("SvelteEngine", "directEngine requested but javaScriptContextHolder returned 0")
         }
       } else {
-        manager.foreign.install(fabric) // the listener list is thread safe; installed before any foreign component can register
-        manager.events.install(fabric)
         engine.install(fabric, reanimatedReady == true)
       }
       mountingManager = manager
@@ -339,6 +339,28 @@ class SvelteEngineModule : Module() {
     Function("registerForeign") { name: String ->
       val engine = native ?: return@Function false
       engine.registerForeign(name)
+      true
+    }
+
+    // Associates a Direct Engine `EngineForeign` slot tag with its disjoint Fabric foreign island root tag.
+    Function("bindForeignSlot") { slotTag: Int, surfaceId: Int, foreignRootTag: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.foreign.bindSlot(slotTag, surfaceId, foreignRootTag)
+      onMain { manager.foreign.tryAdoptBound(slotTag) }
+      true
+    }
+
+    // Registers or clears Direct Engine entering/layout animation flags (bit 0 = entering, bit 1 = layout).
+    Function("setDirectLayoutAnim") { tag: Int, flags: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.setDirectLayoutAnim(tag, flags)
+      true
+    }
+
+    // Releases a Direct foreign view back to its Fabric holder before `completeRoot` removes it (`0` IndexOutOfBounds, `0` leaks).
+    Function("prepareForeignUnmount") { slotTag: Int ->
+      val manager = mountingManager ?: return@Function false
+      manager.foreign.prepareUnmount(slotTag)
       true
     }
 

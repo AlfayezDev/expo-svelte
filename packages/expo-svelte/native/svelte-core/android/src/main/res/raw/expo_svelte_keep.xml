@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve build-time rasterized monochrome SVG icon drawables (`exposvelte_cache_icons_*`)
+     looked up dynamically by resource name at runtime when R8 `shrinkResources` is enabled. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/exposvelte_cache_icons_*" />

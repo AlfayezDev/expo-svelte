@@ -194,15 +194,18 @@ describe("Layer 5: Hermes __copyProps, loop block-scoping & static require mutat
     expect(needsLoopBlockScoping(`for (let i = 0; i < n; i++) { arr.map((obj) => obj.i); }`)).toBe(false);
   });
 
-  test("extractStaticRequires handles spread ...require() and rejects member obj.require(), comments, and strings", () => {
+  test("extractStaticRequires handles spread ...require(), regex literals with quotes, and rejects member obj.require(), comments, and strings", () => {
     const sample = `
       const a = require("./direct.ts");
+      const trimmed = val.replace(/^["']|["']$/g, "");
       const b = { ...require("./rngh.js").GestureObjects };
       const c = obj.require("./member-ignored.js");
       // require("./comment-ignored.js")
       const d = "require('./string-ignored.js')";
+      const re = /require\\(["'].*["']\\)/;
+      const e = require("./after-regex.ts");
     `;
-    expect(extractStaticRequires(sample)).toEqual(["./direct.ts", "./rngh.js"]);
+    expect(extractStaticRequires(sample)).toEqual(["./direct.ts", "./rngh.js", "./after-regex.ts"]);
   });
 });
 

@@ -18,6 +18,7 @@ import { NativeNode } from '../../../src/renderer.ts';
 import {
 	CoreStatus,
 	DirectHost,
+	Kind,
 	createHostContext,
 	isDirectTag,
 	type DirectCommitResult,
@@ -259,6 +260,263 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 		expect(clean.ref).toBeUndefined();
 		expect(clean.testID).toBe('x');
 		expect(raw.style.opacity).toBe(0.4); // Original untouched
+	});
+
+	test('DirectHost deliverEarlyRef queues onMount commands until commit, fixes measureLayout relative offset, and flushes foreign slots once per surface commit', () => {
+		let flushCount = 0;
+		const driver = new RecordingFabricDriver();
+		const dispatched: Array<{ tag: number; name: string; args: readonly unknown[] }> = [];
+		const rects = new Map<number, { x: number; y: number; width: number; height: number }>();
+		const transport: DirectEngineTransport = {
+			submitBatch() {
+				return { status: CoreStatus.Ok };
+			},
+			getBoundingClientRect(tag) {
+				return rects.get(tag) ?? { x: 0, y: 0, width: 100, height: 50 };
+			},
+			dispatchCommand(tag, name, args) {
+				dispatched.push({ tag, name, args });
+			},
+		};
+		const adapter = new FabricForeignSlotAdapter({
+			...driver,
+			startForeignSurface: (s, r, v, p) => driver.startForeignSurface(s, r, v, p),
+			updateForeignProps: (r, v, p) => driver.updateForeignProps(r, v, p),
+			setForeignSize: (s, r, w, h, wp, hp) => driver.setForeignSize(s, r, w, h, wp, hp),
+			stopForeignSurface: (s, r) => driver.stopForeignSurface(s, r),
+			dispatchForeignCommand: (r, n, a) => driver.dispatchForeignCommand(r, n, a),
+			flush() {
+				flushCount++;
+			},
+		});
+		const host = new DirectHost(createHostContext({ transport, foreignAdapter: adapter }));
+
+		let captured: ReturnType<DirectHost['handleForNode']> | null = null;
+		const input = el('native-input', { ref: (h: ReturnType<DirectHost['handleForNode']> | null) => { captured = h; } });
+		const child = el('native-view', {});
+		const foreign = el('native-foreign', { component: 'ExpoImage', source: { uri: 'https://example.com/a.png' } });
+		const root = el('native-view', {}, [input, child, foreign]);
+
+		// Simulate Svelte `onMount` running before `startSurface` flushes: `deliverEarlyRef` delivers handle & queues `focus()`.
+		host.deliverEarlyRef(input);
+		expect(captured).not.toBeNull();
+		captured!.focus();
+		expect(dispatched.length).toBe(0);
+
+		host.startSurface(1, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+		expect(dispatched.length).toBe(1);
+		expect(dispatched[0]!.name).toBe('focus');
+		expect(flushCount).toBe(1);
+
+		const inputTag = host.tagOf(input)!;
+		const childTag = host.tagOf(child)!;
+		rects.set(inputTag, { x: 40, y: 120, width: 200, height: 44 });
+		rects.set(childTag, { x: 10, y: 20, width: 340, height: 600 });
+
+		let rel: [number, number, number, number] | null = null;
+		captured!.measureLayout!(host.handleForNode(child), (x, y, w, h) => {
+			rel = [x, y, w, h];
+		});
+		expect(rel).toEqual([30, 100, 200, 44]);
+
+		host.stopSurface(1);
+	});
+
+	test('top-level pointerEvents encodes & unsets wire codes (none=1, box-none=2, box-only=3), percent radii preserve BorderRadiusPercent, and viewFlags clears back to 0', () => {
+		const batches: Int32Array[] = [];
+		const ctx = createHostContext({
+			transport: {
+				submitBatch(batch) {
+					batches.push(Int32Array.from(batch.cmds.subarray(0, batch.cmdCount)));
+					return { status: CoreStatus.Ok };
+				},
+				getBoundingClientRect() {
+					return { x: 0, y: 0, width: 32, height: 32 };
+				},
+			},
+		});
+		const host = new DirectHost(ctx);
+		const onPress = () => {};
+		const overlay = el('native-view', {
+			pointerEvents: 'box-none',
+			onPress,
+			style: { borderTopLeftRadius: '16%', borderRadius: 5 },
+		});
+		const root = el('native-view', {}, [overlay]);
+		host.startSurface(1, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+
+		const tag = host.tagOf(overlay)!;
+		const first = Array.from(batches[0]!);
+		// Verify `StylePropId.PointerEvents` (8) received `2` ("box-none"), NOT missing!
+		const findPropVal = (arr: number[], propId: number): number | undefined => {
+			for (let i = 0; i + 3 < arr.length; i++) {
+				if (arr[i] === 8 && arr[i + 1] === tag && arr[i + 2] === propId) return arr[i + 3];
+			}
+			return undefined;
+		};
+		expect(findPropVal(first, 8)).toBe(2); // PointerEvents = box-none (2)
+		expect(findPropVal(first, 15)).toBe(4); // ViewFlags = clickable (4)
+		// Verify `StylePropId.BorderRadiusPercent` (4) was emitted for edge 1 ("16%") instead of clobbering with 0.
+		let sawPctRadius = false;
+		for (let i = 0; i + 4 < first.length; i++) {
+			if (first[i] === 8 && first[i + 1] === tag && first[i + 2] === 4 && first[i + 3] === 1) {
+				sawPctRadius = true;
+			}
+		}
+		expect(sawPctRadius).toBe(true);
+
+		// Toggle pointerEvents -> "none" (1) and remove onPress -> ViewFlags MUST clear to 0!
+		overlay.setProp('pointerEvents', 'none');
+		overlay.setProp('onPress', undefined);
+		overlay.setProp('style', { borderRadius: 5 });
+		host.onInvalidate(overlay, 'props');
+		host.flushAll();
+		const second = Array.from(batches[batches.length - 1]!);
+		expect(findPropVal(second, 8)).toBe(1); // PointerEvents = none (1)
+		expect(findPropVal(second, 15)).toBe(0); // ViewFlags cleared back to 0!
+
+		// Remove pointerEvents -> CMD_UNSET_PROP (9) for StylePropId.PointerEvents (8)!
+		overlay.setProp('pointerEvents', undefined);
+		host.onInvalidate(overlay, 'props');
+		host.flushAll();
+		const third = Array.from(batches[batches.length - 1]!);
+		let sawUnsetPointer = false;
+		for (let i = 0; i + 2 < third.length; i++) {
+			if (third[i] === 9 && third[i + 1] === tag && third[i + 2] === 8) sawUnsetPointer = true;
+		}
+		expect(sawUnsetPointer).toBe(true);
+
+		host.stopSurface(1);
+	});
+
+	test('nativeRasterIcon inherits enclosing HTML color & own style.color into ImageTint, writingDirection sets baseWritingDirection, and handle prototype prevents Svelte proxying', () => {
+		const batches: { cmds: Int32Array; strings: readonly string[] }[] = [];
+		const ctx = createHostContext({
+			transport: {
+				submitBatch(batch) {
+					batches.push({ cmds: Int32Array.from(batch.cmds.subarray(0, batch.cmdCount)), strings: [...batch.strings] });
+					return { status: CoreStatus.Ok };
+				},
+				getBoundingClientRect() {
+					return { x: 0, y: 0, width: 16, height: 16 };
+				},
+			},
+		});
+		const host = new DirectHost(ctx);
+		const iconWithClass = el('native-image', {
+			nativeRasterIcon: true,
+			source: { uri: 'icon://chevron' },
+			style: { color: '#78716c', width: 14, height: 14 },
+		});
+		const iconInherited = el('native-image', {
+			nativeRasterIcon: true,
+			source: { uri: 'icon://close' },
+		});
+		const mkText = (v: string) => {
+			const n = new NativeNode('text');
+			n.setText(v);
+			return n;
+		};
+		const container = el('native-view', { style: { color: '#112233' } }, [iconWithClass, iconInherited]);
+		const rtlText = el('native-text', { style: { writingDirection: 'rtl' } }, [mkText('5.')]);
+		const plainText = el('native-text', {}, [mkText('Hello')]);
+		const root = el('native-view', {}, [container, rtlText, plainText]);
+		host.startSurface(1, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+
+		const cmds = Array.from(batches[0]!.cmds);
+		const findImageTint = (tag: number): number | undefined => {
+			for (let i = 0; i + 4 < cmds.length; i++) {
+				// CMD_SET_PROP (8), tag, ImageTint (82), hasColor (1), argb
+				if (cmds[i] === 8 && cmds[i + 1] === tag && cmds[i + 2] === 82 && cmds[i + 3] === 1) return cmds[i + 4];
+			}
+			return undefined;
+		};
+		expect(findImageTint(host.tagOf(iconWithClass)!)).toBe(0xff78716c | 0);
+		expect(findImageTint(host.tagOf(iconInherited)!)).toBe(0xff112233 | 0);
+
+		// Verify DirectHostHandle prototype is distinct from Object.prototype (Svelte 5 $state must not proxy it).
+		const handle = host.handleForNode(container);
+		expect(Object.getPrototypeOf(handle)).not.toBe(Object.prototype);
+
+		// Verify writingDirection: 'rtl' prepends RLM (`\u200F`) for BiDi while keeping baseWritingDirection=-1
+		// (inherit Yoga layoutDirection — matching RN Android TextLayoutManager.isRTL so `<span dir="ltr">` stays
+		// start-aligned in RTL rows and English paragraphs align cleanly in Arabic threads!).
+		const findTextCmd = (tag: number): { baseDir: number; text: string; weight: number; color: number } | undefined => {
+			for (let i = 0; i + 17 < cmds.length; i++) {
+				// CMD_SET_TEXT_FRAGMENTS (10), tag, align, maxLines, ellipsize, brk, incPad, hyph, fit, minFont, vAlign, baseDir, fragCount,
+				// textIdx, fontSizeBits, color, fontWeight, ...
+				if (cmds[i] === 10 && cmds[i + 1] === tag) {
+					return {
+						baseDir: cmds[i + 11]!,
+						text: batches[0]!.strings[cmds[i + 13]!] ?? '',
+						color: cmds[i + 15]!,
+						weight: cmds[i + 16]!,
+					};
+				}
+			}
+			return undefined;
+		};
+		const rtlInfo = findTextCmd(host.tagOf(rtlText)!);
+		const plainInfo = findTextCmd(host.tagOf(plainText)!);
+		expect(rtlInfo?.baseDir).toBe(-1);
+		expect(rtlInfo?.text).toBe('\u200F5.');
+		expect(plainInfo?.baseDir).toBe(-1);
+		expect(plainInfo?.weight).toBe(0);
+
+		// Verify live Light -> Dark own-style `color` change on a `<Text>` (`propsDirty=true`, `textDirty=false`, `inheritedChanged=false`)
+		// MUST re-emit CMD_SET_TEXT_FRAGMENTS with the updated color (regression guard for Settings Light -> Dark stale text!).
+		plainText.setProp('style', { color: '#e6e1e5' });
+		host.onInvalidate(plainText, 'props');
+		host.flushAll();
+		expect(batches.length).toBeGreaterThanOrEqual(2);
+		const lastBatch = batches[batches.length - 1]!;
+		const lastCmds = Array.from(lastBatch.cmds);
+		let updatedColor: number | undefined;
+		const plainTag = host.tagOf(plainText)!;
+		for (let i = 0; i + 16 < lastCmds.length; i++) {
+			if (lastCmds[i] === 10 && lastCmds[i + 1] === plainTag) {
+				updatedColor = lastCmds[i + 15];
+				break;
+			}
+		}
+		expect(updatedColor).toBe(0xffe6e1e5 | 0);
+
+		// Verify implicit bare-text run tags (`<div>R</div>` inside `<Pressable>`) and ScrollView `scrollContent`
+		// tags resolve via `nodeForTag()` so taps on bare text bubble to parent Pressable, and clean up on stopSurface!
+		const bareTile = el('native-view', {}, [mkText('R')]);
+		const scroller = el('native-scroll', {}, [bareTile]);
+		const root2 = el('native-view', {}, [scroller]);
+		const createdTags: Array<{ tag: number; kind: number }> = [];
+		const ctx2 = createHostContext({
+			transport: {
+				submitBatch(batch) {
+					const c = batch.cmds.subarray(0, batch.cmdCount);
+					// Walk CMD_CREATE_NODE (4): [4, sid, tag, gen, kind]
+					for (let i = 0; i + 4 < c.length; i++) {
+						if (c[i] === 4 && c[i + 1] === 2) createdTags.push({ tag: c[i + 2]!, kind: c[i + 4]! });
+					}
+					return { status: CoreStatus.Ok };
+				},
+				getBoundingClientRect() {
+					return { x: 0, y: 0, width: 32, height: 32 };
+				},
+			},
+		});
+		const host2 = new DirectHost(ctx2);
+		host2.startSurface(2, root2, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+		const implicitRun = createdTags.find((t) => t.kind === Kind.Text);
+		const knownTags = new Set([host2.tagOf(root2), host2.tagOf(scroller), host2.tagOf(bareTile)]);
+		const scrollContent = createdTags.find((t) => t.kind === Kind.View && !knownTags.has(t.tag));
+		expect(implicitRun).toBeDefined();
+		expect(scrollContent).toBeDefined();
+		expect(host2.nodeForTag(implicitRun!.tag)).toBe(bareTile);
+		expect(host2.nodeForTag(scrollContent!.tag)).toBe(scroller);
+
+		host2.stopSurface(2);
+		expect(host2.nodeForTag(implicitRun!.tag)).toBeNull();
+		expect(host2.nodeForTag(scrollContent!.tag)).toBeNull();
+
+		host.stopSurface(1);
 	});
 });
 

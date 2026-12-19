@@ -50,6 +50,7 @@ export const StylePropId = {
   BackgroundColor: 1,
   Opacity: 2,
   BorderRadiusEdge: 3,
+  BorderRadiusPercent: 4,
   BorderColorEdge: 5,
   Transform: 6,
   PointerEvents: 8,
@@ -106,6 +107,7 @@ export const StylePropId = {
   ImageSource: 80,
   ImageResizeMode: 81,
   ImageTint: 82,
+  ImageHeaders: 83,
   ModalProps: 100,
 
   // Yoga layout

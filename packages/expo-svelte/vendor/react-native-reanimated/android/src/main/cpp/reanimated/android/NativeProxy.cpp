@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,12 +27,62 @@ using namespace react;
 
 namespace {
 std::atomic<SynchronousPropsSink> synchronousPropsSink{nullptr};
+
+using DirectUiRuntimeInstaller = void (*)(facebook::jsi::Runtime &);
+using DirectUiRuntimeCallback = void (*)(facebook::jsi::Runtime &, void *);
+
+std::mutex directUiHookMutex;
+DirectUiRuntimeInstaller directUiInstaller = nullptr;
+std::weak_ptr<WorkletRuntime> directUiRuntime;
+std::weak_ptr<UIScheduler> directUiScheduler;
 } // namespace
 
 // expo-svelte patch: the svelte-engine module finds this symbol with dlsym and registers its sink (null unregisters).
 extern "C" __attribute__((visibility("default"), used)) void reanimatedSetSynchronousPropsSink(
     SynchronousPropsSink sink) {
   synchronousPropsSink.store(sink, std::memory_order_release);
+}
+
+// expo-svelte patch: registers a JSI installer for Direct Engine UI-thread worklet globals (`__svelteDirectUIUpdate`,
+// `__svelteDirectUIClear`, `__svelteDirectMeasure`) without creating a compile-time link edge from svelte-engine to
+// libreanimated.so. Runs immediately on the UI runtime when Reanimated is already active, and on `installJSIBindings()`
+// if Reanimated loads later.
+extern "C" __attribute__((visibility("default"), used)) void reanimatedSetDirectUiRuntimeInstaller(
+    DirectUiRuntimeInstaller installer) {
+  std::shared_ptr<WorkletRuntime> rt;
+  std::shared_ptr<UIScheduler> sched;
+  {
+    std::lock_guard<std::mutex> lock(directUiHookMutex);
+    directUiInstaller = installer;
+    rt = directUiRuntime.lock();
+    sched = directUiScheduler.lock();
+  }
+  if (installer != nullptr && rt && sched) {
+    std::weak_ptr<WorkletRuntime> weakRt = rt;
+    worklets::scheduleOnUI(sched, [weakRt, installer]() {
+      if (auto locked = weakRt.lock()) {
+        installer(getJSIRuntimeFromWorkletRuntime(locked));
+      }
+    });
+  }
+}
+
+// expo-svelte patch: runs a synchronous callback on Reanimated's UI worklet runtime when already on the Android UI
+// thread (used by Direct Engine `MountingManager.applyLayout` to trigger entering/layout worklets with 0-frame lag).
+extern "C" __attribute__((visibility("default"), used)) bool reanimatedRunOnDirectUiRuntime(
+    DirectUiRuntimeCallback callback,
+    void *userData) {
+  if (callback == nullptr) return false;
+  std::shared_ptr<WorkletRuntime> rt;
+  std::shared_ptr<UIScheduler> sched;
+  {
+    std::lock_guard<std::mutex> lock(directUiHookMutex);
+    rt = directUiRuntime.lock();
+    sched = directUiScheduler.lock();
+  }
+  if (!rt || !sched || !worklets::isOnUIThread(sched)) return false;
+  callback(getJSIRuntimeFromWorkletRuntime(rt), userData);
+  return true;
 }
 
 NativeProxy::NativeProxy(
@@ -50,6 +101,7 @@ NativeProxy::NativeProxy(
           }),
       rnRuntime_(rnRuntime),
       uiRuntime_(uiRuntime),
+      uiScheduler_(uiScheduler),
       reanimatedModuleProxy_(std::make_shared<ReanimatedModuleProxy>(
           uiRuntime,
           uiScheduler,
@@ -137,6 +189,16 @@ void NativeProxy::installJSIBindings() {
   jsi::Runtime &rnRuntime = *rnRuntime_;
   auto &uiRuntime = getJSIRuntimeFromWorkletRuntime(uiRuntime_);
   RNRuntimeDecorator::decorate(rnRuntime, uiRuntime, reanimatedModuleProxy_);
+  DirectUiRuntimeInstaller installer = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(directUiHookMutex);
+    directUiRuntime = uiRuntime_;
+    directUiScheduler = uiScheduler_;
+    installer = directUiInstaller;
+  }
+  if (installer != nullptr) {
+    installer(uiRuntime);
+  }
 }
 
 bool NativeProxy::isAnyHandlerWaitingForEvent(const std::string &eventName, const int emitterReactTag) {
@@ -522,7 +584,13 @@ std::shared_ptr<css::CSSPlatformTransitionBackend> NativeProxy::makePlatformTran
 }
 
 void NativeProxy::invalidateCpp() {
+  {
+    std::lock_guard<std::mutex> lock(directUiHookMutex);
+    directUiRuntime.reset();
+    directUiScheduler.reset();
+  }
   uiRuntime_.reset();
+  uiScheduler_.reset();
   // cleanup all animated sensors here, since the next line resets
   // the pointer and it will be too late after it
   reanimatedModuleProxy_->cleanupSensors();

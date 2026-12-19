@@ -372,6 +372,7 @@ object Props {
       view.outlineProvider = ViewOutlineProvider.BACKGROUND
     }
 
+    st.basePointer = p.pointer
     st.pointer = p.pointer
     val slop = p.hitSlop
     if (slop == null) {
@@ -380,7 +381,10 @@ object Props {
       val dst = st.hitSlop ?: FloatArray(4).also { st.hitSlop = it }
       slop.copyInto(dst)
     }
+    st.baseZIndex = p.zIndex
+    st.baseElevation = p.elevation
     setStacking(view, st, p.zIndex, p.elevation)
+    st.baseViewFlags = p.viewFlags
     if (st.viewFlags != p.viewFlags) {
       st.viewFlags = p.viewFlags
       val offscreen = p.viewFlags and VIEW_FLAG_OFFSCREEN_ALPHA != 0
@@ -399,6 +403,7 @@ object Props {
     A11y.apply(view, st, p)
     if (p.style.filters != null || st.appliedFilters != null) FilterStyle.apply(view, st, p.style.filters)
     if (st.interactive != null) InteractiveVisual.onBaseCommon(view, st, p)
+    st.reanimated?.reapply(view, st)
   }
 
   /**

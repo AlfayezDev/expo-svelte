@@ -28,6 +28,7 @@ import { mark } from "../boot-marks.ts";
 import { makeMutable, startMapper, stopMapper, type SharedValue } from "#vendor/react-native-reanimated";
 import { makeShareable } from "#vendor/react-native-worklets";
 import { CSSManager, filterCSSAndStyleProperties, getInlineStyle, hasInlineStyles, initialUpdaterRun, InlinePropManager, isAnimated, LayoutAnimationType, makeViewDescriptorsSet, markNodeAsRemovable, maybeBuild, processColorsInProps, shallowEqual, updateLayoutAnimations, updateProps, validateAnimatedStyles, type ViewDescriptorsSet } from "./reanimated-internals.js";
+import { cleanupDirectNodeAnimations, isDirectEngineTag, registerDirectLayoutAnim, startDirectInlineProps, updateDirectCss } from "../fabric-bridge/direct-css-anim.ts";
 
 /** What the host keeps per element that the animation layer reads: its tag, Fabric component name and current shadow node handle. */
 export type AnimationTarget = {
@@ -41,6 +42,8 @@ export type AnimationTarget = {
    * bare target) nothing is declared.
    */
   declares?: (key: string) => boolean;
+  /** Optional Direct Engine native hook for `entering`/`layout` worklet flags (bit 0 = entering, bit 1 = layout). */
+  setDirectLayoutAnim?: (tag: number, flags: number) => void;
 };
 type Values = Record<string, unknown>;
 type Updater = (() => Values) & { __closure?: Values };
@@ -70,6 +73,8 @@ type Record_ = {
   /** The runtime of `animatedProps`; null without it. */
   props: StyleRuntime | null;
   inline: InlinePropManager | null;
+  directInlineStop: (() => void) | null;
+  directAttached: boolean;
   cssManager: CSSManager | null;
   /** `nativeID` of the entering config (Reanimated reads it off the inserted view); null without `entering`. */
   enteringId: number | null;
@@ -186,6 +191,19 @@ function runAnimations(animation: any, timestamp: number, key: number | string, 
   return true;
 }
 
+function dispatchStyleUpdates(viewDescriptors: SharedValue<any>, updates: any, isAnimatedProps?: boolean): void {
+  "worklet";
+  const list = viewDescriptors.value;
+  if (list && list.length > 0 && ((list[0].tag & 0x60000000) === 0x40000000)) {
+    const fn = (globalThis as any).__svelteDirectUIUpdate;
+    if (fn) {
+      for (let i = 0; i < list.length; i++) fn(list[i].tag, updates, isAnimatedProps === true);
+    }
+    return;
+  }
+  updateProps(viewDescriptors, updates, isAnimatedProps === true);
+}
+
 function styleUpdater(viewDescriptors: SharedValue<any>, updater: Updater, state: any, animationsActive: SharedValue<boolean>, forceUpdate?: boolean, isAnimatedProps?: boolean): void {
   "worklet";
   const animations = state.animations ?? {};
@@ -236,7 +254,7 @@ function styleUpdater(viewDescriptors: SharedValue<any>, updater: Updater, state
           allFinished = false;
         }
       }
-      if (updates) updateProps(viewDescriptors, updates, isAnimatedProps === true);
+      if (updates) dispatchStyleUpdates(viewDescriptors, updates, isAnimatedProps === true);
       if (!allFinished) requestAnimationFrame(frame);
       else state.isAnimationRunning = false;
     };
@@ -246,11 +264,11 @@ function styleUpdater(viewDescriptors: SharedValue<any>, updater: Updater, state
       state.isAnimationRunning = true;
       frame(frameTimestamp as number);
     }
-    if (hasNonAnimatedValues) updateProps(viewDescriptors, nonAnimatedNewValues, isAnimatedProps === true);
+    if (hasNonAnimatedValues) dispatchStyleUpdates(viewDescriptors, nonAnimatedNewValues, isAnimatedProps === true);
   } else {
     state.isAnimationCancelled = true;
     state.animations = [];
-    if (!shallowEqual(oldValues, newValues) || forceUpdate) updateProps(viewDescriptors, newValues, isAnimatedProps === true);
+    if (!shallowEqual(oldValues, newValues) || forceUpdate) dispatchStyleUpdates(viewDescriptors, newValues, isAnimatedProps === true);
   }
   state.last = newValues;
 }
@@ -309,12 +327,17 @@ export function animationProps(node: object, target: AnimationTarget, props: Rec
   if (!record && updaters.length === 0 && propUpdaters.length === 0 && !cssTop && !cssInStyle && !inline && !layoutAnimated) return props;
 
   if (!record) {
-    record = { target, first: true, wrapper: null, wantsStyle: false, wantsProps: false, wantsInline: false, css: null, cssChanged: false, rawStyle: undefined, style: null, props: null, inline: null, cssManager: null, enteringId: null, layoutProps: {}, layoutRegistered: {} };
+    record = { target, first: true, wrapper: null, wantsStyle: false, wantsProps: false, wantsInline: false, css: null, cssChanged: false, rawStyle: undefined, style: null, props: null, inline: null, directInlineStop: null, directAttached: false, cssManager: null, enteringId: null, layoutProps: {}, layoutRegistered: {} };
     records.set(node, record);
     if (props.entering !== undefined) {
-      // Before the commit that inserts the view, like the constructor in AnimatedComponent.
-      record.enteringId = nextEnteringId++;
-      updateLayoutAnimations(record.enteringId, LayoutAnimationType.ENTERING, maybeBuild(props.entering) as never);
+      if (isDirectEngineTag(target.tag)) {
+        // Direct Engine: register entering worklet & native flag BEFORE `submitBatch` commits the view!
+        registerDirectLayoutAnim(target.tag, "entering", maybeBuild(props.entering), target.setDirectLayoutAnim);
+      } else {
+        // Before the commit that inserts the view, like the constructor in AnimatedComponent.
+        record.enteringId = nextEnteringId++;
+        updateLayoutAnimations(record.enteringId, LayoutAnimationType.ENTERING, maybeBuild(props.entering) as never);
+      }
     }
   }
   record.layoutProps = { exiting: props.exiting, layout: props.layout };
@@ -392,9 +415,43 @@ export function commitAnimations(): number {
  */
 export function attachAnimation(node: object): void {
   const record = records.get(node);
-  const wrapper = record?.target.node;
-  if (!record || !wrapper) return;
+  if (!record) return;
   const { tag, viewName } = record.target;
+  const direct = isDirectEngineTag(tag);
+  const wrapper = record.target.node;
+  if (!direct && !wrapper) return;
+
+  if (direct) {
+    // Direct Engine path: 0 Fabric ShadowNodes; drive UI-thread worklets via `__svelteDirectUIUpdate` + `direct-css-anim.ts`.
+    const nextLayout = record.layoutProps.layout;
+    if (nextLayout !== record.layoutRegistered.layout) {
+      registerDirectLayoutAnim(
+        tag,
+        "layout",
+        nextLayout === undefined ? undefined : maybeBuild(nextLayout),
+        record.target.setDirectLayoutAnim,
+      );
+      record.layoutRegistered.layout = nextLayout;
+    }
+    const moved = !record.directAttached;
+    record.directAttached = true;
+    if (record.style) record.style = syncRuntime(record.style, record.wantsStyle, moved, tag, null);
+    if (record.props) record.props = syncRuntime(record.props, record.wantsProps, moved, tag, null);
+    if (record.wantsInline) {
+      record.directInlineStop?.();
+      record.directInlineStop = startDirectInlineProps(tag, record.rawStyle);
+    } else if (record.directInlineStop) {
+      record.directInlineStop();
+      record.directInlineStop = null;
+    }
+    if (record.cssChanged || (record.first && record.css !== null)) {
+      updateDirectCss(tag, record.css);
+      record.cssChanged = false;
+    }
+    record.first = false;
+    return;
+  }
+
   syncLayoutConfigs(record, tag);
   const moved = record.wrapper !== wrapper;
   record.wrapper = wrapper;
@@ -424,7 +481,7 @@ export function attachAnimation(node: object): void {
  * Attaches one updater runtime (`animatedStyle` or `animatedProps`) to the node's shadow node: the descriptor re-pointed at a clone,
  * the mapper started again when the updaters changed. Returns the runtime, or null when the node no longer wants it (stopped).
  */
-function syncRuntime(runtime: StyleRuntime, wanted: boolean, moved: boolean, tag: number, wrapper: object): StyleRuntime | null {
+function syncRuntime(runtime: StyleRuntime, wanted: boolean, moved: boolean, tag: number, wrapper: object | null): StyleRuntime | null {
   if (!wanted) {
     stopStyle(runtime, tag);
     return null;
@@ -520,9 +577,15 @@ export function detachAnimation(node: object): void {
   const { tag } = record.target;
   if (record.style) stopStyle(record.style, tag);
   if (record.props) stopStyle(record.props, tag);
+  record.directInlineStop?.();
+  record.directInlineStop = null;
   record.inline?.detachInlineProps();
   record.cssManager?.unmountCleanup();
-  if (record.wrapper) markRemovable(record.wrapper);
+  if (isDirectEngineTag(tag)) {
+    cleanupDirectNodeAnimations(tag, record.target.setDirectLayoutAnim);
+  } else if (record.wrapper) {
+    markRemovable(record.wrapper);
+  }
 }
 
 /** Detaches every animated node for which `live` is false; the host calls it after commits that removed children. */

@@ -14,6 +14,7 @@ import {
   type DirectCommitResult,
   type DirectEngineTransport,
   type DirectHostContext,
+  type DirectHostHooks,
   type DirectRect,
   type DirectResolvedAsset,
 } from "./host-context.ts";
@@ -43,6 +44,7 @@ export interface JsiDirectTransportHooks {
   readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
   readonly onFirstCommit?: (surfaceId: number) => void;
   readonly onError?: (error: unknown) => void;
+  readonly hooks?: DirectHostHooks;
 }
 
 /** Returns the native Direct Engine JSI binding if installed by `SvelteEngineModule`, else `null`. */
@@ -97,6 +99,7 @@ export function createDefaultDirectHostContext(
     foreignAdapter,
     resolveAssetSource: hooks.resolveAssetSource,
     onError: hooks.onError,
+    hooks: hooks.hooks,
     allocator: new SlotAllocator(),
   };
 }

@@ -23,11 +23,13 @@ export interface ForeignSlotBinding {
 }
 export interface ForeignSlotAdapter {
     /** Mounts or updates a cohesive foreign subtree island inside the Direct Engine's `EngineSlot` (`slotTag`). */
-    mountSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, surfaceId: number): ForeignSlotBinding;
+    mountSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, surfaceId: number, node?: unknown): ForeignSlotBinding;
     /** Updates props or children on an existing foreign slot island. */
-    updateSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>): void;
+    updateSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, node?: unknown): void;
     /** Synchronizes the Yoga-computed `EngineSlot` pixel/dp frame into the foreign surface island. */
     resizeSlot(slotTag: number, frame: ForeignSlotFrame): void;
+    /** Optional end-of-flush batch commit so multiple foreign mounts/updates/resizes commit in one Fabric `completeRoot`. */
+    flushForeign?(surfaceId: number): void;
     /** Optional intrinsic measure callback for auto-sized foreign leaves (SVG, Lottie, ExpoImage, JBAnimatedText). */
     measureLeaf?(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, maxWidthDp: number, maxHeightDp: number): ForeignMeasureResult | null;
     /** Tears down the foreign surface island cleanly when the `EngineSlot` is unmounted or `stopSurface` runs. */

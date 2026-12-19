@@ -91,7 +91,7 @@ export const BULK_ANIMATED_NODES = 8;
 function announceReanimated(): void {
   if (reanimatedAnnounced) return;
   reanimatedAnnounced = true;
-  if (!engineInstalled || reanimatedAtInstall) return;
+  if (!engineInstalled || (reanimatedAtInstall && directRuntime === null)) return;
   // Called from the load's own listeners: a throw of the engine's must not fail the `require` that came first (the animation that asked for Reanimated gets it either way).
   try {
     engineModule?.reanimatedLoaded?.();
@@ -142,7 +142,7 @@ import renderer, { InstantAnimation, NativeNode, resolveSourceObject, setAnimati
 import { applyInlineStyle, effectiveStyle, parseOrigin, transformOps, transformRect, type Rect } from "./dom-style.ts";
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
-import { maybeInstallDirectRuntime, type DirectEngineModuleLike, type DirectRuntimeController } from "../fabric-bridge/direct-runtime.ts";
+import { FabricForeignSlotAdapter, createFabricIslandDriver, maybeInstallDirectRuntime, type DirectEngineModuleLike, type DirectRuntimeController, type ForeignEngineBridgeModule } from "../fabric-bridge/index.ts";
 
 type FabricNode = object;
 type Binding = {
@@ -2952,8 +2952,16 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
     reanimatedAtInstall = typeof (globalThis as { __reanimatedModuleProxy?: unknown }).__reanimatedModuleProxy !== "undefined";
     engineInstalled = engine ? engine.install(reanimatedAtInstall) : false;
     engineModule = engine as typeof engineModule;
+    const islandDriver = binding
+      ? createFabricIslandDriver(engineModule as ForeignEngineBridgeModule | null, announceReanimated)
+      : null;
+    const directForeignAdapter = islandDriver ? new FabricForeignSlotAdapter(islandDriver) : null;
     directRuntime = (engineInstalled || hasDirectGlobal)
-      ? maybeInstallDirectRuntime(engineModule as DirectEngineModuleLike | null, { resolveAssetSource })
+      ? maybeInstallDirectRuntime(engineModule as DirectEngineModuleLike | null, {
+          foreignAdapter: directForeignAdapter,
+          resolveAssetSource,
+          onReanimatedLoaded: announceReanimated,
+        })
       : null;
     setEngineAnimatorHost(engineInstalled ? engineModule : null);
     setMountBooster(engineInstalled && engineModule?.boostMount ? () => { engineModule?.boostMount?.(); } : null);
@@ -3042,6 +3050,7 @@ export function flushHostNode(node: NativeNode): void {
  * Used by `expo-svelte/react` to satisfy React `ref` (`getPublicInstance`) with the same deferred-until-committed handle as Svelte refs.
  */
 export function hostHandleFor(node: NativeNode): HostHandle {
+  if (directRuntime) return directRuntime.host.handleForNode(node) as unknown as HostHandle;
   const existing = stateOf(node);
   if (existing) return handleFor(existing, node);
   const entry = viewNames[node.name];

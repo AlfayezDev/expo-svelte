@@ -63,4 +63,4 @@ export declare class DirectStyleAtomPool {
     /** Exports the binary upload payload for `DirectEngineTransport.loadStyleAtomPool(...)`. */
     toUploadPayload(): DirectAtomPoolPayload;
 }
-export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool): void;
+export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool, currentColorArgb?: number): void;

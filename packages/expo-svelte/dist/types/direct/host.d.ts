@@ -16,9 +16,11 @@ export interface DirectHostHandle {
     readonly node: NativeNode;
     measure(cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
     measureInWindow(cb: (x: number, y: number, w: number, h: number) => void): void;
+    measureLayout(relativeTo: unknown, onSuccess: (x: number, y: number, w: number, h: number) => void, onFail?: () => void): void;
     getBoundingClientRect(): DirectRect;
     unstable_getBoundingClientRect(): DirectRect;
     dispatchCommand(name: string, args?: readonly unknown[]): void;
+    position(): number[];
     scrollTo(options?: {
         x?: number;
         y?: number;
@@ -29,6 +31,8 @@ export interface DirectHostHandle {
     }): void;
     focus(): void;
     blur(): void;
+    isFocused(): boolean;
+    setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
 }
 export type DirectResizeListener = (rect: DirectRect) => void;
@@ -39,7 +43,7 @@ export interface DirectSurfaceConfig {
     fontScale: number;
     rtl: boolean;
 }
-/** Resolves CSS multi-font fallback stack (`"Inter, NotoSansArabic, sans-serif"`) for a fragment's text script. */
+/** Resolves CSS multi-font fallback stack (`"Inter, ReadexPro, sans-serif"`) for a fragment's text script. */
 export declare function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined;
 /**
  * Pure-Svelte Direct Engine Host (`DirectHost`).
@@ -54,7 +58,12 @@ export declare class DirectHost {
     private readonly surfaceByRoot;
     private singleSurface;
     private readonly nodeMap;
+    private readonly earlyHandles;
+    private readonly earlyRefRaw;
+    private readonly earlyRefFn;
+    private readonly pendingRefOps;
     private readonly recordByTag;
+    private readonly implicitParentByTag;
     private readonly resizeListeners;
     private readonly resizeNodes;
     private readonly layoutNodes;
@@ -70,6 +79,8 @@ export declare class DirectHost {
     get currentColorScheme(): "light" | "dark";
     /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
     syncAtomPool(): void;
+    /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */
+    setDirection(rtl: boolean): void;
     /** Reactive dark-mode ink refresh (`F_INK_RUNS`): marks all default-ink nodes dirty across all surfaces. */
     setColorScheme(scheme: "light" | "dark"): void;
     /** Starts a new Direct Engine surface rooted at `rootNode` (`0` Fabric calls, single batched commit). */
@@ -102,11 +113,15 @@ export declare class DirectHost {
     measurePressRegion(node: NativeNode, cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
     /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
     tagOf(node: NativeNode): number | null;
-    /** Resolves a live Direct tag back to its Svelte `NativeNode`, or `null` if unmounted. */
+    /** Resolves a live Direct tag (including implicit bare-text runs & scroll content wrappers) back to its Svelte `NativeNode`. */
     nodeForTag(tag: number): NativeNode | null;
     /** Returns true while `node` is attached under an active Direct surface root. */
     isLiveNode(node: NativeNode): boolean;
-    /** Updates a Modal's detached Yoga root size in dp (sent from Android `EngineModal` via Direct event). */
+    /** Returns a `DirectHostHandle` for a `NativeNode` (creating a deferred handle if not yet flushed). */
+    handleForNode(node: NativeNode): DirectHostHandle;
+    /** Delivers a deferred `DirectHostHandle` immediately when `ref` is assigned before the first flush (`onMount`). */
+    deliverEarlyRef(node: NativeNode): void;
+    /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
     setModalSize(tag: number, widthDp: number, heightDp: number): void;
     /** Flushes all dirty surfaces synchronously. */
     flushAll(): void;
@@ -128,6 +143,7 @@ export declare class DirectHost {
     private buildParagraphSpec;
     private collectTextFragments;
     private encodeCommonAndKindProps;
+    private getOrCreateEarlyHandle;
     private handleFor;
     private notifyLayoutHandlers;
     private notifyResizeObservers;

@@ -46,6 +46,7 @@ export declare const StylePropId: {
     readonly BackgroundColor: 1;
     readonly Opacity: 2;
     readonly BorderRadiusEdge: 3;
+    readonly BorderRadiusPercent: 4;
     readonly BorderColorEdge: 5;
     readonly Transform: 6;
     readonly PointerEvents: 8;
@@ -98,6 +99,7 @@ export declare const StylePropId: {
     readonly ImageSource: 80;
     readonly ImageResizeMode: 81;
     readonly ImageTint: 82;
+    readonly ImageHeaders: 83;
     readonly ModalProps: 100;
     readonly Width: 1000;
     readonly Height: 1001;

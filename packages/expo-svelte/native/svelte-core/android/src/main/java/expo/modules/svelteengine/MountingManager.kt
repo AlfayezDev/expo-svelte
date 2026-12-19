@@ -16,6 +16,7 @@ import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
+import expo.modules.svelteengine.views.DirectReanimatedState
 import expo.modules.svelteengine.views.EngineForeign
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineHeader
@@ -41,6 +42,7 @@ import expo.modules.svelteengine.views.EngineView
 import expo.modules.svelteengine.views.InputWarmup
 import expo.modules.svelteengine.views.Frames
 import expo.modules.svelteengine.views.ViewPool
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.roundToInt
 
@@ -362,6 +364,98 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val earlyAnimated = SparseArray<com.facebook.react.bridge.ReadableMap>(4)
   private val earlyAt = SparseArray<Long>(4)
 
+  /** Direct Engine UI-thread Reanimated paint updates that arrived before `OP_CREATE` reached the main thread. */
+  private class EarlyDirectReanimated(val state: DirectReanimatedState, var at: Long)
+  private val earlyDirectReanimated = SparseArray<EarlyDirectReanimated>(8)
+  /** Registered Direct Engine layout animation flags per tag (bit 0 = entering, bit 1 = layout). Thread-safe for synchronous JS pre-commit registration. */
+  private val directLayoutAnimFlags = ConcurrentHashMap<Int, Int>(16)
+
+  /** Synchronous UI-thread paint/view update from Reanimated worklets (`__svelteDirectUIUpdate`). Main thread only. */
+  @DoNotStrip
+  @Suppress("unused")
+  fun applyDirectReanimatedPaint(tag: Int, mask: Int, floats: FloatArray, ints: IntArray) {
+    val view = getView(tag)
+    if (view == null) {
+      if (deletedIndex(tag) >= 0) {
+        lateWrites++
+        return
+      }
+      val existing = earlyDirectReanimated.get(tag)
+      if (existing != null) {
+        existing.state.merge(mask, floats, ints)
+        existing.at = SystemClock.uptimeMillis()
+      } else if (earlyDirectReanimated.size() < MAX_EARLY_ANIMATED) {
+        val st = DirectReanimatedState()
+        st.merge(mask, floats, ints)
+        earlyDirectReanimated.put(tag, EarlyDirectReanimated(st, SystemClock.uptimeMillis()))
+      }
+      return
+    }
+    val node = (view as? EngineNode)?.node ?: return
+    val rs = node.reanimated ?: DirectReanimatedState().also { node.reanimated = it }
+    rs.merge(mask, floats, ints)
+    rs.applyMask(view, node, mask)
+  }
+
+  /** Clears UI-thread Reanimated overrides and restores committed base props (`__svelteDirectUIClear`). Main thread only. */
+  @DoNotStrip
+  @Suppress("unused")
+  fun clearDirectReanimated(tag: Int) {
+    earlyDirectReanimated.remove(tag)
+    val view = getView(tag) ?: return
+    val node = (view as? EngineNode)?.node ?: return
+    val rs = node.reanimated ?: return
+    node.reanimated = null
+    rs.restore(view, node)
+  }
+
+  /** Applies synchronous Yoga layout frames emitted by UI-thread Reanimated layout animations (`__svelteDirectUIUpdate`). Main thread only. */
+  @DoNotStrip
+  @Suppress("unused")
+  fun applyDirectLayoutFrames(ops: IntArray, count: Int) {
+    var i = 0
+    while (i + 10 <= count) {
+      val tag = ops[i]
+      applyLayout(getView(tag), ops, i + 1, suppressLayoutAnim = true)
+      i += 10
+    }
+    if (dirtyTexts.isNotEmpty()) {
+      for (k in 0 until dirtyTexts.size) dirtyTexts[k].rebuild()
+      dirtyTexts.clear()
+    }
+  }
+
+  /** Synchronous UI-thread view measurement (`__svelteDirectMeasure`) returning `[x, y, w, h, pageX, pageY]` in dp. */
+  @DoNotStrip
+  @Suppress("unused")
+  fun measureDirectView(tag: Int): FloatArray? {
+    val view = getView(tag) ?: return null
+    val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
+    val loc = IntArray(2)
+    view.getLocationInWindow(loc)
+    val node = (view as? EngineNode)?.node
+    val x = (node?.l ?: view.left) / d
+    val y = (node?.t ?: view.top) / d
+    val w = (if (node != null && node.hasFrame) node.w else view.width) / d
+    val h = (if (node != null && node.hasFrame) node.h else view.height) / d
+    return floatArrayOf(x, y, w, h, loc[0] / d, loc[1] / d)
+  }
+
+  /** Registers or clears Direct Engine entering/layout animation flags (bit 0 = entering, bit 1 = layout). Thread-safe, takes effect immediately before `submitBatch`. */
+  fun setDirectLayoutAnim(tag: Int, flags: Int) {
+    if (flags == 0) directLayoutAnimFlags.remove(tag)
+    else directLayoutAnimFlags[tag] = flags
+  }
+
+  private fun replayEarlyDirectReanimated(tag: Int, view: View) {
+    val early = earlyDirectReanimated.get(tag) ?: return
+    earlyDirectReanimated.remove(tag)
+    val node = (view as? EngineNode)?.node ?: return
+    node.reanimated = early.state
+    early.state.reapply(view, node)
+    replayedWrites++
+  }
+
   /**
    * Reanimated's UI-thread prop write (via SvelteEngineHook). A mapper or CSS animation also outlives its node for a few
    * frames, so a write for a tag deleted a moment ago is expected and dropped silently; falling through to React Native's
@@ -399,6 +493,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   /** Drops the waiting writes whose view never came; the first few are reported, they point at a real mismatch. */
   private fun expireEarlyAnimated() {
+    if (earlyDirectReanimated.size() > 0) {
+      val now = SystemClock.uptimeMillis()
+      for (i in earlyDirectReanimated.size() - 1 downTo 0) {
+        if (now - earlyDirectReanimated.valueAt(i).at >= EARLY_ANIMATED_MS) {
+          earlyDirectReanimated.removeAt(i)
+          expiredWrites++
+        }
+      }
+    }
     if (earlyAnimated.size() == 0) return
     val now = SystemClock.uptimeMillis()
     for (i in earlyAnimated.size() - 1 downTo 0) {
@@ -657,7 +760,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               root.forgetPress(view)
               scrollDrive.viewDeleted(tag)
               animator.viewDeleted(tag)
+              earlyDirectReanimated.remove(tag)
+              directLayoutAnimFlags.remove(tag)
               (view as? EngineNode)?.node?.interactive = null
+              (view as? EngineNode)?.node?.reanimated = null
               viewsDeleted++
               deletedTags[deletedNext] = tag
               deletedAt[deletedNext] = SystemClock.uptimeMillis()
@@ -907,6 +1013,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     putView(tag, view)
     applyProps(view, kind, p, true)
     if (earlyAnimated.size() > 0) replayEarlyAnimated(tag, view)
+    if (earlyDirectReanimated.size() > 0) replayEarlyDirectReanimated(tag, view)
     keyboard.viewCreated(tag)
     scrollDrive.viewCreated(tag)
     if (view is EngineForeign) foreign.created(tag, view)
@@ -952,7 +1059,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
   }
 
-  private fun applyLayout(view: View?, ops: IntArray, at: Int) {
+  private fun applyLayout(view: View?, ops: IntArray, at: Int, suppressLayoutAnim: Boolean = false) {
     if (view == null) return
     val node = (view as EngineNode).node
     val hadFrame = node.hasFrame
@@ -992,6 +1099,30 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (parent is EngineView || parent is EngineRoot) Frames.place(view) else parent?.requestLayout()
     // Single-commit native FLIP: if armed and this attached view moved or resized, start the inverse transform now.
     if (hadFrame) animator.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
+    // Direct Engine entering/layout worklets (`BoardCell`, `AttachmentTile`, `LinearTransition`).
+    if (!suppressLayoutAnim && DirectHandle.isDirectTag(node.tag)) {
+      val lflags = directLayoutAnimFlags[node.tag] ?: 0
+      if (lflags != 0) {
+        val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
+        val winW = root.width / d
+        val winH = root.height / d
+        if (!hadFrame && (lflags and 1) != 0) {
+          native?.dispatchDirectLayoutAnim(
+            node.tag, true,
+            0f, 0f, 0f, 0f,
+            node.l / d, node.t / d, node.w / d, node.h / d,
+            winW, winH,
+          )
+        } else if (hadFrame && (lflags and 2) != 0 && (oldL != node.l || oldT != node.t || oldW != node.w || oldH != node.h)) {
+          native?.dispatchDirectLayoutAnim(
+            node.tag, false,
+            oldL / d, oldT / d, oldW / d, oldH / d,
+            node.l / d, node.t / d, node.w / d, node.h / d,
+            winW, winH,
+          )
+        }
+      }
+    }
     // A toolbar item puts its snippet icon where the icon would be, not at Yoga's frame.
     if (parent is EngineToolbarItem) parent.placeSnippet()
   }

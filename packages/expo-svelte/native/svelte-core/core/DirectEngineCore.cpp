@@ -6,6 +6,7 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <type_traits>
 
 namespace expo::sveltecore {
 
@@ -60,6 +61,82 @@ inline YGGutter gutterFromCode(int32_t code) noexcept {
     case 0: return YGGutterColumn;
     case 1: return YGGutterRow;
     default: return YGGutterAll;
+  }
+}
+
+// Explicit wire-code -> Yoga enum mappers (immune to Yoga 2.x vs 3.x enum ordinal shifts such as YGJustifyAuto=0).
+inline YGFlexDirection flexDirFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGFlexDirectionColumnReverse;
+    case 2: return YGFlexDirectionRow;
+    case 3: return YGFlexDirectionRowReverse;
+    default: return YGFlexDirectionColumn;
+  }
+}
+
+inline YGJustify justifyFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGJustifyCenter;
+    case 2: return YGJustifyFlexEnd;
+    case 3: return YGJustifySpaceBetween;
+    case 4: return YGJustifySpaceAround;
+    case 5: return YGJustifySpaceEvenly;
+    default: return YGJustifyFlexStart;
+  }
+}
+
+inline YGAlign alignFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 0: return YGAlignAuto;
+    case 1: return YGAlignFlexStart;
+    case 2: return YGAlignCenter;
+    case 3: return YGAlignFlexEnd;
+    case 4: return YGAlignStretch;
+    case 5: return YGAlignBaseline;
+    case 6: return YGAlignSpaceBetween;
+    case 7: return YGAlignSpaceAround;
+    case 8: return YGAlignSpaceEvenly;
+    default: return YGAlignAuto;
+  }
+}
+
+inline YGWrap wrapFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGWrapWrap;
+    case 2: return YGWrapWrapReverse;
+    default: return YGWrapNoWrap;
+  }
+}
+
+inline YGPositionType positionTypeFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 0: return YGPositionTypeStatic;
+    case 2: return YGPositionTypeAbsolute;
+    default: return YGPositionTypeRelative;
+  }
+}
+
+inline YGDisplay displayFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGDisplayNone;
+    case 2: return YGDisplayContents;
+    default: return YGDisplayFlex;
+  }
+}
+
+inline YGOverflow overflowFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGOverflowHidden;
+    case 2: return YGOverflowScroll;
+    default: return YGOverflowVisible;
+  }
+}
+
+inline YGDirection directionFromCode(int32_t code) noexcept {
+  switch (code) {
+    case 1: return YGDirectionLTR;
+    case 2: return YGDirectionRTL;
+    default: return YGDirectionInherit;
   }
 }
 
@@ -123,23 +200,37 @@ inline void resolveBorderWidths(const NodeProps &p, bool rtl, float out[4]) noex
   out[3] = p.borderB.value_or(p.borderAll.value_or(0.f));
 }
 
-inline void resolveBorderRadii(const NodeProps &p, bool rtl, float out[4]) noexcept {
-  auto tl = p.radiusTL;
-  auto tr = p.radiusTR;
-  auto br = p.radiusBR;
-  auto bl = p.radiusBL;
-  auto ts = p.radiusTS;
-  auto te = p.radiusTE;
-  auto bs = p.radiusBS;
-  auto be = p.radiusBE;
+inline void resolveBorderRadii(
+    const NodeProps &p,
+    bool rtl,
+    float widthDp,
+    float heightDp,
+    float out[4]) noexcept {
+  const float pctRef = (widthDp > 0.f && heightDp > 0.f)
+      ? std::min(widthDp, heightDp)
+      : (widthDp > 0.f ? widthDp : (heightDp > 0.f ? heightDp : 0.f));
+  auto eval = [&](const std::optional<float> &opt, uint32_t bit) -> std::optional<float> {
+    if (!opt.has_value()) return std::nullopt;
+    const float v = *opt;
+    return (p.radiusPercentMask & (1u << bit)) ? (v * 0.01f * pctRef) : v;
+  };
+  const float allDp = (p.radiusPercentMask & 1u) ? (p.radiusAll * 0.01f * pctRef) : p.radiusAll;
+  auto tl = eval(p.radiusTL, 1);
+  auto tr = eval(p.radiusTR, 2);
+  auto br = eval(p.radiusBR, 3);
+  auto bl = eval(p.radiusBL, 4);
+  auto ts = eval(p.radiusTS, 5);
+  auto te = eval(p.radiusTE, 6);
+  auto bs = eval(p.radiusBS, 7);
+  auto be = eval(p.radiusBE, 8);
   if (rtl) {
     expo::svelteengine::stylewire::turnLeftAndRight(tl, tr, ts, te);
     expo::svelteengine::stylewire::turnLeftAndRight(bl, br, bs, be);
   }
-  out[0] = (rtl ? te : ts).value_or(tl.value_or(p.radiusAll));
-  out[1] = (rtl ? ts : te).value_or(tr.value_or(p.radiusAll));
-  out[2] = (rtl ? bs : be).value_or(br.value_or(p.radiusAll));
-  out[3] = (rtl ? be : bs).value_or(bl.value_or(p.radiusAll));
+  out[0] = (rtl ? te : ts).value_or(tl.value_or(allDp));
+  out[1] = (rtl ? ts : te).value_or(tr.value_or(allDp));
+  out[2] = (rtl ? bs : be).value_or(br.value_or(allDp));
+  out[3] = (rtl ? be : bs).value_or(bl.value_or(allDp));
 }
 
 inline expo::svelteengine::stylewire::Sides resolveBorderSides(const NodeProps &p, bool rtl) noexcept {
@@ -281,6 +372,7 @@ void DirectEngineCore::ensureParallelCapacity(uint32_t cap) {
   measureCtx_.resize(cap);
   props_.resize(cap);
   aux_.resize(cap);
+  animatedLayoutOverrides_.resize(cap);
   std::lock_guard<std::mutex> lock(scrollMutex_);
   scrollOffsetX_.resize(cap, 0.f);
   scrollOffsetY_.resize(cap, 0.f);
@@ -309,6 +401,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.lastPreparedHandle = -1;
   a.textSpec.reset();
   a.navSpec.reset();
+  animatedLayoutOverrides_[slot].clear();
 
   YGNodeRef node = allocYgNode();
   ygNodes_[slot] = node;
@@ -365,6 +458,7 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   }
   aux_[slot].textSpec.reset();
   aux_[slot].navSpec.reset();
+  animatedLayoutOverrides_[slot].clear();
   props_[slot].reset(arena_.kindOf(slot));
   if (!preserveCommittedChildren) {
     aux_[slot].committedChildren.clear();
@@ -395,8 +489,9 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
   switch (kind) {
     case kText: {
       if (core.aux_[slot].textSpec) {
+        const bool nodeRtl = core.resolveNodeRtl(slot, core.activeRtl_);
         res = core.measurer_->measureText(
-            *core.aux_[slot].textSpec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, core.activeRtl_);
+            *core.aux_[slot].textSpec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
         core.aux_[slot].lastPreparedHandle = res.preparedObjectIndex;
       }
       break;
@@ -838,8 +933,13 @@ CoreStatus DirectEngineCore::setModalSize(int32_t tag, float widthDp, float heig
   uint16_t slot = 0;
   if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
   if (arena_.kindOf(slot) != kModal) return CoreStatus::InvalidKind;
-  props_[slot].modal.widthDp = sanitizeFloat(widthDp);
-  props_[slot].modal.heightDp = sanitizeFloat(heightDp);
+  const float w = sanitizeFloat(widthDp);
+  const float h = sanitizeFloat(heightDp);
+  if (props_[slot].modal.widthDp != w || props_[slot].modal.heightDp != h) {
+    props_[slot].modal.widthDp = w;
+    props_[slot].modal.heightDp = h;
+    aux_[slot].modalLayoutDirty = true;
+  }
   props_[slot].propsTouched = true;
   return CoreStatus::Ok;
 }
@@ -862,16 +962,20 @@ CoreStatus DirectEngineCore::applyPropStream(
     bool isUnset) {
   const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
   const bool rtl = surf ? surf->rtl : false;
+  const bool hasAnimOv = !animatedLayoutOverrides_[slot].empty();
+  if (hasAnimOv) restoreAnimatedLayoutBase(slot);
   uint32_t cursor = 0;
+  CoreStatus res = CoreStatus::Ok;
   while (cursor < opCount) {
     int32_t propId = 0;
-    if (!readInt(ops, cursor, opCount, propId)) return CoreStatus::TruncatedCommand;
-    const CoreStatus st = isUnset
+    if (!readInt(ops, cursor, opCount, propId)) { res = CoreStatus::TruncatedCommand; break; }
+    res = isUnset
         ? unsetSingleProp(slot, propId, ops, cursor, opCount)
         : applySingleProp(slot, propId, ops, cursor, opCount, strings, stringCount, rtl);
-    if (st != CoreStatus::Ok) return st;
+    if (res != CoreStatus::Ok) break;
   }
-  return CoreStatus::Ok;
+  if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
+  return res;
 }
 
 CoreStatus DirectEngineCore::applySingleProp(
@@ -951,49 +1055,49 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kStyleFlexDirection: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexDirection(yg, static_cast<YGFlexDirection>(std::clamp(v, 0, 3)));
+      if (yg) YGNodeStyleSetFlexDirection(yg, flexDirFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleJustifyContent: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetJustifyContent(yg, static_cast<YGJustify>(std::clamp(v, 0, 5)));
+      if (yg) YGNodeStyleSetJustifyContent(yg, justifyFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleAlignItems: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignItems(yg, static_cast<YGAlign>(std::clamp(v, 0, 8)));
+      if (yg) YGNodeStyleSetAlignItems(yg, alignFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleAlignSelf: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignSelf(yg, static_cast<YGAlign>(std::clamp(v, 0, 8)));
+      if (yg) YGNodeStyleSetAlignSelf(yg, alignFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleAlignContent: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignContent(yg, static_cast<YGAlign>(std::clamp(v, 0, 8)));
+      if (yg) YGNodeStyleSetAlignContent(yg, alignFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleFlexWrap: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexWrap(yg, static_cast<YGWrap>(std::clamp(v, 0, 2)));
+      if (yg) YGNodeStyleSetFlexWrap(yg, wrapFromCode(v));
       return CoreStatus::Ok;
     }
     case kStylePositionType: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPositionType(yg, static_cast<YGPositionType>(std::clamp(v, 0, 2)));
+      if (yg) YGNodeStyleSetPositionType(yg, positionTypeFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleDisplay: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDisplay(yg, static_cast<YGDisplay>(std::clamp(v, 0, 2)));
+      if (yg) YGNodeStyleSetDisplay(yg, displayFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleOverflow: {
@@ -1001,13 +1105,13 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
       p.clipsToBounds = (v == 1 || v == 2);
       aux_[slot].propsDirty = true;
-      if (yg) YGNodeStyleSetOverflow(yg, static_cast<YGOverflow>(std::clamp(v, 0, 2)));
+      if (yg) YGNodeStyleSetOverflow(yg, overflowFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleDirection: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDirection(yg, static_cast<YGDirection>(std::clamp(v, 0, 2)));
+      if (yg) YGNodeStyleSetDirection(yg, directionFromCode(v));
       return CoreStatus::Ok;
     }
     case kStyleFlex: {
@@ -1111,9 +1215,14 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropBorderRadiusEdge: {
+    case kPropBorderRadiusEdge:
+    case kPropBorderRadiusPercent: {
       int32_t edge = 0; float val = 0.f;
       if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
+      const bool isPct = (propId == kPropBorderRadiusPercent);
+      const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
+      if (isPct) p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask | (1u << bit));
+      else p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
       switch (edge) {
         case 1: p.radiusTL = val; break;
         case 2: p.radiusTR = val; break;
@@ -1313,6 +1422,37 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
+    case kPropScrollSnap: {
+      int32_t paging = 0, align = 0, disMom = 0, sStart = 1, sEnd = 1;
+      float interval = 0.f;
+      if (!readInt(ops, cursor, end, paging) || !readFloat(ops, cursor, end, interval) ||
+          !readInt(ops, cursor, end, align) || !readInt(ops, cursor, end, disMom) ||
+          !readInt(ops, cursor, end, sStart) || !readInt(ops, cursor, end, sEnd))
+        return CoreStatus::TruncatedCommand;
+      p.scroll.pagingEnabled = paging != 0;
+      p.scroll.snapToInterval = interval;
+      p.scroll.snapToAlignment = align;
+      p.scroll.disableIntervalMomentum = disMom != 0;
+      p.scroll.snapToStart = sStart != 0;
+      p.scroll.snapToEnd = sEnd != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropScrollDeceleration: {
+      if (!readFloat(ops, cursor, end, p.scroll.decelerationRate)) return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropScrollKeyboardDismiss: {
+      if (!readInt(ops, cursor, end, p.scroll.keyboardDismissMode)) return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropScrollOverScroll: {
+      if (!readInt(ops, cursor, end, p.scroll.overScrollMode)) return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
 
     // --- View-Kind Props (Input, Switch, Spinner, Image, Modal) ---
     case kPropInputTextProp: {
@@ -1367,6 +1507,72 @@ CoreStatus DirectEngineCore::applySingleProp(
       p.input.includeFontPadding = pad != 0;
       aux_[slot].propsDirty = true;
       if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+      return CoreStatus::Ok;
+    }
+    case kPropInputKeyboard: {
+      if (!readInt(ops, cursor, end, p.input.keyboardType) ||
+          !readInt(ops, cursor, end, p.input.autoCapitalize) ||
+          !readInt(ops, cursor, end, p.input.autoCorrect))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputReturnKey: {
+      if (!readInt(ops, cursor, end, p.input.returnKeyType) ||
+          !readInt(ops, cursor, end, p.input.submitBehavior))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputColors: {
+      int32_t hasSel = 0, hasCur = 0;
+      if (!readInt(ops, cursor, end, hasSel) || !readInt(ops, cursor, end, p.input.selectionColor) ||
+          !readInt(ops, cursor, end, hasCur) || !readInt(ops, cursor, end, p.input.cursorColor))
+        return CoreStatus::TruncatedCommand;
+      p.input.hasSelectionColor = hasSel != 0;
+      p.input.hasCursorColor = hasCur != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputFocusFlags: {
+      int32_t af = 0, sof = 0, ch = 0;
+      if (!readInt(ops, cursor, end, af) || !readInt(ops, cursor, end, sof) || !readInt(ops, cursor, end, ch))
+        return CoreStatus::TruncatedCommand;
+      p.input.autoFocus = af != 0;
+      p.input.selectTextOnFocus = sof != 0;
+      p.input.caretHidden = ch != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputSelection: {
+      if (!readInt(ops, cursor, end, p.input.selectionCode) ||
+          !readInt(ops, cursor, end, p.input.selectionStart) ||
+          !readInt(ops, cursor, end, p.input.selectionEnd))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputAutofill: {
+      bool has = false;
+      if (!readStringIdx(ops, cursor, end, strings, stringCount, has, p.input.autoComplete) ||
+          !readInt(ops, cursor, end, p.input.importantForAutofill) ||
+          !readInt(ops, cursor, end, p.input.showSoftInputOnFocus))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputEvents: {
+      if (!readInt(ops, cursor, end, p.input.onContentSizeChangeCode) ||
+          !readInt(ops, cursor, end, p.input.onScrollCode))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropInputAlignment: {
+      if (!readInt(ops, cursor, end, p.input.textAlignVertical) ||
+          !readInt(ops, cursor, end, p.input.writingDirection))
+        return CoreStatus::TruncatedCommand;
+      aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
     case kPropSwitchValue: {
@@ -1462,6 +1668,22 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
+    case kPropImageHeaders: {
+      int32_t count = 0;
+      if (!readInt(ops, cursor, end, count) || count < 0 || count > 64) return CoreStatus::TruncatedCommand;
+      p.image.headers.clear();
+      p.image.headers.reserve(static_cast<size_t>(count));
+      for (int32_t i = 0; i < count; ++i) {
+        bool hk = false, hv = false;
+        std::string k, v;
+        if (!readStringIdx(ops, cursor, end, strings, stringCount, hk, k) ||
+            !readStringIdx(ops, cursor, end, strings, stringCount, hv, v))
+          return CoreStatus::TruncatedCommand;
+        p.image.headers.emplace_back(std::move(k), std::move(v));
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
     case kPropModalProps: {
       int32_t tr = 0, sb = 0, nb = 0, hw = 0, vis = 1;
       if (!readInt(ops, cursor, end, p.modal.animationType) || !readInt(ops, cursor, end, tr) ||
@@ -1532,6 +1754,35 @@ CoreStatus DirectEngineCore::unsetSingleProp(
     case kStyleDisplay:
       if (yg) YGNodeStyleSetDisplay(yg, YGDisplayFlex);
       return CoreStatus::Ok;
+    case kStyleFlexDirection:
+      if (yg) YGNodeStyleSetFlexDirection(yg, YGFlexDirectionColumn);
+      return CoreStatus::Ok;
+    case kStyleJustifyContent:
+      if (yg) YGNodeStyleSetJustifyContent(yg, YGJustifyFlexStart);
+      return CoreStatus::Ok;
+    case kStyleAlignItems:
+      if (yg) YGNodeStyleSetAlignItems(yg, YGAlignStretch);
+      return CoreStatus::Ok;
+    case kStyleAlignSelf:
+      if (yg) YGNodeStyleSetAlignSelf(yg, YGAlignAuto);
+      return CoreStatus::Ok;
+    case kStyleAlignContent:
+      if (yg) YGNodeStyleSetAlignContent(yg, YGAlignFlexStart);
+      return CoreStatus::Ok;
+    case kStyleFlexWrap:
+      if (yg) YGNodeStyleSetFlexWrap(yg, YGWrapNoWrap);
+      return CoreStatus::Ok;
+    case kStylePositionType:
+      if (yg) YGNodeStyleSetPositionType(yg, YGPositionTypeRelative);
+      return CoreStatus::Ok;
+    case kStyleOverflow:
+      p.clipsToBounds = false;
+      aux_[slot].propsDirty = true;
+      if (yg) YGNodeStyleSetOverflow(yg, YGOverflowVisible);
+      return CoreStatus::Ok;
+    case kStyleDirection:
+      if (yg) YGNodeStyleSetDirection(yg, YGDirectionInherit);
+      return CoreStatus::Ok;
     case kStyleMargin: {
       int32_t edge = 8;
       if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
@@ -1580,9 +1831,12 @@ CoreStatus DirectEngineCore::unsetSingleProp(
       p.opacity = 1.f;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    case kPropBorderRadiusEdge: {
+    case kPropBorderRadiusEdge:
+    case kPropBorderRadiusPercent: {
       int32_t edge = 0;
       if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
+      const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
+      p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
       switch (edge) {
         case 1: p.radiusTL.reset(); break;
         case 2: p.radiusTR.reset(); break;
@@ -1739,9 +1993,12 @@ CoreStatus DirectEngineCore::execCommands(
         if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
         const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
         const bool rtl = surf ? surf->rtl : false;
+        const bool hasAnimOv = !animatedLayoutOverrides_[slot].empty();
+        if (hasAnimOv) restoreAnimatedLayoutBase(slot);
         const CoreStatus st = (op == kCmdUnsetProp)
             ? unsetSingleProp(slot, propId, cmds, cursor, cmdCount)
             : applySingleProp(slot, propId, cmds, cursor, cmdCount, strings, stringCount, rtl);
+        if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
         if (st != CoreStatus::Ok) return st;
         break;
       }
@@ -2008,6 +2265,28 @@ void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const Committe
   out.putInt(lm.displayNone);
 }
 
+bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (yg) {
+    const YGDirection layoutDir = YGNodeLayoutGetDirection(yg);
+    if (layoutDir == YGDirectionRTL) return true;
+    if (layoutDir == YGDirectionLTR) return false;
+  }
+  uint32_t cur = slot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    YGNodeRef curYg = ygNodes_[static_cast<uint16_t>(cur)];
+    if (curYg) {
+      const YGDirection styleDir = YGNodeStyleGetDirection(curYg);
+      if (styleDir == YGDirectionRTL) return true;
+      if (styleDir == YGDirectionLTR) return false;
+    }
+    cur = arena_.parentOf(static_cast<uint16_t>(cur));
+    ++hops;
+  }
+  return surfaceRtl;
+}
+
 void DirectEngineCore::encodePropsForSlot(
     OutBatch &out,
     uint16_t slot,
@@ -2054,8 +2333,11 @@ void DirectEngineCore::encodePropsForSlot(
       p.radiusBR.has_value() || p.radiusBL.has_value() || p.radiusTS.has_value() ||
       p.radiusTE.has_value() || p.radiusBS.has_value() || p.radiusBE.has_value();
   if (hasRad || (emitted & kEmitRadius)) {
+    YGNodeRef yg = ygNodes_[slot];
+    const float wDp = yg ? sanitizeFloat(YGNodeLayoutGetWidth(yg)) : 0.f;
+    const float hDp = yg ? sanitizeFloat(YGNodeLayoutGetHeight(yg)) : 0.f;
     float radii[4] = {};
-    resolveBorderRadii(p, rtl, radii);
+    resolveBorderRadii(p, rtl, wDp, hDp, radii);
     r.begin(kRecBorderRadius);
     for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(radii[i] * scale));
     if (hasRad) emitted |= kEmitRadius;
@@ -2167,7 +2449,8 @@ void DirectEngineCore::encodePropsForSlot(
     out.putInt(ts.alignment);
     out.putInt(ts.maxLines);
     out.putInt(ts.ellipsize);
-    const int32_t paraRtl = ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (rtl ? 1 : 0);
+    const int32_t paraRtl =
+        ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (resolveNodeRtl(slot, rtl) ? 1 : 0);
     const bool hasExtra = ts.breakStrategy != 1 || !ts.includeFontPadding || ts.hyphenation != 0 ||
         ts.adjustsFontSizeToFit || !std::isnan(ts.minimumFontSizePx) || ts.textAlignVertical != 0 || paraRtl != 0;
     if (hasExtra) {
@@ -2322,6 +2605,14 @@ void DirectEngineCore::encodePropsForSlot(
     out.putFloat(im.scale);
     r.begin(81); out.putInt(im.resizeMode);
     r.begin(82); optColorToBatch(out, im.hasTint, im.tintColor);
+    if (!im.headers.empty()) {
+      r.begin(83);
+      out.putInt(static_cast<int32_t>(im.headers.size()));
+      for (const auto &kv : im.headers) {
+        out.putInt(out.addString(kv.first));
+        out.putInt(out.addString(kv.second));
+      }
+    }
   } else if (kind == kModal) {
     const auto &m = p.modal;
     r.begin(100);
@@ -2354,7 +2645,8 @@ void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float sc
     out.putInt(ts.alignment);
     out.putInt(ts.maxLines);
     out.putInt(ts.ellipsize);
-    const int32_t paraRtl = ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (rtl ? 1 : 0);
+    const int32_t paraRtl =
+        ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (resolveNodeRtl(slot, rtl) ? 1 : 0);
     const bool hasExtra = ts.breakStrategy != 1 || !ts.includeFontPadding || ts.hyphenation != 0 ||
         ts.adjustsFontSizeToFit || !std::isnan(ts.minimumFontSizePx) || ts.textAlignVertical != 0 || paraRtl != 0;
     if (hasExtra) {
@@ -2445,10 +2737,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
            s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
         const uint16_t slot = static_cast<uint16_t>(s);
         if (arena_.kindOf(slot) == kModal && modalRootYg_[slot] != nullptr) {
-          if (configDirty || YGNodeIsDirty(modalRootYg_[slot])) {
+          if (configDirty || aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
             const float mw = props_[slot].modal.widthDp > 0.f ? props_[slot].modal.widthDp : surf->widthDp;
             const float mh = props_[slot].modal.heightDp > 0.f ? props_[slot].modal.heightDp : surf->heightDp;
             YGNodeCalculateLayout(modalRootYg_[slot], mw, mh, dir);
+            aux_[slot].modalLayoutDirty = false;
             ranLayout = true;
           }
         }
@@ -2801,8 +3094,15 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         const CommittedLayout lm = computeCommittedLayout(slot, activeDensity_);
         if (yg) YGNodeSetHasNewLayout(yg, false);
         if (lm != a.committedLayout) {
+          const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
           encodeLayoutOp(outBatch, tag, lm);
           a.committedLayout = lm;
+          if (sizeChanged && props_[slot].radiusPercentMask != 0) {
+            outBatch.putInt(kOpUpdateProps);
+            outBatch.putInt(tag);
+            outBatch.putInt(kind);
+            encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_);
+          }
           if (kind == kForeign) {
             const float xPx = bitsToFloat(lm.xPxBits);
             const float yPx = bitsToFloat(lm.yPxBits);
@@ -2822,6 +3122,307 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
 
   outBatch.putInt(kOpEnd);
   return CoreStatus::Ok;
+}
+
+template <typename T>
+static inline void unpackYgVal(const T &v, int32_t &unitOut, float &valOut) noexcept {
+  if constexpr (std::is_same_v<T, YGValue>) {
+    if (v.unit == YGUnitPoint) {
+      unitOut = kUnitPoint;
+      valOut = v.value;
+    } else if (v.unit == YGUnitPercent) {
+      unitOut = kUnitPercent;
+      valOut = v.value;
+    } else if (v.unit == YGUnitAuto) {
+      unitOut = kUnitAuto;
+      valOut = 0.f;
+    } else {
+      unitOut = kUnitUndefined;
+      valOut = 0.f;
+    }
+  } else {
+    const float f = static_cast<float>(v);
+    if (std::isnan(f)) {
+      unitOut = kUnitUndefined;
+      valOut = 0.f;
+    } else {
+      unitOut = kUnitPoint;
+      valOut = f;
+    }
+  }
+}
+
+void DirectEngineCore::snapshotYogaBaseOp(
+    YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept {
+  outUnit = kUnitUndefined;
+  outVal = 0.f;
+  if (!yg) return;
+  switch (propId) {
+    case kStyleWidth: unpackYgVal(YGNodeStyleGetWidth(yg), outUnit, outVal); break;
+    case kStyleHeight: unpackYgVal(YGNodeStyleGetHeight(yg), outUnit, outVal); break;
+    case kStyleMinWidth: unpackYgVal(YGNodeStyleGetMinWidth(yg), outUnit, outVal); break;
+    case kStyleMinHeight: unpackYgVal(YGNodeStyleGetMinHeight(yg), outUnit, outVal); break;
+    case kStyleMaxWidth: unpackYgVal(YGNodeStyleGetMaxWidth(yg), outUnit, outVal); break;
+    case kStyleMaxHeight: unpackYgVal(YGNodeStyleGetMaxHeight(yg), outUnit, outVal); break;
+    case kStyleFlexBasis: unpackYgVal(YGNodeStyleGetFlexBasis(yg), outUnit, outVal); break;
+    case kStyleMargin: unpackYgVal(YGNodeStyleGetMargin(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStylePadding: unpackYgVal(YGNodeStyleGetPadding(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStylePosition: unpackYgVal(YGNodeStyleGetPosition(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStyleGap: unpackYgVal(YGNodeStyleGetGap(yg, gutterFromCode(edge)), outUnit, outVal); break;
+    case kStyleFlex: unpackYgVal(YGNodeStyleGetFlex(yg), outUnit, outVal); break;
+    case kStyleFlexGrow: unpackYgVal(YGNodeStyleGetFlexGrow(yg), outUnit, outVal); break;
+    case kStyleFlexShrink: unpackYgVal(YGNodeStyleGetFlexShrink(yg), outUnit, outVal); break;
+    case kStyleAspectRatio: unpackYgVal(YGNodeStyleGetAspectRatio(yg), outUnit, outVal); break;
+    case kStyleDisplay:
+      outUnit = kUnitPoint;
+      outVal = static_cast<float>(static_cast<int32_t>(YGNodeStyleGetDisplay(yg)));
+      break;
+    default: break;
+  }
+}
+
+void DirectEngineCore::applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept {
+  if (!yg) return;
+  const int32_t u = op.unit;
+  const float v = op.val;
+  switch (op.propId) {
+    case kStyleWidth:
+      if (u == kUnitPoint) YGNodeStyleSetWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetWidthPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetWidthAuto(yg);
+      else YGNodeStyleSetWidth(yg, YGUndefined);
+      break;
+    case kStyleHeight:
+      if (u == kUnitPoint) YGNodeStyleSetHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetHeightPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetHeightAuto(yg);
+      else YGNodeStyleSetHeight(yg, YGUndefined);
+      break;
+    case kStyleMinWidth:
+      if (u == kUnitPoint) YGNodeStyleSetMinWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMinWidthPercent(yg, v);
+      else YGNodeStyleSetMinWidth(yg, YGUndefined);
+      break;
+    case kStyleMinHeight:
+      if (u == kUnitPoint) YGNodeStyleSetMinHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMinHeightPercent(yg, v);
+      else YGNodeStyleSetMinHeight(yg, YGUndefined);
+      break;
+    case kStyleMaxWidth:
+      if (u == kUnitPoint) YGNodeStyleSetMaxWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMaxWidthPercent(yg, v);
+      else YGNodeStyleSetMaxWidth(yg, YGUndefined);
+      break;
+    case kStyleMaxHeight:
+      if (u == kUnitPoint) YGNodeStyleSetMaxHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMaxHeightPercent(yg, v);
+      else YGNodeStyleSetMaxHeight(yg, YGUndefined);
+      break;
+    case kStyleFlexBasis:
+      if (u == kUnitPoint) YGNodeStyleSetFlexBasis(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetFlexBasisPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetFlexBasisAuto(yg);
+      else YGNodeStyleSetFlexBasis(yg, YGUndefined);
+      break;
+    case kStyleMargin: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetMargin(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, v);
+      else if (u == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
+      else YGNodeStyleSetMargin(yg, e, YGUndefined);
+      break;
+    }
+    case kStylePadding: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetPadding(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, v);
+      else YGNodeStyleSetPadding(yg, e, YGUndefined);
+      break;
+    }
+    case kStylePosition: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetPosition(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, v);
+      else YGNodeStyleSetPosition(yg, e, YGUndefined);
+      break;
+    }
+    case kStyleGap: {
+      const YGGutter g = gutterFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetGap(yg, g, v);
+      else if (u == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, v);
+      else YGNodeStyleSetGap(yg, g, YGUndefined);
+      break;
+    }
+    case kStyleFlex:
+      YGNodeStyleSetFlex(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleFlexGrow:
+      YGNodeStyleSetFlexGrow(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleFlexShrink:
+      YGNodeStyleSetFlexShrink(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleAspectRatio:
+      YGNodeStyleSetAspectRatio(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleDisplay: {
+      YGNodeStyleSetDisplay(yg, displayFromCode(static_cast<int32_t>(v)));
+      break;
+    }
+    default: break;
+  }
+}
+
+void DirectEngineCore::restoreAnimatedLayoutBase(uint16_t slot) noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return;
+  for (const auto &entry : animatedLayoutOverrides_[slot]) {
+    AnimatedLayoutOp baseOp{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
+    applyYogaAnimatedOp(yg, baseOp);
+  }
+}
+
+void DirectEngineCore::reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return;
+  auto &list = animatedLayoutOverrides_[slot];
+  for (auto &entry : list) {
+    // Capture the freshly committed JS base style before re-imposing the active animated override.
+    snapshotYogaBaseOp(yg, entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal);
+    applyYogaAnimatedOp(yg, entry.op);
+  }
+}
+
+CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(changedSlot));
+  if (!surf || surf->rootSlot == kNoSlot) return CoreStatus::Ok;
+  activeDensity_ = surf->density;
+  activeFontScale_ = surf->fontScale;
+  activeRtl_ = surf->rtl;
+
+  // Walk upward to see if `changedSlot` lives inside a detached modal Yoga root.
+  uint32_t modalAncestor = kNoSlot;
+  uint32_t cur = changedSlot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t s = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(s) == kModal && modalRootYg_[s] != nullptr) {
+      modalAncestor = s;
+      break;
+    }
+    cur = arena_.parentOf(s);
+    ++hops;
+  }
+
+  try {
+    if (lastPointScaleFactor_ != activeDensity_) {
+      YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
+      lastPointScaleFactor_ = activeDensity_;
+    }
+    const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
+    uint16_t walkRoot = static_cast<uint16_t>(surf->rootSlot);
+    if (modalAncestor != kNoSlot) {
+      const uint16_t ms = static_cast<uint16_t>(modalAncestor);
+      const float mw = props_[ms].modal.widthDp > 0.f ? props_[ms].modal.widthDp : surf->widthDp;
+      const float mh = props_[ms].modal.heightDp > 0.f ? props_[ms].modal.heightDp : surf->heightDp;
+      YGNodeCalculateLayout(modalRootYg_[ms], mw, mh, dir);
+      walkRoot = ms;
+    } else if (ygNodes_[walkRoot] != nullptr) {
+      YGNodeCalculateLayout(ygNodes_[walkRoot], surf->widthDp, surf->heightDp, dir);
+    }
+
+    auto &stack = scratchStack_;
+    stack.clear();
+    stack.push_back({walkRoot, 0});
+    while (!stack.empty()) {
+      const DfsFrame f = stack.back();
+      stack.pop_back();
+      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      const uint16_t s = f.slot;
+      YGNodeRef yg = ygNodes_[s];
+      if (aux_[s].createdOnWire && (!yg || YGNodeGetHasNewLayout(yg))) {
+        const CommittedLayout lm = computeCommittedLayout(s, activeDensity_);
+        if (yg) YGNodeSetHasNewLayout(yg, false);
+        if (lm != aux_[s].committedLayout) {
+          aux_[s].committedLayout = lm;
+          outLayoutOps.push_back(arena_.tagOf(s));
+          outLayoutOps.push_back(lm.xPxBits);
+          outLayoutOps.push_back(lm.yPxBits);
+          outLayoutOps.push_back(lm.wPxBits);
+          outLayoutOps.push_back(lm.hPxBits);
+          outLayoutOps.push_back(lm.padLPxBits);
+          outLayoutOps.push_back(lm.padTPxBits);
+          outLayoutOps.push_back(lm.padRPxBits);
+          outLayoutOps.push_back(lm.padBPxBits);
+          outLayoutOps.push_back(lm.displayNone);
+        }
+      }
+      const size_t mark = scratchKids_.size();
+      for (uint32_t ch = arena_.firstChildOf(s); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      }
+      for (size_t i = scratchKids_.size(); i > mark; --i) {
+        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+      }
+      scratchKids_.resize(mark);
+    }
+  } catch (const std::exception &) {
+    return CoreStatus::LayoutException;
+  }
+  return CoreStatus::Ok;
+}
+
+CoreStatus DirectEngineCore::applyAnimatedLayout(
+    int32_t tag,
+    const AnimatedLayoutOp *ops,
+    uint32_t count,
+    std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  if (!ops || count == 0) return CoreStatus::Ok;
+  if (count > 64) return CoreStatus::CapacityExceeded;
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return CoreStatus::Ok;
+
+  auto &list = animatedLayoutOverrides_[slot];
+  for (uint32_t i = 0; i < count; ++i) {
+    const AnimatedLayoutOp &op = ops[i];
+    bool found = false;
+    for (auto &entry : list) {
+      if (entry.op.propId == op.propId && entry.op.edge == op.edge) {
+        entry.op = op;
+        found = true;
+        break;
+      }
+    }
+    if (!found && list.size() < 32) {
+      AnimatedLayoutOverride ov{};
+      ov.op = op;
+      snapshotYogaBaseOp(yg, op.propId, op.edge, ov.baseUnit, ov.baseVal);
+      list.push_back(ov);
+    }
+    applyYogaAnimatedOp(yg, op);
+  }
+  return runAnimatedLayoutPass(slot, outLayoutOps);
+}
+
+CoreStatus DirectEngineCore::clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::Ok;
+  auto &list = animatedLayoutOverrides_[slot];
+  if (list.empty()) return CoreStatus::Ok;
+  YGNodeRef yg = ygNodes_[slot];
+  if (yg) {
+    for (const auto &entry : list) {
+      AnimatedLayoutOp restore{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
+      applyYogaAnimatedOp(yg, restore);
+    }
+  }
+  list.clear();
+  return runAnimatedLayoutPass(slot, outLayoutOps);
 }
 
 void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
@@ -2872,6 +3473,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
     const uint16_t ps = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(ps) == kModal) break;  // Modal children live in their own Dialog window coordinate space.
     if (arena_.kindOf(ps) == kScroll && ps < scrollOffsetX_.size()) {
       x -= scrollOffsetX_[ps];
       y -= scrollOffsetY_[ps];

@@ -68,11 +68,18 @@ const PASSIVE_TOUCH_LEAF_VIEWS = new Set([
 
 /** Minimal Fabric driver interface injected into `FabricForeignSlotAdapter` (real RN Fabric or deterministic DST mock). */
 export interface FabricIslandDriver {
-  startForeignSurface(surfaceId: number, rootTag: number, viewName: string, props: Record<string, unknown>): void;
-  updateForeignProps(rootTag: number, viewName: string, props: Record<string, unknown>): void;
+  startForeignSurface(
+    surfaceId: number,
+    rootTag: number,
+    viewName: string,
+    props: Record<string, unknown>,
+    meta?: { slotTag: number; hostSurfaceId: number; node?: unknown },
+  ): void;
+  updateForeignProps(rootTag: number, viewName: string, props: Record<string, unknown>, node?: unknown): void;
   setForeignSize(surfaceId: number, rootTag: number, widthDp: number, heightDp: number, widthPx: number, heightPx: number): void;
   stopForeignSurface(surfaceId: number, rootTag: number): void;
   dispatchForeignCommand?(rootTag: number, commandName: string, args: readonly unknown[]): void;
+  flush?(surfaceId?: number): void;
 }
 
 interface ActiveIsland {
@@ -135,10 +142,11 @@ export class FabricForeignSlotAdapter implements ForeignSlotAdapter {
     viewName: string,
     props: Readonly<Record<string, unknown>>,
     surfaceId: number,
+    node?: unknown,
   ): ForeignSlotBinding {
     const existing = this.islands.get(slotTag);
     if (existing) {
-      this.updateSlot(slotTag, viewName, props);
+      this.updateSlot(slotTag, viewName, props, node);
       return existing.binding;
     }
 
@@ -161,16 +169,24 @@ export class FabricForeignSlotAdapter implements ForeignSlotAdapter {
       lastFrame: null,
       lastProps: cleanProps,
     });
-    this.driver.startForeignSurface(foreignSurfaceId, foreignRootTag, viewName, cleanProps);
+    this.driver.startForeignSurface(foreignSurfaceId, foreignRootTag, viewName, cleanProps, {
+      slotTag,
+      hostSurfaceId: surfaceId,
+      node,
+    });
     return binding;
   }
 
-  updateSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>): void {
+  updateSlot(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, node?: unknown): void {
     const island = this.islands.get(slotTag);
     if (!island) return;
     const cleanProps = sanitizeForeignInnerProps(props);
     island.lastProps = cleanProps;
-    this.driver.updateForeignProps(island.binding.foreignRootTag, viewName, cleanProps);
+    this.driver.updateForeignProps(island.binding.foreignRootTag, viewName, cleanProps, node);
+  }
+
+  flushForeign(surfaceId: number): void {
+    this.driver.flush?.(surfaceId);
   }
 
   resizeSlot(slotTag: number, frame: ForeignSlotFrame): void {

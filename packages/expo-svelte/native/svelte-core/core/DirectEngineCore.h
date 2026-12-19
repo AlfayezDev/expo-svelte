@@ -42,6 +42,7 @@ enum StylePropId : int32_t {
   kPropBackgroundColor = 1,
   kPropOpacity = 2,
   kPropBorderRadiusEdge = 3,   // edge(0=all,1=tl,2=tr,3=br,4=bl,5=ts,6=te,7=bs,8=be), valueFloatDp
+  kPropBorderRadiusPercent = 4,// edge(0=all,1=tl,2=tr,3=br,4=bl,5=ts,6=te,7=bs,8=be), valueFloatPct (0..100)
   kPropBorderColorEdge = 5,    // edge(0=all,1=L,2=T,3=R,4=B,5=Start,6=End), argbInt
   kPropTransform = 6,          // txDp, tyDp, sx, sy, rotDeg (5 float-bits)
   kPropPointerEvents = 8,      // 0 auto, 1 none, 2 box-none, 3 box-only
@@ -98,6 +99,7 @@ enum StylePropId : int32_t {
   kPropImageSource = 80,          // uriStrIdx, widthDp, heightDp, scale
   kPropImageResizeMode = 81,
   kPropImageTint = 82,            // hasColor, argb
+  kPropImageHeaders = 83,         // count, then (keyStrIdx, valStrIdx) * count
   kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
 
   // Yoga layout props (1000..1050)
@@ -149,6 +151,13 @@ struct ForeignFrameUpdate {
   int32_t heightPx = 0;
   float widthDp = 0.f;
   float heightDp = 0.f;
+};
+
+struct AnimatedLayoutOp {
+  int32_t propId = 0;
+  int32_t edge = 0;
+  int32_t unit = 0;
+  float val = 0.f;
 };
 
 // Platform-neutral outbound transaction matching `MountingManager.onTransaction(surfaceId, ops, strings, objects)`.
@@ -276,6 +285,7 @@ struct ImageState {
   int32_t resizeMode = 0;
   bool hasTint = false;
   int32_t tintColor = 0;
+  std::vector<std::pair<std::string, std::string>> headers;
 };
 
 struct ModalState {
@@ -293,8 +303,9 @@ struct NodeProps {
   // Common paint props
   int32_t backgroundColor = 0;
   float opacity = 1.f;
-  // Border radii: all, tl, tr, br, bl, ts, te, bs, be (NaN = unset)
+  // Border radii: all, tl, tr, br, bl, ts, te, bs, be (bit i in radiusPercentMask => % of min(w,h))
   float radiusAll = 0.f;
+  uint16_t radiusPercentMask = 0;
   std::optional<float> radiusTL, radiusTR, radiusBR, radiusBL;
   std::optional<float> radiusTS, radiusTE, radiusBS, radiusBE;
   // Border widths (dp): all, L, T, R, B, Start, End
@@ -334,6 +345,7 @@ struct NodeProps {
     backgroundColor = 0;
     opacity = 1.f;
     radiusAll = 0.f;
+    radiusPercentMask = 0;
     radiusTL.reset(); radiusTR.reset(); radiusBR.reset(); radiusBL.reset();
     radiusTS.reset(); radiusTE.reset(); radiusBS.reset(); radiusBE.reset();
     borderAll.reset(); borderL.reset(); borderT.reset(); borderR.reset();
@@ -442,6 +454,16 @@ class DirectEngineCore {
   // Run standalone Yoga layout + iterative topological diff -> emit `OP_CREATE..OP_END`.
   [[nodiscard]] CoreStatus commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch);
 
+  // UI-thread Reanimated / CSS layout animation overrides: applies animated Yoga props, runs standalone
+  // `YGNodeCalculateLayout`, diffs committed frames, and outputs 10-int frames `[tag, x..displayNone]`
+  // for synchronous UI-thread placement in the same Choreographer frame.
+  [[nodiscard]] CoreStatus applyAnimatedLayout(
+      int32_t tag,
+      const AnimatedLayoutOp *ops,
+      uint32_t count,
+      std::vector<int32_t> &outLayoutOps);
+  [[nodiscard]] CoreStatus clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps);
+
   // Thread-safe leaf-locked scroll offset update (Main thread -> leaf lock level 0).
   void updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept;
 
@@ -468,6 +490,7 @@ class DirectEngineCore {
     bool propsDirty = true;
     bool stateDirty = false;
     bool childrenDirty = false;
+    bool modalLayoutDirty = false;
     bool createdOnWire = false;
     bool insertedOnWire = false;
     bool pendingDeleteOnWire = false;
@@ -505,6 +528,7 @@ class DirectEngineCore {
   CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
+  bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   CommittedLayout computeCommittedLayout(uint16_t slot, float scale) const noexcept;
@@ -516,6 +540,18 @@ class DirectEngineCore {
       YGMeasureMode widthMode,
       float height,
       YGMeasureMode heightMode);
+
+  struct AnimatedLayoutOverride {
+    AnimatedLayoutOp op{};
+    int32_t baseUnit = kUnitUndefined;
+    float baseVal = 0.f;
+  };
+
+  void applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept;
+  void snapshotYogaBaseOp(YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept;
+  void restoreAnimatedLayoutBase(uint16_t slot) noexcept;
+  void reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept;
+  CoreStatus runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps);
 
   DeterministicHostMeasurer defaultMeasurer_{};
   HostMeasurer *measurer_ = nullptr;
@@ -529,6 +565,7 @@ class DirectEngineCore {
   std::vector<std::unique_ptr<YogaMeasureCtx>> measureCtx_;
   std::vector<NodeProps> props_;
   std::vector<SlotAux> aux_;
+  std::vector<std::vector<AnimatedLayoutOverride>> animatedLayoutOverrides_;
   struct PendingDelete {
     int32_t surfaceId = 0;
     uint16_t slot = 0;

@@ -32,6 +32,10 @@ export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>
     releaseMounts?(): void;
     dispatchCommand?(tag: number, name: string, args: unknown[]): void;
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
+    reanimatedLoaded?(): void;
+    animatedBatch?(): void;
+    setDirectLayoutAnim?(tag: number, flags: number): boolean;
+    engineArmFlip?(tag: number, durationMs: number, easing: number): boolean;
 }
 export interface DirectRuntimeOptions {
     readonly jsi: GlobalDirectEngineJsi;
@@ -41,6 +45,7 @@ export interface DirectRuntimeOptions {
     readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
     readonly subscribeColorScheme?: (onChange: (scheme: "light" | "dark") => void) => () => void;
     readonly onFirstCommit?: (surfaceId: number) => void;
+    readonly onReanimatedLoaded?: () => void;
     readonly onError?: (error: unknown) => void;
 }
 export interface DirectRuntimeStats {

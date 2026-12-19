@@ -2033,8 +2033,10 @@ var withExpoSvelte = (config, options) => {
   if (options?.sodiumEnabled !== void 0 && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== void 0 && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
   if (options?.fabric !== void 0 && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
+  if (options?.direct !== void 0 && typeof options.direct !== "boolean") throw new Error(`Svelte native: direct must be true or false, not ${JSON.stringify(options.direct)}`);
   const sodium = options?.sodiumEnabled === true;
   const fabric = options?.fabric !== false;
+  const direct = options?.direct ?? !fabric;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
   const libraries = checkLibraries(options?.libraries);
@@ -2075,7 +2077,7 @@ var withExpoSvelte = (config, options) => {
     const appMeta = application["meta-data"];
     const directMetaName = "expo.modules.svelteengine.direct";
     const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    if (!fabric) {
+    if (direct) {
       filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
     }
     if (filteredMeta.length > 0 || appMeta !== void 0) {

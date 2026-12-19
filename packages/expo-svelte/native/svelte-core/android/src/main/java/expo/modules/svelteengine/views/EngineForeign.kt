@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import com.facebook.react.views.view.ReactViewGroup
 import expo.modules.kotlin.views.ExpoView
 import expo.modules.svelteengine.ForeignTouchRules
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 
 /**
@@ -29,11 +30,18 @@ class EngineForeign(context: Context) : EngineView(context) {
   var content: View? = null
     private set
 
+  /** The React Native holder/root parent [content] was detached from on [adopt], restored on Direct island teardown. */
+  private var originalParent: WeakReference<ViewGroup>? = null
+
   /** Puts [view], React Native's view for this node, inside the frame. */
   fun adopt(view: View) {
     if (view === content) return
     release()
-    (view.parent as? ViewGroup)?.removeView(view)
+    val prevParent = view.parent as? ViewGroup
+    if (prevParent != null && prevParent !== this) {
+      originalParent = WeakReference(prevParent)
+      prevParent.removeView(view)
+    }
     content = view
     addView(view)
     resetContentVisuals()
@@ -62,7 +70,23 @@ class EngineForeign(context: Context) : EngineView(context) {
   fun release() {
     val view = content ?: return
     content = null
+    originalParent = null
     removeView(view)
+  }
+
+  /**
+   * Releases [content] back into its original Fabric holder [ViewGroup] so React Native's
+   * `Remove(holder, foreignRoot, 0)` + `Delete` executes cleanly on Direct Engine hybrid foreign islands.
+   */
+  fun releaseToOriginalParent() {
+    val view = content ?: return
+    val holder = originalParent?.get()
+    content = null
+    originalParent = null
+    removeView(view)
+    if (holder != null && view.parent == null && holder.indexOfChild(view) == -1) {
+      holder.addView(view, 0)
+    }
   }
 
   /**

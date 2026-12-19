@@ -131,24 +131,245 @@ const LENGTH_PROPS: Readonly<Record<string, StylePropIdValue>> = {
   flexBasis: StylePropId.FlexBasis,
 };
 
+function parseAngleRad(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw !== "string") return 0;
+  const s = raw.trim().toLowerCase();
+  const n = Number.parseFloat(s);
+  if (!Number.isFinite(n)) return 0;
+  if (s.endsWith("rad")) return n;
+  if (s.endsWith("turn")) return n * Math.PI * 2;
+  if (s.endsWith("grad")) return (n * Math.PI) / 200;
+  return (n * Math.PI) / 180;
+}
+
 function extractTransform(raw: unknown): [tx: number, ty: number, sx: number, sy: number, rot: number] {
-  let tx = 0; let ty = 0; let sx = 1; let sy = 1; let rot = 0;
-  if (!Array.isArray(raw)) return [tx, ty, sx, sy, rot];
+  let a = 1; let b = 0; let c = 0; let d = 1; let tx = 0; let ty = 0;
+  if (!Array.isArray(raw)) return [0, 0, 1, 1, 0];
+  if (raw.length === 16 && typeof raw[0] === "number") {
+    const m = raw as number[];
+    const sx = Math.hypot(m[0]!, m[1]!);
+    const sy = Math.hypot(m[4]!, m[5]!);
+    const rot = (Math.atan2(m[1]!, m[0]!) * 180) / Math.PI;
+    return [m[12]!, m[13]!, sx, sy, rot];
+  }
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i];
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    if (typeof rec.translateX === "number") tx += rec.translateX;
-    if (typeof rec.translateY === "number") ty += rec.translateY;
-    if (typeof rec.scale === "number") { sx *= rec.scale; sy *= rec.scale; }
-    if (typeof rec.scaleX === "number") sx *= rec.scaleX;
-    if (typeof rec.scaleY === "number") sy *= rec.scaleY;
-    if (typeof rec.rotate === "string") {
-      const n = Number.parseFloat(rec.rotate);
-      if (Number.isFinite(n)) rot += rec.rotate.endsWith("rad") ? (n * 180) / Math.PI : n;
+    let a2 = 1; let b2 = 0; let c2 = 0; let d2 = 1; let tx2 = 0; let ty2 = 0;
+    if (typeof rec.translateX === "number" && Number.isFinite(rec.translateX)) {
+      tx2 = rec.translateX;
+    } else if (typeof rec.translateY === "number" && Number.isFinite(rec.translateY)) {
+      ty2 = rec.translateY;
+    } else if (typeof rec.scale === "number" && Number.isFinite(rec.scale)) {
+      a2 = rec.scale; d2 = rec.scale;
+    } else if (typeof rec.scaleX === "number" && Number.isFinite(rec.scaleX)) {
+      a2 = rec.scaleX;
+    } else if (typeof rec.scaleY === "number" && Number.isFinite(rec.scaleY)) {
+      d2 = rec.scaleY;
+    } else if (rec.rotate !== undefined || rec.rotateZ !== undefined) {
+      const rad = parseAngleRad(rec.rotate !== undefined ? rec.rotate : rec.rotateZ);
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      a2 = cos; b2 = sin; c2 = -sin; d2 = cos;
+    } else if (Array.isArray(rec.matrix) && rec.matrix.length === 16) {
+      const m = rec.matrix as number[];
+      a2 = m[0] ?? 1; b2 = m[1] ?? 0; c2 = m[4] ?? 0; d2 = m[5] ?? 1; tx2 = m[12] ?? 0; ty2 = m[13] ?? 0;
+    } else {
+      continue;
+    }
+    const na = a2 * a + b2 * c;
+    const nb = a2 * b + b2 * d;
+    const nc = c2 * a + d2 * c;
+    const nd = c2 * b + d2 * d;
+    const ntx = tx2 * a + ty2 * c + tx;
+    const nty = tx2 * b + ty2 * d + ty;
+    a = na; b = nb; c = nc; d = nd; tx = ntx; ty = nty;
+  }
+  const det = a * d - b * c;
+  const sx = Math.hypot(a, b);
+  const sy = (det < 0 ? -1 : 1) * Math.hypot(c, d);
+  const rot = (Math.atan2(b, a) * 180) / Math.PI;
+  return [
+    Number.isFinite(tx) ? tx : 0,
+    Number.isFinite(ty) ? ty : 0,
+    Number.isFinite(sx) ? sx : 1,
+    Number.isFinite(sy) ? sy : 1,
+    Number.isFinite(rot) ? rot : 0,
+  ];
+}
+
+function parseOriginAxis(part: unknown, isY: boolean): [unit: number, value: number] {
+  if (typeof part === "number" && Number.isFinite(part)) return [1, part];
+  if (typeof part !== "string") return [0, 0];
+  const s = part.trim().toLowerCase();
+  if (s === "center") return [2, 50];
+  if (!isY && s === "left") return [2, 0];
+  if (!isY && s === "right") return [2, 100];
+  if (isY && s === "top") return [2, 0];
+  if (isY && s === "bottom") return [2, 100];
+  if (s.endsWith("%")) {
+    const n = Number.parseFloat(s.slice(0, -1));
+    if (Number.isFinite(n)) return [2, n];
+  }
+  const n = Number.parseFloat(s);
+  if (Number.isFinite(n)) return [1, n];
+  return [0, 0];
+}
+
+interface ParsedShadow {
+  offsetX: number;
+  offsetY: number;
+  blurRadius: number;
+  spreadDistance: number;
+  color: number;
+  inset: boolean;
+}
+
+function parsePxNum(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string") {
+    const n = Number.parseFloat(raw);
+    if (Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
+function splitTopLevelCommas(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= s.length; i++) {
+    const ch = s[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (i === s.length || (depth === 0 && ch === ",")) {
+      const part = s.slice(start, i).trim();
+      if (part.length > 0) out.push(part);
+      start = i + 1;
     }
   }
-  return [tx, ty, sx, sy, rot];
+  return out;
+}
+
+function splitTopLevelSpaces(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= s.length; i++) {
+    const ch = s[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (i === s.length || (depth === 0 && (ch === " " || ch === "\t" || ch === "\n"))) {
+      if (i > start) out.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return out;
+}
+
+function resolveColorOrCurrent(raw: unknown, currentColorArgb: number): number {
+  if (raw === "currentColor") return currentColorArgb;
+  if (typeof raw === "string" || typeof raw === "number") return parseColorArgb(raw);
+  return 0xff000000 | 0;
+}
+
+function parseBoxShadows(raw: unknown, currentColorArgb: number): ParsedShadow[] {
+  if (!raw || raw === "none") return [];
+  if (typeof raw === "string") {
+    const layers: ParsedShadow[] = [];
+    for (const part of splitTopLevelCommas(raw)) {
+      if (layers.length >= 32) break;
+      const tokens = splitTopLevelSpaces(part);
+      const lengths: number[] = [];
+      let inset = false;
+      let color = 0xff000000 | 0;
+      for (const tok of tokens) {
+        const lower = tok.toLowerCase();
+        if (lower === "inset") { inset = true; continue; }
+        if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(tok)) {
+          lengths.push(Number.parseFloat(tok));
+          continue;
+        }
+        color = lower === "currentcolor" ? currentColorArgb : parseColorArgb(tok);
+      }
+      if (lengths.length >= 2) {
+        layers.push({
+          offsetX: lengths[0] ?? 0,
+          offsetY: lengths[1] ?? 0,
+          blurRadius: lengths[2] ?? 0,
+          spreadDistance: lengths[3] ?? 0,
+          color,
+          inset,
+        });
+      }
+    }
+    return layers;
+  }
+  const list = Array.isArray(raw) ? raw : [raw];
+  const layers: ParsedShadow[] = [];
+  for (let i = 0; i < list.length && layers.length < 32; i++) {
+    const item = list[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    layers.push({
+      offsetX: parsePxNum(rec.offsetX),
+      offsetY: parsePxNum(rec.offsetY),
+      blurRadius: parsePxNum(rec.blurRadius),
+      spreadDistance: parsePxNum(rec.spreadDistance),
+      color: rec.color !== undefined ? resolveColorOrCurrent(rec.color, currentColorArgb) : (0xff000000 | 0),
+      inset: rec.inset === true || rec.inset === 1,
+    });
+  }
+  return layers;
+}
+
+const FILTER_OP_CODE: Readonly<Record<string, number>> = {
+  blur: 0,
+  brightness: 1,
+  contrast: 2,
+  grayscale: 3,
+  hueRotate: 4,
+  invert: 5,
+  opacity: 6,
+  saturate: 7,
+  sepia: 8,
+  dropShadow: 9,
+};
+
+function parseFilters(raw: unknown, currentColorArgb: number): Array<{ op: number; a: number; b: number; c: number; color: number }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ op: number; a: number; b: number; c: number; color: number }> = [];
+  for (let i = 0; i < raw.length && out.length < 32; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    for (const k in rec) {
+      if (!Object.hasOwn(rec, k) || !Object.hasOwn(FILTER_OP_CODE, k)) continue;
+      const op = FILTER_OP_CODE[k]!;
+      const v = rec[k];
+      if (op === 9 && v && typeof v === "object") {
+        const ds = v as Record<string, unknown>;
+        out.push({
+          op,
+          a: parsePxNum(ds.offsetX),
+          b: parsePxNum(ds.offsetY),
+          c: parsePxNum(ds.standardDeviation ?? ds.blurRadius),
+          color: ds.color !== undefined ? resolveColorOrCurrent(ds.color, currentColorArgb) : (0xff000000 | 0),
+        });
+      } else if (typeof v === "number" && Number.isFinite(v)) {
+        out.push({ op, a: v, b: 0, c: 0, color: 0 });
+      } else if (typeof v === "string") {
+        const num = Number.parseFloat(v);
+        if (Number.isFinite(num)) {
+          const scaled = v.endsWith("%") ? num / 100 : v.endsWith("rad") ? (num * 180) / Math.PI : num;
+          out.push({ op, a: scaled, b: 0, c: 0, color: 0 });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
@@ -266,21 +487,41 @@ function emitEdgeLength(sink: PropSink, propId: StylePropIdValue, edge: number, 
 }
 
 function emitEdgeFloat(sink: PropSink, propId: StylePropIdValue, edge: number, val: unknown): boolean {
+  if (typeof val !== "number" || !Number.isFinite(val)) return false;
   sink.emitSet(propId);
   sink.putInt(edge);
-  sink.putFloat(typeof val === "number" && Number.isFinite(val) ? val : 0);
+  sink.putFloat(val);
   return true;
 }
 
-function emitEdgeColor(sink: PropSink, edge: number, val: unknown): boolean {
+function emitBorderRadius(sink: PropSink, edge: number, val: unknown): boolean {
+  if (typeof val === "number" && Number.isFinite(val)) {
+    sink.emitSet(StylePropId.BorderRadiusEdge);
+    sink.putInt(edge);
+    sink.putFloat(val);
+    return true;
+  }
+  if (typeof val === "string" && val.endsWith("%")) {
+    const pct = Number.parseFloat(val.slice(0, -1));
+    if (Number.isFinite(pct)) {
+      sink.emitSet(StylePropId.BorderRadiusPercent);
+      sink.putInt(edge);
+      sink.putFloat(pct);
+      return true;
+    }
+  }
+  return false;
+}
+
+function emitEdgeColor(sink: PropSink, edge: number, val: unknown, currentColorArgb: number): boolean {
   sink.emitSet(StylePropId.BorderColorEdge);
   sink.putInt(edge);
-  sink.putInt(typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
+  sink.putInt(val === "currentColor" ? currentColorArgb : typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
   return true;
 }
 
 /** Encodes a single style key/value into `(propId, payload...)` via a single O(1) switch with zero tuple allocations. */
-function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyle: StyleObject): boolean {
+function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyle: StyleObject, currentColorArgb = 0xff000000 | 0): boolean {
   switch (key) {
     // Fast skip for text-only style keys (encoded in `setTextFragments`, never box props).
     case "color":
@@ -312,15 +553,15 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
     case "paddingStart": return emitEdgeLength(sink, StylePropId.Padding, 4, val);
     case "paddingEnd": return emitEdgeLength(sink, StylePropId.Padding, 5, val);
 
-    case "borderRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 0, val);
-    case "borderTopLeftRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 1, val);
-    case "borderTopRightRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 2, val);
-    case "borderBottomRightRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 3, val);
-    case "borderBottomLeftRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 4, val);
-    case "borderTopStartRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 5, val);
-    case "borderTopEndRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 6, val);
-    case "borderBottomStartRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 7, val);
-    case "borderBottomEndRadius": return emitEdgeFloat(sink, StylePropId.BorderRadiusEdge, 8, val);
+    case "borderRadius": return emitBorderRadius(sink, 0, val);
+    case "borderTopLeftRadius": return emitBorderRadius(sink, 1, val);
+    case "borderTopRightRadius": return emitBorderRadius(sink, 2, val);
+    case "borderBottomRightRadius": return emitBorderRadius(sink, 3, val);
+    case "borderBottomLeftRadius": return emitBorderRadius(sink, 4, val);
+    case "borderTopStartRadius": return emitBorderRadius(sink, 5, val);
+    case "borderTopEndRadius": return emitBorderRadius(sink, 6, val);
+    case "borderBottomStartRadius": return emitBorderRadius(sink, 7, val);
+    case "borderBottomEndRadius": return emitBorderRadius(sink, 8, val);
 
     case "width": return emitLengthProp(sink, StylePropId.Width, val);
     case "height": return emitLengthProp(sink, StylePropId.Height, val);
@@ -362,13 +603,13 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
     case "borderStartWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 4, val);
     case "borderEndWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 5, val);
 
-    case "borderColor": return emitEdgeColor(sink, 0, val);
-    case "borderLeftColor": return emitEdgeColor(sink, 1, val);
-    case "borderTopColor": return emitEdgeColor(sink, 2, val);
-    case "borderRightColor": return emitEdgeColor(sink, 3, val);
-    case "borderBottomColor": return emitEdgeColor(sink, 4, val);
-    case "borderStartColor": return emitEdgeColor(sink, 5, val);
-    case "borderEndColor": return emitEdgeColor(sink, 6, val);
+    case "borderColor": return emitEdgeColor(sink, 0, val, currentColorArgb);
+    case "borderLeftColor": return emitEdgeColor(sink, 1, val, currentColorArgb);
+    case "borderTopColor": return emitEdgeColor(sink, 2, val, currentColorArgb);
+    case "borderRightColor": return emitEdgeColor(sink, 3, val, currentColorArgb);
+    case "borderBottomColor": return emitEdgeColor(sink, 4, val, currentColorArgb);
+    case "borderStartColor": return emitEdgeColor(sink, 5, val, currentColorArgb);
+    case "borderEndColor": return emitEdgeColor(sink, 6, val, currentColorArgb);
 
     case "flexDirection":
       if (typeof val === "string" && Object.hasOwn(FLEX_DIR_CODE, val)) {
@@ -462,6 +703,52 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
       sink.putFloat(tx); sink.putFloat(ty); sink.putFloat(sx); sink.putFloat(sy); sink.putFloat(rot);
       return true;
     }
+    case "transformOrigin": {
+      let xPart: unknown;
+      let yPart: unknown;
+      if (Array.isArray(val)) {
+        xPart = val[0];
+        yPart = val[1];
+      } else if (typeof val === "string") {
+        const parts = val.trim().split(/\s+/);
+        xPart = parts[0];
+        yPart = parts[1] ?? "50%";
+      }
+      const [xu, xv] = parseOriginAxis(xPart, false);
+      const [yu, yv] = parseOriginAxis(yPart, true);
+      sink.emitSet(StylePropId.TransformOrigin);
+      sink.putInt(xu); sink.putFloat(xv); sink.putInt(yu); sink.putFloat(yv);
+      return true;
+    }
+    case "boxShadow": {
+      const layers = parseBoxShadows(val, currentColorArgb);
+      sink.emitSet(StylePropId.BoxShadow);
+      sink.putInt(layers.length);
+      for (let i = 0; i < layers.length; i++) {
+        const s = layers[i]!;
+        sink.putFloat(s.offsetX);
+        sink.putFloat(s.offsetY);
+        sink.putFloat(s.blurRadius);
+        sink.putFloat(s.spreadDistance);
+        sink.putInt(s.color);
+        sink.putInt(s.inset ? 1 : 0);
+      }
+      return true;
+    }
+    case "filter": {
+      const items = parseFilters(val, currentColorArgb);
+      sink.emitSet(StylePropId.Filter);
+      sink.putInt(items.length);
+      for (let i = 0; i < items.length; i++) {
+        const f = items[i]!;
+        sink.putInt(f.op);
+        sink.putFloat(f.a);
+        sink.putFloat(f.b);
+        sink.putFloat(f.c);
+        sink.putInt(f.color);
+      }
+      return true;
+    }
     case "pointerEvents":
       if (typeof val === "string" && Object.hasOwn(PE_CODE, val)) {
         sink.emitSet(StylePropId.PointerEvents); sink.putInt(PE_CODE[val]!); return true;
@@ -503,10 +790,20 @@ export function emitStyleUnset(w: CommandWriter, tag: number, key: string): void
     case "flexShrink": w.unsetProp(tag, StylePropId.FlexShrink); break;
     case "aspectRatio": w.unsetProp(tag, StylePropId.AspectRatio); break;
     case "display": w.unsetProp(tag, StylePropId.Display); break;
+    case "flexDirection": w.unsetProp(tag, StylePropId.FlexDirection); break;
+    case "justifyContent": w.unsetProp(tag, StylePropId.JustifyContent); break;
+    case "alignItems": w.unsetProp(tag, StylePropId.AlignItems); break;
+    case "alignSelf": w.unsetProp(tag, StylePropId.AlignSelf); break;
+    case "alignContent": w.unsetProp(tag, StylePropId.AlignContent); break;
+    case "flexWrap": w.unsetProp(tag, StylePropId.FlexWrap); break;
+    case "position": w.unsetProp(tag, StylePropId.PositionType); break;
+    case "overflow": w.unsetProp(tag, StylePropId.Overflow); break;
+    case "direction": w.unsetProp(tag, StylePropId.Direction); break;
     case "backgroundColor": w.unsetProp(tag, StylePropId.BackgroundColor); break;
     case "opacity":
     case "visibility": w.unsetProp(tag, StylePropId.Opacity); break;
     case "transform": w.unsetProp(tag, StylePropId.Transform); break;
+    case "transformOrigin": w.unsetProp(tag, StylePropId.TransformOrigin); break;
     case "pointerEvents": w.unsetProp(tag, StylePropId.PointerEvents); break;
     case "zIndex":
     case "elevation": w.unsetProp(tag, StylePropId.Elevation); break;
@@ -620,6 +917,7 @@ export function encodeStyleDiff(
   prevAtomId: number | null,
   nextAtomId: number | null,
   pool?: DirectStyleAtomPool,
+  currentColorArgb = 0xff000000 | 0,
 ): void {
   const atomApplied = nextAtomId !== null && nextAtomId !== prevAtomId;
   const atomKeys = atomApplied && pool ? pool.getAtom(nextAtomId!)?.propKeys : undefined;
@@ -653,7 +951,7 @@ export function encodeStyleDiff(
       continue;
     }
     if ((key === "zIndex" || key === "elevation") && elevationEmitted) continue;
-    if (encodeStyleProperty(sink, key, nextVal, nextStyle)) {
+    if (encodeStyleProperty(sink, key, nextVal, nextStyle, currentColorArgb)) {
       if (key === "zIndex" || key === "elevation") elevationEmitted = true;
     }
   }

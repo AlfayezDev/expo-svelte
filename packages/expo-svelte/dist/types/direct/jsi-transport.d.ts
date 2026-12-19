@@ -6,7 +6,7 @@
  *
  * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
-import { type DirectCommitResult, type DirectEngineTransport, type DirectHostContext, type DirectRect, type DirectResolvedAsset } from "./host-context.js";
+import { type DirectCommitResult, type DirectEngineTransport, type DirectHostContext, type DirectHostHooks, type DirectRect, type DirectResolvedAsset } from "./host-context.js";
 import type { ForeignSlotAdapter } from "./slot-adapter.js";
 import type { CoreStatusValue } from "./wire-constants.js";
 /** Native JSI host object installed by `DirectEngineJsi.cpp` on `globalThis.__svelteDirectEngine`. */
@@ -25,6 +25,7 @@ export interface JsiDirectTransportHooks {
     readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
     readonly onFirstCommit?: (surfaceId: number) => void;
     readonly onError?: (error: unknown) => void;
+    readonly hooks?: DirectHostHooks;
 }
 /** Returns the native Direct Engine JSI binding if installed by `SvelteEngineModule`, else `null`. */
 export declare function getDirectEngineJsi(): GlobalDirectEngineJsi | null;

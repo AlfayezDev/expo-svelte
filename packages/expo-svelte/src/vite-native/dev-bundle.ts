@@ -51,16 +51,30 @@ export type HmrPatchResult = {
   elapsedMs: number;
 };
 
+const REGEX_PREV_KEYWORDS = new Set([
+  "return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "else", "do", "yield", "await",
+]);
+
+function isIdentCharCode(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+}
+
 /**
  * Extracts all static string-literal `require("...")` / `require('...')` specifiers from JS code while skipping
- * comments and non-require string literals (fast linear scan, ~0.05 ms/module, zero regex backtracking).
+ * comments, regex literals, and non-require string literals (fast linear scan, ~0.05 ms/module, zero regex backtracking).
  */
 export function extractStaticRequires(code: string): string[] {
   const found = new Set<string>();
   const len = code.length;
   let i = 0;
+  let canStartRegex = true;
   while (i < len) {
     const ch = code.charCodeAt(i);
+    // Skip whitespace without changing regex-start state
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      i++;
+      continue;
+    }
     // Skip single-line comments `// ...`
     if (ch === 47 && code.charCodeAt(i + 1) === 47) {
       i += 2;
@@ -74,6 +88,23 @@ export function extractStaticRequires(code: string): string[] {
       i += 2;
       continue;
     }
+    // Skip regex literals `/.../` (including character classes `[...]` containing quotes like `/^["']|["']$/g`)
+    if (ch === 47 && canStartRegex) {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        const c = code.charCodeAt(i);
+        if (c === 92) { i += 2; continue; }
+        if (c === 10 || c === 13) break;
+        if (c === 91 /* [ */) inClass = true;
+        else if (c === 93 /* ] */) inClass = false;
+        else if (c === 47 /* / */ && !inClass) { i++; break; }
+        i++;
+      }
+      while (i < len && isIdentCharCode(code.charCodeAt(i))) i++;
+      canStartRegex = false;
+      continue;
+    }
     // Skip strings & template literals
     if (ch === 34 || ch === 39 || ch === 96) {
       const quote = ch;
@@ -84,22 +115,17 @@ export function extractStaticRequires(code: string): string[] {
         if (c === quote) { i++; break; }
         i++;
       }
+      canStartRegex = false;
       continue;
     }
     // Match identifier `require` not preceded by member `.` (allow spread `...require(...)`) or identifier char
     if (ch === 114 /* r */ && code.startsWith("require", i)) {
       const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
       const isSpread = prev === 46 && i >= 3 && code.charCodeAt(i - 2) === 46 && code.charCodeAt(i - 3) === 46;
-      const isIdentPrev =
-        (prev >= 48 && prev <= 57)
-        || (prev >= 65 && prev <= 90)
-        || (prev >= 97 && prev <= 122)
-        || prev === 95
-        || prev === 36
-        || (prev === 46 && !isSpread);
+      const isIdentPrev = isIdentCharCode(prev) || (prev === 46 && !isSpread);
       const after = i + 7;
       const next = after < len ? code.charCodeAt(after) : 0;
-      const isIdentNext = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95 || next === 36;
+      const isIdentNext = isIdentCharCode(next);
       if (!isIdentPrev && !isIdentNext) {
         let j = after;
         while (j < len && (code.charCodeAt(j) === 32 || code.charCodeAt(j) === 9 || code.charCodeAt(j) === 10 || code.charCodeAt(j) === 13)) j++;
@@ -127,11 +153,21 @@ export function extractStaticRequires(code: string): string[] {
               }
             }
             i = j;
+            canStartRegex = false;
             continue;
           }
         }
       }
     }
+    // Track identifiers/numbers vs operators so `/` after `)` / `]` / ident / number is division, not regex.
+    if (isIdentCharCode(ch)) {
+      const start = i;
+      while (i < len && isIdentCharCode(code.charCodeAt(i))) i++;
+      const word = code.slice(start, i);
+      canStartRegex = REGEX_PREV_KEYWORDS.has(word);
+      continue;
+    }
+    canStartRegex = ch !== 41 /* ) */ && ch !== 93 /* ] */;
     i++;
   }
   return [...found];

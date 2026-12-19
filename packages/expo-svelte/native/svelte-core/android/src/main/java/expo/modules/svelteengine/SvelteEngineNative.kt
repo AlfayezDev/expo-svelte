@@ -18,6 +18,22 @@ class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: Moun
   /** Installs Direct Svelte Engine Core (`globalThis.__svelteDirectEngine`) onto Hermes's JSI runtime (JS thread). */
   external fun installDirect(jsContextPtr: Long)
 
+  /** Dispatches a Direct Engine entering/layout worklet synchronously on Reanimated's UI worklet runtime. */
+  external fun dispatchDirectLayoutAnim(
+    tag: Int,
+    isEntering: Boolean,
+    curX: Float,
+    curY: Float,
+    curW: Float,
+    curH: Float,
+    targetX: Float,
+    targetY: Float,
+    targetW: Float,
+    targetH: Float,
+    winW: Float,
+    winH: Float,
+  )
+
   /**
    * All active pointers of one gesture; per-pointer arrays are read up to [count]. type: 0 start, 1 move, 2 end,
    * 3 cancel. [changedIndex] is the pressed/lifted pointer for start/end (-1 otherwise). [targets] are the tags fixed

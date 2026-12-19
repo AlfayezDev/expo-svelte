@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.facebook.react.uimanager.PointerEvents
 import com.facebook.react.uimanager.ReactPointerEventsView
 import expo.modules.svelteengine.A11y
+import expo.modules.svelteengine.AnimatedProps
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.A11yRecords
 import expo.modules.svelteengine.GestureRules
@@ -23,6 +24,156 @@ import expo.modules.svelteengine.BoxDrawable
 import expo.modules.svelteengine.ClipRules
 import expo.modules.svelteengine.PaddingBoxClip
 import expo.modules.svelteengine.StackRules
+import expo.modules.svelteengine.VIEW_FLAG_HARDWARE_TEXTURE
+
+/**
+ * Active UI-thread Reanimated / Direct CSS override layer on a Direct Engine view (`NodeState.reanimated`).
+ * Persists across concurrent JS commits (`Props.applyCommon` calls [reapply] after updating committed base fields)
+ * and restores committed base state cleanly on [restore] when the animation detaches.
+ */
+class DirectReanimatedState {
+  var mask = 0
+  var opacity = 1f
+  var txDp = 0f; var tyDp = 0f; var sx = 1f; var sy = 1f; var rotDeg = 0f
+  var originXUnit = 0; var originYUnit = 0; var originX = 0f; var originY = 0f
+  var bg = 0
+  val radiiDp = floatArrayOf(-1f, -1f, -1f, -1f)
+  var borderColor = 0
+  var zIndex = 0f
+  var elevationDp = 0f
+  var pointer = 0
+  var hwTexture = false
+  var textColor = 0
+  var fontSizeDp = 0f
+  var borderWidthDp = 0f
+
+  fun merge(addMask: Int, floats: FloatArray, ints: IntArray) {
+    mask = mask or addMask
+    if (addMask and MASK_OPACITY != 0) opacity = floats[0]
+    if (addMask and MASK_TRANSFORM != 0) {
+      txDp = floats[1]; tyDp = floats[2]; sx = floats[3]; sy = floats[4]; rotDeg = floats[5]
+    }
+    if (addMask and MASK_ORIGIN != 0) {
+      originXUnit = ints[5]; originYUnit = ints[6]; originX = floats[12]; originY = floats[13]
+    }
+    if (addMask and MASK_BG != 0) bg = ints[0]
+    if (addMask and MASK_RADIUS != 0) {
+      for (k in 0..3) if (floats[6 + k] >= 0f) radiiDp[k] = floats[6 + k]
+    }
+    if (addMask and MASK_BORDER_COLOR != 0) borderColor = ints[1]
+    if (addMask and MASK_ZINDEX != 0) zIndex = floats[10]
+    if (addMask and MASK_ELEVATION != 0) elevationDp = floats[11]
+    if (addMask and MASK_POINTER != 0) pointer = ints[2]
+    if (addMask and MASK_HW_TEXTURE != 0) hwTexture = ints[3] != 0
+    if (addMask and MASK_TEXT_COLOR != 0) textColor = ints[4]
+    if (addMask and MASK_FONT_SIZE != 0) fontSizeDp = floats[14]
+    if (addMask and MASK_BORDER_WIDTH != 0) borderWidthDp = floats[15]
+  }
+
+  fun applyMask(view: View, st: NodeState, m: Int) {
+    val density = view.resources.displayMetrics.density
+    if (m and MASK_OPACITY != 0 && view !is EngineScreen) {
+      if (view.alpha != opacity) view.alpha = opacity
+    }
+    if (m and MASK_ORIGIN != 0) {
+      val ox = if (originXUnit == 1) originX * density else originX
+      val oy = if (originYUnit == 1) originY * density else originY
+      Props.setOrigin(view, st, originXUnit, ox, originYUnit, oy)
+    }
+    if (m and MASK_TRANSFORM != 0 && view !is EngineScreen) {
+      Props.setTransform(view, st, txDp * density, tyDp * density, sx, sy, rotDeg)
+    }
+    if (m and MASK_BG != 0) {
+      AnimatedProps.writeBackground(view, st, bg)
+    }
+    if (m and MASK_RADIUS != 0) {
+      val tl = if (radiiDp[0] >= 0f) radiiDp[0] * density else st.radii[0]
+      val tr = if (radiiDp[1] >= 0f) radiiDp[1] * density else st.radii[1]
+      val br = if (radiiDp[2] >= 0f) radiiDp[2] * density else st.radii[2]
+      val bl = if (radiiDp[3] >= 0f) radiiDp[3] * density else st.radii[3]
+      AnimatedProps.writeRadii(view, st, tl, tr, br, bl)
+    }
+    if (m and MASK_BORDER_COLOR != 0) {
+      AnimatedProps.writeBorderColor(view, st, borderColor)
+    }
+    if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) {
+      val effZ = if (mask and MASK_ZINDEX != 0) zIndex else st.baseZIndex
+      val effE = if (mask and MASK_ELEVATION != 0) elevationDp * density else st.baseElevation
+      Props.setStacking(view, st, effZ, effE)
+    }
+    if (m and MASK_POINTER != 0) {
+      st.pointer = pointer
+    }
+    if (m and MASK_HW_TEXTURE != 0 && view !is EngineScreen && st.filterLayerPaint == null) {
+      val type = if (hwTexture) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+      if (view.layerType != type) view.setLayerType(type, null)
+    }
+    if (m and (MASK_TEXT_COLOR or MASK_FONT_SIZE) != 0) {
+      when (view) {
+        is EngineInput -> if (m and MASK_TEXT_COLOR != 0 && view.currentTextColor != textColor) view.setTextColor(textColor)
+        is EngineText -> {
+          val spec = view.spec
+          val frags = spec?.fragments
+          if (spec != null && frags != null && frags.isNotEmpty()) {
+            var changed = false
+            val sizePx = if (mask and MASK_FONT_SIZE != 0) fontSizeDp * density else -1f
+            for (i in 0 until frags.size) {
+              val f = frags[i]
+              val nc = if (mask and MASK_TEXT_COLOR != 0) textColor else f.color
+              val ns = if (sizePx > 0f) sizePx else f.size
+              if (nc != f.color || ns != f.size) {
+                frags[i] = f.restyled(ns, nc)
+                changed = true
+              }
+            }
+            if (changed) {
+              spec.prepared = null
+              view.rebuild()
+            }
+          }
+        }
+      }
+    }
+  }
+
+  fun reapply(view: View, st: NodeState) {
+    if (mask != 0) applyMask(view, st, mask)
+  }
+
+  fun restore(view: View, st: NodeState) {
+    val m = mask
+    mask = 0
+    if (m and MASK_OPACITY != 0 && view !is EngineScreen) view.alpha = st.baseOpacity
+    if (m and MASK_TRANSFORM != 0 && view !is EngineScreen) {
+      Props.setTransform(view, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
+    }
+    if (m and MASK_BG != 0) AnimatedProps.writeBackground(view, st, st.baseBg)
+    if (m and MASK_RADIUS != 0) AnimatedProps.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
+    if (m and MASK_BORDER_COLOR != 0) AnimatedProps.writeBorderColor(view, st, st.baseBorderColor)
+    if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
+    if (m and MASK_POINTER != 0) st.pointer = st.basePointer
+    if (m and MASK_HW_TEXTURE != 0 && view !is EngineScreen && st.filterLayerPaint == null) {
+      val type = if (st.baseViewFlags and VIEW_FLAG_HARDWARE_TEXTURE != 0) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+      if (view.layerType != type) view.setLayerType(type, null)
+    }
+  }
+
+  companion object {
+    const val MASK_OPACITY = 1 shl 0
+    const val MASK_TRANSFORM = 1 shl 1
+    const val MASK_ORIGIN = 1 shl 2
+    const val MASK_BG = 1 shl 3
+    const val MASK_RADIUS = 1 shl 4
+    const val MASK_BORDER_COLOR = 1 shl 5
+    const val MASK_ZINDEX = 1 shl 6
+    const val MASK_ELEVATION = 1 shl 7
+    const val MASK_POINTER = 1 shl 8
+    const val MASK_HW_TEXTURE = 1 shl 9
+    const val MASK_TEXT_COLOR = 1 shl 10
+    const val MASK_FONT_SIZE = 1 shl 11
+    const val MASK_BORDER_WIDTH = 1 shl 12
+  }
+}
 
 /** Per-view state the mounting layer keeps outside of View ids and tags. */
 class NodeState {
@@ -70,10 +221,16 @@ class NodeState {
   var baseBg = 0
   val baseRadii = FloatArray(4)
   var baseBorderColor = 0
+  var basePointer = 0
+  var baseViewFlags = 0
+  var baseZIndex = 0f
+  var baseElevation = 0f
   /** Composed scroll-driven overlay (`ScrollDrive.kt`); null for views not bound to any scroll container. */
   var scrollOverlay: ScrollDriveOverlay? = null
   /** Bitmask of `AnimRules.TRACK_*` currently driven by `EngineAnimator`. */
   var animatingMask = 0
+  /** Active UI-thread Direct Reanimated / CSS animation overrides (`DirectReanimatedState`). */
+  var reanimated: DirectReanimatedState? = null
   var outlineClip = false
   /** Record 15 as applied (Props.applyCommon). */
   var viewFlags = 0
@@ -155,8 +312,13 @@ class NodeState {
     baseBg = 0
     baseRadii.fill(0f)
     baseBorderColor = 0
+    basePointer = 0
+    baseViewFlags = 0
+    baseZIndex = 0f
+    baseElevation = 0f
     scrollOverlay = null
     animatingMask = 0
+    reanimated = null
     interactive = null
     bg = 0
     radii.fill(0f)
