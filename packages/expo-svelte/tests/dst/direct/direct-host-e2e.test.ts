@@ -544,6 +544,8 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		const atomUploads: number[] = [];
 		const queuedBatches: Array<{ cmds: number[]; strings: string[] }> = [];
 		const rects = new Map<number, DirectRect>();
+		const pendingScrolls = new Map<number, Record<string, unknown>>();
+		let takePendingScrollCalls = 0;
 
 		const jsi: GlobalDirectEngineJsi = {
 			loadStyleAtomPool(ops, offsets, lengths, metaFlags, strings) {
@@ -560,6 +562,12 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			},
 			getBoundingClientRect(tag) {
 				return rects.get(tag) ?? { x: 0, y: 0, width: 120, height: 48 };
+			},
+			takePendingScroll(tag) {
+				takePendingScrollCalls++;
+				const snap = pendingScrolls.get(tag) ?? null;
+				pendingScrolls.delete(tag);
+				return snap;
 			},
 			reclaimSlots() {
 				return CoreStatus.Ok;
@@ -645,7 +653,13 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(queuedBatches.length).toBeGreaterThan(batchesBeforeResize);
 
 		// Regression guard: Android ScrollView hosts strictly ONE direct child (implicit Kind.View content container).
-		const multiScroll = el('native-scroll', { contentContainerStyle: { padding: 12 } }, [
+		const observedScrollYs: number[] = [];
+		const multiScroll = el('native-scroll', {
+			contentContainerStyle: { padding: 12 },
+			onScroll: (ev: { nativeEvent: { contentOffset: { y: number } } }) => {
+				observedScrollYs.push(ev.nativeEvent.contentOffset.y);
+			},
+		}, [
 			el('native-text', {}, [txt('Item 1')]),
 			el('native-text', {}, [txt('Item 2')]),
 			el('native-text', {}, [txt('Item 3')]),
@@ -676,6 +690,31 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 		}
 		expect(scrollChildCount).toBe(1);
+
+		// Coalesced zero-JSON scroll wake path (`payload === ""`) pulls latest snapshot via JSI `takePendingScroll(tag)`.
+		pendingScrolls.set(scrollTag, {
+			target: scrollTag,
+			timestamp: 1000,
+			contentOffset: { x: 0, y: 4250 },
+			contentSize: { width: 390, height: 90000 },
+			layoutMeasurement: { width: 390, height: 800 },
+			velocity: { x: 0, y: 5.5 },
+		});
+		emit({ tag: scrollTag, name: 'scroll', payload: '' });
+		expect(observedScrollYs).toEqual([4250]);
+		expect(takePendingScrollCalls).toBe(1);
+
+		// Empty slot returns safely with zero dispatch; non-empty JSON payload (e.g. multiline input) still parses directly.
+		emit({ tag: scrollTag, name: 'scroll', payload: '' });
+		expect(observedScrollYs).toEqual([4250]);
+		emit({ tag: scrollTag, name: 'scroll', payload: JSON.stringify({ contentOffset: { x: 0, y: 4300 } }) });
+		expect(observedScrollYs).toEqual([4250, 4300]);
+
+		// Wake for an unmounted/unknown tag STILL drains `takePendingScroll` so native coalescer slots never leak!
+		const orphanTag = 0x40029999;
+		pendingScrolls.set(orphanTag, { target: orphanTag, contentOffset: { x: 0, y: 12 } });
+		emit({ tag: orphanTag, name: 'scroll', payload: '' });
+		expect(pendingScrolls.has(orphanTag)).toBe(false);
 
 		runtime.host.stopSurface(11);
 		runtime.dispose();

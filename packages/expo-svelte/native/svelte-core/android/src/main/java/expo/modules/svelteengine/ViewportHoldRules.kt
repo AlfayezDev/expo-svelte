@@ -56,6 +56,20 @@ data class ViewportClampResult(
 )
 
 object ViewportHoldRules {
+  /**
+   * Pure scroll-event throttle gate (`scrollEventThrottle` in ms; `<= 0` or non-finite = unthrottled).
+   * Uses a 15 ms floor for 16 ms throttles so 60 Hz frames (16.67 ms ± 1 ms jitter) never skip every
+   * other tick, while 90 Hz (11.1 ms) and 120 Hz (8.3 ms) throttle cleanly to ~45–60 Hz.
+   */
+  fun shouldThrottleScroll(throttleMs: Float, nowMs: Long, lastDispatchMs: Long): Boolean {
+    if (!throttleMs.isFinite() || throttleMs <= 0f) return false
+    if (lastDispatchMs <= 0L) return false
+    val elapsed = nowMs - lastDispatchMs
+    if (elapsed < 0L) return false
+    val minIntervalMs = if (throttleMs <= 16f) 15L else throttleMs.toLong()
+    return elapsed < minIntervalMs
+  }
+
   /** Converts JS dp bound (`< 0` or non-finite encodes unbounded) into a px bound or sentinel. */
   fun minDpToPx(minDp: Float, density: Float): Int {
     if (!minDp.isFinite() || minDp < 0f) return ViewportHoldState.UNBOUNDED_MIN

@@ -160,6 +160,25 @@ function syncUi(record: GestureRecord, gestures: readonly GestureType[], rebuild
   }
 }
 
+/**
+ * Resolves the native config sent to RNGH for [handler].
+ * Matches RNGH's own `<ScrollView>` wrapper (`shouldCancelWhenOutside: false`) when a
+ * `NativeViewGestureHandler` attaches to `<native-scroll>` without an explicit override, so a
+ * scroll fling whose thumb crosses into a header or composer does not inject `ACTION_CANCEL` and
+ * kill scroll momentum.
+ */
+function effectiveHandlerConfig(record: GestureRecord, handler: GestureType): Record<string, unknown> {
+  const cfg = filterConfig(handler.config, ALLOWED_PROPS);
+  if (
+    handler.handlerName === "NativeViewGestureHandler" &&
+    (record.node as { name?: string }).name === "native-scroll" &&
+    cfg.shouldCancelWhenOutside === undefined
+  ) {
+    cfg.shouldCancelWhenOutside = false;
+  }
+  return cfg;
+}
+
 /** RNGH's `attachHandlers`: tags, then `createGestureHandler` for each, then `attachGestureHandler` for each with its action type. */
 function attachHandlers(record: GestureRecord, gesture: Gesture, live: Live): void {
   const gestures = gesture.toGestureArray();
@@ -173,7 +192,7 @@ function attachHandlers(record: GestureRecord, gesture: Gesture, live: Live): vo
     syncUi(record, gestures, rebuild);
     const native = nativeModule();
     for (const handler of gestures) {
-      native.createGestureHandler(handler.handlerName, handler.handlerTag, filterConfig(handler.config, ALLOWED_PROPS));
+      native.createGestureHandler(handler.handlerName, handler.handlerTag, effectiveHandlerConfig(record, handler));
       registerHandler(handler.handlerTag, handler, handler.config.testId);
     }
     for (const handler of gestures) {
@@ -295,7 +314,7 @@ function step(record: GestureRecord): void {
       handler.handlers = source.handlers;
     }
     // RNGH 3 sends the config and the relations of a handler as two calls, in this order.
-    native.setGestureHandlerConfig(handler.handlerTag, filterConfig(handler.config, ALLOWED_PROPS));
+    native.setGestureHandlerConfig(handler.handlerTag, effectiveHandlerConfig(record, handler));
     native.configureRelations(handler.handlerTag, extractGestureRelations(handler));
     if (source) registerHandler(handler.handlerTag, handler, handler.config.testId);
   }

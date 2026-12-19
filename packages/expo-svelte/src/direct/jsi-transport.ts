@@ -33,6 +33,7 @@ export interface GlobalDirectEngineJsi {
   submitBatch(cmds: Int32Array, strings: readonly string[]): DirectCommitResult;
   getBoundingClientRect(tag: number, includeTransform?: boolean): DirectRect | null;
   getLayoutFrame?(tag: number): DirectRect | null;
+  takePendingScroll?(tag: number): Record<string, unknown> | null;
   reclaimSlots(slots: readonly number[]): CoreStatusValue;
 }
 

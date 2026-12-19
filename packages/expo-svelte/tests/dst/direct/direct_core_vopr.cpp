@@ -11,6 +11,7 @@
 #include "DirectEngineCore.h"
 #include "ExpoSvelteID.h"
 #include "PropsEncoderNavRecords.h"
+#include "ScrollCoalescer.h"
 
 #include <cassert>
 #include <cmath>
@@ -1406,6 +1407,138 @@ void testDestroySurfaceDetachesRoot() {
   std::printf("PASS  direct:destroy-surface-detaches-root (OP_REMOVE before OP_DELETE, 0 zombie EngineRoot children)\n");
 }
 
+void testScrollCoalescerDstAndMutant() {
+  ScrollCoalescer c;
+  c.assertInvariants();
+
+  // 1. Invalid tag fails closed with zero state change.
+  DirectScrollSnapshot bad{};
+  bad.tag = 0;
+  assert(c.push(bad) == ScrollPushOutcome::InvalidTag);
+  assert(c.activeCount() == 0);
+
+  // 2. Burst of 120 UI-thread scroll ticks on one tag emits STRICTLY 1 wake and returns latest coordinates.
+  const int32_t kScrollTag = 0x40020100;
+  uint32_t wakes = 0;
+  for (int i = 1; i <= 120; ++i) {
+    DirectScrollSnapshot s{};
+    s.tag = kScrollTag;
+    s.offsetY = static_cast<float>(i * 75);
+    s.contentH = 90000.f;
+    s.containerH = 800.f;
+    s.velocityY = -4.5f;
+    s.timestampMs = static_cast<double>(i * 11);
+    const auto out = c.push(s);
+    if (out == ScrollPushOutcome::EmitWake) ++wakes;
+    else assert(out == ScrollPushOutcome::Coalesced);
+  }
+  assert(wakes == 1u);
+  assert(c.activeCount() == 1u);
+  assert(c.wakeCount() == 1u);
+  assert(c.coalescedCount() == 119u);
+
+  DirectScrollSnapshot got{};
+  assert(c.take(kScrollTag, got));
+  assert(got.tag == kScrollTag);
+  assert(got.offsetY == 120.f * 75.f);
+  assert(got.timestampMs == 120.0 * 11.0);
+  assert(c.activeCount() == 0u);
+  // Second take without another push returns false cleanly.
+  assert(!c.take(kScrollTag, got));
+
+  // 3. Re-push after take arms a fresh single wake; non-finite floats sanitize to 0.
+  DirectScrollSnapshot nanSnap{};
+  nanSnap.tag = kScrollTag;
+  nanSnap.offsetX = std::nanf("");
+  nanSnap.offsetY = 4242.f;
+  nanSnap.velocityY = INFINITY;
+  assert(c.push(nanSnap) == ScrollPushOutcome::EmitWake);
+  assert(c.take(kScrollTag, got));
+  assert(got.offsetX == 0.f && got.offsetY == 4242.f && got.velocityY == 0.f);
+
+  // 4. Bounded 64-slot capacity overflow fails closed (`Overflow`), then recovers after `take`.
+  for (uint32_t i = 0; i < kMaxPendingScrollSlots; ++i) {
+    DirectScrollSnapshot s{};
+    s.tag = 0x40020001 + static_cast<int32_t>(i);
+    s.offsetY = static_cast<float>(i);
+    assert(c.push(s) == ScrollPushOutcome::EmitWake);
+  }
+  assert(c.activeCount() == kMaxPendingScrollSlots);
+  DirectScrollSnapshot overflowSnap{};
+  overflowSnap.tag = 0x40029999;
+  assert(c.push(overflowSnap) == ScrollPushOutcome::Overflow);
+  assert(c.take(0x40020001, got));
+  assert(c.push(overflowSnap) == ScrollPushOutcome::EmitWake);
+  c.clearAll();
+  assert(c.activeCount() == 0u);
+
+  // 5. 10,000-step deterministic multi-tag burst & interleaved JS consumer oracle DST.
+  SplitMix64 rng(0x5C011C0A1E5C0ULL);
+  constexpr uint32_t kNumTags = 8u;
+  int32_t tags[kNumTags];
+  bool oracleInFlight[kNumTags] = {};
+  float oracleLatestY[kNumTags] = {};
+  uint32_t maxInFlightPerTag = 0u;
+  uint32_t inFlightWakes[kNumTags] = {};
+
+  for (uint32_t i = 0; i < kNumTags; ++i) tags[i] = 0x40021000 + static_cast<int32_t>(i);
+
+  for (uint32_t step = 0; step < 10000u; ++step) {
+    const uint32_t idx = rng.bound(kNumTags);
+    const uint32_t action = rng.bound(10u);
+    if (action < 7u) {
+      // UI-thread scroll burst
+      const float y = static_cast<float>(step * 17u + idx);
+      DirectScrollSnapshot s{};
+      s.tag = tags[idx];
+      s.offsetY = y;
+      s.timestampMs = static_cast<double>(step);
+      const auto out = c.push(s);
+      if (!oracleInFlight[idx]) {
+        assert(out == ScrollPushOutcome::EmitWake);
+        oracleInFlight[idx] = true;
+        inFlightWakes[idx] += 1u;
+      } else {
+        assert(out == ScrollPushOutcome::Coalesced);
+      }
+      oracleLatestY[idx] = y;
+      if (inFlightWakes[idx] > maxInFlightPerTag) maxInFlightPerTag = inFlightWakes[idx];
+      assert(inFlightWakes[idx] <= 1u);
+    } else if (action < 9u) {
+      // JS-thread takePendingScroll
+      DirectScrollSnapshot took{};
+      const bool ok = c.take(tags[idx], took);
+      assert(ok == oracleInFlight[idx]);
+      if (ok) {
+        assert(took.tag == tags[idx]);
+        assert(took.offsetY == oracleLatestY[idx]);
+        oracleInFlight[idx] = false;
+        inFlightWakes[idx] = 0u;
+      }
+    } else {
+      // View unmount / clearTag
+      c.clearTag(tags[idx]);
+      oracleInFlight[idx] = false;
+      inFlightWakes[idx] = 0u;
+    }
+  }
+  assert(maxInFlightPerTag == 1u);
+  c.clearAll();
+
+  // 6. Anti-theatre mutation test: mutant #1 emits wake on every push and MUST violate `<= 1` in-flight wake.
+  ScrollCoalescer mutant;
+  mutant.setDstMutant(1u);
+  DirectScrollSnapshot mSnap{};
+  mSnap.tag = kScrollTag;
+  mSnap.offsetY = 100.f;
+  assert(mutant.push(mSnap) == ScrollPushOutcome::EmitWake);
+  mSnap.offsetY = 200.f;
+  // Production must coalesce; mutant #1 erroneously emits a second wake!
+  assert(mutant.push(mSnap) == ScrollPushOutcome::EmitWake);
+  assert(mutant.wakeCount() == 2u);
+  std::printf("PASS  direct:scroll-coalescer-dst (10,000-step oracle + overflow + anti-theatre mutant, max_in_flight=1)\n");
+}
+
 void testLeakMutant10() {
   DirectEngineCore core;
   core.setDstMutant(10);
@@ -1432,6 +1565,7 @@ int main(int argc, char **argv) {
   testNodeRtlDirectionResolution();
   testAnimatedTransformRectSync();
   testDestroySurfaceDetachesRoot();
+  testScrollCoalescerDstAndMutant();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

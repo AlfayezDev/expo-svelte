@@ -9,6 +9,7 @@
 
 #include "DirectEngineJsi.h"
 #include "DirectEngineCore.h"
+#include "ScrollCoalescer.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -526,11 +528,26 @@ DirectEngineCore &directCoreSingleton() {
 
 std::mutex gCoreMutex;
 std::mutex gManagerMutex;
+// Leaf lock (level 0): guards `gPendingScrolls` only; never held across JNI or `gCoreMutex`.
+std::mutex gPendingScrollMutex;
+ScrollCoalescer gPendingScrolls;
 jni::global_ref<JMountingManager::javaobject> gMountingManager;
 
 jni::global_ref<JMountingManager::javaobject> currentMountingManager() {
   std::lock_guard<std::mutex> lock(gManagerMutex);
   return gMountingManager;
+}
+
+void dispatchDirectEventRaw(int32_t tag, const char *eventName, const char *rawJson) {
+  auto mgr = currentMountingManager();
+  if (!mgr || !eventName) return;
+  try {
+    static const auto onEv = JMountingManager::javaClassStatic()->getMethod<void(
+        jint, jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>)>("onDirectEvent");
+    onEv(mgr, tag, jni::make_jstring(eventName), jni::make_jstring(rawJson ? rawJson : ""));
+  } catch (const std::exception &ex) {
+    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "dispatchDirectEvent(%s) failed: %s", eventName, ex.what());
+  }
 }
 
 // Reanimated UI-thread Direct Engine paint override bitmask (must match `DirectReanimatedState` in EngineView.kt).
@@ -1383,6 +1400,47 @@ class DirectEngineHostObject final : public jsi::HostObject {
           });
     }
 
+    if (prop == "takePendingScroll") {
+      return jsi::Function::createFromHostFunction(
+          rt, name, 1,
+          [](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+            const int32_t tag = static_cast<int32_t>(args[0].asNumber());
+            DirectScrollSnapshot snap{};
+            bool found = false;
+            {
+              std::lock_guard<std::mutex> lock(gPendingScrollMutex);
+              found = gPendingScrolls.take(tag, snap);
+            }
+            if (!found) return jsi::Value::null();
+
+            auto contentOffset = jsi::Object(runtime);
+            contentOffset.setProperty(runtime, "x", static_cast<double>(snap.offsetX));
+            contentOffset.setProperty(runtime, "y", static_cast<double>(snap.offsetY));
+
+            auto contentSize = jsi::Object(runtime);
+            contentSize.setProperty(runtime, "width", static_cast<double>(snap.contentW));
+            contentSize.setProperty(runtime, "height", static_cast<double>(snap.contentH));
+
+            auto layoutMeasurement = jsi::Object(runtime);
+            layoutMeasurement.setProperty(runtime, "width", static_cast<double>(snap.containerW));
+            layoutMeasurement.setProperty(runtime, "height", static_cast<double>(snap.containerH));
+
+            auto velocity = jsi::Object(runtime);
+            velocity.setProperty(runtime, "x", static_cast<double>(snap.velocityX));
+            velocity.setProperty(runtime, "y", static_cast<double>(snap.velocityY));
+
+            auto obj = jsi::Object(runtime);
+            obj.setProperty(runtime, "target", snap.tag);
+            obj.setProperty(runtime, "timestamp", snap.timestampMs);
+            obj.setProperty(runtime, "contentOffset", std::move(contentOffset));
+            obj.setProperty(runtime, "contentSize", std::move(contentSize));
+            obj.setProperty(runtime, "layoutMeasurement", std::move(layoutMeasurement));
+            obj.setProperty(runtime, "velocity", std::move(velocity));
+            return obj;
+          });
+    }
+
     if (prop == "reclaimSlots") {
       return jsi::Function::createFromHostFunction(
           rt, name, 1,
@@ -1511,8 +1569,14 @@ void dispatchDirectLayoutAnim(
 }
 
 void detachDirectEngineMountingManager() noexcept {
-  std::lock_guard<std::mutex> lock(gManagerMutex);
-  gMountingManager.reset();
+  {
+    std::lock_guard<std::mutex> lock(gManagerMutex);
+    gMountingManager.reset();
+  }
+  {
+    std::lock_guard<std::mutex> lock(gPendingScrollMutex);
+    gPendingScrolls.clearAll();
+  }
 }
 
 bool isDirectTag(int32_t tag) noexcept {
@@ -1524,16 +1588,68 @@ void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept {
 }
 
 void dispatchDirectEvent(int32_t tag, const char *eventName, const folly::dynamic &payload) {
-  auto mgr = currentMountingManager();
-  if (!mgr || !eventName) return;
-  try {
-    static const auto onEv = JMountingManager::javaClassStatic()->getMethod<void(
-        jint, jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>)>("onDirectEvent");
-    const std::string json = folly::toJson(payload);
-    onEv(mgr, tag, jni::make_jstring(eventName), jni::make_jstring(json));
-  } catch (const std::exception &ex) {
-    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "dispatchDirectEvent(%s) failed: %s", eventName, ex.what());
+  const std::string json = folly::toJson(payload);
+  dispatchDirectEventRaw(tag, eventName, json.c_str());
+}
+
+void dispatchDirectScroll(
+    int32_t tag,
+    int32_t kind,
+    float offsetX,
+    float offsetY,
+    float contentW,
+    float contentH,
+    float containerW,
+    float containerH,
+    float velocityX,
+    float velocityY) {
+  updateDirectScrollOffset(tag, offsetX, offsetY);
+  const double ts = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+
+  if (kind == 0) {
+    DirectScrollSnapshot snap{};
+    snap.tag = tag;
+    snap.offsetX = offsetX;
+    snap.offsetY = offsetY;
+    snap.contentW = contentW;
+    snap.contentH = contentH;
+    snap.containerW = containerW;
+    snap.containerH = containerH;
+    snap.velocityX = velocityX;
+    snap.velocityY = velocityY;
+    snap.timestampMs = ts;
+
+    ScrollPushOutcome outcome;
+    {
+      std::lock_guard<std::mutex> lock(gPendingScrollMutex);
+      outcome = gPendingScrolls.push(snap);
+    }
+    switch (outcome) {
+      case ScrollPushOutcome::EmitWake:
+        // Empty payload wakes JS once; JS pulls the latest coordinates synchronously via JSI.
+        dispatchDirectEventRaw(tag, "scroll", "");
+        return;
+      case ScrollPushOutcome::Coalesced:
+      case ScrollPushOutcome::InvalidTag:
+        return;
+      case ScrollPushOutcome::Overflow:
+        // Fail-safe fallback if >64 scroll views are simultaneously active.
+        break;
+    }
   }
+
+  static constexpr const char *kScrollNames[5] = {
+      "scroll", "scrollBeginDrag", "scrollEndDrag", "momentumScrollBegin", "momentumScrollEnd"};
+  const char *evName = (kind >= 0 && kind < 5) ? kScrollNames[kind] : "scroll";
+  dispatchDirectEvent(
+      tag,
+      evName,
+      folly::dynamic::object("target", tag)("timestamp", ts)(
+          "contentOffset", folly::dynamic::object("x", static_cast<double>(offsetX))("y", static_cast<double>(offsetY)))(
+          "contentSize", folly::dynamic::object("width", static_cast<double>(contentW))("height", static_cast<double>(contentH)))(
+          "layoutMeasurement", folly::dynamic::object("width", static_cast<double>(containerW))("height", static_cast<double>(containerH)))(
+          "velocity", folly::dynamic::object("x", static_cast<double>(velocityX))("y", static_cast<double>(velocityY))));
 }
 
 }  // namespace expo::svelteengine

@@ -6,5 +6,9 @@
   export function set(next) { items = next; }
 </script>
 {#each items as item (item.id)}
-  <native-view testID={item.id} gesture={item.gesture} collapsable={item.collapsable}></native-view>
+  {#if item.scroll}
+    <native-scroll testID={item.id} gesture={item.gesture} collapsable={item.collapsable}></native-scroll>
+  {:else}
+    <native-view testID={item.id} gesture={item.gesture} collapsable={item.collapsable}></native-view>
+  {/if}
 {/each}

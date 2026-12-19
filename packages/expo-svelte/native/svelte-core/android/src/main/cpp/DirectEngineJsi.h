@@ -29,6 +29,23 @@ void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept;
 // straight to JS `DirectHost` via `MountingManager.onDirectEvent` (zero Fabric EventEmitters).
 void dispatchDirectEvent(int32_t tag, const char *eventName, const folly::dynamic &payload);
 
+// Coalesced zero-JSON Direct scroll dispatch (Main thread only, leaf lock level 0):
+// - `kind == 0` ("scroll"): overwrites per-tag latest snapshot in `ScrollCoalescer` and emits at
+//   most ONE empty-payload wake while in flight; JS pulls the latest coordinates synchronously via
+//   `__svelteDirectEngine.takePendingScroll(tag)`.
+// - `kind == 1..4` (drag/momentum lifecycle): delivered intact as discrete events (never dropped).
+void dispatchDirectScroll(
+    int32_t tag,
+    int32_t kind,
+    float offsetX,
+    float offsetY,
+    float contentW,
+    float contentH,
+    float containerW,
+    float containerH,
+    float velocityX,
+    float velocityY);
+
 // Attaches Direct Engine UI-thread Reanimated globals (`__svelteDirectUIUpdate`, `__svelteDirectUIClear`,
 // `__svelteDirectMeasure`) via `dlsym` on `libreanimated.so` (zero compile-time coupling when Reanimated is absent).
 void attachDirectReanimatedUiRuntime() noexcept;

@@ -2,7 +2,7 @@ import { test, expect, spyOn } from "bun:test";
 import { load, settle, world, anim, byId, callsOf, type Loaded, type NativeCall } from "./support/harness.ts";
 
 /** Mount, update, destroy and remount of nodes with `gesture` attributes: what the native module and Reanimated are told, and when. */
-type App = { set(items: { id: string; gesture?: unknown; collapsable?: boolean }[]): void };
+type App = { set(items: { id: string; gesture?: unknown; collapsable?: boolean; scroll?: boolean }[]): void };
 /** Fresh callbacks each time: `w()` is marked as a worklet (what the babel plugin does), `j()` is a plain function. */
 const w = () => { const fn = () => {}; (fn as { __workletHash?: number }).__workletHash = 1; return fn; };
 const j = () => () => {};
@@ -433,4 +433,18 @@ test("attaching again a composition that keeps its gesture objects sends each ha
     const others = tags.filter((tag) => tag !== call[1]);
     expect((call[2] as { simultaneousHandlers?: number[] }).simultaneousHandlers?.slice().sort()).toEqual(others.slice().sort());
   }
+});
+
+test("NativeViewGestureHandler on native-scroll defaults shouldCancelWhenOutside to false unless explicitly overridden", async () => {
+  const { m, app, G } = await mount();
+  app.set([{ id: "list", scroll: true, gesture: G.Native() }]);
+  await settle(m);
+  expect(callsOf("createGestureHandler")[0]?.[3]).toEqual({ shouldCancelWhenOutside: false });
+  expect(callsOf("setGestureHandlerConfig")[0]?.[2]).toEqual({ shouldCancelWhenOutside: false });
+
+  // Explicit opt-in to shouldCancelWhenOutside(true) is respected.
+  take();
+  app.set([{ id: "list", scroll: true, gesture: G.Native().shouldCancelWhenOutside(true) }]);
+  await settle(m);
+  expect(callsOf("setGestureHandlerConfig")[0]?.[2]).toEqual({ shouldCancelWhenOutside: true });
 });

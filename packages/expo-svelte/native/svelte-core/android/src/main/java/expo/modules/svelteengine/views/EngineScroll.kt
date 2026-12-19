@@ -64,6 +64,10 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
 
   private var dragging = false
   private var lastScrollDispatch = 0L
+  private var lastDispatchedX = Int.MIN_VALUE
+  private var lastDispatchedY = Int.MIN_VALUE
+  private var suppressScrollEmit = false
+  private var pendingEdgeWakePx = Int.MIN_VALUE
   private var velocityX = 0f
   private var velocityY = 0f
   private var tracker: VelocityTracker? = null
@@ -286,13 +290,14 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     }
   }
 
-  fun emit(kind: Int, vx: Float = 0f, vy: Float = 0f) {
+  fun emit(kind: Int, vx: Float = 0f, vy: Float = 0f, forceScroll: Boolean = false) {
     val n = native ?: return
     if (kind == 0) {
       val now = SystemClock.uptimeMillis()
-      // Same rule as ReactScrollViewHelper.emitScrollEvent: 17 ms is the floor so 60 fps throttles never drop frames.
-      if (throttleMs >= max(17L, now - lastScrollDispatch)) return
+      if (!forceScroll && ViewportHoldRules.shouldThrottleScroll(throttleMs, now, lastScrollDispatch)) return
       lastScrollDispatch = now
+      lastDispatchedX = view.scrollX
+      lastDispatchedY = view.scrollY
     }
     val content = view.getChildAt(0) ?: return
     n.dispatchScroll(
@@ -307,6 +312,14 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
       vx,
       vy,
     )
+  }
+
+  /** Ensures any throttled final scroll offset is delivered before drag/momentum end events. */
+  private fun flushThrottledScroll() {
+    if (lastDispatchedX == Int.MIN_VALUE && lastDispatchedY == Int.MIN_VALUE) return
+    if (view.scrollX != lastDispatchedX || view.scrollY != lastDispatchedY) {
+      emit(0, forceScroll = true)
+    }
   }
 
   /** Pushes the offset into ScrollViewState (like forceUpdateState); deduped, and rate limited while scrolling. */
@@ -335,13 +348,27 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
 
   /**
    * Clamps a fling/drag scroll step from [currentPx] aiming for [desiredPx] against the committed list window.
-   * Fires a throttled edge-wake scroll event carrying the desired unclamped offset so JS mounts
-   * approaching rows immediately without waiting on the clamped offset.
+   * Defers the edge-wake scroll event until [finishOverScrollStep] (after `super.overScrollBy`) so
+   * `onScrollChanged` at the clamped offset never overwrites or ping-pongs against [desiredPx].
    */
   fun clampAxisOffset(desiredPx: Int, currentPx: Int = desiredPx): Int {
     val res = ViewportHoldRules.evaluateStep(viewportHold, desiredPx, SystemClock.uptimeMillis(), currentPx)
-    if (res.shouldWakeJs) emitEdgeWake(desiredPx)
+    if (res.shouldWakeJs) {
+      pendingEdgeWakePx = desiredPx
+      suppressScrollEmit = true
+    } else if (res.clamped) {
+      suppressScrollEmit = true
+    }
     return res.offsetPx
+  }
+
+  fun finishOverScrollStep() {
+    suppressScrollEmit = false
+    val wakePx = pendingEdgeWakePx
+    if (wakePx != Int.MIN_VALUE) {
+      pendingEdgeWakePx = Int.MIN_VALUE
+      emitEdgeWake(wakePx)
+    }
   }
 
   private fun emitEdgeWake(desiredPx: Int) {
@@ -349,6 +376,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     val content = view.getChildAt(0) ?: return
     val xDp = if (horizontal) desiredPx / density else view.scrollX / density
     val yDp = if (horizontal) view.scrollY / density else desiredPx / density
+    lastScrollDispatch = SystemClock.uptimeMillis()
     n.dispatchScroll(
       node.tag,
       0,
@@ -365,7 +393,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
 
   fun onScrollChanged() {
     activelyScrolling = true
-    emit(0)
+    if (!suppressScrollEmit) emit(0)
     pushState(false)
     watcher?.invoke()
     driveListener?.invoke(view.scrollX, view.scrollY)
@@ -417,6 +445,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && dragging) {
       dragging = false
       pushState(true)
+      flushThrottledScroll()
       val up = action == MotionEvent.ACTION_UP
       emit(2, if (up) velocityX else 0f, if (up) velocityY else 0f)
       startPostTouchScrolling()
@@ -442,6 +471,10 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     velocityX = 0f
     velocityY = 0f
     lastScrollDispatch = 0L
+    lastDispatchedX = Int.MIN_VALUE
+    lastDispatchedY = Int.MIN_VALUE
+    suppressScrollEmit = false
+    pendingEdgeWakePx = Int.MIN_VALUE
     stateX = Float.NaN
     stateY = Float.NaN
     lastStatePush = 0L
@@ -475,6 +508,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
         stable++
         if (stable >= 3) {
           postTouching = false
+          flushThrottledScroll()
           emit(4)
         } else {
           // A release without fling velocity never reaches fling(): page-align once, as React Native does.
@@ -495,6 +529,8 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
 
   fun onDetached() {
     clearViewportHold()
+    suppressScrollEmit = false
+    pendingEdgeWakePx = Int.MIN_VALUE
     cancelPostTouchScrolling()
     tracker?.recycle()
     tracker = null
@@ -625,10 +661,14 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
     return super.onTouchEvent(ev)
   }
 
-  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7): what its
-  // `ScrollViewHook` says for a React Native scroll view, and the touch the handler feeds the view goes the way a dispatched
-  // touch does, through the bridge's velocity tracker (the handler calls `onTouchEvent` itself).
+  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7):
+  // full parity with RNGH's `ScrollViewHook` — clears stale child touch targets on UP so the root's next ACTION_CANCEL
+  // cannot hit `ScrollView.onInterceptTouchEvent` and call `springBack()` to abort the fling that UP just started.
   override fun shouldCancelRootViewGestureHandlerIfNecessary() = true
+
+  override fun shouldStopNestedScroll() = true
+
+  override fun shouldClearChildTouchTargets() = true
 
   override fun sendTouchEvent(view: View?, event: MotionEvent): Boolean {
     bridge.onDispatch(event)
@@ -640,11 +680,16 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
     scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
   ): Boolean {
     var dy = deltaY
-    if (bridge.hasActiveHold && dy != 0) {
+    val heldStep = bridge.hasActiveHold && dy != 0
+    if (heldStep) {
       val clamped = bridge.clampAxisOffset(scrollY + dy, scrollY)
       dy = clamped - scrollY
     }
-    return super.overScrollBy(deltaX, dy, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
+    return try {
+      super.overScrollBy(deltaX, dy, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
+    } finally {
+      if (heldStep) bridge.finishOverScrollStep()
+    }
   }
 
   override fun fling(velocityY: Int) {
@@ -758,10 +803,13 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
     return super.onTouchEvent(ev)
   }
 
-  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7): what its
-  // `ScrollViewHook` says for a React Native scroll view, and the touch the handler feeds the view goes the way a dispatched
-  // touch does, through the bridge's velocity tracker (the handler calls `onTouchEvent` itself).
+  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7):
+  // full parity with RNGH's `ScrollViewHook` (prevents stale child targets from aborting flings on ACTION_CANCEL).
   override fun shouldCancelRootViewGestureHandlerIfNecessary() = true
+
+  override fun shouldStopNestedScroll() = true
+
+  override fun shouldClearChildTouchTargets() = true
 
   override fun sendTouchEvent(view: View?, event: MotionEvent): Boolean {
     bridge.onDispatch(event)
@@ -773,11 +821,16 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
     scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
   ): Boolean {
     var dx = deltaX
-    if (bridge.hasActiveHold && dx != 0) {
+    val heldStep = bridge.hasActiveHold && dx != 0
+    if (heldStep) {
       val clamped = bridge.clampAxisOffset(scrollX + dx, scrollX)
       dx = clamped - scrollX
     }
-    return super.overScrollBy(dx, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
+    return try {
+      super.overScrollBy(dx, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
+    } finally {
+      if (heldStep) bridge.finishOverScrollStep()
+    }
   }
 
   override fun fling(velocityX: Int) {

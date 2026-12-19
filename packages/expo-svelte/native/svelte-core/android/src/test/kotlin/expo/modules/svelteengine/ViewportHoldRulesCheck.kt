@@ -81,6 +81,21 @@ private fun unitChecks() {
   equal("negative minDp -> UNBOUNDED_MIN", ViewportHoldRules.minDpToPx(-1f, 3f), ViewportHoldState.UNBOUNDED_MIN)
   equal("infinite maxDp -> UNBOUNDED_MAX", ViewportHoldRules.maxDpToPx(Float.POSITIVE_INFINITY, 3f), ViewportHoldState.UNBOUNDED_MAX)
   equal("positive dp scales by density", ViewportHoldRules.maxDpToPx(100f, 2.5f), 250)
+
+  // Scroll throttle gate: 0/negative/NaN never throttle; 16 ms throttles 90/120 Hz without dropping 60 Hz;
+  // first event (lastDispatchMs == 0) always emits immediately.
+  check("throttle=0 never throttles", !ViewportHoldRules.shouldThrottleScroll(0f, 1005L, 1000L))
+  check("throttle=NaN fails open", !ViewportHoldRules.shouldThrottleScroll(Float.NaN, 1005L, 1000L))
+  check("first scroll event (last=0) never throttles", !ViewportHoldRules.shouldThrottleScroll(16f, 10L, 0L))
+  check("throttle=16 throttles 90 Hz frame (11 ms)", ViewportHoldRules.shouldThrottleScroll(16f, 1011L, 1000L))
+  check("throttle=16 throttles 120 Hz frame (8 ms)", ViewportHoldRules.shouldThrottleScroll(16f, 1008L, 1000L))
+  check("throttle=16 allows 60 Hz frame with 1 ms jitter (15 ms)", !ViewportHoldRules.shouldThrottleScroll(16f, 1015L, 1000L))
+  check("throttle=16 allows 60 Hz frame (16 ms)", !ViewportHoldRules.shouldThrottleScroll(16f, 1016L, 1000L))
+  check("throttle=50 throttles at 49 ms", ViewportHoldRules.shouldThrottleScroll(50f, 1049L, 1000L))
+  check("throttle=50 emits at 50 ms", !ViewportHoldRules.shouldThrottleScroll(50f, 1050L, 1000L))
+  // Mutation pin: proves the historical inverted bug (`throttleMs >= max(17L, elapsed)`) fails on 16 ms / 11 ms.
+  val buggyInvertedWouldThrottle = 16f >= kotlin.math.max(17L, 1011L - 1000L)
+  check("mutation pin: old inverted formula failed to throttle 16 ms at 90 Hz", !buggyInvertedWouldThrottle && ViewportHoldRules.shouldThrottleScroll(16f, 1011L, 1000L))
 }
 
 private fun dstNeverDeadlocks() {
@@ -139,6 +154,10 @@ private fun wiringChecks(dir: String) {
   val mod = File("$dir/SvelteEngineModule.kt").readText().replace(Regex("\\s+"), " ")
   check("EngineScroll intercepts vertical overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollY + dy, scrollY)"))
   check("EngineHScroll intercepts horizontal overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollX + dx, scrollX)"))
+  check("EngineScroll finishes overscroll step after super.overScrollBy", scroll.contains("bridge.finishOverScrollStep()"))
+  check("ScrollBridge uses ViewportHoldRules.shouldThrottleScroll", scroll.contains("ViewportHoldRules.shouldThrottleScroll(throttleMs, now, lastScrollDispatch)"))
+  check("ScrollBridge flushes throttled final offset before end events", scroll.contains("flushThrottledScroll()"))
+  check("EngineScroll/HScroll implement full RNGH ScrollViewHook parity", scroll.split("override fun shouldClearChildTouchTargets() = true").size - 1 == 2 && scroll.split("override fun shouldStopNestedScroll() = true").size - 1 == 2)
   check("EngineScroll clears hold on programmatic scrollToPx", scroll.contains("bridge.clearViewportHold()"))
   check("ScrollBridge resets viewportHold generation on resetForReuse", scroll.substringAfter("fun resetForReuse()").substringBefore("fun beginProgrammatic").contains("viewportHold.reset()"))
   check("MountingManager queues ViewportHold in TransactionOrder", mm.contains("Transaction.ViewportHold") && mm.contains("fun submitViewportHold("))

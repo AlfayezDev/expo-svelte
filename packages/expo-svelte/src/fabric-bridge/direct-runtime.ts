@@ -528,6 +528,10 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     hooks,
   });
   const host = new DirectHost(ctx);
+  // Cache JSI HostFunction once so hot coalesced scroll wakes never hit `HostObject::get`.
+  const takePendingScrollFn = options.jsi.takePendingScroll
+    ? options.jsi.takePendingScroll.bind(options.jsi)
+    : null;
   const surfaces = new Map<number, MountedDirectSurface>();
   const pressabilities = new WeakMap<NativeNode, Pressability>();
 
@@ -655,6 +659,15 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   });
 
   const handleDirectEvent = (tag: number, name: string, rawPayload: string | Record<string, unknown>): boolean => {
+    // Coalesced Direct scroll wake: always drain the C++ slot first (even if the node unmounted)
+    // so the in-flight bit clears and JS renders directly at the latest offset with zero JSON parse.
+    if (name === "scroll" && (rawPayload === "" || rawPayload === undefined) && takePendingScrollFn) {
+      const latest = takePendingScrollFn(tag);
+      if (!latest) return false;
+      const scrollNode = host.nodeForTag(tag);
+      if (!scrollNode) return false;
+      return host.dispatchNativeEvent(tag, "scroll", latest);
+    }
     const payload = parseEventPayload(rawPayload);
     if (name === "surfaceConfig") {
       const patch: Partial<DirectSurfaceConfig> = {};

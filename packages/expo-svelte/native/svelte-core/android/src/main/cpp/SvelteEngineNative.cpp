@@ -220,20 +220,7 @@ void SvelteEngineNative::dispatchScroll(
     jfloat velocityX,
     jfloat velocityY) {
   if (isDirectTag(tag)) {
-    updateDirectScrollOffset(tag, offsetX, offsetY);
-    static constexpr const char *kScrollNames[5] = {
-        "scroll", "scrollBeginDrag", "scrollEndDrag", "momentumScrollBegin", "momentumScrollEnd"};
-    const char *evName = (kind >= 0 && kind < 5) ? kScrollNames[kind] : "scroll";
-    const double ts = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    dispatchDirectEvent(
-        tag,
-        evName,
-        folly::dynamic::object("target", tag)("timestamp", ts)(
-            "contentOffset", folly::dynamic::object("x", static_cast<double>(offsetX))("y", static_cast<double>(offsetY)))(
-            "contentSize", folly::dynamic::object("width", static_cast<double>(contentW))("height", static_cast<double>(contentH)))(
-            "layoutMeasurement", folly::dynamic::object("width", static_cast<double>(containerW))("height", static_cast<double>(containerH)))(
-            "velocity", folly::dynamic::object("x", static_cast<double>(velocityX))("y", static_cast<double>(velocityY))));
+    dispatchDirectScroll(tag, kind, offsetX, offsetY, contentW, contentH, containerW, containerH, velocityX, velocityY);
     return;
   }
   auto emitter = delegate_->emitterFor(tag);

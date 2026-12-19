@@ -10,6 +10,8 @@ import android.view.View
 class NativeViewGestureHandler {
   interface NativeViewGestureHandlerHook {
     fun shouldCancelRootViewGestureHandlerIfNecessary(): Boolean = false
+    fun shouldStopNestedScroll(): Boolean = false
+    fun shouldClearChildTouchTargets(): Boolean = false
     fun sendTouchEvent(view: View?, event: MotionEvent): Boolean = false
   }
 }
