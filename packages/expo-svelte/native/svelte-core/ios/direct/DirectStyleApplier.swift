@@ -1,0 +1,460 @@
+import QuartzCore
+import UIKit
+
+/// Applies Direct Engine layout (`bounds.size + center`, NEVER `.frame`), transforms (with pivot
+/// `transformOrigin`, NEVER `layer.anchorPoint`), shadows, dual shadow+clip containers, borders,
+/// gradients, and VoiceOver accessibility onto UIKit views.
+///
+/// Hard invariants verified by `SimUIKitBackend` (Mutants #12, #16, #18):
+/// - `applyLayout` NEVER touches `view.frame` (undefined UIKit behavior under non-identity transform).
+/// - All `CALayer` mutations execute inside `CATransaction.setDisableActions(true)`.
+/// - When both `boxShadow` and `overflow: hidden` are active, `DirectView` uses an outer shadow layer
+///   (`masksToBounds = false`) + an inner clipped child container (`clipsToBounds = true`).
+public enum DirectStyleApplier {
+
+  /// Applies committed Yoga layout in points using strictly `bounds.size` + `center`.
+  public static func applyLayout(
+    to view: DirectNodeView,
+    x: CGFloat,
+    y: CGFloat,
+    width: CGFloat,
+    height: CGFloat,
+    padL: CGFloat,
+    padT: CGFloat,
+    padR: CGFloat,
+    padB: CGFloat,
+    displayNone: Bool
+  ) {
+    let st = view.directState
+    st.x = x
+    st.y = y
+    st.width = width
+    st.height = height
+    st.padL = padL
+    st.padT = padT
+    st.padR = padR
+    st.padB = padB
+    st.displayNone = displayNone
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+
+    if view.isHidden != displayNone {
+      view.isHidden = displayNone
+    }
+
+    // Hard Invariant (Mutant #12): ALWAYS update `bounds.size` + `center`, NEVER `view.frame`!
+    // Preserve `bounds.origin` so `UIScrollView` / `DirectListView` contentOffset is never clobbered.
+    let origin = view.bounds.origin
+    let newSize = CGSize(width: max(0, width), height: max(0, height))
+    if view.bounds.size != newSize {
+      view.bounds = CGRect(origin: origin, size: newSize)
+    }
+    let newCenter = CGPoint(x: x + newSize.width * 0.5, y: y + newSize.height * 0.5)
+    if view.center != newCenter {
+      view.center = newCenter
+    }
+
+    // Recompute pivot transform if a non-default `transformOrigin` depends on box size.
+    if st.hasNonIdentityTransform && (st.originXUnit != 0 || st.originYUnit != 0) {
+      applyEffectiveTransform(to: view)
+    }
+    view.directDidUpdateLayout()
+  }
+
+  /// Applies Layer-0 common props decoded from `DirectPropSet` onto `view`.
+  public static func applyCommon(to view: DirectNodeView, props p: DirectPropSet) {
+    let st = view.directState
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+
+    st.bgArgb = p.bg
+    st.opacity = p.opacity
+    st.radii = (CGFloat(p.radii.0), CGFloat(p.radii.1), CGFloat(p.radii.2), CGFloat(p.radii.3))
+    st.borderWidths = (CGFloat(p.border.0), CGFloat(p.border.1), CGFloat(p.border.2), CGFloat(p.border.3))
+    st.borderColorArgb = p.borderColor
+    st.overflow = p.overflow
+    st.pointerEvents = DirectPointerEvents(rawValue: p.pointer) ?? .auto
+    st.zIndex = CGFloat(p.zIndex)
+    st.elevation = CGFloat(p.elevation)
+    st.viewFlags = p.viewFlags
+
+    if let slop = p.hitSlop {
+      st.hitSlop = UIEdgeInsets(
+        top: CGFloat(slop.1), left: CGFloat(slop.0), bottom: CGFloat(slop.3), right: CGFloat(slop.2))
+    } else {
+      st.hitSlop = nil
+    }
+
+    st.tx = CGFloat(p.transform.0)
+    st.ty = CGFloat(p.transform.1)
+    st.sx = CGFloat(p.transform.2)
+    st.sy = CGFloat(p.transform.3)
+    st.rotDeg = CGFloat(p.transform.4)
+
+    if p.style.touched {
+      st.shadows = p.style.shadows
+      st.linearGradient = p.style.linearGradient
+      st.filters = p.style.filters
+      st.borderStyle = p.style.borderStyle
+      st.sideColorMask = p.style.sideMask
+      st.sideColors = p.style.sideColors
+      st.originXUnit = p.style.originXUnit
+      st.originX = CGFloat(p.style.originX)
+      st.originYUnit = p.style.originYUnit
+      st.originY = CGFloat(p.style.originY)
+    } else {
+      st.shadows = nil
+      st.linearGradient = nil
+      st.filters = nil
+      st.borderStyle = 0
+      st.sideColorMask = 0
+      st.sideColors = (0, 0, 0, 0)
+      st.originXUnit = 0; st.originX = 0; st.originYUnit = 0; st.originY = 0
+    }
+
+    // Opacity (respect active MotionGraph override)
+    let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+    let clampedAlpha = CGFloat(max(0, min(1, effOpacity)))
+    if view.alpha != clampedAlpha {
+      view.alpha = clampedAlpha
+    }
+
+    // zPosition stacking
+    let effZ = st.motionHasZIndex ? st.motionZIndex : st.zIndex
+    if view.layer.zPosition != effZ {
+      view.layer.zPosition = effZ
+    }
+
+    // Offscreen alpha rasterization
+    let offscreen = (p.viewFlags & DirectViewFlags.offscreenAlpha) != 0
+    if view.layer.allowsGroupOpacity != offscreen {
+      view.layer.allowsGroupOpacity = offscreen
+    }
+
+    // Transform with pivot transformOrigin
+    applyEffectiveTransform(to: view)
+
+    // Box visuals (background, corners, borders, shadow, dual shadow+clip, gradient)
+    applyBoxVisuals(to: view)
+
+    // VoiceOver Accessibility (Mutant #16)
+    DirectA11yApplier.apply(to: view, props: p)
+  }
+
+  /// Computes pivot-aware `CGAffineTransform` combining Layer-0 base + MotionGraph overrides.
+  public static func applyEffectiveTransform(to view: DirectNodeView) {
+    let st = view.directState
+    let tx = (st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx
+    let ty = (st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty
+    let sx = (st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx
+    let sy = (st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy
+    let rotDeg = (st.motionMask & (1 << 7)) != 0 ? st.motionRotDeg : st.rotDeg
+
+    let isIdentity = (tx == 0 && ty == 0 && sx == 1 && sy == 1 && rotDeg == 0)
+    st.hasNonIdentityTransform = !isIdentity
+
+    if isIdentity {
+      if view.transform != .identity {
+        view.transform = .identity
+      }
+      return
+    }
+
+    let w = st.width
+    let h = st.height
+    let ox: CGFloat
+    switch st.originXUnit {
+    case 1: ox = st.originX - w * 0.5
+    case 2: ox = (st.originX * 0.01 - 0.5) * w
+    default: ox = 0
+    }
+    let oy: CGFloat
+    switch st.originYUnit {
+    case 1: oy = st.originY - h * 0.5
+    case 2: oy = (st.originY * 0.01 - 0.5) * h
+    default: oy = 0
+    }
+
+    let rad = rotDeg * (.pi / 180.0)
+    var t = CGAffineTransform.identity
+    if ox != 0 || oy != 0 {
+      t = t.translatedBy(x: ox, y: oy)
+    }
+    if tx != 0 || ty != 0 {
+      t = t.translatedBy(x: tx, y: ty)
+    }
+    if rad != 0 {
+      t = t.rotated(by: rad)
+    }
+    if sx != 1 || sy != 1 {
+      t = t.scaledBy(x: sx, y: sy)
+    }
+    if ox != 0 || oy != 0 {
+      t = t.translatedBy(x: -ox, y: -oy)
+    }
+    view.transform = t
+  }
+
+  /// Applies background, corner radius, borders, shadow, clipping, and gradient onto `view`.
+  public static func applyBoxVisuals(to view: DirectNodeView) {
+    let st = view.directState
+    let effBg = st.motionHasBg ? st.motionBgArgb : st.bgArgb
+    let effBorderColor = st.motionHasBorderColor ? st.motionBorderColorArgb : st.borderColorArgb
+    let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+      ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
+      : st.radii
+
+    let uniformRadius = (radii.0 == radii.1 && radii.1 == radii.2 && radii.2 == radii.3)
+    let maxRadius = max(max(radii.0, radii.1), max(radii.2, radii.3))
+    let hasShadow = (st.shadows?.isEmpty == false) || st.elevation > 0.1
+    let wantsClip = (st.overflow == 1) // overflow: hidden
+
+    if let directView = view as? DirectView {
+      directView.applyBoxDecorations(
+        bgArgb: effBg,
+        radii: radii,
+        uniformRadius: uniformRadius,
+        borderWidths: st.borderWidths,
+        borderColorArgb: effBorderColor,
+        borderStyle: st.borderStyle,
+        sideColorMask: st.sideColorMask,
+        sideColors: st.sideColors,
+        shadows: st.shadows,
+        elevation: st.elevation,
+        linearGradient: st.linearGradient,
+        wantsClip: wantsClip,
+        hasShadow: hasShadow
+      )
+      return
+    }
+
+    // Standard non-DirectView nodes (Text, Image, Input, Switch, Scroll, Blur, etc.)
+    let bgAlpha = (UInt32(bitPattern: effBg) >> 24) & 0xFF
+    view.backgroundColor = bgAlpha > 0 ? uiColorFromArgb(effBg) : .clear
+    view.layer.cornerRadius = maxRadius
+    view.layer.cornerCurve = .continuous
+
+    let bw = max(max(st.borderWidths.0, st.borderWidths.1), max(st.borderWidths.2, st.borderWidths.3))
+    view.layer.borderWidth = bw
+    view.layer.borderColor = bw > 0 ? uiColorFromArgb(effBorderColor).cgColor : nil
+
+    // Non-DirectView blur nodes keep outer clipsToBounds so blur respects rounded corners.
+    if view is DirectBlurView {
+      view.clipsToBounds = (wantsClip || maxRadius > 0)
+    } else if hasShadow && !wantsClip {
+      applyShadowToLayer(view.layer, shadows: st.shadows, elevation: st.elevation, bounds: view.bounds, radii: radii)
+      view.clipsToBounds = false
+    } else {
+      clearShadow(on: view.layer)
+      if !(view is UIScrollView) {
+        view.clipsToBounds = wantsClip
+      }
+    }
+  }
+
+  public static func roundedPath(in rect: CGRect, radii: (CGFloat, CGFloat, CGFloat, CGFloat)) -> UIBezierPath {
+    let w = max(0, rect.width)
+    let h = max(0, rect.height)
+    let cap = min(w, h) * 0.5
+    let tl = min(max(0, radii.0), cap)
+    let tr = min(max(0, radii.1), cap)
+    let br = min(max(0, radii.2), cap)
+    let bl = min(max(0, radii.3), cap)
+    if tl == tr && tr == br && br == bl {
+      return UIBezierPath(roundedRect: rect, cornerRadius: tl)
+    }
+    let path = UIBezierPath()
+    let minX = rect.minX, minY = rect.minY, maxX = rect.maxX, maxY = rect.maxY
+    path.move(to: CGPoint(x: minX + tl, y: minY))
+    path.addLine(to: CGPoint(x: maxX - tr, y: minY))
+    if tr > 0 {
+      path.addArc(withCenter: CGPoint(x: maxX - tr, y: minY + tr), radius: tr, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+    }
+    path.addLine(to: CGPoint(x: maxX, y: maxY - br))
+    if br > 0 {
+      path.addArc(withCenter: CGPoint(x: maxX - br, y: maxY - br), radius: br, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+    }
+    path.addLine(to: CGPoint(x: minX + bl, y: maxY))
+    if bl > 0 {
+      path.addArc(withCenter: CGPoint(x: minX + bl, y: maxY - bl), radius: bl, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
+    }
+    path.addLine(to: CGPoint(x: minX, y: minY + tl))
+    if tl > 0 {
+      path.addArc(withCenter: CGPoint(x: minX + tl, y: minY + tl), radius: tl, startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: true)
+    }
+    path.close()
+    return path
+  }
+
+  public static func applyShadowToLayer(
+    _ layer: CALayer,
+    shadows: [Int32]?,
+    elevation: CGFloat,
+    bounds: CGRect,
+    radii: (CGFloat, CGFloat, CGFloat, CGFloat)
+  ) {
+    if let shadows, shadows.count >= 6 {
+      // Pick first outset shadow layer (6 words: ox, oy, blur, spread, argb, inset)
+      var idx = 0
+      var found = false
+      while idx + 6 <= shadows.count {
+        if shadows[idx + 5] == 0 {
+          let ox = CGFloat(Float(bitPattern: UInt32(bitPattern: shadows[idx])))
+          let oy = CGFloat(Float(bitPattern: UInt32(bitPattern: shadows[idx + 1])))
+          let blur = CGFloat(Float(bitPattern: UInt32(bitPattern: shadows[idx + 2])))
+          let spread = CGFloat(Float(bitPattern: UInt32(bitPattern: shadows[idx + 3])))
+          let argb = shadows[idx + 4]
+          let u = UInt32(bitPattern: argb)
+          let alpha = Float((u >> 24) & 0xFF) / 255.0
+          let rgb = UIColor(
+            red: CGFloat((u >> 16) & 0xFF) / 255.0,
+            green: CGFloat((u >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(u & 0xFF) / 255.0,
+            alpha: 1.0
+          )
+          layer.shadowColor = rgb.cgColor
+          layer.shadowOpacity = alpha
+          layer.shadowOffset = CGSize(width: ox, height: oy)
+          layer.shadowRadius = max(0, blur * 0.5)
+          if bounds.width > 0 && bounds.height > 0 {
+            let shadowRect = bounds.insetBy(dx: -spread, dy: -spread)
+            layer.shadowPath = roundedPath(in: shadowRect, radii: radii).cgPath
+          } else {
+            layer.shadowPath = nil
+          }
+          found = true
+          break
+        }
+        idx += 6
+      }
+      if found { return }
+    }
+
+    if elevation > 0.1 {
+      layer.shadowColor = UIColor.black.cgColor
+      layer.shadowOpacity = Float(min(0.28, 0.08 + elevation * 0.02))
+      layer.shadowOffset = CGSize(width: 0, height: elevation * 0.5)
+      layer.shadowRadius = elevation
+      if bounds.width > 0 && bounds.height > 0 {
+        layer.shadowPath = roundedPath(in: bounds, radii: radii).cgPath
+      } else {
+        layer.shadowPath = nil
+      }
+      return
+    }
+    clearShadow(on: layer)
+  }
+
+  public static func clearShadow(on layer: CALayer) {
+    if layer.shadowOpacity != 0 {
+      layer.shadowOpacity = 0
+      layer.shadowPath = nil
+    }
+  }
+}
+
+/// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`).
+/// Enforces Mutant #16 invariants: leaf-only `isAccessibilityElement` (unless `accessible == 1`),
+/// `accessibilityElementsHidden = true` on `EXITING` views, and full ARIA role/state/value/actions.
+public enum DirectA11yApplier {
+  public static func apply(to view: DirectNodeView, props p: DirectPropSet) {
+    let st = view.directState
+    if st.exiting {
+      view.accessibilityElementsHidden = true
+      return
+    }
+
+    view.accessibilityIdentifier = p.testID
+    view.accessibilityLabel = p.label
+    view.accessibilityHint = p.a11y.hint
+
+    // Leaf-only `isAccessibilityElement`: containers NEVER swallow child buttons unless `accessible == 1`.
+    let isLeafKind = (st.kind == .text || st.kind == .input || st.kind == .switchControl)
+    if p.accessible == 1 {
+      view.isAccessibilityElement = true
+    } else if p.accessible == 2 {
+      view.isAccessibilityElement = false
+    } else if isLeafKind {
+      view.isAccessibilityElement = true
+    } else {
+      let hasExplicitLabelOrRole = (p.label != nil && !(p.label?.isEmpty ?? true)) || (p.role != nil) || (p.a11y.role >= 0)
+      let isClickable = (p.viewFlags & DirectViewFlags.clickable) != 0
+      view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && view.directChildContainer.subviews.isEmpty)
+    }
+
+    // Traits from string `accessibilityRole` + ARIA role ordinal + clickable bit + state bits
+    var traits: UIAccessibilityTraits = []
+    if let roleStr = p.role?.lowercased() {
+      switch roleStr {
+      case "button", "togglebutton": traits.insert(.button)
+      case "link": traits.insert(.link)
+      case "header", "heading": traits.insert(.header)
+      case "image", "imagebutton":
+        traits.insert(.image)
+        if roleStr == "imagebutton" { traits.insert(.button) }
+      case "search", "searchbox": traits.insert(.searchField)
+      case "adjustable", "slider": traits.insert(.adjustable)
+      case "tab": traits.insert([.button, .tabBar])
+      case "summary": traits.insert(.summaryElement)
+      case "text": traits.insert(.staticText)
+      case "none": traits = []
+      default: break
+      }
+    } else if (p.viewFlags & DirectViewFlags.clickable) != 0 && !isLeafKind {
+      traits.insert(.button)
+    }
+
+    // Record 16 state bitmask: bit 0 disabled, bit 1 selected, bit 2 busy, bit 3..4 checked, bit 5..6 expanded
+    if p.a11y.hasState {
+      if (p.a11y.state & (1 << 0)) != 0 { traits.insert(.notEnabled) }
+      if (p.a11y.state & (1 << 1)) != 0 { traits.insert(.selected) }
+      if (p.a11y.state & (1 << 2)) != 0 { traits.insert(.updatesFrequently) }
+    }
+    view.accessibilityTraits = traits
+
+    // Record 17 value
+    if p.a11y.valueMask != 0 {
+      if let vt = p.a11y.valueText {
+        view.accessibilityValue = vt
+      } else if (p.a11y.valueMask & 4) != 0 {
+        if (p.a11y.valueMask & 2) != 0 && p.a11y.max > p.a11y.min {
+          let pct = Int((Double(p.a11y.now - p.a11y.min) / Double(p.a11y.max - p.a11y.min)) * 100.0)
+          view.accessibilityValue = "\(pct)%"
+        } else {
+          view.accessibilityValue = "\(p.a11y.now)"
+        }
+      }
+    } else if st.kind != .input && st.kind != .switchControl {
+      view.accessibilityValue = nil
+    }
+
+    // Record 19 custom actions
+    if !p.a11y.actionNames.isEmpty {
+      let tag = st.tag
+      var customActions: [UIAccessibilityCustomAction] = []
+      customActions.reserveCapacity(p.a11y.actionNames.count)
+      for idx in 0..<p.a11y.actionNames.count {
+        let actionName = p.a11y.actionNames[idx]
+        let displayLabel = (idx < p.a11y.actionLabels.count ? p.a11y.actionLabels[idx] : nil) ?? actionName
+        customActions.append(UIAccessibilityCustomAction(name: displayLabel) { _ in
+          SvelteDirectBridge.dispatchAccessibilityAction(forTag: tag, actionName: actionName)
+          return true
+        })
+      }
+      view.accessibilityCustomActions = customActions
+    } else {
+      view.accessibilityCustomActions = nil
+    }
+
+    // Record 25 mode: importantForAccessibility bits (bits 2..4: 0 auto, 1 yes, 2 no, 3 no-hide-descendants)
+    let important = (p.a11y.mode >> 2) & 0x7
+    if important == 3 {
+      view.accessibilityElementsHidden = true
+    } else if !st.exiting {
+      view.accessibilityElementsHidden = false
+    }
+  }
+}

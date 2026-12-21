@@ -2,51 +2,6 @@ import ExpoModulesCore
 import Foundation
 import UIKit
 
-/// Pluggable sink protocol implemented by `DirectMountingManager` (Phase 2).
-/// Keeps `SvelteDirectModule` decoupled from UIKit view details during bootstrap and teardown.
-public protocol SvelteDirectMountingSink: AnyObject {
-  func onTransaction(
-    surfaceId: Int32,
-    ops: [Int32],
-    strings: [String],
-    preparedObjects: [Any]
-  )
-  func drainReclaimedDirectSlots() -> [NSNumber]
-  func submitMotionBatch(ints: [Int32], floats: [Float])
-  func submitGestureBatch(ints: [Int32], floats: [Float])
-  func holdMounts()
-  func releaseMounts()
-  func dispatchCommand(tag: Int32, name: String, args: [Any])
-  func setViewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32)
-  func clearViewportHold(scrollTag: Int32)
-  func measure(tag: Int32) -> [String: Double]?
-  func invalidate()
-}
-
-/// Process-global registry allowing `DirectMountingManager` (and XCTest harnesses) to attach
-/// a mounting sink to `SvelteDirectModule`.
-public final class SvelteDirectSinkRegistry {
-  public static let shared = SvelteDirectSinkRegistry()
-
-  private let lock = NSLock()
-  private weak var sink: SvelteDirectMountingSink?
-
-  private init() {}
-
-  public func register(_ newSink: SvelteDirectMountingSink?) {
-    lock.lock()
-    sink = newSink
-    lock.unlock()
-  }
-
-  public func current() -> SvelteDirectMountingSink? {
-    lock.lock()
-    let value = sink
-    lock.unlock()
-    return value
-  }
-}
-
 /// Expo Module exposing the iOS Direct Svelte Engine (`DirectEngineCore` + CoreText + UIKit).
 ///
 /// Obtains `facebook::jsi::Runtime*` directly via public `ExpoRuntime.withUnsafePointee` inside
@@ -63,6 +18,9 @@ public final class SvelteDirectModule: Module {
 
     OnCreate { [weak self] in
       DispatchQueue.main.async { [weak self] in
+        if SvelteDirectSinkRegistry.shared.current() == nil {
+          SvelteDirectSinkRegistry.shared.register(DirectMountingManager.shared)
+        }
         self?.observeContentSizeCategory()
       }
     }
@@ -164,6 +122,47 @@ public final class SvelteDirectModule: Module {
     Function("measure") { (tag: Int) -> [String: Double]? in
       guard let sink = SvelteDirectSinkRegistry.shared.current() else { return nil }
       return sink.measure(tag: Int32(tag))
+    }
+
+    Function("stats") { () -> [String: Int] in
+      DirectMountingManager.shared.stats()
+    }
+
+    AsyncFunction("prefetchImage") { (uri: String, headers: [String: String]?, cacheKey: String?, cachePolicy: String?, promise: Promise) in
+      guard !uri.isEmpty else {
+        promise.resolve(false)
+        return
+      }
+      var flatHeaders: [String]? = nil
+      if let headers, !headers.isEmpty {
+        var arr: [String] = []
+        arr.reserveCapacity(headers.count * 2)
+        for (k, v) in headers { arr.append(k); arr.append(v) }
+        flatHeaders = arr
+      }
+      let policyCode: Int32
+      switch cachePolicy {
+      case "none": policyCode = 1
+      case "memory": policyCode = 2
+      case "disk": policyCode = 3
+      default: policyCode = 0
+      }
+      DirectImageCache.shared.prefetch(
+        uri: uri, headers: flatHeaders, cacheKey: cacheKey, cachePolicy: policyCode
+      ) { ok in
+        promise.resolve(ok)
+      }
+    }
+
+    AsyncFunction("clearImageMemoryCache") { (promise: Promise) in
+      DirectImageCache.shared.clearMemory()
+      promise.resolve(true)
+    }
+
+    AsyncFunction("clearImageDiskCache") { (promise: Promise) in
+      DirectImageCache.shared.clearDisk { ok in
+        promise.resolve(ok)
+      }
     }
   }
 
