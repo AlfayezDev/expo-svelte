@@ -174,9 +174,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Views other libraries own, mounted by React Native's own mounting (SPEC.md, "Foreign views"). */
   val foreign = ForeignViews()
 
-  /** Delivers a batch's layout events right after its mount (see [EventBeat]). */
-  internal val events = EventBeat()
-
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)
   private val pendingScreens = ArrayList<PendingScreen>(2)
@@ -357,19 +354,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     "overflowWrites" to overflowWrites,
     "visualBatches" to visualBatches,
     "visualViews" to visualViews,
-    "earlyPending" to earlyAnimated.size(),
-    "emitters" to (native?.emitterCount() ?: -1),
-    "scrollStates" to (native?.scrollStateCount() ?: -1),
+    "earlyPending" to earlyDirectReanimated.size(),
   )
-
-  /**
-   * Animated writes that arrived before their view exists, newest per tag. Reanimated's UI task for a new node runs
-   * ahead of the mounting batch that creates it, so the first write of a CSS animation or mapper finds no view; it is
-   * kept and applied on top of the committed props when the view is created (the order a view mounted first would see),
-   * and dropped with a warning when no batch creates the tag within [EARLY_ANIMATED_MS].
-   */
-  private val earlyAnimated = SparseArray<com.facebook.react.bridge.ReadableMap>(4)
-  private val earlyAt = SparseArray<Long>(4)
 
   /** Direct Engine UI-thread Reanimated paint updates that arrived before `OP_CREATE` reached the main thread. */
   private class EarlyDirectReanimated(val state: DirectReanimatedState, var at: Long)
@@ -447,41 +433,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     replayedWrites++
   }
 
-  /**
-   * Reanimated's UI-thread prop write (via SvelteEngineHook). A mapper or CSS animation also outlives its node for a few
-   * frames, so a write for a tag deleted a moment ago is expected and dropped silently; falling through to React Native's
-   * path would throw a RetryableMountingLayerException on every frame. A write for a tag not mounted yet waits for its
-   * view (see [earlyAnimated]). Views come back through [ViewPool] only under a new tag, and tags are never reused, so a
-   * late write cannot land on another node.
-   */
-  fun applyAnimated(tag: Int, props: com.facebook.react.bridge.ReadableMap): Boolean {
-    val view = getView(tag)
-    if (view == null) {
-      // A view React Native's mounting owns (inside a foreign view): Reanimated's own path writes it.
-      if (native?.isForeign(tag) == true) return false
-      val deleted = deletedIndex(tag)
-      if (deleted >= 0) {
-        lateWrites++
-        if (SystemClock.uptimeMillis() - deletedAt[deleted] > EARLY_ANIMATED_MS) staleWrites++
-      } else if (earlyAnimated.size() < MAX_EARLY_ANIMATED) {
-        earlyAnimated.put(tag, props)
-        earlyAt.put(tag, SystemClock.uptimeMillis())
-      } else overflowWrites++
-      return true
-    }
-    AnimatedProps.apply(view, props)
-    return true
-  }
-
-  /** Applies the write a view's tag was waiting for, right after the view got its committed props. */
-  private fun replayEarlyAnimated(tag: Int, view: View) {
-    val props = earlyAnimated.get(tag) ?: return
-    earlyAnimated.remove(tag)
-    earlyAt.remove(tag)
-    replayedWrites++
-    AnimatedProps.apply(view, props)
-  }
-
   /** Drops the waiting writes whose view never came; the first few are reported, they point at a real mismatch. */
   private fun expireEarlyAnimated() {
     if (earlyDirectReanimated.size() > 0) {
@@ -492,16 +443,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           expiredWrites++
         }
       }
-    }
-    if (earlyAnimated.size() == 0) return
-    val now = SystemClock.uptimeMillis()
-    for (i in earlyAnimated.size() - 1 downTo 0) {
-      val tag = earlyAnimated.keyAt(i)
-      if (now - (earlyAt.get(tag) ?: now) < EARLY_ANIMATED_MS) continue
-      earlyAnimated.removeAt(i)
-      earlyAt.remove(tag)
-      expiredWrites++
-      if (loggedUnknownAnimated++ < 3) Log.w("SvelteEngine", "animated write for tag $tag, no view was mounted for it (registry size ${registry.size() + directCount}), dropped")
     }
   }
 
@@ -940,16 +881,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       line.append(']')
     }
     Log.i("SvelteEngine", line.toString())
-    // Fabric's mount hooks (Reanimated drops removed nodes in its) only run when a mount is reported. Reported from the
-    // next main-looper message, never from inside this batch: a commit made on the main thread (a size change in
-    // `ReactSurfaceView.onMeasure`, a rotation) runs this batch inline from Fabric's `MountingCoordinator::pullTransaction`
-    // with the coordinator's mutex held, and `UIManager::reportMount` takes that mutex again (a deadlock, an ANR after 5 s,
-    // the landscape layout never applied).
-    val mounted = surfaceId
-    if (!lab.directEngine || (native?.foreignCount() ?: 0) > 0) {
-      handler.post { native?.reportMount(mounted) }
-    }
-    events.induce()
   }
 
   /** [ns] in milliseconds with one decimal ("1.2"), rounded half up like `%.1f`. */
@@ -1059,7 +990,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     viewsCreated++
     putView(tag, view)
     applyProps(view, kind, p, true)
-    if (earlyAnimated.size() > 0) replayEarlyAnimated(tag, view)
     if (earlyDirectReanimated.size() > 0) replayEarlyDirectReanimated(tag, view)
     keyboard.viewCreated(tag)
     scrollDrive.viewCreated(tag)

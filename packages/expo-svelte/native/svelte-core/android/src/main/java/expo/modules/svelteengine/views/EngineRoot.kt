@@ -511,9 +511,8 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private fun tagAt(target: View, x: Float, y: Float): Int {
     if (target !is EngineText) return tagOf(target)
     HitTest.toLocal(this, target, x, y, local)
-    // A Text deleted by a commit that the views have not applied yet has no emitter any more: the paragraph's own then, not a dropped touch.
     // Direct Engine nodes dispatch touches through `DirectEventRing` without a Fabric `EventEmitter`.
-    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) { DirectHandle.isDirectTag(it) || (native?.hasEmitter(it) ?: true) }
+    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) { DirectHandle.isDirectTag(it) }
   }
 
   private fun track(ev: MotionEvent, index: Int, target: View, tag: Int) {

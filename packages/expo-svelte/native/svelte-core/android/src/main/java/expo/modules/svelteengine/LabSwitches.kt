@@ -17,8 +17,8 @@ class LabSwitches(
   val animatedBoost: Boolean = true,
   /** False when the lab switched off the input that is built ahead of time (`?spare=0`). */
   val inputSpare: Boolean = true,
-  /** True when the lab enabled the Direct Svelte Engine Core (`--ez svelteDirect true` / `?direct=1`). */
-  val directEngine: Boolean = false,
+  /** True when the Direct Svelte Engine Core is active (default true; only opt-out via debug intent). */
+  val directEngine: Boolean = true,
 ) {
   companion object {
     /** The QA variant's package (`app.config.ts`: `dev.alfayez.exposvelte.qa` unless `APP_VARIANT=production`). */

@@ -4,15 +4,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import android.os.Trace
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import com.facebook.react.bridge.JavaOnlyArray
-import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.fabric.FabricUIManager
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
@@ -38,24 +34,20 @@ class SvelteEngineModule : Module() {
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
-    OnDestroy { setAnimatedUpdater(null); setKeyboardSource(null); AnimatedBridge.uninstall(); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.motion?.clear(); mountingManager?.gestureHost?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
+    OnDestroy { setKeyboardSource(null); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.motion?.clear(); mountingManager?.gestureHost?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
 
-    Function("install") { reanimatedReady: Boolean? ->
+    Function("install") { _: Boolean? ->
       if (native != null) return@Function true
       val reactContext = appContext.reactContext as? ReactApplicationContext
         ?: throw IllegalStateException("SvelteEngine: no ReactApplicationContext")
-      // Lab switches (`LabSwitches`): the QA app and debuggable builds read the launch intent, a release build never does.
-      // `am start ... --ez svelteEngine false` runs the same build on React Native's own mounting layer; `--ez svelteGestures true`
-      // (or a link with `?gestures=1`) installs the gesture handler root at start, as the first gesture would, so the lab and
-      // the parity suites can measure the engine with it in place.
       val manifestDirect = try {
         val ai = reactContext.packageManager.getApplicationInfo(
           reactContext.packageName,
           PackageManager.GET_META_DATA,
         )
-        ai.metaData?.getBoolean("expo.modules.svelteengine.direct", false) == true
+        ai.metaData?.getBoolean("expo.modules.svelteengine.direct", true) != false
       } catch (_: PackageManager.NameNotFoundException) {
-        false
+        true
       }
       val launch = (appContext.currentActivity ?: reactContext.currentActivity)?.intent
       val lab = LabSwitches.read(
@@ -64,32 +56,28 @@ class SvelteEngineModule : Module() {
         engineExtra = { launch?.takeIf { it.hasExtra("svelteEngine") }?.getBooleanExtra("svelteEngine", true) },
         gesturesExtra = { launch?.getBooleanExtra("svelteGestures", false) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
-        directExtra = { launch?.takeIf { it.hasExtra("svelteDirect") }?.getBooleanExtra("svelteDirect", false) },
+        directExtra = { launch?.takeIf { it.hasExtra("svelteDirect") }?.getBooleanExtra("svelteDirect", true) },
         manifestDirect = manifestDirect,
       )
       if (!lab.engineEnabled) {
-        android.util.Log.i("SvelteEngine", "disabled by intent extra; React Native mounting stays active")
+        android.util.Log.i("SvelteEngine", "disabled by intent extra")
         return@Function false
       }
-      val fabric = UIManagerHelper.getUIManager(reactContext, UIManagerType.FABRIC) as? FabricUIManager
-        ?: throw IllegalStateException("SvelteEngine: no FabricUIManager")
       val manager = MountingManager(reactContext, lab)
-      val engine = SvelteEngineNative(fabric, manager)
+      val engine = SvelteEngineNative(manager)
       manager.attach(engine)
       manager.onDirectWake = {
         sendEvent("directWake", emptyMap<String, Any>())
       }
-      manager.foreign.install(fabric) // always installed so hybrid Direct foreign islands adopt Fabric views cleanly
-      manager.events.install(fabric)
-      if (lab.directEngine) {
-        val jsPtr = reactContext.javaScriptContextHolder?.get() ?: 0L
-        if (jsPtr != 0L) {
-          engine.installDirect(jsPtr)
-        } else {
-          android.util.Log.w("SvelteEngine", "directEngine requested but javaScriptContextHolder returned 0")
-        }
+      val fabric = runCatching { UIManagerHelper.getUIManager(reactContext, UIManagerType.FABRIC) as? FabricUIManager }.getOrNull()
+      if (fabric != null) {
+        manager.foreign.install(fabric)
+      }
+      val jsPtr = reactContext.javaScriptContextHolder?.get() ?: 0L
+      if (jsPtr != 0L) {
+        engine.installDirect(jsPtr)
       } else {
-        engine.install(fabric, reanimatedReady == true)
+        android.util.Log.w("SvelteEngine", "DirectEngine requested but javaScriptContextHolder returned 0")
       }
       mountingManager = manager
       native = engine
@@ -100,11 +88,7 @@ class SvelteEngineModule : Module() {
       manager.animator.onFinish = { id, finished ->
         sendEvent("animFinish", mapOf("id" to id, "finished" to finished))
       }
-      if (lab.directEngine) {
-        setKeyboardSource(manager.keyboard)
-      } else {
-        installAnimatedHook(manager)
-      }
+      setKeyboardSource(manager.keyboard)
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
@@ -139,7 +123,7 @@ class SvelteEngineModule : Module() {
 
     // Called once by the Fabric host when it loads Reanimated lazily (SPEC.md, "Animation": delegate order). Its library
     // is loaded now, so the typed animated path (SPEC.md, "Animated write path") can register with it.
-    Function("reanimatedLoaded") { native?.reanimatedLoaded(); AnimatedBridge.attach() }
+    Function("reanimatedLoaded") { native?.reanimatedLoaded() }
 
     // A commit attached many animated nodes at once: the engine puts the main thread and the RenderThread on the big cores for the
     // message Worklets takes to register them and the frames that draw them (`MountingManager.animatedBatch`). No effect on when or
@@ -313,42 +297,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Microbenchmark for the Reanimated fast path: applies {opacity, transform: [{translateX}]} `iterations` times on
-    // the main thread (values alternate so every call changes something) and returns microseconds per call, -1 when
-    // the tag is unknown.
-    Function("benchAnimated") { tag: Int, iterations: Int ->
-      val manager = mountingManager ?: return@Function -1.0
-      val n = iterations.coerceAtLeast(1)
-      val a = JavaOnlyMap.of("opacity", 0.5, "transform", JavaOnlyArray.of(JavaOnlyMap.of("translateX", 10.0)))
-      val b = JavaOnlyMap.of("opacity", 1.0, "transform", JavaOnlyArray.of(JavaOnlyMap.of("translateX", 20.0)))
-      var result = -1.0
-      val run = Runnable {
-        if (manager.viewFor(tag) != null) {
-          for (i in 0 until 200) manager.applyAnimated(tag, if (i and 1 == 0) a else b)
-          val t0 = System.nanoTime()
-          for (i in 0 until n) manager.applyAnimated(tag, if (i and 1 == 0) a else b)
-          result = (System.nanoTime() - t0) / 1000.0 / n
-        }
-      }
-      if (Looper.myLooper() == Looper.getMainLooper()) {
-        run.run()
-      } else {
-        val latch = java.util.concurrent.CountDownLatch(1)
-        mainHandler.post { try { run.run() } finally { latch.countDown() } }
-        latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
-      }
-      result
-    }
-
-    // Foreign views (SPEC.md, "Foreign views"). The Fabric host names a component whose nodes React Native's own mounting
-    // creates before it commits the first node of it; false while the engine is not installed (React Native then mounts
-    // everything).
-    Function("registerForeign") { name: String ->
-      val engine = native ?: return@Function false
-      engine.registerForeign(name)
-      true
-    }
-
     // Associates a Direct Engine `EngineForeign` slot tag with its disjoint Fabric foreign island root tag.
     Function("bindForeignSlot") { slotTag: Int, _: Int, foreignRootTag: Int ->
       val manager = mountingManager ?: return@Function false
@@ -371,10 +319,7 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Counts for the lab: frames, frames still waiting for their view, the views React Native created that are still
-    // reachable (after a full collection when asked), how views were adopted; null while the main thread is busy for over
-    // 500 ms or before install.
-    Function("foreignStats") { collect: Boolean? -> onMainBlocking { mountingManager?.foreign?.stats(collect == true)?.plus("nodes" to (native?.foreignCount() ?: 0)) } }
+    Function("foreignStats") { collect: Boolean? -> onMainBlocking { mountingManager?.foreign?.stats(collect == true) } }
 
     // What the platform made of a tag (class, size, screen position, attached, shown, text, inner views and surfaces), for the lab's checks
     // of the native-view libraries (`Inspect`); null for an unknown tag or while the main thread is busy.
@@ -508,26 +453,6 @@ class SvelteEngineModule : Module() {
       throw CodedException("ERR_LAB_ONLY", "SvelteEngine.$hook is a hook of the lab: the QA app (${LabSwitches.QA_PACKAGE}) and debuggable builds only", null)
   }
 
-  // Reanimated is a soft dependency: its patched NativeProxy exposes `SvelteEngineHook.updater` and a native sink
-  // (vendor-patches/react-native-reanimated/0001-engine-views-and-direct-props.patch). Without the patch or the library both are no-ops. The sink takes the
-  // per-frame writes of engine views as flat records (AnimatedBridge); the updater receives what it does not cover, as
-  // the maps Reanimated builds, in the `SvelteEngine.applyAnimated` trace slice.
-  private fun installAnimatedHook(manager: MountingManager) {
-    setAnimatedUpdater { tag, props ->
-      Trace.beginSection("SvelteEngine.applyAnimated")
-      try {
-        manager.applyAnimated(tag, props)
-      } finally {
-        Trace.endSection()
-      }
-    }
-    AnimatedBridge.install(manager)
-    setKeyboardSource(manager.keyboard)
-  }
-
-  // Reanimated's keyboard events (`subscribeForKeyboardEvents`, what `createKeyboardMotion()` listens to) come from the engine's frames, not from a window insets callback
-  // of Reanimated's own (vendor-patches/react-native-reanimated/0004-keyboard-events-from-the-engine.patch): the listener is called on the main thread inside the
-  // frame's animation callback, with what `useAnimatedKeyboard` is given (state, dp), or (kind, px) of `KeyboardDrive` for `createKeyboardMotion`.
   private fun setKeyboardSource(drive: KeyboardDrive?) {
     try {
       val hook = Class.forName("com.swmansion.reanimated.SvelteEngineHook")
@@ -537,17 +462,6 @@ class SvelteEngineModule : Module() {
       hook.getMethod("setKeyboardUnsubscribe", Function1::class.java).invoke(null, unsubscribe)
     } catch (e: ReflectiveOperationException) {
       android.util.Log.i("SvelteEngine", "Reanimated keyboard source not available: ${e.javaClass.simpleName}")
-    }
-  }
-
-  private fun setAnimatedUpdater(updater: ((Int, ReadableMap) -> Boolean)?) {
-    try {
-      Class.forName("com.swmansion.reanimated.SvelteEngineHook")
-        .getMethod("setUpdater", Function2::class.java)
-        .invoke(null, updater)
-      android.util.Log.i("SvelteEngine", "Reanimated hook ${if (updater == null) "cleared" else "installed"}")
-    } catch (e: ReflectiveOperationException) {
-      android.util.Log.i("SvelteEngine", "Reanimated hook not available: ${e.javaClass.simpleName}")
     }
   }
 

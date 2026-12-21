@@ -18,7 +18,7 @@ Pod::Spec.new do |s|
   s.name           = 'SvelteCore'
   s.version        = '0.1.0'
   s.summary        = 'The native code of Expo Svelte on iOS'
-  s.description    = 'One pod for the native half of packages/expo-svelte on iOS: the C++20 Direct Svelte Engine core, UIKit mounting/CoreText bridge, Expo modules (fetch and Blob on URLSession, clipboard, safe-area insets, navigation restore, update store, blur view, capture sweep) and UIKit stack, header, sheet and tabs.'
+  s.description    = 'One pod for the native half of packages/expo-svelte on iOS: the C++20 Direct Svelte Engine core, UIKit mounting/CoreText/Navigation/Motion/Gesture bridge, and pure-Swift Expo modules (fetch and Blob on URLSession, clipboard, safe-area insets, navigation restore, update store, capture sweep).'
   s.license        = 'MIT'
   s.author         = 'AlfayezDev'
   s.homepage       = 'https://github.com/AlfayezDev/svelte-native'
@@ -36,22 +36,22 @@ Pod::Spec.new do |s|
   s.source_files = 'ios/**/*.{h,m,mm,cpp,swift}', 'core/**/*.{h,cpp}'
   s.exclude_files = ['core/build-yoga-host.sh']
   # Objective-C++ and C++ headers stay out of the Swift module umbrella header (`SvelteCore-umbrella.h`);
-  # only pure-Objective-C headers (such as `ios/direct/SvelteDirectBridge.h`) are imported by Swift.
+  # only pure-Objective-C headers (`SvelteDirectBridge.h`, `SvelteRulesBridge.h`) are imported by Swift.
   s.project_header_files = [
     'core/**/*.h',
-    'ios/screens/**/*.h',
     'ios/direct/DirectEngineJsi.h',
     'ios/direct/IosHostMeasurer.h',
   ]
   s.requires_arc = true
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
     'SWIFT_COMPILATION_MODE' => 'wholemodule',
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => (['$(inherited)'] + compile_conditions).join(' '),
-    'HEADER_SEARCH_PATHS' => '"$(PODS_TARGET_SRCROOT)/core" "$(PODS_TARGET_SRCROOT)/ios/direct" "$(PODS_TARGET_SRCROOT)/ios/screens/Core"',
+    'HEADER_SEARCH_PATHS' => '"$(PODS_TARGET_SRCROOT)/core" "$(PODS_TARGET_SRCROOT)/ios/direct"',
     'GCC_SYMBOLS_PRIVATE_EXTERN' => 'YES',
   }
 
-  # React-RCTFabric, React-Fabric, folly and the C++20 language level (merged into the settings above).
-  install_modules_dependencies(s)
+  # Support prebuilt RNCore when enabled without pulling React-Fabric / RCT-Folly into SvelteCore.
+  add_rncore_dependency(s) if defined?(add_rncore_dependency)
 end

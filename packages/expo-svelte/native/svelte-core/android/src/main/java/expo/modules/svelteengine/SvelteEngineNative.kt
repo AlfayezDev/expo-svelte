@@ -2,21 +2,21 @@ package expo.modules.svelteengine
 
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
-import com.facebook.react.fabric.FabricUIManager
 
-/** fbjni hybrid holder for the C++ side (shadow-tree delegate, emitter registry). */
+/** fbjni hybrid holder for the Direct Svelte Engine C++20 core (zero Fabric). */
 @DoNotStrip
-class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: MountingManager) {
+class SvelteEngineNative(mountingManager: MountingManager) {
   @DoNotStrip
   @Suppress("unused")
-  private val mHybridData: HybridData = initHybrid(fabricUIManager, mountingManager)
+  private val mHybridData: HybridData = initHybrid(mountingManager)
 
-  private external fun initHybrid(fabricUIManager: FabricUIManager, mountingManager: MountingManager): HybridData
-
-  external fun install(fabricUIManager: FabricUIManager, reanimatedReady: Boolean)
+  private external fun initHybrid(mountingManager: MountingManager): HybridData
 
   /** Installs Direct Svelte Engine Core (`globalThis.__svelteDirectEngine`) onto Hermes's JSI runtime (JS thread). */
   external fun installDirect(jsContextPtr: Long)
+
+  /** Attaches Direct Engine UI-thread Reanimated hooks if present via `dlsym`. */
+  external fun reanimatedLoaded()
 
   /** Dispatches a Direct Engine entering/layout worklet synchronously on Reanimated's UI worklet runtime. */
   external fun dispatchDirectLayoutAnim(
@@ -67,8 +67,9 @@ class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: Moun
     velocityY: Float,
   )
 
-  /** Pushes a ScrollView's content offset (points) into its Fabric ScrollViewState. */
+  /** Leaf-locked scroll offset update (points) into DirectEngineCore for `getBoundingClientRect`. */
   external fun updateScrollState(tag: Int, offsetX: Float, offsetY: Float)
+
   /** An accessibility service's click on a clickable node (see A11y): the node emits `click`. */
   external fun dispatchClick(tag: Int)
 
@@ -121,27 +122,6 @@ class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: Moun
     scale: Float,
     absY: Float,
   )
-
-  /** Reports a mounted transaction to Fabric so mount hooks (Reanimated's cleanup of removed nodes) run. */
-  external fun reportMount(surfaceId: Int)
-  // The Fabric host imported Reanimated after install; moves the engine's delegate behind Reanimated's proxy.
-  external fun reanimatedLoaded()
-
-  /** Foreign views (SPEC.md, "Foreign views"): a component name whose nodes React Native's Java mounting owns. */
-  external fun registerForeign(name: String)
-
-  /** Whether React Native's mounting owns [tag]: a foreign view, or something inside one. */
-  external fun isForeign(tag: Int): Boolean
-
-  /** How many nodes (foreign views and everything inside them) React Native's mounting owns now. */
-  external fun foreignCount(): Int
-
-  /** How many nodes the C++ delegate holds an event emitter for, and a ScrollView state for (a node that was deleted must be gone from both). */
-  external fun emitterCount(): Int
-
-  /** Whether the C++ delegate holds an event emitter for [tag]: a touch dispatched to a node without one is dropped. */
-  external fun hasEmitter(tag: Int): Boolean
-  external fun scrollStateCount(): Int
 
   companion object {
     init {

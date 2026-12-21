@@ -7,9 +7,12 @@
 #include <string>
 
 #include "DirectEventRing.h"
-#include "MountingDelegate.h"
 
 namespace expo::svelteengine {
+
+struct JMountingManager : public facebook::jni::JavaClass<JMountingManager> {
+  static constexpr auto kJavaDescriptor = "Lexpo/modules/svelteengine/MountingManager;";
+};
 
 // Installs `globalThis.__svelteDirectEngine` onto Hermes's `jsi::Runtime` (JS thread only)
 // and binds `DirectEngineCore` to `MountingManager` + `TextLayouts` JNI callbacks.

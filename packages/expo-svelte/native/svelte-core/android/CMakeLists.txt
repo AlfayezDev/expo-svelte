@@ -3,9 +3,6 @@ project(svelteengine)
 
 set(CMAKE_CXX_STANDARD 20)
 
-include("${REACT_NATIVE_DIR}/ReactAndroid/cmake-utils/folly-flags.cmake")
-add_compile_options(${folly_FLAGS})
-
 find_package(ReactAndroid REQUIRED CONFIG)
 find_package(fbjni REQUIRED CONFIG)
 
@@ -58,9 +55,6 @@ target_compile_options(svelteengine PRIVATE
   -frtti
   -Wall
   -fstack-protector-all
-  -DRN_FABRIC_ENABLED=1
-  -DRN_SERIALIZABLE_STATE=1
-  -DREACT_NATIVE_TARGET_VERSION=${REACT_NATIVE_TARGET_VERSION}
 )
 
 # Isolate private static libraries so Yoga/Facebook symbols do not leak out of libsvelteengine.so.
@@ -70,27 +64,13 @@ target_link_options(svelteengine PRIVATE
   -Wl,-Bsymbolic
 )
 
-# The prefab headers ship the Android platform sub-trees under react/renderer/**/platform/android
-# but not on the include path (React Native's own CMake adds them per target), so add them here.
-set(RN_RENDERER "${REACT_NATIVE_DIR}/ReactCommon/react/renderer")
 target_include_directories(svelteengine PRIVATE
   "${CMAKE_SOURCE_DIR}/src/main/cpp"
-  "${REACT_NATIVE_DIR}/ReactCommon"
-  "${RN_RENDERER}/graphics/platform/android"
-  "${RN_RENDERER}/components/view/platform/android"
-  "${RN_RENDERER}/components/text/platform/android"
-  "${RN_RENDERER}/components/scrollview/platform/android"
-  "${RN_RENDERER}/components/textinput/platform/android"
-  "${RN_RENDERER}/textlayoutmanager/platform/android"
-  "${RN_RENDERER}/imagemanager/platform/android"
-  "${REACT_NATIVE_DIR}/ReactCommon/react/utils/platform/android"
 )
 
 target_link_libraries(svelteengine
   svelte_core
   log
-  android
-  ReactAndroid::reactnative
   ReactAndroid::jsi
   fbjni::fbjni
 )

@@ -1,16 +1,9 @@
 #pragma once
 
-#include <memory>
-
-#include "MountingDelegate.h"
-
 namespace expo::svelteengine {
 
-// Event entry points of the view kinds 5..9 (Kotlin object expo.modules.svelteengine.ViewEvents).
-void setViewEventsDelegate(std::shared_ptr<MountingDelegate> delegate);
+// Direct Engine JNI event entry points (`ViewEvents` + `NavEvents`) routed strictly through `DirectEventRing`.
 void registerViewEventNatives();
-
-// The event emitter of a mounted view, or null; any thread.
-facebook::react::EventEmitter::Shared emitterForTag(facebook::react::Tag tag);
+void registerNavEventNatives();
 
 } // namespace expo::svelteengine

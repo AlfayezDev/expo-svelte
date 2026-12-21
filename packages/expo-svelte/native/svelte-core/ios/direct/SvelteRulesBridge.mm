@@ -1,6 +1,6 @@
 #import "SvelteRulesBridge.h"
 
-#include "SvelteScreensCore.h"
+#include "rules/SvelteScreensCore.h"
 #include "rules/GestureArenaCore.h"
 #include "rules/ListAnchorCore.h"
 #include "rules/MotionGraphCore.h"

@@ -8,7 +8,6 @@
         "modules": [
           "expo.modules.svelteengine.SvelteEngineModule",
           "expo.modules.svelteupdates.SvelteUpdatesModule",
-          "expo.modules.svelteblur.SvelteBlurModule",
           "expo.modules.sveltecore.SvelteFetchModule",
           "expo.modules.sveltecore.SvelteWebSocketModule",
           "expo.modules.sveltecore.SvelteClipboardModule",
@@ -21,7 +20,7 @@
   "apple": {
     "podspecPath": ["native/svelte-core/SvelteCore.podspec"],
     "swiftModuleName": ["SvelteCore"],
-    "modules": ["SvelteDirectModule", "SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule", "SvelteMotionModule", "SvelteGestureModule"],
+    "modules": ["SvelteDirectModule", "SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule"],
     "appDelegateSubscribers": ["SvelteDirectAppDelegateSubscriber", "SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"],
     "reactDelegateHandlers": ["SvelteUpdatesReactDelegateHandler"]
   }

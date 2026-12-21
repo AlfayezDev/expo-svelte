@@ -27,7 +27,7 @@
   } & ClassProps = $props();
   const resolveProps = createNativeProps();
   const useDirectBlur = getDirectEngineJsi() !== null;
-  const component = expoViewName("SvelteBlur", "SvelteBlurView");
+  const component = useDirectBlur ? "" : expoViewName("SvelteBlur", "SvelteBlurView");
   const fill = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 } as const;
 </script>
 {#if useDirectBlur}

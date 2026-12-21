@@ -5,8 +5,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(cd "$HERE/../../.." && pwd)"
 CORE_DIR="$PKG/native/svelte-core/core"
-ANDROID_CPP="$PKG/native/svelte-core/android/src/main/cpp"
-IOS_CORE="$PKG/native/svelte-core/ios/screens/Core"
 RN_DIR="$(node -p "require('path').dirname(require.resolve('react-native/package.json', { paths: [process.argv[1]] }))" "$PKG")"
 YOGA_ROOT="$RN_DIR/ReactCommon/yoga"
 
@@ -17,10 +15,9 @@ mkdir -p "$CACHE_DIR"
 
 g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror \
   -fsanitize=address,undefined \
-  -I"$CORE_DIR" -I"$YOGA_ROOT" -I"$ANDROID_CPP" -I"$IOS_CORE" \
+  -I"$CORE_DIR" -I"$YOGA_ROOT" \
   "$HERE/direct_core_vopr.cpp" \
   "$CORE_DIR/DirectEngineCore.cpp" \
-  "$IOS_CORE/ExpoSvelteID.cpp" \
   "$YOGA_ARCHIVE" \
   -o "$BIN"
 

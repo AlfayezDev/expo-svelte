@@ -9,8 +9,7 @@
 
 #include "DirectEngineCore.h"
 #include "DirectEventRing.h"
-#include "ExpoSvelteID.h"
-#include "PropsEncoderNavRecords.h"
+#include "rules/SvelteScreensCore.h"
 
 #include <algorithm>
 #include <atomic>
@@ -344,16 +343,8 @@ void testAll19ViewKinds() {
 }
 
 // -----------------------------------------------------------------------------
-// Test 2: 3-Way Nav Parity (NavBinaryWire <-> PropsEncoderNavRecords.h <-> iOS ExpoSvelteID.cpp)
+// Test 2: NavBinaryWire + SvelteScreensCore Stack/Detent Planner Verification
 // -----------------------------------------------------------------------------
-std::string argbToRgbaHex(int32_t argb) {
-  const uint32_t u = static_cast<uint32_t>(argb);
-  const uint32_t rgba = ((u & 0x00FFFFFFu) << 8) | ((u >> 24) & 0xFFu);
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "%08x", rgba);
-  return std::string(buf);
-}
-
 void testThreeWayNavParity() {
   struct RawSink {
     std::vector<int32_t> ops;
@@ -367,13 +358,9 @@ void testThreeWayNavParity() {
   };
 
   SplitMix64 rng(0x5A17FACE1234ULL);
-  const char *presNames[] = {"push", "modal", "transparentModal", "sheet", "formSheet"};
-  const char *animNames[] = {"default", "none", "fade", "slide_from_right", "slide_from_bottom", "slide_from_left", "fade_from_bottom", "android_activity", "flip", "simple_push"};
-  const char *barNames[] = {"", "l", "d"};
 
   for (int i = 0; i < 600; ++i) {
     nav::NavSpec spec;
-    std::string nativeId;
     const uint32_t pick = rng.bound(6);
     if (pick == 0) {
       spec.kind = kScreen;
@@ -382,11 +369,6 @@ void testThreeWayNavParity() {
       spec.screen.gestureEnabled = static_cast<int32_t>(rng.bound(2));
       spec.screen.animation = static_cast<int32_t>(rng.bound(10));
       spec.screen.nativeBack = static_cast<int32_t>(rng.bound(2));
-      nativeId = "svelte:screen;a=" + std::to_string(spec.screen.activityState) +
-                 ";p=" + presNames[spec.screen.presentation] +
-                 ";g=" + std::to_string(spec.screen.gestureEnabled) +
-                 ";s=" + animNames[spec.screen.animation] +
-                 ";b=" + std::to_string(spec.screen.nativeBack);
       if (spec.screen.presentation == 3 || spec.screen.presentation == 4) {
         const bool isForm = spec.screen.presentation == 4;
         spec.screen.detentCount = isForm ? 1 : static_cast<int32_t>(1 + rng.bound(3));
@@ -397,19 +379,11 @@ void testThreeWayNavParity() {
           spec.screen.detents[0] = 1.0f;
           spec.screen.initialDetent = 0;
         } else {
-          std::string dt;
           for (int d = 0; d < spec.screen.detentCount; ++d) {
-            const float val = (d == 0 && rng.chance(1, 3)) ? -1.f : (0.25f * static_cast<float>(d + 1));
-            spec.screen.detents[d] = val;
-            if (d > 0) dt += ",";
-            dt += (val < 0.f) ? "auto" : std::to_string(val);
+            spec.screen.detents[d] = (d == 0 && rng.chance(1, 3)) ? -1.f : (0.25f * static_cast<float>(d + 1));
           }
           spec.screen.initialDetent = static_cast<int32_t>(rng.bound(static_cast<uint32_t>(spec.screen.detentCount)));
-          nativeId += ";dt=" + dt + ";di=" + std::to_string(spec.screen.initialDetent);
         }
-        nativeId += ";gr=" + std::to_string(spec.screen.grabber) +
-                    ";dm=" + std::to_string(spec.screen.dismissible) +
-                    ";bd=" + std::to_string(spec.screen.noBackdrop);
       }
       if (rng.chance(1, 2)) {
         spec.screen.hasSystemBars = true;
@@ -417,10 +391,6 @@ void testThreeWayNavParity() {
         spec.screen.statusBarHidden = static_cast<int32_t>(rng.bound(2));
         spec.screen.navBarStyle = static_cast<int32_t>(rng.bound(3));
         spec.screen.navBarColor = {true, static_cast<int32_t>(0xFF112233u | (rng.next() & 0xFFu))};
-        nativeId += std::string(";ss=") + barNames[spec.screen.statusBarStyle] +
-                    ";sx=" + std::to_string(spec.screen.statusBarHidden) +
-                    ";nc=" + argbToRgbaHex(spec.screen.navBarColor.argb) +
-                    ";ns=" + barNames[spec.screen.navBarStyle];
       }
     } else if (pick == 1) {
       spec.kind = kHeader;
@@ -429,13 +399,6 @@ void testThreeWayNavParity() {
       spec.header.title = "Title" + std::to_string(i);
       spec.header.tintColor = {true, static_cast<int32_t>(0xFFABCDEFu)};
       spec.header.slotMask = static_cast<int32_t>(rng.bound(15));
-      nativeId = "svelte:header;l=" + std::to_string((spec.header.flags & 1) ? 1 : 0) +
-                 ";tl=" + std::to_string((spec.header.flags & 2) ? 1 : 0) +
-                 ";bk=" + std::to_string((spec.header.flags & 4) ? 1 : 0) +
-                 ";hs=" + std::to_string((spec.header.flags & 8) ? 1 : 0) +
-                 ";t=" + spec.header.title +
-                 ";tc=" + argbToRgbaHex(spec.header.tintColor.argb) +
-                 ";sl=" + std::to_string(spec.header.slotMask);
     } else if (pick == 2) {
       spec.kind = kHeaderSlot;
       spec.slot.slotCode = 3;  // header-search
@@ -445,15 +408,11 @@ void testThreeWayNavParity() {
       spec.slot.hasValue = true;
       spec.slot.value = "abc";
       spec.slot.eventCount = i;
-      nativeId = "svelte:header-search;ph=Search;v=abc;ec=" + std::to_string(i);
     } else if (pick == 3) {
       spec.kind = kTabs;
       spec.tabs.selectedIndex = static_cast<int32_t>(rng.bound(5));
       spec.tabs.selectCount = i;
       spec.tabs.hideLabels = static_cast<int32_t>(rng.bound(2));
-      nativeId = "svelte:tabs;sel=" + std::to_string(spec.tabs.selectedIndex) +
-                 ";sc=" + std::to_string(spec.tabs.selectCount) +
-                 ";lb=" + std::to_string(spec.tabs.hideLabels);
     } else if (pick == 4) {
       spec.kind = kTab;
       spec.tab.hasKey = true;
@@ -463,9 +422,6 @@ void testThreeWayNavParity() {
       spec.tab.hasBadge = rng.chance(1, 2);
       spec.tab.badge = rng.chance(1, 2) ? "" : "99+";
       spec.tab.disabled = static_cast<int32_t>(rng.bound(2));
-      nativeId = "svelte:tab;k=" + spec.tab.key + ";t=" + spec.tab.title +
-                 (spec.tab.hasBadge ? (";bd=" + spec.tab.badge) : "") +
-                 ";ds=" + std::to_string(spec.tab.disabled);
     } else {
       spec.kind = kToolbarItem;
       spec.toolbarItem.hasKey = true;
@@ -473,22 +429,42 @@ void testThreeWayNavParity() {
       spec.toolbarItem.hasTitle = true;
       spec.toolbarItem.title = "Share";
       spec.toolbarItem.spacer = static_cast<int32_t>(rng.bound(2));
-      nativeId = "svelte:toolbar-item;k=" + spec.toolbarItem.key + ";t=Share;sp=" + std::to_string(spec.toolbarItem.spacer);
     }
 
-    RawSink binOut, legacyOut;
-    const int32_t cBin = nav::encodeNavRecords(binOut, spec);
-    const int32_t cLegacy = expo::svelteengine::nav::encodeRecords(legacyOut, nativeId);
-    assert(cBin == cLegacy);
-    assert(binOut.ops == legacyOut.ops);
-    assert(binOut.strings == legacyOut.strings);
-
-    // Also verify iOS `ExpoSvelteID.cpp` parses the exact same nativeID validly and agrees on kind.
-    const auto iosParsed = ::svelte::splitNativeId(nativeId);
-    assert(iosParsed.valid);
-    assert(::svelte::kindOf(iosParsed) != ::svelte::Kind::Unknown);
+    RawSink binOut1, binOut2;
+    const int32_t c1 = nav::encodeNavRecords(binOut1, spec);
+    const int32_t c2 = nav::encodeNavRecords(binOut2, spec);
+    assert(c1 > 0 && c1 == c2);
+    assert(binOut1.ops == binOut2.ops);
+    assert(binOut1.strings == binOut2.strings);
+    // Verify record framing decodes cleanly with zero trailing garbage.
+    OutBatch verifyBatch;
+    verifyBatch.ops.push_back(kOpCreate);
+    verifyBatch.ops.push_back(packDirectTag(1, 1));
+    verifyBatch.ops.push_back(static_cast<int32_t>(spec.kind));
+    verifyBatch.ops.push_back(c1);
+    verifyBatch.ops.insert(verifyBatch.ops.end(), binOut1.ops.begin(), binOut1.ops.end());
+    verifyBatch.ops.push_back(kOpEnd);
+    verifyBatch.strings = binOut1.strings;
+    std::string err;
+    if (!verifyBatchWireAndTopology(verifyBatch, err)) {
+      std::fprintf(stderr, "FAIL nav wire spec %d: %s\n", i, err.c_str());
+      std::abort();
+    }
   }
-  std::printf("PASS  direct:nav-3way-parity (600 specs, 100%% bit-identical)\n");
+
+  // Verify pure C++20 `rules/SvelteScreensCore.h` stack planner & detent calculation.
+  const std::vector<int> cur = {10, 20};
+  const std::vector<int> pushNext = {10, 20, 30};
+  const auto pushPlan = ::svelte::planStack(cur, pushNext);
+  assert(pushPlan.step == ::svelte::StackStep::Push && pushPlan.staged == cur);
+  const std::vector<int> popNext = {10};
+  const auto popPlan = ::svelte::planStack(cur, popNext);
+  assert(popPlan.step == ::svelte::StackStep::Pop && popPlan.staged == (std::vector<int>{10, 20}));
+  assert(std::abs(::svelte::detentHeight(0.5, 800.0, 760.0, 300.0) - 400.0) < 0.01);
+  assert(std::abs(::svelte::detentHeight(-1.0, 800.0, 760.0, 300.0) - 300.0) < 0.01);
+
+  std::printf("PASS  direct:nav-binary-wire-and-planner (600 specs + SvelteScreensCore planner)\n");
 }
 
 // -----------------------------------------------------------------------------
