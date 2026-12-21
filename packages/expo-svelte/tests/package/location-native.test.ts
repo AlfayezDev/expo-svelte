@@ -42,12 +42,12 @@ describe("expo-module.config.json links location's module in svelte-core's proje
 
   test("iOS: SvelteLocationModule is in the SvelteCore pod's list, and its Swift is a folder of the pod; the pod has no subscriber of location's", () => {
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
-    expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
+    expect(config.apple.podspecPath).toEqual(["native/svelte-core/SvelteCore.podspec"]);
     expect(config.apple.modules).toContain("SvelteLocationModule");
     expect(config.apple.appDelegateSubscribers.join(",")).not.toContain("Location");
     expect(read("native/svelte-core/ios/location/SvelteLocationModule.swift")).toContain("public final class SvelteLocationModule: Module");
     expect(read("native/svelte-core/ios/location/SvelteLocationModule.swift")).toContain('Name("SvelteLocation")');
-    expect(read("native/svelte-core/ios/SvelteCore.podspec")).toContain("s.source_files = '**/*.{h,m,mm,cpp,swift}'");
+    expect(read("native/svelte-core/SvelteCore.podspec")).toContain("s.source_files = 'ios/**/*.{h,m,mm,cpp,swift}', 'core/**/*.{h,cpp}'");
     // The pod compiles every Swift file under `ios/`: the host check's own `main` is outside it.
     expect(existsSync(join(core, "ios/location/SvelteLocationCheck.swift"))).toBe(false);
     expect(existsSync(join(core, "test/ios/SvelteLocationCheck.swift"))).toBe(true);
@@ -118,7 +118,7 @@ describe("no other library is part of location: expo-location is no dependency o
 });
 
 describe("the iOS code is compiled in only for an app that turned location on: App Store Connect refuses a binary that uses CoreLocation without the usage text", () => {
-  const podspec = read("native/svelte-core/ios/SvelteCore.podspec");
+  const podspec = read("native/svelte-core/SvelteCore.podspec");
   /** The podspec's code, without its comments. */
   const code = podspec.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
 

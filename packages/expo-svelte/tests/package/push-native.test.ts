@@ -56,7 +56,7 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
 
   test("iOS: SveltePushModule and SveltePushAppDelegateSubscriber are in the SvelteCore pod's lists, and their Swift is a folder of the pod", () => {
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
-    expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
+    expect(config.apple.podspecPath).toEqual(["native/svelte-core/SvelteCore.podspec"]);
     expect(config.apple.modules).toContain("SveltePushModule");
     expect(config.apple.appDelegateSubscribers).toContain("SveltePushAppDelegateSubscriber");
     expect(read("native/svelte-core/ios/push/SveltePushModule.swift")).toContain("public final class SveltePushModule: Module");
@@ -64,7 +64,7 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
     expect(read("native/svelte-core/ios/push/SveltePushAppDelegateSubscriber.swift")).toContain("public final class SveltePushAppDelegateSubscriber: ExpoAppDelegateSubscriber");
     expect(read("native/svelte-core/ios/push/SveltePushBackgroundLaunch.swift")).toContain("public enum SveltePushBackgroundLaunch");
     // The pod compiles every Swift file under `ios/`, so the files are in a folder of it and the host check's own `main` is not.
-    expect(read("native/svelte-core/ios/SvelteCore.podspec")).toContain("s.source_files = '**/*.{h,m,mm,cpp,swift}'");
+    expect(read("native/svelte-core/SvelteCore.podspec")).toContain("s.source_files = 'ios/**/*.{h,m,mm,cpp,swift}', 'core/**/*.{h,cpp}'");
     expect(existsSync(join(core, "ios/push/SveltePushMessageCheck.swift"))).toBe(false);
     expect(existsSync(join(core, "test/ios/SveltePushMessageCheck.swift"))).toBe(true);
   });
@@ -213,7 +213,7 @@ describe("iOS: push is compiled only when it is on", () => {
   });
 
   test("SvelteCore.podspec sets SVELTE_PUSH from the property the config plugin writes, and the host check compiles with it", () => {
-    const podspec = readFileSync(join(root, "native/svelte-core/ios/SvelteCore.podspec"), "utf8");
+    const podspec = readFileSync(join(root, "native/svelte-core/SvelteCore.podspec"), "utf8");
     expect(podspec).toContain("Podfile.properties.json");
     expect(podspec).toContain("'expoSvelte.push' => 'SVELTE_PUSH'");
     expect(podspec).toContain("'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => (['$(inherited)'] + compile_conditions).join(' ')");

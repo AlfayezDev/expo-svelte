@@ -63,7 +63,7 @@ describe("launch hooks", () => {
     const config = JSON.parse(readFileSync(join(module, "../../expo-module.config.json"), "utf8")) as { android: { projects: { name: string; path: string; modules: string[] }[] }; apple: { podspecPath: string[]; modules: string[]; reactDelegateHandlers: string[] } };
     expect(config.android.projects.find((project) => project.name === "svelte-core")?.path).toBe("native/svelte-core/android");
     expect(config.android.projects.find((project) => project.name === "svelte-core")?.modules).toContain("expo.modules.svelteupdates.SvelteUpdatesModule");
-    expect(config.apple.podspecPath).toContain("native/svelte-core/ios/SvelteCore.podspec");
+    expect(config.apple.podspecPath).toContain("native/svelte-core/SvelteCore.podspec");
     expect(config.apple.modules).toContain("SvelteUpdatesModule");
     expect(config.apple.reactDelegateHandlers).toEqual(["SvelteUpdatesReactDelegateHandler"]);
     expect(read("ios/updates/Launch.swift")).toContain("public final class SvelteUpdatesReactDelegateHandler: ExpoReactDelegateHandler");

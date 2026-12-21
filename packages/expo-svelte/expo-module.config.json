@@ -19,9 +19,9 @@
     ]
   },
   "apple": {
-    "podspecPath": ["native/svelte-core/ios/SvelteCore.podspec"],
+    "podspecPath": ["native/svelte-core/SvelteCore.podspec"],
     "swiftModuleName": ["SvelteCore"],
-    "modules": ["SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule", "SvelteMotionModule", "SvelteGestureModule"],
+    "modules": ["SvelteDirectModule", "SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule", "SvelteMotionModule", "SvelteGestureModule"],
     "appDelegateSubscribers": ["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"],
     "reactDelegateHandlers": ["SvelteUpdatesReactDelegateHandler"]
   }

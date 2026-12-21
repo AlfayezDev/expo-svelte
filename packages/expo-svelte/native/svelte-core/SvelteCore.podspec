@@ -18,7 +18,7 @@ Pod::Spec.new do |s|
   s.name           = 'SvelteCore'
   s.version        = '0.1.0'
   s.summary        = 'The native code of Expo Svelte on iOS'
-  s.description    = 'One pod for the native half of packages/expo-svelte on iOS: the Expo modules (fetch and Blob on URLSession, the clipboard, the safe-area insets, navigation restore, the update store, the blur view, the capture sweep) and the Fabric components of the UIKit stack, header, sheet and tabs.'
+  s.description    = 'One pod for the native half of packages/expo-svelte on iOS: the C++20 Direct Svelte Engine core, UIKit mounting/CoreText bridge, Expo modules (fetch and Blob on URLSession, clipboard, safe-area insets, navigation restore, update store, blur view, capture sweep) and UIKit stack, header, sheet and tabs.'
   s.license        = 'MIT'
   s.author         = 'AlfayezDev'
   s.homepage       = 'https://github.com/AlfayezDev/svelte-native'
@@ -29,18 +29,29 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   s.dependency 'React-Core'
+  # Law 1: link the single shared Yoga pod rather than compiling a duplicate static Yoga archive.
+  s.dependency 'Yoga'
+  s.dependency 'React-jsi'
 
-  s.source_files = '**/*.{h,m,mm,cpp,swift}'
-  # The screens' Objective-C++ and C++ headers stay out of the umbrella header: nothing of them is imported from Swift, and a C++ header
-  # cannot be part of a Clang module that Swift imports.
-  s.project_header_files = 'screens/**/*.h'
+  s.source_files = 'ios/**/*.{h,m,mm,cpp,swift}', 'core/**/*.{h,cpp}'
+  s.exclude_files = ['core/build-yoga-host.sh']
+  # Objective-C++ and C++ headers stay out of the Swift module umbrella header (`SvelteCore-umbrella.h`);
+  # only pure-Objective-C headers (such as `ios/direct/SvelteDirectBridge.h`) are imported by Swift.
+  s.project_header_files = [
+    'core/**/*.h',
+    'ios/screens/**/*.h',
+    'ios/direct/DirectEngineJsi.h',
+    'ios/direct/IosHostMeasurer.h',
+  ]
   s.requires_arc = true
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule',
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => (['$(inherited)'] + compile_conditions).join(' ')
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => (['$(inherited)'] + compile_conditions).join(' '),
+    'HEADER_SEARCH_PATHS' => '"$(PODS_TARGET_SRCROOT)/core" "$(PODS_TARGET_SRCROOT)/ios/direct" "$(PODS_TARGET_SRCROOT)/ios/screens/Core"',
+    'GCC_SYMBOLS_PRIVATE_EXTERN' => 'YES',
   }
 
-  # React-RCTFabric, React-Fabric, folly and the C++ language level for the Fabric components (merged into the settings above).
+  # React-RCTFabric, React-Fabric, folly and the C++20 language level (merged into the settings above).
   install_modules_dependencies(s)
 end

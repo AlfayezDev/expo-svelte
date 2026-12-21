@@ -160,7 +160,7 @@ describe("`sodiumEnabled`, the option of quick-crypto's Expo plugin that moved i
 
   test("quick-crypto's other plugin step is not carried, and the facts that make that safe hold: it set iOS 16.4 on every pod (for Xcode 16.x with pods built for 15.1), and the library's pod and ExpoModulesCore need 16.4 already", () => {
     const forced = "16.4";
-    expect(readFileSync(resolve(import.meta.dirname, "../../native/svelte-core/ios/SvelteCore.podspec"), "utf8")).toContain(`s.platforms      = { :ios => '${forced}' }`);
+    expect(readFileSync(resolve(import.meta.dirname, "../../native/svelte-core/SvelteCore.podspec"), "utf8")).toContain(`s.platforms      = { :ios => '${forced}' }`);
     const core = resolve(import.meta.dirname, "../../../../node_modules/expo-modules-core/ExpoModulesCore.podspec");
     if (existsSync(core)) expect(readFileSync(core, "utf8")).toMatch(new RegExp(`:ios => '${forced.replace(".", "\\.")}'`));
     expect(readQuickCrypto("QuickCrypto.podspec")).toContain("min_ios_version_supported");

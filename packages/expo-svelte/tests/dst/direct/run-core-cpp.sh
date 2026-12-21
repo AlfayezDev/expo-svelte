@@ -37,3 +37,14 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
   "$HERE/rules_core_vopr.cpp" \
   -o "$RULES_BIN"
 ASAN_OPTIONS=detect_leaks=1 "$RULES_BIN"
+
+# Compile & run iOS CoreTextMetricsOracle + SimUIKitBackend VOPR (500-seed swarm + iOS Mutants #11-#18).
+IOS_SIM_BIN="$CACHE_DIR/sim_uikit_vopr"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+  -fsanitize=address,undefined \
+  -I"$CORE_DIR" -I"$YOGA_ROOT" \
+  "$HERE/sim_uikit_vopr.cpp" \
+  "$CORE_DIR/DirectEngineCore.cpp" \
+  "$YOGA_ARCHIVE" \
+  -o "$IOS_SIM_BIN"
+ASAN_OPTIONS=detect_leaks=1 "$IOS_SIM_BIN"

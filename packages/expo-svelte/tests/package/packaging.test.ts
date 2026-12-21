@@ -127,10 +127,12 @@ describe("expo-module.config.json links the package's native module, once", () =
     expect([...config.apple.podspecPath].sort()).toEqual(podspecs);
     const definesModule = podspecs.filter((file) => /DEFINES_MODULE['"]\s*=>\s*['"]YES/.test(read(file))).map((file) => file.split("/").pop()?.replace(/\.podspec$/, ""));
     expect([...config.apple.swiftModuleName].sort()).toEqual(definesModule.sort());
-    expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
+    expect(config.apple.podspecPath).toEqual(["native/svelte-core/SvelteCore.podspec"]);
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
-    // The Objective-C++ screens are in the same pod, their headers outside the Swift module: a C++ header cannot be in a Clang module Swift imports.
-    expect(read("native/svelte-core/ios/SvelteCore.podspec")).toContain("s.project_header_files = 'screens/**/*.h'");
+    // The C++20 core and Objective-C++ headers stay outside the Swift module: a C++ header cannot be in a Clang module Swift imports.
+    const podspec = read("native/svelte-core/SvelteCore.podspec");
+    expect(podspec).toContain("'core/**/*.h'");
+    expect(podspec).toContain("'ios/screens/**/*.h'");
   });
 
   test("every Swift module, app delegate subscriber and React delegate handler is a class the pods define", () => {
@@ -171,7 +173,7 @@ describe("what `files` packs", () => {
       "native/svelte-core/android/src/main/java/expo/modules/svelteupdates/SvelteUpdatesModule.kt",
       "native/svelte-core/android/src/main/java/expo/modules/svelteblur/SvelteBlurModule.kt",
       "native/svelte-core/android/src/main/java/expo/modules/sveltecore/SvelteFetchModule.kt",
-      "native/svelte-core/ios/SvelteCore.podspec",
+      "native/svelte-core/SvelteCore.podspec",
       "native/svelte-core/ios/fetch/SvelteFetchModule.swift",
       "native/svelte-core/ios/capture/SvelteCaptureSubscriber.swift",
       "native/svelte-core/ios/updates/SvelteUpdatesModule.swift",
