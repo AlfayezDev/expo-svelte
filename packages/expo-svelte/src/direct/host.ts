@@ -172,10 +172,13 @@ const TRANSPARENT_TAGS = new Set(["native-slot", "native-anchor"]);
 const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-view": Kind.View,
   "native-pressable": Kind.View,
+  "native-safe-area": Kind.View,
+  "native-keyboard": Kind.View,
   "native-text": Kind.Text,
   "native-scroll": Kind.Scroll,
   "native-input": Kind.Input,
   "native-switch": Kind.Switch,
+  "native-spinner": Kind.Progress,
   "native-activity-indicator": Kind.Progress,
   "native-progress": Kind.Progress,
   "native-image": Kind.Image,
@@ -1129,7 +1132,8 @@ export class DirectHost {
       !Array.isArray(attrs.style) &&
       rec.kind !== Kind.Progress &&
       rec.kind !== Kind.Input &&
-      rec.kind !== Kind.Scroll
+      rec.kind !== Kind.Scroll &&
+      rec.kind !== Kind.List
     ) {
       // Zero-allocation fast path for plain single style objects (avoids 4-tuple array + shallow clone on every row!).
       style = attrs.style as StyleObject;
@@ -1154,9 +1158,17 @@ export class DirectHost {
       if (rec.kind === Kind.Input && attrs.multiline !== true) {
         delete mutableStyle.lineHeight;
       }
-      // Horizontal ScrollView lays out along the row axis in Yoga unless explicitly overridden.
-      if (rec.kind === Kind.Scroll && attrs.horizontal === true && mutableStyle.flexDirection === undefined) {
-        mutableStyle.flexDirection = "row";
+      // React Native ScrollView / List default base style (`flexGrow: 1, flexShrink: 1`, matching
+      // `src/fabric/host.ts:scrollBaseVertical/Horizontal`) so unstyled `<ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}>`
+      // fills its parent viewport instead of collapsing to intrinsic content height.
+      if (rec.kind === Kind.Scroll || rec.kind === Kind.List) {
+        if (mutableStyle.flex === undefined) {
+          if (mutableStyle.flexGrow === undefined) mutableStyle.flexGrow = 1;
+          if (mutableStyle.flexShrink === undefined) mutableStyle.flexShrink = 1;
+        }
+        if (rec.kind === Kind.Scroll && attrs.horizontal === true && mutableStyle.flexDirection === undefined) {
+          mutableStyle.flexDirection = "row";
+        }
       }
       style = mutableStyle;
     }

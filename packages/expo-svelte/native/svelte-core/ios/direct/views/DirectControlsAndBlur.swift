@@ -64,7 +64,8 @@ public final class DirectSpinnerView: UIActivityIndicatorView, DirectNodeView {
 
   public func applySpinnerProps(from props: DirectPropSet) {
     let v = props.views
-    let desiredStyle: UIActivityIndicatorView.Style = (v.spinnerStyle == 1) ? .large : .medium
+    // Wire spinnerStyle codes match JS & Android (`0=Normal, 1=Small, 2=Large, 5=SmallInverse, 6=LargeInverse`).
+    let desiredStyle: UIActivityIndicatorView.Style = (v.spinnerStyle == 2 || v.spinnerStyle == 6) ? .large : .medium
     if style != desiredStyle {
       style = desiredStyle
     }
@@ -259,6 +260,7 @@ public final class DirectModalView: UIView, DirectNodeView {
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 0, width: 0, height: 0)
       }
       modalVC = vc
+      DirectRootView.installTouchObserver(on: vc.view, rootView: DirectMountingManager.shared.rootView)
       let animated = (animationType != 0)
       presenter.present(vc, animated: animated) { [weak self] in
         guard let self else { return }

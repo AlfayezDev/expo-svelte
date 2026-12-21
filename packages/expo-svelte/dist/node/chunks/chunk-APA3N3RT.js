@@ -294,7 +294,7 @@ function withRequired(names) {
   return [...all];
 }
 function linkVendored(config, platform, root = packageRoot, linked = [], options) {
-  const omitFabricBridge = platform === "android" && options?.fabric === false;
+  const omitFabricBridge = options?.fabric === false;
   const on = new Set(withRequired(linked));
   const entries = vendoredPackages.flatMap((vendored) => {
     if (vendored.optional !== void 0 && !on.has(vendored.name)) return [];

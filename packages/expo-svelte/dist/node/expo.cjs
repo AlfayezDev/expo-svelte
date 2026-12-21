@@ -1795,14 +1795,15 @@ ${stripped.slice(commandAnchor.index)}`;
 }
 var podfileLinkBegin = "  # Svelte native: the packages the library carries are linked from its own directory (generated, do not edit)";
 var podfileLinkEnd = "  # Svelte native: end of the library's own packages";
-function applyPodfileVendoredLinking(contents, links = []) {
+function applyPodfileVendoredLinking(contents, links = [], fabric = true) {
   const stripped = contents.replace(blockPattern(podfileLinkBegin, podfileLinkEnd), "");
   const anchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
   if (!anchor) throw new Error("Svelte native could not find use_native_modules!(config_command) in the Podfile");
+  const fabricFlag = fabric ? "" : ", '--no-fabric'";
   const block = [
     podfileLinkBegin,
     `  expo_svelte_cli = File.join(File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`), 'dist/node/cli.js')`,
-    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
+    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${fabricFlag}${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
     podfileLinkEnd
   ].join("\n");
   return `${stripped.slice(0, anchor.index)}${block}
@@ -2090,6 +2091,11 @@ var withExpoSvelte = (config, options) => {
   });
   config = (0, import_config_plugins3.withInfoPlist)(config, (config2) => {
     applyIosDirectionConfig(config2.modResults, locales);
+    if (options?.direct === false) {
+      config2.modResults.ExpoSvelteDirectEngine = false;
+    } else {
+      delete config2.modResults.ExpoSvelteDirectEngine;
+    }
     return config2;
   });
   if (locales.length > 0) {
@@ -2105,7 +2111,8 @@ var withExpoSvelte = (config, options) => {
     return config2;
   });
   config = (0, import_config_plugins3.withPodfile)(config, (config2) => {
-    config2.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config2.modResults.contents, [...options?.autolinkingExclude ?? [], ...links.expoOff], links.expo), links.reactNative), sodium);
+    const iosExcludes = [...options?.autolinkingExclude ?? [], ...links.expoOff, ...fabric ? [] : fabricBridgePackages];
+    config2.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config2.modResults.contents, iosExcludes, links.expo), links.reactNative, fabric), sodium);
     return config2;
   });
   config = (0, import_config_plugins3.withGradleProperties)(config, (config2) => {

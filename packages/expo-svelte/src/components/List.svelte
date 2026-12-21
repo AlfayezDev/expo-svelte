@@ -105,7 +105,7 @@
 
   /** Frames between the rows that show and the overscan rows around them. */
   const OVERSCAN_FRAMES = 4;
-  const useNativeList = Platform.OS === "android" && getDirectEngineJsi() !== null;
+  const useNativeList = getDirectEngineJsi() !== null;
   const resolveNativeListProps = createNativeProps();
 
   const HEADER_META: NativeListItemMeta = { role: 1, index: -1, key: "__header" };

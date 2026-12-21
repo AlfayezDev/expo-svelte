@@ -22,7 +22,7 @@
     "podspecPath": ["native/svelte-core/SvelteCore.podspec"],
     "swiftModuleName": ["SvelteCore"],
     "modules": ["SvelteDirectModule", "SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule", "SvelteMotionModule", "SvelteGestureModule"],
-    "appDelegateSubscribers": ["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"],
+    "appDelegateSubscribers": ["SvelteDirectAppDelegateSubscriber", "SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"],
     "reactDelegateHandlers": ["SvelteUpdatesReactDelegateHandler"]
   }
 }

@@ -183,7 +183,7 @@ export declare function applyPodfileAutolinkingExclude(contents: string, names: 
  * command; stripped and written again on every prebuild, so an update of the library moves it. With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the command underneath is the community CLI's, and its output
  * gets the same entries.
  */
-export declare function applyPodfileVendoredLinking(contents: string, links?: readonly string[]): string;
+export declare function applyPodfileVendoredLinking(contents: string, links?: readonly string[], fabric?: boolean): string;
 /**
  * `Podfile`: `ENV['SODIUM_ENABLED'] = '1'` before anything else, which the podspec of react-native-quick-crypto reads when CocoaPods evaluates it (what quick-crypto's own Expo plugin wrote
  * at the top of the Podfile when `sodiumEnabled` was its option). Stripped and written again on every prebuild, so a project prebuilt with the option and then without it loses the line.

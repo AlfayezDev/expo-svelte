@@ -682,14 +682,22 @@ const now = () => performance.now();
 /** iOS's navigation module (`native/svelte-core/ios/navigation`): keeps the router's state for the next start of the process and gives it back once. Android has the engine module's `saveNavigation` and `initialProps` instead. */
 type NavigationHost = { save?: (json: string, update: string | null) => void; restore?: () => unknown; restored?: (outcome: string, reason: string) => void };
 let navigationHost: NavigationHost | null | undefined;
-/** `SvelteEngine` is Android's: it is looked up once, by `startSurface` and before it by `navigationModule`, which asks nobody else on a phone that has it (a lookup of a module that is not there goes through the lazy registry, on the way to the first commit). */
+/** Looks up the Direct Engine Expo module once (`SvelteDirect` on iOS, `SvelteEngine` on Android). */
 let engineProbe: object | null | undefined;
 function probeEngine(): object | null {
-  if (engineProbe === undefined) engineProbe = requireOptionalNativeModule<object>("SvelteEngine");
+  if (engineProbe === undefined) {
+    engineProbe = Platform.OS === "ios"
+      ? (requireOptionalNativeModule<object>("SvelteDirect") ?? requireOptionalNativeModule<object>("SvelteEngine"))
+      : requireOptionalNativeModule<object>("SvelteEngine");
+  }
   return engineProbe;
 }
 function navigationModule(): NavigationHost | null {
-  if (navigationHost === undefined) navigationHost = probeEngine() ? null : requireOptionalNativeModule<NavigationHost>("SvelteNavigation");
+  if (navigationHost === undefined) {
+    navigationHost = requireOptionalNativeModule<object>("SvelteEngine")
+      ? null
+      : requireOptionalNativeModule<NavigationHost>("SvelteNavigation");
+  }
   return navigationHost;
 }
 /** Hands the root router's navigation state to the host, which keeps it for a restart of the process (Android: the Activity's saved instance state; iOS: a file it writes when the app goes to the background). Nothing happens without either module. */

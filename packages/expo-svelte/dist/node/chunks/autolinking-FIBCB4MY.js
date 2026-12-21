@@ -1,7 +1,7 @@
 import {
   VendoredCollision,
   linkVendored
-} from "./chunk-ZWP6OUZA.js";
+} from "./chunk-APA3N3RT.js";
 import "./chunk-VV3FTVYI.js";
 
 // src/autolinking.ts

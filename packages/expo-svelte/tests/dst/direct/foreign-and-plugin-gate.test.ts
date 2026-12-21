@@ -483,15 +483,17 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 });
 
 describe('Phase 4 Opt-In `fabric: false` Slim Direct-Only Plugin Gate', () => {
-	test('linkVendored omits RNGH/Reanimated/Worklets on Android when fabric: false, keeps them on iOS and default fabric: true', () => {
+	test('linkVendored omits RNGH/Reanimated/Worklets on BOTH Android and iOS when fabric: false, keeps them when fabric: true', () => {
 		const androidSlim = linkVendored({ dependencies: {} }, 'android', undefined, [], { fabric: false });
 		const androidFull = linkVendored({ dependencies: {} }, 'android', undefined, [], { fabric: true });
 		const iosSlim = linkVendored({ dependencies: {} }, 'ios', undefined, [], { fabric: false });
+		const iosFull = linkVendored({ dependencies: {} }, 'ios', undefined, [], { fabric: true });
 
 		for (const pkg of fabricBridgePackages) {
 			expect(androidSlim.dependencies?.[pkg]).toBeUndefined();
 			expect(androidFull.dependencies?.[pkg]).toBeDefined();
-			expect(iosSlim.dependencies?.[pkg]).toBeDefined(); // iOS untouched until Stage B!
+			expect(iosSlim.dependencies?.[pkg]).toBeUndefined();
+			expect(iosFull.dependencies?.[pkg]).toBeDefined();
 		}
 	});
 

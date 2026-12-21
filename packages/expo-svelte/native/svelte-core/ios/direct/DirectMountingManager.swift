@@ -112,6 +112,19 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     rootView.emitSurfaceConfigIfNeeded(force: true)
   }
 
+  private func findActiveRootContainer() -> UIView? {
+    for scene in UIApplication.shared.connectedScenes {
+      guard let ws = scene as? UIWindowScene else { continue }
+      if let key = ws.windows.first(where: { $0.isKeyWindow }), let v = key.rootViewController?.view {
+        return v
+      }
+      if let v = ws.windows.first?.rootViewController?.view {
+        return v
+      }
+    }
+    return nil
+  }
+
   public func view(forTag tag: Int32) -> DirectNodeView? {
     guard DirectHandle.isDirectTag(tag) else { return nil }
     let slot = DirectHandle.slotOf(tag)
@@ -262,6 +275,14 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
   }
 
   private func applyTransaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any]) {
+    if surfaceId > 0 {
+      if rootView.superview == nil, let host = findActiveRootContainer() {
+        attach(to: host, surfaceId: surfaceId)
+      } else if rootView.surfaceId != surfaceId {
+        rootView.surfaceId = surfaceId
+        rootView.emitSurfaceConfigIfNeeded(force: true)
+      }
+    }
     let n = ops.count
     var i = 0
     @inline(__always) func f(_ idx: Int) -> CGFloat { CGFloat(Float(bitPattern: UInt32(bitPattern: ops[idx]))) }

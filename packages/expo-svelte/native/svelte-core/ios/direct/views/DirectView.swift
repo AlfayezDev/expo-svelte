@@ -1,5 +1,64 @@
 import QuartzCore
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+/// Non-cancelling UIKit gesture recognizer that observes all raw multi-touch streams on a Direct surface
+/// (including touches inside `UIScrollView`, `DirectListView`, `DirectStackView`, and presented modals)
+/// without blocking native `UIControl`, `UITextField`, `UIScrollView`, or interactive-pop gestures.
+private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+  weak var rootView: DirectRootView?
+
+  init(rootView: DirectRootView) {
+    self.rootView = rootView
+    super.init(target: nil, action: nil)
+    cancelsTouchesInView = false
+    delaysTouchesBegan = false
+    delaysTouchesEnded = false
+    requiresExclusiveTouchType = false
+    delegate = self
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    guard let root = rootView, let hostView = view else { return }
+    root.handleObservedTouchesBegan(touches, in: hostView)
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesMoved(touches, with: event)
+    guard let root = rootView, let hostView = view else { return }
+    root.handleObservedTouchesMoved(touches, in: hostView)
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesEnded(touches, with: event)
+    guard let root = rootView, let hostView = view else { return }
+    root.handleObservedTouchesEnded(touches, in: hostView)
+    if state == .possible { state = .failed }
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesCancelled(touches, with: event)
+    guard let root = rootView, let hostView = view else { return }
+    root.handleObservedTouchesCancelled(touches, in: hostView)
+    state = .failed
+  }
+
+  override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+    false
+  }
+
+  override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+    false
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    true
+  }
+}
 
 /// Root container view for a Direct Svelte Engine surface on iOS (pure `UIView`).
 ///
@@ -19,17 +78,27 @@ public final class DirectRootView: UIView {
   private var lastReportedRtl: Bool = false
 
   // Multi-touch identifier table mapping active `UITouch` pointers to stable integer IDs.
-  private var activeTouches: [ObjectIdentifier: (id: Int32, targetTag: Int32, touch: UITouch)] = [:]
+  private var activeTouches: [ObjectIdentifier: (id: Int32, targetTag: Int32, touch: UITouch, cancelledByScroll: Bool)] = [:]
   private var nextTouchId: Int32 = 1
 
   public override init(frame: CGRect) {
     super.init(frame: frame)
     isMultipleTouchEnabled = true
     backgroundColor = .clear
+    addGestureRecognizer(DirectTouchObserverRecognizer(rootView: self))
   }
 
   required init?(coder: NSCoder) {
     fatalError("DirectRootView does not support NSCoder")
+  }
+
+  /// Attaches a non-cancelling Direct touch observer to a presented modal / sheet view controller's root view.
+  public static func installTouchObserver(on hostView: UIView, rootView: DirectRootView) {
+    if hostView.gestureRecognizers?.contains(where: { $0 is DirectTouchObserverRecognizer }) == true {
+      return
+    }
+    hostView.isMultipleTouchEnabled = true
+    hostView.addGestureRecognizer(DirectTouchObserverRecognizer(rootView: rootView))
   }
 
   public override func layoutSubviews() {
@@ -84,46 +153,70 @@ public final class DirectRootView: UIView {
     )
   }
 
-  // MARK: - Multi-Touch Dispatch to DirectEventRing
+  // MARK: - Multi-Touch Dispatch to DirectEventRing (Observed Across Root, ScrollViews & Modals)
 
-  public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+  fileprivate func handleObservedTouchesBegan(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
       let key = ObjectIdentifier(t)
       let id = nextTouchId
       nextTouchId = nextTouchId >= 100_000 ? 1 : nextTouchId + 1
-      let hitTarget = resolveDirectTag(for: t)
-      activeTouches[key] = (id: id, targetTag: hitTarget, touch: t)
-      emitTouchEvent(kind: 0, changed: t)
+      let hitTarget = resolveDirectTag(for: t, in: hostView)
+      activeTouches[key] = (id: id, targetTag: hitTarget, touch: t, cancelledByScroll: false)
+      emitTouchEvent(kind: 0, changed: t, in: hostView)
     }
-    gestureHost?.handleTouchesBegan(touches, in: self)
+    gestureHost?.handleTouchesBegan(touches, in: hostView)
   }
 
-  public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-    if let first = touches.first {
-      emitTouchEvent(kind: 1, changed: first)
-    }
-    gestureHost?.handleTouchesMoved(touches, in: self)
-  }
-
-  public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+  fileprivate func handleObservedTouchesMoved(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
-      emitTouchEvent(kind: 2, changed: t)
-      activeTouches.removeValue(forKey: ObjectIdentifier(t))
+      let key = ObjectIdentifier(t)
+      guard var entry = activeTouches[key] else { continue }
+      if !entry.cancelledByScroll && isInsideDraggingScrollView(t.view) {
+        entry.cancelledByScroll = true
+        activeTouches[key] = entry
+        emitTouchEvent(kind: 3, changed: t, in: hostView)
+      }
     }
-    gestureHost?.handleTouchesEnded(touches, in: self)
+    if let first = touches.first, activeTouches[ObjectIdentifier(first)]?.cancelledByScroll == false {
+      emitTouchEvent(kind: 1, changed: first, in: hostView)
+    }
+    gestureHost?.handleTouchesMoved(touches, in: hostView)
   }
 
-  public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+  fileprivate func handleObservedTouchesEnded(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
-      emitTouchEvent(kind: 3, changed: t)
-      activeTouches.removeValue(forKey: ObjectIdentifier(t))
+      let key = ObjectIdentifier(t)
+      if let entry = activeTouches[key], !entry.cancelledByScroll {
+        emitTouchEvent(kind: 2, changed: t, in: hostView)
+      }
+      activeTouches.removeValue(forKey: key)
     }
-    gestureHost?.handleTouchesCancelled(touches, in: self)
+    gestureHost?.handleTouchesEnded(touches, in: hostView)
   }
 
-  private func resolveDirectTag(for touch: UITouch) -> Int32 {
-    let pt = touch.location(in: self)
-    var cur: UIView? = hitTest(pt, with: nil)
+  fileprivate func handleObservedTouchesCancelled(_ touches: Set<UITouch>, in hostView: UIView) {
+    for t in touches {
+      let key = ObjectIdentifier(t)
+      if let entry = activeTouches[key], !entry.cancelledByScroll {
+        emitTouchEvent(kind: 3, changed: t, in: hostView)
+      }
+      activeTouches.removeValue(forKey: key)
+    }
+    gestureHost?.handleTouchesCancelled(touches, in: hostView)
+  }
+
+  private func isInsideDraggingScrollView(_ view: UIView?) -> Bool {
+    var cur = view
+    while let v = cur {
+      if let sv = v as? UIScrollView, sv.isDragging { return true }
+      cur = v.superview
+    }
+    return false
+  }
+
+  private func resolveDirectTag(for touch: UITouch, in hostView: UIView) -> Int32 {
+    let pt = touch.location(in: hostView)
+    var cur: UIView? = hostView.hitTest(pt, with: nil) ?? touch.view
     while let view = cur {
       if let textView = view as? DirectTextView {
         let local = touch.location(in: textView)
@@ -139,7 +232,7 @@ public final class DirectRootView: UIView {
     return surfaceId
   }
 
-  private func emitTouchEvent(kind: Int32, changed: UITouch) {
+  private func emitTouchEvent(kind: Int32, changed: UITouch, in hostView: UIView) {
     let changedKey = ObjectIdentifier(changed)
     guard let changedEntry = activeTouches[changedKey] else { return }
     let entries = Array(activeTouches.values)
@@ -159,10 +252,10 @@ public final class DirectRootView: UIView {
       if e.id == changedEntry.id { changedIdx = Int8(i) }
       targets[i] = e.targetTag
       ids[i] = e.id
-      let p = e.touch.location(in: self)
+      let p = e.touch.location(in: hostView)
       pageX[i] = Float(p.x)
       pageY[i] = Float(p.y)
-      let l = e.touch.location(in: e.touch.view ?? self)
+      let l = e.touch.location(in: e.touch.view ?? hostView)
       localX[i] = Float(l.x)
       localY[i] = Float(l.y)
     }

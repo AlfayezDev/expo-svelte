@@ -8,10 +8,10 @@ import {
   patchCopyPropsForHermes,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-XSA6GXGC.js";
+} from "./chunk-7MOLMYAF.js";
 import {
   platformExtensions
-} from "./chunk-QDYKAL7I.js";
+} from "./chunk-ZPWSAGR4.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";

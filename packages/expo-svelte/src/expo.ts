@@ -522,14 +522,15 @@ const podfileLinkEnd = "  # Svelte native: end of the library's own packages";
  * command; stripped and written again on every prebuild, so an update of the library moves it. With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the command underneath is the community CLI's, and its output
  * gets the same entries.
  */
-export function applyPodfileVendoredLinking(contents: string, links: readonly string[] = []): string {
+export function applyPodfileVendoredLinking(contents: string, links: readonly string[] = [], fabric = true): string {
   const stripped = contents.replace(blockPattern(podfileLinkBegin, podfileLinkEnd), "");
   const anchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
   if (!anchor) throw new Error("Svelte native could not find use_native_modules!(config_command) in the Podfile");
+  const fabricFlag = fabric ? "" : ", '--no-fabric'";
   const block = [
     podfileLinkBegin,
     `  expo_svelte_cli = File.join(File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`), 'dist/node/cli.js')`,
-    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
+    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${fabricFlag}${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
     podfileLinkEnd,
   ].join("\n");
   return `${stripped.slice(0, anchor.index)}${block}\n${stripped.slice(anchor.index)}`;
@@ -890,6 +891,11 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   });
   config = withInfoPlist(config, (config) => {
     applyIosDirectionConfig(config.modResults as Record<string, unknown>, locales);
+    if (options?.direct === false) {
+      (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine = false;
+    } else {
+      delete (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine;
+    }
     return config;
   });
   if (locales.length > 0) {
@@ -905,7 +911,8 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     return config;
   });
   config = withPodfile(config, (config) => {
-    config.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config.modResults.contents, [...(options?.autolinkingExclude ?? []), ...links.expoOff], links.expo), links.reactNative), sodium);
+    const iosExcludes = [...(options?.autolinkingExclude ?? []), ...links.expoOff, ...(fabric ? [] : fabricBridgePackages)];
+    config.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config.modResults.contents, iosExcludes, links.expo), links.reactNative, fabric), sodium);
     return config;
   });
   config = withGradleProperties(config, (config) => {

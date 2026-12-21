@@ -303,7 +303,7 @@ export function linkVendored<Config extends LinkableConfig>(
   linked: Iterable<string> = [],
   options?: { fabric?: boolean },
 ): Config {
-  const omitFabricBridge = platform === "android" && options?.fabric === false;
+  const omitFabricBridge = options?.fabric === false;
   const on = new Set(withRequired(linked));
   const entries = vendoredPackages.flatMap((vendored) => {
     if (vendored.optional !== undefined && !on.has(vendored.name)) return [];

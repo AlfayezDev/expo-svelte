@@ -77,8 +77,8 @@
     ref?: (instance: SwipeHandle | null) => void;
   } = $props();
 
-  const useNativeSwipe = Platform.OS === "android" && getDirectEngineJsi() !== null;
-  const useIosMotionSwipe = Platform.OS === "ios" && getMotionBackend() !== null && getGestureBackend() !== null;
+  const useNativeSwipe = getDirectEngineJsi() !== null;
+  const useIosMotionSwipe = !useNativeSwipe && Platform.OS === "ios" && getMotionBackend() !== null && getGestureBackend() !== null;
   const resolveProps = createNativeProps();
   let handle: SwipeHandle | null = null;
 

@@ -173,7 +173,7 @@ class IosCoreTextModelMeasurer final : public HostMeasurer {
   MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float /*density*/) override {
     if (kind == Kind::kSwitch) return {51.f, 31.f, -1};
     if (kind == Kind::kProgress) {
-      const float dim = (styleCode == 1) ? 37.f : 20.f;
+      const float dim = (styleCode == 2 || styleCode == 6) ? 37.f : 20.f;
       return {dim, dim, -1};
     }
     return {0.f, 0.f, -1};
@@ -403,12 +403,14 @@ void runCoreTextMetricsOracle() {
     assert(r2.heightDp > r1.heightDp);
   }
 
-  // Invariant 5: Real UIKit intrinsic sizes.
+  // Invariant 5: Real UIKit intrinsic sizes (wire spinnerStyle: 0=Normal, 1=Small -> 20pt; 2=Large -> 37pt).
   const auto sw = measurer.measureIntrinsicView(Kind::kSwitch, 0, 3.f);
   assert(sw.widthDp == 51.f && sw.heightDp == 31.f);
   const auto spMed = measurer.measureIntrinsicView(Kind::kProgress, 0, 3.f);
   assert(spMed.widthDp == 20.f && spMed.heightDp == 20.f);
-  const auto spLg = measurer.measureIntrinsicView(Kind::kProgress, 1, 3.f);
+  const auto spSm = measurer.measureIntrinsicView(Kind::kProgress, 1, 3.f);
+  assert(spSm.widthDp == 20.f && spSm.heightDp == 20.f);
+  const auto spLg = measurer.measureIntrinsicView(Kind::kProgress, 2, 3.f);
   assert(spLg.widthDp == 37.f && spLg.heightDp == 37.f);
 
   std::printf("  [PASS] CoreTextMetricsOracle (%u cases, Arabic Tashkeel, Dynamic Type, @1x/@2x/@3x, UIKit intrinsics)\n",

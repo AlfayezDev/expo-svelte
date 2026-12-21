@@ -1945,6 +1945,75 @@ void testPhase0ACoreHardening() {
   std::printf("PASS  direct:phase0a-core-hardening (gap-3 reject, emitPixels=false, kBlur, a11y 17/19, snap 36, fragExtra, concurrent scroll race)\n");
 }
 
+void testScrollViewFlexGrowCenteringAndOverflow() {
+  // Regression test for live iOS Phase 3 Visual QA Bug #2:
+  // `<SafeAreaView class="flex-1"><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }}>`
+  // must fill the SafeAreaView viewport and vertically center short content, while still growing past viewport height
+  // when content overflows (YGOverflowScroll).
+  DirectEngineCore core;
+  core.setEmitPixels(false);
+  assert(core.createSurface(60, 402.f, 874.f, 3.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(60, kView);
+  auto safe = core.createNode(60, kView);
+  auto scroll = core.createNode(60, kScroll);
+  auto content = core.createNode(60, kView);
+  auto body = core.createNode(60, kView);
+  assert(root.status == CoreStatus::Ok && safe.status == CoreStatus::Ok && scroll.status == CoreStatus::Ok &&
+         content.status == CoreStatus::Ok && body.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(60, root.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(root.handle.tag, &safe.handle.tag, 1) == CoreStatus::Ok);
+  assert(core.setChildren(safe.handle.tag, &scroll.handle.tag, 1) == CoreStatus::Ok);
+  assert(core.setChildren(scroll.handle.tag, &content.handle.tag, 1) == CoreStatus::Ok);
+  assert(core.setChildren(content.handle.tag, &body.handle.tag, 1) == CoreStatus::Ok);
+
+  const int32_t cmds[] = {
+      // Root fills surface
+      kCmdSetProp, root.handle.tag, kStyleFlex, fbits(1.f),
+      kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPercent, fbits(100.f),
+      kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPercent, fbits(100.f),
+      // SafeAreaView: flex: 1, paddingTop: 62, paddingBottom: 34 -> inner height = 778 pt
+      kCmdSetProp, safe.handle.tag, kStyleFlex, fbits(1.f),
+      kCmdSetProp, safe.handle.tag, kStylePadding, 1, kUnitPoint, fbits(62.f),
+      kCmdSetProp, safe.handle.tag, kStylePadding, 3, kUnitPoint, fbits(34.f),
+      // ScrollView default base style: flexGrow: 1, flexShrink: 1 (overflow: scroll set by kScroll)
+      kCmdSetProp, scroll.handle.tag, kStyleFlexGrow, fbits(1.f),
+      kCmdSetProp, scroll.handle.tag, kStyleFlexShrink, fbits(1.f),
+      // contentContainerStyle: flexGrow: 1, justifyContent: center (1), padding: 24
+      kCmdSetProp, content.handle.tag, kStyleFlexGrow, fbits(1.f),
+      kCmdSetProp, content.handle.tag, kStyleJustifyContent, 1,
+      kCmdSetProp, content.handle.tag, kStylePadding, 8, kUnitPoint, fbits(24.f),
+      // Short body: 200 pt tall
+      kCmdSetProp, body.handle.tag, kStyleHeight, kUnitPoint, fbits(200.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch b;
+  assert(core.commit(60, 1, b) == CoreStatus::Ok);
+
+  LayoutRect rScroll{}, rContent{}, rBody{};
+  assert(core.getBoundingClientRect(scroll.handle.tag, false, rScroll));
+  assert(core.getBoundingClientRect(content.handle.tag, false, rContent));
+  assert(core.getBoundingClientRect(body.handle.tag, false, rBody));
+  // Scroll fills SafeAreaView (778 pt), content stretches to 778 pt, body vertically centered at 62 + (778 - 200)/2 = 351 pt.
+  assert(std::abs(rScroll.height - 778.f) <= 0.5f);
+  assert(std::abs(rContent.height - 778.f) <= 0.5f);
+  assert(std::abs(rBody.y - 351.f) <= 0.5f);
+
+  // Overflow case: body grows to 1500 pt -> scroll viewport stays 778 pt while content expands to 1548 pt (scrollable!).
+  const int32_t growCmds[] = {
+      kCmdSetProp, body.handle.tag, kStyleHeight, kUnitPoint, fbits(1500.f),
+  };
+  assert(core.execCommands(growCmds, static_cast<uint32_t>(sizeof(growCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(60, 2, b) == CoreStatus::Ok);
+  assert(core.getBoundingClientRect(scroll.handle.tag, false, rScroll));
+  assert(core.getBoundingClientRect(content.handle.tag, false, rContent));
+  assert(std::abs(rScroll.height - 778.f) <= 0.5f);
+  assert(std::abs(rContent.height - 1548.f) <= 0.5f);
+
+  assert(core.destroySurface(60) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:scroll-flexgrow-centering (viewport 778pt centers 200pt at y=351pt + overflows to 1548pt)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1965,6 +2034,7 @@ int main(int argc, char **argv) {
   testListAndSwipeWireAndRing();
   testMotionAndGestureEventRing();
   testPhase0ACoreHardening();
+  testScrollViewFlexGrowCenteringAndOverflow();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

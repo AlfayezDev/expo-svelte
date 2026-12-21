@@ -4,7 +4,7 @@ import {
   enabledLibraries,
   libraryNames,
   pushPlatformsOf
-} from "./chunk-4GFM5AKX.js";
+} from "./chunk-5D3JIOHX.js";
 import {
   lowerWithMap
 } from "./chunk-6U5WSGPB.js";
@@ -27,13 +27,13 @@ import {
   redirectVendoredNodeModule,
   rewriteResolvedFile,
   splitCompoundExt
-} from "./chunk-QDYKAL7I.js";
+} from "./chunk-ZPWSAGR4.js";
 import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-WGFAFAWQ.js";
+} from "./chunk-NBUDJT2V.js";
 import {
   buildClasses
 } from "./chunk-XBOQCQFC.js";
@@ -50,7 +50,7 @@ import {
   vendoredImport,
   vendoredRoot,
   withRequired
-} from "./chunk-ZWP6OUZA.js";
+} from "./chunk-APA3N3RT.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";

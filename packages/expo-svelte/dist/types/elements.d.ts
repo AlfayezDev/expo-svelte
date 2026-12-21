@@ -277,6 +277,7 @@ declare module "svelte/elements" {
     "native-switch": NativeElementAttributes<SwitchProps>;
     "native-spinner": NativeElementAttributes<ActivityIndicatorProps>;
     "native-modal": NativeElementAttributes<ModalProps>;
+    "native-blur": NativeElementAttributes<ViewProps & { intensity?: number; tint?: string }>;
     "native-safe-area": NativeElementAttributes<ViewProps>;
     "native-keyboard": NativeElementAttributes<KeyboardAvoidingViewProps>;
     "native-screen": NativeScreenProps;

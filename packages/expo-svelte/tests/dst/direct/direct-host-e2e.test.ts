@@ -24,6 +24,7 @@ import {
 	DirectStyleAtomPool,
 	CmdOp,
 	CoreStatus,
+	Kind,
 	StylePropId,
 	createHostContext,
 	resolveFontFamilyForText,
@@ -1315,5 +1316,80 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			resetMotionJsStateForTest();
 			resetGestureJsStateForTest();
 		}
+	});
+
+	test('maps native-spinner to Kind.Progress (SpinnerStyle 0/1/2 + color) and merges ScrollView default flexGrow/flexShrink', () => {
+		const batches: Array<{ ops: number[]; strings: string[] }> = [];
+		const ctx = createHostContext({
+			clock: { nowMs: () => 0 },
+			scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+			transport: {
+				loadStyleAtomPool: () => 0,
+				submitBatch(b) {
+					batches.push({ ops: Array.from(b.cmds.subarray(0, b.cmdCount)), strings: [...b.strings] });
+					return { status: CoreStatus.Ok };
+				},
+			},
+			foreignAdapter: null,
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+
+		const spDefault = el('native-spinner', { color: '#534E49' });
+		const spSmall = el('native-spinner', { size: 'small' });
+		const spLarge = el('native-spinner', { size: 'large' });
+		const scDefault = el('native-scroll', { contentContainerStyle: { flexGrow: 1, justifyContent: 'center' } }, [
+			spDefault,
+			spSmall,
+			spLarge,
+		]);
+		const scExplicit = el('native-scroll', { style: { flexGrow: 0, flexShrink: 0, height: 120 } }, [el('native-view', {})]);
+		appendChild(root, scDefault);
+		appendChild(root, scExplicit);
+		host.startSurface(56, root, { widthDp: 402, heightDp: 874, density: 3, fontScale: 1, rtl: false });
+
+		const ops = batches[0]!.ops;
+		const tDef = host.tagOf(spDefault)!;
+		const tSm = host.tagOf(spSmall)!;
+		const tLg = host.tagOf(spLarge)!;
+		const tScDef = host.tagOf(scDefault)!;
+		const tScExp = host.tagOf(scExplicit)!;
+
+		const kindOf = (tag: number): number | undefined => {
+			for (let i = 0; i + 4 < ops.length; i++) {
+				if (ops[i] === CmdOp.CreateNode && ops[i + 1] === 56 && ops[i + 2] === tag) return ops[i + 4];
+			}
+			return undefined;
+		};
+		const propPayload = (tag: number, propId: number, len: number): number[] | undefined => {
+			for (let i = 0; i + 2 + len < ops.length; i++) {
+				if (ops[i] === CmdOp.SetProp && ops[i + 1] === tag && ops[i + 2] === propId) {
+					return ops.slice(i + 3, i + 3 + len);
+				}
+			}
+			return undefined;
+		};
+
+		// All three `<native-spinner>` nodes MUST be `Kind.Progress` (7), never `Kind.View` (1).
+		expect(kindOf(tDef)).toBe(Kind.Progress);
+		expect(kindOf(tSm)).toBe(Kind.Progress);
+		expect(kindOf(tLg)).toBe(Kind.Progress);
+		expect(propPayload(tDef, StylePropId.SpinnerStyle, 1)).toEqual([0]);
+		expect(propPayload(tSm, StylePropId.SpinnerStyle, 1)).toEqual([1]);
+		expect(propPayload(tLg, StylePropId.SpinnerStyle, 1)).toEqual([2]);
+		expect(propPayload(tDef, StylePropId.SpinnerColor, 2)).toEqual([1, 0xff534e49 | 0]);
+
+		// Unstyled `<native-scroll>` receives default `flexGrow: 1, flexShrink: 1`; explicit `0` overrides win.
+		const f32Bits = (v: number) => {
+			const buf = new ArrayBuffer(4);
+			new Float32Array(buf)[0] = v;
+			return new Int32Array(buf)[0]!;
+		};
+		expect(propPayload(tScDef, StylePropId.FlexGrow, 1)).toEqual([f32Bits(1)]);
+		expect(propPayload(tScDef, StylePropId.FlexShrink, 1)).toEqual([f32Bits(1)]);
+		expect(propPayload(tScExp, StylePropId.FlexGrow, 1)).toEqual([f32Bits(0)]);
+		expect(propPayload(tScExp, StylePropId.FlexShrink, 1)).toEqual([f32Bits(0)]);
+		host.stopSurface(56);
 	});
 });

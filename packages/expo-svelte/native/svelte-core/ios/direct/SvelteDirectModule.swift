@@ -11,6 +11,22 @@ public final class SvelteDirectModule: Module {
   private var installed = false
   private var contentSizeObserver: NSObjectProtocol?
 
+  /// Returns `true` when the Direct Svelte Engine is enabled on iOS (default `true`; opt-out via
+  /// launch argument `-svelteDirect 0` / `-svelteDirect false` or Info.plist `ExpoSvelteDirectEngine = false`
+  /// for Phase 3 A/B lab comparison against the legacy Fabric baseline).
+  public static func isDirectEnabled() -> Bool {
+    let args = ProcessInfo.processInfo.arguments
+    if let idx = args.firstIndex(of: "-svelteDirect"), idx + 1 < args.count {
+      let val = args[idx + 1].lowercased()
+      if val == "0" || val == "false" || val == "no" { return false }
+      if val == "1" || val == "true" || val == "yes" { return true }
+    }
+    if let plistVal = Bundle.main.object(forInfoDictionaryKey: "ExpoSvelteDirectEngine") as? Bool {
+      return plistVal
+    }
+    return true
+  }
+
   public func definition() -> ModuleDefinition {
     Name("SvelteDirect")
 
@@ -20,6 +36,9 @@ public final class SvelteDirectModule: Module {
       DispatchQueue.main.async { [weak self] in
         if SvelteDirectSinkRegistry.shared.current() == nil {
           SvelteDirectSinkRegistry.shared.register(DirectMountingManager.shared)
+        }
+        DirectMountingManager.shared.onFirstCommit = { _ in
+          SvelteStartupChromeOverlay.shared.dismiss()
         }
         self?.observeContentSizeCategory()
       }
@@ -36,8 +55,9 @@ public final class SvelteDirectModule: Module {
       }
     }
 
-    Function("install") { [weak self] () -> Bool in
+    Function("install") { [weak self] (_ reanimatedReady: Bool?) -> Bool in
       guard let self else { return false }
+      guard SvelteDirectModule.isDirectEnabled() else { return false }
       if self.installed { return true }
       guard let runtime = try? self.appContext?.runtime else {
         return false

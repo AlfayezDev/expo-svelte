@@ -2,7 +2,7 @@ import {
   vendoredFileAs,
   vendoredImport,
   vendoredRoot
-} from "./chunk-ZWP6OUZA.js";
+} from "./chunk-APA3N3RT.js";
 import {
   sourceDirectory,
   sourceFile

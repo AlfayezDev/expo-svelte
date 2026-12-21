@@ -207,6 +207,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     screen.preparePresentation()
     let animated = (screen.animation != 1)
     let vc = screen.presentedController ?? screen.controller
+    DirectRootView.installTouchObserver(on: vc.view, rootView: DirectMountingManager.shared.rootView)
     navController.present(vc, animated: animated) {
       screen.markPresentationModal()
       SvelteDirectBridge.dispatchNavEvent(forTag: screen.directState.tag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)

@@ -857,12 +857,13 @@ MeasureResult IosHostMeasurer::measureInput(
 MeasureResult IosHostMeasurer::measureIntrinsicView(Kind kind, int32_t styleCode, float /*density*/) {
   // Real iOS UIKit intrinsic content sizes in points:
   //   - UISwitch: 51 x 31 pt
-  //   - UIActivityIndicatorView: .large (styleCode == 1) = 37 x 37 pt, .medium = 20 x 20 pt
+  //   - UIActivityIndicatorView: .large (wire code 2=Large / 6=LargeInverse) = 37 x 37 pt,
+  //     .medium (0=Normal / 1=Small / 5=SmallInverse) = 20 x 20 pt.
   if (kind == Kind::kSwitch) {
     return {51.f, 31.f, -1};
   }
   if (kind == Kind::kProgress) {
-    const float dim = (styleCode == 1) ? 37.f : 20.f;
+    const float dim = (styleCode == 2 || styleCode == 6) ? 37.f : 20.f;
     return {dim, dim, -1};
   }
   return {0.f, 0.f, -1};

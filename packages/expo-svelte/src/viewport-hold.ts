@@ -12,6 +12,7 @@ type IosHoldModule = {
 };
 
 let androidMod: AndroidHoldModule | null | undefined;
+let iosDirectMod: AndroidHoldModule | null | undefined;
 let iosMod: IosHoldModule | null | undefined;
 
 export const DEFAULT_VIEWPORT_HOLD_TIMEOUT_MS = 48;
@@ -33,6 +34,11 @@ export function setNativeViewportHold(
     androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
     androidMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs);
   } else if (Platform.OS === "ios") {
+    iosDirectMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteDirect");
+    if (iosDirectMod?.setViewportHold) {
+      iosDirectMod.setViewportHold(tag, minDp, maxDp, generation, timeoutMs);
+      return;
+    }
     iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
     iosMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs, horizontal);
   }
@@ -45,6 +51,11 @@ export function clearNativeViewportHold(tag: number): void {
     androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
     androidMod?.clearViewportHold?.(tag);
   } else if (Platform.OS === "ios") {
+    iosDirectMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteDirect");
+    if (iosDirectMod?.clearViewportHold) {
+      iosDirectMod.clearViewportHold(tag);
+      return;
+    }
     iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
     iosMod?.clearViewportHold?.(tag);
   }

@@ -5,7 +5,7 @@ import {
   optionalPackages,
   vendoredPackage,
   withRequired
-} from "./chunk-ZWP6OUZA.js";
+} from "./chunk-APA3N3RT.js";
 
 // src/libraries.ts
 import { createRequire } from "node:module";
