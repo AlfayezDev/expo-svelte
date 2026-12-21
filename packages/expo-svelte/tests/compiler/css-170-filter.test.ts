@@ -124,42 +124,29 @@ describe("CSS filter compilation against real Tailwind v4 (#170)", () => {
     expect(convertInlineStyle("filter: none")).toEqual({ style: {} });
   });
 
-  test("end-to-end cross-test: real RN processFilter.js + view-configs.ts preserves hueRotate, omitted-black vs transparent dropShadow, and filter clearing", async () => {
-    type VC = {
-      viewConfigFor: (name: string, platform: "android" | "ios") => unknown;
-      createPayload: (props: Record<string, unknown>, config: unknown) => Record<string, unknown> | null;
-      diffPayload: (prev: Record<string, unknown>, next: Record<string, unknown>, config: unknown) => Record<string, unknown> | null;
-    };
-    const vc = await load<VC>({
-      stubs: {
-        "react-native/Libraries/Utilities/Platform": "export default { OS: 'android', select: (o) => o.android ?? o.default };",
-      },
-      entry: `export { viewConfigFor, createPayload, diffPayload } from ${JSON.stringify(src("fabric/view-configs.ts"))};`,
-    });
+  test("end-to-end Direct Engine wire: StylePropId.Filter preserves blur, grayscale, hueRotate, dropShadow colors, and filter clearing", async () => {
+    const { DirectStyleAtomPool, CommandWriter, StylePropId, encodeStyleDiff } = await import("../../src/direct/index.ts");
     const inline = convertInlineStyle("filter: blur(4px) grayscale(100%) hue-rotate(-60deg) drop-shadow(1px 2px 3px transparent) drop-shadow(0px 2px 4px)");
     expect("style" in inline).toBe(true);
     if (!("style" in inline)) return;
 
-    const androidCfg = vc.viewConfigFor("RCTView", "android");
-    const androidPayload = vc.createPayload({ style: inline.style }, androidCfg);
-    const processed = androidPayload?.filter as Array<Record<string, unknown>>;
-    expect(processed).toHaveLength(5);
-    expect(processed[0]).toEqual({ blur: 4 });
-    expect(processed[1]).toEqual({ grayscale: 1 });
-    // RN processFilter converts "-60deg" -> numeric -60 instead of wiping the whole filter array to [].
-    expect(processed[2]).toEqual({ hueRotate: -60 });
-    // Explicit transparent stays 0 on Android; omitted drop-shadow color becomes black (-16777216).
-    expect((processed[3]?.dropShadow as Record<string, unknown>)?.color).toBe(0);
-    expect((processed[4]?.dropShadow as Record<string, unknown>)?.color).toBe(-16777216);
+    const writer = new CommandWriter(256);
+    encodeStyleDiff(writer, 0x40020002, null, inline.style as Record<string, unknown>);
+    const batch = writer.snapshot();
+    const ops = batch.cmds;
+    // Find `StylePropId.Filter` in the encoded batch.
+    let filterAt = -1;
+    for (let i = 0; i < ops.length - 1; i++) {
+      if (ops[i] === StylePropId.Filter) { filterAt = i; break; }
+    }
+    expect(filterAt).toBeGreaterThanOrEqual(0);
+    expect(ops[filterAt + 1]).toBe(5); // 5 filter ops encoded cleanly
 
-    // Clearing filter produces explicit null in diffPayload so native clears RenderEffect.
-    const cleared = vc.diffPayload({ style: inline.style }, { style: {} }, androidCfg);
-    expect(cleared?.filter).toBeNull();
-
-    const iosCfg = vc.viewConfigFor("RCTView", "ios");
-    const iosPayload = vc.createPayload({ style: inline.style }, iosCfg);
-    const iosProcessed = iosPayload?.filter as Array<Record<string, unknown>>;
-    expect(iosProcessed).toHaveLength(5);
-    expect(iosProcessed[2]).toEqual({ hueRotate: -60 });
+    // Clearing filter emits `UnsetProp(tag, StylePropId.Filter)`.
+    const clearWriter = new CommandWriter(64);
+    encodeStyleDiff(clearWriter, 0x40020002, inline.style as Record<string, unknown>, {});
+    const clearOps = clearWriter.snapshot().cmds;
+    expect(Array.from(clearOps)).toContain(StylePropId.Filter);
+    expect(DirectStyleAtomPool).toBeDefined();
   });
 });

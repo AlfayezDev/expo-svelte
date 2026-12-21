@@ -136,82 +136,66 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     expect(flushGestures()).toBe(true);
   });
 
-  test("Swift wire opcodes and prop codes match TypeScript motion.ts & gestures.ts 1:1", () => {
-    const motionSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/motion/SvelteMotionRules.swift"), "utf8");
-    const gestureSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/gestures/SvelteGestureRules.swift"), "utf8");
-    const motionModSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/motion/SvelteMotionModule.swift"), "utf8");
-    const gestureModSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/gestures/SvelteGestureModule.swift"), "utf8");
-    const visualModSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/visual/SvelteVisualModule.swift"), "utf8");
+  test("Unified C++20 MotionGraphCore.h & GestureArenaCore.h opcodes and prop codes match TypeScript motion.ts & gestures.ts 1:1", () => {
+    const motionCore = readFileSync(resolve(pkgRoot, "native/svelte-core/core/rules/MotionGraphCore.h"), "utf8");
+    const gestureCore = readFileSync(resolve(pkgRoot, "native/svelte-core/core/rules/GestureArenaCore.h"), "utf8");
+    const directModSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/SvelteDirectModule.swift"), "utf8");
 
     const expectedMotionCmds: Record<string, number> = {
-      cmdCreateValue: MOTION_CMD_CREATE_VALUE,
-      cmdSetValue: MOTION_CMD_SET_VALUE,
-      cmdTiming: MOTION_CMD_TIMING,
-      cmdSpring: MOTION_CMD_SPRING,
-      cmdCancel: MOTION_CMD_CANCEL,
-      cmdReleaseNode: MOTION_CMD_RELEASE_NODE,
-      cmdDerive: MOTION_CMD_DERIVE,
-      cmdBindProp: MOTION_CMD_BIND_PROP,
-      cmdUnbindProp: MOTION_CMD_UNBIND_PROP,
-      cmdUnbindTag: MOTION_CMD_UNBIND_TAG,
-      cmdBindScroll: MOTION_CMD_BIND_SCROLL,
-      cmdBindKeyboard: MOTION_CMD_BIND_KEYBOARD,
-      cmdSequenceStep: MOTION_CMD_SEQUENCE_STEP,
-      cmdDecay: MOTION_CMD_DECAY,
+      kCmdCreateValue: MOTION_CMD_CREATE_VALUE,
+      kCmdSetValue: MOTION_CMD_SET_VALUE,
+      kCmdTiming: MOTION_CMD_TIMING,
+      kCmdSpring: MOTION_CMD_SPRING,
+      kCmdCancel: MOTION_CMD_CANCEL,
+      kCmdReleaseNode: MOTION_CMD_RELEASE_NODE,
+      kCmdDerive: MOTION_CMD_DERIVE,
+      kCmdBindProp: MOTION_CMD_BIND_PROP,
+      kCmdUnbindProp: MOTION_CMD_UNBIND_PROP,
+      kCmdUnbindTag: MOTION_CMD_UNBIND_TAG,
+      kCmdBindScroll: MOTION_CMD_BIND_SCROLL,
+      kCmdBindKeyboard: MOTION_CMD_BIND_KEYBOARD,
+      kCmdSequenceStep: MOTION_CMD_SEQUENCE_STEP,
+      kCmdDecay: MOTION_CMD_DECAY,
     };
-    for (const [swiftName, code] of Object.entries(expectedMotionCmds)) {
-      expect(motionSwift).toContain(`public static let ${swiftName}: Int32 = ${code}`);
+    for (const [cppName, code] of Object.entries(expectedMotionCmds)) {
+      expect(motionCore).toContain(`constexpr int32_t ${cppName} = ${code};`);
     }
 
     const expectedProps: Record<string, number> = {
-      propOpacity: MOTION_PROP_CODES.opacity,
-      propTx: MOTION_PROP_CODES.translateX,
-      propTy: MOTION_PROP_CODES.translateY,
-      propSx: MOTION_PROP_CODES.scaleX,
-      propSy: MOTION_PROP_CODES.scaleY,
-      propScale: MOTION_PROP_CODES.scale,
-      propRot: MOTION_PROP_CODES.rotate,
-      propBgColor: MOTION_PROP_CODES.backgroundColor,
-      propBorderColor: MOTION_PROP_CODES.borderColor,
-      propBorderRadius: MOTION_PROP_CODES.borderRadius,
-      propZIndex: MOTION_PROP_CODES.zIndex,
-      propWidth: MOTION_PROP_CODES.width,
-      propHeight: MOTION_PROP_CODES.height,
-      propTop: MOTION_PROP_CODES.top,
-      propOriginX: MOTION_PROP_CODES.originX,
-      propOriginY: MOTION_PROP_CODES.originY,
-      propLeft: MOTION_PROP_CODES.left,
-      propPointerEvents: MOTION_PROP_CODES.pointerEvents,
-      propTextColor: MOTION_PROP_CODES.textColor,
+      kPropOpacity: MOTION_PROP_CODES.opacity,
+      kPropTx: MOTION_PROP_CODES.translateX,
+      kPropTy: MOTION_PROP_CODES.translateY,
+      kPropSx: MOTION_PROP_CODES.scaleX,
+      kPropSy: MOTION_PROP_CODES.scaleY,
+      kPropScale: MOTION_PROP_CODES.scale,
+      kPropRot: MOTION_PROP_CODES.rotate,
+      kPropBgColor: MOTION_PROP_CODES.backgroundColor,
+      kPropBorderColor: MOTION_PROP_CODES.borderColor,
+      kPropBorderRadius: MOTION_PROP_CODES.borderRadius,
+      kPropZIndex: MOTION_PROP_CODES.zIndex,
+      kPropWidth: MOTION_PROP_CODES.width,
+      kPropHeight: MOTION_PROP_CODES.height,
+      kPropTop: MOTION_PROP_CODES.top,
+      kPropOriginX: MOTION_PROP_CODES.originX,
+      kPropOriginY: MOTION_PROP_CODES.originY,
+      kPropLeft: MOTION_PROP_CODES.left,
+      kPropPointerEvents: MOTION_PROP_CODES.pointerEvents,
+      kPropTextColor: MOTION_PROP_CODES.textColor,
     };
-    for (const [swiftName, code] of Object.entries(expectedProps)) {
-      expect(motionSwift).toContain(`public static let ${swiftName}: Int32 = ${code}`);
+    for (const [cppName, code] of Object.entries(expectedProps)) {
+      expect(motionCore).toContain(`constexpr int32_t ${cppName} = ${code};`);
     }
 
-    expect(gestureSwift).toContain("public static let gcmdUpsertPan: Int32 = 1");
-    expect(gestureSwift).toContain("public static let gcmdUpsertTap: Int32 = 2");
-    expect(gestureSwift).toContain("public static let gcmdUpsertLongPress: Int32 = 3");
-    expect(gestureSwift).toContain("public static let gcmdUpsertPinch: Int32 = 4");
-    expect(gestureSwift).toContain("public static let gcmdSetEnabled: Int32 = 5");
-    expect(gestureSwift).toContain("public static let gcmdDetach: Int32 = 6");
+    expect(gestureCore).toContain("constexpr int32_t kCmdUpsertPan = 1;");
+    expect(gestureCore).toContain("constexpr int32_t kCmdUpsertTap = 2;");
+    expect(gestureCore).toContain("constexpr int32_t kCmdUpsertLongPress = 3;");
+    expect(gestureCore).toContain("constexpr int32_t kCmdUpsertPinch = 4;");
+    expect(gestureCore).toContain("constexpr int32_t kCmdSetEnabled = 5;");
+    expect(gestureCore).toContain("constexpr int32_t kCmdDetach = 6;");
 
-    expect(motionModSwift).toContain("public final class SvelteMotionModule: Module");
-    expect(motionModSwift).toContain('Name("SvelteMotion")');
-    expect(motionModSwift).toContain('Events("motionFinish")');
-    expect(gestureModSwift).toContain("public final class SvelteGestureModule: Module");
-    expect(gestureModSwift).toContain('Name("SvelteGesture")');
-    expect(gestureModSwift).toContain('Events("gestureEvent")');
-    expect(visualModSwift).toContain('AsyncFunction("prefetchImage")');
-    expect(visualModSwift).toContain('AsyncFunction("clearImageMemoryCache")');
-    expect(visualModSwift).toContain('AsyncFunction("clearImageDiskCache")');
-    // Fabric RCTViewComponentView recycle guard prevents stale transform/opacity bleed across recycled views.
-    expect(visualModSwift).toContain("SvelteFabricRecycleGuard");
-    expect(visualModSwift).toContain("setPropKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN:");
-    expect(motionModSwift).toContain("SvelteFabricRecycleGuard.markManagedProp");
-    expect(motionModSwift).toContain("TouchedViewRecord");
-    // Lowered <Image contentFit="contain"> must normalize contentFit -> resizeMode in Fabric host imageProps().
-    const fabricHost = readFileSync(resolve(pkgRoot, "src/fabric/host.ts"), "utf8");
-    expect(fabricHost).toContain("function normalizeContentFit(");
-    expect(fabricHost).toContain('if (next.resizeMode === undefined && contentFit !== undefined)');
+    expect(directModSwift).toContain('Name("SvelteDirect")');
+    expect(directModSwift).toContain('AsyncFunction("prefetchImage")');
+    expect(directModSwift).toContain('AsyncFunction("clearImageMemoryCache")');
+    expect(directModSwift).toContain('AsyncFunction("clearImageDiskCache")');
   });
 });

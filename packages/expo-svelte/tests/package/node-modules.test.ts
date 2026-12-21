@@ -103,7 +103,7 @@ describe("the package as it is packed", () => {
   test("ships the built JavaScript next to the sources, and the bin points at it", () => {
     for (const file of ["cli.js", "expo.cjs", "lower.js", "push-server.js", "routes.js", "vite.js"]) expect([file, existsSync(join(installed, "dist/node", file))]).toEqual([file, true]);
     expect(existsSync(join(installed, "app.plugin.js"))).toBe(true);
-    expect(existsSync(join(installed, "src/fabric/react-native-lite.ts"))).toBe(true);
+    expect(existsSync(join(installed, "src/runtime/react-native-lite.ts"))).toBe(true);
     expect(JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).bin).toEqual({ "expo-svelte": "./dist/node/cli.js" });
   });
 

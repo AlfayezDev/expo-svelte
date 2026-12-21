@@ -56,7 +56,7 @@ const stubbed = {
     });
   },
 };
-const built = () => bundle({ entry: `export * from ${JSON.stringify(src("fabric/react-native-lite.ts"))}; export { evaluated } from "recorded";`, plugins: [stubbed], cacheKey: "react-native-lite", converters: false });
+const built = () => bundle({ entry: `export * from ${JSON.stringify(src("runtime/react-native-lite.ts"))}; export { evaluated } from "recorded";`, plugins: [stubbed], cacheKey: "react-native-lite", converters: false });
 
 /** The shim as a module of its own: nothing is evaluated until a test imports it. */
 async function load(): Promise<{ lite: Lite; evaluated: string[] }> {

@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { satisfies } from "../../src/doctor/semver.ts";
-import { vendoredNames } from "../../src/vendored.ts";
 
-// The package is installed by apps outside this repository, as a git dependency (`git+ssh://…#<tag>&path:packages/expo-svelte`). What such an
-// app gets is the package directory as `files` packs it: the JavaScript, the library's native modules and the one `expo-module.config.json`
-// that links them. Nothing of the repository around it is there, so nothing in the manifest may point at it.
 const root = resolve(import.meta.dirname, "../..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const manifest = JSON.parse(read("package.json")) as {
@@ -18,7 +13,6 @@ const manifest = JSON.parse(read("package.json")) as {
   optionalDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 };
-/** Every file the exports map and `bin` point at (an entry is a path, or a path per condition: `expo-svelte-source` the sources, `types` the declarations in `dist/types`, `default` what runs). */
 const entryFiles = [...Object.values(manifest.exports).flatMap((target) => (typeof target === "string" ? [target] : Object.values(target))), ...Object.values(manifest.bin)];
 const config = JSON.parse(read("expo-module.config.json")) as {
   platforms: string[];
@@ -26,7 +20,6 @@ const config = JSON.parse(read("expo-module.config.json")) as {
   apple: { podspecPath: string[]; swiftModuleName: string[]; modules: string[]; appDelegateSubscribers: string[]; reactDelegateHandlers: string[] };
 };
 
-/** Every file below `directory` (relative to the package), skipping directories a build leaves. */
 function filesUnder(directory: string): string[] {
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = `${directory}/${entry.name}`;
@@ -36,22 +29,22 @@ function filesUnder(directory: string): string[] {
 }
 
 describe("the manifest holds nothing that only resolves inside this repository", () => {
-  test("no file:, link:, workspace: or catalog: specifier is installed by a dependent, and svelte is a peer", () => {
+  test("no file:, link:, workspace: or catalog: specifier is installed by a dependent, and svelte is a peer (zero react peer)", () => {
     for (const group of [manifest.dependencies, manifest.peerDependencies, manifest.optionalDependencies ?? {}])
       for (const [name, spec] of Object.entries(group)) expect([name, /^(file|link|workspace|catalog):/.test(spec)]).toEqual([name, false]);
     expect(Object.keys(manifest.dependencies)).not.toContain("svelte");
     expect(manifest.peerDependencies.svelte).toBe("5.61.0");
+    expect(manifest.peerDependencies.react).toBeUndefined();
   });
 
-  test("the entries are in the package, and package.json is an entry (tools that resolve a package's directory ask for it)", () => {
+  test("the entries are in the package, and package.json is an entry", () => {
     expect(manifest.exports["./package.json"]).toBe("./package.json");
     for (const target of entryFiles) expect([target, existsSync(join(root, target))]).toEqual([target, true]);
   });
 
-  test("the config plugin is reachable by the package's own name (app.plugin.js, which Expo looks for first) and by its path `/app.plugin`, both at the built file; `/expo`, which named that file up to 0.4.0-rc.6, is not an entry", () => {
+  test("the config plugin is reachable by app.plugin.js and ./app.plugin; ./expo is absent", () => {
     expect(manifest.exports["./expo"]).toBeUndefined();
     expect(manifest.exports["./app.plugin"]).toEqual({ "expo-svelte-source": "./src/expo.ts", types: "./dist/types/expo.d.ts", default: "./app.plugin.js" });
-    // Expo, which loaded the file by the package's name, asks Node for it by its own name too and warns on every build when `exports` does not list it.
     expect(manifest.exports["./app.plugin.js"]).toBe("./app.plugin.js");
     expect(manifest.files).toContain("dist/node");
     expect(manifest.files).toContain("dist/types");
@@ -60,36 +53,17 @@ describe("the manifest holds nothing that only resolves inside this repository",
     expect([existsSync(join(root, "dist/node/expo.cjs")), existsSync(join(root, "src/expo.ts"))]).toEqual([true, true]);
   });
 
-  test("optional peers are SvelteKit, Vite, Tailwind, and Babel; all eight unpatched core native libs are direct dependencies", () => {
-    for (const name of ["expo-constants", "react-native-live-direction", "react-native-svg", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"]) {
+  test("optional peers are SvelteKit, Vite, Tailwind, and Babel; all seven unpatched core native libs are direct dependencies (no Reanimated/RNGH/Worklets/SVG)", () => {
+    for (const name of ["expo-constants", "react-native-live-direction", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"]) {
       expect([name, Boolean(manifest.dependencies[name]), manifest.peerDependencies[name]]).toEqual([name, true, undefined]);
+    }
+    for (const evicted of ["react-native-reanimated", "react-native-worklets", "react-native-gesture-handler", "react-native-svg", "react-reconciler"]) {
+      expect([evicted, manifest.dependencies[evicted], manifest.peerDependencies[evicted]]).toEqual([evicted, undefined, undefined]);
     }
     for (const name of ["@sveltejs/kit", "vite", "tailwindcss", "@babel/core"]) {
       expect([name, manifest.peerDependenciesMeta?.[name]]).toEqual([name, { optional: true }]);
     }
     expect(manifest.peerDependencies["expo-crypto"]).toBeUndefined();
-  });
-
-  test("the vendored packages are no peer, no dependency and no development dependency: an app's package.json lists the library and nothing beside it", () => {
-    for (const name of vendoredNames) {
-      expect([name, manifest.peerDependencies[name], manifest.peerDependenciesMeta?.[name], manifest.dependencies[name], (manifest as { devDependencies?: Record<string, string> }).devDependencies?.[name]]).toEqual([name, undefined, undefined, undefined, undefined]);
-    }
-  });
-
-  // Their own JavaScript dependencies are the package's: a copy under `vendor/` finds what it imports from where the package is (the library's dependencies, which a package manager installs beside it), not in an app's
-  // package.json. The Worklets Babel plugin needs `@babel/core` of Metro's own (a peer, optional: the app has it), and requires two Babel packages its manifest does not list.
-  test("the packages the library carries have the dependencies of their own that their JavaScript imports, as dependencies of the library (Worklets' plugin, gesture handler and Reanimated)", () => {
-    const own = (name: string) => (JSON.parse(readFileSync(join(root, "vendor", name, "package.json"), "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {};
-    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"]) {
-      // Types only (`@types/*`) are not needed to run, and what the library already has is the library's version.
-      for (const [dependency, range] of Object.entries(own(name)).filter(([dependency]) => !dependency.startsWith("@types/"))) {
-        expect([name, dependency, manifest.dependencies[dependency] !== undefined]).toEqual([name, dependency, true]);
-        expect([name, dependency, satisfies(manifest.dependencies[dependency] ?? "", range) ?? true]).toEqual([name, dependency, true]);
-      }
-    }
-    for (const name of ["@babel/generator", "@babel/traverse"]) expect([name, manifest.dependencies[name] !== undefined]).toEqual([name, true]);
-    expect(manifest.peerDependencies["@babel/core"]).toBe("*");
-    expect(manifest.peerDependenciesMeta?.["@babel/core"]).toEqual({ optional: true });
   });
 
   test("the license is the repository's", () => {
@@ -100,12 +74,12 @@ describe("the manifest holds nothing that only resolves inside this repository",
 describe("expo-module.config.json links the package's native module, once", () => {
   const modules = readdirSync(join(root, "native"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 
-  test("the native code is one module, svelte-core, and it carries no config of its own (autolinking reads only the package's: a second one would be dead or link twice)", () => {
+  test("the native code is one module, svelte-core, and it carries no config of its own", () => {
     expect(modules).toEqual(["svelte-core"]);
     expect(filesUnder("native").filter((file) => file.endsWith("/expo-module.config.json"))).toEqual([]);
   });
 
-  test("each Gradle project keeps the name the rest of the Gradle build uses, at the module's android directory", () => {
+  test("each Gradle project keeps its name at the module's android directory", () => {
     const withGradle = modules.filter((name) => existsSync(join(root, "native", name, "android/build.gradle"))).sort();
     expect(config.android.projects.map((project) => project.name).sort()).toEqual(withGradle);
     for (const project of config.android.projects) expect(project.path).toBe(`native/${project.name}/android`);
@@ -129,10 +103,10 @@ describe("expo-module.config.json links the package's native module, once", () =
     expect([...config.apple.swiftModuleName].sort()).toEqual(definesModule.sort());
     expect(config.apple.podspecPath).toEqual(["native/svelte-core/SvelteCore.podspec"]);
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
-    // The C++20 core and Objective-C++ headers stay outside the Swift module: a C++ header cannot be in a Clang module Swift imports.
     const podspec = read("native/svelte-core/SvelteCore.podspec");
     expect(podspec).toContain("'core/**/*.h'");
-    expect(podspec).toContain("'ios/screens/**/*.h'");
+    expect(podspec).toContain("'ios/direct/DirectEngineJsi.h'");
+    expect(podspec).not.toContain("install_modules_dependencies");
   });
 
   test("every Swift module, app delegate subscriber and React delegate handler is a class the pods define", () => {
@@ -142,18 +116,20 @@ describe("expo-module.config.json links the package's native module, once", () =
 });
 
 describe("what `files` packs", () => {
-  // The listing of the tool a dependent's install uses: pnpm packs a git dependency's directory with `files`, and npm's packlist is the same code.
   const packer = Bun.which("pnpm") ? ["pnpm", "pack", "--dry-run", "--json"] : ["npm", "pack", "--dry-run", "--json", "--ignore-scripts"];
   const run = Bun.spawnSync(packer, { cwd: root, stdout: "pipe", stderr: "pipe" });
   const parsed = JSON.parse(run.stdout.toString()) as { files: { path: string }[] } | { files: { path: string }[] }[];
   const listed = (Array.isArray(parsed) ? parsed[0] : parsed)?.files.map((file) => file.path) ?? [];
 
-  test("the pack tool ran", () => {
+  test("the pack tool ran and packs zero vendor/ or patches/ files", () => {
     expect(run.exitCode).toBe(0);
     expect(listed.length).toBeGreaterThan(200);
+    expect(listed.some((path) => path.startsWith("vendor/"))).toBe(false);
+    expect(listed.some((path) => path.startsWith("vendor-patches/"))).toBe(false);
+    expect(listed.some((path) => path.startsWith("patches/"))).toBe(false);
   });
 
-  test("it holds the JavaScript, every native module's sources and build files, the one linking config, the patches folder and the documents an app reads", () => {
+  test("it holds the JavaScript, Direct Engine native sources (C++20, Android, iOS), linking config, and docs", () => {
     for (const path of [
       "package.json",
       "LICENSE",
@@ -163,86 +139,34 @@ describe("what `files` packs", () => {
       "expo-module.config.json",
       "app.plugin.js",
       "src/index.ts",
+      "src/bridge.ts",
       "src/platform.ts",
       "src/cli.ts",
       "src/expo.ts",
+      "native/svelte-core/core/DirectEngineCore.cpp",
       "native/svelte-core/android/build.gradle",
       "native/svelte-core/android/CMakeLists.txt",
       "native/svelte-core/android/src/main/cpp/OnLoad.cpp",
       "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt",
       "native/svelte-core/android/src/main/java/expo/modules/svelteupdates/SvelteUpdatesModule.kt",
-      "native/svelte-core/android/src/main/java/expo/modules/svelteblur/SvelteBlurModule.kt",
+      "native/svelte-core/android/src/main/java/expo/modules/svelteblur/BlurRules.kt",
       "native/svelte-core/android/src/main/java/expo/modules/sveltecore/SvelteFetchModule.kt",
       "native/svelte-core/SvelteCore.podspec",
+      "native/svelte-core/ios/direct/DirectEngineJsi.mm",
+      "native/svelte-core/ios/direct/SvelteDirectModule.swift",
       "native/svelte-core/ios/fetch/SvelteFetchModule.swift",
       "native/svelte-core/ios/capture/SvelteCaptureSubscriber.swift",
       "native/svelte-core/ios/updates/SvelteUpdatesModule.swift",
-      "native/svelte-core/ios/screens/Views/SvelteStackView.mm",
     ])
       expect([path, listed.includes(path)]).toEqual([path, true]);
-    expect(listed.some((path) => path.startsWith("patches/"))).toBe(false);
     for (const project of config.android.projects) expect(listed.some((path) => path.startsWith(`${project.path}/src/main/`))).toBe(true);
     for (const target of entryFiles) expect([target, listed.includes(relative(".", target))]).toEqual([target, true]);
   });
 
   test("it holds no test, fixture, plan, specification or build output", () => {
-    // A `build/` directory is a native build's output (`android/build`, `ios/build`) and is not packed; an Expo module's JavaScript is in `build/` and its config plugin's in `plugin/build/`, and a
-    // vendored copy carries them (`vendor/expo-image/build/`).
-    const nativeBuild = (path: string) => /(^|\/)(android|ios)\/build\//.test(path) || (/(^|\/)build\//.test(path) && !/^vendor\/(?:@[^/]+\/)?[^/]+\/(?:plugin\/)?build\//.test(path));
+    const nativeBuild = (path: string) => /(^|\/)(android|ios)\/build\//.test(path) || /(^|\/)build\//.test(path);
     const unwanted = listed.filter((path) => /^tests\/|(^|\/)test\/|(^|\/)(\.cxx|\.gradle|Pods)\//.test(path) || nativeBuild(path) || /(^|\/)(SPEC|NOTES|PLAN)\.md$/.test(path) || /\.test\.ts$/.test(path));
     expect(unwanted).toEqual([]);
-    // The package's own documents; a vendored package brings its README and the VENDOR.md that says where it came from (checked below).
-    expect(listed.filter((path) => path.endsWith(".md") && !path.startsWith("vendor/")).sort()).toEqual(["CHANGELOG.md", "README.md", "REFERENCE.md"]);
-  });
-
-  test("it holds the patched core vendored packages whole (gesture handler, Reanimated, Worklets), and none of the unvendored packages", () => {
-    for (const path of [
-      "vendor/react-native-gesture-handler/src/index.ts",
-      "vendor/react-native-gesture-handler/src/handlers/gestures/gestureObjects.ts",
-      "vendor/react-native-gesture-handler/lib/typescript/index.d.ts",
-      "vendor/react-native-gesture-handler/lib/typescript/handlers/gestures/gesture.d.ts",
-      "vendor/react-native-gesture-handler/android/build.gradle",
-      "vendor/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/RNGestureHandlerPackage.kt",
-      "vendor/react-native-gesture-handler/android/src/main/jni/CMakeLists.txt",
-      "vendor/react-native-gesture-handler/apple/RNGestureHandlerManager.mm",
-      "vendor/react-native-gesture-handler/RNGestureHandler.podspec",
-      "vendor/react-native-reanimated/src/index.ts",
-      "vendor/react-native-reanimated/src/updateProps/index.ts",
-      "vendor/react-native-reanimated/src/featureFlags/staticFlags.json",
-      "vendor/react-native-reanimated/lib/typescript/index.d.ts",
-      "vendor/react-native-reanimated/android/build.gradle.kts",
-      "vendor/react-native-reanimated/android/CMakeLists.txt",
-      "vendor/react-native-reanimated/android/src/main/java/com/swmansion/reanimated/ReanimatedPackage.kt",
-      "vendor/react-native-reanimated/android/src/main/java/com/swmansion/reanimated/SvelteEngineHook.kt",
-      "vendor/react-native-reanimated/Common/cpp/reanimated/NativeModules/ReanimatedModuleProxy.h",
-      "vendor/react-native-reanimated/scripts/validate-worklets-version.js",
-      "vendor/react-native-reanimated/compatibility.json",
-      "vendor/react-native-reanimated/RNReanimated.podspec",
-      "vendor/react-native-worklets/src/index.ts",
-      "vendor/react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js",
-      "vendor/react-native-worklets/lib/typescript/index.d.ts",
-      "vendor/react-native-worklets/plugin/index.js",
-      "vendor/react-native-worklets/android/build.gradle.kts",
-      "vendor/react-native-worklets/android/src/main/java/com/swmansion/worklets/WorkletsPackage.kt",
-      "vendor/react-native-worklets/RNWorklets.podspec",
-    ])
-      expect([path, listed.includes(path)]).toEqual([path, true]);
-    for (const name of ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"]) {
-      for (const file of ["LICENSE", "VENDOR.md", "package.json"]) expect([`vendor/${name}/${file}`, listed.includes(`vendor/${name}/${file}`)]).toEqual([`vendor/${name}/${file}`, true]);
-      // What `scripts/vendor.ts` leaves out of each copy (VENDOR.md says so): the source maps, the CommonJS builds, the Windows projects, the Gradle wrapper.
-      expect([name, listed.filter((path) => path.startsWith(`vendor/${name}/`) && (path.endsWith(".map") || path.includes("/lib/commonjs/") || path.includes("/windows/") || path.includes("/gradle/wrapper/") || /\/gradlew(?:\.bat)?$/.test(path)))]).toEqual([name, []]);
-    }
-    for (const unvendored of ["hermes-intl", "react-native-quick-crypto", "react-native-quick-base64", "react-native-mmkv", "react-native-nitro-modules", "react-native-svg"]) {
-      expect([unvendored, listed.some((path) => path.startsWith(`vendor/${unvendored}/`))]).toEqual([unvendored, false]);
-    }
-    // The patches are applied to the copies when the library is written; the files are packed too, beside them (`vendor-patches/<name>/`: VENDOR.md lists each with its sha256).
-    expect(listed.filter((path) => path.startsWith("vendor-patches/react-native-reanimated/")).length).toBe(5);
-    expect(listed.some((path) => /^patches\//.test(path))).toBe(false);
-  });
-
-  test("the vendored LICENSE and VENDOR.md are the copy's own files, not the package's: the package's LICENSE is still the repository's", () => {
-    expect(read("vendor/react-native-reanimated/LICENSE")).not.toBe(read("LICENSE"));
-    expect(read("LICENSE")).toBe(readFileSync(resolve(root, "../../LICENSE"), "utf8"));
-    for (const name of vendoredNames) expect(read(`vendor/${name}/VENDOR.md`)).toStartWith(`# ${name} `);
+    expect(listed.filter((path) => path.endsWith(".md")).sort()).toEqual(["CHANGELOG.md", "README.md", "REFERENCE.md"]);
   });
 });

@@ -120,7 +120,7 @@ describe("#163 scoped Svelte <style> blocks on native", () => {
       entry: `
         import Wrapper from "virtual:sc-wrap.svelte";
         import ${JSON.stringify(src("css/load-table.ts"))};
-        import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
         import { setColorScheme } from ${JSON.stringify(src("color-scheme.ts"))};
         import { tick } from "svelte";
         export { Wrapper, startSurface, stopSurface, setColorScheme, tick };
@@ -140,27 +140,27 @@ describe("#163 scoped Svelte <style> blocks on native", () => {
       expect(warnings.some((w) => w.includes(":hover") || w.includes("cursor"))).toBe(true);
 
       // Component A `.card` beats Tailwind `p-2` (12 > 8) and has red background; inline `style="padding: 20px"` beats `.card`.
-      expect(byTestId("a-card").props.paddingTop).toBe(12);
-      expect(byTestId("a-card").props.backgroundColor).toBe(argb("#ef4444"));
-      expect(byTestId("a-card").props.borderTopLeftRadius).toBe(8);
-      expect(byTestId("a-inline").props.paddingTop).toBe(20);
+      expect(byTestId("a-card").style.paddingTop).toBe(12);
+      expect(byTestId("a-card").style.backgroundColor).toBe("#ef4444");
+      expect(byTestId("a-card").style.borderTopLeftRadius).toBe(8);
+      expect(byTestId("a-inline").style.paddingTop).toBe(20);
 
       // Component B `.card` is completely isolated from Component A (green background, padding 6), and CompA's `p { font-size: 17px }` does NOT leak to CompB's `<p>`!
-      expect(byTestId("b-card").props.backgroundColor).toBe(argb("#22c55e"));
-      expect(byTestId("b-card").props.paddingTop).toBe(6);
-      expect(byTestId("a-p").props.fontSize).toBe(17);
-      expect(byTestId("b-p").props.fontSize).toBeUndefined();
+      expect(byTestId("b-card").style.backgroundColor).toBe("#22c55e");
+      expect(byTestId("b-card").style.paddingTop).toBe(6);
+      expect(byTestId("a-p").fragments?.[0]?.fontSizeDp).toBe(17);
+      expect(byTestId("b-p").fragments?.[0]?.fontSizeDp).toBe(14);
 
       // Theme CSS variables + `:global(.dark)` inside `<style>` resolve and update reactively on dark mode switch!
-      expect(byTestId("a-dyn").props.backgroundColor).toBe(argb("#ffffff"));
-      expect(byTestId("a-dyn").props.borderTopColor).toBe(argb("#2563eb"));
-      expect(byTestId("a-dyn").props.borderTopWidth).toBe(1);
+      expect(byTestId("a-dyn").style.backgroundColor).toBe("#ffffff");
+      expect(byTestId("a-dyn").style.borderTopColor).toBe("#2563eb");
+      expect(byTestId("a-dyn").style.borderTopWidth).toBe(1);
 
       m.setColorScheme("dark");
       await m.tick();
-      expect(byTestId("a-dyn").props.backgroundColor).toBe(argb("#111111"));
-      expect(byTestId("a-dyn").props.borderTopColor).toBe(argb("#60a5fa"));
-      expect(byTestId("a-dyn").props.borderTopWidth).toBe(2);
+      expect(byTestId("a-dyn").style.backgroundColor).toBe("#111111");
+      expect(byTestId("a-dyn").style.borderTopColor).toBe("#60a5fa");
+      expect(byTestId("a-dyn").style.borderTopWidth).toBe(2);
     } finally {
       m.setColorScheme(null);
       m.stopSurface(1);

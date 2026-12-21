@@ -40,7 +40,7 @@ async function loadMod(): Promise<Mod> {
     plugins: [virtualPlugin],
     entry: `
       import Fixture from "virtual:ro-fixture.svelte";
-      import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { ResizeObserver } from ${JSON.stringify(src("resize-observer.ts"))};
       import { tick } from "svelte";
       export { Fixture, startSurface, stopSurface, ResizeObserver, tick };

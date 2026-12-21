@@ -1,8 +1,8 @@
 import { afterEach, jest } from "bun:test";
 import { resolve } from "node:path";
-import { parseNativeID } from "../../../src/fabric/navigation.ts";
+import { parseNativeID } from "../../../src/runtime/navigation.ts";
 import { fakeHost } from "../../support/fake-host.ts";
-import { type FakeNode, flatten, settle } from "../../support/host.ts";
+import { type FakeNode, flatten, settle } from "../../support/direct-host.ts";
 import { type RouterBundleOptions, loadRouterApp } from "../../support/router.ts";
 
 /**

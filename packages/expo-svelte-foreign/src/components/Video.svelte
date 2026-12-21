@@ -6,8 +6,7 @@
   import { Platform, resolveAssetSource } from "expo-svelte/bridge";
   import type { Commandable } from "../foreign/foreign.ts";
   import { videoHandle, videoHandlers, videoNativeProps, videoSource, type SelectedTrack, type VideoHandle, type VideoSource, type VideoSourceDefaults } from "../foreign/foreign-video.ts";
-  import Image from "./Image.svelte";
-  import { View } from "expo-svelte";
+  import { Image, View } from "expo-svelte";
   import type { ViewProps } from "react-native";
 
   type Event<Native = Record<string, unknown>> = (event: Native) => void;

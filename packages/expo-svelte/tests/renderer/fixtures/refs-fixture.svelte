@@ -1,6 +1,5 @@
 <script>
   import View from "../../../src/components/View.svelte";
-  import ViewShot from "../../../src/components/ViewShot.svelte";
   let show = $state(true);
   let which = $state(0);
   let order = $state(["x", "y", "z"]);
@@ -10,7 +9,7 @@
   const named = (name) => (handle) => { log.push([name, handle === null ? null : "handle"]); };
   const choices = [named("a"), named("b"), undefined];
   const child = named("child");
-  const wrapped = [1, 2].map((number) => (handle) => { log.push([`w${number}`, handle === null ? null : typeof handle.capture]); });
+  const wrapped = [1, 2].map((number) => (handle) => { log.push([`w${number}`, handle === null ? null : typeof handle.measure]); });
   const items = { x: named("x"), y: named("y"), z: named("z") };
   export function set(values) {
     if ("show" in values) show = values.show;
@@ -28,4 +27,4 @@
 <View>
   {#each order as key (key)}<View ref={items[key]} collapsable={false} />{/each}
 </View>
-{#if shotShown}<ViewShot ref={wrapped[shotWhich]} style={{ width: 10, height: 10 }} />{/if}
+{#if shotShown}<View ref={wrapped[shotWhich]} style={{ width: 10, height: 10 }} />{/if}

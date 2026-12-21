@@ -30,7 +30,7 @@ type Module = {
 };
 const load = (fixture: string) => loadBundle<Module>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures", fixture))};
-    import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+    import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
     import { tick } from 'svelte';
     import * as probe from 'router-link-probe';
     export { linkedRouter } from ${JSON.stringify(src("remote/router-link.ts"))};

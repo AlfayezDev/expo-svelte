@@ -57,35 +57,19 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
     plugins: [virtualPlugin],
     define: { __DEV__: "true" },
     stubs: {
-      ...reanimatedStubs,
-      "#vendor/react-native-reanimated": `
-        let calls = 0;
-        export const __makeMutableCalls = () => calls;
-        export const makeMutable = (v) => { calls++; return { value: v }; };
-        export const withTiming = (v) => v;
-        export const withSpring = (v) => v;
-        export const withRepeat = (v) => v;
-        export const withSequence = (v) => v;
-        export const withDelay = (_d, v) => v;
-        export const cancelAnimation = () => {};
-        export const Easing = {};
-        export const startMapper = () => 1;
-        export const stopMapper = () => {};
-      `,
       "react-native/Libraries/Utilities/Appearance": appearanceStub,
       "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
     },
     entry: `
       import Fixture from "virtual:c158-fixture.svelte";
       import ${JSON.stringify(src("css/load-table.ts"))};
-      import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { setClassTable } from ${JSON.stringify(src("css/runtime.ts"))};
       import { cssVar, cssVarShared, getCssVar, tokens } from ${JSON.stringify(src("css/tokens.ts"))};
       import { setColorScheme } from ${JSON.stringify(src("color-scheme.ts"))};
       import { resetLang, setLang } from ${JSON.stringify(src("lang.ts"))};
-      import { __makeMutableCalls as getMakeMutableCalls } from "#vendor/react-native-reanimated";
       import { tick } from "svelte";
-      export { Fixture, startSurface, stopSurface, cssVar, getCssVar, cssVarShared, tokens, setColorScheme, setLang, resetLang, setClassTable, getMakeMutableCalls, tick };
+      export { Fixture, startSurface, stopSurface, cssVar, getCssVar, cssVarShared, tokens, setColorScheme, setLang, resetLang, setClassTable, tick };
     `,
   });
 }
@@ -146,35 +130,31 @@ describe("#158 reactive CSS custom properties & lazy Reanimated worklet tokens",
 
     m.startSurface(1, m.Fixture);
     try {
-      // Initial light / en-US values; Reanimated `makeMutable` was NEVER called (0 boot cost).
-      expect(m.getMakeMutableCalls()).toBe(0);
       expect(m.getCssVar("--primary")).toBe("#2563eb");
       expect(m.getCssVar("radius-lg")).toBe(12);
       expect(m.getCssVar("--missing", "fallback")).toBe("fallback");
-      expect(byTestId(1, "box").props.backgroundColor).toBe(argb("#2563eb"));
-      expect(byTestId(1, "box").props.borderRadius).toBe(12);
-      expect(byTestId(1, "label").props.fontSize).toBe(15);
+      expect(byTestId(1, "box").style.backgroundColor).toBe("#2563eb");
+      expect(byTestId(1, "box").style.borderRadius).toBe(12);
+      expect(byTestId(1, "label").fragments?.[0]?.fontSizeDp).toBe(15);
 
       // Switch to dark mode -> reactive template updates automatically.
       m.setColorScheme("dark");
       await m.tick();
-      expect(byTestId(1, "box").props.backgroundColor).toBe(argb("#60a5fa"));
+      expect(byTestId(1, "box").style.backgroundColor).toBe("#60a5fa");
 
       // Switch to Arabic -> reactive lang token updates automatically.
       m.setLang("ar-SA");
       await m.tick();
-      expect(byTestId(1, "label").props.fontSize).toBe(18);
+      expect(byTestId(1, "label").fragments?.[0]?.fontSizeDp).toBe(18);
 
-      // `cssVarShared` creates ONE singleton SharedValue per token name and tracks scheme + lang + HMR updates!
+      // `cssVarShared` creates ONE singleton value box per token name and tracks scheme + lang + HMR updates!
       const sv1 = m.cssVarShared("--primary");
       const sv2 = m.cssVarShared("primary");
       expect(sv1).toBe(sv2);
-      expect(m.getMakeMutableCalls()).toBe(1);
       expect(sv1.value).toBe("#60a5fa");
 
       const svSize = m.cssVarShared("--body-size");
       expect(svSize.value).toBe(18);
-      expect(m.getMakeMutableCalls()).toBe(2);
 
       // Flip back to light + en -> both SharedValues update in place!
       m.setColorScheme("light");
@@ -189,8 +169,8 @@ describe("#158 reactive CSS custom properties & lazy Reanimated worklet tokens",
       await m.tick();
       expect(sv1.value).toBe("#16a34a");
       expect(svSize.value).toBe(16);
-      expect(byTestId(1, "box").props.backgroundColor).toBe(argb("#16a34a"));
-      expect(byTestId(1, "box").props.borderRadius).toBe(20);
+      expect(byTestId(1, "box").style.backgroundColor).toBe("#16a34a");
+      expect(byTestId(1, "box").style.borderRadius).toBe(20);
     } finally {
       m.setColorScheme(null);
       m.resetLang();

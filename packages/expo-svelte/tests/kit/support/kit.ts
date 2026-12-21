@@ -29,7 +29,7 @@ type World = { __treeLog?: string[]; __DEV__?: boolean; __kitConstants?: unknown
 const fixtures = resolve(import.meta.dirname, "../fixtures");
 const entry = `import Fixture from ${JSON.stringify(resolve(fixtures, "kit-fixture.svelte"))};
   import Reader from ${JSON.stringify(resolve(fixtures, "kit-reader.svelte"))};
-  import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+  import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
   import { tick } from 'svelte';
   export * as navigation from ${JSON.stringify(src("kit/navigation.ts"))};
   export * as state from ${JSON.stringify(src("kit/state.ts"))};

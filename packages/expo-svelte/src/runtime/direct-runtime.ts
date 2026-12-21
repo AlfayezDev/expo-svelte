@@ -39,7 +39,8 @@ import { getLinkPrepareSink } from "../router-hooks.ts";
 import { extractUiStyle, hasUiSignal, type UiStyleEntry } from "../ui-state-core.ts";
 import type { UiDriveAttachment } from "../ui-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
-import { engineGetAnimations, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
+import { parseOrigin, transformRect } from "./dom-style.ts";
+import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
 import { navigationTags } from "./navigation.ts";
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
@@ -73,6 +74,7 @@ export interface DirectRuntimeStats {
   readonly pendingReclaimSlots: number;
   readonly atoms: number;
   readonly foreignSlots: number;
+  readonly waiting: number;
 }
 
 export interface DirectRuntimeController {
@@ -254,6 +256,7 @@ function readPressHandler(node: NativeNode, attrs: Readonly<Record<string, unkno
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
 export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntimeController {
   const engineMod = options.engineModule ?? null;
+  if (engineMod?.engineAnimate) setEngineAnimatorHost(engineMod as EngineAnimatorHost);
   const foreignAdapter = options.foreignAdapter ?? null;
 
   // Interactive pseudo-state tracking (`active:`, `focus:`, `focus-within:`, `disabled:`, `aria-*:`, `data-*:`).
@@ -290,12 +293,26 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         interactiveFlags.delete(node);
       }
 
-      // Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) entries.
-      if (kind !== Kind.Foreign && (uiDriveRecords.has(node) || hasUiSignal(next.style))) {
-        const extracted = extractUiStyle(next.style);
-        if (extracted.entries.length > 0) {
+      // Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) and `use:uiDrive` (`nativeUiDrive`) entries.
+      // Read from raw `node.peekProps()` because `mergeHostProps` already stripped `UiSignal` values into `staticStyle`!
+      const rawProps = node.peekProps();
+      const rawUiDrive = rawProps.nativeUiDrive;
+      const rawUiStyle =
+        rawProps.nativeUiStyle ??
+        rawProps.nativeStyle ??
+        (rawProps.nativeProps && typeof rawProps.nativeProps === "object"
+          ? (rawProps.nativeProps as Record<string, unknown>).style
+          : undefined);
+      if (kind !== Kind.Foreign && (uiDriveRecords.has(node) || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
+        const extracted = hasUiSignal(rawUiStyle) ? extractUiStyle(rawUiStyle) : null;
+        const driveExtracted = rawUiDrive !== undefined ? extractUiStyle(rawUiDrive) : null;
+        const combinedEntries = [
+          ...(extracted?.entries ?? []),
+          ...(driveExtracted?.entries ?? []),
+        ];
+        if (combinedEntries.length > 0) {
           const prev = uiDriveRecords.get(node);
-          uiDriveRecords.set(node, { tag, entries: extracted.entries, handle: prev?.handle ?? null });
+          uiDriveRecords.set(node, { tag, entries: combinedEntries, handle: prev?.handle ?? null });
           pendingUiDrives.add(node);
         } else {
           const prev = uiDriveRecords.get(node);
@@ -305,16 +322,15 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
             pendingUiDrives.delete(node);
           }
         }
-        if (extracted.staticStyle !== next.style) {
-          next = { ...next, style: extracted.staticStyle };
-        }
       }
 
       return next;
     },
 
     onPostFlush() {
-      if (pendingUiDrives.size > 0) {
+      const attachPending = (allowRetry: boolean): void => {
+        if (pendingUiDrives.size === 0) return;
+        const retry: NativeNode[] = [];
         for (const node of [...pendingUiDrives]) {
           pendingUiDrives.delete(node);
           const rec = uiDriveRecords.get(node);
@@ -326,9 +342,20 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
           }
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy native ui-state binder only when a node actually uses uiStyle signals
           const uiMod = require("../ui-state.ts") as typeof import("../ui-state.ts");
-          rec.handle = uiMod.attachUiEntries(rec.tag, rec.entries);
+          const handle = uiMod.attachUiEntries(rec.tag, rec.entries);
+          rec.handle = handle;
+          if (!handle.resolvedAll && allowRetry) retry.push(node);
         }
-      }
+        if (retry.length > 0) {
+          queueMicrotask(() => {
+            for (const n of retry) {
+              if (uiDriveRecords.has(n)) pendingUiDrives.add(n);
+            }
+            attachPending(false);
+          });
+        }
+      };
+      attachPending(true);
     },
 
     onNodeUnmounted(rawNode) {
@@ -573,13 +600,20 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         const tag = host.tagOf(node);
         if (tag !== null) {
           const nativeAnim = tryEngineAnimate(engineMod as EngineAnimatorHost, node, tag, keyframes, animOptions);
-          if (nativeAnim !== null) return nativeAnim;
+          if (nativeAnim !== null) {
+            queueMicrotask(() => engineMod.releaseMounts?.());
+            return nativeAnim;
+          }
         }
       }
       return new InstantAnimation();
     },
     getAnimations: (node) => engineGetAnimations(node),
-    layout: (node) => host.getBoundingClientRect(node),
+    layout: (node) => {
+      const r = host.getBoundingClientRect(node);
+      const drawn = engineDrawnTransform(node);
+      return drawn?.ops ? transformRect(r, drawn.ops, parseOrigin(drawn.origin, r)) : r;
+    },
     size: (node) => {
       const r = host.getBoundingClientRect(node);
       return { width: r.width, height: r.height };
@@ -643,6 +677,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         pendingReclaimSlots: ctx.allocator.pendingReclaimSlots,
         atoms: host.atomPool.size,
         foreignSlots: foreignAdapter?.activeCount() ?? 0,
+        waiting: host.waitingRefOpCount,
       };
     },
     dispose(): void {

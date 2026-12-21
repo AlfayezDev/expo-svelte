@@ -240,7 +240,7 @@ async function loadHarness(platform: "android" | "ios" = "android"): Promise<Har
       `,
     },
     entry: `
-      export { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      export { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       export { hasActiveModalPortal } from ${JSON.stringify(src("portal.svelte.ts"))};
       export { registerBackHandler, ROUTER_BACK_PRIORITY } from ${JSON.stringify(src("back-handler.svelte.ts"))};
       export { __triggerBack as triggerHardwareBack, __backCount as backListenerCount } from "react-native/Libraries/Utilities/BackHandler";
@@ -284,7 +284,7 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
     expect(host.nodes(81).some((n) => n.name === "RCTModalHostView")).toBe(false);
     expect(h.hasActiveModalPortal()).toBe(false);
     const contentWrapper = () => host.nodes(81).find((n) => n.children.some((c) => c.props.testID === "app-content"))!;
-    expect(contentWrapper().props.importantForAccessibility).toBe("auto");
+    expect(contentWrapper().props.importantForAccessibility ?? "auto").toBe("auto");
     expect(findByTestID(81, "app-content")!.props.accessibilityLabel).toBe("modal-closed");
     // Only 1 single native BackHandler listener is attached even with multiple `useBackHandler` calls.
     expect(h.backListenerCount()).toBe(1);
@@ -308,8 +308,8 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
     expect(h.hasActiveModalPortal()).toBe(true);
     expect(findByTestID(81, "app-content")!.props.accessibilityLabel).toBe("modal-open");
     expect(contentWrapper().props.importantForAccessibility).toBe("no-hide-descendants");
-    expect(overlay.children[0]!.props.importantForAccessibility).toBe("auto");
-    expect(overlay.children[3]!.props.importantForAccessibility).toBe("auto");
+    expect(overlay.children[0]!.props.importantForAccessibility ?? "auto").toBe("auto");
+    expect(overlay.children[3]!.props.importantForAccessibility ?? "auto").toBe("auto");
 
     // Open a higher modal (`dialog` at `layer: 15, modal: true`): lower modal (`sheetA`) and `sheetB`/`menu` become obscured!
     ctrl.dialog = true;
@@ -327,8 +327,8 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
       expect(overlay2.children[idx]!.props.importantForAccessibility).toBe("no-hide-descendants");
     }
     // Index 3 (`portal-dialog`) is the active top modal; Index 4 (`portal-toast`) above it remains accessible.
-    expect(overlay2.children[3]!.props.importantForAccessibility).toBe("auto");
-    expect(overlay2.children[4]!.props.importantForAccessibility).toBe("auto");
+    expect(overlay2.children[3]!.props.importantForAccessibility ?? "auto").toBe("auto");
+    expect(overlay2.children[4]!.props.importantForAccessibility ?? "auto").toBe("auto");
 
     // 4. Svelte 5 `{#key}` simultaneous teardown + remount survival:
     ctrl.showKeyed = true;
@@ -427,15 +427,15 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
     await flushAll();
 
     const contentWrapper = () => host.nodes(82).find((n) => n.children.some((c) => c.props.testID === "app-content"))!;
-    expect(contentWrapper().props.accessibilityElementsHidden).toBe(false);
+    expect(contentWrapper().props.accessibilityElementsHidden ?? false).toBe(false);
 
     ctrl.sheetA = true;
     await flushAll();
     expect(contentWrapper().props.accessibilityElementsHidden).toBe(true);
     const overlay = findOverlayContainer(82)!;
     expect(overlay.children[0]!.props.accessibilityViewIsModal).toBe(true);
-    expect(overlay.children[0]!.props.accessibilityElementsHidden).toBe(false);
-    expect(overlay.children[1]!.props.accessibilityElementsHidden).toBe(false);
+    expect(overlay.children[0]!.props.accessibilityElementsHidden ?? false).toBe(false);
+    expect(overlay.children[1]!.props.accessibilityElementsHidden ?? false).toBe(false);
 
     ctrl.dialog = true;
     await flushAll();
@@ -443,8 +443,8 @@ describe("#166: <Portal>, <PortalHost>, LIFO useBackHandler, and Android modal a
     // sheetA (idx 0) is now obscured by dialog (idx 1); toast (idx 2) above dialog stays accessible.
     expect(overlay2.children[0]!.props.accessibilityElementsHidden).toBe(true);
     expect(overlay2.children[1]!.props.accessibilityViewIsModal).toBe(true);
-    expect(overlay2.children[1]!.props.accessibilityElementsHidden).toBe(false);
-    expect(overlay2.children[2]!.props.accessibilityElementsHidden).toBe(false);
+    expect(overlay2.children[1]!.props.accessibilityElementsHidden ?? false).toBe(false);
+    expect(overlay2.children[2]!.props.accessibilityElementsHidden ?? false).toBe(false);
 
     ctrl.dialog = false;
     ctrl.sheetA = false;

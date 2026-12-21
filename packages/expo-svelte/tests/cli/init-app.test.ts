@@ -8,7 +8,6 @@ import { fixture, library, readJson, initProjects } from "./support/init-project
 import { appDependencies, appNames, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
 import { compile } from "svelte/compiler";
 import { requiredSvelte } from "../../src/svelte-build.ts";
-import { collisionMessage, vendoredNames } from "../../src/vendored.ts";
 
 // `expo-svelte init`: what it does to a project `npx sv create` made (tests/cli/fixtures/sv-minimal is what sv 1.3.0 writes for the minimal template with
 // TypeScript, no add-ons and pnpm), and that running it again changes nothing.
@@ -47,9 +46,8 @@ describe("init in a fresh sv project", () => {
     expect(manifest.devDependencies.svelte).toBe(requiredSvelte.version);
     expect(manifest.dependencies["expo-svelte"]).toBe(library);
     for (const [name, version] of Object.entries(appDependencies)) expect(manifest.dependencies[name], name).toBe(version);
-    // The packages the library itself carries (vendor/, VENDORING.md) are installed by init no more than by the app, and an app that lists one is refused: `crypto` (react-native-quick-crypto and the base64 module it asks for),
-    // `Intl` (hermes-intl), `localStorage` (MMKV, on the Nitro runtime they share), the animation, the gestures and the SVG components (Reanimated, Worklets, gesture handler, svg) and the optional view libraries.
-    for (const name of vendoredNames) expect([name, manifest.dependencies[name], appDependencies[name]]).toEqual([name, undefined, undefined]);
+    // Core `expo-svelte` requires neither `react` nor Fabric animation/gesture packages.
+    for (const name of ["react", "react-native-reanimated", "react-native-gesture-handler", "react-native-worklets"]) expect([name, manifest.dependencies[name], appDependencies[name]]).toEqual([name, undefined, undefined]);
     // The SvelteKit sv installed is pinned to the library's reviewed exact peer version (no SvelteKit patch needed).
     expect(manifest.devDependencies["@sveltejs/kit"]).toBe(kitVersion);
     // The web scripts are the project's; the native ones are new and do not clash with them or with pnpm's own commands.
@@ -471,23 +469,6 @@ export default defineConfig({
     expect(result.out).toContain("vite.config.ts");
     expect(result.out).toContain("plugins: [sveltekit(), expoSvelte()]");
     expect(result.status).toBe(1);
-  });
-});
-
-describe("a project that lists a package the library carries", () => {
-  test("init says why the prebuild refuses it and does not remove it: the person's package.json is theirs", () => {
-    const root = project((directory) => {
-      const manifest = readJson(directory, "package.json");
-      manifest.dependencies = { ...manifest.dependencies, "react-native-reanimated": "4.7.1", "react-native-gesture-handler": "~3.3.0" };
-      writeFileSync(join(directory, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
-    });
-    const plan = planInit(root);
-    expect(plan.warnings).toContain(`package.json: ${collisionMessage(["react-native-gesture-handler", "react-native-reanimated"])}`);
-    run(root);
-    const manifest = readJson(root, "package.json");
-    expect([manifest.dependencies["react-native-reanimated"], manifest.dependencies["react-native-gesture-handler"]]).toEqual(["4.7.1", "~3.3.0"]);
-    // A project that lists none gets no such warning.
-    expect(planInit(project()).warnings.filter((warning) => vendoredNames.some((name) => warning.includes(name)))).toEqual([]);
   });
 });
 

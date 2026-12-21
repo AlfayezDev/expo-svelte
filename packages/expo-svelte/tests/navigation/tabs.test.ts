@@ -18,7 +18,6 @@ test("Tabs render one pane per item with the selection, icons and badges; panes 
   withInsets(24);
   const { tabs, panes, tree } = await mountTabs(51);
   expect(tabs().props.nativeID).toBe("svelte:tabs;sel=0;tc=0a84ffff;uc=8e8e93ff;bg=ffffffff");
-  expect(tabs().props.onSelect).toBe(true);
   expect(panes().map((pane) => pane.props.nativeID)).toEqual([
     "svelte:tab;k=home;t=Home;ic=asset%3A%2Fhome.png;is=asset%3A%2Fhome-fill.png",
     "svelte:tab;k=inbox;t=Inbox;bd=99%2B",

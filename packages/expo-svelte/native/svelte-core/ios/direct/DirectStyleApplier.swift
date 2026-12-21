@@ -449,12 +449,13 @@ public enum DirectA11yApplier {
       view.accessibilityCustomActions = nil
     }
 
-    // Record 25 mode: importantForAccessibility bits (bits 2..4: 0 auto, 1 yes, 2 no, 3 no-hide-descendants)
-    let important = (p.a11y.mode >> 2) & 0x7
+    // Record 25 mode: bits 0..1 liveRegion, bits 2..3 importantForAccessibility, bit 4 accessibilityViewIsModal
+    let important = (p.a11y.mode >> 2) & 0x3
     if important == 3 {
       view.accessibilityElementsHidden = true
     } else if !st.exiting {
       view.accessibilityElementsHidden = false
     }
+    view.accessibilityViewIsModal = ((p.a11y.mode >> 4) & 1) != 0
   }
 }

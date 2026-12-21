@@ -4,11 +4,9 @@
   import {
     View, Text, TextInput, Pressable, ScrollView, Image, Switch, ActivityIndicator, Modal, SafeAreaView, KeyboardAvoidingView, KeyboardStickyView, KeyboardChatScrollView, KeyboardAwareScrollView, List,
     Screen, Stack, Tabs, Native, useRouter, useHeader, useToolbar, inTabPane, insets, bootSummary, openLaunchURL,
-    AnimatedView, createSharedValue, createKeyboardMotion, withTiming, withSpring, withRepeat, withSequence, withDelay, runOnUISync, runOnUIAsync,
-    Gesture, GestureDetector, BlurView, Svg, Path, SvgText, SvgImage, type SvgHandle,
+    BlurView, createMotionValue, attachPanGesture,
   } from "expo-svelte";
   import { Platform, Appearance, Dimensions, Linking, Keyboard, KeyboardController, AppState, BackHandler, PixelRatio, Share, Vibration, Alert, turboModule, nativeModule } from "expo-svelte/platform";
-  import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
   import { checkForUpdateAsync, fetchUpdateAsync, reloadAsync, isEnabled } from "expo-svelte/updates";
 
   let name = $state("");
@@ -18,11 +16,9 @@
   const router = useRouter();
   const header = useHeader();
   const toolbar = useToolbar();
-  const x = createSharedValue(0);
-  const keyboard = createKeyboardMotion();
-  void keyboard.progress;
+  const x = createMotionValue(0);
+  x.spring(10, { stiffness: 300, damping: 24 });
   KeyboardController.setFocusTo("next");
-  const pan = Gesture.Pan().onUpdate((e) => { x.value = e.translationX; }).onEnd(() => { x.value = withSpring(0); });
   const root = useRouter("root");
   router.back(); router.replaceBase("/x"); void router.openURL("x"); void [router.current.url, router.entries, router.screens, root.current.params];
   const rows = [{ id: 1, title: "a" }];
@@ -38,8 +34,7 @@
   const appState = AppState.currentState;
   BackHandler.addEventListener("hardwareBackPress", () => true).remove();
   void [PixelRatio.get(), Share.share({ message: "x" }), Vibration.vibrate(), Alert.alert("t")];
-  const svgHandle: SvgHandle | null = null;
-  void [svgHandle, GestureDetector, SvgImage, BlurView, os, version, picked, scheme, size, appState, header.height, toolbar.height, inTabPane(), insets.top, bootSummary, openLaunchURL, turboModule, nativeModule, checkForUpdateAsync, fetchUpdateAsync, reloadAsync, isEnabled, withTiming, withRepeat, withSequence, withDelay, runOnUISync, runOnUIAsync];
+  void [attachPanGesture, BlurView, os, version, picked, scheme, size, appState, header.height, toolbar.height, inTabPane(), insets.top, bootSummary, openLaunchURL, turboModule, nativeModule, checkForUpdateAsync, fetchUpdateAsync, reloadAsync, isEnabled];
 </script>
 
 <Stack header={{ large: true }} animation="slide_from_right">
@@ -69,21 +64,21 @@
       onPress={() => {}} onLongPress={() => {}} onPressIn={() => {}} onPressOut={() => {}} onPressChange={(p) => (pressed = p)}
       onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}
       onResponderGrant={() => {}} onResponderMove={() => {}} onResponderRelease={() => {}} onResponderTerminate={() => {}} onResponderTerminationRequest={() => true}
-      gesture={pan} ref={(h) => h?.measure((x, y, width, height) => void [x, y, width, height])} testID="t" nativeID="n" onLayout={() => {}} pointerEvents="box-only"
+      ref={(h) => h?.measure((x, y, width, height) => void [x, y, width, height])} testID="t" nativeID="n" onLayout={() => {}} pointerEvents="box-only"
     >
       <TextInput bind:value={name} accessibilityLabel="Name" ref={(h) => { h?.focus(); h?.blur(); h?.dispatchCommand("focus", []); }} returnKeyType="done" keyboardType="numeric" secureTextEntry />
       <Pressable
         onPress={() => router.goto("/x", { reset: true, replaceState: true, presentation: "modal" })}
         onPressChange={(p) => (pressed = p)} onPressIn={() => {}} onPressOut={() => {}} onLongPress={() => {}}
         hitSlop={8} pressRectOffset={20} pressRetentionOffset={20} delayLongPress={500} delayPressIn={10} delayPressOut={10} minPressDuration={130} cancelable disabled={false}
-        accessibilityRole="button" gesture={pan}
+        accessibilityRole="button"
       >
-        <Text onPress={() => {}} onLongPress={() => {}} onPressChange={(p) => (pressed = p)} numberOfLines={2} gesture={pan}>Settings {pressed}</Text>
+        <Text onPress={() => {}} onLongPress={() => {}} onPressChange={(p) => (pressed = p)} numberOfLines={2}>Settings {pressed}</Text>
       </Pressable>
       <Switch bind:value={on} accessibilityLabel="s" />
       <ActivityIndicator animating size="large" />
-      <Image source={{ uri: "x" }} resizeMode="cover" gesture={pan} />
-      <ScrollView ref={(h) => { h?.scrollTo({ y: 0 }); h?.dispatchCommand("scrollToEnd", [true]); }} gesture={pan} horizontal />
+      <Image source={{ uri: "x" }} resizeMode="cover" />
+      <ScrollView ref={(h) => { h?.scrollTo({ y: 0 }); h?.dispatchCommand("scrollToEnd", [true]); }} horizontal />
       <SafeAreaView edges={["top"]} />
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={10} />
       <KeyboardStickyView offset={{ closed: 0, opened: 34 }} enabled style={{ padding: 4 }} />
@@ -101,11 +96,7 @@
       <Tabs items={[{ key: "a", title: "A", badge: true }]} selected="a" onSelect={() => {}} tint="#fff">
         {#snippet content(tab)}<Text>{tab.key}</Text>{/snippet}
       </Tabs>
-      <AnimatedView gesture={pan} style={{ width: 96, height: 96 }} animatedStyle={() => { "worklet"; return { transform: [{ translateX: x.value }] }; }} />
-      <AnimatedView entering={FadeIn} exiting={FadeOut} layout={LinearTransition} animatedProps={() => { "worklet"; return {}; }} style={{ transitionProperty: "opacity", transitionDuration: 300, animationName: { from: { opacity: 0 }, to: { opacity: 1 } }, animationDuration: 500 }} />
-      <GestureDetector gesture={pan}><View /></GestureDetector>
       <BlurView intensity={40} tint="light" style={{ height: 40 }}><Text>blur</Text></BlurView>
-      <Svg width={40} height={40}><Path d="M0 0L10 10" stroke="#000" /><SvgText x={1} y={2}>t</SvgText><SvgImage href="x" width={4} height={4} /></Svg>
       <Native name="native-view" attributes={{}} />
       <native-view nativeStyle={{ flex: 1 }} onPress={() => {}}></native-view>
       <native-pressable onPressChange={() => {}}></native-pressable>

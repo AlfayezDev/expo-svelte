@@ -63,8 +63,7 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
     const { plugin: vitePlugin } = createNativeResolvePlugin(opts);
 
     const cases: Array<{ label: string; origin: string; spec: string; expected: string; fakeReal?: string }> = [
-      { label: "LITE_ORIGINS react-native", origin: "/app/node_modules/expo-file-system/build/index.js", spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
-      { label: "react-native-svg react-native", origin: "/app/node_modules/react-native-svg/src/index.ts", spec: "react-native", expected: sourceFile("fabric/react-native-lite.ts") },
+      { label: "LITE_ORIGINS react-native", origin: "/app/node_modules/expo-file-system/build/index.js", spec: "react-native", expected: sourceFile("runtime/react-native-lite.ts") },
       { label: "esm-env", origin: "/app/src/a.ts", spec: "esm-env", expected: sourceFile("environment.ts") },
       { label: "svelte/reactivity/window", origin: "/app/src/a.svelte", spec: "svelte/reactivity/window", expected: sourceFile("reactivity-window.ts") },
       { label: "$app/navigation", origin: "/app/src/a.svelte", spec: "$app/navigation", expected: sourceFile("kit/navigation.ts") },
@@ -73,7 +72,6 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
       { label: "$app/paths", origin: "/app/src/a.svelte", spec: "$app/paths", expected: sourceFile("kit/paths.ts") },
       { label: "AppRegistry stub", origin: "/app/node_modules/expo/index.js", spec: "react-native/Libraries/ReactNative/AppRegistry", fakeReal: "/rn/react-native/Libraries/ReactNative/AppRegistry.js", expected: sourceFile("runtime/app-registry.ts") },
       { label: "InitializeCore -> init.ts", origin: "/app/node_modules/expo/src/winter/index.js", spec: "react-native/Libraries/Core/InitializeCore", fakeReal: "/rn/react-native/Libraries/Core/InitializeCore.js", expected: sourceFile("init.ts") },
-      { label: "expo-video lean resolveAssetSource", origin: "/app/vendor/expo-video/index.js", spec: "./resolveAssetSource", fakeReal: "/app/node_modules/expo-video/build/resolveAssetSource.js", expected: sourceFile("fabric/expo-video-asset-source.ts") },
     ];
 
     for (const entry of cases) {
@@ -141,17 +139,6 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
     const envCode = await (loadHook as (id: string) => Promise<string>).call({}, VIRTUAL_ENV_PUBLIC);
     expect(envCode).toContain('export const PUBLIC_API = "https://api.example.test";');
     expect(envCode).toContain('export const EXPO_PUBLIC_FLAG = "on";');
-  });
-
-  test("disabled optional libraries resolve to throwing virtual ESM stubs", async () => {
-    const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, libraries: [] });
-    const { plugin } = createNativeResolvePlugin(opts);
-    const stubId = await viteResolve(plugin, "react-native-maps", join(qaRoot, "src/a.svelte"));
-    expect(stubId).toBe("\0expo-svelte:stub:react-native-maps");
-    const loadHook = typeof plugin.load === "function" ? plugin.load : plugin.load?.handler;
-    const code = await (loadHook as (id: string) => Promise<string>).call({}, stubId!);
-    expect(code).toContain("react-native-maps");
-    expect(code).toContain("libraries");
   });
 
   test("anti-theatre mutation: platform-extension helper distinguishes .android.ts vs .ios.ts vs .native.ts vs .ts", () => {

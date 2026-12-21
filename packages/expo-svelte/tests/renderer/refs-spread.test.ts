@@ -11,7 +11,7 @@ const byId = (rootTag: number, id: string): FakeNode | undefined => host.nodes(r
 test("a function-valued ref in a spread (and next to one) reaches the host, as a plain attribute does", async () => {
   const m = await load<{ startSurface(rootTag: number, App: unknown, props: Record<string, unknown>): unknown; tick(): Promise<void>; Fixture: unknown }>({
     entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/spread-fixture.svelte"))};
-      import { startSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { tick } from 'svelte';
       export { startSurface, tick, Fixture };`,
     // The primitives the fixture imports are lowered away to host tags.
@@ -37,7 +37,7 @@ test("a function-valued ref in a spread (and next to one) reaches the host, as a
   expect(handles.after).toHaveLength(1);
   expect(handles.explicit).toHaveLength(1);
   expect((handles.explicit?.[0] as { tag: number } | undefined)?.tag).toBe(byId(81, "mixed")?.tag as number);
-  // `collapsable` and `testID` from the spread are ordinary props; the ref function is not a native prop.
-  expect(byId(81, "probe.spread")?.props.collapsable).toBe(false);
+  // `testID` from the spread reaches the host; the ref function is not a native prop.
+  expect(byId(81, "probe.spread")?.props.testID).toBe("probe.spread");
   expect("ref" in (byId(81, "probe.spread")?.props ?? {})).toBe(false);
 });

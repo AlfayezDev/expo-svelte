@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { CommandWriter, Kind } from "../../src/direct/index.ts";
 import { snapshotGlobals } from "./globals.ts";
-import { type FakeNode, createHost } from "./host.ts";
+import { createHost } from "./host.ts";
 import { fakeHost } from "./fake-host.ts";
 
 /** Every string-keyed own property of the global object with the parts of its descriptor a test can see change. */
@@ -12,17 +13,17 @@ const scope = globalThis as Record<string, unknown>;
 const initial = globalsOf();
 
 describe("restore() returns the global object to how it was", () => {
-  test("every global the fake, the test and the bundle set is gone, and what they replaced or deleted is back", () => {
+  test("every global the Direct test host, the test and the bundle set is gone, and what they replaced or deleted is back", () => {
     scope.__kept = "as found";
     scope.__replaced = { was: true };
     scope.__deleted = 1;
     const before = globalsOf();
-    const installed = createHost().install({ expo: {}, RN$registerCallableModule: () => {}, RN$Bridgeless: true, __DEV__: true, __gh: {}, __anim: {}, __harness: {}, global: "not the global object" });
+    const installed = createHost().install({ expo: {}, __DEV__: true, __harness: {}, global: "not the global object" });
     scope.__madeByABundle = 1;
     scope.__replaced = "something else";
     delete scope.__deleted;
     Object.defineProperty(globalThis, "__kept", { value: "frozen", writable: false, configurable: true });
-    expect(scope.nativeFabricUIManager).toBeDefined();
+    expect(scope.__svelteDirectEngine).toBeDefined();
     expect(globalsOf()).not.toEqual(before);
 
     installed.restore();
@@ -41,26 +42,26 @@ describe("restore() returns the global object to how it was", () => {
     expect(globalsOf()).toEqual(before);
   });
 
-  test("a fake installed over another one gives it back, and the first restores what was there before both", () => {
+  test("a host installed over another one gives it back, and the first restores what was there before both", () => {
     const before = globalsOf();
     const first = createHost();
     const second = createHost();
     const outer = first.install({ __marker: "first" });
     const inner = second.install({ __marker: "second" });
-    expect(scope.nativeFabricUIManager).toBe(second.fake);
+    expect(scope.__svelteDirectEngine).toBe(second.jsi);
     inner.restore();
-    expect(scope.nativeFabricUIManager).toBe(first.fake);
+    expect(scope.__svelteDirectEngine).toBe(first.jsi);
     expect(scope.__marker).toBe("first");
     outer.restore();
     expect(globalsOf()).toEqual(before);
   });
 });
 
-describe("fakeHost installs the fake around each test of a file", () => {
+describe("fakeHost installs the Direct test host around each test of a file", () => {
   const host = fakeHost({ globals: { __probe: "set by the host" } });
 
-  test("the fake is on the global object while the test runs, with what the file asked for", () => {
-    expect(scope.nativeFabricUIManager).toBe(host.fake);
+  test("the Direct JSI host is on the global object while the test runs, with what the file asked for", () => {
+    expect(scope.__svelteDirectEngine).toBe(host.jsi);
     expect(scope.__probe).toBe("set by the host");
     host.calls.push("left by the test");
     host.roots[1] = [];
@@ -79,85 +80,63 @@ test("nothing the block above or the tests before it set is left on the global o
   expect(globalsOf()).toEqual(initial);
 });
 
-describe("the binding", () => {
+describe("the Direct test host binding", () => {
   const mount = (host: ReturnType<typeof createHost>, root = 1) => {
-    const { fake } = host;
-    const text = fake.createNode(2, "RCTText", root, { a: 1 }, "target");
-    const view = fake.createNode(1, "RCTView", root, null, undefined);
-    fake.appendChild(view, text);
-    const set = fake.createChildSet(root);
-    fake.appendChildToSet(set, view);
-    fake.completeRoot(root, set);
-    return { view, text };
+    const w = new CommandWriter();
+    w.createSurface(root, 360, 640, 2, 1, false);
+    w.createNode(root, 0x40020000, 1, Kind.View);
+    w.createNode(root, 0x40020002, 1, Kind.View);
+    w.createNode(root, 0x40020004, 1, Kind.Text);
+    w.setChildren(0x40020002, [0x40020004]);
+    w.setChildren(0x40020000, [0x40020002]);
+    w.setChildren(root, [0x40020000]);
+    w.commit(root, 1);
+    const snap = w.snapshot();
+    host.jsi.submitBatch(snap.cmds, snap.cmdCount, snap.strings);
+    return { view: host.roots[root]![0]!, text: host.roots[root]![0]!.children[0]! };
   };
 
-  test("builds nodes, clones them with their children or props, and keeps the committed tree of each surface", () => {
+  test("submits packed command batches and materializes the committed tree per surface", () => {
     const host = createHost();
     const { view } = mount(host);
-    expect(host.roots[1]).toEqual([view]);
+    expect(host.roots[1]).toHaveLength(1);
+    expect(host.roots[1]![0]!.tag).toBe(view.tag);
     expect(host.nodes(1).map((node) => node.name)).toEqual(["RCTView", "RCTText"]);
-    const cloned = host.fake.cloneNodeWithNewProps(view, { padding: 2 });
-    expect(cloned).not.toBe(view);
-    expect(cloned.props).toEqual({ padding: 2 });
-    expect(cloned.children).toEqual(view.children);
-    expect(cloned.sealed).toBe(false);
-    const both = host.fake.cloneNodeWithNewChildrenAndProps(view, { padding: 3 });
-    expect(both.children).toEqual([]);
-    expect(host.fake.cloneNodeWithNewChildren(view).children).toEqual([]);
-    expect(host.calls).toEqual(["create RCTText", "create RCTView", "completeRoot", "cloneProps RCTView", "cloneBoth RCTView", "cloneChildren RCTView"]);
+    expect(host.commits).toHaveLength(1);
+    expect(host.calls).toEqual(["createSurface 1", "create RCTView", "create RCTView", "create RCTText", "completeRoot"]);
   });
 
-  test("Fabric's rules: a committed node takes no more children, and a ScrollView takes one", () => {
-    const host = createHost();
-    const { view } = mount(host);
-    expect(() => host.fake.appendChild(view, host.fake.createNode(3, "RCTView", 1, {}, undefined))).toThrow("appendChild on sealed RCTView");
-    const scroll = host.fake.createNode(4, "RCTScrollView", 1, {}, undefined);
-    host.fake.appendChild(scroll, host.fake.createNode(5, "RCTView", 1, {}, undefined));
-    expect(() => host.fake.appendChild(scroll, host.fake.createNode(6, "RCTView", 1, {}, undefined))).toThrow("ScrollView can host only one direct child");
-    const loose = createHost({ strict: false });
-    const { view: committed } = mount(loose);
-    expect(() => loose.fake.appendChild(committed, loose.fake.createNode(3, "RCTView", 1, {}, undefined))).not.toThrow();
-  });
-
-  test("measures, dispatches commands and sets native props through the log, and sends events to the handler the host registered", () => {
+  test("dispatches commands, logs setNativeProps, tracks layout rects, and drains emitted events", () => {
     const host = createHost();
     const { view } = mount(host);
     host.calls.length = 0;
-    const measured: number[][] = [];
-    host.fake.measure(view, (...args) => measured.push(args));
-    host.fake.measureInWindow(view, (...args) => measured.push(args));
-    host.fake.dispatchCommand(view, "focus", [1]);
-    host.fake.setNativeProps(view, { a: 1 });
-    expect(measured).toEqual([[1, 2, 3, 4, 5, 6], [5, 6, 3, 4]]);
-    expect(host.calls).toEqual(["measure 1", "measureInWindow 1", "dispatchCommand 1 focus [1]", 'setNativeProps 1 {"a":1}']);
-    const events: unknown[][] = [];
-    host.emit("nobody", "topPress");
-    host.fake.registerEventHandler((target, type, event) => events.push([target, type, event]));
-    host.emit("target", "topLayout", { layout: 1 });
-    host.emit("target", "topPress");
-    expect(events).toEqual([["target", "topLayout", { layout: 1 }], ["target", "topPress", {}]]);
+
+    const commands: string[] = [];
+    const origDispatch = host.fake.dispatchCommand;
+    host.fake.dispatchCommand = (_node, command) => { commands.push(command); };
+    (host.engineModule.dispatchCommand as (tag: number, cmd: string, args: unknown[]) => void)(view.tag, "focus", [1]);
+    host.fake.dispatchCommand = origDispatch;
+    expect(commands).toEqual(["focus"]);
+
+    (host.engineModule.setNativeProps as (tag: number, props: Record<string, unknown>) => void)(view.tag, { a: 1 });
+    expect(host.calls).toEqual([`setNativeProps ${view.tag} {"a":1}`]);
+
+    let woke = 0;
+    (host.engineModule.addListener as (e: string, fn: () => void) => { remove(): void })("directWake", () => { woke++; });
+    host.emit(view.target, "topLayout", { layout: { x: 4, y: 8, width: 120, height: 48 } });
+    expect(woke).toBe(1);
+    expect(host.jsi.getBoundingClientRect(view.tag)).toEqual({ x: 4, y: 8, width: 120, height: 48 });
+    expect(host.jsi.drainEvents()).toEqual([{ tag: view.tag, name: "layout", payload: { layout: { x: 4, y: 8, width: 120, height: 48 } } }]);
   });
 
-  test("a test chooses the lines of the log and where they go", () => {
+  test("reset() clears shared calls, commits, rects, and surfaces", () => {
     const shared = ["engine told first"];
-    const host = createHost({ calls: shared, describe: (call) => (call.op === "create" ? `create ${call.name}` : call.op === "dispatchCommand" ? `fabric.dispatchCommand ${call.node.name} ${call.command}` : undefined) });
-    const { view } = mount(host);
-    host.fake.dispatchCommand(view, "blur", []);
-    expect(shared).toEqual(["engine told first", "create RCTText", "create RCTView", "fabric.dispatchCommand RCTView blur"]);
+    const host = createHost({ calls: shared });
+    mount(host);
     expect(host.calls).toBe(shared);
     host.reset();
     expect(shared).toEqual([]);
     expect(host.roots).toEqual({});
-  });
-
-  test("a test can replace a method of the binding, and put it back", () => {
-    const host = createHost();
-    const { view } = mount(host);
-    const original = host.fake.dispatchCommand;
-    const commands: string[] = [];
-    host.fake.dispatchCommand = (_node: FakeNode, command: string) => { commands.push(command); };
-    host.fake.dispatchCommand(view, "focus", []);
-    host.fake.dispatchCommand = original;
-    expect(commands).toEqual(["focus"]);
+    expect(host.commits).toEqual([]);
   });
 });

@@ -16,7 +16,7 @@ const engineModule = `export const state = { listener: null, current: null, remo
   export const requireOptionalNativeModule = (name) => !state.available.includes(name) ? null : ({ getInsets: () => state.current, addListener: (name, listener) => { if (name === "insets") state.listener = listener; return { remove() { state.removed++; } }; } });`;
 
 type Props = Record<string, unknown>;
-type Loaded = Pick<typeof import("../../src/fabric/insets.ts"), "avoidingStyle" | "flattenStyle" | "keyboardOverlap" | "safeAreaStyle" | "subscribeInsets"> & {
+type Loaded = Pick<typeof import("../../src/runtime/insets.ts"), "avoidingStyle" | "flattenStyle" | "keyboardOverlap" | "safeAreaStyle" | "subscribeInsets"> & {
   engine: Engine; Fixture: unknown; renderer: unknown; NativeNode: typeof NativeNode; mergeHostProps: (props: unknown) => Props;
   insets: { top: number; bottom: number; keyboardHeight: number; keyboardVisible: boolean; frame: { height: number } }; resetInsets(): void;
   mount: (component: unknown, options: object) => unknown; tick: () => Promise<void>; unmount: (app: unknown) => void;
@@ -29,7 +29,7 @@ const loadModule = () => load<Loaded>({
     import { insets, resetInsets } from ${JSON.stringify(src("insets.svelte.ts"))};
     import { mount, tick, unmount } from 'svelte';
     export { state as engine } from 'expo-modules-core';
-    export { avoidingStyle, flattenStyle, keyboardOverlap, safeAreaStyle, subscribeInsets } from ${JSON.stringify(src("fabric/insets.ts"))};
+    export { avoidingStyle, flattenStyle, keyboardOverlap, safeAreaStyle, subscribeInsets } from ${JSON.stringify(src("runtime/insets.ts"))};
     export { Fixture, renderer, NativeNode, mergeHostProps, insets, resetInsets, mount, tick, unmount };`,
   stubs: { "expo-modules-core": engineModule },
   converters: false,

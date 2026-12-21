@@ -64,12 +64,21 @@ export declare class DirectHost {
     private readonly pendingRefOps;
     private readonly recordByTag;
     private readonly implicitParentByTag;
+    private readonly virtualSpanNodeByTag;
+    private readonly virtualSpanTagByNode;
+    private readonly virtualSpanOwner;
+    private readonly committedVirtualSpans;
+    private readonly spanActiveRefs;
+    private nextVirtualSpanTag;
     private readonly resizeListeners;
     private readonly resizeNodes;
     private readonly layoutNodes;
     private readonly seenStyleRefs;
     private readonly autoAtomByStyleRef;
+    private readonly layoutWarned;
+    private droppedTextWarned;
     private clampNodeCount;
+    get waitingRefOpCount(): number;
     private txSeq;
     private flushScheduled;
     private colorScheme;
@@ -90,8 +99,14 @@ export declare class DirectHost {
     stopSurface(surfaceId: number): void;
     /** Receives Svelte renderer invalidations (`setInvalidationSink`). */
     onInvalidate(node: NativeNode, reason: Invalidation): void;
+    /** Removes any queued pre-commit handle operations for `node`. */
+    private purgePendingRefOps;
+    /** Drops pre-commit refs and queued handle ops for a subtree unlinked before ever mounting on core. */
+    private purgeUnmountedSubtree;
     /** Handles node unlink (`setUnlinkSink`). */
     onUnlink(node: NativeNode): void;
+    /** Marks `rec`'s surface dirty and schedules a flush after propagating `subtreeDirty` to its ancestors. */
+    private markDirty;
     /** Bubbles `subtreeDirty` up to the surface root, stopping at the first ancestor already marked dirty (O(depth)). */
     private markAncestorsSubtreeDirty;
     /** Subscribes to layout box changes on `node`. */
@@ -114,7 +129,7 @@ export declare class DirectHost {
     measurePressRegion(node: NativeNode, cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
     /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
     tagOf(node: NativeNode): number | null;
-    /** Resolves a live Direct tag (including implicit bare-text runs & scroll content wrappers) back to its Svelte `NativeNode`. */
+    /** Resolves a live Direct tag (including implicit bare-text runs, scroll content wrappers, & nested text spans) back to its Svelte `NativeNode`. */
     nodeForTag(tag: number): NativeNode | null;
     /** Returns true while `node` is attached under an active Direct surface root. */
     isLiveNode(node: NativeNode): boolean;
@@ -128,18 +143,27 @@ export declare class DirectHost {
     flushAll(): void;
     /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch (O(dirty)). */
     flushSurface(surfaceId: number): void;
+    private clearInlineSpans;
+    private releaseRemovedSpans;
+    private syncSpanRef;
     private teardownSubtree;
     private scheduleFlush;
     private findSurfaceForNode;
     private nearestNativeRecord;
+    /** Marks descendant text records dirty when an ancestor's `truncate` / `line-clamp-*` changes live. */
+    private markClampDescendantsDirty;
     /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
     private inheritedClampAbove;
+    private hasNonTextElementChild;
     private reconcileElement;
+    private isInlineRunItem;
+    private isHiddenInlineItem;
     private reconcileContainerChildren;
     private flattenChildren;
     private deriveTextStyle;
     private emitTextFragments;
     private buildParagraphSpec;
+    private collectInlineSpan;
     private collectTextFragments;
     private encodeCommonAndKindProps;
     private getOrCreateEarlyHandle;

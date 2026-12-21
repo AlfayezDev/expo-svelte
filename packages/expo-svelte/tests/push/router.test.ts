@@ -178,7 +178,7 @@ describe("an Activity made again while the runtime lives", () => {
   /** One bundle (one push client, one native stand-in) that surfaces start and stop in, as the host does for an Activity. */
   async function runtime() {
     const m = await loadRouter<RouterApp & { stopSurface: (rootTag: number) => void }>(`import Fixture from ${JSON.stringify(fixture)};
-      import { startSurface, stopSurface, flush, fabricStats } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface, stopSurface, flush, fabricStats } from ${JSON.stringify(src("runtime/host.ts"))};
       import { openLaunchURL } from ${JSON.stringify(src("router.svelte.ts"))};
       import { tick } from 'svelte';
       export { startSurface, stopSurface, flush, fabricStats, openLaunchURL, tick, Fixture };`, { stubs });

@@ -1,5 +1,5 @@
 <script>
-  import { inTabPane } from "../../../src/fabric/navigation.ts";
+  import { inTabPane } from "../../../src/runtime/navigation.ts";
   let { name } = $props();
   (globalThis.__paneProbe ??= {})[name] = inTabPane();
 </script>

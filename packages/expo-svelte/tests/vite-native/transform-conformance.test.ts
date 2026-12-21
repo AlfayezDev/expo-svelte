@@ -1,17 +1,12 @@
-// Conformance Layers 2 & 3 (Transforms & Worklets Differential Oracle):
+// Conformance Layers 2 & 3 (Transforms):
 // Verifies Svelte 5 compilation, lowerWithMap error locations, Flow enum/keyof/readonly stripping,
-// Hermes async-generator lowering, Worklets pre-filter 0-false-negative parity against Metro,
-// and reactive-state-in-worklet guards.
+// Hermes async-generator lowering, and HMR TS stripping (Worklets Babel pass evicted to `@expo-svelte/foreign`).
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { transformSync as babelTransformSync } from "@babel/core";
 import { resolveNativeOptions } from "../../src/vite-native/options.ts";
-import { createNativeTransformPlugins, isFlowFile, needsWorkletsTransform } from "../../src/vite-native/transform.ts";
-import { vendoredRoot } from "../../src/vendored.ts";
+import { createNativeTransformPlugins, isFlowFile } from "../../src/vite-native/transform.ts";
 
 const qaRoot = resolve(import.meta.dirname, "../../../../apps/qa");
-const workletsPluginPath = join(vendoredRoot("react-native-worklets"), "plugin/index.js");
 
 function runPluginChain(
   plugins: ReturnType<typeof createNativeTransformPlugins>["plugins"],
@@ -39,7 +34,7 @@ function runPluginChain(
   return code;
 }
 
-describe("Vite native transform conformance (Flow, Svelte 5, Worklets, Async Generators)", () => {
+describe("Vite native transform conformance (Flow, Svelte 5, Async Generators, HMR)", () => {
   test("strips modern RN 0.89 Flow syntax (keyof, readonly interface, Flow enum)", () => {
     const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, resetCache: true });
     const { plugins } = createNativeTransformPlugins(opts);
@@ -68,7 +63,6 @@ export function check(m: Mode): boolean { return m === Mode.Visible; }
     expect(out).not.toContain("opaque type");
     expect(out).toContain("function tag(x)");
 
-    // Anti-theatre: plain JS with Flow keywords only inside comments must NOT trigger Flow Babel.
     const plainJs = `// import type Foo from "bar"\nexport const ok = 1;\n`;
     expect(isFlowFile(thirdPartyId, plainJs)).toBe(false);
   });
@@ -79,61 +73,6 @@ export function check(m: Mode): boolean { return m === Mode.Visible; }
     const src = `export async function* stream(xs: number[]) { for (const x of xs) yield await Promise.resolve(x); }\n`;
     const out = runPluginChain(plugins, join(qaRoot, "src/stream.ts"), src);
     expect(out).not.toMatch(/async\s+function\s*\*/);
-  });
-
-  test("workletizes explicit worklets, Gesture builder callbacks, withTiming callbacks, and layout animation callbacks identically to Babel", () => {
-    const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, resetCache: true });
-    const { plugins } = createNativeTransformPlugins(opts);
-
-    const fixture = `
-import { Gesture, withTiming, FadeIn } from "expo-svelte";
-const offset = { value: 0 };
-export const style = () => {
-  "worklet";
-  return { opacity: offset.value };
-};
-export const pan = Gesture.Pan().onUpdate((e) => {
-  offset.value = e.translationX;
-});
-export const animate = () => withTiming(1, { duration: 120 }, (finished) => {
-  if (finished) offset.value = 1;
-});
-export const enter = FadeIn.duration(200).withCallback((finished) => {
-  if (finished) offset.value = 2;
-});
-`;
-    expect(needsWorkletsTransform(fixture)).toBe(true);
-    const viteOut = runPluginChain(plugins, join(qaRoot, "src/anim.ts"), fixture);
-    const directBabel = babelTransformSync(fixture, {
-      filename: join(qaRoot, "src/anim.ts"),
-      babelrc: false,
-      configFile: false,
-      plugins: [[workletsPluginPath, { disableInlineStylesWarning: true }]],
-    })!.code!;
-
-    // Extract all `__workletHash` values from both outputs — must match 1:1!
-    const hashes = (code: string) => [...code.matchAll(/__workletHash\s*=\s*(\d+)/g)].map((m) => m[1]);
-    const viteHashes = hashes(viteOut);
-    const babelHashes = hashes(directBabel);
-    expect(viteHashes.length).toBeGreaterThanOrEqual(4);
-    expect(viteHashes).toEqual(babelHashes);
-  });
-
-  test("anti-theatre mutation: Svelte worklet reading reactive $state fails loudly at transform time", () => {
-    const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: false, resetCache: true });
-    const { plugins } = createNativeTransformPlugins(opts);
-    const badSvelte = `<script lang="ts">
-  import { View } from "expo-svelte";
-  let count = $state(0);
-  const bump = () => { count += 1; };
-  const bad = () => {
-    "worklet";
-    return { opacity: count };
-  };
-</script>
-<View animatedStyle={bad} onTouchEnd={bump} />
-`;
-    expect(() => runPluginChain(plugins, join(qaRoot, "src/BadWorklet.svelte"), badSvelte)).toThrow(/a worklet reads/);
   });
 
   test("anti-theatre mutation: Svelte compile error reports exact original file, line, column, and code frame", () => {
@@ -153,28 +92,7 @@ export const enter = FadeIn.duration(200).withCallback((finished) => {
     expect(caught?.frame).toContain("> 6 |   {@const x = 1}");
   });
 
-  test("0-false-negative pre-filter audit on real expo-svelte animation/gesture modules", () => {
-    const realFiles = [
-      resolve(import.meta.dirname, "../../src/fabric/animation.ts"),
-      resolve(import.meta.dirname, "../../src/gestures/index.ts"),
-    ];
-    for (const file of realFiles) {
-      const code = readFileSync(file, "utf8");
-      const babelOut = babelTransformSync(code, {
-        filename: file,
-        babelrc: false,
-        configFile: false,
-        parserOpts: { plugins: ["typescript", "jsx"] },
-        plugins: [[workletsPluginPath, { disableInlineStylesWarning: true }]],
-      })?.code ?? "";
-      const hasWorkletOutput = babelOut.includes("__workletHash");
-      if (hasWorkletOutput) {
-        expect(needsWorkletsTransform(code), `pre-filter missed worklet file ${file}`).toBe(true);
-      }
-    }
-  });
-
-  test("HMR re-transform of an edited .ts file with worklet + loop closure still strips TypeScript cleanly", () => {
+  test("HMR re-transform of an edited .ts file with loop closure still strips TypeScript cleanly", () => {
     const opts = resolveNativeOptions({ root: qaRoot, platform: "android", dev: true, resetCache: true });
     const { plugins } = createNativeTransformPlugins(opts);
     const id = join(qaRoot, "src/hmr-edit-check.ts");

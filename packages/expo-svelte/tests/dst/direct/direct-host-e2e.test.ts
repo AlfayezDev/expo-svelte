@@ -59,12 +59,12 @@ import {
 	type DirectRect,
 	type MotionTargetLike,
 } from '../../../src/direct/index.ts';
-import { createDirectRuntime } from '../../../src/fabric-bridge/direct-runtime.ts';
+import { createDirectRuntime } from '../../../src/runtime/direct-runtime.ts';
 import {
 	encodeNavSpecToNativeId,
 	normalizeNavSpec,
 } from '../../../src/nav-spec.ts';
-import { decodeRecords } from '../../../src/fabric/navigation.ts';
+import { decodeRecords } from '../../../src/runtime/navigation.ts';
 
 const HERE = resolve(__dirname);
 const PKG_ROOT = resolve(HERE, '../../..');

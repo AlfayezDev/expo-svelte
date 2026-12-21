@@ -62,6 +62,7 @@ type EngineModuleWithMeta = DirectEngineModuleLike & {
     install?(reanimatedReady?: boolean): boolean;
     saveNavigation?(json: string | null): void;
     finishing?(): boolean;
+    boostMount?(): boolean;
     saveStartupChrome?(encoded: string | null): boolean;
 };
 type ForeignAdapterFactory = (engineModule: DirectEngineModuleLike | null) => ForeignSlotAdapter | null;
@@ -88,7 +89,9 @@ export declare function flushHostNode(_node?: NativeNode): void;
 export declare function hostHandleFor(node: NativeNode): HostHandle;
 export declare function fabricStats(): {
     engineInstalled: boolean;
+    animationLoaded: boolean;
     directEngine: boolean;
+    waiting: number;
     direct: import("./direct-runtime.js").DirectRuntimeStats | null;
 };
 /** Resets cached singletons in unit tests (`tests/support/direct-host.ts`). */

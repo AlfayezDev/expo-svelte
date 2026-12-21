@@ -136,7 +136,7 @@ describe("single-line typing echo skip and programmatic clear", () => {
     const built = await bundle({
       entry: `
         import App from './App.svelte';
-        import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
         import { flushSync, tick } from 'svelte';
         export { App, startSurface, stopSurface, flushSync, tick };
       `,
@@ -144,7 +144,7 @@ describe("single-line typing echo skip and programmatic clear", () => {
         ...baseStubs("android"),
         "expo-modules-core": `
           export function requireOptionalNativeModule(name) {
-            if (name === "SvelteEngine") return globalThis.__phase4FakeEngine;
+            if (name === "SvelteEngine") return { ...globalThis.__svelteDirectTestEngine, ...globalThis.__phase4FakeEngine };
             return null;
           }
           export function requireNativeModule(name) {
@@ -171,20 +171,6 @@ describe("single-line typing echo skip and programmatic clear", () => {
     });
 
     const host = createHost();
-    let clonePropsCount = 0;
-    let completeRootCount = 0;
-    const clonedPayloads: Array<{ tag: number; payload: Record<string, unknown> }> = [];
-    const origCloneProps = host.fake.cloneNodeWithNewProps.bind(host.fake);
-    const origComplete = host.fake.completeRoot.bind(host.fake);
-    host.fake.cloneNodeWithNewProps = (node, payload) => {
-      clonePropsCount++;
-      clonedPayloads.push({ tag: node.tag, payload: { ...payload } });
-      return origCloneProps(node, payload);
-    };
-    host.fake.completeRoot = (rootTag, set) => {
-      completeRootCount++;
-      return origComplete(rootTag, set);
-    };
     const installed = host.install({ __phase4FakeEngine: fakeEngine });
     try {
       const mod = await evaluate<{
@@ -209,10 +195,8 @@ describe("single-line typing echo skip and programmatic clear", () => {
       expect(single.name).toBe("AndroidTextInput");
 
       // Reset counters after initial mount
-      clonePropsCount = 0;
-      completeRootCount = 0;
+      let commitsBefore = host.commits.length;
       visualFlushes.length = 0;
-      clonedPayloads.length = 0;
 
       const keys = ["h", "he", "hel", "hell", "hello"];
       for (let i = 0; i < keys.length; i++) {
@@ -221,45 +205,36 @@ describe("single-line typing echo skip and programmatic clear", () => {
         await mod.tick();
       }
       expect(instance.getVal()).toBe("hello");
-      expect(clonePropsCount).toBe(0);
-      expect(completeRootCount).toBe(0);
+      expect(host.commits.length).toBe(commitsBefore);
       expect(visualFlushes.length).toBe(0);
 
-      // Programmatic clear back to "" matches initial own.props.text, so F_VISUAL_AHEAD forces Fabric to commit it.
+      // Programmatic clear back to "" differs from native inputLastText ("hello"), so DirectHost commits it.
       instance.setVal("");
       mod.flushSync();
       await mod.tick();
-      expect(clonePropsCount).toBeGreaterThanOrEqual(1);
-      expect(completeRootCount).toBeGreaterThanOrEqual(1);
-      const clearCommit = clonedPayloads.find((c) => c.tag === single.tag);
-      expect(clearCommit).toBeDefined();
-      expect(clearCommit!.payload.text).toBe("");
-      expect(clearCommit!.payload.mostRecentEventCount).toBe(5);
+      expect(host.commits.length).toBeGreaterThan(commitsBefore);
+      const afterClear = findInput("single");
+      expect(afterClear.props.text).toBe("");
+      expect(afterClear.props.mostRecentEventCount).toBe(5);
 
-      clonePropsCount = 0;
-      completeRootCount = 0;
-      clonedPayloads.length = 0;
+      commitsBefore = host.commits.length;
       instance.setUpper(true);
       host.emit(single.target, "topChange", { text: "a", eventCount: 6 });
       mod.flushSync();
       await mod.tick();
       expect(instance.getVal()).toBe("A");
-      expect(clonePropsCount).toBeGreaterThanOrEqual(1);
-      const upperCommit = clonedPayloads.find((c) => c.tag === single.tag);
-      expect(upperCommit).toBeDefined();
-      expect(upperCommit!.payload.text).toBe("A");
-      expect(upperCommit!.payload.mostRecentEventCount).toBe(6);
+      expect(host.commits.length).toBeGreaterThan(commitsBefore);
+      const afterUpper = findInput("single");
+      expect(afterUpper.props.text).toBe("A");
+      expect(afterUpper.props.mostRecentEventCount).toBe(6);
 
-      // Multiline inputs stay on Fabric so Yoga remeasures height.
-      clonePropsCount = 0;
-      completeRootCount = 0;
-      clonedPayloads.length = 0;
+      // Multiline inputs always commit so Yoga remeasures height.
+      commitsBefore = host.commits.length;
       host.emit(multi.target, "topChange", { text: "line 1\nline 2", eventCount: 1 });
       mod.flushSync();
       await mod.tick();
-      expect(clonePropsCount).toBeGreaterThanOrEqual(1);
-      const multiCommit = clonedPayloads.find((c) => c.tag === multi.tag);
-      expect(multiCommit?.payload.text).toBe("line 1\nline 2");
+      expect(host.commits.length).toBeGreaterThan(commitsBefore);
+      expect(findInput("multi").props.text).toBe("line 1\nline 2");
 
       mod.stopSurface(11);
     } finally {
@@ -384,46 +359,25 @@ describe("createVsyncBatch coalescing, deduplication, and overflow bounds", () =
 describe("iOS svelte-core visual, scroll, and keyboard modules", () => {
   const pkgRoot = resolve(import.meta.dirname, "../..");
 
-  test("expo-module.config.json registers iOS visual, scroll-drive, and keyboard-drive modules matching Swift definitions", () => {
+  test("expo-module.config.json registers unified iOS Direct Engine, Insets, and Navigation modules matching Swift definitions", () => {
     const config = JSON.parse(readFileSync(resolve(pkgRoot, "expo-module.config.json"), "utf8")) as {
       apple: { modules: string[] };
     };
-    for (const modName of ["SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule"]) {
+    for (const modName of ["SvelteDirectModule", "SvelteInsetsModule", "SvelteNavigationModule"]) {
       expect(config.apple.modules).toContain(modName);
     }
+    // Legacy Fabric-only visual/scroll/keyboard shim modules are evicted in favor of unified Direct Engine.
+    for (const evicted of ["SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule"]) {
+      expect(config.apple.modules).not.toContain(evicted);
+    }
 
-    const visualSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/visual/SvelteVisualModule.swift"), "utf8");
-    const visualRules = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/visual/SvelteVisualRules.swift"), "utf8");
-    const scrollSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/visual/SvelteScrollDriveModule.swift"), "utf8");
-    const scrollRules = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/visual/SvelteScrollDriveRules.swift"), "utf8");
-    const kbSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/insets/SvelteKeyboardDriveModule.swift"), "utf8");
+    const directSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/SvelteDirectModule.swift"), "utf8");
+    const insetsSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/insets/SvelteInsetsModule.swift"), "utf8");
     const navSwift = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/navigation/SvelteNavigationModule.swift"), "utf8");
 
-    expect(visualSwift).toContain('Name("SvelteVisual")');
-    expect(visualSwift).toContain('Function("flushVisualBatch")');
-    expect(visualRules).toContain("recBackground: Int32 = 1");
-    expect(visualRules).toContain("recOpacity: Int32 = 2");
-    expect(visualRules).toContain("recRadius: Int32 = 3");
-    expect(visualRules).toContain("recBorderColor: Int32 = 5");
-    expect(visualRules).toContain("recTransform: Int32 = 6");
-    expect(visualRules).toContain("recZIndex: Int32 = 9");
-    expect(visualRules).toContain("recTextColor: Int32 = 28");
-
-    expect(scrollSwift).toContain('Name("SvelteScrollDrive")');
-    expect(scrollSwift).toContain('Events("scrollThreshold")');
-    expect(scrollSwift).toContain('Function("scrollDrive")');
-    expect(scrollSwift).toContain("syncAndObserve(scrollTag: scrollTag, forceEvaluate: true, nextAttempt: 0)");
-    expect(scrollSwift).toContain("SvelteScrollDriveRules.mountRetryDelaysSec");
-    expect(scrollSwift).toContain("observedScrollViews[scrollTag]?.value !== sv");
-    expect(scrollSwift).toContain("private func evaluate(scrollTag: Int, offset: CGPoint) -> Bool");
-    expect(scrollRules).toContain("propBorderColor = 8");
-    expect(scrollRules).toContain("mountRetryDelaysSec: [Double]");
-    expect(visualSwift).toContain("windows.reversed() where !window.isKeyWindow");
-
-    expect(kbSwift).toContain('Name("SvelteKeyboardDrive")');
-    expect(kbSwift).toContain('Function("keyboardDrive")');
-    expect(kbSwift).toContain("keyboardWillChangeFrameNotification");
-
+    expect(directSwift).toContain('Name("SvelteDirect")');
+    expect(directSwift).toContain('Events("directWake"');
+    expect(insetsSwift).toContain('Name("SvelteInsets")');
     expect(navSwift).toContain('Function("saveStartupChrome")');
   });
 

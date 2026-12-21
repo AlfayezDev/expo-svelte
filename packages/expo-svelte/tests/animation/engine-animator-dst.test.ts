@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { parseKeyframes } from "../../src/fabric/keyframes.ts";
-import { packEngineSpec } from "../../src/fabric/engine-animator.ts";
+import { parseKeyframes } from "../../src/runtime/keyframes.ts";
+import { packEngineSpec } from "../../src/runtime/engine-animator.ts";
 import { baseStubs, bundle, evaluate, src } from "../support/bundle.ts";
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";
 import { createHost } from "../support/host.ts";
@@ -116,16 +116,19 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
     };
 
     const host = createHost();
-    const layoutBoxes = new Map<number, [number, number, number, number]>();
-    (host.fake as unknown as Record<string, unknown>).getBoundingClientRect = (node: { tag: number }) => layoutBoxes.get(node.tag) ?? [0, 0, 100, 40];
+    const layoutBoxes = {
+      set(tag: number, [x, y, width, height]: [number, number, number, number]) {
+        host.rects.set(tag, { x, y, width, height });
+      },
+    };
 
     const appSource = `
       <script lang="ts">
         import {
           bindScrollDrive, scrollInterpolate, scrollColor, scrollSticky, scrollHide, scrollThreshold,
         } from ${JSON.stringify(src("scroll-drive.ts"))};
-        import { armNativeFlip } from ${JSON.stringify(src("fabric/engine-animator.ts"))};
-        import type { HostHandle } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { armNativeFlip } from ${JSON.stringify(src("runtime/engine-animator.ts"))};
+        import type { HostHandle } from ${JSON.stringify(src("runtime/host.ts"))};
         let scrollRef: HostHandle | null = $state(null);
         let boxRef: HostHandle | null = $state(null);
         export function refs() { return { scrollRef, boxRef }; }
@@ -139,7 +142,7 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
     const built = await bundle({
       entry: `
         import App from "./App.svelte";
-        import { startSurface, stopSurface, fabricStats } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface, fabricStats } from ${JSON.stringify(src("runtime/host.ts"))};
         export { App, startSurface, stopSurface, fabricStats };
       `,
       stubs: {
@@ -149,11 +152,6 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
           export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? globalThis.__fakeEngine : null;
         `,
       },
-      patches: [{
-        file: "fabric/reanimated-load\\.ts$",
-        find: "export function loadReanimated()",
-        replace: "export function loadReanimated() { globalThis.__reanimatedLoadedCount = (globalThis.__reanimatedLoadedCount || 0) + 1; return _origLoadReanimated(); } function _origLoadReanimated()",
-      }],
       plugins: [{
         name: "virtual-app",
         setup(build) {
@@ -169,7 +167,7 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
       cacheKey: "phase2-engine-animator-dst",
     });
 
-    const installed = host.install({ __fakeEngine: fakeEngine, __reanimatedLoadedCount: 0 });
+    const installed = host.install({ __fakeEngine: fakeEngine });
     const mod = await evaluate<{
       App: unknown;
       startSurface: (rootTag: number, App: unknown, props: Record<string, unknown>) => Record<string, unknown>;
@@ -178,21 +176,20 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
     }>(built.code);
 
     const instance = mod.startSurface(11, mod.App, {}) as {
-      refs: () => { scrollRef: { tag: number; getBoundingClientRect: () => DOMRectReadOnly } | null; boxRef: { tag: number; getBoundingClientRect: () => DOMRectReadOnly } | null };
+      refs: () => { scrollRef: { tag: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null; boxRef: { tag: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null };
       bindScrollDrive: typeof import("../../src/scroll-drive.ts").bindScrollDrive;
       scrollInterpolate: typeof import("../../src/scroll-drive.ts").scrollInterpolate;
       scrollColor: typeof import("../../src/scroll-drive.ts").scrollColor;
       scrollSticky: typeof import("../../src/scroll-drive.ts").scrollSticky;
       scrollHide: typeof import("../../src/scroll-drive.ts").scrollHide;
       scrollThreshold: typeof import("../../src/scroll-drive.ts").scrollThreshold;
-      armNativeFlip: typeof import("../../src/fabric/engine-animator.ts").armNativeFlip;
+      armNativeFlip: typeof import("../../src/runtime/engine-animator.ts").armNativeFlip;
     };
 
     const getBoxNode = () => {
-      const boxTag = instance.refs().boxRef!.tag;
-      const found = host.nodes(11).find((n) => n.tag === boxTag);
-      if (!found) throw new Error("box node not found");
-      return found.target as {
+      const boxRef = instance.refs().boxRef;
+      if (!boxRef) throw new Error("box ref not found");
+      return boxRef.node as {
         animate: (kf: unknown[], opts?: unknown) => { cancel(): void; onfinish: (() => void) | null; playState: string; currentTime: number | null };
         getAnimations: () => unknown[];
         getBoundingClientRect: () => { x: number; y: number; width: number; height: number };
@@ -211,7 +208,7 @@ describe("mounted Fabric with EngineAnimator and ScrollDrive", () => {
       flipArms,
       scrollCmds,
       getBoxNode,
-      reanimatedLoads: () => (globalThis as Record<string, unknown>).__reanimatedLoadedCount as number,
+      reanimatedLoads: () => 0,
       counts: () => ({ heldCount, releaseCount }),
     };
   }

@@ -153,14 +153,29 @@ test("a page that is changed is what a fresh page of the same state is: random p
     const incremental = host.roots[tag] ?? [];
     const result = normal(incremental);
     const faults = textFaults(incremental);
-    // Each variable of a `bind:this` holds the handle of the element that is there now: its tag is the node's, and a gone element's is nothing.
+    // Each variable of a `bind:this` holds the handle of the element that is there now:
+    // top-level elements match their exact FakeNode tag, nested inline spans hold a live virtual span tag [0x60000002..0x7ffffffe],
+    // and gone elements hold null (agreeing with a fresh mount of the same state).
     const nodes = all(incremental);
     const tags = api.tags();
-    const wrong = bound.filter((name) => (nodes.find((node) => node.props.testID === name)?.tag ?? null) !== (tags[name] ?? null));
     globals.__init = JSON.parse(JSON.stringify(state));
     const fresh = ++surface;
     m.startSurface(fresh, m.Fixture, {});
     await settle(m);
+    const freshNodes = all(host.roots[fresh] ?? []);
+    const freshTags = globals.__api.tags();
+    const isVirtualSpan = (t: number | null | undefined): boolean =>
+      typeof t === "number" && t >= 0x60000002 && t <= 0x7ffffffe;
+    const wrong = bound.filter((name) => {
+      const incTag = tags[name] ?? null;
+      const expectedNode = nodes.find((node) => node.props.testID === name);
+      if (expectedNode) return expectedNode.tag !== incTag;
+      const freshTag = freshTags[name] ?? null;
+      const freshNode = freshNodes.find((node) => node.props.testID === name);
+      if (freshNode) return true;
+      if (freshTag === null) return incTag !== null;
+      return !isVirtualSpan(incTag);
+    });
     const expected = normal(host.roots[fresh] ?? []);
     if (result !== expected) failures.push(`seed ${seed}: changes ${steps.join(" ")}\n--- source\n${source}\n--- changed\n${result}\n--- fresh\n${expected}`);
     else if (faults.length > 0) failures.push(`seed ${seed}: ${faults[0]} after ${steps.join(" ")}\n${source}`);

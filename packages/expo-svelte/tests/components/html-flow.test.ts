@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "../../src/fabric/html-flow.ts";
+import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "../../src/runtime/html-flow.ts";
 
 // What the host reads of a style to lay the children of an HTML view out (`fabric/html-flow.ts`); the trees it gives are in html-elements.test.ts.
 

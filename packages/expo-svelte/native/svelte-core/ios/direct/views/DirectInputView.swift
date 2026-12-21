@@ -451,13 +451,15 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   }
 
   private func uiKeyboardType(from code: Int32) -> UIKeyboardType {
+    // Matches `KEYBOARD_TYPE_CODE` (`src/direct/host.ts`) and `InputRules.kt` bit-for-bit.
     switch code {
-    case 1: return .numberPad
-    case 2: return .decimalPad
-    case 3: return .numbersAndPunctuation
-    case 4: return .emailAddress
-    case 5: return .phonePad
-    case 6: return .URL
+    case 1: return .numbersAndPunctuation // numeric
+    case 2: return .numberPad             // number-pad
+    case 3: return .decimalPad            // decimal-pad
+    case 4: return .emailAddress          // email-address
+    case 5: return .phonePad              // phone-pad
+    case 6: return .asciiCapable          // visible-password
+    case 7: return .URL                   // url
     default: return .default
     }
   }
@@ -480,26 +482,45 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   }
 
   private func uiReturnKey(from code: Int32) -> UIReturnKeyType {
+    // Matches `RETURN_KEY_CODE` (`src/direct/host.ts`) and `EngineInput.kt` bit-for-bit.
     switch code {
-    case 1: return .done
-    case 2: return .go
-    case 3: return .next
-    case 4: return .search
-    case 5: return .send
-    default: return .default
+    case 0: return .done
+    case 1: return .go
+    case 2: return .next
+    case 3: return .default // none
+    case 4: return .default // previous
+    case 5: return .search
+    case 6: return .send
+    default: return .done
     }
   }
 
   private func uiContentType(from token: String?) -> UITextContentType? {
     guard let token else { return nil }
     switch token {
-    case "email": return .emailAddress
+    case "none", "off": return nil
+    case "email", "emailAddress": return .emailAddress
     case "password", "current-password": return .password
-    case "new-password": return .newPassword
+    case "newPassword", "new-password", "password-new": return .newPassword
     case "username": return .username
-    case "one-time-code", "sms-otp": return .oneTimeCode
-    case "tel": return .telephoneNumber
+    case "oneTimeCode", "one-time-code", "sms-otp": return .oneTimeCode
+    case "telephoneNumber", "tel": return .telephoneNumber
     case "name": return .name
+    case "givenName", "name-given": return .givenName
+    case "familyName", "name-family": return .familyName
+    case "middleName", "name-middle": return .middleName
+    case "namePrefix", "name-prefix": return .namePrefix
+    case "nameSuffix", "name-suffix": return .nameSuffix
+    case "nickname": return .nickname
+    case "URL", "url": return .URL
+    case "organizationName": return .organizationName
+    case "jobTitle": return .jobTitle
+    case "fullStreetAddress", "street-address": return .fullStreetAddress
+    case "streetAddressLine1": return .streetAddressLine1
+    case "streetAddressLine2": return .streetAddressLine2
+    case "postalCode", "postal-code": return .postalCode
+    case "countryName", "postal-address-country": return .countryName
+    case "creditCardNumber", "cc-number": return .creditCardNumber
     default: return nil
     }
   }

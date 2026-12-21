@@ -148,7 +148,7 @@ test("a pushed screen is made once its page has loaded, so its options are there
   await turns(m);
   expect(screens()).toHaveLength(2); // made with its page in the same commit
   expect(texts(48)).toEqual(["page /", "page /a"]);
-  expect(screens()[0]).toBe(first); // the screen below was never made again
+  expect(screens()[0].tag).toBe(first.tag); // the screen below was never made again
 
   app.goto("/b/7");
   await turns(m);
@@ -168,5 +168,5 @@ test("the first screen is made once and stays while its route loads", async () =
   const first = host.roots[49][0].children[0];
   expect(first).toBeDefined();
   await turns(m);
-  expect(host.roots[49][0].children[0]).toBe(first);
+  expect(host.roots[49][0].children[0].tag).toBe(first.tag);
 });

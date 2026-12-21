@@ -232,7 +232,8 @@ test("(e) a 300-row screen: its nodes are all created inside the fork, the commi
   expect(inFork).toBeGreaterThanOrEqual(600);
   expect(atCommit).toBeLessThan(inFork / 10);
   expect(fabricBeforeCommit).toBe(0);
-  expect(fabricAtCommit).toBeGreaterThanOrEqual(900);
+  // Direct Engine holds text fragments inline inside `Kind.Text` (no separate `RCTRawText` nodes): 300 rows -> ~600+ native nodes.
+  expect(fabricAtCommit).toBeGreaterThanOrEqual(600);
   // The same navigation made directly, as the control: the nodes are created at the change, in the one flush, where the fork has already made them.
   const direct = await loadFork("navigation/fixtures/fork-router-fixture.svelte", { realConfigs: true });
   const directCreated: NativeNode[] = [];

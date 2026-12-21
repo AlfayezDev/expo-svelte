@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import { EXIT_TIMEOUT_MS } from "../../src/fabric/navigation.ts";
+import { EXIT_TIMEOUT_MS } from "../../src/runtime/navigation.ts";
 import { type FakeNode, find, turns, onPlatform, activityOf, navigationWorld } from "./support/world.ts";
 
 /** The router renders the contract's outer Screen per entry and names its stacks; a popped screen stays until the native stack reports its exit (SPEC.md "Screen exit"). */

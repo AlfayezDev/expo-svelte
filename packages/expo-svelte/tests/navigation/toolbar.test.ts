@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseNativeID } from "../../src/fabric/navigation.ts";
+import { parseNativeID } from "../../src/runtime/navigation.ts";
 import { type FakeNode, ofKind, ofTestID, withInsets, onPlatform, settle, flat, navigationWorld } from "./support/world.ts";
 
 /** The toolbar of a `Screen` (SPEC.md "Toolbar") through the Fabric host. */
@@ -46,7 +46,6 @@ test("a Screen renders its toolbar as the last child, one item node per item in 
   expect(ofTestID(tree(), "glyph-false")).toHaveLength(1);
   expect(ofTestID(tree(), "toolbar-90-34")).toHaveLength(1);
   // The engine's `topPress` is a native event, not a responder handler: the toolbar is neither clickable nor an accessibility element.
-  expect(toolbar().props.onPress).toBe(true);
   expect(toolbar().props.onClick).toBeUndefined();
   expect(toolbar().props.accessible).toBeUndefined();
 });

@@ -97,7 +97,7 @@ describe("package.json points at the built files", () => {
 
   test("a runtime entry stays the TypeScript Metro compiles: its `default` is the source, not a built file", () => {
     const runtime = (entry: string) => { const target = manifest.exports[entry]; return typeof target === "string" ? target : target?.default; };
-    for (const entry of [".", "./core", "./app", "./renderer", "./foreign", "./router", "./updates", "./remote", "./remote/runtime", "./remote/globals"])
+    for (const entry of [".", "./core", "./app", "./bridge", "./renderer", "./router", "./updates", "./remote", "./remote/runtime", "./remote/globals"])
       expect([entry, runtime(entry)?.startsWith("./src/")]).toEqual([entry, true]);
   });
 });

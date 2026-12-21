@@ -225,7 +225,7 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
     const built = await bundle({
       entry: `
         import App from "./Phase5App.svelte";
-        import { startSurface, stopSurface, fabricStats } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface, fabricStats } from ${JSON.stringify(src("runtime/host.ts"))};
         import { flushSync, tick } from "svelte";
         export { App, startSurface, stopSurface, fabricStats, flushSync, tick };
       `,
@@ -234,14 +234,9 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
         "expo-svelte": `export * from ${JSON.stringify(src("ui-state.ts"))}; export const View = null; export const ScrollView = null;`,
         "expo-modules-core": `
           export const EventEmitter = class { addListener() { return { remove() {} }; } };
-          export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? globalThis.__phase5FakeEngine : null;
+          export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? { ...globalThis.__svelteDirectTestEngine, ...globalThis.__phase5FakeEngine } : null;
         `,
       },
-      patches: [{
-        file: "fabric/reanimated-load\\.ts$",
-        find: "export function loadReanimated()",
-        replace: "export function loadReanimated() { globalThis.__phase5ReanimatedLoads = (globalThis.__phase5ReanimatedLoads || 0) + 1; return _origLoadReanimated(); } function _origLoadReanimated()",
-      }],
       plugins: [{
         name: "virtual-phase5-app",
         setup(build) {
@@ -259,14 +254,7 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
     });
 
     const host = createHost();
-    let cloneCount = 0;
-    let completeCount = 0;
-    const origClone = host.fake.cloneNodeWithNewProps.bind(host.fake);
-    const origComplete = host.fake.completeRoot.bind(host.fake);
-    host.fake.cloneNodeWithNewProps = (node, payload) => { cloneCount++; return origClone(node, payload); };
-    host.fake.completeRoot = (tag, set) => { completeCount++; return origComplete(tag, set); };
-
-    const installed = host.install({ __phase5FakeEngine: fakeEngine, __phase5ReanimatedLoads: 0 });
+    const installed = host.install({ __phase5FakeEngine: fakeEngine });
     try {
       const mod = await evaluate<{
         App: unknown;
@@ -295,12 +283,10 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
       const bar = findByTestID("bar");
       const badge = findByTestID("badge");
 
-      expect((globalThis as { __phase5ReanimatedLoads?: number }).__phase5ReanimatedLoads).toBe(0);
       expect(mod.fabricStats().animationLoaded).toBe(false);
 
-      expect(header.props.collapsable).toBe(false);
-      expect(header.props.padding).toBe(16);
-      expect(header.props.opacity).toBe(1);
+      expect(header.style.padding).toBe(16);
+      expect(header.style.opacity).toBe(1);
 
       // header appears before scroller in markup; retry microtask resolves the binding after mount.
       const headerScrollOps = scrollCmds.filter((c) => c.scrollTag === scroller.tag && c.targetTag === header.tag);
@@ -309,22 +295,19 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
 
       expect(kbCmds.some((c) => c.tag === bar.tag && c.name === "follow" && c.args[1] === 12)).toBe(true);
 
-      cloneCount = 0;
-      completeCount = 0;
+      const commitsBeforeAlpha = host.commits.length;
       visualFlushes.length = 0;
       app.setAlpha(0.8);
-      expect(cloneCount).toBe(0);
-      expect(completeCount).toBe(0);
+      expect(host.commits.length).toBe(commitsBeforeAlpha);
       expect(visualFlushes.length).toBeGreaterThanOrEqual(2);
 
       animStarts.length = 0;
       app.animateAlpha(1);
-      expect(cloneCount).toBe(0);
-      expect(completeCount).toBe(0);
+      expect(host.commits.length).toBe(commitsBeforeAlpha);
       expect(animStarts.filter((a) => a.tag === badge.tag)).toHaveLength(2);
       expect(animStarts[0]!.durationMs).toBe(240);
       expect(animStarts[0]!.frames).toBe(16);
-      expect((globalThis as { __phase5ReanimatedLoads?: number }).__phase5ReanimatedLoads).toBe(0);
+      expect(mod.fabricStats().animationLoaded).toBe(false);
 
       app.setShow(false);
       mod.flushSync();

@@ -8,7 +8,7 @@
 import { alignEnum, extract, extractBrush, extractOpacity, extractPolyPoints, extractProps, extractResponder, extractTransform, extractTransformSvgView, extractViewBox, idPattern, maskType, meetOrSliceTypes, propsAndStyles, units, withoutXY } from "./svg-library.js";
 import { mergeClass } from "expo-svelte/bridge";
 import { parseStyleStrings } from "expo-svelte/bridge";
-import { Platform, resolveAssetSource } from "./deps-rn.ts";
+import { Platform, resolveAssetSource } from "expo-svelte/bridge";
 import { flattenStyle, turboModule, type Commandable } from "./foreign.ts";
 import { setForeignText } from "./foreign-text.ts";
 import "./foreign-svg-kinds.ts";

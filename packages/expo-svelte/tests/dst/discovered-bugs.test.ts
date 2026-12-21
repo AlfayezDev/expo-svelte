@@ -23,12 +23,12 @@ const HAS_KOTLIN = hasTool("kotlinc") && hasTool("java");
 const HAS_CPP = hasTool("g++");
 
 const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
-  ["BUG-TS-01", "src/fabric/host.ts: F_VISUAL_AHEAD revert + layout commit leaves native opacity/bg stuck"],
-  ["BUG-TS-02", "src/fabric/responder.ts: multi-touch dropped topTouchEnd permanently wedges responder"],
-  ["BUG-TS-03", "src/fabric/pressability.ts: receive() overwrites synchronous reset() inside onPressIn"],
+  ["BUG-TS-01", "src/runtime/host.ts: F_VISUAL_AHEAD revert + layout commit leaves native opacity/bg stuck"],
+  ["BUG-TS-02", "src/runtime/responder.ts: multi-touch dropped topTouchEnd permanently wedges responder"],
+  ["BUG-TS-03", "src/runtime/pressability.ts: receive() overwrites synchronous reset() inside onPressIn"],
   ["BUG-TS-04", "src/fabric/engine-animator.ts: ignores native finished=false cancel and fires safety-timer onfinish"],
-  ["BUG-TS-05", "src/fabric/navigation.ts: decodeRecords throws unhandled URIError on malformed percent sequence"],
-  ["BUG-TS-05b", "src/fabric/navigation.ts: decodeRecords produces sheetInitialDetent=-1 on empty dt="],
+  ["BUG-TS-05", "src/runtime/navigation.ts: decodeRecords throws unhandled URIError on malformed percent sequence"],
+  ["BUG-TS-05b", "src/runtime/navigation.ts: decodeRecords produces sheetInitialDetent=-1 on empty dt="],
   ["BUG-TS-06", "src/router.svelte.ts: prepareLink + discardLink leaves autoPrepared set and drops next navigate()"],
   ["BUG-TS-07", "src/router.svelte.ts: reclaiming parked keepAlive screens corrupts native Stack screen z-order"],
   ["BUG-TS-08", "src/router.svelte.ts: pop + re-push before exited() leaves route both live and parked"],

@@ -8,7 +8,7 @@ import { expoTemplateSceneDelegate } from "../../cli/support/app-delegate.ts";
 // calls the module by the names it defines, the AppDelegate patch (`applyAppDelegate`) calls the enum it defines, and both modules are autolinked.
 const core = resolve(import.meta.dirname, "../../../native/svelte-core");
 const swift = readFileSync(resolve(core, "ios/navigation/SvelteNavigationModule.swift"), "utf8");
-const host = readFileSync(resolve(import.meta.dirname, "../../../src/fabric/host.ts"), "utf8");
+const host = readFileSync(resolve(import.meta.dirname, "../../../src/runtime/host.ts"), "utf8");
 /** The Swift without its comments: the policy is in JavaScript, and the comments are free to say so. */
 const code = swift.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
 const delegate = applyAppDelegate("import Expo\nclass AppDelegate {\n  var reactNativeFactory: RCTReactNativeFactory?\n}\n");

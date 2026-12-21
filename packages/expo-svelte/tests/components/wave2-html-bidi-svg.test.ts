@@ -7,19 +7,11 @@ import { detectFirstStrongDir, LRI, LRM, paragraphBidiPrefix, PDI, RLM, wrapInli
 import { resolveFontForText, setFontRanges } from "../../src/runtime/font-stack.ts";
 import { htmlTextInput } from "../../src/html-input.ts";
 import { textInputProps } from "../../src/text-input-props.ts";
-import { appearanceStub, load, src, tests } from "../support/bundle.ts";
+import { appearanceStub, baseStubs, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { vendorRoot } from "../support/paths.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
-
-function svgLibraryFile(path: string): string | undefined {
-  const base = resolve(vendorRoot, path);
-  return ["", ".ts", ".tsx", ".js", "/index.ts"].map((ext) => `${base}${ext}`).find((file) => /\.\w+$/.test(file) && existsSync(file));
-}
 
 const host = fakeHost();
-const argb = (hex: string): number => (0xff000000 | Number.parseInt(hex.slice(1), 16)) | 0;
 
 describe("#159 HTML input lowering (spellcheck, autocapitalize, LTR alignment, Android vertical centering)", () => {
   test("maps spellcheck, autocapitalize='off', email/url/password autoCorrect defaults, and frozen nativeBase styles", () => {
@@ -96,14 +88,6 @@ const FIXTURE_SVELTE = `<script lang="ts">
   <div testID="dir-auto-box" dir="auto"><span>Hi</span></div>
   <div testID="dir-auto-neutral" dir="auto"><span>123</span></div>
   <div testID="dir-rtl-box" dir="rtl">Bare text</div>
-  <button testID="icon-btn" class="text-[#2563eb]">
-    <svg testID="icon-svg" width="24" height="24" viewBox="0 0 24 24" class="size-4 opacity-50 rtl:rotate-180 flex-1" class:stroke-2={ctrl.thick} transform="scale(0.5)">
-      <path testID="icon-path" class="fill-blue-500" d="M5 12l5 5L20 7" />
-    </svg>
-    <svg testID="icon-single-axis" width="24" height="24" viewBox="0 0 48 24" class="w-12">
-      <circle cx="12" cy="12" r="6" />
-    </svg>
-  </button>
 </div>`;
 
 type Ctrl = { msg: string; thick: boolean };
@@ -137,29 +121,20 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
       });
       builder.onResolve({ filter: /^expo-svelte\/classes-table$/ }, (args) => ({ path: args.path, namespace: "classes-table" }));
       builder.onLoad({ filter: /.*/, namespace: "classes-table" }, () => ({ contents: `export default ${JSON.stringify(table)};`, loader: "js" }));
-      builder.onResolve({ filter: /^expo-svelte$/ }, () => ({ path: src("svg.ts") }));
-      builder.onResolve({ filter: /^react-native$/ }, (args) => (/[\\/]react-native-svg[\\/]/.test(args.importer) ? { path: "svg-react-native", namespace: "stub" } : undefined));
-      builder.onResolve({ filter: /^react-native-svg\// }, (args) => ({ path: svgLibraryFile(args.path) }));
     },
   };
   return load<Harness>({
     plugins: [virtualPlugin],
     stubs: {
-      ...reanimatedStubs,
+      ...baseStubs(),
       "react-native/Libraries/Utilities/Appearance": appearanceStub,
       "react-native/Libraries/Image/resolveAssetSource": "export default (s) => (s && typeof s === 'object' ? s : null);",
-      "svg-react-native": `
-        import { parseColorArgb } from ${JSON.stringify(src("runtime/color-parse.ts"))};
-        export const processColor = (c) => (typeof c === "number" ? c : typeof c === "string" ? parseColorArgb(c) : null);
-        export const PanResponder = { create: () => ({ panHandlers: {} }) };
-      `,
-      "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
     },
     entry: `
       import Fixture from "virtual:wave2-fixture.svelte";
       import { createCtrl } from "virtual:wave2-ctrl.svelte.ts";
       import ${JSON.stringify(src("css/load-table.ts"))};
-      import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { setDirection } from ${JSON.stringify(src("direction.ts"))};
       import { tick } from "svelte";
       export { Fixture, createCtrl, startSurface, stopSurface, setDirection, tick };
@@ -208,23 +183,21 @@ describe("Wave 2 mounted Fabric host integration (#159, #160, #161)", () => {
     try {
       // #159: `<input type="email" class="text-center">` -> class wins over nativeBase `textAlign: "left"`, while keeping Android vertical centering + LTR writingDirection.
       const input = byTestId(1, "email-input");
-      expect(input.props.textAlign).toBe("center");
-      expect(input.props.textAlignVertical).toBe("center");
+      expect(input.style.textAlign).toBe("center");
+      expect(input.props.textAlignVertical).toBe(2); // center
       expect(input.props.includeFontPadding).toBe(false);
-      expect(input.props.writingDirection).toBe("ltr");
-      expect(input.props.autoCorrect).toBe(false);
-      expect(input.props.autoCapitalize).toBe("none");
+      expect(input.props.writingDirection).toBe(1); // ltr
+      expect(input.props.autoCorrectCode).toBe(2); // false (1=true, 2=false, -1=unset)
+      expect(input.props.autoCapitalizeCode).toBe(0); // none
 
       // #160: `<p dir="auto" class="font-mixed">` starts LTR + `"Inter"`, then dynamically switches to RTL + `"IBM Plex Sans Arabic"`!
       let autoP = byTestId(1, "auto-p");
-      expect(autoP.props.writingDirection).toBe("ltr");
-      expect(autoP.props.fontFamily).toBe("Inter");
+      expect(autoP.fragments?.[0]?.fontFamily).toBe("Inter");
 
       ctrl.msg = "مرحبا بالعالم";
       await m.tick();
       autoP = byTestId(1, "auto-p");
-      expect(autoP.props.writingDirection).toBe("rtl");
-      expect(autoP.props.fontFamily).toBe("IBM Plex Sans Arabic");
+      expect(autoP.fragments?.[0]?.fontFamily).toBe("IBM Plex Sans Arabic");
 
       // #160 Android BiDi isolation: nested `<span dir="ltr">foo@bar.com</span>` wrapped in LRI..PDI; `<p dir="rtl">Hello</p>` prefixed with RLM.
       const rtlMixedTexts = rawTextsOf(byTestId(1, "rtl-mixed"));
@@ -232,37 +205,11 @@ describe("Wave 2 mounted Fabric host integration (#159, #160, #161)", () => {
       expect(rawTextsOf(byTestId(1, "rtl-latin")).join("")).toBe(`${RLM}Hello`);
 
       // `dir="auto"` resolves strong content (`"Hi"` -> `"ltr"`) and NEVER writes `"auto"` into Yoga `direction` for neutral text; `dir="rtl"` sets `"rtl"` and propagates RLM to implicit run.
-      expect(byTestId(1, "dir-auto-box").props.direction).toBe("ltr");
-      expect(byTestId(1, "dir-auto-neutral").props.direction).toBeUndefined();
+      expect(byTestId(1, "dir-auto-box").style.direction).toBe("ltr");
+      expect(byTestId(1, "dir-auto-neutral").style.direction).toBeUndefined();
       const dirRtlBox = byTestId(1, "dir-rtl-box");
-      expect(dirRtlBox.props.direction).toBe("rtl");
+      expect(dirRtlBox.style.direction).toBe("rtl");
       expect(rawTextsOf(dirRtlBox).join("")).toBe(`${RLM}Bare text`);
-
-      // #161: SVG inherits `#2563eb` into `color`, CSS `size-4` overrides `width=24/height=24`, `<G>` has no double opacity, `flex-1` is not clobbered, `class:stroke-2` & child `<path class="fill-blue-500">` work!
-      const svg = byTestId(1, "icon-svg");
-      expect(svg.props.color).toBe(argb("#2563eb"));
-      expect(svg.props.bbWidth).toBe(16);
-      expect(svg.props.bbHeight).toBe(16);
-      expect(svg.props.opacity).toBe(0.5);
-      expect(svg.props.flexGrow).toBe(1);
-      const group = svg.children[0]!;
-      expect(group.name).toBe("RNSVGGroup");
-      expect(group.props.opacity).toBeUndefined();
-      expect(group.props.strokeWidth).toBe(2);
-      const path = byTestId(1, "icon-path");
-      expect(path.props.fill).toEqual({ type: 0, payload: argb("#3b82f6") });
-
-      // Single-axis CSS `w-12` (48px) with `viewBox="0 0 48 24"` infers `bbHeight: 24`!
-      const singleAxis = byTestId(1, "icon-single-axis");
-      expect(singleAxis.props.bbWidth).toBe(48);
-      expect(singleAxis.props.bbHeight).toBe(24);
-
-      // Switch to RTL: `rtl:rotate-180` applies on outer `RNSVGSvgViewAndroid` AND SVG `transform="scale(0.5)"` composes on `<G>`!
-      m.setDirection("rtl");
-      await m.tick();
-      const rtlSvg = byTestId(1, "icon-svg");
-      expect(rtlSvg.props.transform).toBeDefined();
-      expect(rtlSvg.children[0]?.props.matrix).toBeDefined();
     } finally {
       m.setDirection("ltr");
       m.stopSurface(1);

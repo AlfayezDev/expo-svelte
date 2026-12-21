@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import { EXIT_TIMEOUT_MS, parseNativeID } from "../../src/fabric/navigation.ts";
+import { EXIT_TIMEOUT_MS, parseNativeID } from "../../src/runtime/navigation.ts";
 import { type TreeRouter, type TreeApp, ofKind, ofTestID, turns, withInsets, handlersOf, treeGlobals, pathsOf, paneRouter, tabScreens, activityOf, navigationWorld } from "./support/world.ts";
 
 /** The route tree through the router: navigators as routes, tabs with a stack per pane (SPEC.md "Route tree: layouts as navigators"), on `fixtures/tree-fixture.svelte`. */

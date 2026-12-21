@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import type { Plugin } from "esbuild";
-import { dispatchCommand } from "../../src/fabric/renderer-stub.ts";
+import { dispatchCommand } from "../../src/runtime/renderer-stub.ts";
 import { type FakeNode, type Module, all, emit, host, load, settle } from "../support/html-harness.ts";
 import { type Platform, reactNativeSources } from "../support/rn-reference.ts";
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";

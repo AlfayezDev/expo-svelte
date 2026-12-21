@@ -8,7 +8,6 @@ import { appearanceStub, bundle, evaluate, src, tests } from "../support/bundle.
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";
 import { type FakeNode, createHost, flatten } from "../support/host.ts";
 import { random } from "../support/random.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 /**
  * Mounted Fabric host + stateless `EvalSpec` bisimulation DST suite for the CSS compiler & reactive runtime:
@@ -144,8 +143,6 @@ type CtrlState = {
 type MountedModule = {
   startSurface: (rootTag: number, app: unknown, props: Record<string, unknown>) => unknown;
   stopSurface: (rootTag: number) => void;
-  plainStyle: (style: unknown) => boolean;
-  mayAnimate: (attributes: Record<string, unknown>) => boolean;
   tick: () => Promise<void>;
   Fixture: unknown;
   __setColorScheme: (scheme: "light" | "dark") => void;
@@ -170,27 +167,18 @@ async function loadHarness(platform: "android" | "ios" = "android", viewConfigs:
   const table = await getCompiledTable();
   const binding = createHost();
   const stubs: Record<string, string> = {
-    ...reanimatedStubs,
-    "react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload":
-      "export const create = (props) => ({ ...props }); export const diff = (prev, next) => { const out = {}; let changed = false; for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) { if (prev[k] !== next[k]) { out[k] = k in next ? next[k] : null; changed = true; } } return changed ? out : null; };",
-    "react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry":
-      "export const register = (name) => name; export const get = (name) => ({ uiViewClassName: name, validAttributes: {}, bubblingEventTypes: {}, directEventTypes: {} });",
     "react-native/Libraries/Utilities/Platform": `export default { OS: ${JSON.stringify(platform)}, Version: 34 };`,
     "react-native/Libraries/Utilities/BackHandler": "export default { addEventListener: () => ({ remove() {} }) };",
     "react-native/Libraries/Linking/Linking": "export default { addEventListener: () => ({ remove() {} }), getInitialURL: () => Promise.resolve(null), openURL: () => Promise.resolve() };",
     "react-native/Libraries/Image/resolveAssetSource": "export default (source) => source ?? null;",
     "react-native/Libraries/Components/Keyboard/Keyboard": "export default { isVisible: () => false, dismiss() {} };",
     "react-native/Libraries/Components/TextInput/TextInputState": "export default { focusInput() {}, blurInput() {}, currentlyFocusedInput: () => null };",
-    "react-native/Libraries/NativeComponent/ViewConfig": "export const createViewConfig = (partial) => partial;",
-    "react-native/Libraries/Components/View/ViewNativeComponent": "export {};",
-    "react-native/Libraries/Text/TextNativeComponent": "export {};",
-    "react-native/Libraries/Components/ScrollView/ScrollViewNativeComponent": "export {};",
     "react-native/Libraries/Utilities/Appearance": appearanceStub,
     "react-native/Libraries/ReactNative/I18nManager":
       "let rtl = false; const subs = new Set(); export default { get isRTL() { return rtl; }, getConstants: () => ({ isRTL: rtl }), __refresh() {}, subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }, __subCount: () => subs.size };",
     "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, roundToNearestPixel: (v) => Math.round(v * 2) / 2 };",
     "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800 }), addEventListener: () => ({ remove() {} }) };",
-    "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
+    "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => name === 'SvelteEngine' ? (globalThis.__svelteDirectTestEngine ?? null) : null;",
     "react-native": "export const AppRegistry = { registerRunnable() {} };",
     "expo-svelte": "export const Text = null; export const View = null;",
   };
@@ -230,13 +218,13 @@ async function loadHarness(platform: "android" | "ios" = "android", viewConfigs:
       import Fixture from "virtual:dst-fixture.svelte";
       import { createCtrl } from "virtual:ctrl.svelte.ts";
       import "../src/css/load-table.ts";
-      import { startSurface, stopSurface, plainStyle, mayAnimate } from "../src/fabric/host.ts";
+      import { startSurface, stopSurface } from "../src/runtime/host.ts";
       import { setClassTable, resolveClasses } from "../src/css/runtime.ts";
       import { setDirection } from "../src/direction.ts";
       import I18nManager from "react-native/Libraries/ReactNative/I18nManager";
       import { __setColorScheme } from "react-native/Libraries/Utilities/Appearance";
       import { tick } from "svelte";
-      export { startSurface, stopSurface, plainStyle, mayAnimate, tick, Fixture, createCtrl, setClassTable, resolveClasses, setDirection, __setColorScheme };
+      export { startSurface, stopSurface, tick, Fixture, createCtrl, setClassTable, resolveClasses, setDirection, __setColorScheme };
       export const __directionSubscribers = () => I18nManager.__subCount();
       export const __dirResolveCount = () => globalThis.__dstDirCount ?? 0;
       export const __plainResolveCount = () => globalThis.__dstPlainCount ?? 0;
@@ -334,11 +322,9 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
 
   test("interactive class styles never trigger mayAnimate/plainStyle, preserve inline style & !important precedence, and clear on abandon/disable", async () => {
     const { mod, binding, settle } = await loadHarness("android", "pass-through");
-    // Fast-path isolation check on the real runtime output + host helpers (no enumerable internal key at all).
+    // Fast-path isolation check on the real runtime output (no enumerable internal key at all).
     const interactiveSample = mod.resolveClasses("opacity-100 active:opacity-70") as Record<string, unknown>;
     expect("nativeStateStyles" in interactiveSample).toBe(false);
-    expect(mod.plainStyle(interactiveSample)).toBe(true);
-    expect(mod.mayAnimate({ style: interactiveSample })).toBe(false);
     const ctrl = mod.createCtrl(defaultCtrl());
     const rootTag = 902;
     mod.startSurface(rootTag, mod.Fixture, { ctrl });
@@ -354,54 +340,54 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
 
     // Button idle: base opacity 1, shadow-md present, nativeStateStyles stripped before payload.
     const btn0 = flatStyle(byID("btn").props.style);
-    expect(btn0.opacity).toBe(1);
-    expect(typeof btn0.boxShadow).toBe("string");
+    expect(btn0.opacity).toBeCloseTo(1, 5);
+    expect(Array.isArray(btn0.boxShadow) && btn0.boxShadow.length > 0).toBe(true);
     expect(btn0.nativeStateStyles).toBeUndefined();
 
     // Press down -> active:opacity-70 activates.
     send(byID("btn").target, "topTouchStart", 10, 10);
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(0.7);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(0.7, 5);
 
     // Inline style ALWAYS beats class :active (CSS cascade law).
     ctrl.btnInline = { opacity: 0.95 };
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(0.95);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(0.95, 5);
     ctrl.btnInline = undefined;
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(0.7);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(0.7, 5);
 
     // Disabling mid-press activates disabled:opacity-40, removes boxShadow via disabled:shadow-none, and clears pressed.
     ctrl.btnDisabled = true;
     await settle();
     const disabledStyle = flatStyle(byID("btn").props.style);
-    expect(disabledStyle.opacity).toBe(0.4);
+    expect(disabledStyle.opacity).toBeCloseTo(0.4, 5);
     expect(disabledStyle.boxShadow).toBeUndefined();
 
     // Re-enabling stays idle (pressed was cleared when disabled, not stuck at 0.7).
     ctrl.btnDisabled = false;
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(1);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(1, 5);
 
     // Touch cancel clears active state cleanly.
     send(byID("btn").target, "topTouchStart", 10, 10);
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(0.7);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(0.7, 5);
     send(byID("btn").target, "topTouchCancel", 10, 10);
     await settle();
-    expect(flatStyle(byID("btn").props.style).opacity).toBe(1);
+    expect(flatStyle(byID("btn").props.style).opacity).toBeCloseTo(1, 5);
 
     // `!important` class (`!opacity-90`) beats non-`!important` `focus:opacity-50` inside the same class list.
     ctrl.inpClass = "focus:opacity-50 !opacity-90";
     await settle();
     binding.emit(byID("inp").target, "topFocus", {});
     await settle();
-    expect(flatStyle(byID("inp").props.style).opacity).toBe(0.9);
+    expect(flatStyle(byID("inp").props.style).opacity).toBeCloseTo(0.9, 5);
   });
 
-  test("input focus, disabled vs readonly, and placeholderTextColor work on real Android and iOS view configs", async () => {
+  test("input focus, disabled vs readonly, and placeholderTextColor work on Direct Engine (Android & iOS)", async () => {
     for (const platform of ["android", "ios"] as const) {
-      const { mod, binding, settle, table } = await loadHarness(platform, "real");
+      const { mod, binding, settle, table } = await loadHarness(platform, "pass-through");
       const ctrl = mod.createCtrl(defaultCtrl());
       const rootTag = platform === "android" ? 903 : 904;
       mod.startSurface(rootTag, mod.Fixture, { ctrl });
@@ -415,42 +401,42 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
       expect(typeof expectedDarkPh).toBe("string");
       expect(expectedLightPh).not.toBe(expectedDarkPh);
 
-      // `placeholderTextColor` is encoded as a platform color (number from processColor) and changes on dark mode.
+      // `placeholderTextColor` is encoded over the Direct wire and updates on dark mode.
       const lightPhColor = byID("inp").props.placeholderTextColor;
-      expect(typeof lightPhColor).toBe("number");
-      const lightBorder = byID("inp").props.borderTopColor;
+      expect(typeof lightPhColor).toBe("string");
+      const lightBorder = byID("inp").style.borderTopColor;
 
       // Focus applies `focus:border-focus-border`.
       binding.emit(byID("inp").target, "topFocus", {});
       await settle();
-      const focusBorder = byID("inp").props.borderTopColor;
+      const focusBorder = byID("inp").style.borderTopColor;
       expect(focusBorder).not.toBe(lightBorder);
 
       // `readonly` MUST NOT trigger `disabled:opacity-40`!
       ctrl.inpReadOnly = true;
       await settle();
-      expect(byID("inp").props.opacity).toBeUndefined();
-      expect(byID("inp").props.borderTopColor).toBe(focusBorder);
+      expect(byID("inp").style.opacity).toBeUndefined();
+      expect(byID("inp").style.borderTopColor).toBe(focusBorder);
 
       // `disabled` activates `disabled:opacity-40` and overrides `focus:`.
       ctrl.inpReadOnly = false;
       ctrl.inpDisabled = true;
       await settle();
-      expect(byID("inp").props.opacity).toBe(0.4);
-      expect(byID("inp").props.borderTopColor).toBe(lightBorder);
+      expect(byID("inp").style.opacity).toBeCloseTo(0.4, 5);
+      expect(byID("inp").style.borderTopColor).toBe(lightBorder);
 
-      // Dark mode updates `placeholderTextColor` on the real native payload.
+      // Dark mode updates `placeholderTextColor` on the wire.
       ctrl.inpDisabled = false;
       mod.__setColorScheme("dark");
       await settle();
       const darkPhColor = byID("inp").props.placeholderTextColor;
-      expect(typeof darkPhColor).toBe("number");
+      expect(typeof darkPhColor).toBe("string");
       expect(darkPhColor).not.toBe(lightPhColor);
 
-      // Removing `placeholder:text-placeholder` emits explicit Fabric `null` reset via `diffPayload`.
+      // Removing `placeholder:text-placeholder` clears `placeholderTextColor` cleanly.
       ctrl.inpClass = "border-border";
       await settle();
-      expect(byID("inp").props.placeholderTextColor).toBeNull();
+      expect(byID("inp").props.placeholderTextColor).toBeUndefined();
 
       mod.stopSurface(rootTag);
       cleanup = undefined;
@@ -492,12 +478,12 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
     expect(bareText().props.numberOfLines).toBe(2);
     expect(byID("wrappedSpan").props.numberOfLines).toBe(2);
 
-    // Override with `line-clamp-2 line-clamp-none` -> emits explicit Fabric `null` reset cleanly.
+    // Override with `line-clamp-2 line-clamp-none` -> clears clamp back to undefined cleanly.
     ctrl.clampClass = "line-clamp-2 line-clamp-none";
     await settle();
-    expect(byID("para").props.numberOfLines).toBeNull();
-    expect(bareText().props.numberOfLines).toBeNull();
-    expect(byID("wrappedSpan").props.numberOfLines).toBeNull();
+    expect(byID("para").props.numberOfLines).toBeUndefined();
+    expect(bareText().props.numberOfLines).toBeUndefined();
+    expect(byID("wrappedSpan").props.numberOfLines).toBeUndefined();
   });
 });
 
@@ -580,14 +566,14 @@ describe("seeded adversarial DST bisimulation (EvalSpec vs live Fabric host) wit
     jest.useFakeTimers();
     const { mod, binding, settle, table } = await loadHarness("android", "pass-through");
     const tokens = {
-      primaryLight: table.classes["bg-primary"]!.find((r) => r.when?.scheme === "light")!.style.backgroundColor as string,
-      primaryDark: table.classes["bg-primary"]!.find((r) => r.when?.scheme === "dark")!.style.backgroundColor as string,
-      placeholderLight: table.classes["placeholder:text-placeholder"]!.find((r) => r.when?.scheme === "light")!.style.placeholderTextColor as string,
-      placeholderDark: table.classes["placeholder:text-placeholder"]!.find((r) => r.when?.scheme === "dark")!.style.placeholderTextColor as string,
-      borderLight: table.classes["border-border"]!.find((r) => r.when?.scheme === "light")!.style.borderTopColor as string,
-      borderDark: table.classes["border-border"]!.find((r) => r.when?.scheme === "dark")!.style.borderTopColor as string,
-      focusLight: table.classes["focus:border-focus-border"]!.find((r) => r.when?.scheme === "light")!.style.borderTopColor as string,
-      focusDark: table.classes["focus:border-focus-border"]!.find((r) => r.when?.scheme === "dark")!.style.borderTopColor as string,
+      primaryLight: (table.classes["bg-primary"]!.find((r) => r.when?.scheme === "light")!.style.backgroundColor as string).toLowerCase(),
+      primaryDark: (table.classes["bg-primary"]!.find((r) => r.when?.scheme === "dark")!.style.backgroundColor as string).toLowerCase(),
+      placeholderLight: (table.classes["placeholder:text-placeholder"]!.find((r) => r.when?.scheme === "light")!.style.placeholderTextColor as string).toLowerCase(),
+      placeholderDark: (table.classes["placeholder:text-placeholder"]!.find((r) => r.when?.scheme === "dark")!.style.placeholderTextColor as string).toLowerCase(),
+      borderLight: (table.classes["border-border"]!.find((r) => r.when?.scheme === "light")!.style.borderTopColor as string).toLowerCase(),
+      borderDark: (table.classes["border-border"]!.find((r) => r.when?.scheme === "dark")!.style.borderTopColor as string).toLowerCase(),
+      focusLight: (table.classes["focus:border-focus-border"]!.find((r) => r.when?.scheme === "light")!.style.borderTopColor as string).toLowerCase(),
+      focusDark: (table.classes["focus:border-focus-border"]!.find((r) => r.when?.scheme === "dark")!.style.borderTopColor as string).toLowerCase(),
     };
 
     const ledger = new Set<string>();
@@ -650,17 +636,18 @@ describe("seeded adversarial DST bisimulation (EvalSpec vs live Fabric host) wit
         // Invariant: internal `nativeStateStyles` must NEVER leak into committed props.
         expect(btnStyle.nativeStateStyles).toBeUndefined();
         expect(inpStyle.nativeStateStyles).toBeUndefined();
-        // In Fabric, `undefined` (never set) and `null` (reset by `diffPayload`) both mean unset.
         const unset = <T,>(v: T | null | undefined): T | undefined => (v === null ? undefined : v);
+        const f32 = (v: unknown): number | undefined =>
+          typeof v === "number" ? Math.round(v * 10_000) / 10_000 : undefined;
         return {
           dirPaddingStart: unset(dirStyle.paddingStart as number | null | undefined),
           dirPaddingEnd: unset(dirStyle.paddingEnd as number | null | undefined),
-          btnOpacity: btnStyle.opacity as number,
-          btnHasShadow: typeof btnStyle.boxShadow === "string",
-          btnBg: btnStyle.backgroundColor as string,
-          inpOpacity: unset(inpStyle.opacity as number | null | undefined),
-          inpBorderTop: inpStyle.borderTopColor as string,
-          inpPlaceholder: unset(inpNode.props.placeholderTextColor as string | null | undefined),
+          btnOpacity: f32(btnStyle.opacity) ?? 1,
+          btnHasShadow: Array.isArray(btnStyle.boxShadow) && btnStyle.boxShadow.length > 0,
+          btnBg: (btnStyle.backgroundColor as string | undefined)?.toLowerCase() as string,
+          inpOpacity: f32(unset(inpStyle.opacity as number | null | undefined)),
+          inpBorderTop: (inpStyle.borderTopColor as string | undefined)?.toLowerCase() as string,
+          inpPlaceholder: (unset(inpNode.props.placeholderTextColor as string | null | undefined))?.toLowerCase(),
           paraLines: unset(byID("para").props.numberOfLines as number | null | undefined),
           bareLines: unset(bareNode.props.numberOfLines as number | null | undefined),
           wrappedLines: unset(byID("wrappedSpan").props.numberOfLines as number | null | undefined),

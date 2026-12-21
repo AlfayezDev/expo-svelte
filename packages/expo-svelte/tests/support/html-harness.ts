@@ -2,17 +2,16 @@
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Plugin } from "esbuild";
-import { reanimatedStubs } from "./reanimated-stubs.ts";
 import { appearanceStub, bundle, evaluate, src, tests } from "./bundle.ts";
-import { type FakeNode, createHost, flatten } from "./host.ts";
+import { type FakeNode, createDirectTestHost, flatten } from "./direct-host.ts";
 
 /**
- * The harness of the tests of HTML elements (`components/html-elements.test.ts`, `components/html-differential.test.ts`): a page is lowered as the Metro transformer lowers a file of an app (`lowerPrimitives` with
- * `html`, for the files `lowersHtml` names), compiled with the options of the library, bundled with the host, and mounted on a fake Fabric binding, so what a test reads is the tree and the
- * props the platform would be given, and an event goes through the host's own path.
+ * The harness of the tests of HTML elements (`components/html-elements.test.ts`, `components/html-differential.test.ts`):
+ * a page is lowered as the native transformer lowers it (`lowerPrimitives` with `html`), compiled, bundled with the
+ * Direct Engine runtime host, and mounted on the in-memory `DirectTestHost`.
  */
 export type { FakeNode };
-const binding = createHost();
+const binding = createDirectTestHost();
 /** What the last mounts left: the committed children of each surface, and what the lowering warned about while the last fixture was built. */
 export const host = {
   get roots(): Record<number, FakeNode[]> { return binding.roots; },
@@ -20,13 +19,12 @@ export const host = {
   warnings: [] as string[],
   /** What the host asked of the binding (`dispatchCommand <tag> <name> <args>`, ...), since the binding was made. */
   get calls(): string[] { return binding.calls; },
+  reset() { binding.reset(); },
 };
 export const fake = binding.fake;
+export const jsi = binding.jsi;
 
 const stubs: Record<string, string> = {
-  ...reanimatedStubs,
-  "react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload": "export const create = (props) => ({ ...props }); export const diff = (prev, next) => { const out = {}; let changed = false; for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) { if (prev[k] !== next[k]) { out[k] = k in next ? next[k] : null; changed = true; } } return changed ? out : null; };",
-  "react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry": "export const register = (name) => name; export const get = (name) => ({ uiViewClassName: name, validAttributes: {}, bubblingEventTypes: { topChange: { phasedRegistrationNames: { bubbled: 'onChange', captured: 'onChangeCapture' } } }, directEventTypes: { topLayout: { registrationName: 'onLayout' }, topScroll: { registrationName: 'onScroll' } } });",
   "react-native/Libraries/Utilities/Platform": "export default { get OS() { return globalThis.__htmlOS ?? 'android'; }, Version: 34 };",
   "react-native/Libraries/Utilities/BackHandler": "export default { addEventListener: () => ({ remove() {} }) };",
   "react-native/Libraries/Linking/Linking": "export default { addEventListener: () => ({ remove() {} }), getInitialURL: () => Promise.resolve(null), openURL: (url) => { (globalThis.__opened ??= []).push(url); return Promise.resolve(); } };",
@@ -36,11 +34,11 @@ const stubs: Record<string, string> = {
   "react-native/Libraries/Components/View/ViewNativeComponent": "export {};",
   "react-native/Libraries/Text/TextNativeComponent": "export {};",
   "react-native/Libraries/Components/ScrollView/ScrollViewNativeComponent": "export {};",
-  "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
+  "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => ((name === 'SvelteEngine' || name === 'SvelteDirect') && globalThis.__svelteDirectTestEngine ? globalThis.__svelteDirectTestEngine : null);",
   "react-native": "export const AppRegistry = { registerRunnable() {} };",
   "react-native/Libraries/Utilities/Appearance": appearanceStub,
-  "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
-  "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800 }), addEventListener: () => ({ remove() {} }) };",
+  "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, getFontScale: () => 1, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
+  "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };",
   // The `Text` and `View` a fixture imports are lowered to `<native-text>` and `<native-view>`, and the import is then unused.
   "expo-svelte": "export const Text = null; export const View = null;",
 };
@@ -102,23 +100,23 @@ export async function load(fixture = resolve(tests, "components/fixtures/html-ro
   const built = await bundle({
     entry: `import Fixture from ${JSON.stringify(isAbsolute(fixture) ? fixture : `./${fixture}`)};
         import '../src/css/load-table.ts';
-        import { startSurface, stopSurface } from '../src/fabric/host.ts';
+        import { startSurface, stopSurface, fabricStats } from '../src/runtime/host.ts';
         import { tick } from 'svelte';
         import { __setColorScheme } from 'react-native/Libraries/Utilities/Appearance';
-        export { startSurface, stopSurface, tick, Fixture, __setColorScheme };`,
-    stubs, viewConfigs: "pass-through", converters: false, lower: { html: true }, plugins: [...plugins, aliases], cacheKey: ["html-harness", ...plugins.map((plugin) => plugin.name)].join(" "),
+        export { startSurface, stopSurface, fabricStats, tick, Fixture, __setColorScheme };`,
+    stubs, converters: false, lower: { html: true }, plugins: [...plugins, aliases], cacheKey: ["html-harness", ...plugins.map((plugin) => plugin.name)].join(" "),
     esbuild: { mainFields: [], nodePaths: [nodeModules] },
   });
   host.warnings = [...built.warnings];
-  // The bundled host reads the binding when the bundle is evaluated; another file's fake may have been put in its place since the last load.
+  binding.reset();
   binding.install();
-  return evaluate<{ startSurface: (rootTag: number, app: unknown, props: Record<string, unknown>) => Record<string, unknown>; stopSurface: (rootTag: number) => void; tick: () => Promise<void>; Fixture: unknown; __setColorScheme: (scheme: "light" | "dark") => void }>(built.code);
+  return evaluate<{ startSurface: (rootTag: number, app: unknown, props: Record<string, unknown>) => Record<string, unknown>; stopSurface: (rootTag: number) => void; fabricStats: () => { waiting: number }; tick: () => Promise<void>; Fixture: unknown; __setColorScheme: (scheme: "light" | "dark") => void }>(built.code);
 }
 
 export type Module = Awaited<ReturnType<typeof load>>;
 export const settle = async (m: Module) => { for (let turn = 0; turn < 4; turn++) { await m.tick(); await Promise.resolve(); await Promise.resolve(); } };
 export const all = flatten;
-export const emit = (target: unknown, type: string, event: object) => (binding.handler as (t: unknown, type: string, e: object) => void)(target, type, event);
+export const emit = (target: unknown, type: string, event: Record<string, unknown>) => binding.emit(target, type, event);
 export const flat = (style: unknown): Record<string, unknown> => (Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : ((style as Record<string, unknown>) ?? {}));
 /** What a node draws: the text it holds, with the text of nested spans in their places. */
 export const textOf = (node: FakeNode): string => node.children.map((child) => (child.name === "RCTRawText" ? String(child.props.text) : textOf(child))).join("");

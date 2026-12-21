@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseNativeID } from "../../src/fabric/navigation.ts";
+import { parseNativeID } from "../../src/runtime/navigation.ts";
 import { type FakeNode, find, ofKind, ofTestID, withInsets, onPlatform, settle, flat, navigationWorld } from "./support/world.ts";
 
 /** `Screen` through the Fabric host: the tags reach the engine as RCTView nodes carrying the encoded nativeID (SPEC.md "Screen API contract"). */
@@ -11,12 +11,12 @@ test("native-stack and native-screen mount as RCTView nodes the engine recognise
   const stack = host.roots[21][0];
   expect(stack.name).toBe("RCTView");
   expect(stack.props.nativeID).toBe("svelte:stack");
-  expect(stack.props.style).toEqual([{ flex: 1 }, { flex: 1 }]);
+  expect(flat(stack.props.style)).toEqual({ flex: 1 });
   expect(stack.children).toHaveLength(1);
   const [first] = stack.children;
   expect(first.name).toBe("RCTView");
   expect(first.props.nativeID).toBe("svelte:screen;a=2;p=push;g=1;s=default;b=1");
-  expect(first.props.style).toEqual([{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }, { backgroundColor: "white" }]);
+  expect(flat(first.props.style)).toEqual({ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "#ffffff" });
 
   app.push(2);
   app.push(3);
@@ -40,7 +40,6 @@ test("topDismissed on a screen reaches its onDismissed handler", async () => {
   app.push(2);
   await settle(m);
   const [first, second] = host.roots[22][0].children;
-  expect(first.props.onDismissed).toBe(true);
   host.emit(second.target, "topDismissed", { dismissCount: 1 });
   host.emit(first.target, "topDismissed", {});
   expect(app.dismissedLog()).toEqual([2, 1]);
@@ -85,7 +84,7 @@ test("a Screen with no stack above it is a one-entry stack: native-stack > nativ
   await settle(m);
   const [top] = host.roots[42];
   expect(parseNativeID(String(top.props.nativeID))?.kind).toBe("stack");
-  expect(top.props.style).toEqual([{ flex: 1 }, { flex: 1 }]);
+  expect(flat(top.props.style)).toEqual({ flex: 1 });
   expect(top.children.map((child) => parseNativeID(String(child.props.nativeID))?.kind)).toEqual(["screen"]);
   expect(top.children[0].props.nativeID).toBe("svelte:screen;a=2;p=push;g=1;s=default;b=1");
   expect(ofKind(host.roots[42], "stack")).toHaveLength(1);
@@ -222,11 +221,11 @@ test("presentation, sheet and system bar options reach the screen nativeID and s
   await flush();
   expect(screen().props.nativeID).toBe("svelte:screen;a=2;p=sheet;g=1;s=default;b=1;dt=0.4,1;di=1;gr=0");
   // A sheet is opaque: it has the system's background (Android's surface; `screen-background.test.ts`).
-  expect(flat(screen().props.style)).toEqual({ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: 776, height: 776, backgroundColor: "#FFFBFE" });
+  expect(flat(screen().props.style)).toEqual({ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: 776, height: 776, backgroundColor: "#fffbfe" });
   app.set({ presentation: "formSheet" });
   await flush();
   expect(screen().props.nativeID).toBe("svelte:screen;a=2;p=formSheet;g=1;s=default;b=1");
-  expect(flat(screen().props.style)).toEqual({ position: "absolute", top: 24, left: 0, right: 0, bottom: 0, backgroundColor: "#FFFBFE" });
+  expect(flat(screen().props.style)).toEqual({ position: "absolute", top: 24, left: 0, right: 0, bottom: 0, backgroundColor: "#fffbfe" });
   app.set({ presentation: "transparentModal", animation: "fade", gestureEnabled: false, nativeBackButtonDismissalEnabled: false, activityState: 1, statusBar: { style: "light", hidden: true }, navigationBar: { color: "#000", style: "light" } });
   await flush();
   expect(screen().props.nativeID).toBe("svelte:screen;a=1;p=transparentModal;g=0;s=fade;b=0;ss=l;sx=1;nc=000000ff;ns=l");
@@ -235,10 +234,6 @@ test("presentation, sheet and system bar options reach the screen nativeID and s
 test("screen events reach the handlers: appear, disappear, dismissed and detent changes carry their payloads", async () => {
   withInsets(24);
   const { app, screen, flush } = await mountScreen(49);
-  expect(screen().props.onAppear).toBe(true);
-  expect(screen().props.onDisappear).toBe(true);
-  expect(screen().props.onDismissed).toBe(true);
-  expect(screen().props.onDetentChange).toBe(true);
   host.emit(screen().target, "topAppear", {});
   host.emit(screen().target, "topDetentChange", { index: 1, fraction: 0.5 });
   host.emit(screen().target, "topDisappear", {});

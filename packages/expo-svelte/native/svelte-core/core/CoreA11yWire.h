@@ -65,6 +65,7 @@ struct Fields {
   std::vector<Action> actions;
   LiveRegion liveRegion = LiveRegion::None;
   Important important = Important::Auto;
+  bool viewIsModal = false;
   // Ordinal matching `A11yRules.kt` / `facebook::react::Role` (-1 = unset, 0 = alert, ...).
   int32_t roleOrdinal = -1;
 };
@@ -76,8 +77,8 @@ inline constexpr int32_t stateBits(const State &s) noexcept {
   return bits;
 }
 
-inline constexpr int32_t modeBits(LiveRegion live, Important important) noexcept {
-  return (static_cast<int32_t>(live) & 3) | ((static_cast<int32_t>(important) & 3) << 2);
+inline constexpr int32_t modeBits(LiveRegion live, Important important, bool viewIsModal = false) noexcept {
+  return (static_cast<int32_t>(live) & 3) | ((static_cast<int32_t>(important) & 3) << 2) | (viewIsModal ? (1 << 4) : 0);
 }
 
 template <class Out>
@@ -113,7 +114,7 @@ int32_t encode(Out &out, const Fields &f) {
     }
     ++records;
   }
-  const int32_t mode = modeBits(f.liveRegion, f.important);
+  const int32_t mode = modeBits(f.liveRegion, f.important, f.viewIsModal);
   if (mode != 0) {
     out.begin(kMode);
     out.putInt(mode);

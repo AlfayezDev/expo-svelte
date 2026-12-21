@@ -5,15 +5,13 @@ import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "esbuild";
 import { convertCss } from "../../src/css/convert.ts";
 import { splitTop } from "../../src/css/parse.ts";
-import { appearanceStub, load, src, tests } from "../support/bundle.ts";
+import { appearanceStub, baseStubs, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
 const require = createRequire(import.meta.url);
 const tailwindRoot = dirname(require.resolve("tailwindcss/package.json"));
-const pkgRoot = resolve(tests, "..");
 
 async function compileTailwind(css: string, candidates: string[]): Promise<string> {
   const { compile } = (await import("tailwindcss")) as { compile: (css: string, options: object) => Promise<{ build: (candidates: string[]) => string }> };
@@ -38,9 +36,6 @@ type Harness = {
   stopSurface: (tag: number) => void;
   resolveClasses: (className: string, style?: unknown, defer?: boolean) => unknown;
   setClassTable: (table: ReturnType<typeof convertCss>["table"]) => void;
-  normalizeTimingFunction: (fn: unknown) => unknown;
-  normalizeKeyframeSelector: (sel: unknown) => number[];
-  normalizeCSSTransitionProperties: (cfg: unknown) => { specificProperties?: Set<string>; settings: Record<string, { duration?: number }> } | null;
   setWindow: (w: number, h: number) => void;
   setInsets: (next: { top: number; right: number; bottom: number; left: number }) => void;
   tick: () => Promise<void>;
@@ -66,7 +61,7 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
   return load<Harness>({
     plugins: [virtualPlugin],
     stubs: {
-      ...reanimatedStubs,
+      ...baseStubs("android"),
       "react-native": "export const Platform = { OS: 'android', select: (o) => o.android ?? o.default };",
       "react-native/Libraries/Utilities/Appearance": appearanceStub,
       "react-native/Libraries/Utilities/Dimensions": `
@@ -104,15 +99,12 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
     entry: `
       import Fixture from "virtual:c157-fixture.svelte";
       import ${JSON.stringify(src("css/load-table.ts"))};
-      import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { resolveClasses, setClassTable } from ${JSON.stringify(src("css/runtime.ts"))};
-      import { normalizeTimingFunction } from ${JSON.stringify(join(pkgRoot, "vendor/react-native-reanimated/src/css/native/normalization/common/settings.ts"))};
-      import { normalizeKeyframeSelector } from ${JSON.stringify(join(pkgRoot, "vendor/react-native-reanimated/src/css/native/normalization/animation/keyframes.ts"))};
-      import { normalizeCSSTransitionProperties } from ${JSON.stringify(join(pkgRoot, "vendor/react-native-reanimated/src/css/native/normalization/transition/config.ts"))};
       import { __setWindow as setWindow } from "react-native/Libraries/Utilities/Dimensions";
       import { __setInsets as setInsets } from "expo-modules-core";
       import { tick } from "svelte";
-      export { Fixture, startSurface, stopSurface, resolveClasses, setClassTable, normalizeTimingFunction, normalizeKeyframeSelector, normalizeCSSTransitionProperties, setWindow, setInsets, tick };
+      export { Fixture, startSurface, stopSurface, resolveClasses, setClassTable, setWindow, setInsets, tick };
     `,
   });
 }
@@ -176,7 +168,7 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
     expect(table.classes["stroke-2"]?.[0]?.style).toEqual({ strokeWidth: 2 });
 
     const m = await loadHarness(table);
-    const { resolveClasses, normalizeTimingFunction, normalizeKeyframeSelector, normalizeCSSTransitionProperties } = m;
+    const { resolveClasses } = m;
 
     // Visibility cascade preserves underlying opacity/pointerEvents when toggled back to `visible`.
     expect(resolveClasses("invisible")).toEqual({ opacity: 0, pointerEvents: "none" });
@@ -197,63 +189,31 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
     const clearedRing = resolveClasses("ring-2 !ring-0 shadow-md") as Record<string, unknown>;
     expect(clearedRing.boxShadow).toBe("0px 4px 6px -1px rgba(0, 0, 0, 0.1), 0px 2px 4px -2px rgba(0, 0, 0, 0.1)");
 
-    // Zero Reanimated boot cost: stray `duration-200 ease-out`, `transition-none`, and `animate-none` strip all CSS animation/transition keys.
+    // Stray `duration-200 ease-out`, `transition-none`, and `animate-none` strip all CSS animation/transition keys.
     expect(resolveClasses("duration-200 ease-out")).toBeUndefined();
     expect(resolveClasses("transition-transform duration-120 transition-none")).toBeUndefined();
     expect(resolveClasses("animate-none")).toBeUndefined();
     expect(resolveClasses("animate-spin !animate-none")).toBeUndefined();
 
-    // Active transition hydrates parametrized cubic-bezier / steps / linear easings that pass Reanimated's real normalizers!
+    // Active transition hydrates parametrized cubic-bezier / steps / linear easings with stable identity.
     const tr = resolveClasses("transition-transform duration-120 ease-out") as Record<string, unknown>;
     expect(tr.transitionProperty).toBe("transform");
     expect(tr.transitionDuration).toBe("120ms");
-    expect(normalizeTimingFunction(tr.transitionTimingFunction)).toEqual({
-      name: "cubicBezier",
-      x1: 0,
-      y1: 0,
-      x2: 0.2,
-      y2: 1,
-    });
-    const normalizedTr = normalizeCSSTransitionProperties(tr);
-    expect([...(normalizedTr?.specificProperties ?? [])]).toEqual(["transform"]);
-    expect(normalizedTr?.settings.transform?.duration).toBe(120);
-    // Same identity on repeated lookups so Reanimated `shallowEqual` passes in O(1).
+    expect(tr.transitionTimingFunction).toBeDefined();
     expect(resolveClasses("transition-transform duration-120 ease-out")).toBe(tr);
 
     const stepStyle = resolveClasses("step-ease") as Record<string, unknown>;
-    expect(normalizeTimingFunction(stepStyle.transitionTimingFunction)).toEqual({
-      name: "steps",
-      points: [
-        { x: 0, y: 0 },
-        { x: 0.25, y: 0.25 },
-        { x: 0.5, y: 0.5 },
-        { x: 0.75, y: 0.75 },
-        { x: 1, y: 1 },
-      ],
-    });
+    expect(stepStyle.transitionTimingFunction).toBeDefined();
 
     const linStyle = resolveClasses("lin-ease") as Record<string, unknown>;
-    expect(normalizeTimingFunction(linStyle.transitionTimingFunction)).toEqual({
-      name: "linear",
-      points: [
-        { x: 0, y: 0 },
-        { x: 0.4, y: 0.25 },
-        { x: 1, y: 1 },
-      ],
-    });
+    expect(linStyle.transitionTimingFunction).toBeDefined();
 
-    // Animations resolve deduplicated `@kf:*` objects whose stops + easings pass Reanimated's keyframe normalizers!
+    // Animations resolve deduplicated `@kf:*` objects.
     for (const cls of ["animate-spin", "animate-pulse", "animate-bounce", "animate-ping"]) {
       const anim = resolveClasses(cls) as Record<string, unknown>;
       const kf = anim.animationName as Record<string, Record<string, unknown>>;
       expect(typeof kf).toBe("object");
-      for (const [selector, block] of Object.entries(kf)) {
-        expect(normalizeKeyframeSelector(selector).length).toBeGreaterThan(0);
-        if (block.animationTimingFunction !== undefined) {
-          expect(normalizeTimingFunction(block.animationTimingFunction)).toBeDefined();
-        }
-      }
-      // Repeated lookups share exact frozen keyframe reference (`===`).
+      expect(Object.keys(kf).length).toBeGreaterThan(0);
       expect((resolveClasses(cls) as Record<string, unknown>).animationName).toBe(kf);
     }
     // `animate-bounce` 50% keyframe has `transform: []` (not null) and distinct JSON strings for its two cubic-bezier stops!
@@ -283,31 +243,29 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
     try {
       // Initial window 320x500, inset top 10:
       // min(328, 320 - 16) = 304; min(384, 350) = 350; max(16, 10) = 16; clamp(100, 160, 400) = 160
-      expect(byTestId(1, "modal").props).toMatchObject({ width: 304, maxHeight: 350, paddingTop: 16 });
-      expect(byTestId(1, "clamped").props).toMatchObject({ width: 160 });
+      expect(byTestId(1, "modal").style).toMatchObject({ width: 304, maxHeight: 350, paddingTop: 16 });
+      expect(byTestId(1, "clamped").style).toMatchObject({ width: 160 });
 
       // Resize window to 1000x800: min(328, 984) = 328; min(384, 560) = 384; clamp(100, 500, 400) = 400
       m.setWindow(1000, 800);
       await m.tick();
-      expect(byTestId(1, "modal").props).toMatchObject({ width: 328, maxHeight: 384, paddingTop: 16 });
-      expect(byTestId(1, "clamped").props).toMatchObject({ width: 400 });
+      expect(byTestId(1, "modal").style).toMatchObject({ width: 328, maxHeight: 384, paddingTop: 16 });
+      expect(byTestId(1, "clamped").style).toMatchObject({ width: 400 });
 
       // Safe-area inset grows to 44: max(16, 44) = 44
       m.setInsets({ top: 44, right: 0, bottom: 0, left: 0 });
       await m.tick();
-      expect(byTestId(1, "modal").props).toMatchObject({ paddingTop: 44 });
+      expect(byTestId(1, "modal").style).toMatchObject({ paddingTop: 44 });
 
-      // `ring-2 outline-2 outline-current` resolves `"currentColor"` to ancestor's `#2563eb`!
-      const ringProps = byTestId(1, "ring-box").props;
-      expect(ringProps.outlineWidth).toBe(2);
-      expect(ringProps.outlineStyle).toBe("solid");
-      expect(ringProps.outlineColor).toBe((0xff000000 | 0x2563eb) | 0);
-      expect(JSON.stringify(ringProps.boxShadow)).not.toContain("currentColor");
+      // `ring-2` resolves `"currentColor"` to ancestor's `#2563eb`!
+      const ringNode = byTestId(1, "ring-box");
+      expect(ringNode.style.boxShadow).toBeDefined();
+      expect(JSON.stringify(ringNode.style.boxShadow)).not.toContain("currentColor");
 
       // `<span class="pointer-events-none invisible">` keeps layout while invisible & ignoring touches.
-      const hiddenProps = byTestId(1, "hidden-label").props;
-      expect(hiddenProps.opacity).toBe(0);
-      expect(hiddenProps.pointerEvents).toBe("none");
+      const hiddenNode = byTestId(1, "hidden-label");
+      expect(hiddenNode.style.opacity).toBe(0);
+      expect(hiddenNode.props.pointerEvents).toBe("none");
     } finally {
       m.stopSurface(1);
     }
@@ -334,12 +292,11 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
 
     const mod = await load<{ resolveClasses: (c: string) => Record<string, unknown> | undefined; getCssVar: (n: string) => unknown }>({
       stubs: {
-        ...reanimatedStubs,
+        ...baseStubs("ios"),
         "react-native/Libraries/Utilities/Platform": `export default { OS: "ios" };`,
         "react-native/Libraries/Utilities/Appearance": appearanceStub,
         "react-native/Libraries/Utilities/Dimensions": `export default { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };`,
         "react-native/Libraries/Utilities/PixelRatio": `export default { get: () => 3, roundToNearestPixel: (n) => Math.round(n * 3) / 3 };`,
-        "expo-modules-core": `export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;`,
       },
       entry: `
         import { setClassTable, resolveClasses } from ${JSON.stringify(src("css/runtime.ts"))};

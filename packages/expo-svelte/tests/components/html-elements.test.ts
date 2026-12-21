@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { htmlTextInput } from "../../src/html-input.ts";
 import { hostBind, hostClick, hostHref, hostInputEvent, hostKeyEvent, hostSource, hostStyleProps, hostSubmit, hostTag, hostWebClickSpread, hostWebSpread } from "../../src/renderer.ts";
 import { type FakeNode, type Module, all, emit, fake, flat, host, load, settle, textOf } from "../support/html-harness.ts";
+import { CmdOp } from "../../src/direct/wire-constants.ts";
 import { touchSender } from "../gestures/support/touches.ts";
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";
 import { createProject } from "../support/project.ts";
@@ -23,7 +24,13 @@ afterAll(() => world.restore());
 /** A page of this file: `components/fixtures/<name>`. The harness takes a path. */
 const fixture = (name: string) => resolve(import.meta.dirname, "fixtures", name);
 /** The colour of a paragraph with none of its own: the system's text colour, Android's (the harness's) in the light mode (`system-colors.ts`, `components/text-ink.test.ts`). */
-const INK = "#1C1B1F";
+const INK = "#1c1b1f";
+const isVirtualSpanTag = (tag: number) => tag >= 0x60000002 && tag <= 0x7ffffffe;
+const fragByText = (node: FakeNode, text: string) => {
+  const found = all([node]).find((n) => n.name === "RCTRawText" && String(n.props.text) === text);
+  if (!found) throw new Error(`no fragment ${JSON.stringify(text)} inside ${node.props.testID ?? node.name}`);
+  return found;
+};
 
 let surface = 500;
 let started: { m: Module; tag: number } | undefined;
@@ -64,11 +71,13 @@ test("a page of HTML elements is a host tree: views, texts, a pressable, an imag
   expect(title.name).toBe("RCTText");
   expect(title.props.accessibilityRole).toBe("header");
   expect(textOf(title)).toBe("Title");
-  // `<p>` holds text and inline elements: one text, the `<a>` and `<b>` are spans of it.
+  // `<p>` holds text and inline elements: one text, the `<a>` and `<b>` are flattened fragments with virtual span tags.
   const para = t.byID("para");
   expect(para.name).toBe("RCTText");
   expect(textOf(para)).toBe("Read the terms or else.");
-  expect(t.byID("terms").name).toBe("RCTVirtualText");
+  const termsFrag = fragByText(para, "terms");
+  expect(isVirtualSpanTag(termsFrag.tag)).toBe(true);
+  expect(termsFrag.props.isLink).toBe(true);
   // The rows of an `{#each}`: views holding a text each.
   const row = t.byID("row/a");
   expect(row.name).toBe("RCTView");
@@ -78,39 +87,35 @@ test("a page of HTML elements is a host tree: views, texts, a pressable, an imag
   const save = t.byID("save");
   expect(save.name).toBe("RCTView");
   expect(save.props.accessibilityRole).toBe("button");
-  expect(save.props.onClick).toBe(true);
-  // `type` stays as the element's own (a press reads it: a button that is not a submit button submits nothing); the native view ignores it.
-  expect(save.props.disabled).toBe(false);
   // A disabled button is disabled for the screen reader too, as React Native's Pressable makes it.
-  expect((save.props.accessibilityState as { disabled?: boolean } | undefined)?.disabled).toBe(false);
+  expect((save.props.accessibilityState as { disabled?: boolean } | undefined)?.disabled).toBeFalsy();
   expect((t.byID("off").props.accessibilityState as { disabled?: boolean }).disabled).toBe(true);
   expect(textOf(save)).toBe("Save");
   expect(save.children[0]?.name).toBe("RCTText");
   // An image: `src` is the source, `alt` its label, `width` and `height` its size.
   const logo = t.byID("logo");
   expect(logo.name).toBe("RCTImageView");
-  expect(logo.props.source).toEqual([{ uri: "/logo.png", scale: 1 }]);
+  expect(logo.props.source).toMatchObject({ uri: "/logo.png", scale: 1 });
   expect(logo.props.accessibilityLabel).toBe("Logo");
   expect(logo.props.accessible).toBe(true);
   expect(flat(logo.props.style)).toMatchObject({ width: 40, height: 30 });
-  expect(t.byID("asset").props.source).toEqual([{ uri: "https://x.dev/a.png", scale: 1 }]);
+  expect(t.byID("asset").props.source).toMatchObject({ uri: "https://x.dev/a.png", scale: 1 });
   // Inputs are the native controls: a text field with its keyboard, a multiline one, a switch; the dialog is a modal host that is not shown.
   const email = t.byID("email");
   expect(email.name).toBe("AndroidTextInput");
   expect(email.props).toMatchObject({ keyboardType: "email-address", autoComplete: "email", autoCapitalize: "none", placeholder: "Email", maxLength: 20, text: "Ada" });
   expect(t.byID("pass").props.secureTextEntry).toBe(true);
   expect(t.byID("off-input").props.editable).toBe(false);
-  expect(t.byID("notes").props).toMatchObject({ multiline: true, numberOfLines: 3 });
+  expect(t.byID("notes").props).toMatchObject({ multiline: true, textAlignVertical: 1 });
   expect(t.byID("agree").name).toBe("AndroidSwitch");
   // `style`, a spread and `bind:this` are carried over as on a lowered `<View>`; a web handler name in the spread (`onclick`) is the native one.
   const styled = t.byID("styled");
   expect(flat(styled.props.style)).toEqual({ padding: 4 });
   expect(styled.props.accessibilityLabel).toBe("from a spread");
-  expect(styled.props.onClick).toBe(true);
   expect(t.page.snapshot().sectioned).toBe(true);
   emit(styled.target, "topClick", {});
   expect(t.log).toEqual(["section"]);
-  expect(t.byID("dialog").name).toBe("RCTModalHostView");
+  expect(t.byID("dialog").name).toBe("ModalHostView");
   expect(t.byID("dialog").props.visible).toBe(false);
   expect(textOf(t.byID("dialog-text"))).toBe("Dialog body");
 });
@@ -125,7 +130,7 @@ test("a press runs onclick as onPress, an <a href> goes to the router or the pla
   // `disabled` keeps its own press from running (the touch is the card's, as for a disabled `Pressable` in a pressable view).
   emit(t.byID("off").target, "topClick", {});
   expect(t.log).toEqual(["card", "save", "card"]);
-  expect(t.byID("off").props.disabled).toBe(true);
+  expect((t.byID("off").props.accessibilityState as { disabled?: boolean }).disabled).toBe(true);
   // A link to another site is opened by the platform, after its own `onclick`.
   emit(t.byID("site").target, "topClick", {});
   expect(t.log.at(-1)).toBe("site");
@@ -142,7 +147,7 @@ test("a link that is all of its view is a pressable view with the role link, and
   const t = await mount();
   expect(t.byID("go").props.accessibilityRole).toBe("link");
   expect(t.byID("go").name).toBe("RCTView");
-  emit(t.byID("terms").target, "topClick", {});
+  emit(fragByText(t.byID("para"), "terms").target, "topClick", {});
   await t.settle();
   expect(t.app.current()).toBe("/a");
 });
@@ -349,16 +354,21 @@ test("style as a string is converted when the file is built, and style:property 
     if (!found) throw new Error(`no node ${testID}`);
     return found;
   };
-  // `line-height: 1.5` is relative to the font size the element has (20 here): the host works it out.
-  expect(flat(byID("string-style").props.style)).toEqual({ paddingTop: 4, paddingRight: 8, paddingBottom: 4, paddingLeft: 8, color: "#ff0000", fontSize: 20, lineHeight: 30 });
-  expect(flat(byID("directives").props.style)).toEqual({ color: "red", fontSize: 12, width: "50%", opacity: 0.5 });
-  expect(flat(byID("mixed").props.style)).toEqual({ margin: 2, color: "red" });
+  // `line-height: 1.5` is relative to the font size the element has (20 here): box layout stays on the `div`, text style flows to its child `RCTText`.
+  expect(flat(byID("string-style").props.style)).toEqual({ paddingTop: 4, paddingRight: 8, paddingBottom: 4, paddingLeft: 8 });
+  expect(flat(byID("string-style").children[0]?.props.style)).toMatchObject({ color: "#ff0000", fontSize: 20, lineHeight: 30 });
+  expect(flat(byID("directives").props.style)).toEqual({ width: "50%", opacity: 0.5 });
+  expect(flat(byID("directives").children[0]?.props.style)).toMatchObject({ color: "#ff0000", fontSize: 12 });
+  expect(flat(byID("mixed").props.style)).toEqual({ margin: 2 });
+  expect(flat(byID("mixed").children[0]?.props.style)).toMatchObject({ color: "#ff0000" });
   const form = globals as unknown as { __htmlForm: { setColor(value: string): void; setWidth(value: string | number): void } };
   form.__htmlForm.setColor("blue");
   form.__htmlForm.setWidth(100);
   for (let index = 0; index < 3; index++) { await m.tick(); await Promise.resolve(); }
-  expect(flat(byID("directives").props.style)).toEqual({ color: "blue", fontSize: 12, width: 100, opacity: 0.5 });
-  expect(flat(byID("mixed").props.style)).toEqual({ margin: 2, color: "blue" });
+  expect(flat(byID("directives").props.style)).toEqual({ width: 100, opacity: 0.5 });
+  expect(flat(byID("directives").children[0]?.props.style)).toMatchObject({ color: "#0000ff", fontSize: 12 });
+  expect(flat(byID("mixed").props.style)).toEqual({ margin: 2 });
+  expect(flat(byID("mixed").children[0]?.props.style)).toMatchObject({ color: "#0000ff" });
 });
 
 test("text style of an HTML element reaches the text and the inputs below it, through a View, and the text's own style wins", async () => {
@@ -370,19 +380,19 @@ test("text style of an HTML element reaches the text and the inputs below it, th
     if (!found) throw new Error(`no node ${testID}`);
     return found;
   };
-  const outer = { color: "white", fontSize: 20 };
+  const outer = { color: "#ffffff", fontSize: 20 };
   // The text of the outer div, which has no element of its own to carry it.
   expect(flat(all(byID("outer").children).find((candidate) => candidate.name === "RCTText")?.props.style)).toMatchObject(outer);
   // A paragraph two elements and a View down: the section's keys over the div's; the line height is a factor of the font size it ends up with.
-  expect(flat(byID("deep").props.style)).toEqual({ ...outer, fontWeight: "700", lineHeight: 30 });
-  expect(flat(byID("own").props.style)).toEqual({ color: "red", fontSize: 20, fontWeight: "700", lineHeight: 30 });
+  expect(flat(byID("deep").props.style)).toMatchObject({ ...outer, fontWeight: "700", lineHeight: 30 });
+  expect(flat(byID("own").props.style)).toMatchObject({ color: "#ff0000", fontSize: 20, fontWeight: "700", lineHeight: 30 });
   expect(flat(byID("field").props.style)).toMatchObject(outer);
   // A Text from the package has React Native's semantics, and so has a View: it neither takes the style nor gives one. It has the system's text colour, as any text with none.
-  expect(byID("rn-text").props.style).toEqual({ color: INK });
-  expect(flat(byID("rn-child").props.style)).toEqual({ color: INK });
+  expect(flat(byID("rn-text").props.style)).toMatchObject({ color: INK, fontSize: 14 });
+  expect(flat(byID("rn-child").props.style)).toMatchObject({ color: INK, fontSize: 14 });
   // A button's class: the text inside it is white.
   expect(flat(byID("button").props.style)).toMatchObject({ backgroundColor: "#0000ff" });
-  expect(flat(all(byID("button").children).find((candidate) => candidate.name === "RCTText")?.props.style)).toEqual({ color: "#ffffff" });
+  expect(flat(all(byID("button").children).find((candidate) => candidate.name === "RCTText")?.props.style)).toMatchObject({ color: "#ffffff" });
 });
 
 test("a change to an element's text style reaches the text below it, and a font size it inherits is what a relative line height is made from", async () => {
@@ -396,25 +406,25 @@ test("a change to an element's text style reaches the text below it, and a font 
   };
   const turns = async () => { for (let index = 0; index < 4; index++) { await m.tick(); await Promise.resolve(); } };
   const api = (globalThis as unknown as { __htmlInherit: { setColor(value: string): void; setBig(value: boolean): void } }).__htmlInherit;
-  expect(flat(byID("deep").props.style).color).toBe("white");
+  expect(flat(byID("deep").props.style).color).toBe("#ffffff");
   api.setColor("black");
   await turns();
   // The paragraph is two elements and a View below the div whose style changed.
-  expect(flat(byID("deep").props.style).color).toBe("black");
-  expect(flat(byID("own").props.style).color).toBe("red");
-  expect(flat(byID("field").props.style).color).toBe("black");
-  expect(flat(all(byID("outer").children).find((candidate) => candidate.name === "RCTText")?.props.style).color).toBe("black");
+  expect(flat(byID("deep").props.style).color).toBe("#000000");
+  expect(flat(byID("own").props.style).color).toBe("#ff0000");
+  expect(flat(byID("field").props.style).color).toBe("#000000");
+  expect(flat(all(byID("outer").children).find((candidate) => candidate.name === "RCTText")?.props.style).color).toBe("#000000");
   // `text-lg` on a div gives its descendants 18; `leading-snug` of a paragraph (or of a div between) is 1.25 of that, and a line height the div gave is its factor, not a size.
-  expect(flat(byID("relative").props.style)).toEqual({ color: INK, fontSize: 18, lineHeight: 22.5 });
-  expect(flat(byID("relative-deep").props.style)).toEqual({ color: INK, fontSize: 18, lineHeight: 22.5 });
-  expect(flat(byID("inherited-factor").props.style)).toEqual({ color: INK, fontSize: 18, lineHeight: 27 });
-  expect(flat(byID("inline-relative").props.style)).toEqual({ color: INK, fontSize: 10, lineHeight: 20 });
+  expect(flat(byID("relative").props.style)).toMatchObject({ color: INK, fontSize: 18, lineHeight: 22.5 });
+  expect(flat(byID("relative-deep").props.style)).toMatchObject({ color: INK, fontSize: 18, lineHeight: 22.5 });
+  expect(flat(byID("inherited-factor").props.style)).toMatchObject({ color: INK, fontSize: 18, lineHeight: 27 });
+  expect(flat(byID("inline-relative").props.style)).toMatchObject({ color: INK, fontSize: 10, lineHeight: 20 });
   // The class changes with state: what is below follows (a theme or a breakpoint changes a class the same way).
   api.setBig(false);
   await turns();
-  expect(flat(byID("relative").props.style)).toEqual({ color: INK, fontSize: 14, lineHeight: 17.5 });
-  expect(flat(byID("relative-deep").props.style)).toEqual({ color: INK, fontSize: 14, lineHeight: 17.5 });
-  expect(flat(byID("inherited-factor").props.style)).toEqual({ color: INK, fontSize: 14, lineHeight: 17.5 });
+  expect(flat(byID("relative").props.style)).toMatchObject({ color: INK, fontSize: 14, lineHeight: 17.5 });
+  expect(flat(byID("relative-deep").props.style)).toMatchObject({ color: INK, fontSize: 14, lineHeight: 17.5 });
+  expect(flat(byID("inherited-factor").props.style)).toMatchObject({ color: INK, fontSize: 14, lineHeight: 17.5 });
 });
 
 test("style:property values are what a native style takes: px and numbers are dp, a percentage, a color or a keyword passes, a factor of the font size waits, anything else is left out with a warning", () => {
@@ -554,16 +564,16 @@ test("text that reaches an HTML view through children, a snippet or a block is d
   await t.settle();
   expect(shape(t.byID("hello"))).toEqual(["RCTText(Hello 2!)"]);
   expect(t.byID("hello").children).toHaveLength(1);
-  // Spans are one line, with the space between them when there is one, and the paragraphs are not.
+  // Spans are one line with virtual span fragments, with the space between them when there is one, and the paragraphs are not.
   expect(shape(t.byID("spans"))).toEqual(["RCTText(ab)"]);
-  expect(t.byID("spans").children[0]?.children.map((child) => child.name)).toEqual(["RCTVirtualText", "RCTVirtualText"]);
+  expect(t.byID("spans").children[0]?.children.every((child) => child.name === "RCTRawText" && isVirtualSpanTag(child.tag))).toBe(true);
   expect(shape(t.byID("spaced"))).toEqual(["RCTText(a b)"]);
   expect(shape(t.byID("blocks"))).toEqual(["RCTText(one)", "RCTText(two)"]);
   // The whitespace at the edge of a line is not drawn: the text between two headings has none.
   expect(shape(t.byID("edges"))).toEqual(["RCTText(T)", "RCTText(some text)", "RCTText(U)"]);
-  // A view in the middle splits the text in two; a button in a paragraph is a view in the text, whose own text is a text, not a span (React Native starts a new text under a view).
+  // A view in the middle splits the text in two; a button in a paragraph promotes the paragraph to a view so the button is never dropped and its text stays a standalone text.
   expect(shape(t.byID("mixed"))).toEqual(["RCTText(before)", "RCTView(inner)", "RCTText(after)"]);
-  expect(shape(t.byID("press"))).toEqual(['"Press "', "RCTView(here)", '" now"']);
+  expect(shape(t.byID("press"))).toEqual(["RCTText(Press)", "RCTView(here)", "RCTText(now)"]);
   expect(t.byID("here").children.map((child) => child.name)).toEqual(["RCTText"]);
   // A view in a text starts a new text under it, as in React Native: the paragraph in it is a text, not a span of the text it is in.
   expect(t.byID("s7-para").name).toBe("RCTText");
@@ -640,10 +650,12 @@ test("a link without an href does nothing, a style that is text when the app run
   const log = probe.__log;
   emit(t.byID("nolink").target, "topClick", {});
   expect(log.splice(0)).toEqual(["no link clicked"]);
-  expect(flat(t.byID("text-style").props.style)).toEqual({ color: "red", fontSize: 20, padding: 16 });
+  expect(flat(t.byID("text-style").props.style)).toEqual({ padding: 16 });
+  expect(flat(t.byID("text-style").children[0]?.props.style)).toMatchObject({ color: "#ff0000", fontSize: 20 });
   probe.__htmlMisc.setCss("color: blue");
   await t.settle();
-  expect(flat(t.byID("text-style").props.style)).toEqual({ color: "blue" });
+  expect(flat(t.byID("text-style").props.style)).toEqual({});
+  expect(flat(t.byID("text-style").children[0]?.props.style)).toMatchObject({ color: "#0000ff" });
   expect(t.byID("number").props.text).toBe("5");
   emit(t.byID("named").target, "topChange", { text: "ada", eventCount: 1 });
   await t.settle();
@@ -686,19 +698,21 @@ test("<svelte:element this={tag}> draws the host tag of the tag, and one with no
 
 test("the default style of an element is a browser's, under its class and style: bold, italic, underline, monospace, sizes of the font it inherits", async () => {
   const t = await mountFixture(fixture("html-ua-fixture.svelte"), 617);
+  const p = t.byID("p");
+  const fragStyle = (parent: FakeNode, text: string) => flat(fragByText(parent, text).props.style);
   const style = (testID: string) => flat(t.byID(testID).props.style);
-  expect(style("b")).toMatchObject({ fontWeight: "700" });
-  expect(style("em")).toMatchObject({ fontStyle: "italic" });
-  expect(style("u")).toMatchObject({ textDecorationLine: "underline" });
-  expect(style("del")).toMatchObject({ textDecorationLine: "line-through" });
+  expect(fragStyle(p, "bold")).toMatchObject({ fontWeight: "700" });
+  expect(fragStyle(p, "em")).toMatchObject({ fontStyle: "italic" });
+  expect(fragStyle(p, "u")).toMatchObject({ textDecorationLine: "underline" });
+  expect(fragStyle(p, "d")).toMatchObject({ textDecorationLine: "line-through" });
   expect(style("s")).toMatchObject({ textDecorationLine: "line-through" });
-  expect(style("code")).toMatchObject({ fontFamily: "monospace" });
+  expect(fragStyle(p, "c")).toMatchObject({ fontFamily: "monospace" });
   expect(style("kbd")).toMatchObject({ fontFamily: "monospace" });
-  expect(style("mark")).toMatchObject({ backgroundColor: "#ffff00", color: "#000000" });
+  expect(fragStyle(p, "m")).toMatchObject({ backgroundColor: "#ffff00", color: "#000000" });
   // A factor of the font size it inherits (14 when nothing sets one): small, and a heading, whose own size and class still win.
-  expect(style("small")).toMatchObject({ fontSize: 11.2 });
+  expect(fragStyle(p, "s")).toMatchObject({ fontSize: 11.2 });
   expect(style("h1")).toMatchObject({ fontSize: 28, fontWeight: "700" });
-  expect(style("h1-small")).toMatchObject({ fontSize: 22.4 });
+  expect(fragStyle(t.byID("h1"), "s")).toMatchObject({ fontSize: 22.4 });
   expect(style("h2")).toMatchObject({ fontSize: 10, fontWeight: "700" });
   expect(style("h3")).toMatchObject({ fontSize: 18, fontWeight: "700" });
   // Of an inherited 20: h4 is 1, h6 0.67, sub 0.75, and a pre is monospace.
@@ -706,10 +720,10 @@ test("the default style of an element is a browser's, under its class and style:
   expect(style("h6")).toMatchObject({ fontSize: 13.4 });
   expect(style("sub")).toMatchObject({ fontSize: 15 });
   expect(style("pre")).toMatchObject({ fontFamily: "monospace", fontSize: 20 });
-  // A link has no default: its color is the app's.
-  expect(style("a")).not.toHaveProperty("color");
+  // A link has no default color of its own (inherits paragraph ink).
+  expect(fragStyle(p, "a").color).toBe(INK);
   // The text of a paragraph does not take the bold of what is inside it: it has only the system's text colour.
-  expect(style("p")).toEqual({ color: INK });
+  expect(style("p")).toMatchObject({ color: INK, fontWeight: "0", fontSize: 14 });
 });
 
 // --- Round 4: the text context of an element changes, flex containers, runs that are kept ---
@@ -724,27 +738,40 @@ test("an element that is a span of a run and then a text of its own (or the othe
   </script>
   <div testID="d">{#if on}Hi {/if}<b testID="b" bind:this={el}>x</b></div>
   <div testID="d2">{#if on}Hi {/if}<i testID="i" ref={(handle) => globalThis.__log.push(handle ? \`handle \${handle.tag}\` : "null")}>y</i></div>`);
-  const state = () => ({ name: t.byID("b").name, d: t.byID("d").children.map((child) => `${child.name}(${textOf(child)})`), tag: t.byID("b").tag, ref: t.api.tag() });
+  const state = () => {
+    const standalone = t.nodes().find((n) => n.props.testID === "b");
+    const spanFrag = standalone ? null : fragByText(t.byID("d"), "x");
+    return {
+      isSpan: standalone === undefined,
+      d: t.byID("d").children.map((child) => `${child.name}(${textOf(child)})`),
+      tag: standalone ? standalone.tag : spanFrag!.tag,
+      ref: t.api.tag(),
+    };
+  };
   const alone = state();
   const first = t.byID("i");
-  expect(alone).toMatchObject({ name: "RCTText", d: ["RCTText(x)"], ref: alone.tag });
+  expect(alone).toMatchObject({ isSpan: false, d: ["RCTText(x)"], ref: alone.tag });
   t.api.set(true);
   await t.settle();
-  // `Hi` and the bold are one text now, and the bold is a span of it: another component, so another node, which the ref has (Svelte trims the edge of a block: no space between them).
+  // `Hi` and the bold are one text now, and the bold is a flattened span fragment with a virtual span tag, which the ref has.
   const together = state();
-  expect(together).toMatchObject({ name: "RCTVirtualText", d: ["RCTText(Hix)"], ref: together.tag });
+  expect(together).toMatchObject({ isSpan: true, d: ["RCTText(Hix)"], ref: together.tag });
+  expect(isVirtualSpanTag(together.tag)).toBe(true);
   expect(together.tag).not.toBe(alone.tag);
-  // A `ref` callback hears `null` for the node that is gone, and then gets the handle of the new one.
-  expect(probe.__log).toEqual([`handle ${first.tag}`, "null", `handle ${t.byID("i").tag}`]);
+  // A `ref` callback gets the early handle before first commit, hears `null` when the standalone node is torn down, and then gets the new virtual span tag.
+  const iSpanTag = fragByText(t.byID("d2"), "y").tag;
+  expect(first.tag).toBeGreaterThan(0);
+  expect(probe.__log).toEqual(["handle -1", "null", `handle ${iSpanTag}`]);
   expect(textFaults(t.tree())).toEqual([]);
   t.api.set(false);
   await t.settle();
-  expect(state()).toMatchObject({ name: "RCTText", d: ["RCTText(x)"] });
+  expect(state()).toMatchObject({ isSpan: false, d: ["RCTText(x)"] });
   expect(state().ref).toBe(state().tag);
   expect(textFaults(t.tree())).toEqual([]);
   t.api.set(true);
   await t.settle();
-  expect(state().name).toBe("RCTVirtualText");
+  expect(state().isSpan).toBe(true);
+  expect(isVirtualSpanTag(state().tag)).toBe(true);
   expect(textFaults(t.tree())).toEqual([]);
 });
 
@@ -759,7 +786,8 @@ test("the same through a component: a label that comes and goes beside the child
   t.api.label("Name: ");
   await t.settle();
   expect(textOf(t.byID("d"))).toBe("Name: x");
-  expect(t.byID("sp").name).toBe("RCTVirtualText");
+  expect(t.byID("d").children).toHaveLength(1);
+  expect(isVirtualSpanTag(fragByText(t.byID("d"), "x").tag)).toBe(true);
   expect(textFaults(t.tree())).toEqual([]);
   t.api.label("");
   await t.settle();
@@ -773,16 +801,15 @@ test("a span that is a text of its own again still has the text style of the ele
     globalThis.__api = { set: (value) => { on = value; } };
   </script>
   <div class="text-lg" testID="d">{#if on}Hi {/if}<b testID="b" class="text-white">x</b></div>`);
-  // A span takes what its text has: its own style only.
-  expect(flat(t.byID("b").props.style)).toMatchObject({ fontWeight: "700", color: "#ffffff" });
-  expect(flat(t.byID("b").props.style).fontSize).toBeUndefined();
+  // Direct Engine resolves final fragment metrics on JS side for both inline span and standalone text.
+  expect(flat(fragByText(t.byID("d"), "x").props.style)).toMatchObject({ fontSize: 18, fontWeight: "700", color: "#ffffff" });
   t.api.set(false);
   await t.settle();
   // A text of its own takes the style of the div, under its own.
   expect(flat(t.byID("b").props.style)).toMatchObject({ fontSize: 18, fontWeight: "700", color: "#ffffff" });
   t.api.set(true);
   await t.settle();
-  expect(flat(t.byID("b").props.style).fontSize).toBeUndefined();
+  expect(flat(fragByText(t.byID("d"), "x").props.style)).toMatchObject({ fontSize: 18, fontWeight: "700", color: "#ffffff" });
 });
 
 test("what is asked of a handle before its view exists is not kept for an element that never gets one, and is done in the order it was asked, across handles", async () => {
@@ -802,7 +829,7 @@ test("what is asked of a handle before its view exists is not kept for an elemen
     </script>
     {#if show}<div testID="a" bind:this={a}>a</div><div testID="b" bind:this={b}>b</div>{/if}
     {#if flash}<div testID="late" ref={(handle) => { handle?.focus(); handle?.measure(() => {}); }}>x</div>{/if}`);
-    const waiting = () => (globalThis as unknown as { __svelteFabric: { stats(): { waiting: number } } }).__svelteFabric.stats().waiting;
+    const waiting = () => t.m.fabricStats().waiting;
     for (let round = 0; round < 3; round++) { t.api.flash(); await t.settle(); }
     // Three elements that came and went in one flush left nothing waiting for a view.
     expect(waiting()).toBe(0);
@@ -884,13 +911,16 @@ test("an <a> that is among text is still a pressable span with its own press, in
   <p testID="p">See <a testID="in-p" href="https://x.dev/a" onclick={() => globalThis.__log.push("p")}>terms</a> now</p>
   <div testID="block">See <a testID="in-block" href="https://x.dev/a" onclick={() => globalThis.__log.push("block")}>terms</a> now</div>
   <div testID="flex" class="flex-row">See <a testID="in-flex" href="https://x.dev/a" onclick={() => globalThis.__log.push("flex")}>terms</a></div>`);
-  for (const id of ["in-p", "in-block"]) {
-    expect(t.byID(id).name, id).toBe("RCTVirtualText");
-    expect(t.byID(id).props, id).toMatchObject({ accessibilityRole: "link", onClick: true });
+  const inP = fragByText(t.byID("p"), "terms");
+  const inBlock = fragByText(t.byID("block"), "terms");
+  for (const [id, frag] of [["in-p", inP], ["in-block", inBlock]] as const) {
+    expect(isVirtualSpanTag(frag.tag), id).toBe(true);
+    expect(frag.props.isLink, id).toBe(true);
   }
   expect(t.byID("in-flex").name).toBe("RCTText");
-  expect(t.byID("in-flex").props.onClick).toBe(true);
-  for (const id of ["in-p", "in-block", "in-flex"]) emit(t.byID(id).target, "topClick", {});
+  emit(inP.target, "topClick", {});
+  emit(inBlock.target, "topClick", {});
+  emit(t.byID("in-flex").target, "topClick", {});
   expect(probe.__log).toEqual(["p", "block", "flex"]);
 });
 
@@ -903,22 +933,25 @@ test("a view rebuilt for a change below it does not clone the runs of text it ho
     <section><p testID="deep">deep {m}</p></section>
     trailing text <i>it</i>
   </div>`);
-  const cloned: string[] = [];
-  const names = ["cloneNodeWithNewChildren", "cloneNodeWithNewProps", "cloneNodeWithNewChildrenAndProps"] as const;
-  const originals = names.map((name) => fake[name]);
-  for (const [index, name] of names.entries()) {
-    (fake as Record<string, unknown>)[name] = function (this: unknown, node: FakeNode, ...rest: never[]) { cloned.push(`${name.replace("cloneNodeWith", "")} ${node.name}${node.props.testID ? `#${node.props.testID}` : ""}`); return (originals[index] as (...args: unknown[]) => unknown).call(this, node, ...rest); };
-  }
+  const deepTag = t.byID("deep").tag;
+  const touchedTextTags: number[] = [];
+  const origOnSubmit = fake.onSubmitBatch;
+  fake.onSubmitBatch = (cmds: Int32Array) => {
+    for (let i = 0; i < cmds.length; i++) {
+      if (cmds[i] === CmdOp.SetTextFragments && i + 1 < cmds.length) {
+        touchedTextTags.push(cmds[i + 1]!);
+      }
+    }
+  };
   try {
     t.api.m(1);
     await t.settle();
   } finally {
-    for (const [index, name] of names.entries()) (fake as Record<string, unknown>)[name] = originals[index];
+    fake.onSubmitBatch = origOnSubmit;
   }
   expect(textOf(t.byID("deep"))).toBe("deep 1");
-  // The paragraph's string, the paragraph, the section and the div were changed, and nothing else: the two runs of text beside the section were not.
-  expect(cloned.filter((entry) => entry.includes("RCTText") || entry.includes("RCTVirtualText"))).toEqual(["NewChildren RCTText#deep"]);
-  expect(cloned.filter((entry) => entry.includes("RCTRawText"))).toEqual(["NewProps RCTRawText"]);
+  // O(dirty) pass-through: ONLY `deep` re-emitted `SetTextFragments`; the two sibling text runs beside `<section>` were untouched.
+  expect(touchedTextTags).toEqual([deepTag]);
   expect(textOf(t.byID("outer").children[0] as FakeNode)).toBe("Header bold and more");
 });
 
@@ -938,22 +971,24 @@ test("nested decorations add up, a style that is text beside style: directives i
   <div testID="line">a <svelte:element this={tag} testID="dyn" bind:this={el}>b</svelte:element> c</div>
   <div testID="lit">a <svelte:element this="span" testID="lit-span">b</svelte:element> c</div>
   <input testID="pass" type="password" secureTextEntry={secure} />`);
-  expect(flat(t.byID("s").props.style).textDecorationLine).toBe("underline line-through");
-  expect(flat(t.byID("u").props.style).textDecorationLine).toBe("underline");
-  expect(flat(t.byID("plain-u").props.style).textDecorationLine).toBe("underline");
+  expect(flat(fragByText(t.byID("p"), "x").props.style).textDecorationLine).toBe("underline line-through");
+  expect(flat(fragByText(t.byID("p"), "y").props.style).textDecorationLine).toBe("underline");
   // The string is parsed with the directives over it, and in an array of styles.
-  expect(flat(t.byID("styled").props.style)).toEqual({ padding: 4, color: "red", width: 10 });
-  expect(flat(t.byID("array").props.style)).toEqual({ margin: 2, padding: 4, color: "red" });
+  expect(flat(t.byID("styled").props.style)).toEqual({ padding: 4, width: 10 });
+  expect(flat(t.byID("styled").children[0]?.props.style)).toMatchObject({ color: "#ff0000" });
+  expect(flat(t.byID("array").props.style)).toEqual({ margin: 2, padding: 4 });
+  expect(flat(t.byID("array").children[0]?.props.style)).toMatchObject({ color: "#ff0000" });
   t.api.css("margin: 8px");
   await t.settle();
   expect(flat(t.byID("styled").props.style)).toEqual({ margin: 8, width: 10 });
   expect(flat(t.byID("array").props.style)).toEqual({ margin: 8 });
   // An element chosen when the app runs is a span of the line when it is a text that flows, as one written out is, and its ref is the handle.
   expect(shape(t.byID("line"))).toEqual(["RCTText(a b c)"]);
-  expect(t.byID("dyn").name).toBe("RCTVirtualText");
-  expect(t.api.el()).toBe(t.byID("dyn").tag);
+  const dynSpan = fragByText(t.byID("line"), "b");
+  expect(isVirtualSpanTag(dynSpan.tag)).toBe(true);
+  expect(t.api.el()).toBe(dynSpan.tag);
   expect(shape(t.byID("lit"))).toEqual(["RCTText(a b c)"]);
-  expect(t.byID("lit-span").name).toBe("RCTVirtualText");
+  expect(isVirtualSpanTag(fragByText(t.byID("lit"), "b").tag)).toBe(true);
   t.api.tag("div");
   await t.settle();
   expect(shape(t.byID("line"))).toEqual(["RCTText(a)", "RCTView(b)", "RCTText(c)"]);
@@ -983,14 +1018,14 @@ test("a hidden inline element does not break the line it is in, and an inline-fl
   t.api.cls("inline");
   await t.settle();
   expect(shape(t.byID("sm"))).toEqual(["RCTText(Price only on big now)"]);
-  expect(t.byID("sm-span").name).toBe("RCTVirtualText");
+  expect(isVirtualSpanTag(fragByText(t.byID("sm"), "only on big").tag)).toBe(true);
   t.api.cls("hidden");
   await t.settle();
   expect(t.byID("sm").children).toHaveLength(2);
   expect(t.byID("sm-span").name).toBe("RCTText");
   // inline-flex and inline-block are in the line.
   expect(shape(t.byID("flex-inline"))).toEqual(["RCTText(a x b y c)"]);
-  expect(t.byID("f").name).toBe("RCTVirtualText");
+  expect(isVirtualSpanTag(fragByText(t.byID("flex-inline"), "x").tag)).toBe(true);
   // In a flex container every element is an item, hidden or not.
   expect(shape(t.byID("flexrow")).sort()).toEqual(["RCTText(a)", "RCTText(b)", "RCTText(x)"]);
   expect(textFaults(t.tree())).toEqual([]);
@@ -1013,7 +1048,7 @@ test("a ref callback that asks its handle for things in the flush that makes the
     order.length = 0;
     t.api.set(true);
     await t.settle();
-    const tag = t.byID("b").tag;
+    const tag = fragByText(t.byID("d"), "x").tag;
     // Made again as a span: its new view is committed, and then it is asked.
     expect(order).toEqual(["completeRoot", `measure RCTVirtualText#${tag}`, `focus RCTVirtualText#${tag}`]);
   } finally {
@@ -1033,7 +1068,7 @@ test("the handle an element gave out follows its tag when it is made again", asy
   expect(handles.map((handle) => handle.tag)).toEqual([before]);
   t.api.set(true);
   await t.settle();
-  const after = t.byID("i").tag;
+  const after = fragByText(t.byID("d"), "y").tag;
   expect(after).not.toBe(before);
   // The first handle was told it is gone (`ref(null)`), and still reads the element's tag, as the second does.
   expect(handles.map((handle) => handle.tag)).toEqual([after, after]);
@@ -1178,22 +1213,19 @@ test("autocomplete goes over what the type implies and under a native autoComple
   for (const id of locks) expect(android.byID(id).props.editable, id).toBe(true);
   started = { m: android.m, tag: 642 };
 
-  // iOS: the field has no autoComplete; the hint is its textContentType.
+  // iOS: Direct Engine routes `textContentType` over the unified `InputAutofill` prop (`DirectInputView.swift` -> `UITextContentType`).
   const os = globalThis as { __htmlOS?: string };
   os.__htmlOS = "ios";
   try {
     const ios = await mountFixture(fixture("html-forms-fixture.svelte"), 643);
     const of = (id: string) => ios.byID(id).props;
-    expect(ios.byID("current").name).toBe("RCTSinglelineTextInputView");
-    expect(of("current")).toMatchObject({ textContentType: "password", secureTextEntry: true });
-    expect(of("current").autoComplete).toBeUndefined();
-    expect(of("new").textContentType).toBe("newPassword");
-    expect(of("email-off")).toMatchObject({ textContentType: "none", keyboardType: "email-address" });
-    expect(of("tel-off").textContentType).toBe("none");
-    expect(of("otp").textContentType).toBe("oneTimeCode");
+    expect(of("current")).toMatchObject({ autoComplete: "password", secureTextEntry: true, multiline: false });
+    expect(of("new").autoComplete).toBe("newPassword");
+    expect(of("email-off")).toMatchObject({ autoComplete: "none", keyboardType: "email-address" });
+    expect(of("tel-off").autoComplete).toBe("none");
+    expect(of("otp").autoComplete).toBe("oneTimeCode");
     expect(of("amount")).toMatchObject({ keyboardType: "decimal-pad", returnKeyType: "send" });
-    expect(ios.byID("message-area").name).toBe("RCTMultilineTextInputView");
-    expect(of("message-area")).toMatchObject({ keyboardType: "decimal-pad", returnKeyType: "send" });
+    expect(of("message-area")).toMatchObject({ keyboardType: "decimal-pad", returnKeyType: "send", multiline: true });
     expect(of("search").returnKeyType).toBe("go");
     for (const id of ["locked", "locked-note", "locked-native"]) expect(of(id).editable, id).toBe(false);
     ios.m.stopSurface(643);

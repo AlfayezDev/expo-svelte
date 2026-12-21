@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { withPlugins } from "@expo/config-plugins";
 import { type AutolinkingConfig, deferNitroLibraries, deferredNitroPackages, nitroPackage } from "../../src/autolinking.ts";
-import expoPlugin, { applyGradleSodium, applyPodfileSodium, applyPodfileVendoredLinking } from "../../src/expo.ts";
+import expoPlugin, { applyGradleSodium, applyPodfileSodium } from "../../src/expo.ts";
 import { createProject } from "../support/project.ts";
 
 /**
@@ -141,7 +141,6 @@ describe("`sodiumEnabled`, the option of quick-crypto's Expo plugin that moved i
     const on = await prebuilt({ sodiumEnabled: true });
     expect(on.podfile).toContain("ENV['SODIUM_ENABLED'] = '1'");
     expect(on.podfile.indexOf("ENV['SODIUM_ENABLED']")).toBeLessThan(on.podfile.indexOf("require File.join"));
-    expect(on.podfile).toContain("'ios-autolinking'");
     expect(on.gradle.filter((item) => item.key === "sodiumEnabled")).toEqual([{ type: "property", key: "sodiumEnabled", value: "true" }]);
     expect(on.gradle.find((item) => item.key === "org.gradle.daemon")).toEqual({ type: "property", key: "org.gradle.daemon", value: "true" });
     for (const options of [undefined, {}, { sodiumEnabled: false }]) {
@@ -149,7 +148,7 @@ describe("`sodiumEnabled`, the option of quick-crypto's Expo plugin that moved i
       expect(off.podfile).not.toContain("SODIUM_ENABLED");
       expect(off.gradle.filter((item) => item.key === "sodiumEnabled")).toEqual([]);
     }
-    expect(applyPodfileVendoredLinking(applyPodfileSodium(applyPodfileSodium(podfile, true), true)).match(/SODIUM_ENABLED/g)).toHaveLength(1);
+    expect(applyPodfileSodium(applyPodfileSodium(podfile, true), true).match(/SODIUM_ENABLED/g)).toHaveLength(1);
   });
 
   test("an option that is not true or false stops the prebuild, naming it", () => {

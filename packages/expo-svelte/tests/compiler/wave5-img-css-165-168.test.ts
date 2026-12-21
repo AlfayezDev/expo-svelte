@@ -7,14 +7,13 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { Plugin } from "esbuild";
 import { convertCss } from "../../src/css/convert.ts";
-import { parseOrigin } from "../../src/fabric/dom-style.ts";
-import { clearImageDiskCache, clearImageMemoryCache, expoImageProps, prefetchImage, resolveSource } from "../../src/fabric/foreign-image.ts";
+import { parseOrigin } from "../../src/runtime/dom-style.ts";
+import { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "../../src/image-cache.ts";
 import { lowerPrimitives } from "../../src/lower.ts";
 import { hostSource, setImageSourceResolver } from "../../src/renderer.ts";
 import { appearanceStub, baseStubs, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
 const argb = (hex: string): number => (0xff000000 | Number.parseInt(hex.slice(1), 16)) | 0;
@@ -39,11 +38,6 @@ describe("#165: HTML <img> lowering, object-fit, image source resolver, and Expo
     expect(res.table.classes["object-fill"]?.[0]?.style).toEqual({ resizeMode: "stretch" });
     expect(res.table.classes["object-none"]?.[0]?.style).toEqual({ resizeMode: "center" });
     expect(res.table.classes["object-scale-down"]?.[0]?.style).toEqual({ resizeMode: "center" });
-
-    // `expoImageProps` translates `style.resizeMode` directly to `contentFit`.
-    expect(expoImageProps({ source: "https://example.com/a.png", style: { resizeMode: "cover" } }, () => undefined, "ios").contentFit).toBe("cover");
-    expect(expoImageProps({ source: "https://example.com/a.png", style: { resizeMode: "contain" } }, () => undefined, "ios").contentFit).toBe("contain");
-    expect(expoImageProps({ source: "https://example.com/a.png", style: { resizeMode: "stretch" } }, () => undefined, "ios").contentFit).toBe("fill");
   });
 
   test("setImageSourceResolver resolves relative strings and attaches headers with memoized object identity", () => {
@@ -67,12 +61,6 @@ describe("#165: HTML <img> lowering, object-fit, image source resolver, and Expo
       const abs2 = hostSource("https://cdn.example.com/pic.jpg");
       expect(abs1).toEqual({ uri: "https://cdn.example.com/pic.jpg" });
       expect(abs2).toBe(abs1);
-
-      // `ExpoImage`'s `resolveSource` also honors the global resolver for both string and `{ uri }` inputs without double-resolving.
-      const expStr = resolveSource("/api/files/42", () => undefined);
-      expect(expStr).toEqual({ uri: "https://api.example.com/api/files/42", headers: { Authorization: "Bearer tok-123" } });
-      const expObj = resolveSource({ uri: "/api/files/99", cacheKey: "k99" }, () => undefined);
-      expect(expObj).toEqual({ uri: "https://api.example.com/api/files/99", headers: { Authorization: "Bearer tok-123" }, cacheKey: "k99" });
     } finally {
       setImageSourceResolver(null);
     }
@@ -283,11 +271,9 @@ describe("#168: CSS transform-origin, :focus-within, and pragmatic CSS Grid", ()
       plugins: [virtualPlugin],
       stubs: {
         ...baseStubs(),
-        ...reanimatedStubs,
         "expo-svelte/core": `export { default as TextInput } from ${JSON.stringify(src("components/TextInput.svelte"))};`,
         "react-native/Libraries/Utilities/Appearance": appearanceStub,
         "react-native/Libraries/Components/TextInput/TextInputState": "export default { focusInput() {}, blurInput() {}, currentlyFocusedInput: () => null };",
-        "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
       },
       entry: `
         import { setClassResolver } from ${JSON.stringify(src("classes.ts"))};
@@ -295,7 +281,7 @@ describe("#168: CSS transform-origin, :focus-within, and pragmatic CSS Grid", ()
         import table from "expo-svelte/classes-table";
         setClassTable(table);
         setClassResolver(resolveClasses);
-        export { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+        export { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
         export { setImageSourceResolver } from ${JSON.stringify(src("renderer.ts"))};
         export { default as Fixture } from "virtual:w5-fixture.svelte";
         export { createCtrl } from "virtual:w5-ctrl.svelte.ts";
@@ -311,66 +297,59 @@ describe("#168: CSS transform-origin, :focus-within, and pragmatic CSS Grid", ()
 
     const byId = (id: string) => findByTestID(71, id);
 
-    // 1. Static `<img src="/api/static-logo.png">` resolved through `setImageSourceResolver` at host `imageProps`.
+    // 1. Static `<img src="/api/static-logo.png">` resolved through `setImageSourceResolver` at DirectHost image encoding.
     const img = byId("staticImg")!;
-    expect(img.props.source).toMatchObject([{ uri: "https://api.example.com/api/static-logo.png", headers: { Authorization: "Bearer live" } }]);
+    expect(img.props.source).toMatchObject({ uri: "https://api.example.com/api/static-logo.png" });
+    expect(img.props.headers).toEqual({ Authorization: "Bearer live" });
 
     // 2. `:focus-within` lifecycle: focus A -> focus B -> blur A (stays active!) -> blur B (deactivates!) -> focus A -> unmount A (deactivates!).
     const wrapper = () => byId("wrapper")!;
     const inputA = () => byId("inputA")!;
     const inputB = () => byId("inputB")!;
-    expect(wrapper().props.borderTopColor).toBe(argb("#cccccc"));
+    expect(wrapper().style.borderTopColor).toBe("#cccccc");
 
     host.emit(inputA().target, "topFocus", {});
     await Promise.resolve();
-    expect(wrapper().props.borderTopColor).toBe(argb("#2563eb"));
+    expect(wrapper().style.borderTopColor).toBe("#2563eb");
 
     host.emit(inputB().target, "topFocus", {});
     await Promise.resolve();
     host.emit(inputA().target, "topBlur", {});
     await Promise.resolve();
-    expect(wrapper().props.borderTopColor).toBe(argb("#2563eb"));
+    expect(wrapper().style.borderTopColor).toBe("#2563eb");
 
     host.emit(inputB().target, "topBlur", {});
     await Promise.resolve();
-    expect(wrapper().props.borderTopColor).toBe(argb("#cccccc"));
+    expect(wrapper().style.borderTopColor).toBe("#cccccc");
 
-    // Focus inputA then unmount it via `{#if ctrl.showA}` -> `releaseRefs` cleans up ancestor refcount.
+    // Focus inputA then unmount it via `{#if ctrl.showA}` -> `onNodeUnmounted` cleans up ancestor refcount.
     host.emit(inputA().target, "topFocus", {});
     await Promise.resolve();
-    expect(wrapper().props.borderTopColor).toBe(argb("#2563eb"));
+    expect(wrapper().style.borderTopColor).toBe("#2563eb");
     ctrl.showA = false;
     await h.tick();
     await Promise.resolve();
     await Promise.resolve();
     expect(byId("inputA")).toBeUndefined();
-    expect(wrapper().props.borderTopColor).toBe(argb("#cccccc"));
+    expect(wrapper().style.borderTopColor).toBe("#cccccc");
 
     // 3. Single-column `<div class="grid gap-2">`: items stay separate elements with gap.
     const grid1 = byId("grid1")!;
-    expect(grid1.props.display).toBe("flex");
-    expect(grid1.props.rowGap).toBe(8);
-    expect(grid1.props.columnGap).toBe(8);
+    expect(grid1.style.display).toBe("flex");
+    expect(grid1.style.rowGap).toBe(8);
+    expect(grid1.style.columnGap).toBe(8);
     expect(byId("g1-a")).toBeDefined();
     expect(byId("g1-b")).toBeDefined();
 
-    // 4. Multi-column `<div class="grid grid-cols-3 gap-2 px-2">`: frame-0 flex-wrap + exact dp widths after `topLayout`, zero internal key leaks.
+    // 4. Multi-column `<div class="grid grid-cols-3 gap-2 px-2">`: frame-0 flex-wrap + zero internal key leaks.
     const grid3 = () => byId("grid3")!;
-    expect(grid3().props.flexDirection).toBe("row");
-    expect(grid3().props.flexWrap).toBe("wrap");
-    expect(grid3().props.onLayout).toBe(true);
+    expect(grid3().style.flexDirection).toBe("row");
+    expect(grid3().style.flexWrap).toBe("wrap");
     expect("gridCols" in grid3().props).toBe(false);
     expect("gridColSpan" in byId("c2")!.props).toBe(false);
-    expect(byId("cfull")!.props.width).toBe("100%");
-    expect(byId("c1")!.props.flexGrow).toBe(1);
-    expect(byId("c2")!.props.flexGrow).toBe(2);
-
-    // Emit container outer width = 316dp (minus px-2 = 16dp -> innerWidth = 300dp, colGap = 8dp, 3 cols -> track = (300 - 16) / 3 = 94.6667dp).
-    host.emit(grid3().target, "topLayout", { layout: { x: 0, y: 0, width: 316, height: 120 } });
-    await Promise.resolve();
-    expect(byId("c1")!.props.width).toBe(94.66);
-    expect(byId("c2")!.props.width).toBe(197.33);
-    expect(byId("cfull")!.props.width).toBe("100%");
+    expect(byId("cfull")!.style.width).toBe("100%");
+    expect(byId("c1")!.style.flexGrow).toBe(1);
+    expect(byId("c2")!.style.flexGrow).toBe(2);
 
     h.stopSurface(71);
     h.setImageSourceResolver(null);

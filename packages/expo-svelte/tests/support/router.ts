@@ -37,9 +37,10 @@ export const routerStubs: Record<string, string> = {
   "expo-constants": "export default { get expoConfig() { return globalThis.__kitConstants ?? null; } };",
   "expo-modules-core": `export const EventEmitter = class {};
     export const requireOptionalNativeModule = (name) => {
-      if (name === 'SvelteEngine' && globalThis.__navigationInsets) return { install: () => false, getInsets: () => globalThis.__navigationInsets, addListener: () => ({ remove() {} }) };
       if (name === 'SvelteUpdates') return globalThis.__kitUpdates ?? null;
-      return null;
+      if ((name === 'SvelteEngine' || name === 'SvelteDirect') && globalThis.__svelteDirectTestEngine) return globalThis.__svelteDirectTestEngine;
+      if (name === 'SvelteEngine' && globalThis.__navigationInsets) return { install: () => false, getInsets: () => globalThis.__navigationInsets, addListener: () => ({ remove() {} }) };
+      return (globalThis.__nativeModules ?? {})[name] ?? null;
     };`,
 };
 
@@ -52,18 +53,18 @@ export function loadRouter<T = Record<string, unknown>>(entry: string, options: 
 
 /** What `loadRouterApp` exports: the host's entry points and the fixture, as the router tests drive them. */
 export type RouterApp = {
-  startSurface: typeof import("../../src/fabric/host.ts").startSurface;
-  flush: typeof import("../../src/fabric/host.ts").flush;
-  fabricStats: typeof import("../../src/fabric/host.ts").fabricStats;
+  startSurface: typeof import("../../src/runtime/host.ts").startSurface;
+  flush: typeof import("../../src/runtime/host.ts").flush;
+  fabricStats: typeof import("../../src/runtime/host.ts").fabricStats;
   openLaunchURL: typeof import("../../src/router.svelte.ts").openLaunchURL;
   tick: () => Promise<void>;
-  Fixture: Parameters<typeof import("../../src/fabric/host.ts").startSurface>[1];
+  Fixture: Parameters<typeof import("../../src/runtime/host.ts").startSurface>[1];
 };
 
-/** The fixture at `fixture` (an absolute path) mounted through the Fabric host. */
+/** The fixture at `fixture` (an absolute path) mounted through the Direct Engine runtime host. */
 export function loadRouterApp(fixture: string, options: RouterBundleOptions = {}): Promise<RouterApp> {
   return loadRouter<RouterApp>(`import Fixture from ${JSON.stringify(fixture)};
-    import { startSurface, flush, fabricStats } from ${JSON.stringify(src("fabric/host.ts"))};
+    import { startSurface, flush, fabricStats } from ${JSON.stringify(src("runtime/host.ts"))};
     import { openLaunchURL } from ${JSON.stringify(src("router.svelte.ts"))};
     import { tick } from 'svelte';
     export { startSurface, flush, fabricStats, openLaunchURL, tick, Fixture };`, options);

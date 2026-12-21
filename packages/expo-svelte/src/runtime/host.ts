@@ -12,6 +12,7 @@ import { getDirectEngineJsi, type DirectHostHandle, type ForeignSlotAdapter } fr
 import type { Adoption } from "../hmr-state.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { NativeNode } from "../renderer.ts";
+import { setMountBooster } from "../router-hooks.ts";
 import { parseColorArgb } from "./color-parse.ts";
 import { requireOptionalNativeModule } from "./deps-expo.ts";
 import { Platform, resolveAssetSource } from "./deps-rn.ts";
@@ -78,14 +79,15 @@ type EngineModuleWithMeta = DirectEngineModuleLike & {
   install?(reanimatedReady?: boolean): boolean;
   saveNavigation?(json: string | null): void;
   finishing?(): boolean;
+  boostMount?(): boolean;
   saveStartupChrome?(encoded: string | null): boolean;
 };
 
 type NavigationHost = {
-  save?(json: string, update: string | null): void;
-  restore?(): unknown;
-  restored?(outcome: string, reason: string): void;
-  saveStartupChrome?(encoded: string | null): boolean;
+  save?: (json: string, update: string | null) => void;
+  restore?: () => unknown;
+  restored?: (outcome: string, reason: string) => void;
+  saveStartupChrome?: (encoded: string | null) => boolean;
 };
 
 type ForeignAdapterFactory = (engineModule: DirectEngineModuleLike | null) => ForeignSlotAdapter | null;
@@ -118,9 +120,11 @@ export function probeEngine(): EngineModuleWithMeta | null {
 
 function navigationModule(): NavigationHost | null {
   if (navigationHost === undefined) {
-    navigationHost = requireOptionalNativeModule<object>("SvelteEngine")
-      ? null
-      : requireOptionalNativeModule<NavigationHost>("SvelteNavigation");
+    navigationHost = Platform.OS === "ios"
+      ? requireOptionalNativeModule<NavigationHost>("SvelteNavigation")
+      : requireOptionalNativeModule<object>("SvelteEngine")
+        ? null
+        : requireOptionalNativeModule<NavigationHost>("SvelteNavigation");
   }
   return navigationHost;
 }
@@ -205,13 +209,13 @@ export function saveNavigation(json: string): void {
 /** Reads and validates any saved OS navigation state from the previous process launch. */
 export function hostNavigation(): string | undefined {
   try {
-    const mod = navigationModule();
-    if (!mod?.restore) return undefined;
-    const verdict = freshNavigation(mod.restore(), Date.now(), undefined, runningUpdate());
+    const module = navigationModule();
+    if (!module?.restore) return undefined;
+    const verdict = freshNavigation(module.restore(), Date.now(), undefined, runningUpdate());
     if ("json" in verdict) return verdict.json;
     if (verdict.dropped === "none") return undefined;
     console.info(`[Svelte navigation] the saved state was not restored: ${verdict.dropped}`);
-    mod.restored?.("dropped", droppedReasons[verdict.dropped]);
+    module.restored?.("dropped", droppedReasons[verdict.dropped]);
   } catch (error) {
     console.warn("[Svelte navigation] the host could not give the saved state back", error);
   }
@@ -243,6 +247,9 @@ function ensureDirectRuntime(): DirectRuntimeController {
     engineInstalled = Boolean(mod.install?.(false));
     if (engineInstalled) engineModule = mod;
   }
+  setMountBooster(() => {
+    engineModule?.boostMount?.();
+  });
   const jsi = getDirectEngineJsi();
   if (!jsi) {
     throw new Error(
@@ -316,10 +323,13 @@ export function hostHandleFor(node: NativeNode): HostHandle {
 }
 
 export function fabricStats() {
+  const direct = directRuntime?.stats() ?? null;
   return {
     engineInstalled,
+    animationLoaded: false,
     directEngine: directRuntime !== null,
-    direct: directRuntime?.stats() ?? null,
+    waiting: direct?.waiting ?? 0,
+    direct,
   };
 }
 
@@ -332,4 +342,9 @@ export function resetDirectHostForTest(): void {
   engineProbe = undefined;
   navigationHost = undefined;
   updateIdOfProcess = undefined;
+  setMountBooster(null);
+}
+
+if (typeof globalThis !== "undefined") {
+  (globalThis as { __expoSvelteResetDirectHost?: () => void }).__expoSvelteResetDirectHost = resetDirectHostForTest;
 }

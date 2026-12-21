@@ -28,15 +28,22 @@ async function setup() {
     if (!node) throw new Error(`no node ${testID}`);
     return node;
   };
+  const spanTag = (paraId: string, text: string): number => {
+    const para = find(paraId);
+    const frag = para.fragments?.find((f) => f.text === text)
+      ?? para.children.flatMap((c) => c.fragments ?? []).find((f) => f.text === text);
+    if (!frag) throw new Error(`no fragment ${JSON.stringify(text)} under ${paraId}`);
+    return frag.targetTag;
+  };
   const sendTo = touchSender(emit);
   /** A tap: down, up, and the time the press stays active. */
-  const tap = (testID: string) => {
-    const target = find(testID).target;
+  const tapTarget = (target: unknown) => {
     sendTo(target, "topTouchStart");
     sendTo(target, "topTouchEnd");
     jest.advanceTimersByTime(300);
   };
-  return { m, log, app, find, root, tap, sendTo, settle: () => settle(m), tree: () => host.roots[root] ?? [] };
+  const tap = (testID: string) => tapTarget(find(testID).target);
+  return { m, log, app, find, spanTag, root, tap, tapTarget, sendTo, settle: () => settle(m), tree: () => host.roots[root] ?? [] };
 }
 
 afterEach(() => { jest.useRealTimers(); });
@@ -83,12 +90,13 @@ test("a button is a button whatever its onclick is: it is pressed, and runs the 
   expect(t.log).toEqual([]);
 });
 
-test("a link in a paragraph is a pressable nested Text with the role link: a press on it runs its onclick and opens its href, and is not the paragraph's", async () => {
+test("a link in a paragraph is a pressable nested Text with a virtual span tag: a press on it runs its onclick and opens its href, and is not the paragraph's", async () => {
   const t = await setup();
-  const link = t.find("link");
-  // The link is a child of the paragraph's text: the engine finds it under the finger (it is a fragment of the paragraph's state) and dispatches the touch to it.
-  expect(t.find("para").children.includes(link)).toBe(true);
-  t.tap("link");
+  const para = t.find("para");
+  const linkTag = t.spanTag("para", "this link");
+  expect(linkTag).not.toBe(para.tag);
+  expect(para.fragments?.find((f) => f.text === "this link")?.isLink).toBe(true);
+  t.tapTarget(linkTag);
   expect(t.log).toEqual(["link.press"]);
   expect(globals.__opened).toEqual(["mailto:a@b.c"]);
   t.log.length = 0;
@@ -101,21 +109,21 @@ test("a link whose onclick is undefined still follows its href, and is not the p
   const t = await setup();
   t.app.setGate(false);
   await t.settle();
-  t.tap("link");
+  t.tapTarget(t.spanTag("para", "this link"));
   expect(t.log).toEqual([]);
   expect(globals.__opened).toEqual(["mailto:a@b.c"]);
-  t.tap("inner");
+  t.tapTarget(t.spanTag("para", "this"));
   expect(t.log).toEqual(["para.press"]);
 });
 
 test("an inline element among the words of a view (a run) is a span of the text that holds them, and keeps its press when the words around it go and come back", async () => {
   const t = await setup();
-  expect(t.find("runSpan").name).toBe("RCTVirtualText");
-  t.tap("runSpan");
+  const before = t.spanTag("run", "run span");
+  expect(before).toBeGreaterThanOrEqual(0x60000002);
+  t.tapTarget(before);
   expect(t.log).toEqual(["runSpan.press"]);
   t.log.length = 0;
-  // The words go: the span is the only thing in the run, and is drawn as a text of its own (made again, with another tag): its press is still its own.
-  const before = t.find("runSpan").tag;
+  // The words go: the span is the only thing in the run, and is drawn as a standalone RCTText (with its own Direct node tag): its press is still its own.
   t.app.setWords(false);
   await t.settle();
   expect(t.find("runSpan").name).toBe("RCTText");
@@ -125,8 +133,9 @@ test("an inline element among the words of a view (a run) is a span of the text 
   t.log.length = 0;
   t.app.setWords(true);
   await t.settle();
-  expect(t.find("runSpan").name).toBe("RCTVirtualText");
-  t.tap("runSpan");
+  const after = t.spanTag("run", "run span");
+  expect(after).toBeGreaterThanOrEqual(0x60000002);
+  t.tapTarget(after);
   expect(t.log).toEqual(["runSpan.press"]);
   t.tap("run");
   expect(t.log).toEqual(["runSpan.press", "run.press"]);
@@ -148,7 +157,7 @@ test("a touch that moves off a link is cancelled by the region of the text that 
   // Fabric has no frame for a Text nested in a Text: `measure` calls back with nothing, and the paragraph's answers.
   fake.measure = (node, callback) => { measured.push(node.name); if (node.name === "RCTVirtualText") callback(); else callback(0, 0, 100, 40, 0, 0); };
   try {
-    const target = t.find("link").target;
+    const target = t.spanTag("para", "this link");
     t.sendTo(target, "topTouchStart", 50, 20);
     expect(measured).toContain("RCTText");
     t.sendTo(target, "topTouchMove", 50, 300);

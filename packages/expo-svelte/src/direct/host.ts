@@ -17,6 +17,7 @@ import {
 } from "../runtime/bidi.ts";
 import { parseColorArgb } from "../runtime/color-parse.ts";
 import { resolveFontForText } from "../runtime/font-stack.ts";
+import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "../runtime/html-flow.ts";
 import { CommandWriter, type EncodedParagraphSpec, type EncodedTextFragment } from "./command-wire.ts";
 import type { DirectHostContext, DirectRect } from "./host-context.ts";
 import { writeNavRecordCommand } from "./nav-binary.ts";
@@ -107,6 +108,7 @@ interface NodeRecord {
   atomId: number | null;
   prevStyle: StyleObject | null;
   prevViewFlags: number;
+  prevA11yMode: number;
   prevAuxMask: number;
   prevChildTags: number[];
   prevChildRecords: NodeRecord[];
@@ -114,8 +116,14 @@ interface NodeRecord {
   lastDerivedInherited: TextInheritedStyle | null;
   clampLines: number | undefined;
   clampMode: string | undefined;
+  // Pragmatic CSS Grid container state (`grid-cols-2..24`).
+  gridCtx: GridContext | null;
+  gridWidth: number;
   // Implicit text runs owned by this container when bare text children appear inside a view.
   implicitRunTags: Array<{ slot: number; gen: number; tag: number; committed: boolean }>;
+  // Virtual fragment target tags owned by nested `<native-text>` spans inside a `Kind.Text` paragraph or implicit run.
+  inlineSpanTags: number[] | null;
+  inlineSpanNodes: NativeNode[] | null;
   // Implicit single `Kind.View` content container owned by `Kind.Scroll` (`ScrollView` can host only 1 direct child on Android).
   scrollContent: {
     slot: number;
@@ -131,6 +139,7 @@ interface NodeRecord {
   // Input echo & focus tracking (`nativeInputEcho`, `isFocused`).
   inputEventCount: number;
   inputLastText: string | undefined;
+  prevInputAttrs: Readonly<Record<string, unknown>> | null;
   focused: boolean;
   // Last ref prop observed (`fn` or `{ current }`) so unchanged object refs do not churn on re-render.
   activeRefRaw: unknown;
@@ -305,15 +314,27 @@ export class DirectHost {
   private readonly earlyHandles = new WeakMap<NativeNode, DirectHostHandle>();
   private readonly earlyRefRaw = new WeakMap<NativeNode, unknown>();
   private readonly earlyRefFn = new WeakMap<NativeNode, (h: DirectHostHandle | null) => void>();
-  private readonly pendingRefOps = new Map<NativeNode, Array<() => void>>();
+  private readonly pendingRefOps: Array<{ node: NativeNode; fn: () => void }> = [];
   private readonly recordByTag = new Map<number, NodeRecord>();
   private readonly implicitParentByTag = new Map<number, NodeRecord>();
+  private readonly virtualSpanNodeByTag = new Map<number, NativeNode>();
+  private readonly virtualSpanTagByNode = new WeakMap<NativeNode, number>();
+  private readonly virtualSpanOwner = new WeakMap<NativeNode, NodeRecord>();
+  private readonly committedVirtualSpans = new WeakSet<NativeNode>();
+  private readonly spanActiveRefs = new Map<NativeNode, { raw: unknown; fn: ((h: DirectHostHandle | null) => void) | null }>();
+  private nextVirtualSpanTag = 0x60000002;
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
   private readonly resizeNodes = new Set<NodeRecord>();
   private readonly layoutNodes = new Set<NodeRecord>();
   private readonly seenStyleRefs = new WeakSet<StyleObject>();
   private readonly autoAtomByStyleRef = new WeakMap<StyleObject, number>();
+  private readonly layoutWarned = new WeakSet<NativeNode>();
+  private droppedTextWarned = false;
   private clampNodeCount = 0;
+
+  get waitingRefOpCount(): number {
+    return this.pendingRefOps.length;
+  }
 
   private txSeq = 1;
   private flushScheduled = false;
@@ -445,11 +466,12 @@ export class DirectHost {
       if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
         if (this.clampNodeCount > 0) this.clampNodeCount--;
       }
-      this.pendingRefOps.delete(rec.node);
+      this.purgePendingRefOps(rec.node);
       this.earlyRefRaw.delete(rec.node);
       this.earlyRefFn.delete(rec.node);
       this.layoutNodes.delete(rec);
       this.resizeNodes.delete(rec);
+      this.clearInlineSpans(rec);
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
       this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
@@ -473,7 +495,14 @@ export class DirectHost {
     if (rec) {
       const surf = this.surfaces.get(rec.surfaceId);
       if (!surf) return;
-      if (reason === "props" || reason === "animation") rec.propsDirty = true;
+      if (reason === "props" || reason === "animation") {
+        rec.propsDirty = true;
+        // An inline HTML text element changing `display` (e.g. `hidden` <-> `inline`) can enter or leave its parent's coalesced text run.
+        if (rec.kind === Kind.Text && node.peekProps().nativeHtml === "inline") {
+          const parentRec = this.nearestNativeRecord(node.parent);
+          if (parentRec && parentRec.surfaceId === rec.surfaceId) parentRec.childrenDirty = true;
+        }
+      }
       if (reason === "children") rec.childrenDirty = true;
       if (reason === "text") rec.textDirty = true;
       this.markAncestorsSubtreeDirty(node);
@@ -501,8 +530,36 @@ export class DirectHost {
     this.scheduleFlush();
   }
 
+  /** Removes any queued pre-commit handle operations for `node`. */
+  private purgePendingRefOps(node: NativeNode): void {
+    if (this.pendingRefOps.length === 0) return;
+    let w = 0;
+    for (let i = 0; i < this.pendingRefOps.length; i++) {
+      const entry = this.pendingRefOps[i]!;
+      if (entry.node !== node) this.pendingRefOps[w++] = entry;
+    }
+    this.pendingRefOps.length = w;
+  }
+
+  /** Drops pre-commit refs and queued handle ops for a subtree unlinked before ever mounting on core. */
+  private purgeUnmountedSubtree(node: NativeNode): void {
+    if (!this.nodeMap.has(node) && !this.virtualSpanTagByNode.has(node)) {
+      this.purgePendingRefOps(node);
+      const earlyFn = this.earlyRefFn.get(node);
+      if (earlyFn) {
+        this.earlyRefFn.delete(node);
+        this.earlyRefRaw.delete(node);
+        earlyFn(null);
+      }
+    }
+    for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+      this.purgeUnmountedSubtree(ch);
+    }
+  }
+
   /** Handles node unlink (`setUnlinkSink`). */
   onUnlink(node: NativeNode): void {
+    this.purgeUnmountedSubtree(node);
     const anc = this.nearestNativeRecord(node.parent);
     if (anc) {
       if (anc.kind === Kind.Text) anc.textDirty = true;
@@ -521,6 +578,14 @@ export class DirectHost {
       if (rootRec) rootRec.childrenDirty = true;
       surf.dirty = true;
     }
+    this.scheduleFlush();
+  }
+
+  /** Marks `rec`'s surface dirty and schedules a flush after propagating `subtreeDirty` to its ancestors. */
+  private markDirty(rec: NodeRecord): void {
+    this.markAncestorsSubtreeDirty(rec.node);
+    const surf = this.surfaces.get(rec.surfaceId);
+    if (surf) surf.dirty = true;
     this.scheduleFlush();
   }
 
@@ -601,17 +666,20 @@ export class DirectHost {
   /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
   dispatchNativeEvent(tag: number, eventName: string, payload: Record<string, unknown> = {}): boolean {
     const rec = this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag);
-    if (!rec) return false;
-    const node = rec.node;
+    const node = rec?.node ?? this.virtualSpanNodeByTag.get(tag);
+    if (!node) return false;
     const stripped = eventName.startsWith("on") && eventName.length > 2 ? eventName.slice(2) : eventName;
     const lower = stripped.charAt(0).toLowerCase() + stripped.slice(1);
-    const onPropName = `on${stripped.charAt(0).toUpperCase()}${stripped.slice(1)}`;
+    const cap = stripped.charAt(0).toUpperCase() + stripped.slice(1);
+    const onPropName = `on${cap}`;
     const isChange = lower === "change";
-    if (lower === "focus") rec.focused = true;
-    else if (lower === "blur") rec.focused = false;
-    if (rec.kind === Kind.Input && isChange) {
-      if (typeof payload.eventCount === "number") rec.inputEventCount = payload.eventCount | 0;
-      if (typeof payload.text === "string") rec.inputLastText = payload.text;
+    if (rec) {
+      if (lower === "focus") rec.focused = true;
+      else if (lower === "blur") rec.focused = false;
+      if (rec.kind === Kind.Input && isChange) {
+        if (typeof payload.eventCount === "number") rec.inputEventCount = payload.eventCount | 0;
+        if (typeof payload.text === "string") rec.inputLastText = payload.text;
+      }
     }
     const eventObj = { nativeEvent: payload, target: node, currentTarget: node };
     const attrs = mergeHostProps(node.peekProps());
@@ -623,20 +691,66 @@ export class DirectHost {
     } else if (node.listeners.has(lower)) {
       node.dispatcher(lower)(eventObj);
       handled = true;
+    } else if (node.listeners.has(cap)) {
+      node.dispatcher(cap)(eventObj);
+      handled = true;
     } else if (node.listeners.has(stripped)) {
       node.dispatcher(stripped)(eventObj);
       handled = true;
     }
-    if (isChange) {
-      const changeText = attrs.onChangeText ?? node.getProp("onChangeText");
-      if (typeof changeText === "function" && typeof payload.text === "string") {
-        (changeText as (t: string) => void)(payload.text);
-        handled = true;
+    if (lower === "layout" && rec) {
+      const lay = payload.layout && typeof payload.layout === "object"
+        ? (payload.layout as { x?: unknown; y?: unknown; width?: unknown; height?: unknown })
+        : null;
+      if (lay && typeof lay.width === "number" && typeof lay.height === "number") {
+        const rect: DirectRect = {
+          x: typeof lay.x === "number" ? lay.x : 0,
+          y: typeof lay.y === "number" ? lay.y : 0,
+          width: lay.width,
+          height: lay.height,
+        };
+        if (rec.gridCtx && rec.gridCtx.colGap > 0 && rect.width > 0 && Math.abs(rect.width - rec.gridWidth) >= 0.5) {
+          rec.gridWidth = rect.width;
+          rec.propsDirty = true;
+          this.markDirty(rec);
+        }
+        const listeners = this.resizeListeners.get(node);
+        if (listeners && listeners.size > 0) {
+          const prev = rec.lastRect;
+          if (!prev || prev.x !== rect.x || prev.y !== rect.y || prev.width !== rect.width || prev.height !== rect.height) {
+            rec.lastRect = rect;
+            for (const fn of [...listeners]) fn(rect);
+            handled = true;
+          }
+        }
       }
-      const valueChange = attrs.onValueChange ?? node.getProp("onValueChange");
-      if (typeof valueChange === "function" && typeof payload.value === "boolean") {
-        (valueChange as (v: boolean) => void)(payload.value);
-        handled = true;
+    }
+    if (isChange) {
+      if (typeof payload.text === "string") {
+        const changeText = attrs.onChangeText ?? node.getProp("onChangeText");
+        if (typeof changeText === "function") {
+          (changeText as (t: string) => void)(payload.text);
+          handled = true;
+        } else if (node.listeners.has("ChangeText")) {
+          node.dispatcher("ChangeText")(payload.text);
+          handled = true;
+        } else if (node.listeners.has("changeText")) {
+          node.dispatcher("changeText")(payload.text);
+          handled = true;
+        }
+      }
+      if (typeof payload.value === "boolean") {
+        const valueChange = attrs.onValueChange ?? node.getProp("onValueChange");
+        if (typeof valueChange === "function") {
+          (valueChange as (v: boolean) => void)(payload.value);
+          handled = true;
+        } else if (node.listeners.has("ValueChange")) {
+          node.dispatcher("ValueChange")(payload.value);
+          handled = true;
+        } else if (node.listeners.has("valueChange")) {
+          node.dispatcher("valueChange")(payload.value);
+          handled = true;
+        }
       }
     }
     return handled;
@@ -646,6 +760,13 @@ export class DirectHost {
   getBoundingClientRect(node: NativeNode): DirectRect {
     const surf = this.findSurfaceForNode(node);
     if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+    const spanTag = this.virtualSpanTagByNode.get(node);
+    if (spanTag !== undefined) {
+      const spanRect = this.ctx.transport.getBoundingClientRect(spanTag, true);
+      if (spanRect && (spanRect.width > 0 || spanRect.height > 0 || spanRect.x !== 0 || spanRect.y !== 0)) {
+        return spanRect;
+      }
+    }
     const rec = this.nearestNativeRecord(node);
     if (!rec) return { x: 0, y: 0, width: 0, height: 0 };
     return this.ctx.transport.getBoundingClientRect(rec.tag, true) ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -670,9 +791,9 @@ export class DirectHost {
     return this.nodeMap.get(node)?.tag ?? null;
   }
 
-  /** Resolves a live Direct tag (including implicit bare-text runs & scroll content wrappers) back to its Svelte `NativeNode`. */
+  /** Resolves a live Direct tag (including implicit bare-text runs, scroll content wrappers, & nested text spans) back to its Svelte `NativeNode`. */
   nodeForTag(tag: number): NativeNode | null {
-    return (this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag))?.node ?? null;
+    return (this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag))?.node ?? this.virtualSpanNodeByTag.get(tag) ?? null;
   }
 
   /** Returns true while `node` is attached under an active Direct surface root. */
@@ -689,6 +810,7 @@ export class DirectHost {
 
   /** Delivers a deferred `DirectHostHandle` immediately when `ref` is assigned before the first flush (`onMount`). */
   deliverEarlyRef(node: NativeNode): void {
+    if (this.nodeMap.has(node) || this.spanActiveRefs.has(node)) return;
     const attrs = peekMergedHostProps(node.peekProps());
     const rawRef = attrs.ref ?? null;
     const prevRaw = this.earlyRefRaw.get(node) ?? null;
@@ -720,6 +842,7 @@ export class DirectHost {
     if (!surf) return;
     this.writer.reset();
     this.writer.setModalSize(tag, widthDp, heightDp);
+
     const seq = this.txSeq++;
     this.writer.commit(surf.surfaceId, seq);
     const res = this.ctx.transport.submitBatch(this.writer.snapshot());
@@ -770,6 +893,7 @@ export class DirectHost {
     }
 
     const newlyCreated: NodeRecord[] = [];
+    const newlyCommittedSpans: NativeNode[] = [];
     const pendingRemoval: NodeRecord[] = [];
     // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
     const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
@@ -792,7 +916,7 @@ export class DirectHost {
       dir: undefined,
     };
 
-    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, newlyCreated, pendingRemoval);
+    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, baseInherited, newlyCreated, newlyCommittedSpans, pendingRemoval);
     if (!surf.createdOnCore) {
       if (rootRec) this.writer.setChildren(surfaceId, [rootRec.tag]);
       else this.writer.setChildren(surfaceId, []);
@@ -803,12 +927,22 @@ export class DirectHost {
       this.syncAtomPool();
     }
 
-    // Recursively tear down only subtrees that were actually unlinked (not moved to another live parent).
+    // Recursively tear down subtrees that were unlinked OR absorbed from standalone `Kind.Text` into an inline run.
     for (let i = 0; i < pendingRemoval.length; i++) {
       const cand = pendingRemoval[i]!;
       if (this.nodeMap.get(cand.node) !== cand) continue;
+      if (this.virtualSpanTagByNode.has(cand.node)) {
+        cand.activeRef = null;
+        cand.activeRefRaw = null;
+        this.teardownSubtree(surf, cand);
+        continue;
+      }
       if (this.findSurfaceForNode(cand.node) === surf) continue;
       this.teardownSubtree(surf, cand);
+    }
+
+    if (this.writer.length === 0 && surf.createdOnCore && pendingRemoval.length === 0) {
+      return;
     }
 
     const seq = this.txSeq++;
@@ -859,15 +993,29 @@ export class DirectHost {
       this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
     }
 
-    // Drain queued `onMount` handle operations (e.g. `focus()`, `measure()`, `scrollTo()`) now that views exist on core.
-    if (this.pendingRefOps.size > 0) {
-      for (const [node, ops] of [...this.pendingRefOps]) {
-        const rec = this.nodeMap.get(node);
-        if (rec && rec.committedOnCore) {
-          this.pendingRefOps.delete(node);
-          for (let i = 0; i < ops.length; i++) ops[i]!();
+    // Mark newly committed virtual spans live.
+    for (let i = 0; i < newlyCommittedSpans.length; i++) {
+      this.committedVirtualSpans.add(newlyCommittedSpans[i]!);
+    }
+
+    // Drain queued `onMount` / transition handle operations in exact cross-handle FIFO order now that views exist on core.
+    if (this.pendingRefOps.length > 0) {
+      const remaining: Array<{ node: NativeNode; fn: () => void }> = [];
+      const ready: Array<() => void> = [];
+      for (let i = 0; i < this.pendingRefOps.length; i++) {
+        const entry = this.pendingRefOps[i]!;
+        const rec = this.nodeMap.get(entry.node);
+        const isReadyNode = rec !== undefined && rec.committedOnCore;
+        const isReadySpan = this.virtualSpanTagByNode.has(entry.node) && this.committedVirtualSpans.has(entry.node);
+        if (isReadyNode || isReadySpan) {
+          ready.push(entry.fn);
+        } else if (this.isLiveNode(entry.node)) {
+          remaining.push(entry);
         }
       }
+      this.pendingRefOps.length = 0;
+      for (let i = 0; i < remaining.length; i++) this.pendingRefOps.push(remaining[i]!);
+      for (let i = 0; i < ready.length; i++) ready[i]!();
     }
 
     // Run post-flush bridge hooks (Reanimated mapper attachment, RNGH commit/sweep, etc.).
@@ -884,7 +1032,111 @@ export class DirectHost {
     this.notifyResizeObservers();
   }
 
+  private clearInlineSpans(rec: NodeRecord): void {
+    if (rec.inlineSpanNodes) {
+      for (let k = 0; k < rec.inlineSpanNodes.length; k++) {
+        const spanNode = rec.inlineSpanNodes[k]!;
+        if (!this.nodeMap.has(spanNode) && this.virtualSpanOwner.get(spanNode) === rec) {
+          this.virtualSpanOwner.delete(spanNode);
+          const refRec = this.spanActiveRefs.get(spanNode);
+          if (refRec) {
+            this.spanActiveRefs.delete(spanNode);
+            refRec.fn?.(null);
+          }
+          const stag = this.virtualSpanTagByNode.get(spanNode);
+          if (stag !== undefined) {
+            this.virtualSpanNodeByTag.delete(stag);
+            this.virtualSpanTagByNode.delete(spanNode);
+          }
+          this.committedVirtualSpans.delete(spanNode);
+          this.purgePendingRefOps(spanNode);
+        }
+      }
+      rec.inlineSpanNodes = null;
+    }
+    if (rec.inlineSpanTags) {
+      for (let k = 0; k < rec.inlineSpanTags.length; k++) {
+        const stag = rec.inlineSpanTags[k]!;
+        const ownerNode = this.virtualSpanNodeByTag.get(stag);
+        if (!ownerNode || this.virtualSpanOwner.get(ownerNode) === rec) {
+          this.virtualSpanNodeByTag.delete(stag);
+        }
+      }
+      rec.inlineSpanTags = null;
+    }
+  }
+
+  private releaseRemovedSpans(owner: NodeRecord, prevNodes: NativeNode[] | null, nextNodes: NativeNode[] | null): void {
+    if (!prevNodes || prevNodes.length === 0) return;
+    const nextSet = nextNodes && nextNodes.length > 0 ? new Set(nextNodes) : null;
+    for (let k = 0; k < prevNodes.length; k++) {
+      const oldSpan = prevNodes[k]!;
+      if (nextSet && nextSet.has(oldSpan)) continue;
+      if (this.nodeMap.has(oldSpan)) continue;
+      if (this.virtualSpanOwner.get(oldSpan) !== owner) continue;
+      this.virtualSpanOwner.delete(oldSpan);
+      const refRec = this.spanActiveRefs.get(oldSpan);
+      if (refRec) {
+        this.spanActiveRefs.delete(oldSpan);
+        refRec.fn?.(null);
+      }
+      const stag = this.virtualSpanTagByNode.get(oldSpan);
+      if (stag !== undefined) {
+        this.virtualSpanNodeByTag.delete(stag);
+        this.virtualSpanTagByNode.delete(oldSpan);
+      }
+      this.committedVirtualSpans.delete(oldSpan);
+      this.purgePendingRefOps(oldSpan);
+    }
+  }
+
+  private syncSpanRef(spanNode: NativeNode, rawRef: unknown): void {
+    let existing = this.spanActiveRefs.get(spanNode);
+    const standalone = this.nodeMap.get(spanNode);
+    if (!existing && standalone) {
+      // Transitioning standalone `Kind.Text` -> virtual span changes the underlying tag:
+      // detach the old standalone ref (`ref(null)`) and bind the new span ref (deferred until commit).
+      if (standalone.activeRef) {
+        const oldFn = standalone.activeRef;
+        standalone.activeRef = null;
+        standalone.activeRefRaw = null;
+        oldFn(null);
+      }
+    } else if (!existing && rawRef !== null && this.earlyRefRaw.get(spanNode) === rawRef) {
+      existing = { raw: rawRef, fn: this.earlyRefFn.get(spanNode) ?? null };
+      this.spanActiveRefs.set(spanNode, existing);
+      this.earlyRefRaw.delete(spanNode);
+      this.earlyRefFn.delete(spanNode);
+      return;
+    }
+    const prevRaw = existing?.raw ?? null;
+    if (rawRef === prevRaw) return;
+    if (existing?.fn) existing.fn(null);
+    const nextFn: ((h: DirectHostHandle | null) => void) | null =
+      typeof rawRef === "function"
+        ? (rawRef as (h: DirectHostHandle | null) => void)
+        : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
+          ? (h: DirectHostHandle | null) => {
+              (rawRef as { current: DirectHostHandle | null }).current = h;
+            }
+          : null;
+    if (nextFn) {
+      this.spanActiveRefs.set(spanNode, { raw: rawRef, fn: nextFn });
+      nextFn(this.handleForNode(spanNode));
+    } else {
+      this.spanActiveRefs.delete(spanNode);
+    }
+  }
+
   private teardownSubtree(surf: SurfaceRecord, rec: NodeRecord): void {
+    // Detach parent ref BEFORE child refs (React detach order).
+    if (rec.activeRef) {
+      const fn = rec.activeRef;
+      rec.activeRef = null;
+      rec.activeRefRaw = null;
+      fn(null);
+    }
+    this.clearInlineSpans(rec);
     for (let i = 0; i < rec.prevChildRecords.length; i++) {
       const ch = rec.prevChildRecords[i]!;
       if (this.nodeMap.get(ch.node) === ch && this.findSurfaceForNode(ch.node) !== surf) {
@@ -892,12 +1144,6 @@ export class DirectHost {
       }
     }
     rec.prevChildRecords = [];
-    if (rec.activeRef) {
-      const fn = rec.activeRef;
-      rec.activeRef = null;
-      rec.activeRefRaw = null;
-      fn(null);
-    }
     if (rec.foreignMounted) {
       this.ctx.foreignAdapter?.unmountSlot(rec.tag);
       rec.foreignMounted = false;
@@ -921,7 +1167,9 @@ export class DirectHost {
       rec.clampMode = undefined;
     }
     this.writer.deleteNode(rec.tag, rec.gen);
-    this.pendingRefOps.delete(rec.node);
+    if (!this.virtualSpanTagByNode.has(rec.node)) {
+      this.purgePendingRefOps(rec.node);
+    }
     this.earlyRefRaw.delete(rec.node);
     this.earlyRefFn.delete(rec.node);
     this.layoutNodes.delete(rec);
@@ -960,6 +1208,19 @@ export class DirectHost {
     return null;
   }
 
+  /** Marks descendant text records dirty when an ancestor's `truncate` / `line-clamp-*` changes live. */
+  private markClampDescendantsDirty(rec: NodeRecord): void {
+    for (let i = 0; i < rec.prevChildRecords.length; i++) {
+      const ch = rec.prevChildRecords[i]!;
+      if (ch.kind === Kind.Text) {
+        ch.textDirty = true;
+      } else {
+        ch.childrenDirty = true;
+        this.markClampDescendantsDirty(ch);
+      }
+    }
+  }
+
   /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
   private inheritedClampAbove(node: NativeNode): { clampLines?: number; clampMode?: string } {
     if (this.clampNodeCount === 0) return {};
@@ -978,17 +1239,40 @@ export class DirectHost {
     return {};
   }
 
+  private hasNonTextElementChild(node: NativeNode): boolean {
+    for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+      if (isTransparentNode(ch)) {
+        if (this.hasNonTextElementChild(ch)) return true;
+      } else if (ch.kind === "element") {
+        if (ch.name !== "native-text") return true;
+        if (this.hasNonTextElementChild(ch)) return true;
+      }
+    }
+    return false;
+  }
+
   private reconcileElement(
     surf: SurfaceRecord,
     node: NativeNode,
     inherited: TextInheritedStyle,
+    baseInherited: TextInheritedStyle,
     newlyCreated: NodeRecord[],
+    newlyCommittedSpans: NativeNode[],
     pendingRemoval: NodeRecord[],
+    parentGrid?: GridContext,
   ): NodeRecord | null {
     const isFragmentSurfaceRoot = node === surf.rootNode && node.kind === "fragment";
     if (node.kind !== "element" && !isFragmentSurfaceRoot) return null;
     let rec = this.nodeMap.get(node);
-    const kind = isFragmentSurfaceRoot ? Kind.View : resolveKindForElement(node);
+    let kind = isFragmentSurfaceRoot ? Kind.View : resolveKindForElement(node);
+    if (kind === Kind.Text && this.hasNonTextElementChild(node)) {
+      // DirectEngineCore `kText` is a measured Yoga leaf; promote `<p>`/`<span>` containing `<button>`/`<div>` to a container view.
+      kind = Kind.View;
+    }
+    if (rec && rec.kind !== kind) {
+      this.teardownSubtree(surf, rec);
+      rec = undefined;
+    }
 
     // O(dirty) skip: clean committed subtree with unchanged inherited text style does no work.
     if (
@@ -1022,6 +1306,7 @@ export class DirectHost {
         atomId: null,
         prevStyle: null,
         prevViewFlags: 0,
+        prevA11yMode: 0,
         prevAuxMask: 0,
         prevChildTags: [],
         prevChildRecords: [],
@@ -1029,12 +1314,17 @@ export class DirectHost {
         lastDerivedInherited: null,
         clampLines: undefined,
         clampMode: undefined,
+        gridCtx: null,
+        gridWidth: 0,
         implicitRunTags: [],
+        inlineSpanTags: null,
+        inlineSpanNodes: null,
         scrollContent: null,
         foreignViewName: null,
         foreignMounted: false,
         inputEventCount: 0,
         inputLastText: undefined,
+        prevInputAttrs: null,
         focused: false,
         activeRefRaw: null,
         activeRef: null,
@@ -1052,10 +1342,11 @@ export class DirectHost {
       // Pass-through ancestor on the path to a dirty descendant: skip prop/style merging.
       rec.subtreeDirty = false;
       const childInh = rec.lastDerivedInherited ?? inherited;
+      const passGrid = rec.gridCtx ?? undefined;
       for (let i = 0; i < rec.prevChildRecords.length; i++) {
         const ch = rec.prevChildRecords[i]!;
         if (ch.propsDirty || ch.childrenDirty || ch.textDirty || ch.subtreeDirty || !ch.committedOnCore) {
-          this.reconcileElement(surf, ch.node, childInh, newlyCreated, pendingRemoval);
+          this.reconcileElement(surf, ch.node, childInh, baseInherited, newlyCreated, newlyCommittedSpans, pendingRemoval, passGrid);
         }
       }
       return rec;
@@ -1078,16 +1369,26 @@ export class DirectHost {
         : rawAttrs;
     const navSpec = !isFragmentSurfaceRoot && NAV_TAG_NAMES.has(node.name) ? normalizeNavSpec(node.name, attrs) : null;
     const navBox = navSpec ? navLayoutStyle(node.name, attrs) : null;
-    const topPointerEvents = typeof attrs.pointerEvents === "string" ? attrs.pointerEvents : undefined;
+    const topPointerEvents =
+      typeof attrs.pointerEvents === "string"
+        ? attrs.pointerEvents
+        : node.name === "native-toolbar-item" && attrs.spacer !== true
+          ? "box-only"
+          : undefined;
     const htmlContainerDir =
-      (rec.kind === Kind.View || rec.kind === Kind.Scroll) && (attrs.dir === "ltr" || attrs.dir === "rtl")
-        ? attrs.dir
+      rec.kind === Kind.View || rec.kind === Kind.Scroll
+        ? attrs.dir === "ltr" || attrs.dir === "rtl"
+          ? attrs.dir
+          : attrs.dir === "auto"
+            ? detectFirstStrongDir(collectPlainText(node))
+            : undefined
         : undefined;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
     // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
     // reused across >= 2 elements (hoisted Tailwind styles), not ephemeral inline object literals.
     if (
       atomId === null &&
+      parentGrid === undefined &&
       this.ctx.transport.loadStyleAtomPool !== undefined &&
       !isFragmentSurfaceRoot &&
       navBox === null &&
@@ -1121,6 +1422,7 @@ export class DirectHost {
     if (isFragmentSurfaceRoot) {
       style = { flex: 1, width: "100%", height: "100%" };
     } else if (
+      parentGrid === undefined &&
       navBox === null &&
       atomStyle === undefined &&
       !node.dom?.inline &&
@@ -1133,13 +1435,18 @@ export class DirectHost {
       rec.kind !== Kind.Progress &&
       rec.kind !== Kind.Input &&
       rec.kind !== Kind.Scroll &&
-      rec.kind !== Kind.List
+      rec.kind !== Kind.List &&
+      !(rec.kind === Kind.Image && (attrs.width !== undefined || attrs.height !== undefined))
     ) {
       // Zero-allocation fast path for plain single style objects (avoids 4-tuple array + shallow clone on every row!).
       style = attrs.style as StyleObject;
     } else {
       const domInline = node.dom?.inline ? parseDomInlineStyle(node.dom.inline) : null;
-      const mutableStyle = flattenStyle([navBox, atomStyle, attrs.style, domInline]);
+      const baseStyle = flattenStyle([navBox, atomStyle, attrs.style, domInline]);
+      const mutableStyle =
+        parentGrid !== undefined
+          ? flattenStyle([gridItemStyleFor(parentGrid, baseStyle), baseStyle])
+          : baseStyle;
       // Top-level RN `<View pointerEvents="box-none">` folds into style so `encodeStyleDiff` sets AND unsets it cleanly.
       if (topPointerEvents !== undefined && mutableStyle.pointerEvents === undefined) {
         mutableStyle.pointerEvents = topPointerEvents;
@@ -1153,6 +1460,13 @@ export class DirectHost {
         const dim = attrs.size === "large" ? 36 : 20;
         if (mutableStyle.width === undefined) mutableStyle.width = dim;
         if (mutableStyle.height === undefined) mutableStyle.height = dim;
+      }
+      // `<img width={40} height={30} />` / RN `<Image width height />` top-level numeric dimensions.
+      if (rec.kind === Kind.Image) {
+        const wNum = typeof attrs.width === "number" ? attrs.width : typeof attrs.width === "string" && attrs.width.trim() !== "" ? Number(attrs.width) : Number.NaN;
+        const hNum = typeof attrs.height === "number" ? attrs.height : typeof attrs.height === "string" && attrs.height.trim() !== "" ? Number(attrs.height) : Number.NaN;
+        if (mutableStyle.width === undefined && Number.isFinite(wNum)) mutableStyle.width = wNum;
+        if (mutableStyle.height === undefined && Number.isFinite(hNum)) mutableStyle.height = hNum;
       }
       // Single-line input strips `lineHeight` to match Android single-line centering (Invariant 6).
       if (rec.kind === Kind.Input && attrs.multiline !== true) {
@@ -1173,7 +1487,9 @@ export class DirectHost {
       style = mutableStyle;
     }
 
-    const hadClamp = rec.clampLines !== undefined || rec.clampMode !== undefined;
+    const prevClampLines = rec.clampLines;
+    const prevClampMode = rec.clampMode;
+    const hadClamp = prevClampLines !== undefined || prevClampMode !== undefined;
     const styleLines = typeof style.numberOfLines === "number" && style.numberOfLines > 0 ? style.numberOfLines : undefined;
     const styleEllipsize = typeof style.ellipsizeMode === "string" ? style.ellipsizeMode : undefined;
     rec.clampLines = styleLines ?? (typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0 ? attrs.numberOfLines : undefined);
@@ -1182,18 +1498,65 @@ export class DirectHost {
     if (hasClampNow !== hadClamp) {
       this.clampNodeCount += hasClampNow ? 1 : -1;
     }
+    if (rec.committedOnCore && (rec.clampLines !== prevClampLines || rec.clampMode !== prevClampMode)) {
+      this.markClampDescendantsDirty(rec);
+    }
+
+    // Pragmatic CSS Grid container (`grid-cols-2..24`): compute track context and propagate changes to direct children.
+    let childGrid: GridContext | undefined;
+    if (rec.kind === Kind.View && !navSpec) {
+      const rawGridCols = style.gridCols;
+      if (typeof rawGridCols === "number" && rawGridCols >= 2) {
+        const rawGap = style.columnGap ?? style.gap;
+        const colGap = typeof rawGap === "number" && rawGap > 0 ? rawGap : 0;
+        const innerWidth = colGap > 0 && rec.gridWidth > 0 ? Math.max(0, rec.gridWidth - resolveHorizontalPadding(style)) : 0;
+        childGrid = { cols: Math.floor(rawGridCols), colGap, innerWidth };
+      }
+    }
+    const prevGrid = rec.gridCtx;
+    const gridChanged =
+      (prevGrid === null) !== (childGrid === undefined) ||
+      (prevGrid !== null &&
+        childGrid !== undefined &&
+        (prevGrid.cols !== childGrid.cols || prevGrid.colGap !== childGrid.colGap || prevGrid.innerWidth !== childGrid.innerWidth));
+    rec.gridCtx = childGrid ?? null;
+    if (gridChanged) {
+      rec.childrenDirty = true;
+      for (let i = 0; i < rec.prevChildRecords.length; i++) {
+        rec.prevChildRecords[i]!.propsDirty = true;
+      }
+    }
 
     // Track `onLayout` subscription in O(1) — Svelte 5 registers `<View onLayout={fn}>` under `"Layout"` (capital L)!
     const hasLayout =
-      typeof attrs.onLayout === "function" || node.listeners.has("Layout") || node.listeners.has("layout");
+      typeof attrs.onLayout === "function" ||
+      node.listeners.has("Layout") ||
+      node.listeners.has("layout") ||
+      (childGrid !== undefined && childGrid.colGap > 0);
     if (hasLayout !== rec.hasLayoutHandler) {
       rec.hasLayoutHandler = hasLayout;
       if (hasLayout) this.layoutNodes.add(rec);
       else this.layoutNodes.delete(rec);
     }
 
-    // Compute inherited text style for children.
-    const nextInherited = this.deriveTextStyle(inherited, style, attrs);
+    // Compute inherited text style for children:
+    // HTML elements (`nativeHtml === true | "inline"`) inherit & propagate text styles;
+    // RN `<Text>`/`<TextInput>` ignore enclosing HTML text styles, and RN `<View>` neither contributes nor blocks them.
+    const isHtmlElement = ownProps.nativeHtml === true || ownProps.nativeHtml === "inline";
+    if (rec.kind === Kind.Text && typeof __DEV__ !== "undefined" && __DEV__ && !this.layoutWarned.has(node)) {
+      const flexKeys = flexKeysOf(style);
+      if (flexKeys.length > 0) {
+        this.layoutWarned.add(node);
+        console.warn(
+          `[Expo Svelte] ${flexKeys.join(", ")} on a text (a p, h1 to h6, span, or a link among text) does nothing: a text does not lay its children out as flex items. Use a div for flex layout.`,
+        );
+      }
+    }
+    const nextInherited = isHtmlElement
+      ? this.deriveTextStyle(inherited, style, attrs)
+      : rec.kind === Kind.Text || rec.kind === Kind.Input
+        ? this.deriveTextStyle(baseInherited, style, attrs)
+        : inherited;
     rec.lastDerivedInherited = nextInherited;
     const isRasterIcon = rec.kind === Kind.Image && node.getProp("nativeRasterIcon") === true;
     rec.usesDefaultInk =
@@ -1206,10 +1569,26 @@ export class DirectHost {
       !rec.committedOnCore ||
       (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon))
     ) {
-      encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool, nextInherited.color);
-      rec.atomId = atomId;
-      rec.prevStyle = style;
-      this.encodeCommonAndKindProps(rec, attrs, style, nextInherited, navSpec);
+      const skipSingleLineEcho =
+        rec.kind === Kind.Input &&
+        rec.committedOnCore &&
+        !inheritedChanged &&
+        attrs.multiline !== true &&
+        rec.inputLastText !== undefined &&
+        attrs.value === rec.inputLastText &&
+        rec.prevStyle !== null &&
+        sameStyleShallow(rec.prevStyle, style) &&
+        sameShallowExceptKey(rec.prevInputAttrs, attrs, "value");
+      if (!skipSingleLineEcho) {
+        encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool, nextInherited.color);
+        rec.atomId = atomId;
+        rec.prevStyle = style;
+        this.encodeCommonAndKindProps(rec, attrs, style, nextInherited, navSpec);
+        if (rec.kind === Kind.Input) {
+          rec.prevInputAttrs = { ...attrs };
+          if (typeof attrs.value === "string") rec.inputLastText = attrs.value;
+        }
+      }
       rec.propsDirty = false;
     }
 
@@ -1220,6 +1599,30 @@ export class DirectHost {
       rec.activeRef = this.earlyRefFn.get(node) ?? null;
       this.earlyRefRaw.delete(node);
       this.earlyRefFn.delete(node);
+    } else if (rec.activeRefRaw === null && this.spanActiveRefs.has(node)) {
+      // Transitioning virtual span -> standalone `Kind.Text` changes the underlying tag:
+      // detach old span ref (`ref(null)`), clear virtual span tag, and attach the new standalone handle.
+      const prevSpan = this.spanActiveRefs.get(node)!;
+      this.spanActiveRefs.delete(node);
+      this.virtualSpanOwner.delete(node);
+      const oldSpanTag = this.virtualSpanTagByNode.get(node);
+      if (oldSpanTag !== undefined) {
+        this.virtualSpanNodeByTag.delete(oldSpanTag);
+        this.virtualSpanTagByNode.delete(node);
+      }
+      this.committedVirtualSpans.delete(node);
+      prevSpan.fn?.(null);
+      rec.activeRefRaw = rawRef;
+      const nextRef: ((h: DirectHostHandle | null) => void) | null =
+        typeof rawRef === "function"
+          ? (rawRef as (h: DirectHostHandle | null) => void)
+          : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
+            ? (h: DirectHostHandle | null) => {
+                (rawRef as { current: DirectHostHandle | null }).current = h;
+              }
+            : null;
+      rec.activeRef = nextRef;
+      if (nextRef) nextRef(this.handleFor(rec));
     } else if (rawRef !== rec.activeRefRaw) {
       if (rec.activeRef) rec.activeRef(null);
       rec.activeRefRaw = rawRef;
@@ -1236,11 +1639,13 @@ export class DirectHost {
     }
 
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
-    // Own style updates (e.g. live Light -> Dark `style.color` change) set `propsDirty` without `textDirty` or `inheritedChanged`.
+    // Own style updates (e.g. live Light -> Dark `style.color` change) or `{#if}`/`{#each}` child changes (`childrenDirty`)
+    // MUST re-emit `CMD_SET_TEXT_FRAGMENTS` so added/removed nested spans never leave stale fragments on screen!
     if (rec.kind === Kind.Text) {
-      if (rec.textDirty || propsWereDirty || inheritedChanged || !rec.committedOnCore) {
-        this.emitTextFragments(rec, node, attrs, style, nextInherited);
+      if (rec.textDirty || rec.childrenDirty || propsWereDirty || inheritedChanged || !rec.committedOnCore) {
+        this.emitTextFragments(rec, node, attrs, style, nextInherited, surf.config.density, newlyCommittedSpans);
         rec.textDirty = false;
+        rec.childrenDirty = false;
       }
       return rec;
     }
@@ -1259,7 +1664,7 @@ export class DirectHost {
       if (this.ctx.foreignAdapter) {
         // Flow inherited HTML text color into `<native-foreign nativeHtml>` (e.g. `<svg>` `currentColor`).
         const foreignAttrs =
-          attrs.nativeHtml === true && attrs.color === undefined
+          ownProps.nativeHtml === true && attrs.color === undefined
             ? { ...attrs, color: nextInherited.color }
             : attrs;
         if (!rec.foreignMounted) {
@@ -1282,14 +1687,21 @@ export class DirectHost {
     // AND wrap contiguous bare text nodes into implicit `Kind.Text` runs (`buildRun` invariant!).
     const oldChildren = rec.prevChildRecords;
     const nextChildRecords: NodeRecord[] = [];
+    const allowBareText = isHtmlElement || isFragmentSurfaceRoot || node.name === "native-text";
+    const isHtmlBlock = rec.kind === Kind.View && allowBareText && !isFragmentSurfaceRoot && !isFlexContainer(style);
     const childTags = this.reconcileContainerChildren(
       surf,
       rec,
       node,
       nextInherited,
+      baseInherited,
       newlyCreated,
+      newlyCommittedSpans,
       pendingRemoval,
       nextChildRecords,
+      childGrid,
+      isHtmlBlock,
+      allowBareText,
     );
     if (rec.implicitRunTags.length > 0 && !nextInherited.hasExplicitColor) {
       rec.usesDefaultInk = true;
@@ -1342,94 +1754,222 @@ export class DirectHost {
     return rec;
   }
 
+  private isInlineRunItem(node: NativeNode, isHtmlBlock: boolean, density: number): boolean {
+    if (node.kind === "text") return true;
+    if (!isHtmlBlock || node.kind !== "element" || node.name !== "native-text") return false;
+    if (this.hasNonTextElementChild(node)) return false;
+    const own = node.peekProps();
+    if (own.nativeHtml !== "inline") return false;
+    const attrs =
+      typeof own.nativeBase === "string"
+        ? mergeHostProps({ ...own, nativeBase: resolveNativeBaseStyle(own.nativeBase, density) })
+        : peekMergedHostProps(own);
+    const st = flattenStyle([attrs.style, node.dom?.inline]);
+    return isInlineLevel(st);
+  }
+
+  private isHiddenInlineItem(node: NativeNode, isHtmlBlock: boolean, density: number): boolean {
+    if (!isHtmlBlock || node.kind !== "element" || node.name !== "native-text") return false;
+    if (this.hasNonTextElementChild(node)) return false;
+    const own = node.peekProps();
+    if (own.nativeHtml !== "inline") return false;
+    const attrs =
+      typeof own.nativeBase === "string"
+        ? mergeHostProps({ ...own, nativeBase: resolveNativeBaseStyle(own.nativeBase, density) })
+        : peekMergedHostProps(own);
+    const st = flattenStyle([attrs.style, node.dom?.inline]);
+    return isHidden(st);
+  }
+
   private reconcileContainerChildren(
     surf: SurfaceRecord,
     parentRec: NodeRecord,
     containerNode: NativeNode,
     inherited: TextInheritedStyle,
+    baseInherited: TextInheritedStyle,
     newlyCreated: NodeRecord[],
+    newlyCommittedSpans: NativeNode[],
     pendingRemoval: NodeRecord[],
     outChildRecords: NodeRecord[],
+    parentGrid?: GridContext,
+    isHtmlBlock = false,
+    allowBareText = true,
   ): number[] {
     const flatItems: NativeNode[] = [];
     this.flattenChildren(containerNode, flatItems);
 
+    const prevRunSpans = parentRec.inlineSpanNodes;
+    parentRec.inlineSpanTags = null;
+    parentRec.inlineSpanNodes = null;
+
+    const density = surf.config.density;
     const outTags: number[] = [];
     let runCursor = 0;
     let i = 0;
     while (i < flatItems.length) {
       const child = flatItems[i]!;
-      if (child.kind === "text") {
-        // Gather contiguous bare text nodes into one implicit `Kind.Text` run (`buildRun`).
-        let combined = "";
-        while (i < flatItems.length && flatItems[i]!.kind === "text") {
-          combined += flatItems[i]!.textValue;
-          i++;
+      if (child.kind === "text" && !allowBareText) {
+        if (
+          !this.droppedTextWarned &&
+          typeof __DEV__ !== "undefined" &&
+          __DEV__ &&
+          child.textValue.trim().length > 0
+        ) {
+          this.droppedTextWarned = true;
+          const sample = child.textValue.length > 40 ? `${child.textValue.slice(0, 40)}...` : child.textValue;
+          console.warn(
+            `[Expo Svelte] text that is not inside a Text is not drawn: ${JSON.stringify(sample)}. Put it in a Text (an HTML element does it for you: a div, a p, a button).`,
+          );
         }
-        const trimmed = combined.trim();
-        if (trimmed.length === 0) continue;
-
-        let run = parentRec.implicitRunTags[runCursor];
-        if (!run) {
-          const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
-          run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
-          parentRec.implicitRunTags.push(run);
-          this.implicitParentByTag.set(run.tag, parentRec);
-          newlyCreated.push(parentRec);
-          this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
+        i++;
+        continue;
+      }
+      if (this.isInlineRunItem(child, isHtmlBlock, density) || this.isHiddenInlineItem(child, isHtmlBlock, density)) {
+        // Gather contiguous bare text and inline `<native-text>` items into one implicit `Kind.Text` run (`buildRun`).
+        // Hidden inline elements (`display: none`) do not split the surrounding line: they mount beside the run.
+        const runItems: NativeNode[] = [];
+        const hiddenInline: NativeNode[] = [];
+        while (i < flatItems.length) {
+          const cur = flatItems[i]!;
+          if (cur.kind === "text" && !allowBareText) break;
+          if (this.isHiddenInlineItem(cur, isHtmlBlock, density)) {
+            hiddenInline.push(cur);
+            i++;
+          } else if (this.isInlineRunItem(cur, isHtmlBlock, density)) {
+            runItems.push(cur);
+            i++;
+          } else {
+            break;
+          }
         }
-        runCursor++;
+        let from = 0;
+        let to = runItems.length;
+        while (from < to && runItems[from]!.kind === "text" && runItems[from]!.textValue.trim().length === 0) from++;
+        while (to > from && runItems[to - 1]!.kind === "text" && runItems[to - 1]!.textValue.trim().length === 0) to--;
 
-        const clamp = { clampLines: parentRec.clampLines, clampMode: parentRec.clampMode };
-        const dir: "ltr" | "rtl" | undefined =
-          inherited.dir === "auto" ? (detectFirstStrongDir(trimmed) ?? "ltr") : inherited.dir;
-        const prefix = dir !== undefined ? paragraphBidiPrefix(trimmed, dir) : undefined;
-        const textOut = prefix ? `${prefix}${trimmed}` : trimmed;
-        const maxLines = clamp.clampLines ?? 0;
-        const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 0) : 0;
+        if (from < to) {
+          if (to - from === 1 && runItems[from]!.kind === "element") {
+            const onlyEl = runItems[from]!;
+            const childRec = this.reconcileElement(
+              surf,
+              onlyEl,
+              inherited,
+              baseInherited,
+              newlyCreated,
+              newlyCommittedSpans,
+              pendingRemoval,
+              parentGrid,
+            );
+            if (childRec) {
+              outChildRecords.push(childRec);
+              outTags.push(childRec.tag);
+            }
+          } else {
+            let run = parentRec.implicitRunTags[runCursor];
+            if (!run) {
+              const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
+              run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
+              parentRec.implicitRunTags.push(run);
+              this.implicitParentByTag.set(run.tag, parentRec);
+              newlyCreated.push(parentRec);
+              this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
+            }
+            runCursor++;
 
-        this.writer.setTextFragments(run.tag, {
-          alignment: 0,
-          maxLines,
-          ellipsize,
-          breakStrategy: 1,
-          includeFontPadding: true,
-          hyphenation: 0,
-          adjustsFontSizeToFit: false,
-          minimumFontSizePx: Number.NaN,
-          textAlignVertical: 0,
-          // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
-          // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
-          baseWritingDirection: -1,
-          fragments: [
-            {
-              text: textOut,
-              fontSizeDp: inherited.fontSizeDp,
-              color: inherited.color,
-              fontWeight: inherited.fontWeight,
-              italic: inherited.italic,
-              fontFamily: resolveFontFamilyForText(inherited.fontFamily, textOut),
-              letterSpacingDp: inherited.letterSpacingDp,
-              lineHeightDp: inherited.lineHeightDp,
-              allowFontScaling: inherited.allowFontScaling,
-              maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
-              flags: inherited.textFlags,
-              transform: inherited.textTransform,
-              targetTag: run.tag,
-              isLink: false,
-            },
-          ],
-        });
-        outTags.push(run.tag);
+            const fragments: EncodedTextFragment[] = [];
+            for (let k = from; k < to; k++) {
+              const item = runItems[k]!;
+              if (item.kind === "text") {
+                let txt = item.textValue;
+                if (k === from) txt = txt.trimStart();
+                if (k === to - 1) txt = txt.trimEnd();
+                if (txt.length === 0) continue;
+                fragments.push({
+                  text: txt,
+                  fontSizeDp: inherited.fontSizeDp,
+                  color: inherited.color,
+                  fontWeight: inherited.fontWeight,
+                  italic: inherited.italic,
+                  fontFamily: resolveFontFamilyForText(inherited.fontFamily, txt),
+                  letterSpacingDp: inherited.letterSpacingDp,
+                  lineHeightDp: inherited.lineHeightDp,
+                  allowFontScaling: inherited.allowFontScaling,
+                  maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
+                  flags: inherited.textFlags,
+                  transform: inherited.textTransform,
+                  targetTag: run.tag,
+                  isLink: false,
+                });
+              } else {
+                this.collectInlineSpan(item, parentRec, inherited, density, newlyCommittedSpans, fragments);
+              }
+            }
+            if (fragments.length > 0) {
+              const fullText = fragments.length === 1 ? fragments[0]!.text : fragments.map((f) => f.text).join("");
+              const clamp = { clampLines: parentRec.clampLines, clampMode: parentRec.clampMode };
+              const dir: "ltr" | "rtl" | undefined =
+                inherited.dir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : inherited.dir;
+              const prefix = dir !== undefined ? paragraphBidiPrefix(fullText, dir) : undefined;
+              if (prefix) {
+                const first = fragments[0]!;
+                fragments[0] = { ...first, text: `${prefix}${first.text}` };
+              }
+              const maxLines = clamp.clampLines ?? 0;
+              const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 0) : 0;
+
+              this.writer.setTextFragments(run.tag, {
+                alignment: 0,
+                maxLines,
+                ellipsize,
+                breakStrategy: 1,
+                includeFontPadding: true,
+                hyphenation: 0,
+                adjustsFontSizeToFit: false,
+                minimumFontSizePx: Number.NaN,
+                textAlignVertical: 0,
+                baseWritingDirection: -1,
+                fragments,
+              });
+              outTags.push(run.tag);
+            }
+          }
+        }
+        for (let hIdx = 0; hIdx < hiddenInline.length; hIdx++) {
+          const childRec = this.reconcileElement(
+            surf,
+            hiddenInline[hIdx]!,
+            inherited,
+            baseInherited,
+            newlyCreated,
+            newlyCommittedSpans,
+            pendingRemoval,
+            parentGrid,
+          );
+          if (childRec) {
+            outChildRecords.push(childRec);
+            outTags.push(childRec.tag);
+          }
+        }
       } else {
         i++;
-        const childRec = this.reconcileElement(surf, child, inherited, newlyCreated, pendingRemoval);
+        const childRec = this.reconcileElement(
+          surf,
+          child,
+          inherited,
+          baseInherited,
+          newlyCreated,
+          newlyCommittedSpans,
+          pendingRemoval,
+          parentGrid,
+        );
         if (childRec) {
           outChildRecords.push(childRec);
           outTags.push(childRec.tag);
         }
       }
     }
+
+    this.releaseRemovedSpans(parentRec, prevRunSpans, parentRec.inlineSpanNodes);
 
     // Delete any excess implicit text runs that are no longer needed.
     while (parentRec.implicitRunTags.length > runCursor) {
@@ -1519,9 +2059,12 @@ export class DirectHost {
         : base.textTransform;
     let textFlags = base.textFlags;
     if (typeof style.textDecorationLine === "string") {
-      textFlags = 0;
-      if (style.textDecorationLine.includes("underline")) textFlags |= 1;
-      if (style.textDecorationLine.includes("line-through")) textFlags |= 2;
+      if (style.textDecorationLine === "none") {
+        textFlags = 0;
+      } else {
+        if (style.textDecorationLine.includes("underline")) textFlags |= 1;
+        if (style.textDecorationLine.includes("line-through")) textFlags |= 2;
+      }
     }
     const styleWD: HtmlDir | undefined =
       style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
@@ -1551,10 +2094,16 @@ export class DirectHost {
     attrs: Readonly<Record<string, unknown>>,
     style: StyleObject,
     inherited: TextInheritedStyle,
+    density: number,
+    newlyCommittedSpans: NativeNode[],
   ): void {
     // Zero-allocation path for single direct non-empty text children.
+    const prevSpanNodes = rec.inlineSpanNodes;
+    rec.inlineSpanTags = null;
+    rec.inlineSpanNodes = null;
     const first = node.firstChild;
     if (first && first.kind === "text" && first.nextSibling === null) {
+      this.releaseRemovedSpans(rec, prevSpanNodes, null);
       const rawText = first.textValue;
       if (rawText.length > 0) {
         const aboveClamp = this.clampNodeCount > 0 ? this.inheritedClampAbove(node) : EMPTY_CLAMP;
@@ -1607,7 +2156,8 @@ export class DirectHost {
         return;
       }
     }
-    const spec = this.buildParagraphSpec(rec, node, attrs, style, inherited);
+    const spec = this.buildParagraphSpec(rec, node, attrs, style, inherited, density, newlyCommittedSpans);
+    this.releaseRemovedSpans(rec, prevSpanNodes, rec.inlineSpanNodes);
     this.writer.setTextFragments(rec.tag, spec);
   }
 
@@ -1617,9 +2167,11 @@ export class DirectHost {
     attrs: Readonly<Record<string, unknown>>,
     style: StyleObject,
     inherited: TextInheritedStyle,
+    density: number,
+    newlyCommittedSpans: NativeNode[],
   ): EncodedParagraphSpec {
     const fragments: EncodedTextFragment[] = [];
-    this.collectTextFragments(node, rec.tag, inherited, false, fragments);
+    this.collectTextFragments(node, rec, rec.tag, inherited, false, density, newlyCommittedSpans, fragments);
 
     // Clamp inheritance walks past zero-view `native-slot` wrappers.
     const aboveClamp = this.inheritedClampAbove(node);
@@ -1671,12 +2223,63 @@ export class DirectHost {
     };
   }
 
+  private collectInlineSpan(
+    ch: NativeNode,
+    owner: NodeRecord,
+    inherited: TextInheritedStyle,
+    density: number,
+    newlyCommittedSpans: NativeNode[],
+    out: EncodedTextFragment[],
+  ): void {
+    const ownProps = ch.peekProps();
+    const attrs =
+      typeof ownProps.nativeBase === "string"
+        ? mergeHostProps({ ...ownProps, nativeBase: resolveNativeBaseStyle(ownProps.nativeBase, density) })
+        : peekMergedHostProps(ownProps);
+    const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
+    const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
+    const spanBg =
+      typeof spanStyle.backgroundColor === "string" || typeof spanStyle.backgroundColor === "number"
+        ? parseColorArgb(spanStyle.backgroundColor)
+        : undefined;
+    const isLink = typeof attrs.href === "string" || typeof attrs.onPress === "function" || ch.listeners.has("press") || ch.listeners.has("Press");
+    let spanTag = this.virtualSpanTagByNode.get(ch);
+    const isNewSpan = spanTag === undefined;
+    if (spanTag === undefined) {
+      spanTag = this.nextVirtualSpanTag;
+      this.nextVirtualSpanTag = this.nextVirtualSpanTag >= 0x7ffffffc ? 0x60000002 : this.nextVirtualSpanTag + 2;
+      this.virtualSpanTagByNode.set(ch, spanTag);
+    }
+    if (isNewSpan || !this.committedVirtualSpans.has(ch)) {
+      this.committedVirtualSpans.delete(ch);
+      newlyCommittedSpans.push(ch);
+    }
+    this.virtualSpanNodeByTag.set(spanTag, ch);
+    this.virtualSpanOwner.set(ch, owner);
+    if (!owner.inlineSpanTags) owner.inlineSpanTags = [spanTag];
+    else owner.inlineSpanTags.push(spanTag);
+    if (!owner.inlineSpanNodes) owner.inlineSpanNodes = [ch];
+    else owner.inlineSpanNodes.push(ch);
+    this.syncSpanRef(ch, attrs.ref ?? null);
+    const startLen = out.length;
+    this.collectTextFragments(ch, owner, spanTag, spanInherited, true, density, newlyCommittedSpans, out, spanBg);
+    if (isLink) {
+      for (let k = startLen; k < out.length; k++) {
+        out[k] = { ...out[k]!, isLink: true };
+      }
+    }
+  }
+
   private collectTextFragments(
     node: NativeNode,
+    owner: NodeRecord,
     paragraphTag: number,
     inherited: TextInheritedStyle,
     nestedSpan: boolean,
+    density: number,
+    newlyCommittedSpans: NativeNode[],
     out: EncodedTextFragment[],
+    backgroundColor?: number,
   ): void {
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
       if (ch.kind === "text") {
@@ -1697,21 +2300,12 @@ export class DirectHost {
           transform: inherited.textTransform,
           targetTag: paragraphTag,
           isLink: false,
+          ...(backgroundColor !== undefined ? { backgroundColor } : {}),
         });
       } else if (isTransparentNode(ch)) {
-        this.collectTextFragments(ch, paragraphTag, inherited, nestedSpan, out);
+        this.collectTextFragments(ch, owner, paragraphTag, inherited, nestedSpan, density, newlyCommittedSpans, out, backgroundColor);
       } else if (ch.kind === "element" && ch.name === "native-text") {
-        const attrs = peekMergedHostProps(ch.peekProps());
-        const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
-        const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
-        const isLink = typeof attrs.href === "string" || typeof attrs.onPress === "function" || ch.listeners.has("press");
-        const startLen = out.length;
-        this.collectTextFragments(ch, paragraphTag, spanInherited, true, out);
-        if (isLink) {
-          for (let k = startLen; k < out.length; k++) {
-            out[k] = { ...out[k]!, isLink: true };
-          }
-        }
+        this.collectInlineSpan(ch, owner, inherited, density, newlyCommittedSpans, out);
       }
     }
   }
@@ -1731,14 +2325,21 @@ export class DirectHost {
       w.beginSetProp(tag, StylePropId.TestId);
       w.putInt(w.addString(attrs.testID));
     }
-    const a11yLabel = typeof attrs["aria-label"] === "string" ? attrs["aria-label"] : typeof attrs.accessibilityLabel === "string" ? attrs.accessibilityLabel : undefined;
+    const altLabel = rec.kind === Kind.Image && typeof attrs.alt === "string" && attrs.alt.length > 0 ? attrs.alt : undefined;
+    const a11yLabel =
+      typeof attrs["aria-label"] === "string"
+        ? attrs["aria-label"]
+        : typeof attrs.accessibilityLabel === "string"
+          ? attrs.accessibilityLabel
+          : altLabel;
     if (a11yLabel !== undefined) {
       w.beginSetProp(tag, StylePropId.AccessibilityLabel);
       w.putInt(w.addString(a11yLabel));
     }
-    if (typeof attrs.accessible === "boolean") {
+    const isAccessible = typeof attrs.accessible === "boolean" ? attrs.accessible : altLabel !== undefined ? true : undefined;
+    if (isAccessible !== undefined) {
       w.beginSetProp(tag, StylePropId.Accessible);
-      w.putInt(attrs.accessible ? 1 : 0);
+      w.putInt(isAccessible ? 1 : 0);
     }
     if (typeof attrs.accessibilityRole === "string") {
       w.beginSetProp(tag, StylePropId.AccessibilityRole);
@@ -1822,14 +2423,17 @@ export class DirectHost {
       : typeof attrs.accessibilityLiveRegion === "string"
         ? (LIVE_REGION_CODE[attrs.accessibilityLiveRegion] ?? 0)
         : 0;
-    const importantA11y = attrs["aria-hidden"] === true
+    const importantA11y = attrs["aria-hidden"] === true || attrs.accessibilityElementsHidden === true
       ? 3
       : typeof attrs.importantForAccessibility === "string"
         ? (IMPORTANT_A11Y_CODE[attrs.importantForAccessibility] ?? 0)
         : 0;
-    if (liveRegion !== 0 || importantA11y !== 0) {
+    const viewIsModal = attrs.accessibilityViewIsModal === true ? 16 : 0;
+    const a11yMode = (liveRegion & 3) | ((importantA11y & 3) << 2) | viewIsModal;
+    if (a11yMode !== rec.prevA11yMode || (!rec.committedOnCore && a11yMode !== 0)) {
+      rec.prevA11yMode = a11yMode;
       w.beginSetProp(tag, StylePropId.A11yMode);
-      w.putInt((liveRegion & 3) | ((importantA11y & 3) << 2));
+      w.putInt(a11yMode);
     }
     let hl = 0; let ht = 0; let hr = 0; let hb = 0;
     if (attrs.hitSlop !== undefined && attrs.hitSlop !== null) {
@@ -1985,17 +2589,27 @@ export class DirectHost {
         w.putInt(inherited.italic ? 1 : 0);
         w.putInt(inputFam ? w.addString(inputFam) : -1);
         w.putFloat(inherited.letterSpacingDp);
-        w.putFloat(inherited.lineHeightDp);
+        // Single-line inputs strip both own and inherited `lineHeight` so iOS/Android center text vertically.
+        w.putFloat(attrs.multiline === true ? inherited.lineHeightDp : Number.NaN);
         w.putInt(typeof style.textAlign === "string" ? (INPUT_TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0);
         w.putInt(inherited.allowFontScaling ? 1 : 0);
         w.putFloat(inherited.maxFontSizeMultiplier > 0 ? inherited.maxFontSizeMultiplier : Number.NaN);
 
-        if (typeof attrs.placeholder === "string" || typeof attrs.placeholderTextColor === "string" || typeof attrs.placeholderTextColor === "number") {
-          const hasPhColor = typeof attrs.placeholderTextColor === "string" || typeof attrs.placeholderTextColor === "number";
+        const rawPhColor = attrs.placeholderTextColor ?? style.placeholderTextColor;
+        const hasPhText = typeof attrs.placeholder === "string";
+        const hasPhColor = typeof rawPhColor === "string" || typeof rawPhColor === "number";
+        if (hasPhText || hasPhColor) {
+          rec.prevAuxMask |= 32;
           w.beginSetProp(tag, StylePropId.InputPlaceholder);
-          w.putInt(typeof attrs.placeholder === "string" ? w.addString(attrs.placeholder) : -1);
+          w.putInt(hasPhText ? w.addString(attrs.placeholder as string) : -1);
           w.putInt(hasPhColor ? 1 : 0);
-          w.putInt(hasPhColor ? parseColorArgb(attrs.placeholderTextColor as string | number) : 0);
+          w.putInt(hasPhColor ? parseColorArgb(rawPhColor as string | number) : 0);
+        } else if ((rec.prevAuxMask & 32) !== 0) {
+          rec.prevAuxMask &= ~32;
+          w.beginSetProp(tag, StylePropId.InputPlaceholder);
+          w.putInt(-1);
+          w.putInt(0);
+          w.putInt(0);
         }
         w.beginSetProp(tag, StylePropId.InputBehavior);
         w.putInt(attrs.secureTextEntry === true ? 1 : 0);
@@ -2036,7 +2650,12 @@ export class DirectHost {
             w.putInt(typeof sel.end === "number" ? sel.end | 0 : sel.start | 0);
           }
         }
-        const autoComplete = typeof attrs.autoComplete === "string" ? attrs.autoComplete : "";
+        const autoComplete =
+          typeof attrs.autoComplete === "string"
+            ? attrs.autoComplete
+            : typeof attrs.textContentType === "string"
+              ? attrs.textContentType
+              : "";
         const importantAf = typeof attrs.importantForAutofill === "string" ? (IMPORTANT_FOR_AUTOFILL_CODE[attrs.importantForAutofill] ?? 0) : 0;
         const softInput = attrs.showSoftInputOnFocus === true ? 1 : attrs.showSoftInputOnFocus === false ? 2 : -1;
         if (autoComplete.length > 0 || importantAf !== 0 || softInput !== -1) {
@@ -2045,12 +2664,24 @@ export class DirectHost {
           w.putInt(importantAf);
           w.putInt(softInput);
         }
-        const hasContentSize = typeof attrs.onContentSizeChange === "function" || rec.node.listeners.has("contentSizeChange");
-        const hasInputScroll = typeof attrs.onScroll === "function" || rec.node.listeners.has("scroll");
+        const hasContentSize =
+          typeof attrs.onContentSizeChange === "function" ||
+          rec.node.listeners.has("contentSizeChange") ||
+          rec.node.listeners.has("ContentSizeChange");
+        const hasInputScroll =
+          typeof attrs.onScroll === "function" ||
+          rec.node.listeners.has("scroll") ||
+          rec.node.listeners.has("Scroll");
         if (hasContentSize || hasInputScroll) {
+          rec.prevAuxMask |= 64;
           w.beginSetProp(tag, StylePropId.InputEvents);
           w.putInt(hasContentSize ? 1 : 0);
           w.putInt(hasInputScroll ? 1 : 0);
+        } else if ((rec.prevAuxMask & 64) !== 0) {
+          rec.prevAuxMask &= ~64;
+          w.beginSetProp(tag, StylePropId.InputEvents);
+          w.putInt(0);
+          w.putInt(0);
         }
         const alignV = typeof style.textAlignVertical === "string"
           ? (TEXT_ALIGN_VERTICAL_CODE[style.textAlignVertical] ?? 0)
@@ -2315,33 +2946,40 @@ export class DirectHost {
     if (existing) return existing;
     const getRect = () => this.getBoundingClientRect(node);
     const getRelRect = (target: NativeNode) => this.getBoundingClientRect(target);
-    const getFrame = () => {
-      const surf = this.findSurfaceForNode(node);
-      if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
-      const rec = this.nodeMap.get(node);
-      return (rec ? this.ctx.transport.getLayoutFrame?.(rec.tag) : null) ?? getRect();
-    };
+    const getLayoutFrameFor = (tag: number) => this.ctx.transport.getLayoutFrame?.(tag) ?? null;
     const isFocusedNow = () => this.nodeMap.get(node)?.focused ?? false;
-    const deferOrRun = (fn: (rec: NodeRecord) => void): void => {
+    const deferOrRun = (fn: (tag: number, rec: NodeRecord | null) => void): void => {
       const rec = this.nodeMap.get(node);
-      if (rec && rec.committedOnCore) {
-        fn(rec);
+      if (rec && rec.committedOnCore && !this.virtualSpanTagByNode.has(node)) {
+        fn(rec.tag, rec);
         return;
       }
-      let q = this.pendingRefOps.get(node);
-      if (!q) {
-        q = [];
-        this.pendingRefOps.set(node, q);
+      const spanTag = this.virtualSpanTagByNode.get(node);
+      if (spanTag !== undefined && this.committedVirtualSpans.has(node)) {
+        fn(spanTag, null);
+        return;
       }
-      q.push(() => {
-        const live = this.nodeMap.get(node);
-        if (live) fn(live);
+      this.pendingRefOps.push({
+        node,
+        fn: () => {
+          const liveRec = this.nodeMap.get(node);
+          if (liveRec && liveRec.committedOnCore) {
+            fn(liveRec.tag, liveRec);
+            return;
+          }
+          const liveSpan = this.virtualSpanTagByNode.get(node);
+          if (liveSpan !== undefined && this.committedVirtualSpans.has(node)) {
+            fn(liveSpan, null);
+          }
+        },
       });
     };
     const getTag = () => {
+      const spanTag = this.virtualSpanTagByNode.get(node);
+      if (spanTag !== undefined) return spanTag;
       const rec = this.nodeMap.get(node);
-      if (!rec) return -1;
-      return rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
+      if (rec) return rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
+      return -1;
     };
     const onTagReady = (fn: (tag: number) => void): (() => void) => {
       const rec = this.nodeMap.get(node);
@@ -2351,39 +2989,39 @@ export class DirectHost {
         return () => {};
       }
       let cancelled = false;
-      let q = this.pendingRefOps.get(node);
-      if (!q) {
-        q = [];
-        this.pendingRefOps.set(node, q);
-      }
-      q.push(() => {
-        if (cancelled) return;
-        const nextTag = getTag();
-        if (nextTag > 0) fn(nextTag);
+      this.pendingRefOps.push({
+        node,
+        fn: () => {
+          if (cancelled) return;
+          const nextTag = getTag();
+          if (nextTag > 0) fn(nextTag);
+        },
       });
       return () => {
         cancelled = true;
       };
     };
     const dispatch = (name: string, args: readonly unknown[]) => {
-      deferOrRun((rec) => {
-        if (rec.kind === Kind.Foreign) {
+      deferOrRun((targetTag, rec) => {
+        if (rec && rec.kind === Kind.Foreign) {
           this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
           return;
         }
-        const send = () => this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
-        if (name === "adjustScrollOffset" || name === "scrollTo" || name === "scrollToEnd" || name === "scrollToIndex") {
+        const send = () => this.ctx.transport.dispatchCommand?.(targetTag, name, args);
+        if (rec && (name === "adjustScrollOffset" || name === "scrollTo" || name === "scrollToEnd" || name === "scrollToIndex")) {
           this.commitAtomicWithTag(rec.tag, send);
           return;
         }
-        const surf = this.surfaces.get(rec.surfaceId);
-        if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+        if (rec) {
+          const surf = this.surfaces.get(rec.surfaceId);
+          if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+        }
         send();
       });
     };
     const setNative = (props: Record<string, unknown>) => {
-      deferOrRun((rec) => {
-        if (rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(rec.tag, props);
+      deferOrRun((targetTag, rec) => {
+        if (!rec || rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(targetTag, props);
       });
     };
     const handle: DirectHostHandle = {
@@ -2398,9 +3036,9 @@ export class DirectHost {
       },
       node,
       measure(cb) {
-        deferOrRun(() => {
-          const f = getFrame();
+        deferOrRun((_tag, rec) => {
           const w = getRect();
+          const f = (rec ? getLayoutFrameFor(rec.tag) : null) ?? w;
           cb(f.x, f.y, w.width, w.height, w.x, w.y);
         });
       },
@@ -2463,8 +3101,8 @@ export class DirectHost {
         return isFocusedNow();
       },
       setSelection(start, end) {
-        deferOrRun((rec) => {
-          dispatch("setTextAndSelection", [rec.inputEventCount, null, start, end]);
+        deferOrRun((_tag, rec) => {
+          if (rec) dispatch("setTextAndSelection", [rec.inputEventCount, null, start, end]);
         });
       },
       setNativeProps(props) {
@@ -2499,6 +3137,11 @@ export class DirectHost {
         return;
       }
       rec.lastLayoutRect = rect;
+      if (rec.gridCtx && rec.gridCtx.colGap > 0 && rect.width > 0 && Math.abs(rect.width - rec.gridWidth) >= 0.5) {
+        rec.gridWidth = rect.width;
+        rec.propsDirty = true;
+        this.markDirty(rec);
+      }
       const node = rec.node;
       const eventObj = { nativeEvent: { layout: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }, target: node, currentTarget: node };
       const attrs = peekMergedHostProps(node.peekProps());
@@ -2543,6 +3186,53 @@ export class DirectHost {
   }
 }
 
+function collectPlainText(node: NativeNode): string {
+  let out = "";
+  for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.kind === "text") out += ch.textValue;
+    else if (ch.kind === "element" || isTransparentNode(ch)) out += collectPlainText(ch);
+  }
+  return out;
+}
+
+interface GridContext {
+  readonly cols: number;
+  readonly colGap: number;
+  readonly innerWidth: number;
+}
+
+function resolveHorizontalPadding(style: StyleObject): number {
+  const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const all = num(style.padding) ?? 0;
+  const horiz = num(style.paddingHorizontal) ?? all;
+  const left = num(style.paddingLeft) ?? num(style.paddingStart) ?? horiz;
+  const right = num(style.paddingRight) ?? num(style.paddingEnd) ?? horiz;
+  return left + right;
+}
+
+function gridItemStyleFor(grid: GridContext, childStyle: StyleObject): StyleObject {
+  const rawSpan = childStyle.gridColSpan;
+  const span =
+    rawSpan === -1
+      ? grid.cols
+      : typeof rawSpan === "number" && rawSpan >= 1
+        ? Math.min(grid.cols, Math.floor(rawSpan))
+        : 1;
+  if (span >= grid.cols) return { width: "100%" };
+  if (grid.colGap <= 0) {
+    const pct = Math.round((span / grid.cols) * 1_000_000) / 10_000;
+    return { width: `${pct}%` };
+  }
+  if (grid.innerWidth > 0) {
+    const track = (grid.innerWidth - (grid.cols - 1) * grid.colGap) / grid.cols;
+    const width = Math.max(0, Math.floor((track * span + (span - 1) * grid.colGap) * 100) / 100);
+    return { width };
+  }
+  const exactPct = Math.round((span / grid.cols) * 1_000_000) / 10_000;
+  const basisPct = Math.max(1, Math.round(((span / grid.cols) * 100 - 4) * 100) / 100);
+  return { flexGrow: span, flexShrink: 1, flexBasis: `${basisPct}%`, maxWidth: `${exactPct}%` };
+}
+
 function sameTextInherited(a: TextInheritedStyle | null, b: TextInheritedStyle): boolean {
   if (a === null) return false;
   if (a === b) return true;
@@ -2571,6 +3261,26 @@ function sameIntArray(a: readonly number[], b: readonly number[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function sameShallowExceptKey(
+  a: Readonly<Record<string, unknown>> | null,
+  b: Readonly<Record<string, unknown>>,
+  skipKey: string,
+): boolean {
+  if (a === null) return false;
+  let countA = 0;
+  for (const k in a) {
+    if (k === skipKey || !Object.hasOwn(a, k)) continue;
+    countA++;
+    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
+  }
+  let countB = 0;
+  for (const k in b) {
+    if (k === skipKey || !Object.hasOwn(b, k)) continue;
+    countB++;
+  }
+  return countA === countB;
 }
 
 function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean {

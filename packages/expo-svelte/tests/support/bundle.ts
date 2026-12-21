@@ -5,8 +5,6 @@ import { resolve } from "node:path";
 import { compile, compileModule } from "svelte/compiler";
 import { componentOptions, lowersHtml } from "../../src/compile-options.ts";
 import { lowerPrimitives } from "../../src/lower.ts";
-import { reanimatedStubs } from "./reanimated-stubs.ts";
-import { vendoredAliases } from "./paths.ts";
 import { reactNativeConverters, type Platform } from "./rn-reference.ts";
 
 /**
@@ -65,18 +63,19 @@ export type Bundle = { code: string; /** What the lowering warned about while th
 export const appearanceStub =
   "let scheme = 'light'; const listeners = new Set(); export const getColorScheme = () => scheme; export const addChangeListener = (listener) => { listeners.add(listener); return { remove() { listeners.delete(listener); } }; }; export const __setColorScheme = (next) => { scheme = next; for (const listener of [...listeners]) listener({ colorScheme: next }); };";
 
-/** The stand-ins a fixture that mounts through the host needs: Reanimated's, the platform, assets, the native components' registrations, Expo's core and the app registry. */
+/** The stand-ins a fixture that mounts through the Direct host needs: platform, dimensions, pixel ratio, assets, appearance, Expo's core and the app registry. */
 export function baseStubs(platform: Platform = "android"): Record<string, string> {
   return {
-    ...reanimatedStubs,
     "react-native/Libraries/Utilities/Platform": `export default { OS: ${JSON.stringify(platform)}, Version: 34 };`,
     "react-native/Libraries/Image/resolveAssetSource": "export default (source) => source && typeof source === 'object' && 'uri' in source ? { scale: 1, ...source } : null;",
     "react-native/Libraries/Components/View/ViewNativeComponent": "export {};",
     "react-native/Libraries/Text/TextNativeComponent": "export {};",
     "react-native/Libraries/Components/ScrollView/ScrollViewNativeComponent": "export {};",
     "react-native/Libraries/Utilities/Appearance": appearanceStub,
+    "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, getFontScale: () => 1, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
+    "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };",
     "react-native/Libraries/ReactNative/I18nManager": "export default { getConstants: () => ({ isRTL: false }), isRTL: false };",
-    "expo-modules-core": "export const requireOptionalNativeModule = () => null;",
+    "expo-modules-core": `export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => { const mods = globalThis.__nativeModules ?? {}; const os = globalThis.__navigationOS ?? ${JSON.stringify(platform)}; const engName = os === 'ios' ? 'SvelteDirect' : 'SvelteEngine'; if (name === engName && globalThis.__svelteDirectTestEngine) return globalThis.__svelteDirectTestEngine; if (name in mods) return mods[name]; return null; };`,
     "react-native": "export const AppRegistry = { registerRunnable() {} };",
   };
 }
@@ -87,7 +86,9 @@ export const appStubs: Record<string, string> = {
   "react-native/Libraries/Components/Keyboard/Keyboard": "export default { isVisible: () => false, dismiss() {} };",
   "react-native/Libraries/NativeComponent/ViewConfig": "export const createViewConfig = (partial) => partial;",
   "react-native/Libraries/Utilities/Appearance": appearanceStub,
-  "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
+  "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, getFontScale: () => 1, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
+  "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };",
+  "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => { const mods = globalThis.__nativeModules ?? {}; const os = globalThis.__navigationOS ?? 'android'; const engName = os === 'ios' ? 'SvelteDirect' : 'SvelteEngine'; if (name === engName && globalThis.__svelteDirectTestEngine) return globalThis.__svelteDirectTestEngine; if (name in mods) return mods[name]; return null; };",
 };
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -121,13 +122,9 @@ export function hostPlugin(options: HostPluginOptions = {}): Plugin {
   return {
     name: "expo-svelte-test-host",
     setup(builder) {
-      // The vendored packages (`#vendor/<name>`, `vendor/`) are react-native-* packages the library carries: stood in for like the installed ones were, so their React Native imports are not bundled. `expo-video/…` is what `createVideoPlayer` requires by name, and `expo-constants` is what the foreign components read the build's libraries from, when a component is made (`fabric/foreign-libraries.ts`): empty unless a test gives it a stub.
-      builder.onResolve({ filter: /^(react-native|expo-modules-core|#vendor\/|expo-video\/|expo-constants$|expo-crypto$|hermes-intl$|react-native-live-direction(?:\/.*)?$)/ }, (args) => (args.path.startsWith("react-native-gesture-handler") ? undefined : { path: args.path, namespace: "stub" }));
+      builder.onResolve({ filter: /^(react-native|expo-modules-core|expo-constants$|expo-crypto$|hermes-intl$|react-native-live-direction(?:\/.*)?$)/ }, (args) => ({ path: args.path, namespace: "stub" }));
       if (named.length) builder.onResolve({ filter: new RegExp(`^(${named.map(escapeRegExp).join("|")})$`) }, (args) => ({ path: args.path, namespace: "stub" }));
-      // `#vendor/react-native-reanimated` is the stub of `react-native-reanimated`: the stubs are written for the packages' names, which Metro resolves to the same copies.
-      builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: options.openStubs ? "module.exports = new Proxy({}, { get: () => () => {} });" : stubs[args.path] ?? stubs[args.path.replace(/^#vendor\//, "")] ?? "export {};", loader: "js", resolveDir: tests }));
-      if (viewConfigs === "pass-through") builder.onResolve({ filter: /\/view-configs\.ts$/ }, () => ({ path: resolve(import.meta.dirname, "view-configs-stub.ts") }));
-      if (viewConfigs === "payload-tap") builder.onResolve({ filter: /\/view-configs\.ts$/ }, (args) => (args.importer.endsWith("/fabric/host.ts") ? { path: resolve(import.meta.dirname, "payload-tap.ts") } : undefined));
+      builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: options.openStubs ? "module.exports = new Proxy({}, { get: () => () => {} });" : stubs[args.path] ?? "export {};", loader: "js", resolveDir: tests }));
       builder.onResolve({ filter: /^expo-svelte\/renderer$/ }, () => ({ path: src("renderer.ts") }));
       builder.onResolve({ filter: /^esm-env$/ }, () => ({ path: src("environment.ts") }));
       for (const patch of options.patches ?? []) {
@@ -158,8 +155,6 @@ async function bundleFrom(options: BundleOptions): Promise<Bundle> {
   const result = await build({
     stdin: { contents: options.entry, resolveDir: options.resolveDir ?? tests },
     bundle: true, format: "esm", platform: "neutral", conditions: ["browser"], mainFields: ["main"], write: false,
-    // What the library's copies of third-party packages are called in the app: Metro resolves the names (and every path below them) to `vendor/<name>`, and so does a bundle of a test.
-    alias: vendoredAliases,
     ...(options.define ? { define: options.define } : {}),
     ...options.esbuild,
     plugins: [...(options.plugins ?? []), ...((options.converters ?? true) ? reactNativeConverters(platform) : []), hostPlugin({ ...options, warnings })],

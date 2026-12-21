@@ -107,7 +107,7 @@ describe("lazy IndexedDB, sync MMKV hydration, and StartupChrome encoding", () =
 
   test("encodeStartupChrome serializes bounded manifest and rejects invisible specs", async () => {
     const built = await bundle({
-      entry: `export { encodeStartupChrome } from ${JSON.stringify(src("fabric/host.ts"))};`,
+      entry: `export { encodeStartupChrome } from ${JSON.stringify(src("runtime/host.ts"))};`,
       stubs: baseStubs("android"),
       cacheKey: "phase3-startup-chrome",
     });
@@ -216,7 +216,7 @@ describe("bounded LRU keep-alive pool and touch-down router.prepare()", () => {
         import App from "./App.svelte";
         import Home from "./Home.svelte";
         import Detail from "./Detail.svelte";
-        import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
         export { App, Home, Detail, startSurface, stopSurface };
       `,
       stubs: {
@@ -225,7 +225,7 @@ describe("bounded LRU keep-alive pool and touch-down router.prepare()", () => {
         "react-native/Libraries/Linking/Linking": `export default { addEventListener: () => ({ remove() {} }), getInitialURL: () => Promise.resolve(null), openURL: () => Promise.resolve() };`,
         "expo-modules-core": `
           export const EventEmitter = class { addListener() { return { remove() {} }; } };
-          export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? globalThis.__p3Engine : null;
+          export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? { ...globalThis.__svelteDirectTestEngine, ...globalThis.__p3Engine } : null;
         `,
       },
       viewConfigs: "pass-through",
@@ -291,7 +291,7 @@ describe("bounded LRU keep-alive pool and touch-down router.prepare()", () => {
       const { router } = mod.startSurface(21, mod.App, { tree });
       await new Promise((r) => setTimeout(r, 10));
 
-      const pressable = host.nodes(21).find((n) => n.props.href === "/detail/1");
+      const pressable = host.nodes(21).find((n) => n.props.testID === "go1");
       expect(pressable).toBeDefined();
       expect(detailLoadCount).toBe(0);
       host.emit(pressable!.target, "topTouchStart", { identifier: 1, pageX: 10, pageY: 10, locationX: 10, locationY: 10, timestamp: 100 });

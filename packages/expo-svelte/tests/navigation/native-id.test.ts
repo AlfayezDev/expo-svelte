@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { NAV_KINDS, TOOLBAR_BAR, TOOLBAR_METRICS, badgeText, colorToWire, decodeList, decodeRecords, decodeValue, headerHeight, mergeScreenOptions, navigationProps, navigationTags, normalizeDetents, parseNativeID, sheetStyle, toolbarHeight } from "../../src/fabric/navigation.ts";
+import { NAV_KINDS, TOOLBAR_BAR, TOOLBAR_METRICS, badgeText, colorToWire, decodeList, decodeRecords, decodeValue, headerHeight, mergeScreenOptions, navigationProps, navigationTags, normalizeDetents, parseNativeID, sheetStyle, toolbarHeight } from "../../src/runtime/navigation.ts";
 
 /** The pure half of the screen API contract (SPEC.md "Screen API contract (header, sheet, tabs)"): the nativeIDs the encoders write, the reference decoder the native sides are checked against, and the merge of screen options. */
 // Screen API contract: the pure encoders (SPEC.md "Screen API contract (header, sheet, tabs)").

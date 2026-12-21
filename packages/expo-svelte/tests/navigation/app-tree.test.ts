@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { routeFiles } from "../../src/build.ts";
-import { parseNativeID } from "../../src/fabric/navigation.ts";
+import { parseNativeID } from "../../src/runtime/navigation.ts";
 import { type PageRoute, type RouteNode, buildTree, resolve as resolveHref } from "../../src/route-tree.ts";
 import { type Visitor, enforceGate } from "../support/fixtures/stand-in-app/src/lib/gate.ts";
 import { type FakeNode, type TreeRouter, handlersOf, ofKind, pathsOf, paneRouter, treeGlobals, withInsets, navigationWorld } from "./support/world.ts";

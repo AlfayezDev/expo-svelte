@@ -25,9 +25,9 @@ const stubs = {
   "expo-svelte": "export const View = null, Text = null, Pressable = null;", // the fixture imports the primitives to be lowered; nothing of them is left to run
 };
 
-const mount = () => load<{ startSurface: typeof import("../../src/fabric/host.ts").startSurface; tick: () => Promise<void>; Fixture: never }>({
+const mount = () => load<{ startSurface: typeof import("../../src/runtime/host.ts").startSurface; tick: () => Promise<void>; Fixture: never }>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/host-responder-fixture.svelte"))};
-    import { startSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+    import { startSurface } from ${JSON.stringify(src("runtime/host.ts"))};
     import { tick } from 'svelte';
     export { startSurface, tick, Fixture };`,
   stubs,
@@ -52,10 +52,35 @@ async function setup() {
   const events: unknown[] = [];
   const root = nextRoot++;
   const app = m.startSurface(root, m.Fixture, { log: (entry: string) => log.push(entry), events }) as { setSlop: (n: number) => void; isPressed: () => boolean; removePress: () => void; hideEphemeral: () => void; removeStrip: () => void; setGate: (open: boolean) => void };
+  // Nested `<native-text>` spans are flattened into Direct Engine `TextFragment` runs with unique virtual span tags (`0x60000002+`).
+  const SPAN_LOOKUP: Readonly<Record<string, readonly [paraId: string, text: string]>> = {
+    span: ["paragraph", "this link"],
+    plainSpan: ["paragraph", "plain"],
+    sibling: ["paragraph", "another"],
+    evtSpan: ["evtParagraph", "span"],
+    ephemeral: ["mountHolder", "me"],
+    strip: ["mountHolder", "strip"],
+    moveA: ["moveParagraph", "A"],
+    moveB: ["moveParagraph", "B"],
+    longOnly: ["longParagraph", "long"],
+    longSpan: ["holder", "this"],
+    innerBold: ["outerLink", "bold "],
+    innerDeep: ["outerLink", "deeper"],
+    innerLink: ["outerLink", "inner "],
+    innerLinkBold: ["outerLink", "bold"],
+    gatedSpan: ["gateParagraph", "link"],
+  };
   const nodeOf = (id: string) => {
-    const node = flatten(host.roots[root]).find((n: FakeNode) => n.props.testID === id);
-    if (!node) throw new Error(`no node ${id}`);
-    return node.target;
+    const allNodes = flatten(host.roots[root]);
+    const direct = allNodes.find((n: FakeNode) => n.props.testID === id);
+    if (direct) return direct.target;
+    const spanSpec = SPAN_LOOKUP[id];
+    if (spanSpec) {
+      const para = allNodes.find((n: FakeNode) => n.props.testID === spanSpec[0]);
+      const frag = para?.fragments?.find((f) => f.text === spanSpec[1]);
+      if (frag) return frag.targetTag;
+    }
+    throw new Error(`no node ${id}`);
   };
   /** A touch event to a node the test holds (one that is not in the tree any more, say), as native sends it: to the node the gesture's finger went down on. */
   const send = (id: string, type: string, x = 10, y = 10, identifier = 0) => sendTo(nodeOf(id), type, x, y, identifier);
@@ -89,7 +114,7 @@ test("the press handler receives a press event with the touch's nativeEvent", as
   const event = t.events[0] as { nativeEvent: Record<string, unknown>; currentTarget: unknown; persist: () => void };
   expect(event.nativeEvent).toMatchObject({ pageX: 12, pageY: 34, locationX: 12, locationY: 34, identifier: 0 });
   expect(event.nativeEvent.timestamp).toBeNumber();
-  expect(event.currentTarget).toBe(t.nodeOf("evt"));
+  expect((event.currentTarget as { getProp(k: string): unknown }).getProp("testID")).toBe("evt");
   event.persist();
 });
 
@@ -365,8 +390,8 @@ test("a nested Text's press event names the nested Text as its target, with the 
   expect(t.log).toEqual([]); // the paragraph's onPress is not run
   const event = t.events[0] as { nativeEvent: Record<string, unknown>; target: unknown; currentTarget: unknown };
   expect(event.nativeEvent).toMatchObject({ pageX: 12, pageY: 34, locationX: 12, locationY: 34, identifier: 0 });
-  expect(event.target).toBe(t.nodeOf("evtSpan"));
-  expect(event.currentTarget).toBe(t.nodeOf("evtSpan"));
+  expect((event.target as { getProp(k: string): unknown }).getProp("testID")).toBe("evtSpan");
+  expect((event.currentTarget as { getProp(k: string): unknown }).getProp("testID")).toBe("evtSpan");
 });
 
 test("a nested Text's press follows the same rules as a pressable's: a long press replaces onPress, cancelled on a move away", async () => {

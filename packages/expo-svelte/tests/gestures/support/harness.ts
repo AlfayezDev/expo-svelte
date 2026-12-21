@@ -140,7 +140,7 @@ export async function load(options: LoadOptions): Promise<Loaded> {
   installWorld(options.os ?? "android");
   return loadBundle<Loaded>({
     entry: `import Fixture from ${JSON.stringify(resolve(options.fixtures ?? resolve(import.meta.dirname, "../fixtures"), options.fixture))};
-        import { startSurface, stopSurface, fabricStats, flush } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { startSurface, stopSurface, fabricStats, flush } from ${JSON.stringify(src("runtime/host.ts"))};
         import { bootSummary } from ${JSON.stringify(src("boot-marks.ts"))};
         import * as gestures from ${JSON.stringify(src("gestures/index.ts"))};
         import { receiverSize } from ${JSON.stringify(src("gestures/events.ts"))};

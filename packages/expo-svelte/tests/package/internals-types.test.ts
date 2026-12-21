@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 /**
  * The library's source imports some of React Native's modules by path (`react-native/Libraries/…`), for which `react-native` ships no types, or none with
- * a default export; `src/fabric/react-native-internals.d.ts` declares them. An app's type check (`svelte-check`) reaches the library's source files, from a
+ * a default export; `src/runtime/react-native-internals.d.ts` declares them. An app's type check (`svelte-check`) reaches the library's source files, from a
  * workspace link and from `node_modules` alike, and only the declaration files that the files it reaches import or reference. So a file that imports one of
  * those modules has to reach the declarations from every entry of the package that reaches the file: otherwise the app fails with "Could not find a declaration
  * file for module 'react-native/Libraries/…'" in the library's own code, and has to declare the modules again itself.
@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve } from "node:path";
  * package in its `node_modules`, which is the proof that the declarations arrive.
  */
 const root = resolve(import.meta.dirname, "../..");
-const internals = join(root, "src/fabric/react-native-internals.d.ts");
+const internals = join(root, "src/runtime/react-native-internals.d.ts");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { exports: Record<string, string | Record<string, string>> };
 
 /** The source file each entry of the package types from (the `expo-svelte-source` condition when there is one: the declarations in `dist/types` are what `types.test.ts` checks). */
@@ -78,6 +78,6 @@ describe("the declarations of React Native's internal modules reach an app from 
   test("the internal declarations are a script of `declare module`s, so a reference (not an import) is how they are reached", () => {
     const text = readFileSync(internals, "utf8");
     expect(/^(?:import|export)\s/m.test(text)).toBe(false);
-    expect(readFileSync(join(root, "src/elements.d.ts"), "utf8")).toContain('/// <reference path="./fabric/react-native-internals.d.ts" />');
+    expect(readFileSync(join(root, "src/elements.d.ts"), "utf8")).toContain('/// <reference path="./runtime/react-native-internals.d.ts" />');
   });
 });

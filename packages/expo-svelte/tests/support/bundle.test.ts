@@ -47,9 +47,9 @@ test("a failed build is not kept", async () => {
 });
 
 test("a Svelte fixture is compiled with the library's options and mounts on the fake binding", async () => {
-  const m = await load<{ startSurface: typeof import("../../src/fabric/host.ts").startSurface; tick: () => Promise<void>; Hello: never }>({
+  const m = await load<{ startSurface: typeof import("../../src/runtime/host.ts").startSurface; tick: () => Promise<void>; Hello: never }>({
     entry: `import Hello from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/hello.svelte"))};
-      import { startSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+      import { startSurface } from ${JSON.stringify(src("runtime/host.ts"))};
       import { tick } from 'svelte';
       export { startSurface, tick, Hello };`,
   });

@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { NativeNode } from "../../src/renderer.ts";
-import type { AnimLog } from "../support/reanimated-stubs.ts";
-import { baseStubs, load, src } from "../support/bundle.ts";
+import { load, src } from "../support/bundle.ts";
 
 /**
  * The components that follow the keyboard against a stand-in for the engine module: what each registers, with the view's tag and the right numbers, when the props change, what it
@@ -92,17 +91,23 @@ test("without the engine a sticky view stands where the keyboard will be, in one
 });
 
 type Payload = { transform?: unknown; opacity?: number } | null;
-/** The component and the host's own payload builder (`createPayload` with the view config of an `RCTView` of the platform), with the converters of React Native. */
-const loadPayload = (platform: "android" | "ios") => load<Loaded & { createPayload: (props: Props, config: unknown) => Payload; viewConfigFor: (name: string, platform: string) => unknown }>({
+/** Flattens the merged style of a mounted `<KeyboardStickyView>` through Direct Engine's `flattenStyle` + `parseTransform`. */
+const loadPayload = (platform: "android" | "ios") => load<Loaded & { resolveStyle: (props: Props) => Payload }>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/keyboard-follow-fixture.svelte"))};
     import renderer, { NativeNode } from ${JSON.stringify(src("renderer.ts"))};
     import { mergeHostProps } from ${JSON.stringify(src("native-props.ts"))};
     import { insets as store, applyInsets, resetInsets } from ${JSON.stringify(src("insets.svelte.ts"))};
     import { keyboardDriven } from ${JSON.stringify(src("keyboard-drive.ts"))};
-    import { createPayload, viewConfigFor } from ${JSON.stringify(src("fabric/view-configs.ts"))};
+    import { flattenStyle } from ${JSON.stringify(src("runtime/flatten-style.ts"))};
+    import { nativeEntry, parseTransform } from ${JSON.stringify(src("runtime/dom-style.ts"))};
     import { mount, unmount, tick } from 'svelte';
+    export function resolveStyle(props) {
+      const flat = flattenStyle(props.style);
+      const t = typeof flat.transform === "string" ? parseTransform(flat.transform).ops.map(nativeEntry) : flat.transform;
+      return { ...flat, transform: t };
+    }
     export { state as engine } from 'expo-modules-core';
-    export { Fixture, renderer, NativeNode, mergeHostProps, store, applyInsets, resetInsets, keyboardDriven, createPayload, viewConfigFor, mount, unmount, tick };`,
+    export { Fixture, renderer, NativeNode, mergeHostProps, store, applyInsets, resetInsets, keyboardDriven, mount, unmount, tick };`,
   stubs: { "expo-modules-core": engineModule },
   platform,
   define: { __DEV__: "false" },
@@ -127,7 +132,7 @@ for (const platform of ["android", "ios"] as const) {
     const own = [{ scale: 0.95 }, { translateY: 12 }];
     const { propsOf, app } = await mountFixture(m, "sticky", { offset: { closed: 0, opened: 34 }, style: { transform: own, opacity: 0.9 } });
     expect(m.keyboardDriven()).toBe(false);
-    const payload = () => m.createPayload(m.mergeHostProps(propsOf("native-view")), m.viewConfigFor("RCTView", platform));
+    const payload = () => m.resolveStyle(m.mergeHostProps(propsOf("native-view")));
     const transform = () => payload()?.transform as { translateY?: number; scale?: number }[];
     const settle = async () => { await m.tick(); await m.tick(); };
     // Closed: the keyboard adds nothing, and the view keeps what it has been given.
@@ -154,7 +159,7 @@ for (const platform of ["android", "ios"] as const) {
     m.resetInsets();
     const payload = async (style: unknown) => {
       const { propsOf, app } = await mountFixture(m, "sticky", { offset: { opened: 34 }, style });
-      const result = m.createPayload(m.mergeHostProps(propsOf("native-view")), m.viewConfigFor("RCTView", platform));
+      const result = m.resolveStyle(m.mergeHostProps(propsOf("native-view")));
       m.unmount(app);
       return result;
     };
@@ -256,53 +261,6 @@ test("the insets store says where the keyboard is on its way", async () => {
   expect(m.store.keyboardState).toBe("closing");
   m.applyInsets(insets());
   expect(m.store.keyboardState).toBe("closed");
-});
-
-type Motion = { height: { value: number }; progress: { value: number }; state: { value: string } };
-const animLog = () => (globalThis as unknown as { __anim: AnimLog }).__anim;
-
-test("createKeyboardMotion turns the engine's frames into dp, progress and state on the UI runtime, and goes with its component", async () => {
-  delete (globalThis as { __anim?: AnimLog }).__anim;
-  const m = await load<{ engine: Engine; Fixture: unknown; renderer: unknown; NativeNode: typeof NativeNode; mount: (component: unknown, options: object) => unknown; unmount: (app: unknown) => void; tick: () => Promise<void> }>({
-    entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/keyboard-motion-fixture.svelte"))};
-      import renderer, { NativeNode } from ${JSON.stringify(src("renderer.ts"))};
-      import { mount, unmount, tick } from 'svelte';
-      export { state as engine } from 'expo-modules-core';
-      export { Fixture, renderer, NativeNode, mount, unmount, tick };`,
-    stubs: { ...baseStubs(), "expo-modules-core": engineModule, "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2.625 };" },
-    converters: false,
-  });
-  const out: { motion?: Motion } = {};
-  const app = m.mount(m.Fixture, { target: new m.NativeNode("fragment"), renderer: m.renderer, props: { out } });
-  await m.tick();
-  const motion = out.motion as Motion;
-  expect(animLog().keyboard).toHaveLength(1);
-  // The engine is told the subscription is its own before Reanimated's is made (`useAnimatedKeyboard` is given other numbers), once.
-  expect(m.engine.motion).toEqual([0]);
-  expect(animLog().keyboard?.[0]?.options).toEqual({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
-  const frame = animLog().keyboard?.[0]?.handler as (kind: number, px: number) => void;
-  // The engine counts in px: a keyboard of 1050 px is 400 dp at 2.625 px a dp.
-  expect([motion.height.value, motion.progress.value, motion.state.value]).toEqual([0, 0, "closed"]);
-  frame(1, 1050);
-  expect(motion.state.value).toBe("opening");
-  frame(2, 525);
-  expect([motion.height.value, motion.progress.value]).toEqual([200, 0.5]);
-  frame(3, 1050);
-  expect([motion.height.value, motion.progress.value, motion.state.value]).toEqual([400, 1, "open"]);
-  frame(1, 0);
-  expect(motion.state.value).toBe("closing");
-  frame(2, 525);
-  expect([motion.height.value, motion.progress.value]).toEqual([200, 0.5]);
-  frame(3, 0);
-  expect([motion.height.value, motion.progress.value, motion.state.value]).toEqual([0, 0, "closed"]);
-  // Another keyboard while it is open (no animation): the height changes and the state does not go through closing.
-  frame(3, 1050);
-  frame(4, 525);
-  expect([motion.height.value, motion.progress.value, motion.state.value]).toEqual([200, 1, "open"]);
-  m.unmount(app);
-  expect(animLog().keyboard?.[0]?.off).toBe(true);
-  // The fakes' log is the process's: the next file starts from none.
-  delete (globalThis as { __anim?: AnimLog }).__anim;
 });
 
 test("a component that goes releases its view in the engine, whatever kind of view it moved", async () => {

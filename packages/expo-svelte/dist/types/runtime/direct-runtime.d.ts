@@ -44,6 +44,7 @@ export interface DirectRuntimeStats {
     readonly pendingReclaimSlots: number;
     readonly atoms: number;
     readonly foreignSlots: number;
+    readonly waiting: number;
 }
 export interface DirectRuntimeController {
     readonly host: DirectHost;

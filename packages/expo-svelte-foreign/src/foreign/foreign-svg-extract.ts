@@ -7,7 +7,7 @@
  * on the same inputs and compares.
  */
 import { extractBrush, extractLengthList, extractOpacity, extractTransform, pickNotNil, units } from "./svg-library.js";
-import { Platform } from "./deps-rn.ts";
+import { Platform } from "expo-svelte/bridge";
 import { processColorValue } from "./view-configs.ts";
 
 type NumberProp = string | number;

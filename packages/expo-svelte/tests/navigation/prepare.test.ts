@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Pressability, type PressEvent, type ResponderHandlers } from "../../src/fabric/pressability.ts";
+import { Pressability, type PressEvent, type ResponderHandlers } from "../../src/runtime/pressability.ts";
 import { asyncRun } from "../support/async-run.ts";
 import { fabric, find, loadFork } from "../support/fork-harness.ts";
 import { collected, restoreGlobalsAfterEach, settle, shape, sleep } from "../renderer/support/fork.ts";

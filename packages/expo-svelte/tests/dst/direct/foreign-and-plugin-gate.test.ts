@@ -27,15 +27,12 @@ import {
 	foreignTouchPassesToParent,
 	sanitizeForeignInnerProps,
 	type FabricIslandDriver,
-} from '../../../src/fabric-bridge/index.ts';
-import { expoViewHandle } from '../../../src/fabric/foreign-expo-view.ts';
-import type { HostHandle } from '../../../src/fabric/host.ts';
-import { fabricBridgePackages, linkVendored } from '../../../src/vendored.ts';
-import { splitLinks } from '../../../src/autolinking.ts';
+} from '../../../../expo-svelte-foreign/src/bridge/foreign-slot-adapter.ts';
+import type { HostHandle } from '../../../src/runtime/host.ts';
 import { applyHeadlessSettings } from '../../../src/expo.ts';
 import { createNativeTransformPlugins } from '../../../src/vite-native/transform.ts';
-import { createNativeResolvePlugin } from '../../../src/vite-native/resolve.ts';
 import { resolveNativeOptions } from '../../../src/vite-native/options.ts';
+import { bundle, evaluate } from '../../support/bundle.ts';
 
 function el(name: string, props: Record<string, unknown> = {}, children: NativeNode[] = []): NativeNode {
 	const n = new NativeNode('element', name);
@@ -114,7 +111,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		expect(driver.liveSurfaces.size).toBe(0);
 	});
 
-	test('T2 (Svelte -> Foreign leaf): disjoint tags, zero double-transform, intrinsic leaf measure, passive touch & live nativeTag', () => {
+	test('T2 (Svelte -> Foreign leaf): disjoint tags, zero double-transform, intrinsic leaf measure, passive touch & live nativeTag', async () => {
 		const driver = new RecordingFabricDriver();
 		const adapter = new FabricForeignSlotAdapter(driver);
 		const transport = new StubDirectTransport();
@@ -178,6 +175,14 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 			setSelection() {},
 			setNativeProps() {},
 		};
+		const builtHandle = await bundle({
+			entry: `export { expoViewHandle } from ${JSON.stringify(join(import.meta.dir, '../../../../expo-svelte-foreign/src/foreign/foreign-expo-view.ts'))};`,
+			stubs: { 'expo-svelte/bridge': 'export const turboModule = () => null; export const parseColorArgb = () => 0; export const parseColorRgba = () => 0;' },
+			cacheKey: 'direct-test-expo-view-handle',
+		});
+		const { expoViewHandle } = await evaluate<{
+			expoViewHandle: (h: HostHandle, viewProto: object | null) => { nativeTag: number };
+		}>(builtHandle.code);
 		const handle = expoViewHandle(fakeHost, null);
 		expect(handle.nativeTag).toBe(2);
 		dynamicTag = 42;
@@ -379,7 +384,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 			n.setText(v);
 			return n;
 		};
-		const container = el('native-view', { style: { color: '#112233' } }, [iconWithClass, iconInherited]);
+		const container = el('native-view', { nativeHtml: true, style: { color: '#112233' } }, [iconWithClass, iconInherited]);
 		const rtlText = el('native-text', { style: { writingDirection: 'rtl' } }, [mkText('5.')]);
 		const plainText = el('native-text', {}, [mkText('Hello')]);
 		const root = el('native-view', {}, [container, rtlText, plainText]);
@@ -445,7 +450,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 
 		// Verify implicit bare-text run tags (`<div>R</div>` inside `<Pressable>`) and ScrollView `scrollContent`
 		// tags resolve via `nodeForTag()` so taps on bare text bubble to parent Pressable, and clean up on stopSurface!
-		const bareTile = el('native-view', {}, [mkText('R')]);
+		const bareTile = el('native-view', { nativeHtml: true }, [mkText('R')]);
 		const scroller = el('native-scroll', {}, [bareTile]);
 		const root2 = el('native-view', {}, [scroller]);
 		const createdTags: Array<{ tag: number; kind: number }> = [];
@@ -482,98 +487,35 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 	});
 });
 
-describe('Phase 4 Opt-In `fabric: false` Slim Direct-Only Plugin Gate', () => {
-	test('linkVendored omits RNGH/Reanimated/Worklets on BOTH Android and iOS when fabric: false, keeps them when fabric: true', () => {
-		const androidSlim = linkVendored({ dependencies: {} }, 'android', undefined, [], { fabric: false });
-		const androidFull = linkVendored({ dependencies: {} }, 'android', undefined, [], { fabric: true });
-		const iosSlim = linkVendored({ dependencies: {} }, 'ios', undefined, [], { fabric: false });
-		const iosFull = linkVendored({ dependencies: {} }, 'ios', undefined, [], { fabric: true });
-
-		for (const pkg of fabricBridgePackages) {
-			expect(androidSlim.dependencies?.[pkg]).toBeUndefined();
-			expect(androidFull.dependencies?.[pkg]).toBeDefined();
-			expect(iosSlim.dependencies?.[pkg]).toBeUndefined();
-			expect(iosFull.dependencies?.[pkg]).toBeDefined();
-		}
-	});
-
-	test('splitLinks parses --no-fabric alongside --link pairs cleanly', () => {
-		expect(splitLinks(['--no-fabric', '--link', 'expo-image', 'npx', 'expo'])).toEqual({
-			link: ['expo-image'],
-			fabric: false,
-			command: ['npx', 'expo'],
-		});
-		expect(splitLinks(['--link', 'expo-blur', 'npx', 'expo'])).toEqual({
-			link: ['expo-blur'],
-			command: ['npx', 'expo'],
-		});
-	});
-
-	test('applyHeadlessSettings adds --no-fabric and excludes fabricBridgePackages when fabric=false', () => {
+describe('Direct-Only Core Plugin Gate (zero Fabric / Reanimated / Worklets in core)', () => {
+	test('applyHeadlessSettings installs expo-svelte autolinking hook without vendored Fabric bridges', () => {
 		const template = [
 			'extensions.configure(com.facebook.react.ReactSettingsExtension) {',
 			'  autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)',
 			'}',
 		].join('\n');
 
-		const slim = applyHeadlessSettings(template, [], undefined, false);
-		expect(slim).toContain('"--no-fabric"');
-		for (const pkg of fabricBridgePackages) expect(slim).toContain(`"${pkg}"`);
-
-		const full = applyHeadlessSettings(template, [], undefined, true);
-		expect(full).not.toContain('"--no-fabric"');
-		for (const pkg of fabricBridgePackages) expect(full).not.toContain(`"${pkg}"`);
+		const out = applyHeadlessSettings(template, [], undefined);
+		expect(out).toContain('expo-svelte');
+		expect(out).not.toContain('react-native-reanimated');
+		expect(out).not.toContain('react-native-worklets');
+		expect(out).not.toContain('react-native-gesture-handler');
 	});
 
-	test('createNativeTransformPlugins omits workletsPlugin on Android when fabric: false', () => {
+	test('createNativeTransformPlugins omits Reanimated worklets plugin on BOTH Android and iOS', () => {
 		const tmp = mkdtempSync(join(tmpdir(), 'expo-svelte-fabric-gate-'));
 		try {
-			const slimAndroid = createNativeTransformPlugins(
-				resolveNativeOptions({ root: tmp, platform: 'android', fabric: false }),
+			const android = createNativeTransformPlugins(
+				resolveNativeOptions({ root: tmp, platform: 'android' }),
 			);
-			const fullAndroid = createNativeTransformPlugins(
-				resolveNativeOptions({ root: tmp, platform: 'android', fabric: true }),
-			);
-			const iosNoFabric = createNativeTransformPlugins(
-				resolveNativeOptions({ root: tmp, platform: 'ios', fabric: false }),
+			const ios = createNativeTransformPlugins(
+				resolveNativeOptions({ root: tmp, platform: 'ios' }),
 			);
 
-			expect(slimAndroid.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(false);
-			expect(fullAndroid.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(true);
-			expect(iosNoFabric.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(true);
+			expect(android.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(false);
+			expect(ios.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(false);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
-		}
-	});
-
-	test('createNativeResolvePlugin stubs fabricBridgePackages on Android when fabric: false (prevents Nitro worklets boot crash)', async () => {
-		const qaRoot = join(import.meta.dir, '../../../../apps/qa');
-		const slimAndroid = createNativeResolvePlugin(
-			resolveNativeOptions({ root: qaRoot, platform: 'android', dev: false, fabric: false }),
-		);
-		const fullAndroid = createNativeResolvePlugin(
-			resolveNativeOptions({ root: qaRoot, platform: 'android', dev: false, fabric: true }),
-		);
-		const iosNoFabric = createNativeResolvePlugin(
-			resolveNativeOptions({ root: qaRoot, platform: 'ios', dev: false, fabric: false }),
-		);
-
-		const callResolve = async (
-			plugin: ReturnType<typeof createNativeResolvePlugin>['plugin'],
-			specifier: string,
-		) => {
-			const hook = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId?.handler;
-			const ctx = { resolve: async () => null };
-			const res = await (hook as (this: typeof ctx, id: string, importer?: string, opts?: Record<string, unknown>) => Promise<string | { id: string } | null>)
-				.call(ctx, specifier, join(qaRoot, 'src/a.ts'), {});
-			return typeof res === 'string' ? res : res?.id ?? null;
-		};
-
-		for (const pkg of fabricBridgePackages) {
-			expect(await callResolve(slimAndroid.plugin, pkg)).toBe(`\0expo-svelte:stub:${pkg}`);
-			expect(await callResolve(slimAndroid.plugin, `#vendor/${pkg}`)).toBe(`\0expo-svelte:stub:${pkg}`);
-			expect(await callResolve(fullAndroid.plugin, pkg)).not.toBe(`\0expo-svelte:stub:${pkg}`);
-			expect(await callResolve(iosNoFabric.plugin, pkg)).not.toBe(`\0expo-svelte:stub:${pkg}`);
 		}
 	});
 });

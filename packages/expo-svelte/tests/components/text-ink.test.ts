@@ -11,8 +11,8 @@ let world: GlobalSnapshot;
 beforeAll(() => { world = snapshotGlobals(); });
 afterAll(() => world.restore());
 
-const LIGHT = "#1C1B1F";
-const DARK = "#E6E1E5";
+const LIGHT = "#1c1b1f";
+const DARK = "#e6e1e5";
 const probe = globalThis as unknown as { __ink: { setColored(value: boolean): void } };
 
 test("a text or an input with no colour has the system's, one with a colour of its own keeps it, and the mode switches the default", async () => {
@@ -35,9 +35,8 @@ test("a text or an input with no colour has the system's, one with a colour of i
   });
 
   expect(colors()).toEqual({ plain: LIGHT, styled: "#ff0000", classed: "#ffffff", toggled: LIGHT, inherited: "#ffffff", run: LIGHT, field: LIGHT, fieldStyled: "#0000ff", component: LIGHT });
-  // A span is a part of its paragraph and takes its colour from it: it is given none.
-  expect(byId("span").name).toBe("RCTVirtualText");
-  expect(color(byId("span"))).toBeUndefined();
+  // Direct Engine flattens nested inline spans into the paragraph's text fragments, inheriting its ink color.
+  expect(byId("plain").fragments?.every((f) => f.color !== 0)).toBe(true);
   // A colour the text's style gets later wins, and one it loses gives the default back: `{ color: undefined }` is no colour, as React Native flattens a style.
   probe.__ink.setColored(true);
   await settle(m);

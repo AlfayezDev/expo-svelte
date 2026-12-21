@@ -4,7 +4,7 @@
  * for `SvgUri`. `SvgXml.svelte` renders the tree with the Svelte components. `xml.tsx` itself imports React and every element
  * class, so it cannot be bundled; `tests/foreign/svg/support/oracle.ts` bundles it with a stand-in for React as the oracle and compares the trees.
  */
-import { Platform } from "./deps-rn.ts";
+import { Platform } from "expo-svelte/bridge";
 
 export type Styles = Record<string, string>;
 /** One element of the parsed document; its children are elements and text (non-blank text between tags, CDATA). */

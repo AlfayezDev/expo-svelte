@@ -28,8 +28,8 @@ const forbidden: Record<string, string> = {
 
 const root = resolve(import.meta.dirname, "../..");
 const platform = resolve(root, "../../apps/qa");
-const entries = ["src/app.ts", "src/init.ts", "src/polyfills.ts", "src/fabric/index.ts"].map((file) => join(root, file)).concat(join(platform, "src/routes/+layout.mobile.svelte"));
-const lite = join(root, "src/fabric/react-native-lite.ts");
+const entries = ["src/app.ts", "src/init.ts", "src/polyfills.ts", "src/runtime/app.ts"].map((file) => join(root, file)).concat(join(platform, "src/routes/+layout.mobile.svelte"));
+const lite = join(root, "src/runtime/react-native-lite.ts");
 const extensions = [".android.ts", ".android.tsx", ".android.js", ".native.ts", ".native.js", ".ts", ".tsx", ".js", ".jsx", ".svelte", ".json"];
 const unwalked = /^(svelte|svelte\/.*|\$app\/.*|\$env\/.*|\$lib\/.*)$/;
 
@@ -166,7 +166,7 @@ const chain = (graph: Map<string, string | null>, end: string) => {
 test("the modules the bundle evaluates at load include none that read every view manager", () => {
   const graph = graphOfBundle();
   expect(graph.size).toBeGreaterThan(150);
-  expect([...graph.keys()].some((path) => path.endsWith("src/fabric/host.ts"))).toBe(true);
+  expect([...graph.keys()].some((path) => path.endsWith("src/runtime/host.ts"))).toBe(true);
   expect([...graph.keys()].some((path) => path.endsWith("src/lib/native/state.svelte.ts"))).toBe(true);
   const reached = [...graph.keys()].filter((path) => Object.keys(forbidden).some((suffix) => path.endsWith(`/node_modules/${suffix}`)));
   expect(reached.map((path) => `${forbidden[Object.keys(forbidden).find((suffix) => path.endsWith(suffix)) as string]} is evaluated at load:\n  ${chain(graph, path)}`)).toEqual([]);

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildNativeBundle } from "../../src/vite-native/hermes.ts";
 
-const qaRoot = resolve(import.meta.dirname, "../../../../apps/qa");
+const qaRoot = resolve(import.meta.dirname, "../../../../examples/minimal");
 
 describe("Vite native Hermes bytecode, boot laziness, and source-map conformance", () => {
   test("release bundle strips HMRClient (__DEV__=false), keeps routes lazy at boot, and compiles cleanly to .hbc + composed .hbc.map", async () => {

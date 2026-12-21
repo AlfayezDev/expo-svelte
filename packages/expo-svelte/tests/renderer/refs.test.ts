@@ -1,20 +1,34 @@
 import { resolve } from "node:path";
 import { expect, test } from "bun:test";
-import { createHarness, settle } from "../foreign/support/harness.ts";
+import { baseStubs, load, src } from "../support/bundle.ts";
+import { fakeHost } from "../support/fake-host.ts";
+import { settle } from "../support/host.ts";
 
 /**
  * `ref` follows React's contract (SPEC.md, "Refs"): the handle when the element is built, `ref(null)` when it is destroyed, and when the
  * attribute changes the old callback hears null before the new one gets the handle. Svelte does not tell the host about a node that is
  * destroyed (a removal and a move are both an unlink), so the host finds the dead ones itself.
  */
+fakeHost();
+
 type App = { set(values: { show?: boolean; which?: number; order?: string[]; shotWhich?: number; shotShown?: boolean }): void; events(): unknown[][]; clear(): void };
+type Loaded = {
+  startSurface: typeof import("../../src/runtime/host.ts").startSurface;
+  stopSurface: typeof import("../../src/runtime/host.ts").stopSurface;
+  tick: () => Promise<void>;
+  Fixture: never;
+};
+
 async function mount(root: number) {
-  const harness = createHarness("android");
-  // A `ViewShot` cancels its frame loop when it is destroyed; the test runtime has no such function. Set after the harness took its snapshot of the global object, so its restore takes it away.
-  (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame ??= () => {};
-  const loaded = await harness.load(resolve(import.meta.dirname, "fixtures/refs-fixture.svelte"));
+  const loaded = await load<Loaded>({
+    entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/refs-fixture.svelte"))};
+      import { startSurface, stopSurface } from ${JSON.stringify(src("runtime/host.ts"))};
+      import { tick } from 'svelte';
+      export { startSurface, stopSurface, tick, Fixture };`,
+    stubs: baseStubs("android"),
+  });
   const app = loaded.startSurface(root, loaded.Fixture, {}) as App;
-  return { app, loaded, harness };
+  return { app, loaded };
 }
 const sorted = (events: unknown[][]) => events.map((event) => event.map(String).join(":")).sort();
 

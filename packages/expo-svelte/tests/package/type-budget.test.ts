@@ -31,8 +31,8 @@ import { packageRoot as packageDirectory } from "../support/paths.ts";
 // growth is in the packages the declarations name: of the 879 files of the smallest app 232 are React Native 0.88's (`types_generated/`), 63 TypeScript's own, 20 Worklets 0.13's,
 // and the rest the library's declarations and what they reference (gesture handler 3's and Reanimated 4.7's among them). Before (2026-11-13, React Native 0.86.3, Reanimated 4.5.1, gesture handler 2.32.0): 600 files and 1,146 instantiations; 600 and 2,997; 227 and 1,146.
 const budget = {
-  "view-text": { files: 1010, instantiations: 3400 },
-  features: { files: 1010, instantiations: 9300 },
+  "view-text": { files: 460, instantiations: 3400 },
+  features: { files: 460, instantiations: 15500 },
   core: { files: 454, instantiations: 3400 },
 } as const;
 
@@ -62,7 +62,7 @@ const typedEntries = Object.entries(manifest.exports).flatMap(([entry, target]) 
 
 const fixtures = {
   "view-text": 'import { Text, View } from "expo-svelte";\nexport const used = [View, Text];\n',
-  features: 'import { Gesture, Svg, Text, View, withTiming } from "expo-svelte";\nexport const used = [View, Text, withTiming, Gesture, Svg];\n',
+  features: 'import { BlurView, Text, View, createMotionValue, attachPanGesture } from "expo-svelte";\nexport const used = [View, Text, BlurView, createMotionValue, attachPanGesture];\n',
   core: 'import { Text, View } from "expo-svelte/core";\nexport const used = [View, Text];\n',
 } as const;
 for (const [name, source] of Object.entries(fixtures)) writeFileSync(join(app, `${name}.ts`), source);
@@ -139,9 +139,9 @@ describe("an app that has the package installed type-checks against dist/types, 
     expect(listed.filter((file) => /\/react-native-(?:reanimated|worklets|svg)\//.test(file))).toEqual([]);
   }, 60_000);
 
-  test("the animation, gesture and SVG exports are what bring Reanimated, Worklets, react-native-svg and the gesture handler into the main entry's program", () => {
+  test("the main entry loads ZERO Reanimated, Worklets, react-native-svg, or react-native-gesture-handler declarations", () => {
     const { listed } = measure("tsconfig.view-text.json");
-    for (const name of ["react-native-reanimated", "react-native-worklets", "react-native-svg", "react-native-gesture-handler"]) expect([name, listed.some((file) => file.includes(`/${name}/`))]).toEqual([name, true]);
+    for (const name of ["react-native-reanimated", "react-native-worklets", "react-native-svg", "react-native-gesture-handler"]) expect([name, listed.some((file) => file.includes(`/${name}/`))]).toEqual([name, false]);
   }, 60_000);
 
   test("control: with the `expo-svelte-source` condition (this repository's apps) the same program reads the library's sources and no declaration, and is the larger", () => {

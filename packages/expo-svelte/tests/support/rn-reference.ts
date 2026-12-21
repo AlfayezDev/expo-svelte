@@ -6,7 +6,6 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { vendoredAliases } from "./paths.ts";
 
 /**
  * React Native's own view configs and attribute payload code, built from its Flow sources, as the reference the static
@@ -25,8 +24,8 @@ export type Reference = {
   get(name: string): RegisteredConfig;
   create(props: object, validAttributes: object): object | null;
   diff(previous: object, next: object, validAttributes: object): object | null;
-  /** The static view configs, built into the same bundle so their lazy `require`s reach React Native's real modules. */
-  configs: typeof import("../../src/fabric/view-configs.ts");
+  /** Deprecated Fabric view-configs field (kept only as `unknown` for legacy callers). */
+  configs?: unknown;
 };
 
 const require = createRequire(import.meta.url);
@@ -34,7 +33,7 @@ const hermesParser = require.resolve("babel-plugin-syntax-hermes-parser");
 const stripFlow = require.resolve("@babel/plugin-transform-flow-strip-types");
 const flowEnums = require.resolve("babel-plugin-transform-flow-enums");
 const codegen = require.resolve("@react-native/babel-plugin-codegen");
-const fabricDirectory = resolve(import.meta.dirname, "../../src/fabric");
+const runtimeDirectory = resolve(import.meta.dirname, "../../src/runtime");
 const reactNative = /[\\/]node_modules[\\/](?:react-native|@react-native[\\/][^\\/]+)[\\/]/;
 
 /** The native components whose registration `ReactNativeViewConfigRegistry.get` needs: one import per view name the host maps. */
@@ -68,7 +67,7 @@ export function reactNativeSources(platform: Platform): Plugin {
       builder.onLoad({ filter: /.*/, namespace: "rn-platform" }, () => ({ contents: `export default { OS: ${JSON.stringify(platform)}, Version: 34, select: (options) => options[${JSON.stringify(platform)}] ?? options.default };`, loader: "js" }));
       // The renderer is not part of the host; Metro stubs the same three modules.
       builder.onResolve({ filter: /RendererProxy$|shims\/ReactFabric$|createReactNativeComponentClass$/ }, (args) => reactNative.test(args.importer)
-        ? { path: resolve(fabricDirectory, /RendererProxy/.test(args.path) ? "renderer-stub.ts" : /ReactFabric/.test(args.path) ? "react-fabric-stub.ts" : "component-class-stub.ts") }
+        ? { path: resolve(runtimeDirectory, /RendererProxy/.test(args.path) ? "renderer-stub.ts" : /ReactFabric/.test(args.path) ? "react-fabric-stub.ts" : "component-class-stub.ts") }
         : undefined);
       builder.onLoad({ filter: reactNative }, (args) => (args.path.endsWith(".js") ? { contents: stripped(args.path), loader: "jsx" } : undefined));
     },
@@ -127,7 +126,6 @@ export async function importWithReactNative<T>(platform: Platform, entry: string
     resolveExtensions: resolveExtensions(platform),
     define: { __DEV__: "false", "process.env.NODE_ENV": '"production"' },
     plugins: [reactNativeSources(platform), ...plugins],
-    alias: vendoredAliases,
     logLevel: "error",
   });
   const directory = await mkdtemp(resolve(tmpdir(), "expo-svelte-reference-"));

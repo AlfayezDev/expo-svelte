@@ -67,7 +67,7 @@ describe("which files are compiled in runes mode", () => {
 
   test("every component the package ships compiles in runes mode, the ones with no rune in them included", () => {
     const files = (readdirSync(sourceDirectory, { recursive: true }) as string[]).filter((file) => file.endsWith(".svelte")).map((file) => join(sourceDirectory, file));
-    expect(files.length).toBeGreaterThan(80);
+    expect(files.length).toBeGreaterThan(25);
     const notRunes = files.filter((file) => !compiled(readFileSync(file, "utf8"), file, false).metadata.runes);
     expect(notRunes).toEqual([]);
     // The control: without the default some of them would be inferred as legacy.

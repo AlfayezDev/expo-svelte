@@ -23,7 +23,6 @@ module.exports = (name, variant, message) => {
 const stubSource = (name: string, variant: string): string =>
   `module.exports = require("./_core.js")(${JSON.stringify(name)}, ${JSON.stringify(variant)});\n`;
 import type { RouterBundleOptions } from "../../support/router.ts";
-import { svgLibraryStubs } from "../../support/svg-library-stubs.ts";
 import { type TreeRouter, type navigationWorld, handlersOf, standInRoutes } from "./world.ts";
 
 /**
@@ -115,7 +114,7 @@ export function standInBundle(variant: string, { lab = false }: { lab?: boolean 
       });
     },
   };
-  return { plugins: [plugin], cacheKey: `stand-in-app:${variant}:${lab}`, stubs: svgLibraryStubs };
+  return { plugins: [plugin], cacheKey: `stand-in-app:${variant}:${lab}` };
 }
 
 const standIn = globalThis as { __standInApplicationId?: string; __standInRouter?: TreeRouter; __standInSignedOut?: boolean; __standInSessions?: number; __standInStart?: () => Promise<void> };

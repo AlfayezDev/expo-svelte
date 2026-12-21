@@ -22,13 +22,16 @@ afterEach(() => { delete navigation.__navigationOS; });
 async function mount(surface: number, os: "android" | "ios", fixture = "screen-fixture.svelte") {
   navigation.__navigationOS = os;
   const m = await loadRouter<Loaded>(`import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures", fixture))};
-    import { startSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+    import { startSurface } from ${JSON.stringify(src("runtime/host.ts"))};
     import { tick } from 'svelte';
     import { __setColorScheme } from 'react-native/Libraries/Utilities/Appearance';
     export { startSurface, tick, Fixture, __setColorScheme };`);
   const app = m.startSurface(surface, m.Fixture, {}) as App;
   await settle(m);
-  const backgrounds = () => ofKind(host.roots[surface] ?? [], "screen").map((screen) => flat(screen.props.style).backgroundColor);
+  const backgrounds = () => ofKind(host.roots[surface] ?? [], "screen").map((screen) => {
+    const bg = flat(screen.props.style).backgroundColor;
+    return typeof bg === "string" ? bg.toUpperCase() : bg;
+  });
   return { m, app, background: () => backgrounds()[0], backgrounds };
 }
 

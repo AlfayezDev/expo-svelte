@@ -484,7 +484,13 @@ export function navLayoutStyle(tagName: string, attrs: Readonly<Record<string, u
   }
   if (tagName === "native-toolbar-item") {
     if (attrs.spacer === true) return { flexGrow: attrs.centered === true ? 0 : 1 };
-    return { width: metrics.item, marginHorizontal: metrics.gap, flexDirection: "row", alignItems: "center", justifyContent: "center" };
+    return {
+      width: metrics.item,
+      marginHorizontal: metrics.gap,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+    };
   }
   if (tagName === "native-toolbar-center") {
     return { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center" };

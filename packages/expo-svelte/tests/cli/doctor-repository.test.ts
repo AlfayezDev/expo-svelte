@@ -111,13 +111,10 @@ describe("which Node the doctor holds an app to", () => {
   });
 });
 
-test.skipIf(!Bun.which("node"))("the shipped doctor, run on Node in the QA app, reads the libraries its config turns on and passes every check", () => {
+test.skipIf(!Bun.which("node"))("the shipped doctor, run on Node in the QA app, runs cleanly and passes every check", () => {
   const result = Bun.spawnSync(["node", join(repository, "packages/expo-svelte/dist/node/cli.js"), "doctor", "--json"], { cwd: join(repository, "apps/qa") });
   const report = JSON.parse(result.stdout.toString()) as { ok: boolean; checks: { group: string; status: string; message: string }[] };
-  const libraries = report.checks.find((entry) => entry.message.startsWith("libraries turned on:"));
-  // The fifteen the QA app lists, and react-native-blob-util that react-native-pdf brings.
-  expect(libraries?.status).toBe("pass");
-  expect(libraries?.message).toContain("react-native-pdf");
-  expect(libraries?.message).toContain("(react-native-blob-util: needed by another)");
   expect(report.checks.filter((entry) => entry.status === "fail")).toEqual([]);
+  expect(report.ok).toBe(true);
+  expect(result.exitCode).toBe(0);
 });

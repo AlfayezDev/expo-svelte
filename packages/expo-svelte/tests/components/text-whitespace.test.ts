@@ -13,9 +13,9 @@ import { fakeHost } from "../support/fake-host.ts";
 const host = fakeHost();
 
 /** The fixture is lowered the way Metro's transformer does it: the primitives become host tags first. */
-const mount = () => load<{ startSurface: typeof import("../../src/fabric/host.ts").startSurface; tick: () => Promise<void>; Fixture: never }>({
+const mount = () => load<{ startSurface: typeof import("../../src/runtime/host.ts").startSurface; tick: () => Promise<void>; Fixture: never }>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/text-whitespace-fixture.svelte"))};
-    import { startSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+    import { startSurface } from ${JSON.stringify(src("runtime/host.ts"))};
     import { tick } from 'svelte';
     export { startSurface, tick, Fixture };`,
   // The fixture's `import { Text } from "expo-svelte"` is lowered to `<native-text>` and the import is then unused.

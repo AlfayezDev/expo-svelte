@@ -1489,6 +1489,7 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (!readInt(ops, cursor, end, mode)) return CoreStatus::TruncatedCommand;
       p.a11y.liveRegion = static_cast<a11y::LiveRegion>(mode & 3);
       p.a11y.important = static_cast<a11y::Important>((mode >> 2) & 3);
+      p.a11y.viewIsModal = ((mode >> 4) & 1) != 0;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }

@@ -61,7 +61,7 @@ describe("dist/types is what the build writes for the sources", () => {
     const view = built.get("components/View.svelte.d.ts") ?? "";
     expect(view).toContain('declare const View: import("svelte").Component<$$ComponentProps, {}, "">;');
     expect(view).toContain("export default View;");
-    expect(built.get("components/AnimatedView.svelte.d.ts")).toContain("entering?: BaseAnimationBuilder");
+    expect(built.get("components/BlurView.svelte.d.ts")).toContain("export default BlurView;");
   });
 
   test("`/vite` and `/router` carry the reference to the declaration that adds `mobile` to `$app/env` (TypeScript drops a `/// <reference path>` from a declaration)", () => {
@@ -74,9 +74,9 @@ describe("dist/types is what the build writes for the sources", () => {
     for (const [name, text] of built) expect([name, /reference path="[^"]*react-native-internals/.test(text)]).toEqual([name, false]);
   });
 
-  test("the declarations of the primitives do not load Reanimated or react-native-svg (`AnimatedView`, the animation and the SVG components name them, and the main entry exports those)", () => {
-    const heavy = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']react-native-(?:reanimated|worklets|svg)/;
-    for (const name of ["core.d.ts", "elements.d.ts", "components/View.svelte.d.ts", "components/Text.svelte.d.ts", "components/Pressable.svelte.d.ts", "gestures/types.d.ts"]) expect([name, heavy.test(built.get(name) ?? "")]).toEqual([name, false]);
+  test("no shipped declaration loads Reanimated, Worklets, Gesture Handler, or react-native-svg", () => {
+    const heavy = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']react-native-(?:reanimated|worklets|gesture-handler|svg)/;
+    for (const [name, text] of built) expect([name, heavy.test(text)]).toEqual([name, false]);
   });
 });
 
