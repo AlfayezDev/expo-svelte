@@ -5,10 +5,8 @@ import { convertCss } from "../../src/css/convert.ts";
 import { appearanceStub, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
-const argb = (hex: string): number => (0xff000000 | Number.parseInt(hex.slice(1), 16)) | 0;
 
 const FIXTURE_SVELTE = `<script lang="ts">
   import { cssVar, tokens } from ${JSON.stringify(src("css/tokens.ts"))};

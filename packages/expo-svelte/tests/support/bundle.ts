@@ -115,7 +115,6 @@ export type HostPluginOptions = Pick<BundleOptions, "platform" | "stubs" | "view
 /** The esbuild plugin that makes a bundle a host test's: the stubs, the view configs, the renderer and `esm-env`, and Svelte's compiler. */
 export function hostPlugin(options: HostPluginOptions = {}): Plugin {
   const stubs = options.stubs ?? baseStubs(options.platform);
-  const viewConfigs = options.viewConfigs ?? "real";
   const compiled = options.compiled;
   const warnings = options.warnings ?? [];
   const named = Object.keys(stubs).filter((name) => !/^(react-native|expo-modules-core)/.test(name));

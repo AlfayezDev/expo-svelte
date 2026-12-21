@@ -30,7 +30,7 @@
   import Rect from "./Rect.svelte";
   import Stop from "./Stop.svelte";
   import Svg from "./Svg.svelte";
-  import Symbol from "./Symbol.svelte";
+  import SvgSymbol from "./Symbol.svelte";
   import Text from "./Text.svelte";
   import TextPath from "./TextPath.svelte";
   import TSpan from "./TSpan.svelte";
@@ -42,7 +42,7 @@
     circle: Circle, clipPath: ClipPath, defs: Defs, ellipse: Ellipse, filter: Filter, feBlend: FeBlend, feColorMatrix: FeColorMatrix, feComposite: FeComposite,
     feDropShadow: FeDropShadow, feFlood: FeFlood, feGaussianBlur: FeGaussianBlur, feMerge: FeMerge, feMergeNode: FeMergeNode, feOffset: FeOffset,
     foreignObject: ForeignObject, g: G, image: Image, line: Line, linearGradient: LinearGradient, marker: Marker, mask: Mask, path: Path, pattern: Pattern,
-    polygon: Polygon, polyline: Polyline, radialGradient: RadialGradient, rect: Rect, stop: Stop, svg: Svg, symbol: Symbol, text: Text, textPath: TextPath,
+    polygon: Polygon, polyline: Polyline, radialGradient: RadialGradient, rect: Rect, stop: Stop, svg: Svg, symbol: SvgSymbol, text: Text, textPath: TextPath,
     tspan: TSpan, use: Use,
   };
   /** The filter elements the library parses and does not draw on a native platform (it warns once and renders nothing). */

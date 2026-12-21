@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { androidAdaptive, runChecks, storePath, type Check, type Context } from "../../src/doctor/checks.ts";
 import { patchedDependenciesOfYaml } from "../../src/doctor/declared.ts";
 import { parsePatch } from "../../src/doctor/hunks.ts";
@@ -29,8 +29,6 @@ function check(options: FakeApp = {}, context: Partial<Context> = {}): { root: s
 const failed = (checks: Check[]) => checks.filter((entry) => entry.status === "fail");
 const find = (checks: Check[], text: string) => checks.find((entry) => entry.message.includes(text));
 const patchChecks = (checks: Check[]) => checks.filter((entry) => entry.group === "patches");
-/** The package.json of an app that depends on the library and on these packages. */
-const manifestWith = (dependencies: readonly string[]) => JSON.stringify({ name: "fake-app", dependencies: { [library.name]: "*", ...Object.fromEntries(dependencies.map((name) => [name, "*"])) } });
 
 describe("an app that is set up", () => {
   const { checks } = check();

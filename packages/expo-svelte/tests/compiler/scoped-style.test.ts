@@ -10,7 +10,6 @@ import type { FakeNode } from "../support/host.ts";
 import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
-const argb = (hex: string): number => (0xff000000 | Number.parseInt(hex.slice(1), 16)) | 0;
 
 const GLOBAL_CSS = `
 :root { --brand: #2563eb; --surface: #ffffff; }

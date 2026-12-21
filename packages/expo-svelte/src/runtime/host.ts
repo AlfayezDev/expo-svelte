@@ -293,6 +293,7 @@ export function flush(): void {
 }
 
 export function flushHostNode(_node?: NativeNode): void {
+  void _node;
   directRuntime?.flush();
 }
 

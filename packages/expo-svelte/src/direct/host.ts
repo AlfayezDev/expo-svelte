@@ -32,7 +32,6 @@ import {
   Kind,
   MAX_ATOMS_IN_POOL,
   StylePropId,
-  ValueUnit,
   type KindValue,
 } from "./wire-constants.ts";
 

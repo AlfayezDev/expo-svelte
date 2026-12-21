@@ -16,7 +16,6 @@ import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
 
 const host = fakeHost();
-const argb = (hex: string): number => (0xff000000 | Number.parseInt(hex.slice(1), 16)) | 0;
 
 function findByTestID(rootTag: number, id: string): FakeNode | undefined {
   return host.nodes(rootTag).find((n) => n.props.testID === id);

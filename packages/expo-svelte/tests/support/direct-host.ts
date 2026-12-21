@@ -1205,7 +1205,7 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
   const defaultMeasure = (_node: FakeNode, callback: (...args: number[]) => void): void => {
     callback(0, 0, 0, 0, 0, 0);
   };
-  const defaultCompleteRoot = (_root: number, _set: { children: FakeNode[] }): void => {};
+  const defaultCompleteRoot = (): void => {};
   const fake: DirectTestHost["fake"] = {
     dispatchCommand: defaultDispatchCommand,
     measure: defaultMeasure,
