@@ -1,14 +1,5 @@
-export type ImageSource = {
-    uri?: string;
-    headers?: Record<string, string>;
-    width?: number | null;
-    height?: number | null;
-    blurhash?: string;
-    thumbhash?: string;
-    cacheKey?: string;
-    webMaxViewportWidth?: number;
-    isAnimated?: boolean;
-};
+import type { NativeImageSource } from "../image-cache.js";
+export type ImageSource = NativeImageSource;
 export type ImageContentFit = "cover" | "contain" | "fill" | "none" | "scale-down";
 export type ImageResizeMode = "cover" | "contain" | "stretch" | "repeat" | "center" | "none";
 type Position = number | string;
@@ -107,18 +98,7 @@ type NativeImageEvent = {
  * `onError` also tell `onLoadEnd`), `onDisplay` only when the caller gave one, as the wrapper passes it through `...props`.
  */
 export declare function expoImageHandlers(callbacks: ImageCallbacks): Record<string, (event: NativeImageEvent) => void>;
-export type ImagePrefetchCachePolicy = "memory" | "disk" | "memory-disk";
-export type ImagePrefetchOptions = {
-    cachePolicy?: ImagePrefetchCachePolicy;
-    headers?: Record<string, string>;
-};
-/**
- * Prefetches one or more image URLs into `expo-image`'s disk/memory cache.
- * Applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
- */
-export declare function prefetchImage(urls: string | readonly string[], options?: ImagePrefetchCachePolicy | ImagePrefetchOptions): Promise<boolean>;
-/** Clears `expo-image`'s native disk cache; resolves to `false` when `expo-image` is unavailable. */
-export declare function clearImageDiskCache(): Promise<boolean>;
-/** Clears `expo-image`'s native memory cache; resolves to `false` when `expo-image` is unavailable. */
-export declare function clearImageMemoryCache(): Promise<boolean>;
-export {};
+import type { NativeImagePrefetchCachePolicy, NativeImagePrefetchOptions } from "../image-cache.js";
+export type ImagePrefetchCachePolicy = NativeImagePrefetchCachePolicy;
+export type ImagePrefetchOptions = NativeImagePrefetchOptions;
+export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "../image-cache.js";

@@ -78,7 +78,7 @@ class ViewProps {
   var indeterminate = false
   var progress = 0f
 
-  // Image 80..83
+  // Image 80..84
   var imageUri: String? = null
   var imageWidth = 0f
   var imageHeight = 0f
@@ -87,6 +87,40 @@ class ViewProps {
   var hasTint = false
   var tint = 0
   var headers: Array<String>? = null
+  var imageCacheKey: String? = null
+  var imageRecyclingKey: String? = null
+  var imageCachePolicy = 0
+  var imageDecodeFormat = 0
+  var imageTransitionMs = 0
+
+  // List 87..88
+  var listTotalCount = 0
+  var listEstimatedItemPx = 96f
+  var listFlags = ListAnchorRules.FLAG_SHOWS_INDICATOR or ListAnchorRules.FLAG_SCROLL_ENABLED
+  var listPadStartPx = 0f
+  var listPadEndPx = 0f
+  var listOverscan = 6
+  var listInitialIndex = -1
+  var hasListItem = false
+  var listRole = 0
+  var listItemIndex = -1
+  var listItemKey: String? = null
+
+  // SwipeRow 89..90
+  var swipeMode = SwipeRowRules.MODE_TRAY
+  var swipeEnabled = true
+  var swipeLeftWidthPx = 0f
+  var swipeRightWidthPx = 0f
+  var swipeArmPx = 0f
+  var swipeHysteresisPx = 12f
+  var swipePullDir = -1
+  var swipeLinearEndPx = 56f
+  var swipeMaxPullPx = 76f
+  var swipePullArmPx = 50f
+  var swipePullDisarmPx = 42f
+  var swipeReduceMotion = false
+  var swipeResetKey: String? = null
+  var swipeRole = 0
 
   // Modal 100
   var animationType = 0
@@ -118,6 +152,15 @@ class ViewProps {
     spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0f
     imageUri = null; imageWidth = 0f; imageHeight = 0f; imageScale = 1f; resizeMode = 0
     hasTint = false; tint = 0; headers = null
+    imageCacheKey = null; imageRecyclingKey = null; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
+    listTotalCount = 0; listEstimatedItemPx = 96f
+    listFlags = ListAnchorRules.FLAG_SHOWS_INDICATOR or ListAnchorRules.FLAG_SCROLL_ENABLED
+    listPadStartPx = 0f; listPadEndPx = 0f; listOverscan = 6; listInitialIndex = -1
+    hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = null
+    swipeMode = SwipeRowRules.MODE_TRAY; swipeEnabled = true
+    swipeLeftWidthPx = 0f; swipeRightWidthPx = 0f; swipeArmPx = 0f; swipeHysteresisPx = 12f
+    swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
+    swipeReduceMotion = false; swipeResetKey = null; swipeRole = 0
     animationType = 0; transparent = false; statusBarTranslucent = false
     navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
   }
@@ -183,6 +226,50 @@ object PropsViews {
         val n = ops[i++]
         v.headers = Array(n * 2) { k -> strings[ops[i + k]] }
         i += n * 2
+      }
+      84 -> {
+        v.imageCacheKey = if (ops[i] >= 0) strings[ops[i]] else null
+        v.imageRecyclingKey = if (ops[i + 1] >= 0) strings[ops[i + 1]] else null
+        v.imageCachePolicy = ops[i + 2]
+        v.imageDecodeFormat = ops[i + 3]
+        v.imageTransitionMs = ops[i + 4]
+        i += 5
+      }
+      87 -> {
+        v.listTotalCount = ops[i]
+        v.listEstimatedItemPx = f(ops, i + 1)
+        v.listFlags = ops[i + 2]
+        v.listPadStartPx = f(ops, i + 3)
+        v.listPadEndPx = f(ops, i + 4)
+        v.listOverscan = ops[i + 5]
+        v.listInitialIndex = ops[i + 6]
+        i += 7
+      }
+      88 -> {
+        v.hasListItem = true
+        v.listRole = ops[i]
+        v.listItemIndex = ops[i + 1]
+        v.listItemKey = if (ops[i + 2] >= 0) strings[ops[i + 2]] else null
+        i += 3
+      }
+      89 -> {
+        v.swipeMode = ops[i]
+        v.swipeEnabled = ops[i + 1] != 0
+        v.swipeLeftWidthPx = f(ops, i + 2)
+        v.swipeRightWidthPx = f(ops, i + 3)
+        v.swipeArmPx = f(ops, i + 4)
+        v.swipeHysteresisPx = f(ops, i + 5)
+        v.swipePullDir = ops[i + 6]
+        v.swipeLinearEndPx = f(ops, i + 7)
+        v.swipeMaxPullPx = f(ops, i + 8)
+        v.swipePullArmPx = f(ops, i + 9)
+        v.swipePullDisarmPx = f(ops, i + 10)
+        v.swipeReduceMotion = ops[i + 11] != 0
+        v.swipeResetKey = if (ops[i + 12] >= 0) strings[ops[i + 12]] else null
+        i += 13
+      }
+      90 -> {
+        v.swipeRole = ops[i++]
       }
       100 -> {
         v.animationType = ops[i]; v.transparent = ops[i + 1] == 1; v.statusBarTranslucent = ops[i + 2] == 1

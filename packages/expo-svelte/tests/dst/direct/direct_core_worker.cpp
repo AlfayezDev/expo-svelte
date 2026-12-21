@@ -1,14 +1,13 @@
-// Persistent C++20 ASan+UBSan+LSan IPC worker for unified single-seed E2E DST (`direct_core_worker.cpp`).
-// Runs the REAL `DirectEngineCore` + standalone Yoga and streams real `OutBatch` (`OP_CREATE..OP_END`)
-// to the single-seed orchestrator, which feeds them verbatim into the real Kotlin `MountingManagerCore`.
+// Persistent C++20 ASan+UBSan+LSan IPC worker for unified single-seed E2E DST.
+// Runs `DirectEngineCore` + standalone Yoga and streams `OutBatch` (`OP_CREATE..OP_END`)
+// to the single-seed orchestrator, which feeds them into Kotlin `MountingManagerCore`.
 
 #include "DirectEngineCore.h"
 
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>

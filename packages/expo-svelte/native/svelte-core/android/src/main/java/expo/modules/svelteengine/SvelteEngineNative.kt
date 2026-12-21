@@ -72,6 +72,56 @@ class SvelteEngineNative(fabricUIManager: FabricUIManager, mountingManager: Moun
   /** An accessibility service's click on a clickable node (see A11y): the node emits `click`. */
   external fun dispatchClick(tag: Int)
 
+  /** Direct surface config update (dimensions, density, fontScale, RTL) routed through `DirectEventRing`. */
+  external fun dispatchSurfaceConfig(
+    surfaceId: Int,
+    widthDp: Float,
+    heightDp: Float,
+    density: Float,
+    fontScale: Float,
+    rtl: Boolean,
+  )
+
+  /** Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`). */
+  external fun dispatchSwipeEvent(tag: Int, eventCode: Int, side: Int)
+
+  /** Coalesced Direct `EngineList` requested-window & viewport update. */
+  external fun dispatchListRange(
+    tag: Int,
+    reqStart: Int,
+    reqEnd: Int,
+    firstVisible: Int,
+    lastVisible: Int,
+    scrollOffsetDp: Float,
+    contentExtentDp: Float,
+    viewportDp: Float,
+    velocityDpPerSec: Float,
+    isAtEnd: Boolean,
+    totalCount: Int,
+  )
+
+  /** Leaf-locked batch update of `EngineList` mounted child viewport offsets (dp) for `getBoundingClientRect`. */
+  external fun updateListItemOffsets(count: Int, tags: IntArray, xDp: FloatArray, yDp: FloatArray)
+
+  /** Direct `MotionGraph` discrete completion callback (`DirectEventKind::MotionFinish`). */
+  external fun dispatchMotionFinish(motionId: Int, seq: Int, finished: Boolean, value: Float)
+
+  /** Direct `EngineGestureHost` discrete/coalescable gesture callback (`GestureEvent` / `GestureUpdate`). */
+  external fun dispatchGestureEvent(
+    tag: Int,
+    gestureId: Int,
+    phase: Int,
+    stateFlags: Int,
+    tx: Float,
+    ty: Float,
+    vx: Float,
+    vy: Float,
+    localX: Float,
+    localY: Float,
+    scale: Float,
+    absY: Float,
+  )
+
   /** Reports a mounted transaction to Fabric so mount hooks (Reanimated's cleanup of removed nodes) run. */
   external fun reportMount(surfaceId: Int)
   // The Fabric host imported Reanimated after install; moves the engine's delegate behind Reanimated's proxy.

@@ -1,18 +1,15 @@
 /**
- * Two-Tier Lossless Binary CSS Atoms & Diff Encoder (`src/direct/style-atoms.ts`).
+ * Two-tier lossless binary CSS atoms and diff encoder:
+ *   - Tier 1 (`StyleAtomPool`): pre-bakes static merged styles into immutable binary
+ *     `(StylePropId, payload...)` slices + 32-bit `AtomMetaFlag` + side-metadata + lazy `decodeAtom()`.
+ *   - Tier 2 (`encodeStyleDiff`): emits `CMD_APPLY_ATOM` plus typed `CMD_SET_PROP` overrides
+ *     and explicit `CMD_UNSET_PROP` (distinct from `0`, so `undefined` resets to defaults / `YGUndefined`).
  *
- * Solves all 12 Red Team 2 CSS edge cases cleanly:
- *   - Tier 1 (`StyleAtomPool`): pre-bakes whole static merged style objects into immutable binary
- *     `(StylePropId, payload...)` slices + 32-bit `AtomMetaFlag` + side-metadata (`gridCols`,
- *     `gridColSpan`, `clampLines`, `clampMode`) + `(scheme, dir)` 4-slot lookup + lazy `decodeAtom()`.
- *   - Tier 2 (`encodeStyleDiff`): emits `CMD_APPLY_ATOM` (when applicable) plus typed `CMD_SET_PROP`
- *     overrides AND explicit `CMD_UNSET_PROP` (strictly distinct from `0`, so `opacity: undefined`,
- *     `width: undefined`, `shadow-none`, etc. reset to exact defaults / `YGUndefined`).
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
 
 import { parseColorArgb } from "../runtime/color-parse.ts";
+import { flattenStyle as flattenStyleBase } from "../runtime/flatten-style.ts";
 import type { CommandWriter } from "./command-wire.ts";
 import type { DirectAtomPoolPayload } from "./host-context.ts";
 import {
@@ -325,6 +322,153 @@ function parseBoxShadows(raw: unknown, currentColorArgb: number): ParsedShadow[]
   return layers;
 }
 
+interface ParsedLinearGradient {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  stops: Array<{ color: number; position: number }>;
+}
+
+const MAX_GRADIENT_STOPS = 16;
+
+function directionEndpoints(dirRaw: string): [number, number, number, number] | null {
+  const s = dirRaw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (s === "to top") return [0.5, 1, 0.5, 0];
+  if (s === "to bottom") return [0.5, 0, 0.5, 1];
+  if (s === "to right") return [0, 0.5, 1, 0.5];
+  if (s === "to left") return [1, 0.5, 0, 0.5];
+  if (s === "to top right" || s === "to right top") return [0, 1, 1, 0];
+  if (s === "to bottom right" || s === "to right bottom") return [0, 0, 1, 1];
+  if (s === "to bottom left" || s === "to left bottom") return [1, 0, 0, 1];
+  if (s === "to top left" || s === "to left top") return [1, 1, 0, 0];
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:deg|rad|grad|turn)$/.test(s)) {
+    const rad = parseAngleRad(s);
+    const dx = Math.sin(rad);
+    const dy = -Math.cos(rad);
+    const len = Math.abs(dx) + Math.abs(dy);
+    const hx = 0.5 * dx * len;
+    const hy = 0.5 * dy * len;
+    return [0.5 - hx, 0.5 - hy, 0.5 + hx, 0.5 + hy];
+  }
+  return null;
+}
+
+function parseStopPosition(token: string): number | null {
+  const s = token.trim();
+  if (s.endsWith("%")) {
+    const n = Number.parseFloat(s.slice(0, -1));
+    if (Number.isFinite(n)) return Math.max(0, Math.min(1, n / 100));
+    return null;
+  }
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s)) {
+    const n = Number.parseFloat(s);
+    if (Number.isFinite(n)) return Math.max(0, Math.min(1, n));
+  }
+  return null;
+}
+
+function finalizeGradientStops(
+  rawStops: Array<{ color: number; position: number | null }>,
+): Array<{ color: number; position: number }> {
+  const count = Math.min(rawStops.length, MAX_GRADIENT_STOPS);
+  if (count < 2) return [];
+  const positions = new Array<number | null>(count);
+  for (let i = 0; i < count; i++) positions[i] = rawStops[i]!.position;
+  if (positions[0] === null) positions[0] = 0;
+  if (positions[count - 1] === null) positions[count - 1] = 1;
+  // Distribute runs of unspecified positions linearly between enclosing specified stops.
+  let i = 0;
+  while (i < count) {
+    if (positions[i] !== null) { i++; continue; }
+    let j = i;
+    while (j < count && positions[j] === null) j++;
+    const startVal = positions[i - 1] ?? 0;
+    const endVal = positions[j] ?? 1;
+    const steps = j - (i - 1);
+    for (let k = i; k < j; k++) {
+      positions[k] = startVal + ((endVal - startVal) * (k - (i - 1))) / steps;
+    }
+    i = j;
+  }
+  const out: Array<{ color: number; position: number }> = [];
+  let floor = 0;
+  for (let k = 0; k < count; k++) {
+    const p = Math.max(floor, Math.min(1, positions[k] ?? 0));
+    floor = p;
+    out.push({ color: rawStops[k]!.color, position: p });
+  }
+  return out;
+}
+
+/** Parses CSS `linear-gradient(...)` string or RN structured `[{ type: "linear-gradient", ... }]`. */
+function parseLinearGradient(raw: unknown, currentColorArgb: number): ParsedLinearGradient | null {
+  if (!raw || raw === "none") return null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const match = /^linear-gradient\s*\(([\s\S]*)\)$/i.exec(trimmed);
+    if (!match) return null;
+    const args = splitTopLevelCommas(match[1]!);
+    if (args.length < 2) return null;
+    let x0 = 0.5; let y0 = 0; let x1 = 0.5; let y1 = 1;
+    let stopStart = 0;
+    const dir = directionEndpoints(args[0]!);
+    if (dir) {
+      [x0, y0, x1, y1] = dir;
+      stopStart = 1;
+    }
+    const rawStops: Array<{ color: number; position: number | null }> = [];
+    for (let i = stopStart; i < args.length && rawStops.length < MAX_GRADIENT_STOPS; i++) {
+      const tokens = splitTopLevelSpaces(args[i]!);
+      if (tokens.length === 0) continue;
+      const colorTok = tokens[0]!;
+      const color = colorTok.toLowerCase() === "currentcolor" ? currentColorArgb : parseColorArgb(colorTok);
+      if (tokens.length === 1) {
+        rawStops.push({ color, position: null });
+      } else {
+        for (let t = 1; t < tokens.length && rawStops.length < MAX_GRADIENT_STOPS; t++) {
+          const pos = parseStopPosition(tokens[t]!);
+          rawStops.push({ color, position: pos });
+        }
+      }
+    }
+    const stops = finalizeGradientStops(rawStops);
+    return stops.length >= 2 ? { x0, y0, x1, y1, stops } : null;
+  }
+  // React Native 0.76+ structured `backgroundImage: [{ type: "linear-gradient", direction, colorStops }]`
+  const entry = Array.isArray(raw) ? raw[0] : raw;
+  if (entry && typeof entry === "object") {
+    const rec = entry as Record<string, unknown>;
+    if (rec.type === "linear-gradient" && Array.isArray(rec.colorStops)) {
+      let x0 = 0.5; let y0 = 0; let x1 = 0.5; let y1 = 1;
+      if (typeof rec.direction === "string") {
+        const dir = directionEndpoints(rec.direction);
+        if (dir) [x0, y0, x1, y1] = dir;
+      } else if (typeof rec.direction === "number" && Number.isFinite(rec.direction)) {
+        const dir = directionEndpoints(`${rec.direction}deg`);
+        if (dir) [x0, y0, x1, y1] = dir;
+      }
+      const rawStops: Array<{ color: number; position: number | null }> = [];
+      for (const s of rec.colorStops as Array<Record<string, unknown>>) {
+        if (!s || typeof s !== "object") continue;
+        const color = resolveColorOrCurrent(s.color, currentColorArgb);
+        const posArr = Array.isArray(s.positions) ? s.positions : s.position !== undefined ? [s.position] : [];
+        if (posArr.length === 0) {
+          rawStops.push({ color, position: null });
+        } else {
+          for (const p of posArr) {
+            const parsed = typeof p === "number" ? Math.max(0, Math.min(1, p)) : typeof p === "string" ? parseStopPosition(p) : null;
+            rawStops.push({ color, position: parsed });
+          }
+        }
+      }
+      const stops = finalizeGradientStops(rawStops);
+      return stops.length >= 2 ? { x0, y0, x1, y1, stops } : null;
+    }
+  }
+  return null;
+}
+
 const FILTER_OP_CODE: Readonly<Record<string, number>> = {
   blur: 0,
   brightness: 1,
@@ -374,26 +518,11 @@ function parseFilters(raw: unknown, currentColorArgb: number): Array<{ op: numbe
 
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
 export function flattenStyle(input: unknown, out: Record<string, unknown> = {}): Record<string, unknown> {
-  if (!input) return out;
-  if (Array.isArray(input)) {
-    for (let i = 0; i < input.length; i++) flattenStyle(input[i], out);
-    return out;
-  }
-  if (typeof input === "object") {
-    const rec = input as Record<string, unknown>;
-    for (const key in rec) {
-      if (!Object.hasOwn(rec, key)) continue;
-      const val = rec[key];
-      if (val === undefined) continue;
-      if (val === null) delete out[key];
-      else out[key] = val;
-    }
-  }
-  return out;
+  return flattenStyleBase(input, out, true);
 }
 
 /** Computes the 32-bit `AtomMetaFlag` word and side-metadata for a flattened style object. */
-export function analyzeStyleMeta(style: StyleObject): { metaFlags: number; sideMeta: AtomSideMeta } {
+function analyzeStyleMeta(style: StyleObject): { metaFlags: number; sideMeta: AtomSideMeta } {
   let metaFlags = AtomMetaFlag.None;
   let gridCols: number | undefined;
   let gridColSpan: number | undefined;
@@ -749,6 +878,25 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
       }
       return true;
     }
+    case "backgroundImage": {
+      const grad = parseLinearGradient(val, currentColorArgb);
+      sink.emitSet(StylePropId.LinearGradient);
+      if (!grad) {
+        sink.putInt(0);
+        return true;
+      }
+      sink.putInt(grad.stops.length);
+      sink.putFloat(grad.x0);
+      sink.putFloat(grad.y0);
+      sink.putFloat(grad.x1);
+      sink.putFloat(grad.y1);
+      for (let i = 0; i < grad.stops.length; i++) {
+        const s = grad.stops[i]!;
+        sink.putInt(s.color);
+        sink.putFloat(s.position);
+      }
+      return true;
+    }
     case "pointerEvents":
       if (typeof val === "string" && Object.hasOwn(PE_CODE, val)) {
         sink.emitSet(StylePropId.PointerEvents); sink.putInt(PE_CODE[val]!); return true;
@@ -774,7 +922,7 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
 }
 
 /** Emits an explicit `CMD_UNSET_PROP` when a previously-set style property disappears (`undefined` or `null`). */
-export function emitStyleUnset(w: CommandWriter, tag: number, key: string): void {
+function emitStyleUnset(w: CommandWriter, tag: number, key: string): void {
   if (Object.hasOwn(LENGTH_PROPS, key)) { w.unsetProp(tag, LENGTH_PROPS[key]!); return; }
   if (Object.hasOwn(MARGIN_EDGES, key)) { w.unsetProp(tag, StylePropId.Margin, MARGIN_EDGES[key]!); return; }
   if (Object.hasOwn(PADDING_EDGES, key)) { w.unsetProp(tag, StylePropId.Padding, PADDING_EDGES[key]!); return; }
@@ -810,6 +958,7 @@ export function emitStyleUnset(w: CommandWriter, tag: number, key: string): void
     case "borderStyle": w.unsetProp(tag, StylePropId.BorderStyle); break;
     case "boxShadow": w.unsetProp(tag, StylePropId.BoxShadow); break;
     case "filter": w.unsetProp(tag, StylePropId.Filter); break;
+    case "backgroundImage": w.unsetProp(tag, StylePropId.LinearGradient); break;
     default: break;
   }
 }
@@ -826,7 +975,6 @@ export class DirectStyleAtomPool {
   private offsets: number[] = [];
   private lengths: number[] = [];
   private metaFlags: number[] = [];
-  private strings: string[] = [];
   private atoms: BakedAtom[] = [];
   private frozenStyles: Readonly<Record<string, unknown>>[] = [];
 
@@ -888,7 +1036,7 @@ export class DirectStyleAtomPool {
       offsets: Uint32Array.from(this.offsets),
       lengths: Uint32Array.from(this.lengths),
       metaFlags: Uint32Array.from(this.metaFlags),
-      strings: [...this.strings],
+      strings: [],
     };
   }
 }
@@ -899,7 +1047,7 @@ export class DirectStyleAtomPool {
  *      and unsets any keys from `prevStyle` not overwritten by the new atom or `nextStyle`.
  *   2. Emits `CMD_SET_PROP` for every changed or newly added style key in `nextStyle`.
  *   3. Emits `CMD_UNSET_PROP` for every key present in `prevStyle` that is absent from `nextStyle`
- *      (guaranteeing `undefined` / `null` resets to default/`YGUndefined` instead of leaving stale values!).
+ *      so `undefined` / `null` resets to default / `YGUndefined`.
  */
 let scratchSinkWriter: CommandWriter | null = null;
 let scratchSinkTag = 0;
@@ -925,7 +1073,7 @@ export function encodeStyleDiff(
     w.applyAtom(tag, nextAtomId!);
   }
 
-  // Unset keys removed since previous commit (strictly distinct from setting 0!).
+  // Unset keys removed since previous commit (distinct from setting 0).
   if (prevStyle) {
     for (const key in prevStyle) {
       if (!Object.hasOwn(prevStyle, key)) continue;
@@ -937,22 +1085,24 @@ export function encodeStyleDiff(
 
   scratchSinkWriter = w;
   scratchSinkTag = tag;
-  const sink = scratchPropSink;
-
-  let elevationEmitted = false;
-  for (const key in nextStyle) {
-    if (!Object.hasOwn(nextStyle, key)) continue;
-    const nextVal = nextStyle[key];
-    // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
-    if (atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
-      continue;
+  try {
+    let elevationEmitted = false;
+    for (const key in nextStyle) {
+      if (!Object.hasOwn(nextStyle, key)) continue;
+      const nextVal = nextStyle[key];
+      // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
+      if (atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
+        continue;
+      }
+      if (!atomApplied && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
+        continue;
+      }
+      if ((key === "zIndex" || key === "elevation") && elevationEmitted) continue;
+      if (encodeStyleProperty(scratchPropSink, key, nextVal, nextStyle, currentColorArgb)) {
+        if (key === "zIndex" || key === "elevation") elevationEmitted = true;
+      }
     }
-    if (!atomApplied && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
-      continue;
-    }
-    if ((key === "zIndex" || key === "elevation") && elevationEmitted) continue;
-    if (encodeStyleProperty(sink, key, nextVal, nextStyle, currentColorArgb)) {
-      if (key === "zIndex" || key === "elevation") elevationEmitted = true;
-    }
+  } finally {
+    scratchSinkWriter = null;
   }
 }

@@ -78,6 +78,112 @@ export function computeViewportHoldBounds(input: ViewportHoldInput): ViewportHol
   return { active: true, minOffsetDp, maxOffsetDp };
 }
 
+/** Minimum jump distance (in multiples of viewport) before animated jumps pre-hop near destination. */
+const LONG_JUMP_VIEWPORT_THRESHOLD = 2;
+/** Distance before target (in multiples of viewport) where a long animated jump begins its smooth glide. */
+export const LONG_JUMP_APPROACH_VIEWPORTS = 0.6;
+
+/**
+ * Computes an approach offset for a long animated programmatic jump (`scrollToEnd` / `scrollToIndex` /
+ * `scrollToOffset`) so the list can pre-mount destination rows and snap atomically to a populated
+ * position near the target before gliding in, preventing multi-frame blank sweeps across unmounted rows.
+ *
+ * Returns `null` when the jump is short (`<= 2 * viewport`) or inputs are non-finite / unmeasured.
+ */
+export function computeAnimatedJumpApproach(
+  currentOffset: number,
+  targetOffset: number,
+  viewport: number,
+): number | null {
+  if (viewport <= 0 || !Number.isFinite(viewport) || !Number.isFinite(currentOffset) || !Number.isFinite(targetOffset)) {
+    return null;
+  }
+  const distance = Math.abs(targetOffset - currentOffset);
+  if (distance <= viewport * LONG_JUMP_VIEWPORT_THRESHOLD) return null;
+  const approachDist = viewport * LONG_JUMP_APPROACH_VIEWPORTS;
+  return targetOffset > currentOffset
+    ? Math.max(0, targetOffset - approachDist)
+    : Math.max(0, targetOffset + approachDist);
+}
+
+/** Fail-safe timeout (ms) for dropping stale pre-prepend scroll events before native confirms the grown contentSize. */
+const PREPEND_SHIFT_GUARD_TIMEOUT_MS = 250;
+
+export type PendingShiftGuard = {
+  /** Cumulative unacknowledged prepend shift along the scroll axis (dp). */
+  readonly deltaDp: number;
+  /** Minimum native `contentSize` along the scroll axis (dp) proving the prepend mount has landed. */
+  readonly expectedContentExtentDp: number;
+  /** Monotonic expiry timestamp (ms) so scroll events can never be dropped indefinitely. */
+  readonly expiresAtMs: number;
+};
+
+/**
+ * Arms or accumulates a stale-scroll guard after a positive prepend shift of `deltaDp` whose new
+ * total content extent is `postShiftContentExtentDp`.
+ */
+export function armPrependShiftGuard(
+  prev: PendingShiftGuard | null,
+  deltaDp: number,
+  postShiftContentExtentDp: number,
+  nowMs: number,
+  timeoutMs = PREPEND_SHIFT_GUARD_TIMEOUT_MS,
+): PendingShiftGuard | null {
+  if (!(deltaDp > 0) || !Number.isFinite(deltaDp) || !Number.isFinite(postShiftContentExtentDp)) {
+    return prev;
+  }
+  const threshold = Math.max(0, postShiftContentExtentDp - deltaDp * 0.5);
+  return {
+    deltaDp: (prev?.deltaDp ?? 0) + deltaDp,
+    expectedContentExtentDp: prev ? Math.max(prev.expectedContentExtentDp, threshold) : threshold,
+    expiresAtMs: nowMs + timeoutMs,
+  };
+}
+
+export type PrependScrollDecision = {
+  readonly accept: boolean;
+  readonly clearGuard: boolean;
+};
+
+/**
+ * Decides whether an incoming native `onScroll` event belongs to the post-prepend coordinate frame.
+ * Drops in-flight pre-prepend events (`eventContentExtentDp < expectedContentExtentDp`) so stale
+ * offsets cannot yank `List.svelte`'s mounted window back to the top and blank the visible viewport.
+ * Fails open on timeout or when `eventContentExtentDp <= 0` (e.g. synthetic events without `contentSize`).
+ */
+export function reconcilePrependScrollEvent(
+  guard: PendingShiftGuard | null,
+  eventContentExtentDp: number,
+  nowMs: number,
+): PrependScrollDecision {
+  if (!guard) return { accept: true, clearGuard: false };
+  if (nowMs >= guard.expiresAtMs) return { accept: true, clearGuard: true };
+  if (!(eventContentExtentDp > 0) || !Number.isFinite(eventContentExtentDp)) {
+    return { accept: true, clearGuard: true };
+  }
+  if (eventContentExtentDp < guard.expectedContentExtentDp) {
+    return { accept: false, clearGuard: false };
+  }
+  return { accept: true, clearGuard: true };
+}
+
+/**
+ * Shifts active recycle-slot indices in lockstep when `prependCount` rows are inserted at index 0,
+ * keeping already-mounted on-screen rows pinned in their exact native view slots (0 teardown churn).
+ */
+export function shiftRecycleSlotsForPrepend(
+  prevSlots: readonly RecycleSlot[],
+  prependCount: number,
+  newCount: number,
+): RecycleSlot[] {
+  if (prependCount <= 0 || prevSlots.length === 0) return prevSlots.slice();
+  return prevSlots.map((slot) => {
+    if (slot.index < 0) return { index: -1, type: slot.type };
+    const shifted = slot.index + prependCount;
+    return { index: shifted < newCount ? shifted : -1, type: slot.type };
+  });
+}
+
 export type RecycleSlot = {
   index: number;
   type: string | number;

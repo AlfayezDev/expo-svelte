@@ -227,3 +227,28 @@ java -cp "$work/sheet-velocity-check.jar" expo.modules.svelteengine.SheetVelocit
 kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ViewportHoldRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/ViewportHoldRulesCheck.kt" -include-runtime -d "$work/viewport-hold-check.jar"
 java -cp "$work/viewport-hold-check.jar" expo.modules.svelteengine.ViewportHoldRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native EngineImage cache rules, SHA-256 disk LRU eviction DST, RGB_565 alpha safety, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ImageCacheRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/ImageCacheRulesCheck.kt" -include-runtime -d "$work/image-cache-check.jar"
+java -cp "$work/image-cache-check.jar" expo.modules.svelteengine.ImageCacheRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native EngineSwipeRow physics, hysteresis, 2,000-step DST, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/SwipeRowRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/SwipeRowRulesCheck.kt" -include-runtime -d "$work/swipe-row-check.jar"
+java -cp "$work/swipe-row-check.jar" expo.modules.svelteengine.SwipeRowRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native EngineList anchor layout, 0px prepend shift, 0-blank-frame 5,000-step DST, and wiring pins.
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/ListAnchorRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/ListAnchorRulesCheck.kt" -include-runtime -d "$work/list-anchor-check.jar"
+java -cp "$work/list-anchor-check.jar" expo.modules.svelteengine.ListAnchorRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native UI-thread MotionGraph (springs, timings, beziers, sequences, decay, cycle-checked DAG, 3,000-step DST, wiring pins).
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/MotionGraphRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/MotionGraphRulesCheck.kt" -include-runtime -d "$work/motion-graph-check.jar"
+java -cp "$work/motion-graph-check.jar" expo.modules.svelteengine.MotionGraphRulesCheckKt "$here/../main/java/expo/modules/svelteengine"
+
+# Native UI-thread EngineGestureHost arena rules (pan, tap, double-tap, long-press, pinch, 3,000-step DST, wiring pins).
+kotlinc -nowarn "$here/../main/java/expo/modules/svelteengine/GestureArenaRules.kt" \
+  "$here/kotlin/expo/modules/svelteengine/GestureArenaRulesCheck.kt" -include-runtime -d "$work/gesture-arena-check.jar"
+java -cp "$work/gesture-arena-check.jar" expo.modules.svelteengine.GestureArenaRulesCheckKt "$here/../main/java/expo/modules/svelteengine"

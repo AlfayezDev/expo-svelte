@@ -3,9 +3,8 @@
 // Tier-1 Compile-Time Pre-Baked CSS Style Atom Pool.
 //
 // Loaded once at boot from the generated static CSS atom table. Each `atomId` refers to an immutable
-// slice `[offset, offset + length)` of packed `(StylePropId, payload...)` ints that reuse the exact
-// same binary property decoder as `CMD_SET_PROP`, eliminating per-render JS style object allocation
-// and color/transform parsing on ~85-90% of static class lists.
+// slice `[offset, offset + length)` of packed `(StylePropId, payload...)` ints that reuse the same
+// binary property decoder as `CMD_SET_PROP`.
 
 #include "WireConstants.h"
 
@@ -19,20 +18,6 @@ struct AtomSpan {
   uint32_t offset = 0;
   uint32_t length = 0;
   uint32_t metaFlags = 0;
-};
-
-// 32-bit metadata word carried alongside every pre-baked Tier-1 CSS atom.
-enum AtomMetaFlag : uint32_t {
-  kAtomMetaNone = 0u,
-  kAtomMetaHasTextKeys = 1u << 0,
-  kAtomMetaHasColor = 1u << 1,
-  kAtomMetaIsFlex = 1u << 2,
-  kAtomMetaIsInline = 1u << 3,
-  kAtomMetaIsHidden = 1u << 4,
-  kAtomMetaHasGridCols = 1u << 5,
-  kAtomMetaHasGridSpan = 1u << 6,
-  kAtomMetaHasClamp = 1u << 7,
-  kAtomMetaHasLogicalRadius = 1u << 8,
 };
 
 class StyleAtomPool {

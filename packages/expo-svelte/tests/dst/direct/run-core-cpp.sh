@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# Compiles and runs the Phase 1 C++20 DirectEngineCore + Standalone Yoga ASan+UBSan+LSan verification suite:
-#   - All 19 view kinds + wire & topology checks
-#   - 600-spec 3-way NavBinaryWire <-> PropsEncoderNavRecords.h <-> iOS ExpoSvelteID.cpp differential parity
-#   - 125+ multi-DPR / RTL / Text / Input / Modal / Switch / Spinner / Image / Scroll / Atom layout parity cases
-#   - 100,000-op generational NodeArena chaos swarm (2x bit-exact digest, delayed reclaim, 0 Yoga leaks)
-#   - 4/4 C++ core anti-theatre mutation proofs
+# Compiles and runs the C++20 DirectEngineCore + Standalone Yoga ASan+UBSan+LSan verification suite.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,12 +20,11 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
   -I"$CORE_DIR" -I"$YOGA_ROOT" -I"$ANDROID_CPP" -I"$IOS_CORE" \
   "$HERE/direct_core_vopr.cpp" \
   "$CORE_DIR/DirectEngineCore.cpp" \
-  "$CORE_DIR/DirectCoreCAPI.cpp" \
   "$IOS_CORE/ExpoSvelteID.cpp" \
   "$YOGA_ARCHIVE" \
   -o "$BIN"
 
-# Run all production tests + 100k-op chaos swarm under strict ASan + UBSan + LSan (0 leaked bytes!).
+# Run all production tests + chaos swarm under strict ASan + UBSan + LSan.
 ASAN_OPTIONS=detect_leaks=1 "$BIN" "$@"
 # Separately prove leak mutant #10 is caught deterministically.
 ASAN_OPTIONS=detect_leaks=0 "$BIN" --mutant10

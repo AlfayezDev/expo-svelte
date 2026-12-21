@@ -1,14 +1,13 @@
 /**
- * Direct Svelte Engine Host (`src/direct/host.ts`) — Pure Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
+ * Direct Svelte Engine Host: Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
  *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
- * Implements all 18 native view kinds + air-gapped `ForeignSlotAdapter` hook + all 13 preserved
- * `host.ts` invariants with zero `F_VISUAL_AHEAD`, zero `nativeID` string encoding, and zero global singletons.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Implements native view kinds and the `ForeignSlotAdapter` hook with no global singletons.
  */
 
 import { navLayoutStyle, normalizeNavSpec } from "../nav-spec.ts";
 import { mergeHostProps, peekMergedHostProps } from "../native-props.ts";
-import type { Invalidation, NativeNode } from "../renderer.ts";
+import { resolveSourceObject, type Invalidation, type NativeNode } from "../renderer.ts";
 import {
   detectFirstStrongDir,
   normalizeHtmlDir,
@@ -59,6 +58,8 @@ export interface DirectHostHandle {
   isFocused(): boolean;
   setSelection(start: number, end: number): void;
   setNativeProps(props: Record<string, unknown>): void;
+  /** Runs `fn(tag)` immediately if committed on C++ Core, or right after the next surface commit. */
+  onTagReady(fn: (tag: number) => void): () => void;
 }
 
 export type DirectResizeListener = (rect: DirectRect) => void;
@@ -106,6 +107,7 @@ interface NodeRecord {
   atomId: number | null;
   prevStyle: StyleObject | null;
   prevViewFlags: number;
+  prevAuxMask: number;
   prevChildTags: number[];
   prevChildRecords: NodeRecord[];
   lastBaseInherited: TextInheritedStyle | null;
@@ -193,6 +195,8 @@ const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-toolbar-item": Kind.ToolbarItem,
   "native-foreign": Kind.Foreign,
   "native-expo-view": Kind.Foreign,
+  "native-list": Kind.List,
+  "native-swipe-row": Kind.SwipeRow,
 };
 
 const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -202,7 +206,12 @@ const EMPTY_CLAMP: { clampLines?: number; clampMode?: string } = Object.freeze({
 const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 0, center: 1, right: 2, justify: 3 };
 const INPUT_TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, center: 1, right: 2, justify: 3, left: 4 };
 const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { tail: 0, head: 1, middle: 2, clip: 3 };
-const RESIZE_MODE_CODE: Readonly<Record<string, number>> = { cover: 0, contain: 1, stretch: 2, center: 3, repeat: 4 };
+const RESIZE_MODE_CODE: Readonly<Record<string, number>> = {
+  cover: 0, contain: 1, stretch: 2, fill: 2, center: 3, "scale-down": 3, none: 3, repeat: 4,
+};
+const IMAGE_CACHE_POLICY_CODE: Readonly<Record<string, number>> = {
+  "memory-disk": 0, memory: 1, disk: 2, none: 3,
+};
 const TEXT_TRANSFORM_CODE: Readonly<Record<string, number>> = { none: 0, uppercase: 1, lowercase: 2, capitalize: 3 };
 const KEYBOARD_TYPE_CODE: Readonly<Record<string, number>> = {
   default: 0,
@@ -312,10 +321,6 @@ export class DirectHost {
     this.ctx = ctx;
   }
 
-  get currentColorScheme(): "light" | "dark" {
-    return this.colorScheme;
-  }
-
   /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
   syncAtomPool(): void {
     if (this.ctx.transport.loadStyleAtomPool) {
@@ -406,7 +411,7 @@ export class DirectHost {
     this.scheduleFlush();
   }
 
-  /** Tears down a surface cleanly: unmounts all foreign slots, nulls refs, releases slots, and destroys native surface. */
+  /** Tears down a surface: unmounts foreign slots, nulls refs, releases slots, and destroys native surface. */
   stopSurface(surfaceId: number): void {
     const surf = this.surfaces.get(surfaceId);
     if (!surf) return;
@@ -437,9 +442,9 @@ export class DirectHost {
         if (this.clampNodeCount > 0) this.clampNodeCount--;
       }
       this.pendingRefOps.delete(rec.node);
-    this.earlyRefRaw.delete(rec.node);
-    this.earlyRefFn.delete(rec.node);
-    this.layoutNodes.delete(rec);
+      this.earlyRefRaw.delete(rec.node);
+      this.earlyRefFn.delete(rec.node);
+      this.layoutNodes.delete(rec);
       this.resizeNodes.delete(rec);
       this.recordByTag.delete(rec.tag);
       this.nodeMap.delete(rec.node);
@@ -528,7 +533,7 @@ export class DirectHost {
     }
   }
 
-  /** Subscribes to layout box changes on `node` (fixes `host.ts:2446` post-mount ResizeObserver bug!). */
+  /** Subscribes to layout box changes on `node`. */
   observeResize(node: NativeNode, listener: DirectResizeListener): () => void {
     let set = this.resizeListeners.get(node);
     if (!set) {
@@ -559,8 +564,25 @@ export class DirectHost {
     this.ctx.transport.holdMounts?.();
   }
 
-  releaseMounts(): void {
-    this.ctx.transport.releaseMounts?.();
+  /**
+   * Flushes any pending mutations on the surface owning `tag` BEFORE running `fn`, bracketing both
+   * in `holdMounts()`/`releaseMounts()` when a flush occurs so `Transaction.Mount` and a following
+   * scroll command or `ViewportHold` update execute atomically in ONE UI-thread Looper message.
+   */
+  commitAtomicWithTag(tag: number, fn: () => void): void {
+    const rec = this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag);
+    const surf = rec ? this.surfaces.get(rec.surfaceId) : null;
+    if (surf && surf.dirty) {
+      this.ctx.transport.holdMounts?.();
+      try {
+        this.flushSurface(surf.surfaceId);
+        fn();
+      } finally {
+        this.ctx.transport.releaseMounts?.();
+      }
+      return;
+    }
+    fn();
   }
 
   /** Feeds Kotlin-confirmed `reclaimedSlots` back into the lockstep `SlotAllocator` + C++ `NodeArena`. */
@@ -620,20 +642,17 @@ export class DirectHost {
   getBoundingClientRect(node: NativeNode): DirectRect {
     const surf = this.findSurfaceForNode(node);
     if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
-    const rec = this.resolvePressableOrNativeRecord(node);
+    const rec = this.nearestNativeRecord(node);
     if (!rec) return { x: 0, y: 0, width: 0, height: 0 };
     return this.ctx.transport.getBoundingClientRect(rec.tag, true) ?? { x: 0, y: 0, width: 0, height: 0 };
   }
 
-  /**
-   * Press region measurement walking cleanly past BOTH nested text spans AND zero-view `native-slot`
-   * wrappers (fixes `host.ts:2588`).
-   */
+  /** Press region measurement walking past nested text spans and zero-view `native-slot` wrappers. */
   measurePressRegion(
     node: NativeNode,
     cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void,
   ): void {
-    const rec = this.resolvePressableOrNativeRecord(node);
+    const rec = this.nearestNativeRecord(node);
     if (!rec) {
       cb(0, 0, 0, 0, 0, 0);
       return;
@@ -780,7 +799,7 @@ export class DirectHost {
       this.syncAtomPool();
     }
 
-    // Recursively tear down only subtrees that were actually unlinked (never moved to another live parent!).
+    // Recursively tear down only subtrees that were actually unlinked (not moved to another live parent).
     for (let i = 0; i < pendingRemoval.length; i++) {
       const cand = pendingRemoval[i]!;
       if (this.nodeMap.get(cand.node) !== cand) continue;
@@ -856,7 +875,7 @@ export class DirectHost {
       this.ctx.transport.onFirstCommit?.(surfaceId);
     }
 
-    // Notify only subscribed `onLayout` and `ResizeObserver` nodes (O(subscribed), never O(total_tree)!).
+    // Notify only subscribed `onLayout` and `ResizeObserver` nodes (O(subscribed), not O(total_tree)).
     this.notifyLayoutHandlers(surfaceId);
     this.notifyResizeObservers();
   }
@@ -919,7 +938,7 @@ export class DirectHost {
 
   private findSurfaceForNode(node: NativeNode): SurfaceRecord | null {
     if (this.surfaces.size === 0) return null;
-    // MUST walk `parent` links (never shortcut via `nodeMap`) so unlinked nodes return `null` and trigger `teardownSubtree`!
+    // Walk `parent` links (never shortcut via `nodeMap`) so unlinked nodes return `null` and trigger `teardownSubtree`.
     let top: NativeNode = node;
     while (top.parent) top = top.parent;
     const single = this.singleSurface;
@@ -937,18 +956,7 @@ export class DirectHost {
     return null;
   }
 
-  /** Climbs past `native-slot` and nested text spans to find the enclosing native view with a Yoga frame. */
-  private resolvePressableOrNativeRecord(node: NativeNode): NodeRecord | null {
-    let cur: NativeNode | null = node;
-    while (cur) {
-      const rec = this.nodeMap.get(cur);
-      if (rec) return rec;
-      cur = cur.parent;
-    }
-    return null;
-  }
-
-  /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode` (fixes `host.ts:1057`). */
+  /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
   private inheritedClampAbove(node: NativeNode): { clampLines?: number; clampMode?: string } {
     if (this.clampNodeCount === 0) return {};
     let cur = node.parent;
@@ -978,7 +986,7 @@ export class DirectHost {
     let rec = this.nodeMap.get(node);
     const kind = isFragmentSurfaceRoot ? Kind.View : resolveKindForElement(node);
 
-    // O(dirty) fast skip: clean committed subtree with unchanged inherited text style does ZERO work & allocations!
+    // O(dirty) skip: clean committed subtree with unchanged inherited text style does no work.
     if (
       rec &&
       rec.committedOnCore &&
@@ -1010,6 +1018,7 @@ export class DirectHost {
         atomId: null,
         prevStyle: null,
         prevViewFlags: 0,
+        prevAuxMask: 0,
         prevChildTags: [],
         prevChildRecords: [],
         lastBaseInherited: null,
@@ -1036,7 +1045,7 @@ export class DirectHost {
       newlyCreated.push(rec);
       this.writer.createNode(surf.surfaceId, rec.tag, rec.gen, rec.kind);
     } else if (rec.committedOnCore && !rec.propsDirty && !rec.childrenDirty && !rec.textDirty && sameTextInherited(rec.lastBaseInherited, inherited)) {
-      // Pure pass-through ancestor on the path to a dirty descendant: zero prop/style merging!
+      // Pass-through ancestor on the path to a dirty descendant: skip prop/style merging.
       rec.subtreeDirty = false;
       const childInh = rec.lastDerivedInherited ?? inherited;
       for (let i = 0; i < rec.prevChildRecords.length; i++) {
@@ -1072,7 +1081,7 @@ export class DirectHost {
         : undefined;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
     // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
-    // genuinely reused across >= 2 elements (hoisted Tailwind styles), never ephemeral inline object literals!
+    // reused across >= 2 elements (hoisted Tailwind styles), not ephemeral inline object literals.
     if (
       atomId === null &&
       this.ctx.transport.loadStyleAtomPool !== undefined &&
@@ -1530,7 +1539,7 @@ export class DirectHost {
     style: StyleObject,
     inherited: TextInheritedStyle,
   ): void {
-    // Zero-allocation fast path for 99% of mobile `<Text>` nodes: single direct non-empty text child.
+    // Zero-allocation path for single direct non-empty text children.
     const first = node.firstChild;
     if (first && first.kind === "text" && first.nextSibling === null) {
       const rawText = first.textValue;
@@ -1599,7 +1608,7 @@ export class DirectHost {
     const fragments: EncodedTextFragment[] = [];
     this.collectTextFragments(node, rec.tag, inherited, false, fragments);
 
-    // Clamp inheritance walks cleanly past zero-view `native-slot` (`host.ts:1057` fix!).
+    // Clamp inheritance walks past zero-view `native-slot` wrappers.
     const aboveClamp = this.inheritedClampAbove(node);
     const maxLines =
       typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
@@ -1609,7 +1618,7 @@ export class DirectHost {
       typeof attrs.ellipsizeMode === "string"
         ? attrs.ellipsizeMode
         : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
-    const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 3) : 0;
+    const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 0) : 0;
 
     // Resolve paragraph BiDi direction + Android prefix mark when needed (zero array alloc for 1-fragment text).
     const fullText =
@@ -1704,7 +1713,7 @@ export class DirectHost {
     const w = this.writer;
     const tag = rec.tag;
 
-    // Common accessibility & testID props (`data-testid` forwarded cleanly via `mergeHostProps`).
+    // Common accessibility & testID props (`data-testid` forwarded via `mergeHostProps`).
     if (typeof attrs.testID === "string") {
       w.beginSetProp(tag, StylePropId.TestId);
       w.putInt(w.addString(attrs.testID));
@@ -1771,8 +1780,8 @@ export class DirectHost {
       w.beginSetProp(tag, StylePropId.A11yMode);
       w.putInt((liveRegion & 3) | ((importantA11y & 3) << 2));
     }
+    let hl = 0; let ht = 0; let hr = 0; let hb = 0;
     if (attrs.hitSlop !== undefined && attrs.hitSlop !== null) {
-      let hl = 0; let ht = 0; let hr = 0; let hb = 0;
       if (typeof attrs.hitSlop === "number" && Number.isFinite(attrs.hitSlop)) {
         hl = ht = hr = hb = attrs.hitSlop;
       } else if (typeof attrs.hitSlop === "object") {
@@ -1782,19 +1791,21 @@ export class DirectHost {
         hr = typeof hs.right === "number" ? hs.right : 0;
         hb = typeof hs.bottom === "number" ? hs.bottom : 0;
       }
-      if (hl !== 0 || ht !== 0 || hr !== 0 || hb !== 0) {
-        w.beginSetProp(tag, StylePropId.HitSlop);
-        w.putFloat(hl); w.putFloat(ht); w.putFloat(hr); w.putFloat(hb);
-      }
+    }
+    const hasHitSlop = hl !== 0 || ht !== 0 || hr !== 0 || hb !== 0;
+    if (hasHitSlop || (rec.prevAuxMask & 1) !== 0) {
+      rec.prevAuxMask = hasHitSlop ? (rec.prevAuxMask | 1) : (rec.prevAuxMask & ~1);
+      w.beginSetProp(tag, StylePropId.HitSlop);
+      w.putFloat(hl); w.putFloat(ht); w.putFloat(hr); w.putFloat(hb);
     }
 
-    // Navigation binary record (zero `nativeID` URI string encoding!).
+    // Navigation binary record (replaces URI string `nativeID` encoding).
     if (navSpec) {
       writeNavRecordCommand(w, tag, navSpec);
       return;
     }
 
-    // View flags: bit 1 offscreenAlpha, bit 2 renderToHardwareTextureAndroid, bit 4 clickable (excluding nav tags!).
+    // View flags: bit 1 offscreenAlpha, bit 2 renderToHardwareTextureAndroid, bit 4 clickable (excluding nav tags).
     const hasPress =
       !NAV_TAG_NAMES.has(rec.node.name) &&
       (typeof attrs.onPress === "function" ||
@@ -1809,6 +1820,31 @@ export class DirectHost {
       rec.prevViewFlags = viewFlags;
       w.beginSetProp(tag, StylePropId.ViewFlags);
       w.putInt(viewFlags);
+    }
+
+    // Optional child metadata for `Kind.List` (record 88) and `Kind.SwipeRow` (record 90).
+    const listItem = attrs.listItem;
+    if (listItem && typeof listItem === "object") {
+      const li = listItem as { role?: unknown; index?: unknown; key?: unknown };
+      const role = typeof li.role === "number" ? li.role | 0 : 0;
+      const idx = typeof li.index === "number" ? li.index | 0 : -1;
+      const keyStr = typeof li.key === "string" ? li.key : typeof li.key === "number" ? String(li.key) : "";
+      rec.prevAuxMask |= 2;
+      w.beginSetProp(tag, StylePropId.ListItem);
+      w.putInt(role);
+      w.putInt(idx);
+      w.putInt(keyStr.length > 0 ? w.addString(keyStr) : -1);
+    } else if ((rec.prevAuxMask & 2) !== 0) {
+      rec.prevAuxMask &= ~2;
+      w.unsetProp(tag, StylePropId.ListItem);
+    }
+    if (typeof attrs.swipeRole === "number" && attrs.swipeRole !== 0) {
+      rec.prevAuxMask |= 4;
+      w.beginSetProp(tag, StylePropId.SwipeRole);
+      w.putInt(attrs.swipeRole | 0);
+    } else if ((rec.prevAuxMask & 4) !== 0) {
+      rec.prevAuxMask &= ~4;
+      w.unsetProp(tag, StylePropId.SwipeRole);
     }
 
     switch (rec.kind) {
@@ -2018,7 +2054,10 @@ export class DirectHost {
         const resolved =
           typeof rawSrc === "number" && this.ctx.resolveAssetSource
             ? this.ctx.resolveAssetSource(rawSrc)
-            : (rawSrc as { uri?: string; width?: number; height?: number; scale?: number; headers?: Record<string, string> } | string | undefined);
+            : (resolveSourceObject(rawSrc) as {
+                uri?: string; width?: number; height?: number; scale?: number;
+                headers?: Record<string, string>; cacheKey?: string;
+              } | string | undefined);
         const uri = typeof resolved === "string" ? resolved : typeof resolved?.uri === "string" ? resolved.uri : "";
         const wDp = typeof resolved === "object" && typeof resolved?.width === "number" ? resolved.width : 0;
         const hDp = typeof resolved === "object" && typeof resolved?.height === "number" ? resolved.height : 0;
@@ -2028,7 +2067,10 @@ export class DirectHost {
         w.putFloat(wDp);
         w.putFloat(hDp);
         w.putFloat(scale);
-        const rm = typeof attrs.resizeMode === "string" ? attrs.resizeMode : typeof style.resizeMode === "string" ? style.resizeMode : undefined;
+        const rm =
+          typeof attrs.contentFit === "string" ? attrs.contentFit :
+          typeof attrs.resizeMode === "string" ? attrs.resizeMode :
+          typeof style.resizeMode === "string" ? style.resizeMode : undefined;
         if (rm !== undefined && Object.hasOwn(RESIZE_MODE_CODE, rm)) {
           w.beginSetProp(tag, StylePropId.ImageResizeMode);
           w.putInt(RESIZE_MODE_CODE[rm]!);
@@ -2038,27 +2080,78 @@ export class DirectHost {
           attrs.tintColor ?? style.tintColor ?? (isRasterIcon ? (attrs.color ?? style.color) : undefined);
         if (isRasterIcon && (rawTint == null || rawTint === "currentColor")) {
           // Rasterized monochrome SVG icon (`<RasterIcon>`) inherits enclosing HTML text color / reactive system ink.
+          rec.prevAuxMask |= 8;
           w.beginSetProp(tag, StylePropId.ImageTint);
           w.putInt(1);
           w.putInt(inherited.color);
         } else if (typeof rawTint === "string" || typeof rawTint === "number") {
+          rec.prevAuxMask |= 8;
           w.beginSetProp(tag, StylePropId.ImageTint);
           w.putInt(1);
           w.putInt(rawTint === "currentColor" ? inherited.color : parseColorArgb(rawTint));
+        } else if ((rec.prevAuxMask & 8) !== 0) {
+          rec.prevAuxMask &= ~8;
+          w.beginSetProp(tag, StylePropId.ImageTint);
+          w.putInt(0);
+          w.putInt(0);
         }
-        const rawHeaders = typeof rawSrc === "object" && rawSrc !== null && "headers" in rawSrc
-          ? (rawSrc as { headers?: Record<string, string> }).headers
-          : undefined;
-        if (rawHeaders && typeof rawHeaders === "object") {
-          const entries = Object.entries(rawHeaders).filter(([, v]) => typeof v === "string");
-          if (entries.length > 0) {
-            w.beginSetProp(tag, StylePropId.ImageHeaders);
-            w.putInt(entries.length);
-            for (const [hk, hv] of entries) {
-              w.putInt(w.addString(hk));
-              w.putInt(w.addString(hv));
-            }
+        const rawHeaders =
+          typeof resolved === "object" && resolved !== null && "headers" in resolved
+            ? resolved.headers
+            : typeof rawSrc === "object" && rawSrc !== null && "headers" in rawSrc
+              ? (rawSrc as { headers?: Record<string, string> }).headers
+              : undefined;
+        const headerEntries =
+          rawHeaders && typeof rawHeaders === "object"
+            ? Object.entries(rawHeaders).filter(([, v]) => typeof v === "string")
+            : [];
+        if (headerEntries.length > 0) {
+          rec.prevAuxMask |= 16;
+          w.beginSetProp(tag, StylePropId.ImageHeaders);
+          w.putInt(headerEntries.length);
+          for (const [hk, hv] of headerEntries) {
+            w.putInt(w.addString(hk));
+            w.putInt(w.addString(hv));
           }
+        } else if ((rec.prevAuxMask & 16) !== 0) {
+          rec.prevAuxMask &= ~16;
+          w.beginSetProp(tag, StylePropId.ImageHeaders);
+          w.putInt(0);
+        }
+        const resolvedCacheKey =
+          typeof resolved === "object" && resolved !== null && "cacheKey" in resolved && typeof resolved.cacheKey === "string"
+            ? resolved.cacheKey
+            : "";
+        const cacheKey =
+          typeof attrs.cacheKey === "string" && attrs.cacheKey.length > 0
+            ? attrs.cacheKey
+            : resolvedCacheKey;
+        const recyclingKey =
+          typeof attrs.recyclingKey === "string" && attrs.recyclingKey.length > 0
+            ? attrs.recyclingKey
+            : "";
+        const cachePolicy =
+          typeof attrs.cachePolicy === "string" && Object.hasOwn(IMAGE_CACHE_POLICY_CODE, attrs.cachePolicy)
+            ? IMAGE_CACHE_POLICY_CODE[attrs.cachePolicy]!
+            : 0;
+        const rawDecode = typeof attrs.decodeFormat === "string" ? attrs.decodeFormat.toLowerCase() : "";
+        const decodeFormat = rawDecode === "rgb" || rawDecode === "rgb565" ? 1 : 0;
+        const rawTransition = attrs.transition;
+        const transitionMs =
+          typeof rawTransition === "number" && Number.isFinite(rawTransition)
+            ? Math.max(0, Math.round(rawTransition))
+            : rawTransition && typeof rawTransition === "object" && typeof (rawTransition as { duration?: unknown }).duration === "number"
+              ? Math.max(0, Math.round((rawTransition as { duration: number }).duration))
+              : 0;
+        const hasImgOpts = cacheKey.length > 0 || recyclingKey.length > 0 || cachePolicy !== 0 || decodeFormat !== 0 || transitionMs !== 0;
+        if (hasImgOpts || (rec.prevAuxMask & 32) !== 0) {
+          rec.prevAuxMask = hasImgOpts ? (rec.prevAuxMask | 32) : (rec.prevAuxMask & ~32);
+          w.beginSetProp(tag, StylePropId.ImageOptions);
+          w.putInt(cacheKey.length > 0 ? w.addString(cacheKey) : -1);
+          w.putInt(recyclingKey.length > 0 ? w.addString(recyclingKey) : -1);
+          w.putInt(cachePolicy);
+          w.putInt(decodeFormat);
+          w.putInt(transitionMs);
         }
         break;
       }
@@ -2071,6 +2164,71 @@ export class DirectHost {
         w.putInt(attrs.navigationBarTranslucent === true ? 1 : 0);
         w.putInt(attrs.hardwareAccelerated === true ? 1 : 0);
         w.putInt(attrs.visible === false ? 0 : 1);
+        break;
+      }
+      case Kind.List: {
+        const cfg = attrs.listConfig && typeof attrs.listConfig === "object"
+          ? (attrs.listConfig as Record<string, unknown>)
+          : attrs;
+        const totalCount = typeof cfg.totalCount === "number" && Number.isFinite(cfg.totalCount) ? Math.max(0, cfg.totalCount | 0) : 0;
+        const estDp = typeof cfg.estimatedItemDp === "number" && Number.isFinite(cfg.estimatedItemDp) && cfg.estimatedItemDp >= 1 ? cfg.estimatedItemDp : 96;
+        const horiz = cfg.horizontal === true;
+        const showInd = horiz
+          ? cfg.showsHorizontalScrollIndicator !== false && attrs.showsHorizontalScrollIndicator !== false
+          : cfg.showsVerticalScrollIndicator !== false && attrs.showsVerticalScrollIndicator !== false;
+        const flags =
+          (horiz ? 1 << 0 : 0) |
+          (cfg.alignToEnd === true ? 1 << 1 : 0) |
+          (cfg.maintainVisible === true ? 1 << 2 : 0) |
+          (showInd ? 1 << 3 : 0) |
+          (cfg.scrollEnabled === false || attrs.scrollEnabled === false ? 0 : 1 << 4) |
+          (attrs.keyboardDismissMode === "on-drag" || attrs.keyboardDismissMode === "interactive" ? 1 << 5 : 0) |
+          (attrs.overScrollMode === "never" ? 1 << 6 : 0);
+        const padStartDp = typeof cfg.padStartDp === "number" && Number.isFinite(cfg.padStartDp) ? cfg.padStartDp : 0;
+        const padEndDp = typeof cfg.padEndDp === "number" && Number.isFinite(cfg.padEndDp) ? cfg.padEndDp : 0;
+        const overscan = typeof cfg.overscan === "number" && Number.isFinite(cfg.overscan) ? Math.max(2, Math.min(64, cfg.overscan | 0)) : 6;
+        const initialIndex = typeof cfg.initialIndex === "number" && Number.isFinite(cfg.initialIndex) ? cfg.initialIndex | 0 : -1;
+        w.beginSetProp(tag, StylePropId.ListConfig);
+        w.putInt(totalCount);
+        w.putFloat(estDp);
+        w.putInt(flags);
+        w.putFloat(padStartDp);
+        w.putFloat(padEndDp);
+        w.putInt(overscan);
+        w.putInt(initialIndex);
+        break;
+      }
+      case Kind.SwipeRow: {
+        const cfg = attrs.swipeConfig && typeof attrs.swipeConfig === "object"
+          ? (attrs.swipeConfig as Record<string, unknown>)
+          : attrs;
+        const mode = cfg.mode === "pull" || cfg.mode === 1 ? 1 : 0;
+        const enabled = cfg.enabled === false ? 0 : 1;
+        const leftW = typeof cfg.leftWidth === "number" && Number.isFinite(cfg.leftWidth) ? Math.max(0, cfg.leftWidth) : 0;
+        const rightW = typeof cfg.rightWidth === "number" && Number.isFinite(cfg.rightWidth) ? Math.max(0, cfg.rightWidth) : 0;
+        const arm = typeof cfg.armThreshold === "number" && Number.isFinite(cfg.armThreshold) ? Math.max(0, cfg.armThreshold) : 0;
+        const hyst = typeof cfg.hysteresis === "number" && Number.isFinite(cfg.hysteresis) ? Math.max(0, cfg.hysteresis) : 12;
+        const pullDir = typeof cfg.pullDirection === "number" && cfg.pullDirection >= 0 ? 1 : -1;
+        const linEnd = typeof cfg.linearEnd === "number" && Number.isFinite(cfg.linearEnd) ? Math.max(1, cfg.linearEnd) : 56;
+        const maxPull = typeof cfg.maxPull === "number" && Number.isFinite(cfg.maxPull) ? Math.max(linEnd, cfg.maxPull) : 76;
+        const pullArm = typeof cfg.pullArm === "number" && Number.isFinite(cfg.pullArm) ? Math.max(1, cfg.pullArm) : 50;
+        const pullDisarm = typeof cfg.pullDisarm === "number" && Number.isFinite(cfg.pullDisarm) ? Math.max(0, cfg.pullDisarm) : 42;
+        const reduceMotion = cfg.reduceMotion === true ? 1 : 0;
+        const resetKey = typeof cfg.resetKey === "string" ? cfg.resetKey : "";
+        w.beginSetProp(tag, StylePropId.SwipeConfig);
+        w.putInt(mode);
+        w.putInt(enabled);
+        w.putFloat(leftW);
+        w.putFloat(rightW);
+        w.putFloat(arm);
+        w.putFloat(hyst);
+        w.putInt(pullDir);
+        w.putFloat(linEnd);
+        w.putFloat(maxPull);
+        w.putFloat(pullArm);
+        w.putFloat(pullDisarm);
+        w.putInt(reduceMotion);
+        w.putInt(resetKey.length > 0 ? w.addString(resetKey) : -1);
         break;
       }
       default:
@@ -2111,10 +2269,42 @@ export class DirectHost {
       if (!rec) return -1;
       return rec.kind === Kind.Foreign ? (this.ctx.foreignAdapter?.getForeignTag(rec.tag) ?? rec.tag) : rec.tag;
     };
+    const onTagReady = (fn: (tag: number) => void): (() => void) => {
+      const rec = this.nodeMap.get(node);
+      const liveTag = getTag();
+      if (rec && rec.committedOnCore && liveTag > 0) {
+        fn(liveTag);
+        return () => {};
+      }
+      let cancelled = false;
+      let q = this.pendingRefOps.get(node);
+      if (!q) {
+        q = [];
+        this.pendingRefOps.set(node, q);
+      }
+      q.push(() => {
+        if (cancelled) return;
+        const nextTag = getTag();
+        if (nextTag > 0) fn(nextTag);
+      });
+      return () => {
+        cancelled = true;
+      };
+    };
     const dispatch = (name: string, args: readonly unknown[]) => {
       deferOrRun((rec) => {
-        if (rec.kind === Kind.Foreign) this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
-        else this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
+        if (rec.kind === Kind.Foreign) {
+          this.ctx.foreignAdapter?.dispatchCommand?.(rec.tag, name, args);
+          return;
+        }
+        const send = () => this.ctx.transport.dispatchCommand?.(rec.tag, name, args);
+        if (name === "adjustScrollOffset" || name === "scrollTo" || name === "scrollToEnd" || name === "scrollToIndex") {
+          this.commitAtomicWithTag(rec.tag, send);
+          return;
+        }
+        const surf = this.surfaces.get(rec.surfaceId);
+        if (surf && surf.dirty) this.flushSurface(surf.surfaceId);
+        send();
       });
     };
     const setNative = (props: Record<string, unknown>) => {
@@ -2205,6 +2395,9 @@ export class DirectHost {
       },
       setNativeProps(props) {
         setNative(props);
+      },
+      onTagReady(fn) {
+        return onTagReady(fn);
       },
     };
     Object.setPrototypeOf(handle, HANDLE_PROTOTYPE);
@@ -2393,5 +2586,3 @@ function parseDomInlineStyle(inline: Readonly<Record<string, string>>): StyleObj
 }
 
 const HANDLE_PROTOTYPE = Object.create(Object.prototype) as object;
-
-export { ValueUnit };

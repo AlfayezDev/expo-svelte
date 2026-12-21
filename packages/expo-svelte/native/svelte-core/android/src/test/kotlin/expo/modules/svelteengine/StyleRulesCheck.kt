@@ -51,6 +51,16 @@ private fun render(r: StyleRecords): String {
     }
     parts.add("filters=$count [$items]")
   }
+  val grad = r.linearGradient
+  if (grad != null) {
+    val count = StyleRules.gradientStopCount(grad)
+    val f = { idx: Int -> number(Float.fromBits(grad[idx])) }
+    val stops = (0 until count).joinToString(" ") { k ->
+      val at = StyleRecords.GRADIENT_HEADER_INTS + k * StyleRecords.GRADIENT_STOP_INTS
+      "${color(grad[at])}@${f(at + 1)}"
+    }
+    parts.add("gradient=$count (${f(0)},${f(1)}->${f(2)},${f(3)}) [$stops]")
+  }
   return parts.joinToString(" ")
 }
 
@@ -132,6 +142,10 @@ private fun rules() {
   val red = 0xFFFF0000.toInt()
   val translucent = 0x802563EB.toInt()
   expect("a fill with no border is the plain background", kind(null, none), StyleRules.BOX_PLAIN)
+  expect("a fill with a native linear gradient promotes BOX_PLAIN to BOX_ENGINE", StyleRules.boxKindWithGradient(StyleRules.BOX_PLAIN, true), StyleRules.BOX_ENGINE)
+  expect("a view without a gradient stays BOX_PLAIN", StyleRules.boxKindWithGradient(StyleRules.BOX_PLAIN, false), StyleRules.BOX_PLAIN)
+  expect("a shadowed view with a gradient stays BOX_REACT", StyleRules.boxKindWithGradient(StyleRules.BOX_REACT, true), StyleRules.BOX_REACT)
+  expect("a gradient box keeps BOX_ENGINE when uniform corner radii are animated", StyleRules.radiiMoveBoxWithGradient(StyleRules.BOX_ENGINE, none, IntArray(4) { ring }, 0, round, hasGradient = true), false)
   expect("a fill with one radius for every corner is the plain background", kind(null, none, radii = round), StyleRules.BOX_PLAIN)
   expect("a fill with radii that differ is the engine's drawable: a GradientDrawable scales overflowing radii together", kind(null, none, radii = mixed), StyleRules.BOX_ENGINE)
   expect("a fill with one corner rounded is the engine's drawable", kind(null, none, radii = floatArrayOf(8f, 0f, 0f, 0f)), StyleRules.BOX_ENGINE)
@@ -585,6 +599,9 @@ private fun boxDrawable(main: String, uimanager: String) {
   expect("ViewPool clears FilterStyle (RenderEffect + legacy layer) before resetting NodeState", pool.contains("FilterStyle.apply(view, st, null)"), true)
   expect("FilterStyle clears stale pre-API 31 filterLayerPaint when switching to unsupported ops and skips EngineScreen", filter.contains("clearLegacyLayer(view, st)") && filter.contains("if (view is EngineScreen) return"), true)
   expect("Props.applyCommon preserves pre-API 31 filterLayerPaint across viewFlag updates", props.contains("st.filterLayerPaint == null"), true)
+  expect("BoxStyle wires record-144 linear gradients into BoxDrawable", box.contains("box.setLinearGradient(p.style.linearGradient)"), true)
+  expect("Props.applyCommon promotes linear-gradient views via boxKindWithGradient", props.contains("StyleRules.boxKindWithGradient(baseKind, p.style.linearGradient != null)"), true)
+  expect("BoxDrawable builds an Android LinearGradient shader in updatePath", mine.contains("LinearGradient(gx0, gy0, gx1, gy1, colorsArr, posArr, Shader.TileMode.CLAMP)"), true)
 }
 
 fun main(args: Array<String>) {

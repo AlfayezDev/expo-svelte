@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.EditText
 import expo.modules.svelteengine.views.EngineInput
+import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineScroll
 import expo.modules.svelteengine.views.ModalLayer
@@ -51,6 +52,9 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** Told when a scroll view registered with `onEndVisible` has its end in view, and when it has not any more (`tag`, visible); the module sends it to JavaScript. */
   var endVisible: ((Int, Boolean) -> Unit)? = null
+
+  /** Synchronous UI-thread frame callback for `MotionGraph` keyboard bindings (`heightPx`, `progress`, `density`). */
+  var onMotionFrame: ((Int, Float, Float) -> Unit)? = null
 
   /** The keyboard's height now, px: what the last frame said. */
   @Volatile var height = 0
@@ -114,34 +118,37 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     if (!stick(tag, sticky)) stickies.remove(tag)
   }
 
+  private fun asScrollContainer(view: View?): View? = if (view is EngineScroll || view is EngineList) view else null
+
   fun lift(tag: Int, behavior: Int, offset: Double, watchEnd: Boolean) {
-    val view = viewFor(tag) as? EngineScroll ?: return
+    val view = asScrollContainer(viewFor(tag)) ?: return
     watch(tag, view, watchEnd)
     val density = view.resources.displayMetrics.density
     val px = (offset * density).roundToInt()
     // Registered again (a change of `keyboardLiftBehavior` or `offset`): the rules are tuned, where the content is and what the close goes back to stay as they are. A new one is
     // armed by the next start; while an animation runs that is the end of it, which takes its place from the keyboard's height ([ChatLift.end]).
     val rules = ChatLift.register(lifts, tag, behavior, px, (KeyboardRules.AT_END_DP * density).roundToInt()) ?: return
-    if (height > 0 && !moving && !inModal(view)) { rules.attach(height, view.scrollY, view.height, content(view)); pad(view, rules.padding) }
+    if (height > 0 && !moving && !inModal(view)) { rules.attach(height, scrollYOf(view), view.height, content(view)); pad(view, rules.padding) }
   }
 
   fun aware(tag: Int, bottomOffset: Double, extra: Double, scrollOnHide: Boolean) {
-    val view = viewFor(tag) as? EngineScroll ?: return
+    val view = asScrollContainer(viewFor(tag)) ?: return
     val density = view.resources.displayMetrics.density
     val known = awares[tag]
     val rules = known ?: AwareScroll(0, 0, true).also { awares[tag] = it }
     rules.bottomOffset = (bottomOffset * density).roundToInt()
     rules.extra = (extra * density).roundToInt()
     rules.scrollOnHide = scrollOnHide
-    if (known == null && height > 0 && !moving && !inModal(view)) { rules.start(height, view.scrollY, focused(view), overlayBottom()); rules.end(height, view.scrollY, focused(view), overlayBottom()); pad(view, rules.padding) }
+    if (known == null && height > 0 && !moving && !inModal(view)) { rules.start(height, scrollYOf(view), focused(view), overlayBottom()); rules.end(height, scrollYOf(view), focused(view), overlayBottom()); pad(view, rules.padding) }
   }
 
   /** The view stops following the keyboard and goes back to where its own style puts it. */
   fun release(tag: Int) {
     val view = viewFor(tag)
-    if (view is EngineScroll) watch(tag, view, false)
+    val sc = asScrollContainer(view)
+    if (sc != null) watch(tag, sc, false)
     if (stickies.remove(tag) != null && view is EngineNode) drive(view, view, 0f)
-    if ((lifts.remove(tag) != null || awares.remove(tag) != null) && view is EngineScroll) pad(view, 0)
+    if ((lifts.remove(tag) != null || awares.remove(tag) != null) && sc != null) pad(sc, 0)
     reports.forget(tag)
   }
 
@@ -175,6 +182,7 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     eachSticky()
     eachLift { _, view, rules -> KeyboardSteps.move(Side(view), rules, px) }
     eachAware { _, view, rules -> KeyboardSteps.move(Side(view), rules, px) }
+    onMotionFrame?.invoke(height, progress.toFloat(), root?.resources?.displayMetrics?.density ?: 1f)
   }
 
   /** The keyboard has stopped at [px]. */
@@ -190,6 +198,7 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     eachSticky()
     eachLift { _, view, rules -> KeyboardSteps.end(Side(view), rules, px) }
     eachAware { _, view, rules -> KeyboardSteps.end(Side(view), rules, px, focused(view), overlayBottom()) }
+    onMotionFrame?.invoke(height, progress.toFloat(), root?.resources?.displayMetrics?.density ?: 1f)
   }
 
   /** The layout of the window changed: a view that avoids the keyboard works out again how far the keyboard covers its anchor (nothing moves while the keyboard is on its way: each frame does). */
@@ -224,14 +233,15 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     eachSticky()
     eachLift { _, view, rules -> KeyboardSteps.resize(Side(view), rules, px) }
     eachAware { _, view, rules -> KeyboardSteps.resize(Side(view), rules, px, focused(view), overlayBottom()) }
+    onMotionFrame?.invoke(height, progress.toFloat(), root?.resources?.displayMetrics?.density ?: 1f)
   }
 
   /** The views of the tree have been put in their places (the end of a mounting batch): a view that was registered before the modal it is in was is left alone now. */
   fun placed() {
     if (stickies.isEmpty() && lifts.isEmpty() && awares.isEmpty()) return
     eachSticky()
-    for ((tag, _) in lifts) (viewFor(tag) as? EngineScroll)?.let { if (inModal(it)) pad(it, 0) }
-    for ((tag, _) in awares) (viewFor(tag) as? EngineScroll)?.let { if (inModal(it)) pad(it, 0) }
+    for ((tag, _) in lifts) asScrollContainer(viewFor(tag))?.let { if (inModal(it)) pad(it, 0) }
+    for ((tag, _) in awares) asScrollContainer(viewFor(tag))?.let { if (inModal(it)) pad(it, 0) }
   }
 
   /** The next [subscribe] is the engine's own (`createKeyboardMotion`: kind and px as they are), not one of Reanimated's `useAnimatedKeyboard`; asked synchronously, in the JavaScript thread's order. */
@@ -273,21 +283,38 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   /** Whether [view] is in the content of a `Modal`: its layer sits on the overlay, the keyboard reaches into it and it makes room for it itself. */
   private fun inModal(view: View): Boolean = KeyboardTree.hasAncestor<View>(view, { it.parent as? View }, { it is ModalLayer })
 
-  private fun scroll(view: EngineScroll, y: Int) {
-    if (y != view.scrollY) view.scrollToPx(view.scrollX, y, false)
+  private fun scrollYOf(view: View): Int = when (view) {
+    is EngineList -> view.currentScrollYPx
+    else -> view.scrollY
   }
 
-  private fun pad(view: EngineScroll, px: Int) {
-    if (view.paddingBottom == px) return
-    view.clipToPadding = false
-    view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, px)
+  private fun scroll(view: View, y: Int) {
+    when (view) {
+      is EngineList -> if (y != view.currentScrollYPx) view.scrollToPx(0, y, false)
+      is EngineScroll -> if (y != view.scrollY) view.scrollToPx(view.scrollX, y, false)
+    }
   }
 
-  private fun content(view: EngineScroll): Int = view.getChildAt(0)?.height ?: 0
+  private fun pad(view: View, px: Int) {
+    when (view) {
+      is EngineList -> view.setKeyboardInsetPx(px)
+      is EngineScroll -> {
+        if (view.paddingBottom == px) return
+        view.clipToPadding = false
+        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, px)
+      }
+    }
+  }
+
+  private fun content(view: View): Int = when (view) {
+    is EngineList -> view.currentContentExtentPx
+    is EngineScroll -> view.getChildAt(0)?.height ?: 0
+    else -> 0
+  }
 
   /** A scroll view of the engine as the keyboard's steps see it ([ScrollSide]). */
-  private inner class Side(private val view: EngineScroll) : ScrollSide {
-    override val scrollY: Int get() = view.scrollY
+  private inner class Side(private val view: View) : ScrollSide {
+    override val scrollY: Int get() = scrollYOf(view)
     override val viewport: Int get() = view.height
     override val content: Int get() = content(view)
     override fun pad(px: Int) = this@KeyboardDrive.pad(view, px)
@@ -295,14 +322,31 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   }
 
   /** Reports the end of [view] coming into view or leaving it (`onEndVisible`), on every scroll and layout pass of it; its first report is when it has been laid out. */
-  private fun watch(tag: Int, view: EngineScroll, on: Boolean) {
+  private fun watch(tag: Int, view: View, on: Boolean) {
     reports.forget(tag)
-    if (!on) { view.bridge.watcher = null; return }
-    view.bridge.watcher = { checkEnd(tag, view) }
+    if (!on) {
+      when (view) {
+        is EngineScroll -> view.bridge.watcher = null
+        is EngineList -> view.endWatcher = null
+      }
+      return
+    }
+    val cb: () -> Unit = { checkEnd(tag, view) }
+    when (view) {
+      is EngineScroll -> view.bridge.watcher = cb
+      is EngineList -> view.endWatcher = cb
+    }
     checkEnd(tag, view)
   }
 
-  private fun checkEnd(tag: Int, view: EngineScroll) {
+  private fun checkEnd(tag: Int, view: View) {
+    if (view is EngineList) {
+      if (view.height == 0) return
+      val at = view.currentIsAtEnd
+      if (!reports.changed(tag, at)) return
+      endVisible?.invoke(tag, at)
+      return
+    }
     val content = content(view)
     if (view.height == 0 || content == 0) return
     val at = KeyboardRules.atEnd(view.scrollY, view.height, content, (KeyboardRules.AT_END_DP * view.resources.displayMetrics.density).roundToInt())
@@ -322,7 +366,7 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   }
 
   /** The bottom edge, in window coordinates, of the input of [view] that has the focus; negative when none has. */
-  private fun focused(view: EngineScroll): Int {
+  private fun focused(view: View): Int {
     val input = view.findFocus() as? EditText ?: return -1
     return bottomOf(input)
   }
@@ -339,7 +383,11 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
       var parent = input.parent
       while (parent != null && parent !== view) parent = parent.parent
       if (parent == null) return@eachAware
-      view.scrollToPx(view.scrollX, rules.refocus(view.scrollY, bottomOf(input), overlayBottom()), true)
+      val targetY = rules.refocus(scrollYOf(view), bottomOf(input), overlayBottom())
+      when (view) {
+        is EngineList -> view.scrollToPx(0, targetY, true)
+        is EngineScroll -> view.scrollToPx(view.scrollX, targetY, true)
+      }
     }
   }
 
@@ -351,20 +399,20 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     }
   }
 
-  private inline fun eachLift(block: (Int, EngineScroll, ChatLift) -> Unit) {
+  private inline fun eachLift(block: (Int, View, ChatLift) -> Unit) {
     val iterator = lifts.entries.iterator()
     while (iterator.hasNext()) {
       val (tag, rules) = iterator.next()
-      val view = viewFor(tag) as? EngineScroll
+      val view = asScrollContainer(viewFor(tag))
       if (view == null) { iterator.remove(); reports.forget(tag) } else if (!inModal(view)) block(tag, view, rules)
     }
   }
 
-  private inline fun eachAware(block: (Int, EngineScroll, AwareScroll) -> Unit) {
+  private inline fun eachAware(block: (Int, View, AwareScroll) -> Unit) {
     val iterator = awares.entries.iterator()
     while (iterator.hasNext()) {
       val (tag, rules) = iterator.next()
-      val view = viewFor(tag) as? EngineScroll
+      val view = asScrollContainer(viewFor(tag))
       if (view == null) iterator.remove() else if (!inModal(view)) block(tag, view, rules)
     }
   }

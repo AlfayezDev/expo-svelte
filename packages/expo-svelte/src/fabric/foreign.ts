@@ -118,14 +118,8 @@ export function sharedObjectId(value: unknown): number | null {
   return null;
 }
 
-/** `StyleSheet.flatten`: a style given as nested arrays with falsy entries, as one object (a later entry wins). */
-export function flattenStyle(style: unknown): Record<string, unknown> {
-  if (!style) return {};
-  if (!Array.isArray(style)) return typeof style === "object" ? { ...(style as Record<string, unknown>) } : {};
-  const flat: Record<string, unknown> = {};
-  for (const item of style) Object.assign(flat, flattenStyle(item));
-  return flat;
-}
+import { flattenStyle } from "../runtime/flatten-style.ts";
+export { flattenStyle };
 
 /** The part of the host's element handle (`HostHandle` in `host.ts`) the command wrappers below need. */
 export type Commandable = { readonly tag: number; dispatchCommand(name: string, args?: unknown[]): void };

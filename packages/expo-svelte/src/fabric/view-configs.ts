@@ -13,8 +13,7 @@
  * one. React Native's nested-array diff repeats a key that moved between style entries without changing; this builder
  * compares the flattened result, so it omits such a key, and the native side ends with the same props.
  */
-import { parseColorArgb, parseColorRgba } from "./color-parse.ts";
-export { parseColorArgb };
+import { parseColorArgb, parseColorRgba } from "../runtime/color-parse.ts";
 
 export type Platform = "android" | "ios";
 export type Payload = Record<string, unknown>;
@@ -734,22 +733,10 @@ export function engineNativeProps(props: Props, platform: Platform): Props {
 /** The payload for a cloned node: the native props whose value changed, `null` for each one that went away; `null` when nothing did. */
 export function diffPayload(previous: Props, next: Props, config: ViewConfig): Payload | null {
   if (config.foreign) return reactNativePayload().diff(previous, next, config.attributes);
-  const before: Props = {};
-  const after: Props = {};
-  flatten(previous, config.attributes, before);
-  flatten(next, config.attributes, after);
-  let payload: Payload | null = null;
-  for (const key in after) {
-    const value = after[key];
-    if (value !== undefined && value !== before[key] && changed(before[key], value)) payload = put(payload, key, value);
-  }
-  for (const key in before) {
-    if (before[key] !== undefined && after[key] === undefined) payload = put(payload, key, null);
-  }
-  return payload;
+  return diffPayloadFlat(previous, next, config)!.payload;
 }
 
-export type FlatDiff = { payload: Payload | null; before: Props; after: Props };
+type FlatDiff = { payload: Payload | null; before: Props; after: Props };
 
 /** Single-pass diff returning both the changed payload and the flattened encoded before/after props (for zero-clone visual wire encoding). */
 export function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig): FlatDiff | null {

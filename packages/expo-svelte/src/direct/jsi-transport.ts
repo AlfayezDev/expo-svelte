@@ -9,7 +9,7 @@
 
 import type { CommandBatchSlice } from "./command-wire.ts";
 import {
-  SlotAllocator,
+  createHostContext,
   type DirectAtomPoolPayload,
   type DirectCommitResult,
   type DirectEngineTransport,
@@ -20,6 +20,12 @@ import {
 } from "./host-context.ts";
 import type { ForeignSlotAdapter } from "./slot-adapter.ts";
 import type { CoreStatusValue } from "./wire-constants.ts";
+
+export interface DirectDrainedEvent {
+  readonly tag: number;
+  readonly name: string;
+  readonly payload: Record<string, unknown>;
+}
 
 /** Native JSI host object installed by `DirectEngineJsi.cpp` on `globalThis.__svelteDirectEngine`. */
 export interface GlobalDirectEngineJsi {
@@ -33,8 +39,47 @@ export interface GlobalDirectEngineJsi {
   submitBatch(cmds: Int32Array, strings: readonly string[]): DirectCommitResult;
   getBoundingClientRect(tag: number, includeTransform?: boolean): DirectRect | null;
   getLayoutFrame?(tag: number): DirectRect | null;
-  takePendingScroll?(tag: number): Record<string, unknown> | null;
-  reclaimSlots(slots: readonly number[]): CoreStatusValue;
+  drainEvents?(): readonly DirectDrainedEvent[];
+  motionBatch?(ints: Int32Array, floats: Float32Array): boolean;
+  gestureBatch?(ints: Int32Array, floats: Float32Array): boolean;
+}
+
+/** Air-gapped motion backend interface (Android JSI or iOS `SvelteMotion` Expo module). */
+export interface DirectMotionBackend {
+  motionBatch(ints: Int32Array, floats: Float32Array): boolean;
+  getBoundingClientRect?(tag: number, includeTransform?: boolean): DirectRect | null;
+}
+
+/** Air-gapped gesture backend interface (Android JSI or iOS `SvelteGesture` Expo module). */
+export interface DirectGestureBackend {
+  gestureBatch(ints: Int32Array, floats: Float32Array): boolean;
+}
+
+let motionBackendOverride: DirectMotionBackend | null = null;
+let gestureBackendOverride: DirectGestureBackend | null = null;
+
+/** Registers a platform-native Motion Graph backend (e.g. iOS `SvelteMotionModule`) without coupling `src/direct/` to Fabric/Expo. */
+export function registerMotionBackend(backend: DirectMotionBackend | null): void {
+  motionBackendOverride = backend;
+}
+
+/** Registers a platform-native Gesture Arena backend (e.g. iOS `SvelteGestureModule`) without coupling `src/direct/` to Fabric/Expo. */
+export function registerGestureBackend(backend: DirectGestureBackend | null): void {
+  gestureBackendOverride = backend;
+}
+
+/** Returns the active native Motion Graph backend (Android Direct JSI or registered iOS backend), else `null`. */
+export function getMotionBackend(): DirectMotionBackend | null {
+  const jsi = getDirectEngineJsi();
+  if (jsi && typeof jsi.motionBatch === "function") return jsi as DirectMotionBackend;
+  return motionBackendOverride;
+}
+
+/** Returns the active native Gesture Arena backend (Android Direct JSI or registered iOS backend), else `null`. */
+export function getGestureBackend(): DirectGestureBackend | null {
+  const jsi = getDirectEngineJsi();
+  if (jsi && typeof jsi.gestureBatch === "function") return jsi as DirectGestureBackend;
+  return gestureBackendOverride;
 }
 
 export interface JsiDirectTransportHooks {
@@ -54,8 +99,7 @@ export function getDirectEngineJsi(): GlobalDirectEngineJsi | null {
   return binding && typeof binding.submitBatch === "function" ? binding : null;
 }
 
-/** Wraps `globalThis.__svelteDirectEngine` as a `DirectEngineTransport` for `DirectHost`. */
-export function createJsiDirectTransport(
+function createJsiDirectTransport(
   jsi: GlobalDirectEngineJsi,
   hooks: JsiDirectTransportHooks = {},
 ): DirectEngineTransport {
@@ -89,18 +133,12 @@ export function createDefaultDirectHostContext(
   foreignAdapter: ForeignSlotAdapter | null,
   hooks: JsiDirectTransportHooks = {},
 ): DirectHostContext {
-  return {
+  return createHostContext({
     clock: { nowMs: () => Date.now() },
-    scheduler: {
-      scheduleMicrotask: (fn) => queueMicrotask(fn),
-      setTimeout: (fn, delayMs) => setTimeout(fn, delayMs) as unknown as number,
-      clearTimeout: (id) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>),
-    },
     transport: createJsiDirectTransport(jsi, hooks),
     foreignAdapter,
     resolveAssetSource: hooks.resolveAssetSource,
     onError: hooks.onError,
     hooks: hooks.hooks,
-    allocator: new SlotAllocator(),
-  };
+  });
 }

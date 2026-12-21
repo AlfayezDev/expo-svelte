@@ -28,12 +28,8 @@ export function subscribeInsets(listener: (event: InsetsEvent) => void): (() => 
 }
 
 type StyleValue = unknown;
-/** Flattens a React Native style (arrays, falsy entries) into one object; sufficient for the padding keys the components read. */
-export function flattenStyle(style: StyleValue): Record<string, unknown> {
-  if (!style) return {};
-  if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
-  return typeof style === "object" ? style as Record<string, unknown> : {};
-}
+import { flattenStyle } from "../runtime/flatten-style.ts";
+export { flattenStyle };
 
 /**
  * The `transform` of a view that sticks to the keyboard (without the engine's frames), for the `own` transform its style has: the keyboard's `translateY` first, then the view's own

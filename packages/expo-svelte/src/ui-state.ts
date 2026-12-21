@@ -6,7 +6,7 @@
  * Imports nothing from Reanimated or Worklets.
  */
 import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
-import { parseColorArgb } from "./fabric/view-configs.ts";
+import { parseColorArgb } from "./runtime/color-parse.ts";
 import { VisualBatchWriter } from "./fabric/visual-wire.ts";
 import { driveKeyboard } from "./keyboard-drive.ts";
 import { bindScrollDrive, scrollColor, scrollInterpolate, type ScrollDriveBinding } from "./scroll-drive.ts";

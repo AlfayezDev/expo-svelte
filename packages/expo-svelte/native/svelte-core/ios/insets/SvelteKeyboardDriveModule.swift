@@ -9,7 +9,6 @@ public final class SvelteKeyboardDriveModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("SvelteKeyboardDrive")
-    Events("endVisible")
 
     OnCreate {
       DispatchQueue.main.async {
@@ -20,6 +19,7 @@ public final class SvelteKeyboardDriveModule: Module {
     }
 
     Function("keyboardDrive") { (tag: Int, name: String, args: [Any]) -> Bool in
+      guard name == "follow" || name == "release" else { return false }
       if tag < 0 { return true }
       DispatchQueue.main.async {
         self.drive?.command(tag: tag, name: name, args: args)
@@ -46,13 +46,6 @@ private final class IOSKeyboardDrive {
   private var stickies: [Int: Sticky] = [:]
   private var observers: [NSObjectProtocol] = []
   private var currentHeight: CGFloat = 0
-
-  private var keyWindow: UIWindow? {
-    UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap { $0.windows }
-      .first { $0.isKeyWindow }
-  }
 
   func start() {
     let center = NotificationCenter.default
@@ -93,7 +86,7 @@ private final class IOSKeyboardDrive {
   }
 
   private func handleKeyboard(_ note: Notification, hiding: Bool = false) {
-    guard let window = keyWindow else { return }
+    guard let window = SvelteVisualApplier.shared.keyWindow else { return }
     let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
     let covered = window.convert(endFrame, from: window.screen.coordinateSpace)
     let height: CGFloat = hiding || endFrame.isEmpty ? 0 : max(0, window.bounds.maxY - covered.minY)

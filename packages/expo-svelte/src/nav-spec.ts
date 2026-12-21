@@ -1,18 +1,17 @@
 /**
- * Canonical Navigation Specification IR (`nav-spec.ts`) — ZERO Fabric / React / RN imports.
+ * Canonical Navigation Specification IR (no Fabric, React, or React Native imports).
  *
- * Shared single source of truth for:
- *   1. Android Direct Engine binary navigation wire (`src/direct/nav-binary.ts` -> `NavBinaryWire.h`)
- *   2. iOS transitional `nativeID="svelte:..."` encoder (`encodeNavSpecToNativeId` -> `ExpoSvelteID.cpp`)
- *   3. Differential 3-way parity tests (`decodeNavSpecRecords` vs C++ `NavBinaryWire` & `ExpoSvelteID`)
+ * Shared source of truth for:
+ *   - Android Direct Engine binary navigation wire (`src/direct/nav-binary.ts` -> `NavBinaryWire.h`)
+ *   - iOS `nativeID="svelte:..."` encoder (`encodeNavSpecToNativeId` -> `ExpoSvelteID.cpp`)
  */
 
 import { Kind } from "./direct/wire-constants.ts";
+import { parseColorRgba } from "./runtime/color-parse.ts";
 
-export type Detent = number | "auto";
-export type Presentation = "push" | "modal" | "transparentModal" | "sheet" | "formSheet";
-export type BarStyle = "light" | "dark";
-export type ScreenAnimation =
+type Detent = number | "auto";
+type Presentation = "push" | "modal" | "transparentModal" | "sheet" | "formSheet";
+type ScreenAnimation =
   | "default"
   | "none"
   | "fade"
@@ -29,10 +28,9 @@ export const SHEET_DEFAULT_DETENTS: readonly Detent[] = [0.5, 1];
 export const BACK_BUTTON_WIDTH = 48;
 export const TAB_ICON_SIZE = 24;
 export const TOOLBAR_METRICS = {
-  ios: { item: 36, gap: 4, edge: 8 },
-  android: { item: 40, gap: 4, edge: 8 },
+  android: { edge: 4, item: 48, gap: 0 },
+  ios: { edge: 16, item: 44, gap: 4 },
 } as const;
-
 export const SLOT_LEFT = 1;
 export const SLOT_CENTER = 2;
 export const SLOT_RIGHT = 4;
@@ -44,7 +42,7 @@ export interface OptColor {
   readonly argb: number;
 }
 
-export const NO_COLOR: OptColor = Object.freeze({ set: false, argb: 0 });
+const NO_COLOR: OptColor = Object.freeze({ set: false, argb: 0 });
 
 export interface ScreenNavSpec {
   readonly kind: typeof Kind.Screen;
@@ -179,36 +177,28 @@ const SLOT_CODE_BY_TAG: Readonly<
   "native-toolbar-center": { name: "toolbar-center", code: 4 },
 };
 
-/** `rrggbbaa` wire string matching `navigation.ts:colorToWire`. */
-export function colorToWire(value: unknown): string | undefined {
-  const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+/** Parses a CSS color string or ARGB integer into a signed 32-bit `0xAARRGGBB` OptColor. */
+function colorToOptArgb(value: unknown): OptColor {
   if (typeof value === "number") {
-    return Number.isInteger(value)
-      ? `${byte((value >>> 16) & 255)}${byte((value >>> 8) & 255)}${byte(value & 255)}${byte((value >>> 24) & 255)}`
-      : undefined;
+    return Number.isInteger(value) ? { set: true, argb: value | 0 } : NO_COLOR;
   }
-  if (typeof value !== "string") return undefined;
-  const source = value.trim().toLowerCase();
-  if (source === "transparent") return "00000000";
-  const hex = /^#([0-9a-f]+)$/.exec(source)?.[1];
-  if (hex && (hex.length === 3 || hex.length === 4 || hex.length === 6 || hex.length === 8)) {
-    const full = hex.length <= 4 ? [...hex].map((d) => d + d).join("") : hex;
-    return full.length === 6 ? `${full}ff` : full;
-  }
-  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(\d*\.?\d+)\s*)?\)$/.exec(source);
-  if (rgb) {
-    return `${byte(Number(rgb[1]))}${byte(Number(rgb[2]))}${byte(Number(rgb[3]))}${byte(rgb[4] === undefined ? 255 : Number(rgb[4]) * 255)}`;
-  }
-  return undefined;
-}
-
-/** Parses any color accepted by `colorToWire` into a signed 32-bit `0xAARRGGBB` OptColor. */
-export function colorToOptArgb(value: unknown): OptColor {
-  const wire = colorToWire(value);
-  if (!wire || !/^[0-9a-fA-F]{8}$/.test(wire)) return NO_COLOR;
-  const rgba = Number.parseInt(wire, 16);
+  if (typeof value !== "string") return NO_COLOR;
+  const s = value.trim().toLowerCase();
+  // Navigation wire contract accepts only hex, rgb()/rgba(), transparent, and ARGB integers.
+  if (s !== "transparent" && !s.startsWith("#") && !s.startsWith("rgb")) return NO_COLOR;
+  const rgba = parseColorRgba(s);
+  if (rgba === undefined) return NO_COLOR;
   const argb = (((rgba & 255) << 24) | (rgba >>> 8)) | 0;
   return { set: true, argb };
+}
+
+/** Formats an `OptColor` (or CSS color / ARGB int) into `rrggbbaa` hex for `svelte:*` `nativeID`s. */
+export function colorToWire(value: unknown): string | undefined {
+  const c = colorToOptArgb(value);
+  if (!c.set) return undefined;
+  const u = c.argb >>> 0;
+  const rgba = (((u & 0x00ffffff) << 8) | ((u >>> 24) & 0xff)) >>> 0;
+  return rgba.toString(16).padStart(8, "0");
 }
 
 /** Normalizes up to 4 sheet detents (fractions in `(0, 1]` or `"auto"`), deduplicated, falling back to `[0.5, 1]`. */
@@ -242,7 +232,7 @@ function barStyleCode(v: unknown): 0 | 1 | 2 {
   return v === "light" ? 1 : v === "dark" ? 2 : 0;
 }
 
-export function normalizeScreenSpec(attrs: Readonly<Record<string, unknown>>): ScreenNavSpec {
+function normalizeScreenSpec(attrs: Readonly<Record<string, unknown>>): ScreenNavSpec {
   const pRaw = attrs.stackPresentation;
   const presentation: Presentation =
     typeof pRaw === "string" && Object.hasOwn(PRESENTATION_CODE, pRaw) ? (pRaw as Presentation) : "push";
@@ -288,7 +278,7 @@ export function normalizeScreenSpec(attrs: Readonly<Record<string, unknown>>): S
   };
 }
 
-export function normalizeHeaderSpec(attrs: Readonly<Record<string, unknown>>): HeaderNavSpec {
+function normalizeHeaderSpec(attrs: Readonly<Record<string, unknown>>): HeaderNavSpec {
   const flags =
     (attrs.large === true ? 1 : 0) |
     (attrs.translucent === true ? 2 : 0) |
@@ -307,7 +297,7 @@ export function normalizeHeaderSpec(attrs: Readonly<Record<string, unknown>>): H
   };
 }
 
-export function normalizeSlotSpec(tagName: string, attrs: Readonly<Record<string, unknown>>): SlotNavSpec {
+function normalizeSlotSpec(tagName: string, attrs: Readonly<Record<string, unknown>>): SlotNavSpec {
   const meta = SLOT_CODE_BY_TAG[tagName] ?? { name: "header-left" as const, code: 0 as const };
   const isSearch = meta.code === 3;
   return {
@@ -321,7 +311,7 @@ export function normalizeSlotSpec(tagName: string, attrs: Readonly<Record<string
   };
 }
 
-export function normalizeTabsSpec(attrs: Readonly<Record<string, unknown>>): TabsNavSpec {
+function normalizeTabsSpec(attrs: Readonly<Record<string, unknown>>): TabsNavSpec {
   return {
     kind: Kind.Tabs,
     selectedIndex: typeof attrs.selectedIndex === "number" ? attrs.selectedIndex | 0 : 0,
@@ -333,7 +323,7 @@ export function normalizeTabsSpec(attrs: Readonly<Record<string, unknown>>): Tab
   };
 }
 
-export function normalizeTabSpec(attrs: Readonly<Record<string, unknown>>): TabNavSpec {
+function normalizeTabSpec(attrs: Readonly<Record<string, unknown>>): TabNavSpec {
   return {
     kind: Kind.Tab,
     key: nonEmptyString(attrs.tabKey),
@@ -346,7 +336,7 @@ export function normalizeTabSpec(attrs: Readonly<Record<string, unknown>>): TabN
   };
 }
 
-export function normalizeToolbarSpec(attrs: Readonly<Record<string, unknown>>): ToolbarNavSpec {
+function normalizeToolbarSpec(attrs: Readonly<Record<string, unknown>>): ToolbarNavSpec {
   const flags = (attrs.hidden === true ? 1 : 0) | (attrs.translucent === true ? 2 : 0);
   const slotMask = typeof attrs.slots === "number" && attrs.slots > 0 ? attrs.slots | 0 : 0;
   return {
@@ -358,7 +348,7 @@ export function normalizeToolbarSpec(attrs: Readonly<Record<string, unknown>>): 
   };
 }
 
-export function normalizeToolbarItemSpec(attrs: Readonly<Record<string, unknown>>): ToolbarItemNavSpec {
+function normalizeToolbarItemSpec(attrs: Readonly<Record<string, unknown>>): ToolbarItemNavSpec {
   if (attrs.spacer === true) {
     return {
       kind: Kind.ToolbarItem,
@@ -413,29 +403,33 @@ export function normalizeNavSpec(tagName: string, attrs: Readonly<Record<string,
   }
 }
 
+/** Bottom-anchored Yoga box for a sheet screen sized from its detents and available surface height. */
+export function sheetStyle(detents: readonly Detent[], available: number | undefined): Record<string, unknown> {
+  const fracs = detents.filter((d): d is number => d !== "auto");
+  const tallest = fracs.length > 0 ? Math.max(...fracs) : 0;
+  const size = (f: number) => (available === undefined ? `${Math.round(f * 100)}%` : Math.round(f * available));
+  const box: Record<string, unknown> = {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxHeight: available === undefined ? "100%" : Math.round(available),
+  };
+  if (detents.includes("auto")) {
+    if (tallest) box.minHeight = size(tallest);
+  } else {
+    box.height = size(tallest);
+  }
+  return box;
+}
+
 /** Layout box styles owned by navigation tags (identical across Android Direct Engine and iOS Fabric). */
 export function navLayoutStyle(tagName: string, attrs: Readonly<Record<string, unknown>>): Record<string, unknown> {
   if (tagName === "native-stack" || tagName === "native-tabs") return { flex: 1 };
   if (tagName === "native-screen") {
     const spec = normalizeScreenSpec(attrs);
     if (spec.presentation === "sheet") {
-      const avail = typeof attrs.availableHeight === "number" ? attrs.availableHeight : undefined;
-      const fracs = spec.detents.filter((d): d is number => d !== "auto");
-      const tallest = fracs.length > 0 ? Math.max(...fracs) : 0;
-      const size = (f: number) => (avail === undefined ? `${Math.round(f * 100)}%` : Math.round(f * avail));
-      const box: Record<string, unknown> = {
-        position: "absolute",
-        left: 0,
-        right: 0,
-        bottom: 0,
-        maxHeight: avail === undefined ? "100%" : Math.round(avail),
-      };
-      if (spec.detents.includes("auto")) {
-        if (tallest) box.minHeight = size(tallest);
-      } else {
-        box.height = size(tallest);
-      }
-      return box;
+      return sheetStyle(spec.detents, typeof attrs.availableHeight === "number" ? attrs.availableHeight : undefined);
     }
     if (spec.presentation === "formSheet") {
       return { position: "absolute", top: typeof attrs.topInset === "number" ? attrs.topInset : 0, left: 0, right: 0, bottom: 0 };

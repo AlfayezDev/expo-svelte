@@ -1,19 +1,16 @@
 #pragma once
 
-// Typed Binary Navigation Wire (`NavBinaryWire.h`) — replaces `nativeID="svelte:..."` URI-encoding
-// on the Direct Engine path while emitting the EXACT Kotlin wire records `110, 120..129` decoded by
-// `MountingManager.kt` / `Props.kt`.
+// Typed binary navigation wire (`NavBinaryWire.h`) emitting records `110, 120..129`
+// decoded by `MountingManager.kt` / `Props.kt`.
 //
-// Zero React Native, Folly, JSI, or JNI headers. Tested differentially against BOTH Android's
-// `PropsEncoderNavRecords.h` AND iOS's `ExpoSvelteID.cpp` from a shared `NavSpec`.
+// Zero React Native, Folly, JSI, or JNI headers. Tested differentially against Android's
+// `PropsEncoderNavRecords.h` and iOS's `ExpoSvelteID.cpp` from a shared `NavSpec`.
 
 #include "WireConstants.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace expo::sveltecore::nav {
 
@@ -88,7 +85,6 @@ struct TabSpec {
   bool hasSelectedIcon = false;
   std::string selectedIcon;
   int32_t iconIsView = 0;
-  int32_t badgeMode = 0;  // 0 none, 1 dot (empty badge), 2 text
   bool hasBadge = false;
   std::string badge;
   int32_t disabled = 0;
@@ -109,7 +105,6 @@ struct ToolbarItemSpec {
   bool hasIcon = false;
   std::string icon;
   int32_t iconIsView = 0;
-  int32_t badgeMode = 0;  // 0 none, 1 dot, 2 text
   bool hasBadge = false;
   std::string badge;
   int32_t disabled = 0;
@@ -196,18 +191,18 @@ int32_t encodeNavRecords(Sink &out, const NavSpec &spec) {
       putOptString(out, h.hasBackTitle, h.backTitle);
       putOptColor(out, h.tintColor);
       putOptColor(out, h.bgColor);
-      out.putInt(kRecNavHeaderSearch);  // 121 = HeaderSlotsRecord (matches PropsEncoderNavRecords.h)
+      out.putInt(kRecNavHeaderSlots);
       ++count;
       out.putInt(h.slotMask);
       break;
     }
     case kHeaderSlot: {
       const auto &sl = spec.slot;
-      out.putInt(kRecNavHeaderSlot);  // 126 = SlotRecord
+      out.putInt(kRecNavHeaderSlot);
       ++count;
       out.putInt(sl.slotCode);
       if (sl.isSearch || sl.slotCode == 3) {
-        out.putInt(kRecNavToolbarSlot);  // 127 = SearchRecord (matches PropsEncoderNavRecords.h)
+        out.putInt(kRecNavSearch);
         ++count;
         putOptString(out, sl.hasPlaceholder, sl.placeholder);
         putOptString(out, sl.hasValue, sl.value);

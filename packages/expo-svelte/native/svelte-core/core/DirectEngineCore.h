@@ -1,18 +1,7 @@
 #pragma once
 
-// Shared Platform-Neutral C++20 Direct Svelte Engine Core (`DirectEngineCore.h`).
-//
-// Owns:
-//   - Generational SoA `NodeArena` (explicit 5-state lifetime FSM, bit-packed tags, FIFO freeList)
-//   - Private standalone Yoga tree (`YGNodeRef` per active slot, strict 0-leak tracking)
-//   - Tier-1 `StyleAtomPool` + Tier-2 binary property decoder (`CMD_SET_PROP` / `CMD_UNSET_PROP`)
-//   - Pluggable `HostMeasurer` (Text, Input, Switch/Spinner intrinsic, Foreign leaf)
-//   - Typed `NavBinaryWire` (records 110, 120..129, zero nativeID string parsing)
-//   - Iterative topological snapshot differ emitting `OP_CREATE..OP_END` batches
-//   - Synchronous JS-thread layout readback (`getBoundingClientRect`, `measure`)
-//   - Deterministic IEEE-754 `stateDigest64()` for single-seed E2E DST
-//
-// ZERO React Native Fabric, Folly, JSI, JNI, or Android headers.
+// Platform-neutral C++20 Direct Svelte Engine Core (`DirectEngineCore.h`).
+// No React Native Fabric, Folly, JSI, JNI, or Android headers.
 
 #include "CoreA11yWire.h"
 #include "CoreStyleWire.h"
@@ -34,9 +23,7 @@
 
 namespace expo::sveltecore {
 
-// -----------------------------------------------------------------------------
 // Inbound style / prop property IDs (`CMD_SET_PROP`, `CMD_UNSET_PROP`, `StyleAtomPool`)
-// -----------------------------------------------------------------------------
 enum StylePropId : int32_t {
   // Paint / common props (mirroring PropRecordId where applicable)
   kPropBackgroundColor = 1,
@@ -61,6 +48,7 @@ enum StylePropId : int32_t {
   kPropTransformOrigin = 142,  // xUnit, xFloat, yUnit, yFloat
   kPropBoxShadow = 140,        // count, then 6 ints/floats per layer
   kPropFilter = 143,           // count, then 5 ints/floats per item
+  kPropLinearGradient = 144,   // count (0 or 2..16), x0, y0, x1, y1, then (colorArgb, posFloat) * count
 
   // Scroll props (30..39)
   kPropScrollHorizontal = 30,
@@ -100,6 +88,11 @@ enum StylePropId : int32_t {
   kPropImageResizeMode = 81,
   kPropImageTint = 82,            // hasColor, argb
   kPropImageHeaders = 83,         // count, then (keyStrIdx, valStrIdx) * count
+  kPropImageOptions = 84,         // cacheKeyStrIdx, recyclingKeyStrIdx, cachePolicy, decodeFormat, transitionMs
+  kPropListConfig = 87,           // totalCount, estimatedItemDp, flags, padStartDp, padEndDp, overscan, initialIndex
+  kPropListItem = 88,             // role, itemIndex, itemKeyStrIdx
+  kPropSwipeConfig = 89,          // mode, enabled, leftW, rightW, arm, hyst, pullDir, linEnd, maxPull, pullArm, pullDisarm, reduceMotion, resetKeyStrIdx
+  kPropSwipeRole = 90,            // role (0=content, 1=leftTray, 2=rightTray, 3=pullBadge)
   kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
 
   // Yoga layout props (1000..1050)
@@ -286,6 +279,11 @@ struct ImageState {
   bool hasTint = false;
   int32_t tintColor = 0;
   std::vector<std::pair<std::string, std::string>> headers;
+  std::string cacheKey;
+  std::string recyclingKey;
+  int32_t cachePolicy = 0;   // 0=memory-disk, 1=memory, 2=disk, 3=none
+  int32_t decodeFormat = 0;  // 0=argb8888, 1=rgb565
+  int32_t transitionMs = 0;
 };
 
 struct ModalState {
@@ -297,6 +295,32 @@ struct ModalState {
   bool visible = true;
   float widthDp = 0.f;
   float heightDp = 0.f;
+};
+
+struct ListState {
+  int32_t totalCount = 0;
+  float estimatedItemDp = 96.f;
+  int32_t flags = (1 << 3) | (1 << 4);  // FLAG_SHOWS_INDICATOR | FLAG_SCROLL_ENABLED
+  float padStartDp = 0.f;
+  float padEndDp = 0.f;
+  int32_t overscan = 6;
+  int32_t initialIndex = -1;
+};
+
+struct SwipeState {
+  int32_t mode = 0;          // 0=tray, 1=pull
+  bool enabled = true;
+  float leftWidthDp = 0.f;
+  float rightWidthDp = 0.f;
+  float armDp = 0.f;
+  float hysteresisDp = 12.f;
+  int32_t pullDir = -1;      // -1=left, +1=right
+  float linearEndDp = 56.f;
+  float maxPullDp = 76.f;
+  float pullArmDp = 50.f;
+  float pullDisarmDp = 42.f;
+  bool reduceMotion = false;
+  std::string resetKey;
 };
 
 struct NodeProps {
@@ -318,6 +342,7 @@ struct NodeProps {
   expo::svelteengine::stylewire::Origin transformOrigin{};
   std::vector<expo::svelteengine::stylewire::Shadow> shadows;
   std::vector<expo::svelteengine::stylewire::FilterItem> filters;
+  std::unique_ptr<expo::svelteengine::stylewire::LinearGradient> linearGradient;
   bool clipsToBounds = false;
   int32_t pointerEvents = 0;
   float zIndex = 0.f;
@@ -332,6 +357,12 @@ struct NodeProps {
   bool hasExplicitWidth = false;
   bool hasExplicitHeight = false;
   bool propsTouched = false;
+  // Direct child metadata for `kList` (record 88) and `kSwipeRow` (record 90).
+  bool hasListItem = false;
+  int32_t listRole = 0;
+  int32_t listItemIndex = -1;
+  std::string listItemKey;
+  int32_t swipeRole = 0;
   // Optional kind-specific state (reset selectively by `reset(prevKind)` so kView recycles skip heavy structs)
   ScrollState scroll{};
   InputState input{};
@@ -339,6 +370,8 @@ struct NodeProps {
   SpinnerState spinner{};
   ImageState image{};
   ModalState modal{};
+  ListState list{};
+  SwipeState swipe{};
 
   void reset(Kind prevKind) {
     if (!propsTouched) return;
@@ -357,6 +390,7 @@ struct NodeProps {
     transformOrigin = expo::svelteengine::stylewire::Origin{};
     if (!shadows.empty()) shadows.clear();
     if (!filters.empty()) filters.clear();
+    if (linearGradient) linearGradient.reset();
     clipsToBounds = false;
     pointerEvents = 0;
     zIndex = 0.f;
@@ -370,12 +404,19 @@ struct NodeProps {
     a11y = a11y::Fields{};
     hasExplicitWidth = false;
     hasExplicitHeight = false;
+    hasListItem = false;
+    listRole = 0;
+    listItemIndex = -1;
+    if (!listItemKey.empty()) listItemKey.clear();
+    swipeRole = 0;
     if (prevKind == kScroll) scroll = ScrollState{};
     else if (prevKind == kInput) input = InputState{};
     else if (prevKind == kSwitch) sw = SwitchState{};
     else if (prevKind == kProgress) spinner = SpinnerState{};
     else if (prevKind == kImage) image = ImageState{};
     else if (prevKind == kModal) modal = ModalState{};
+    else if (prevKind == kList) list = ListState{};
+    else if (prevKind == kSwipeRow) swipe = SwipeState{};
     propsTouched = false;
   }
 };
@@ -467,13 +508,17 @@ class DirectEngineCore {
   // Thread-safe leaf-locked scroll offset update (Main thread -> leaf lock level 0).
   void updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept;
 
+  // Thread-safe leaf-locked `EngineList` child placement update (Main thread -> leaf lock level 0)
+  // so synchronous `getBoundingClientRect` / `Pressability.measureRegion` reads live viewport coordinates.
+  void updateListItemOffsets(const int32_t *tags, const float *xDp, const float *yDp, uint32_t count) noexcept;
+
   // Thread-safe leaf-locked UI-thread animated transform override (Reanimated UI runtime -> leaf lock level 0).
   // Keeps `getBoundingClientRect` and `Pressability.measureRegion` aligned with live UI-thread transforms
   // (e.g. ConversationSliderHost / MorphTray slides whose initial committed `props_.txDp/tyDp` is offscreen).
   void setAnimatedTransform(int32_t tag, float txDp, float tyDp, float sx, float sy) noexcept;
   void clearAnimatedTransform(int32_t tag) noexcept;
 
-  // Synchronous JS-thread layout readback (0 locks on Yoga, 0 Fabric ShadowTree round-trips).
+  // Synchronous JS-thread layout readback.
   bool getBoundingClientRect(int32_t tag, bool includeTransform, LayoutRect &outRect) const noexcept;
   bool getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept;
 
@@ -579,7 +624,7 @@ class DirectEngineCore {
   std::vector<PendingDelete> pendingDeleteQueue_;
   uint32_t yogaAllocatedCount_ = 0;
 
-  // Reusable zero-allocation scratch buffers for `commit()` (TigerStyle Rule 4).
+  // Reusable scratch buffers for `commit()`.
   struct DfsFrame {
     uint16_t slot = 0;
     uint32_t depth = 0;
@@ -612,6 +657,10 @@ class DirectEngineCore {
   std::vector<float> animTyDp_;
   std::vector<float> animSx_;
   std::vector<float> animSy_;
+  // Tag-matched UI-thread `EngineList` placed child positions (dp relative to `EngineList` origin).
+  std::vector<int32_t> listPlacedTag_;
+  std::vector<float> listPlacedXDp_;
+  std::vector<float> listPlacedYDp_;
 
   uint32_t dstMutant_ = 0;
 };

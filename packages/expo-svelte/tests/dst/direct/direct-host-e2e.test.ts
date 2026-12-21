@@ -24,14 +24,39 @@ import {
 	DirectStyleAtomPool,
 	CmdOp,
 	CoreStatus,
+	StylePropId,
 	createHostContext,
 	resolveFontFamilyForText,
+	attachPanGesture,
+	attachPinchGesture,
+	createMotionValue,
+	dispatchMotionFinishEvent,
+	dispatchNativeGestureEvent,
+	flushGestures,
+	flushMotion,
+	GESTURE_PHASE_ACTIVE,
+	GESTURE_PHASE_END,
+	measureNodeRect,
+	MOTION_CMD_BIND_KEYBOARD,
+	MOTION_CMD_BIND_PROP,
+	MOTION_CMD_BIND_SCROLL,
+	MOTION_CMD_CREATE_VALUE,
+	MOTION_CMD_DERIVE,
+	MOTION_CMD_SPRING,
+	MOTION_CMD_TIMING,
+	motionBind,
+	motionBindKeyboard,
+	motionBindScroll,
+	motionInterp,
+	resetGestureJsStateForTest,
+	resetMotionJsStateForTest,
 	type CommandBatchSlice,
+	type GlobalDirectEngineJsi,
 	type DirectAtomPoolPayload,
 	type DirectCommitResult,
 	type DirectEngineTransport,
 	type DirectRect,
-	type GlobalDirectEngineJsi,
+	type MotionTargetLike,
 } from '../../../src/direct/index.ts';
 import { createDirectRuntime } from '../../../src/fabric-bridge/direct-runtime.ts';
 import {
@@ -501,7 +526,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		await k.send('STOP_SURF 1');
 	}, 30_000);
 
-	test('NavSpec 3-way parity: normalizeNavSpec -> encodeNavSpecToNativeId matches navigation.ts decodeRecords across 100 cases', () => {
+	test('NavSpec 3-way parity: normalizeNavSpec -> encodeNavSpecToNativeId matches navigation.ts decodeRecords across all 17 tag/variant cases', () => {
 		const cases: Array<[string, Record<string, unknown>]> = [
 			['native-stack', {}],
 			['native-screen', { stackPresentation: 'push', activityState: 2 }],
@@ -537,15 +562,10 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 	});
 
 	test('Live DirectRuntimeController: fragment root mount, auto-Tier-1 CSS atoms, Pressability touch/click, input onChangeText, surfaceConfig & 0 Fabric calls', async () => {
-		const { cpp: c, kt: k } = ensureWorkers();
-		await c.send('RESET');
-		await k.send('RESET');
-
 		const atomUploads: number[] = [];
 		const queuedBatches: Array<{ cmds: number[]; strings: string[] }> = [];
 		const rects = new Map<number, DirectRect>();
-		const pendingScrolls = new Map<number, Record<string, unknown>>();
-		let takePendingScrollCalls = 0;
+		let queuedEvents: Array<{ tag: number; name: string; payload: Record<string, unknown> }> = [];
 
 		const jsi: GlobalDirectEngineJsi = {
 			loadStyleAtomPool(ops, offsets, lengths, metaFlags, strings) {
@@ -563,18 +583,14 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			getBoundingClientRect(tag) {
 				return rects.get(tag) ?? { x: 0, y: 0, width: 120, height: 48 };
 			},
-			takePendingScroll(tag) {
-				takePendingScrollCalls++;
-				const snap = pendingScrolls.get(tag) ?? null;
-				pendingScrolls.delete(tag);
-				return snap;
-			},
-			reclaimSlots() {
-				return CoreStatus.Ok;
+			drainEvents() {
+				const out = queuedEvents;
+				queuedEvents = [];
+				return out;
 			},
 		};
 
-		const listeners = new Map<string, (ev: { tag?: number; name?: string; payload?: string }) => void>();
+		const listeners = new Map<string, () => void>();
 		let pressedCount = 0;
 		let clickedCount = 0;
 		let changedText = '';
@@ -584,7 +600,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			jsi,
 			engineModule: {
 				addListener(eventName, listener) {
-					listeners.set(eventName, listener);
+					listeners.set(eventName, listener as () => void);
 					return { remove: () => listeners.delete(eventName) };
 				},
 			},
@@ -628,28 +644,34 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(btnTag).toBeGreaterThan(0);
 		expect(runtime.host.nodeForTag(btnTag)).toBe(btn);
 
-		const emit = listeners.get('directEvent')!;
-		expect(emit).toBeDefined();
-		emit({
-			tag: btnTag,
-			name: 'touchStart',
-			payload: JSON.stringify({ identifier: 1, pageX: 20, pageY: 20, touches: [{ identifier: 1, pageX: 20, pageY: 20 }], changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }], timestamp: 100 }),
+		const wake = listeners.get('directWake')!;
+		expect(wake).toBeDefined();
+		const pushAndWake = (tag: number, name: string, payload: Record<string, unknown>) => {
+			queuedEvents.push({ tag, name, payload });
+			wake();
+		};
+		pushAndWake(btnTag, 'touchStart', {
+			identifier: 1, pageX: 20, pageY: 20,
+			touches: [{ identifier: 1, pageX: 20, pageY: 20 }],
+			changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }],
+			timestamp: 100,
 		});
-		emit({
-			tag: btnTag,
-			name: 'touchEnd',
-			payload: JSON.stringify({ identifier: 1, pageX: 20, pageY: 20, touches: [], changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }], timestamp: 140 }),
+		pushAndWake(btnTag, 'touchEnd', {
+			identifier: 1, pageX: 20, pageY: 20,
+			touches: [],
+			changedTouches: [{ identifier: 1, pageX: 20, pageY: 20 }],
+			timestamp: 140,
 		});
 		expect(pressedCount).toBe(1);
 
-		emit({ tag: clickTag, name: 'click', payload: JSON.stringify({ target: clickTag }) });
+		pushAndWake(clickTag, 'click', { target: clickTag });
 		expect(clickedCount).toBe(1);
 
-		emit({ tag: inputTag, name: 'change', payload: JSON.stringify({ text: 'hello direct', eventCount: 3 }) });
+		pushAndWake(inputTag, 'change', { text: 'hello direct', eventCount: 3 });
 		expect(changedText).toBe('hello direct');
 
 		const batchesBeforeResize = queuedBatches.length;
-		emit({ tag: 11, name: 'surfaceConfig', payload: JSON.stringify({ widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1.1, rtl: true }) });
+		pushAndWake(11, 'surfaceConfig', { widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1.1, rtl: true });
 		expect(queuedBatches.length).toBeGreaterThan(batchesBeforeResize);
 
 		// Regression guard: Android ScrollView hosts strictly ONE direct child (implicit Kind.View content container).
@@ -691,8 +713,8 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 		expect(scrollChildCount).toBe(1);
 
-		// Coalesced zero-JSON scroll wake path (`payload === ""`) pulls latest snapshot via JSI `takePendingScroll(tag)`.
-		pendingScrolls.set(scrollTag, {
+		// Scroll delivery through `directWake` + `drainEvents` (and safe no-op for unknown/unmounted tags).
+		pushAndWake(scrollTag, 'scroll', {
 			target: scrollTag,
 			timestamp: 1000,
 			contentOffset: { x: 0, y: 4250 },
@@ -700,24 +722,598 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			layoutMeasurement: { width: 390, height: 800 },
 			velocity: { x: 0, y: 5.5 },
 		});
-		emit({ tag: scrollTag, name: 'scroll', payload: '' });
 		expect(observedScrollYs).toEqual([4250]);
-		expect(takePendingScrollCalls).toBe(1);
-
-		// Empty slot returns safely with zero dispatch; non-empty JSON payload (e.g. multiline input) still parses directly.
-		emit({ tag: scrollTag, name: 'scroll', payload: '' });
+		pushAndWake(0x40029999, 'scroll', { target: 0x40029999, contentOffset: { x: 0, y: 12 } });
 		expect(observedScrollYs).toEqual([4250]);
-		emit({ tag: scrollTag, name: 'scroll', payload: JSON.stringify({ contentOffset: { x: 0, y: 4300 } }) });
-		expect(observedScrollYs).toEqual([4250, 4300]);
-
-		// Wake for an unmounted/unknown tag STILL drains `takePendingScroll` so native coalescer slots never leak!
-		const orphanTag = 0x40029999;
-		pendingScrolls.set(orphanTag, { target: orphanTag, contentOffset: { x: 0, y: 12 } });
-		emit({ tag: orphanTag, name: 'scroll', payload: '' });
-		expect(pendingScrolls.has(orphanTag)).toBe(false);
 
 		runtime.host.stopSurface(11);
 		runtime.dispose();
 		expect(runtime.stats().foreignSlots).toBe(0);
 	}, 30_000);
+
+	test('atomic scroll command & ViewportHold causal bracketing (holdMounts -> submitBatch -> command -> releaseMounts)', () => {
+		const trace: string[] = [];
+		const transport: DirectEngineTransport = {
+			submitBatch() {
+				trace.push('submitBatch');
+				return { status: CoreStatus.Ok };
+			},
+			getBoundingClientRect() {
+				return { x: 0, y: 0, width: 390, height: 844 };
+			},
+			holdMounts() {
+				trace.push('holdMounts');
+			},
+			releaseMounts() {
+				trace.push('releaseMounts');
+			},
+			dispatchCommand(_tag, name) {
+				trace.push(`dispatchCommand:${name}`);
+			},
+		};
+		const ctx = createHostContext({
+			clock: { nowMs: () => 0 },
+			scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+			transport,
+			foreignAdapter: null,
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+		let scrollHandle: { dispatchCommand(name: string, args?: readonly unknown[]): void } | null = null;
+		const spacer = el('native-view', { style: { height: 2000 } });
+		const scroll = el('native-scroll', { ref: (h: typeof scrollHandle) => { scrollHandle = h; } }, [spacer]);
+		appendChild(root, scroll);
+		host.startSurface(21, root, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const scrollTag = host.tagOf(scroll)!;
+		expect(scrollTag).toBeGreaterThan(0);
+		expect(scrollHandle).not.toBeNull();
+
+		// 1. Dirty prepend + adjustScrollOffset MUST flush Transaction.Mount INSIDE holdMounts/releaseMounts BEFORE the command.
+		trace.length = 0;
+		spacer.setProp('style', { height: 14000 });
+		host.onInvalidate(spacer, 'props');
+		scrollHandle!.dispatchCommand('adjustScrollOffset', [0, 12000]);
+		expect(trace).toEqual(['holdMounts', 'submitBatch', 'dispatchCommand:adjustScrollOffset', 'releaseMounts']);
+
+		// 2. Clean surface dispatches directly with zero redundant flush or hold.
+		trace.length = 0;
+		scrollHandle!.dispatchCommand('scrollTo', [0, 12000, true]);
+		expect(trace).toEqual(['dispatchCommand:scrollTo']);
+
+		// 3. Dirty row recycle + ViewportHold MUST flush Transaction.Mount BEFORE Transaction.ViewportHold inside holdMounts/releaseMounts.
+		trace.length = 0;
+		spacer.setProp('style', { height: 16000 });
+		host.onInvalidate(spacer, 'props');
+		host.commitAtomicWithTag(scrollTag, () => trace.push('setViewportHold'));
+		expect(trace).toEqual(['holdMounts', 'submitBatch', 'setViewportHold', 'releaseMounts']);
+
+		host.stopSurface(21);
+	});
+
+	test('zero-JSON directWake + JSI drainEvents pipeline delivers touch, scroll, input, click & surfaceConfig with 0 JSON.parse calls', () => {
+		const listeners = new Map<string, (ev?: unknown) => void>();
+		const ring: Array<{ tag: number; name: string; payload: Record<string, unknown> }> = [];
+		let drainCalls = 0;
+		const fakeJsi: GlobalDirectEngineJsi = {
+			loadStyleAtomPool: () => CoreStatus.Ok,
+			submitBatch: () => ({ status: CoreStatus.Ok }),
+			getBoundingClientRect: () => ({ x: 0, y: 0, width: 390, height: 844 }),
+			reclaimSlots: () => CoreStatus.Ok,
+			drainEvents: () => {
+				drainCalls++;
+				return ring.splice(0, ring.length);
+			},
+		};
+		const runtime = createDirectRuntime({
+			jsi: fakeJsi,
+			engineModule: {
+				addListener: (eventName: string, cb: (ev?: unknown) => void) => {
+					listeners.set(eventName, cb);
+					return { remove: () => { listeners.delete(eventName); } };
+				},
+			},
+			readWindowConfig: () => ({ widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false }),
+			subscribeColorScheme: () => () => {},
+		});
+
+		let clicked = 0;
+		let changed = '';
+		const scrolledYs: number[] = [];
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+		const btn = el('native-pressable', { onPress: () => { clicked++; } });
+		const input = el('native-input', { onChangeText: (t: string) => { changed = t; } });
+		const scroll = el('native-scroll', {
+			onScroll: (ev: { nativeEvent: { contentOffset: { y: number } } }) => {
+				scrolledYs.push(ev.nativeEvent.contentOffset.y);
+			},
+		}, [el('native-view', {})]);
+		appendChild(root, btn);
+		appendChild(root, input);
+		appendChild(root, scroll);
+		runtime.host.startSurface(31, root, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+
+		const btnTag = runtime.host.tagOf(btn)!;
+		const inputTag = runtime.host.tagOf(input)!;
+		const scrollTag = runtime.host.tagOf(scroll)!;
+
+		ring.push(
+			{ tag: scrollTag, name: 'scroll', payload: { target: scrollTag, contentOffset: { x: 0, y: 1234 }, contentSize: { width: 390, height: 50000 }, layoutMeasurement: { width: 390, height: 800 }, velocity: { x: 0, y: 4 } } },
+			{ tag: inputTag, name: 'change', payload: { target: inputTag, text: 'zero-json', eventCount: 1, selection: { start: 9, end: 9 } } },
+			{ tag: btnTag, name: 'click', payload: { target: btnTag } },
+			{ tag: 31, name: 'surfaceConfig', payload: { widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1, rtl: true } },
+		);
+
+		const origParse = JSON.parse;
+		let jsonParseCalls = 0;
+		JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+			jsonParseCalls++;
+			return origParse(...args);
+		}) as typeof JSON.parse;
+		try {
+			listeners.get('directWake')?.();
+		} finally {
+			JSON.parse = origParse;
+		}
+
+		expect(jsonParseCalls).toBe(0);
+		expect(drainCalls).toBe(1);
+		expect(scrolledYs).toEqual([1234]);
+		expect(changed).toBe('zero-json');
+		expect(clicked).toBe(1);
+		expect(ring.length).toBe(0);
+
+		runtime.host.stopSurface(31);
+		runtime.dispose();
+	});
+
+	test('encodes native linear-gradient (record 144) and EngineImage options (record 84) cleanly', () => {
+		const submitted: Array<{ ops: number[]; strings: string[] }> = [];
+		const transport: DirectEngineTransport = {
+			submitBatch(batch) {
+				submitted.push({ ops: Array.from(batch.cmds.subarray(0, batch.cmdCount)), strings: [...batch.strings] });
+				return { status: 0 };
+			},
+			getBoundingClientRect: () => null,
+		};
+		const ctx = createHostContext({
+			clock: { nowMs: () => 0 },
+			scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+			transport,
+			foreignAdapter: null,
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+		const gradView = el('native-view', {
+			style: {
+				width: 200,
+				height: 48,
+				backgroundImage: 'linear-gradient(to bottom, rgba(236, 232, 224, 0.96) 0%, rgba(236, 232, 224, 0) 100%)',
+			},
+		});
+		const img = el('native-image', {
+			source: { uri: 'https://cdn.example/a.jpg', cacheKey: 'file:7' },
+			contentFit: 'contain',
+			recyclingKey: 'msg-7',
+			cachePolicy: 'memory-disk',
+			decodeFormat: 'rgb',
+			transition: 150,
+		});
+		appendChild(root, gradView);
+		appendChild(root, img);
+
+		host.startSurface(32, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+
+		expect(submitted.length).toBeGreaterThan(0);
+		const batch = submitted[0]!;
+		// StylePropId.LinearGradient = 144 with 2 stops
+		const gradIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 144);
+		expect(gradIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[gradIdx + 3]).toBe(2);
+
+		// StylePropId.ImageResizeMode = 81 (contain -> 1) and StylePropId.ImageOptions = 84
+		const rmIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 81);
+		expect(rmIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[rmIdx + 3]).toBe(1);
+
+		const optIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 84);
+		expect(optIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.strings[batch.ops[optIdx + 3]!]).toBe('file:7');
+		expect(batch.strings[batch.ops[optIdx + 4]!]).toBe('msg-7');
+		expect(batch.ops[optIdx + 5]).toBe(0);
+		expect(batch.ops[optIdx + 6]).toBe(1);
+		expect(batch.ops[optIdx + 7]).toBe(150);
+
+		host.stopSurface(32);
+	});
+
+	test('encodes native-list (records 87/88) and native-swipe-row (records 89/90) + dispatches zero-JSON events', () => {
+		const submitted: Array<{ ops: number[]; strings: string[] }> = [];
+		const transport: DirectEngineTransport = {
+			submitBatch(batch) {
+				submitted.push({ ops: Array.from(batch.cmds.subarray(0, batch.cmdCount)), strings: [...batch.strings] });
+				return { status: 0 };
+			},
+			getBoundingClientRect: () => null,
+		};
+		const ctx = createHostContext({
+			clock: { nowMs: () => 0 },
+			scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+			transport,
+			foreignAdapter: null,
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+
+		let gotRange: Record<string, unknown> | null = null;
+		let gotSwipe: Record<string, unknown> | null = null;
+
+		const tray = el('native-view', { swipeRole: 2 });
+		const body = el('native-view', { swipeRole: 0 });
+		const swipe = el('native-swipe-row', {
+			listItem: { role: 0, index: 12, key: 'c-12' },
+			swipeConfig: { mode: 'tray', enabled: true, leftWidth: 84, rightWidth: 168, armThreshold: 156, resetKey: 'c-12' },
+			onSwipeEvent: (e: { nativeEvent: Record<string, unknown> }) => { gotSwipe = e.nativeEvent; },
+		}, [tray, body]);
+		const list = el('native-list', {
+			listConfig: { totalCount: 2000, estimatedItemDp: 72, alignToEnd: true, padStartDp: 64, padEndDp: 80, overscan: 8, initialIndex: 1999 },
+			onListRange: (e: { nativeEvent: Record<string, unknown> }) => { gotRange = e.nativeEvent; },
+		}, [swipe]);
+		appendChild(root, list);
+
+		host.startSurface(33, root, { widthDp: 390, heightDp: 844, density: 3, fontScale: 1, rtl: false });
+		expect(submitted.length).toBeGreaterThan(0);
+		const batch = submitted[0]!;
+
+		// Records 87 (ListConfig), 88 (ListItem), 89 (SwipeConfig), 90 (SwipeRole)
+		const listCfgIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 87);
+		expect(listCfgIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[listCfgIdx + 3]).toBe(2000);
+		expect(batch.ops[listCfgIdx + 9]).toBe(1999);
+
+		const listItemIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 88);
+		expect(listItemIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[listItemIdx + 4]).toBe(12);
+		expect(batch.strings[batch.ops[listItemIdx + 5]!]).toBe('c-12');
+
+		const swipeCfgIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 89);
+		expect(swipeCfgIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[swipeCfgIdx + 3]).toBe(0); // tray mode
+		expect(batch.ops[swipeCfgIdx + 4]).toBe(1); // enabled
+
+		const swipeRoleIdx = batch.ops.findIndex((v, i) => v === 8 && batch.ops[i + 2] === 90);
+		expect(swipeRoleIdx).toBeGreaterThanOrEqual(0);
+		expect(batch.ops[swipeRoleIdx + 3]).toBe(2);
+
+		// Dispatch typed zero-JSON events onto list and swipe tags
+		const listTag = host.tagOf(list)!;
+		const swipeTag = host.tagOf(swipe)!;
+		expect(host.dispatchNativeEvent(listTag, 'listRange', { reqStart: 10, reqEnd: 30, firstVisible: 15, lastVisible: 24, isAtEnd: false })).toBe(true);
+		expect(host.dispatchNativeEvent(swipeTag, 'swipeEvent', { eventCode: 7, side: 1 })).toBe(true);
+		expect(gotRange).toEqual({ reqStart: 10, reqEnd: 30, firstVisible: 15, lastVisible: 24, isAtEnd: false });
+		expect(gotSwipe).toEqual({ eventCode: 7, side: 1 });
+
+		host.stopSurface(33);
+	});
+
+	test('encodes zero-JSON MotionGraph & EngineGestureHost batches and dispatches finish/gesture callbacks', () => {
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		const motionBatches: Array<{ ints: number[]; floats: number[] }> = [];
+		const gestureBatches: Array<{ ints: number[]; floats: number[] }> = [];
+		const fakeJsi: GlobalDirectEngineJsi = {
+			loadStyleAtomPool: () => 0,
+			submitBatch: () => ({ status: 0 }),
+			getBoundingClientRect: (tag) => (tag === 0x40020100 ? { x: 12, y: 44, width: 120, height: 48 } : null),
+			motionBatch(ints, floats) {
+				motionBatches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+				return true;
+			},
+			gestureBatch(ints, floats) {
+				gestureBatches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+				return true;
+			},
+			reclaimSlots: () => 0,
+		};
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = fakeJsi;
+		try {
+			const rect = measureNodeRect({ tag: 0x40020100 });
+			expect(rect).toEqual({ x: 12, y: 44, width: 120, height: 48 });
+
+			const prog = createMotionValue(0);
+			const derived = motionInterp(prog, [0, 1], [100, 0]);
+			let finishGot: { finished: boolean; value: number } | null = null;
+			prog.spring(1, { stiffness: 300, damping: 30, onFinish: (finished, value) => { finishGot = { finished, value }; } });
+			prog.timing(0.5, { duration: 180, easing: [0.22, 1, 0.36, 1] });
+			const bind = motionBind({ tag: 0x40020100 }, {
+				opacity: [prog, [0, 1], [0, 1]],
+				translateY: derived,
+				backgroundColor: { source: prog, input: [0, 1], colors: ['#00000000', '#112233'] },
+			});
+			motionBindScroll({ tag: 0x40020200 }, prog, { axis: 'y', clampMax: 96 });
+			motionBindKeyboard({ height: prog });
+
+			let panActive = false;
+			let panEndTx = -1;
+			const pan = attachPanGesture({ tag: 0x40020100 }, {
+				onlyWhenScrollTop: true,
+				activeOffsetX: [-12, 12],
+				failOffsetY: [-10, 10],
+				driveX: { value: prog, mode: 'rubber', scale: 1, min: 0, max: 300, rubberLinearEnd: 44, rubberFactor: 0.28 },
+				arm: { threshold: 56, disarmThreshold: 46 },
+				onActive: () => { panActive = true; },
+				onEnd: (ev) => { panEndTx = ev.translationX; },
+			});
+			const pinch = attachPinchGesture({ tag: 0x40020100 }, {
+				scaleValue: prog,
+				minScale: 1,
+				maxScale: 4,
+			});
+
+			expect(flushMotion()).toBe(true);
+			expect(flushGestures()).toBe(true);
+
+			expect(motionBatches.length).toBe(1);
+			const mInts = motionBatches[0]!.ints;
+			expect(mInts).toContain(MOTION_CMD_CREATE_VALUE);
+			expect(mInts).toContain(MOTION_CMD_DERIVE);
+			expect(mInts).toContain(MOTION_CMD_SPRING);
+			expect(mInts).toContain(MOTION_CMD_TIMING);
+			expect(mInts).toContain(MOTION_CMD_BIND_PROP);
+			expect(mInts).toContain(MOTION_CMD_BIND_SCROLL);
+			expect(mInts).toContain(MOTION_CMD_BIND_KEYBOARD);
+
+			expect(gestureBatches.length).toBe(1);
+			expect(gestureBatches[0]!.ints[0]).toBe(1); // GCMD_UPSERT_PAN
+			expect(gestureBatches[0]!.floats.length).toBe(22); // 20 pan + 2 pinch
+
+			// Stale seq finish is ignored; current seq fires callback and mirrors value.
+			expect(dispatchMotionFinishEvent(prog.id, 1, false, 0.2)).toBe(false);
+			expect(finishGot).toBeNull();
+			prog.spring(1, { onFinish: (finished, value) => { finishGot = { finished, value }; } });
+			expect(dispatchMotionFinishEvent(prog.id, 3, true, 1)).toBe(true);
+			expect(finishGot).toEqual({ finished: true, value: 1 });
+			expect(prog.value).toBe(1);
+
+			expect(dispatchNativeGestureEvent({ target: 0x40020100, gestureId: pan.gestureId, phase: GESTURE_PHASE_ACTIVE, translationX: 14 })).toBe(true);
+			expect(dispatchNativeGestureEvent({ target: 0x40020100, gestureId: pan.gestureId, phase: GESTURE_PHASE_END, translationX: 88 })).toBe(true);
+			expect(panActive).toBe(true);
+			expect(panEndTx).toBe(88);
+
+			pan.dispose();
+			pinch.dispose();
+			bind.dispose(true);
+			derived.dispose();
+			prog.dispose();
+			expect(flushMotion()).toBe(true);
+			expect(flushGestures()).toBe(true);
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('early Svelte ref handles (tag === -1 pre-commit) defer motionBind, motionBindScroll, attachPanGesture, and flush measureNodeRect', () => {
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		const motionBatches: Array<{ ints: number[]; floats: number[] }> = [];
+		const gestureBatches: Array<{ ints: number[]; floats: number[] }> = [];
+		const fakeJsi: GlobalDirectEngineJsi = {
+			loadStyleAtomPool: () => 0,
+			submitBatch: () => ({ status: 0 }),
+			getBoundingClientRect: () => ({ x: 10, y: 20, width: 200, height: 60 }),
+			motionBatch(ints, floats) {
+				motionBatches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+				return true;
+			},
+			gestureBatch(ints, floats) {
+				gestureBatches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+				return true;
+			},
+			reclaimSlots: () => 0,
+		};
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = fakeJsi;
+		try {
+			const ctx = createHostContext({
+				clock: { nowMs: () => 0 },
+				scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+				transport: {
+					loadStyleAtomPool: () => 0,
+					submitBatch: () => ({ status: 0 }),
+					getBoundingClientRect: (tag) => (tag > 0 ? { x: 10, y: 20, width: 200, height: 60 } : null),
+				},
+				foreignAdapter: null,
+			});
+			const host = new DirectHost(ctx);
+			const root = new NativeNode('fragment');
+			root.surfaceRoot = true;
+			host.startSurface(41, root, { widthDp: 360, heightDp: 780, density: 3, fontScale: 1, rtl: false });
+
+			let boxRef: (MotionTargetLike & { readonly tag: number }) | null = null;
+			let cancelledRef: (MotionTargetLike & { readonly tag: number }) | null = null;
+			const box = el('native-view', { ref: (h: MotionTargetLike & { readonly tag: number }) => { boxRef = h; } });
+			const cancelledBox = el('native-view', { ref: (h: MotionTargetLike & { readonly tag: number }) => { cancelledRef = h; } });
+			appendChild(root, box);
+			appendChild(root, cancelledBox);
+			host.onInvalidate(root, 'children');
+			host.deliverEarlyRef(box);
+			host.deliverEarlyRef(cancelledBox);
+
+			// Before flushSurface commits, Svelte's early ref handle has tag === -1.
+			expect(boxRef?.tag).toBe(-1);
+
+			const mv = createMotionValue(0.5);
+			const bind = motionBind(boxRef, { opacity: mv });
+			const unbindScroll = motionBindScroll(boxRef, mv, { axis: 'y', clampMax: 96 });
+			const pan = attachPanGesture(boxRef, { enabled: false, activeOffsetY: [Number.NaN, 8] });
+			// Mutate enabled before commit -> must be reflected in the deferred upsert.
+			pan.setEnabled(true);
+
+			// Bind and dispose before commit -> must emit zero commands for cancelledBox.
+			const cancelledBind = motionBind(cancelledRef, { opacity: mv });
+			const cancelledPan = attachPanGesture(cancelledRef, { activeOffsetY: [Number.NaN, 8] });
+			cancelledBind.dispose(false);
+			cancelledPan.dispose();
+
+			// Flushing motion/gestures before surface commit only emits CREATE_VALUE (no invalid tag=-1 bind).
+			flushMotion();
+			flushGestures();
+			expect(bind.tag).toBe(-1);
+			expect(pan.tag).toBe(-1);
+			expect(gestureBatches.length).toBe(0);
+
+			// Committing the surface drains pendingRefOps so binds and gestures emit with the committed tag.
+			host.flushSurface(41);
+			flushMotion();
+			flushGestures();
+
+			const committedTag = boxRef?.tag ?? -1;
+			expect(committedTag).toBeGreaterThan(0);
+			expect(bind.tag).toBe(committedTag);
+			expect(pan.tag).toBe(committedTag);
+
+			const allMInts = motionBatches.flatMap((b) => b.ints);
+			expect(allMInts).toContain(MOTION_CMD_BIND_PROP);
+			expect(allMInts).toContain(MOTION_CMD_BIND_SCROLL);
+			expect(allMInts).toContain(committedTag);
+
+			expect(gestureBatches.length).toBe(1);
+			// GCMD_UPSERT_PAN, gid, committedTag, flags (FLAG_ENABLED = 1 from pre-commit setEnabled(true))
+			expect(gestureBatches[0]!.ints[0]).toBe(1);
+			expect(gestureBatches[0]!.ints[2]).toBe(committedTag);
+			expect(gestureBatches[0]!.ints[3]! & 1).toBe(1);
+
+			// measureNodeRect works synchronously on a freshly mounted dirty node too.
+			let freshRef: (MotionTargetLike & { readonly tag: number }) | null = null;
+			const fresh = el('native-view', { ref: (h: MotionTargetLike & { readonly tag: number }) => { freshRef = h; } });
+			appendChild(root, fresh);
+			host.onInvalidate(root, 'children');
+			host.deliverEarlyRef(fresh);
+			expect(freshRef?.tag).toBe(-1);
+			expect(measureNodeRect(freshRef)).toEqual({ x: 10, y: 20, width: 200, height: 60 });
+			expect(freshRef?.tag).toBeGreaterThan(0);
+
+			unbindScroll();
+			pan.dispose();
+			bind.dispose(true);
+			mv.dispose();
+			host.stopSurface(41);
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('SSR / non-Direct hosts never leak native MotionValue/Gesture IDs, spring inherits velocity via NaN, and host resets cleared aux props', () => {
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			// 1. Without __svelteDirectEngine (SSR / Web / unbridged hosts): 1,000 undisposed MotionValues & Gestures consume 0 native IDs.
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = undefined;
+			for (let i = 0; i < 1000; i++) {
+				const mv = createMotionValue(i);
+				expect(mv.id).toBe(0);
+				expect(mv.value).toBe(i);
+				mv.spring(i + 1);
+				expect(mv.value).toBe(i + 1);
+				const b = motionBind({ tag: 0x40020100 }, { opacity: mv });
+				expect(b.native).toBe(false);
+				const g = attachPanGesture({ tag: 0x40020100 }, { activeOffsetX: [-10, 10] });
+				expect(g.gestureId).toBe(0);
+			}
+
+			// 2. With __svelteDirectEngine installed: spring() without velocity passes NaN (live velocity inheritance),
+			//    while explicit velocity passes through untouched.
+			const motionBatches: Array<{ ints: number[]; floats: number[] }> = [];
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: 0, frameCount: 0, dirtyCount: 0, reclaimedCount: 0, foreignCount: 0 }),
+				motionBatch(ints, floats) {
+					motionBatches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+					return true;
+				},
+			};
+			const mv = createMotionValue(0);
+			expect(mv.id).toBe(1); // Proof: 1,000 SSR values did NOT consume the native pool!
+			mv.spring(100, { stiffness: 300, damping: 26 });
+			flushMotion();
+			// floats: [initial=0, toValue=100, stiffness=300, damping=26, mass=1, velocity=NaN, rDisp=0.01, rSpeed=0.01]
+			expect(Number.isNaN(motionBatches[0]!.floats[5]!)).toBe(true);
+
+			mv.spring(0, { stiffness: 300, damping: 26, velocity: -420 });
+			flushMotion();
+			expect(motionBatches[1]!.floats[4]).toBe(-420);
+			mv.dispose();
+
+			// 3. Clearing HitSlop, ListItem, SwipeRole, ImageTint, ImageHeaders, ImageOptions emits explicit reset/unset ops.
+			const batches: CommandBatchSlice[] = [];
+			const ctx = createHostContext({
+				clock: { nowMs: () => 0 },
+				scheduler: { scheduleMicrotask: () => {}, setTimeout: () => 1, clearTimeout: () => {} },
+				transport: {
+					loadStyleAtomPool: () => 0,
+					submitBatch(b) {
+						batches.push({
+							cmds: new Int32Array(b.cmds),
+							strings: [...b.strings],
+						});
+						return { status: CoreStatus.Ok };
+					},
+				},
+				foreignAdapter: null,
+			});
+			const host = new DirectHost(ctx);
+			const root = new NativeNode('fragment');
+			root.surfaceRoot = true;
+			const img = el('native-image', {
+				source: { uri: 'https://example.com/a.png', headers: { Authorization: 'Bearer x' } },
+				tintColor: '#ff0000',
+				cacheKey: 'k1',
+				hitSlop: 8,
+				listItem: { role: 0, index: 3, key: 'r3' },
+				swipeRole: 1,
+			});
+			appendChild(root, img);
+			host.startSurface(55, root, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			expect(batches.length).toBe(1);
+
+			// Now clear every auxiliary prop and verify reset/unset commands land on the wire.
+			img.setProp('source', { uri: 'https://example.com/a.png' });
+			img.setProp('tintColor', undefined);
+			img.setProp('cacheKey', undefined);
+			img.setProp('hitSlop', undefined);
+			img.setProp('listItem', undefined);
+			img.setProp('swipeRole', 0);
+			host.onInvalidate(img, 'props');
+			host.flushSurface(55);
+			expect(batches.length).toBe(2);
+
+			// Parse exact SetProp/UnsetProp propIds (never match CmdOp.Commit == 14 accidentally).
+			const resetCmds = batches[1]!.cmds;
+			const touchedProps = new Set<number>();
+			for (let i = 0; i + 2 < resetCmds.length; i++) {
+				if (resetCmds[i] === CmdOp.SetProp || resetCmds[i] === CmdOp.UnsetProp) {
+					touchedProps.add(resetCmds[i + 2]!);
+				}
+			}
+			expect(touchedProps.has(StylePropId.HitSlop)).toBe(true);
+			expect(touchedProps.has(StylePropId.ListItem)).toBe(true);
+			expect(touchedProps.has(StylePropId.SwipeRole)).toBe(true);
+			expect(touchedProps.has(StylePropId.ImageTint)).toBe(true);
+			expect(touchedProps.has(StylePropId.ImageHeaders)).toBe(true);
+			expect(touchedProps.has(StylePropId.ImageOptions)).toBe(true);
+			host.stopSurface(55);
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
 });

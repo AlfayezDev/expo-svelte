@@ -14,15 +14,31 @@
 # then arrive a frame late (a warning in the log, no crash). The class keeps its name too, so the warning and a later look at the dispatcher read the real one.
 -keepclassmembers class com.facebook.react.uimanager.events.FabricEventDispatcher { java.util.concurrent.CopyOnWriteArrayList postEventDispatchListeners; }
 
-# Direct Svelte Engine JNI entry points called from C++20 `DirectEngineJsi.cpp` by class & method name.
+# Keep all @DoNotStrip native/JNI callbacks self-contained even under R8 full mode.
+-keep,allowobfuscation @interface com.facebook.proguard.annotations.DoNotStrip
+-keep @com.facebook.proguard.annotations.DoNotStrip class *
+-keepclassmembers class * {
+  @com.facebook.proguard.annotations.DoNotStrip *;
+}
+
+# Direct Svelte Engine JNI entry points called from C++20 `DirectEngineJsi.cpp` and `Affinity.cpp` by class & method name.
+-keep class expo.modules.svelteengine.Affinity {
+  native <methods>;
+}
 -keep class expo.modules.svelteengine.TextLayouts {
   public static float[] measureDirect(...);
   public static long measureDirectSingle(...);
+  public static long measureInputDirect(...);
   public static void clearDirectPreparedBatch();
   public static java.lang.Object[] takeDirectPreparedBatch(int[]);
 }
 -keep class expo.modules.svelteengine.MountingManager {
   public void onTransaction(int, int[], java.lang.String[], java.lang.Object[]);
-  public void onDirectEvent(int, java.lang.String, java.lang.String);
+  public void onDirectWake();
+  public void applyDirectLayoutFrames(int[], int);
+  public void applyDirectReanimatedPaint(int, int, float[], int[]);
+  public void clearDirectReanimated(int);
+  public void submitMotionBatch(int[], float[]);
+  public void submitGestureBatch(int[], float[]);
   public int[] drainReclaimedDirectSlots();
 }

@@ -217,15 +217,8 @@ export function transformRect(box: Rect, ops: readonly TransformOp[], origin: { 
 
 // --- Styles -------------------------------------------------------------------------------------------------------------------
 
-/** A style (an object, or arrays of them, with falsy entries) as one object, later entries winning; a shared value or any other object that is not a plain record is skipped. */
-export function flattenStyle(style: unknown, into: Record<string, unknown> = {}): Record<string, unknown> {
-  if (Array.isArray(style)) for (const item of style) flattenStyle(item, into);
-  else if (style !== null && typeof style === "object") for (const key in style as Record<string, unknown>) {
-    const value = (style as Record<string, unknown>)[key];
-    if (value !== undefined) into[key] = value;
-  }
-  return into;
-}
+import { flattenStyle } from "../runtime/flatten-style.ts";
+export { flattenStyle };
 
 /** The style a node's own attributes give it (`style`, `nativeStyle`, the style of `class`), flattened. */
 export function naturalStyle(props: Readonly<Record<string, unknown>>): Record<string, unknown> {

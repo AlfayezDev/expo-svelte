@@ -18,7 +18,7 @@
   const resolveProps = createNativeProps();
   const resolveInner = createNativeProps();
   let handle: HostHandle | null = null;
-  const engine = keyboardDriven();
+  const engine = keyboardDriven("avoid");
   const driven = $derived(engine && behavior === "position");
   let inner = $state<HostHandle | null>(null);
   let outer = $state<HostHandle | null>(null);

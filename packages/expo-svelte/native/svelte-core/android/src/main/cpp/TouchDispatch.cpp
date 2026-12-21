@@ -91,37 +91,29 @@ void SvelteEngineNative::dispatchTouch(
 
   for (Tag target : eventTargets) {
     if (isDirectTag(target)) {
-      static constexpr const char *kTouchNames[4] = {"touchStart", "touchMove", "touchEnd", "touchCancel"};
-      const char *evName = (type >= 0 && type < 4) ? kTouchNames[type] : "touchCancel";
-      auto mkDynTouch = [&](int i) -> folly::dynamic {
-        return folly::dynamic::object("identifier", id[i])("target", tg[i])(
-            "pageX", static_cast<double>(px[i]))("pageY", static_cast<double>(py[i]))(
-            "locationX", static_cast<double>(lx[i]))("locationY", static_cast<double>(ly[i]))(
-            "timestamp", timestampMs);
-      };
-      folly::dynamic touches = folly::dynamic::array();
-      folly::dynamic changed = folly::dynamic::array();
-      folly::dynamic targetTouches = folly::dynamic::array();
-      for (int i = 0; i < count; ++i) {
-        const bool isChanged = type == kMove || type == kCancel || i == changedIndex;
-        const bool inTouches = type != kCancel && !(type == kEnd && i == changedIndex);
-        if (isChanged) changed.push_back(mkDynTouch(i));
-        if (inTouches) {
-          auto td = mkDynTouch(i);
-          if (tg[i] == target) targetTouches.push_back(td);
-          touches.push_back(std::move(td));
-        }
+      expo::sveltecore::DirectEventRecord rec{};
+      rec.tag = target;
+      switch (type) {
+        case kStart: rec.kind = expo::sveltecore::DirectEventKind::TouchStart; break;
+        case kMove: rec.kind = expo::sveltecore::DirectEventKind::TouchMove; break;
+        case kEnd: rec.kind = expo::sveltecore::DirectEventKind::TouchEnd; break;
+        default: rec.kind = expo::sveltecore::DirectEventKind::TouchCancel; break;
       }
-      const int primaryIdx = single ? changedIndex : 0;
-      dispatchDirectEvent(
-          target,
-          evName,
-          folly::dynamic::object("target", target)("timestamp", timestampMs)(
-              "identifier", id[primaryIdx])(
-              "pageX", static_cast<double>(px[primaryIdx]))("pageY", static_cast<double>(py[primaryIdx]))(
-              "locationX", static_cast<double>(lx[primaryIdx]))("locationY", static_cast<double>(ly[primaryIdx]))(
-              "touches", std::move(touches))("changedTouches", std::move(changed))(
-              "targetTouches", std::move(targetTouches)));
+      const int clamped = count <= static_cast<int>(expo::sveltecore::kMaxDirectTouchPoints)
+          ? count
+          : static_cast<int>(expo::sveltecore::kMaxDirectTouchPoints);
+      rec.touchCount = static_cast<uint8_t>(clamped);
+      rec.changedIndex = static_cast<int8_t>(changedIndex < clamped ? changedIndex : -1);
+      rec.timestampMs = timestampMs;
+      for (int i = 0; i < clamped; ++i) {
+        rec.touches[i].target = tg[i];
+        rec.touches[i].identifier = id[i];
+        rec.touches[i].pageX = px[i];
+        rec.touches[i].pageY = py[i];
+        rec.touches[i].localX = lx[i];
+        rec.touches[i].localY = ly[i];
+      }
+      pushDirectEvent(rec);
       continue;
     }
     auto emitter = delegate_->emitterFor(target);

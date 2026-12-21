@@ -1,30 +1,28 @@
 /**
- * Canonical Navigation Specification IR (`nav-spec.ts`) — ZERO Fabric / React / RN imports.
+ * Canonical Navigation Specification IR (no Fabric, React, or React Native imports).
  *
- * Shared single source of truth for:
- *   1. Android Direct Engine binary navigation wire (`src/direct/nav-binary.ts` -> `NavBinaryWire.h`)
- *   2. iOS transitional `nativeID="svelte:..."` encoder (`encodeNavSpecToNativeId` -> `ExpoSvelteID.cpp`)
- *   3. Differential 3-way parity tests (`decodeNavSpecRecords` vs C++ `NavBinaryWire` & `ExpoSvelteID`)
+ * Shared source of truth for:
+ *   - Android Direct Engine binary navigation wire (`src/direct/nav-binary.ts` -> `NavBinaryWire.h`)
+ *   - iOS `nativeID="svelte:..."` encoder (`encodeNavSpecToNativeId` -> `ExpoSvelteID.cpp`)
  */
 import { Kind } from "./direct/wire-constants.js";
-export type Detent = number | "auto";
-export type Presentation = "push" | "modal" | "transparentModal" | "sheet" | "formSheet";
-export type BarStyle = "light" | "dark";
-export type ScreenAnimation = "default" | "none" | "fade" | "slide_from_right" | "slide_from_left" | "slide_from_bottom" | "fade_from_bottom" | "simple_push" | "flip" | "android_activity";
+type Detent = number | "auto";
+type Presentation = "push" | "modal" | "transparentModal" | "sheet" | "formSheet";
+type ScreenAnimation = "default" | "none" | "fade" | "slide_from_right" | "slide_from_left" | "slide_from_bottom" | "fade_from_bottom" | "simple_push" | "flip" | "android_activity";
 export declare const SHEET_MAX_DETENTS = 4;
 export declare const SHEET_DEFAULT_DETENTS: readonly Detent[];
 export declare const BACK_BUTTON_WIDTH = 48;
 export declare const TAB_ICON_SIZE = 24;
 export declare const TOOLBAR_METRICS: {
-    readonly ios: {
-        readonly item: 36;
-        readonly gap: 4;
-        readonly edge: 8;
-    };
     readonly android: {
-        readonly item: 40;
+        readonly edge: 4;
+        readonly item: 48;
+        readonly gap: 0;
+    };
+    readonly ios: {
+        readonly edge: 16;
+        readonly item: 44;
         readonly gap: 4;
-        readonly edge: 8;
     };
 };
 export declare const SLOT_LEFT = 1;
@@ -36,7 +34,6 @@ export interface OptColor {
     readonly set: boolean;
     readonly argb: number;
 }
-export declare const NO_COLOR: OptColor;
 export interface ScreenNavSpec {
     readonly kind: typeof Kind.Screen;
     readonly activityState: number;
@@ -120,23 +117,16 @@ export interface StackNavSpec {
     readonly kind: typeof Kind.Stack;
 }
 export type NavSpec = StackNavSpec | ScreenNavSpec | HeaderNavSpec | SlotNavSpec | TabsNavSpec | TabNavSpec | TabIconNavSpec | ToolbarNavSpec | ToolbarItemNavSpec;
-/** `rrggbbaa` wire string matching `navigation.ts:colorToWire`. */
+/** Formats an `OptColor` (or CSS color / ARGB int) into `rrggbbaa` hex for `svelte:*` `nativeID`s. */
 export declare function colorToWire(value: unknown): string | undefined;
-/** Parses any color accepted by `colorToWire` into a signed 32-bit `0xAARRGGBB` OptColor. */
-export declare function colorToOptArgb(value: unknown): OptColor;
 /** Normalizes up to 4 sheet detents (fractions in `(0, 1]` or `"auto"`), deduplicated, falling back to `[0.5, 1]`. */
 export declare function normalizeDetents(input: unknown): Detent[];
 /** Normalizes a tab / toolbar-item badge (`true` -> `""` dot, `> 99` -> `"99+"`). */
 export declare function badgeText(badge: unknown): string | undefined;
-export declare function normalizeScreenSpec(attrs: Readonly<Record<string, unknown>>): ScreenNavSpec;
-export declare function normalizeHeaderSpec(attrs: Readonly<Record<string, unknown>>): HeaderNavSpec;
-export declare function normalizeSlotSpec(tagName: string, attrs: Readonly<Record<string, unknown>>): SlotNavSpec;
-export declare function normalizeTabsSpec(attrs: Readonly<Record<string, unknown>>): TabsNavSpec;
-export declare function normalizeTabSpec(attrs: Readonly<Record<string, unknown>>): TabNavSpec;
-export declare function normalizeToolbarSpec(attrs: Readonly<Record<string, unknown>>): ToolbarNavSpec;
-export declare function normalizeToolbarItemSpec(attrs: Readonly<Record<string, unknown>>): ToolbarItemNavSpec;
 /** Normalizes any `native-*` navigation tag + attributes into a canonical `NavSpec` IR (or `null` for non-nav tags). */
 export declare function normalizeNavSpec(tagName: string, attrs: Readonly<Record<string, unknown>>): NavSpec | null;
+/** Bottom-anchored Yoga box for a sheet screen sized from its detents and available surface height. */
+export declare function sheetStyle(detents: readonly Detent[], available: number | undefined): Record<string, unknown>;
 /** Layout box styles owned by navigation tags (identical across Android Direct Engine and iOS Fabric). */
 export declare function navLayoutStyle(tagName: string, attrs: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /**
@@ -144,3 +134,4 @@ export declare function navLayoutStyle(tagName: string, attrs: Readonly<Record<s
  * (consumed by `ExpoSvelteID.cpp` and verified differentially against Android `NavBinaryWire`).
  */
 export declare function encodeNavSpecToNativeId(spec: NavSpec): string;
+export {};

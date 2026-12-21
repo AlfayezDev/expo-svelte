@@ -1,6 +1,7 @@
 package expo.modules.svelteengine
 
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Trace
@@ -22,6 +23,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.typedarray.Int32Array
 import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineRoot
+import expo.modules.svelteengine.views.ImageLoader
 import java.nio.ByteOrder
 
 class SvelteEngineModule : Module() {
@@ -32,11 +34,11 @@ class SvelteEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SvelteEngine")
 
-    Events("insets", "endVisible", "scrollThreshold", "animFinish", "directEvent")
+    Events("insets", "endVisible", "scrollThreshold", "animFinish", "directWake")
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
-    OnDestroy { setAnimatedUpdater(null); setKeyboardSource(null); AnimatedBridge.uninstall(); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
+    OnDestroy { setAnimatedUpdater(null); setKeyboardSource(null); AnimatedBridge.uninstall(); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.motion?.clear(); mountingManager?.gestureHost?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
 
     Function("install") { reanimatedReady: Boolean? ->
       if (native != null) return@Function true
@@ -49,10 +51,10 @@ class SvelteEngineModule : Module() {
       val manifestDirect = try {
         val ai = reactContext.packageManager.getApplicationInfo(
           reactContext.packageName,
-          android.content.pm.PackageManager.GET_META_DATA,
+          PackageManager.GET_META_DATA,
         )
         ai.metaData?.getBoolean("expo.modules.svelteengine.direct", false) == true
-      } catch (_: Throwable) {
+      } catch (_: PackageManager.NameNotFoundException) {
         false
       }
       val launch = (appContext.currentActivity ?: reactContext.currentActivity)?.intent
@@ -74,8 +76,8 @@ class SvelteEngineModule : Module() {
       val manager = MountingManager(reactContext, lab)
       val engine = SvelteEngineNative(fabric, manager)
       manager.attach(engine)
-      manager.onDirectEvent = { tag, name, payload ->
-        sendEvent("directEvent", mapOf("tag" to tag, "name" to name, "payload" to payload))
+      manager.onDirectWake = {
+        sendEvent("directWake", emptyMap<String, Any>())
       }
       manager.foreign.install(fabric) // always installed so hybrid Direct foreign islands adopt Fabric views cleanly
       manager.events.install(fabric)
@@ -98,7 +100,11 @@ class SvelteEngineModule : Module() {
       manager.animator.onFinish = { id, finished ->
         sendEvent("animFinish", mapOf("id" to id, "finished" to finished))
       }
-      installAnimatedHook(manager)
+      if (lab.directEngine) {
+        setKeyboardSource(manager.keyboard)
+      } else {
+        installAnimatedHook(manager)
+      }
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
@@ -193,10 +199,11 @@ class SvelteEngineModule : Module() {
     // is given. Synchronous: the subscription that follows, on the same thread, finds it.
     Function("keyboardMotionNext") { mountingManager?.keyboard?.rawNext() }
 
-    // Commands for engine tags. Fire-and-forget on the main thread, queued behind mounting batches already posted.
+    // Commands for engine tags. Queued in strict causal TransactionOrder behind preceding mounting batches
+    // (and drained atomically in one UI-thread Looper message when bracketed by `holdMounts`/`releaseMounts`).
     Function("dispatchCommand") { tag: Int, name: String, args: List<Any?> ->
       val manager = mountingManager ?: return@Function false
-      onMain { Commands.dispatch(manager, tag, name, args) }
+      manager.submitCommand(tag, name, args)
       true
     }
 
@@ -343,9 +350,9 @@ class SvelteEngineModule : Module() {
     }
 
     // Associates a Direct Engine `EngineForeign` slot tag with its disjoint Fabric foreign island root tag.
-    Function("bindForeignSlot") { slotTag: Int, surfaceId: Int, foreignRootTag: Int ->
+    Function("bindForeignSlot") { slotTag: Int, _: Int, foreignRootTag: Int ->
       val manager = mountingManager ?: return@Function false
-      manager.foreign.bindSlot(slotTag, surfaceId, foreignRootTag)
+      manager.foreign.bindSlot(slotTag, foreignRootTag)
       onMain { manager.foreign.tryAdoptBound(slotTag) }
       true
     }
@@ -357,7 +364,7 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Releases a Direct foreign view back to its Fabric holder before `completeRoot` removes it (`0` IndexOutOfBounds, `0` leaks).
+    // Releases a Direct foreign view back to its Fabric holder before `completeRoot` removes it.
     Function("prepareForeignUnmount") { slotTag: Int ->
       val manager = mountingManager ?: return@Function false
       manager.foreign.prepareUnmount(slotTag)
@@ -449,6 +456,40 @@ class SvelteEngineModule : Module() {
     Function("measure") { tag: Int ->
       val manager = mountingManager ?: return@Function null
       onMainBlocking { Commands.measure(manager, tag) }
+    }
+
+    // Native EngineImage disk/memory cache helpers.
+    AsyncFunction("prefetchImage") { uri: String, headers: Map<String, String>?, cacheKey: String?, cachePolicy: String?, promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || uri.isEmpty()) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      val headerArr = if (headers.isNullOrEmpty()) null else {
+        val out = ArrayList<String>(headers.size * 2)
+        for ((k, v) in headers) { out.add(k); out.add(v) }
+        out.toTypedArray()
+      }
+      val policy = ImageCacheRules.parsePolicyName(cachePolicy)
+      ImageLoader.prefetch(context, uri, headerArr, cacheKey, policy) { ok ->
+        promise.resolve(ok)
+      }
+    }
+
+    AsyncFunction("clearImageMemoryCache") { promise: Promise ->
+      ImageLoader.clearMemoryCache()
+      promise.resolve(true)
+    }
+
+    AsyncFunction("clearImageDiskCache") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      ImageLoader.clearDiskCache(context) { ok ->
+        promise.resolve(ok)
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 /**
- * Pure zero-allocation CSS hex/rgb/rgba color parser (`src/runtime/color-parse.ts`).
+ * Pure zero-allocation CSS hex/rgb/rgba color parser.
  * Shared by both `src/direct/` and `src/fabric/` with zero React Native or Fabric imports.
  */
 
@@ -135,8 +135,7 @@ export function parseColorRgba(color: string): number | undefined {
     if (i !== end) return undefined;
     return ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
   }
-  const named = NAMED_COLORS[color.toLowerCase()];
-  return named;
+  return NAMED_COLORS[color.toLowerCase()];
 }
 
 const COLOR_ARGB_CACHE = new Map<string, number>();

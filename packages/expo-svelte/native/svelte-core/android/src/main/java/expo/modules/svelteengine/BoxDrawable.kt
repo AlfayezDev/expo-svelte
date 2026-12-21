@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -11,6 +12,7 @@ import android.graphics.PathEffect
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
@@ -80,6 +82,18 @@ class BoxDrawable : Drawable() {
   private var uniformRadii = false
   private var anyWidth = false
   private var needUpdatePath = true
+  private var gradientRaw: IntArray? = null
+  private var gradientShader: LinearGradient? = null
+  private var gradColors: IntArray? = null
+  private var gradPositions: FloatArray? = null
+
+  /** Sets or clears a native linear gradient fill (record 144 payload). */
+  fun setLinearGradient(raw: IntArray?) {
+    if (gradientRaw contentEquals raw) return
+    gradientRaw = raw?.copyOf()
+    needUpdatePath = true
+    invalidateSelf()
+  }
 
   /** Writes the box; true when something differed (the drawable draws again). [widths] and [radii] are dp, [colors] ARGB, all in the orders above. */
   fun set(fill: Int, colors: IntArray, widths: FloatArray, radii: FloatArray, style: Int): Boolean {
@@ -107,6 +121,13 @@ class BoxDrawable : Drawable() {
 
   fun setRadii(radii: FloatArray) {
     if (setRadiiQuietly(radii)) { needUpdatePath = true; invalidateSelf() }
+  }
+
+  fun setBorderWidths(widths: FloatArray) {
+    if (widthsDp.contentEquals(widths)) return
+    widths.copyInto(widthsDp)
+    needUpdatePath = true
+    invalidateSelf()
   }
 
   private fun setRadiiQuietly(radii: FloatArray): Boolean {
@@ -167,12 +188,38 @@ class BoxDrawable : Drawable() {
         centerPath.addRoundRect(centerRect, centerRadii, Path.Direction.CW)
       }
     }
+
+    // Native linear gradient shader: built once per bounds/gradient change, zero allocations in draw().
+    val gRaw = gradientRaw
+    val gCount = StyleRules.gradientStopCount(gRaw)
+    if (gRaw != null && gCount >= 2 && backgroundRect.width() > 0f && backgroundRect.height() > 0f) {
+      val colorsArr = gradColors?.takeIf { it.size == gCount } ?: IntArray(gCount).also { gradColors = it }
+      val posArr = gradPositions?.takeIf { it.size == gCount } ?: FloatArray(gCount).also { gradPositions = it }
+      var lastPos = 0f
+      for (k in 0 until gCount) {
+        val at = StyleRecords.GRADIENT_HEADER_INTS + k * StyleRecords.GRADIENT_STOP_INTS
+        colorsArr[k] = gRaw[at]
+        val rawPos = Float.fromBits(gRaw[at + 1]).coerceIn(0f, 1f)
+        val mono = if (rawPos < lastPos) lastPos else rawPos
+        posArr[k] = mono
+        lastPos = mono
+      }
+      val gx0 = backgroundRect.left + Float.fromBits(gRaw[0]) * backgroundRect.width()
+      val gy0 = backgroundRect.top + Float.fromBits(gRaw[1]) * backgroundRect.height()
+      val gx1 = backgroundRect.left + Float.fromBits(gRaw[2]) * backgroundRect.width()
+      var gy1 = backgroundRect.top + Float.fromBits(gRaw[3]) * backgroundRect.height()
+      if (gx0 == gx1 && gy0 == gy1) gy1 = gy0 + 1f
+      gradientShader = LinearGradient(gx0, gy0, gx1, gy1, colorsArr, posArr, Shader.TileMode.CLAMP)
+    } else {
+      gradientShader = null
+    }
   }
 
   override fun draw(canvas: Canvas) {
     if (bounds.isEmpty) return
     updatePath()
     // BackgroundDrawable.draw
+    backgroundPaint.shader = null
     backgroundPaint.color = fill
     if (drawAlpha != 255) backgroundPaint.alpha = (((drawAlpha / 255f) * (Color.alpha(fill) / 255f)) * 255f).roundToInt()
     if (backgroundPaint.alpha != 0) {
@@ -183,6 +230,19 @@ class BoxDrawable : Drawable() {
       } else {
         canvas.drawPath(backgroundPath, backgroundPaint)
       }
+    }
+    val shader = gradientShader
+    if (shader != null && drawAlpha != 0) {
+      backgroundPaint.shader = shader
+      backgroundPaint.alpha = drawAlpha
+      if (uniformRadii && rounded) {
+        canvas.drawRoundRect(backgroundRect, radiiPx[0], radiiPx[1], backgroundPaint)
+      } else if (!rounded) {
+        canvas.drawRect(backgroundRect, backgroundPaint)
+      } else {
+        canvas.drawPath(backgroundPath, backgroundPaint)
+      }
+      backgroundPaint.shader = null
     }
     // BorderDrawable.draw
     if (!anyWidth) return

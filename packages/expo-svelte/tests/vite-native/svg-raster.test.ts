@@ -282,6 +282,33 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     expect(rewrittenJs!).toContain('import { Icon } from "@lucide/svelte";');
   });
 
+  function createRasterVirtualPlugin(
+    name: string,
+    virtualSpec: RegExp,
+    filename: string,
+    fixtureSource: string,
+    table: unknown,
+  ): Plugin {
+    const fileRe = new RegExp(`${filename.replaceAll(".", "\\.")}$`);
+    return {
+      name,
+      setup(builder) {
+        builder.onResolve({ filter: virtualSpec }, () => ({ path: resolve(tests, `vite-native/${filename}`) }));
+        builder.onLoad({ filter: fileRe }, async () => {
+          const { lowerPrimitives } = await import("../../src/lower.ts");
+          const { compile } = await import("svelte/compiler");
+          const { componentOptions } = await import("../../src/compile-options.ts");
+          const lowered = lowerPrimitives(fixtureSource, { filename, html: true, warn: () => {} });
+          return { contents: compile(lowered, componentOptions(filename)).js.code, loader: "js", resolveDir: tests };
+        });
+        builder.onResolve({ filter: /^expo-svelte\/classes-table$/ }, (args) => ({ path: args.path, namespace: "classes-table" }));
+        builder.onLoad({ filter: /.*/, namespace: "classes-table" }, () => ({ contents: `export default ${JSON.stringify(table)};`, loader: "js" }));
+        builder.onResolve({ filter: /^react-native$/ }, (args) => (/[\\/]react-native-svg[\\/]/.test(args.importer) ? { path: "svg-react-native", namespace: "stub" } : undefined));
+        builder.onResolve({ filter: /^react-native-svg\// }, (args) => ({ path: svgLibraryFile(args.path) }));
+      },
+    };
+  }
+
   test("mounts RasterIcon via <RCTImageView tintColor> with zero RNSVG views, inherits currentColor + size + rtl:rotate-180, and falls back to RNSVG on custom strokeWidth/fill", async () => {
     const { table } = convertCss(`
       .size-4 { width: 1rem; height: 1rem; }
@@ -300,24 +327,13 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
       <RasterIcon testID="icon" {asset} {iconNode} name="chevron-right" class={iconClass} {strokeWidth} {fill} />
     </div>`;
 
-    const virtualPlugin: Plugin = {
-      name: "raster-icon-fixture",
-      setup(builder) {
-        builder.onResolve({ filter: /^virtual:raster-fixture\.svelte$/ }, () => ({ path: resolve(tests, "vite-native/raster-virtual.svelte") }));
-        builder.onLoad({ filter: /raster-virtual\.svelte$/ }, async () => {
-          const { lowerPrimitives } = await import("../../src/lower.ts");
-          const { compile } = await import("svelte/compiler");
-          const { componentOptions } = await import("../../src/compile-options.ts");
-          const lowered = lowerPrimitives(fixtureSource, { filename: "raster-virtual.svelte", html: true, warn: () => {} });
-          const out = compile(lowered, componentOptions("raster-virtual.svelte"));
-          return { contents: out.js.code, loader: "js", resolveDir: tests };
-        });
-        builder.onResolve({ filter: /^expo-svelte\/classes-table$/ }, (args) => ({ path: args.path, namespace: "classes-table" }));
-        builder.onLoad({ filter: /.*/, namespace: "classes-table" }, () => ({ contents: `export default ${JSON.stringify(table)};`, loader: "js" }));
-        builder.onResolve({ filter: /^react-native$/ }, (args) => (/[\\/]react-native-svg[\\/]/.test(args.importer) ? { path: "svg-react-native", namespace: "stub" } : undefined));
-        builder.onResolve({ filter: /^react-native-svg\// }, (args) => ({ path: svgLibraryFile(args.path) }));
-      },
-    };
+    const virtualPlugin = createRasterVirtualPlugin(
+      "raster-icon-fixture",
+      /^virtual:raster-fixture\.svelte$/,
+      "raster-virtual.svelte",
+      fixtureSource,
+      table,
+    );
 
     type Harness = {
       Fixture: unknown;
@@ -336,7 +352,7 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
         "react-native/Libraries/Utilities/Appearance": appearanceStub,
         "react-native/Libraries/Image/resolveAssetSource": "export default (s) => (s && typeof s === 'object' ? s : null);",
         "svg-react-native": `
-          import { parseColorArgb } from ${JSON.stringify(src("fabric/view-configs.ts"))};
+          import { parseColorArgb } from ${JSON.stringify(src("runtime/color-parse.ts"))};
           export const processColor = (c) => (typeof c === "number" ? c : typeof c === "string" ? parseColorArgb(c) : null);
           export const PanResponder = { create: () => ({ panHandlers: {} }) };
         `,
@@ -353,7 +369,7 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
       `,
     });
 
-    // 1. Fast path: `<RCTImageView tintColor>` with ZERO `RNSVG*` views!
+    // Fast path: `<RCTImageView tintColor>` with zero `RNSVG*` views.
     h.startSurface(10, h.Fixture, { parentClass: "text-accent", iconClass: "size-4 rtl:rotate-180" });
     await h.tick();
     const fastNodes = host.nodes(10);
@@ -366,7 +382,7 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     expect(imgViews[0]!.props.resizeMode).toBe("contain");
     expect(imgViews[0]!.props.transform).toBeUndefined();
 
-    // Switch to RTL -> `rtl:rotate-180` rotates `<RCTImageView>`!
+    // Switch to RTL -> `rtl:rotate-180` rotates `<RCTImageView>`.
     h.setDirection("rtl");
     await h.tick();
     const imgRtl = host.nodes(10).find((n) => n.name === "RCTImageView")!;
@@ -374,7 +390,7 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     h.setDirection("ltr");
     h.stopSurface(10);
 
-    // Uncolored icon reacts to dark/light system ink changes!
+    // Uncolored icon reacts to dark/light system ink changes.
     h.startSurface(11, h.Fixture, { parentClass: "", iconClass: "size-4" });
     await h.tick();
     const lightTint = (host.nodes(11).find((n) => n.name === "RCTImageView")!.props.tintColor as number) >>> 0;
@@ -385,7 +401,7 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     h.__setColorScheme("light");
     h.stopSurface(11);
 
-    // 2. Fallback on custom `strokeWidth={3}` -> mounts `RNSVGSvgView` + `RNSVGPath`, zero `RCTImageView`!
+    // Fallback on custom `strokeWidth={3}` -> mounts `RNSVGSvgView` + `RNSVGPath`, zero `RCTImageView`.
     h.startSurface(12, h.Fixture, { strokeWidth: 3, parentClass: "text-accent", iconClass: "size-4" });
     await h.tick();
     const fallbackStrokeNodes = host.nodes(12);
@@ -394,12 +410,66 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     expect(fallbackStrokeNodes.some((n) => n.name === "RCTImageView")).toBe(false);
     h.stopSurface(12);
 
-    // 3. Fallback on CSS `fill-danger` -> mounts `RNSVGSvgView`, zero `RCTImageView`!
+    // Fallback on CSS `fill-danger` -> mounts `RNSVGSvgView`, zero `RCTImageView`.
     h.startSurface(13, h.Fixture, { parentClass: "text-accent", iconClass: "size-4 fill-danger" });
     await h.tick();
     const fallbackFillNodes = host.nodes(13);
     expect(fallbackFillNodes.some((n) => n.name === "RNSVGSvgView")).toBe(true);
     expect(fallbackFillNodes.some((n) => n.name === "RCTImageView")).toBe(false);
     h.stopSurface(13);
+  });
+
+  test("stays on <RCTImageView> without crashing when RNSVGSvgViewAndroid is absent (slim fabric: false Android build)", async () => {
+    const { table } = convertCss(`.size-4 { width: 1rem; height: 1rem; } .fill-danger { fill: #ef4444; }`);
+    const fixtureSource = `<script lang="ts">
+      import RasterIcon from ${JSON.stringify(src("components/RasterIcon.svelte"))};
+      const asset = { uri: "file:///icon_check@3x.png", width: 24, height: 24, scale: 3 };
+      const iconNode = [["path", { d: "M20 6 9 17l-5-5" }]];
+    </script>
+    <RasterIcon testID="icon" {asset} {iconNode} name="check" class="size-4 fill-danger" strokeWidth={2.75} />`;
+
+    const virtualPlugin = createRasterVirtualPlugin(
+      "raster-icon-no-rnsvg",
+      /^virtual:raster-no-rnsvg\.svelte$/,
+      "raster-no-rnsvg.svelte",
+      fixtureSource,
+      table,
+    );
+
+    const h = await load<{
+      Fixture: unknown;
+      startSurface: (tag: number, component: unknown, props?: Record<string, unknown>) => void;
+      stopSurface: (tag: number) => void;
+      tick: () => Promise<void>;
+    }>({
+      platform: "android",
+      plugins: [virtualPlugin],
+      stubs: {
+        ...reanimatedStubs,
+        "react-native/Libraries/Utilities/Appearance": appearanceStub,
+        "react-native/Libraries/Image/resolveAssetSource": "export default (s) => (s && typeof s === 'object' ? s : null);",
+        "react-native/Libraries/ReactNative/UIManager": "export default { hasViewManagerConfig: (name) => name !== 'RNSVGSvgViewAndroid', getViewManagerConfig: () => null };",
+        "svg-react-native": `
+          import { parseColorArgb } from ${JSON.stringify(src("runtime/color-parse.ts"))};
+          export const processColor = (c) => (typeof c === "number" ? c : typeof c === "string" ? parseColorArgb(c) : null);
+          export const PanResponder = { create: () => ({ panHandlers: {} }) };
+        `,
+        "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
+      },
+      entry: `
+        import Fixture from "virtual:raster-no-rnsvg.svelte";
+        import ${JSON.stringify(src("css/load-table.ts"))};
+        import { startSurface, stopSurface } from ${JSON.stringify(src("fabric/host.ts"))};
+        import { tick } from "svelte";
+        export { Fixture, startSurface, stopSurface, tick };
+      `,
+    });
+
+    h.startSurface(14, h.Fixture);
+    await h.tick();
+    const nodes = host.nodes(14);
+    expect(nodes.filter((n) => n.name.startsWith("RNSVG"))).toHaveLength(0);
+    expect(nodes.filter((n) => n.name === "RCTImageView")).toHaveLength(1);
+    h.stopSurface(14);
   });
 });

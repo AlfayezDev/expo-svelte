@@ -1,10 +1,7 @@
 /**
- * Packed Binary Command Writer (`src/direct/command-wire.ts`).
- *
- * Encodes `JS DirectHost -> C++20 DirectEngineCore` commands into a growable `Int32Array` +
- * interned `string[]` table with zero per-prop JS object allocations and strict static capacity bounds.
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Packed binary command writer for `DirectHost -> DirectEngineCore`.
+ * Encodes commands into a growable `Int32Array` + interned `string[]` table with static capacity bounds.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
 
 import {
@@ -70,10 +67,6 @@ export class CommandWriter {
 
   get length(): number {
     return this.len;
-  }
-
-  get stringCount(): number {
-    return this.strings.length;
   }
 
   private ensure(extra: number): void {
@@ -225,7 +218,7 @@ export class CommandWriter {
     }
   }
 
-  /** Zero-allocation fast path for single-fragment plain text (99% of mobile `<Text>` nodes). */
+  /** Zero-allocation fast path for single-fragment plain text. */
   setTextSingleFragment(
     tag: number,
     alignment: number,

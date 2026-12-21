@@ -46,6 +46,17 @@ class DirectReanimatedState {
   var textColor = 0
   var fontSizeDp = 0f
   var borderWidthDp = 0f
+  private var savedOrigin = false
+  private var baseOriginXUnit = 0
+  private var baseOriginX = 0f
+  private var baseOriginYUnit = 0
+  private var baseOriginY = 0f
+  private var savedBorderWidths = false
+  private val baseBorderWidths = FloatArray(4)
+  private var savedInputTextColor = false
+  private var baseInputTextColor = 0
+  private var baseFragColors: IntArray? = null
+  private var baseFragSizes: FloatArray? = null
 
   fun merge(addMask: Int, floats: FloatArray, ints: IntArray) {
     mask = mask or addMask
@@ -76,6 +87,14 @@ class DirectReanimatedState {
       if (view.alpha != opacity) view.alpha = opacity
     }
     if (m and MASK_ORIGIN != 0) {
+      if (!savedOrigin) {
+        val curS = st.style
+        baseOriginXUnit = curS?.originXUnit ?: 0
+        baseOriginX = curS?.originX ?: 0f
+        baseOriginYUnit = curS?.originYUnit ?: 0
+        baseOriginY = curS?.originY ?: 0f
+        savedOrigin = true
+      }
       val ox = if (originXUnit == 1) originX * density else originX
       val oy = if (originYUnit == 1) originY * density else originY
       Props.setOrigin(view, st, originXUnit, ox, originYUnit, oy)
@@ -96,6 +115,14 @@ class DirectReanimatedState {
     if (m and MASK_BORDER_COLOR != 0) {
       AnimatedProps.writeBorderColor(view, st, borderColor)
     }
+    if (m and MASK_BORDER_WIDTH != 0) {
+      if (!savedBorderWidths) {
+        st.border.copyInto(baseBorderWidths)
+        savedBorderWidths = true
+      }
+      val bwPx = (borderWidthDp * density).coerceAtLeast(0f)
+      AnimatedProps.writeBorderWidths(view, st, bwPx, bwPx, bwPx, bwPx)
+    }
     if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) {
       val effZ = if (mask and MASK_ZINDEX != 0) zIndex else st.baseZIndex
       val effE = if (mask and MASK_ELEVATION != 0) elevationDp * density else st.baseElevation
@@ -110,11 +137,23 @@ class DirectReanimatedState {
     }
     if (m and (MASK_TEXT_COLOR or MASK_FONT_SIZE) != 0) {
       when (view) {
-        is EngineInput -> if (m and MASK_TEXT_COLOR != 0 && view.currentTextColor != textColor) view.setTextColor(textColor)
+        is EngineInput -> {
+          if (m and MASK_TEXT_COLOR != 0) {
+            if (!savedInputTextColor) {
+              baseInputTextColor = view.currentTextColor
+              savedInputTextColor = true
+            }
+            if (view.currentTextColor != textColor) view.setTextColor(textColor)
+          }
+        }
         is EngineText -> {
           val spec = view.spec
           val frags = spec?.fragments
           if (spec != null && frags != null && frags.isNotEmpty()) {
+            if (baseFragColors == null || baseFragColors!!.size != frags.size) {
+              baseFragColors = IntArray(frags.size) { frags[it].color }
+              baseFragSizes = FloatArray(frags.size) { frags[it].size }
+            }
             var changed = false
             val sizePx = if (mask and MASK_FONT_SIZE != 0) fontSizeDp * density else -1f
             for (i in 0 until frags.size) {
@@ -144,17 +183,55 @@ class DirectReanimatedState {
     val m = mask
     mask = 0
     if (m and MASK_OPACITY != 0 && view !is EngineScreen) view.alpha = st.baseOpacity
+    if (m and MASK_ORIGIN != 0 && savedOrigin) {
+      Props.setOrigin(view, st, baseOriginXUnit, baseOriginX, baseOriginYUnit, baseOriginY)
+      savedOrigin = false
+    }
     if (m and MASK_TRANSFORM != 0 && view !is EngineScreen) {
       Props.setTransform(view, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
     }
     if (m and MASK_BG != 0) AnimatedProps.writeBackground(view, st, st.baseBg)
     if (m and MASK_RADIUS != 0) AnimatedProps.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
     if (m and MASK_BORDER_COLOR != 0) AnimatedProps.writeBorderColor(view, st, st.baseBorderColor)
+    if (m and MASK_BORDER_WIDTH != 0 && savedBorderWidths) {
+      AnimatedProps.writeBorderWidths(view, st, baseBorderWidths[0], baseBorderWidths[1], baseBorderWidths[2], baseBorderWidths[3])
+      savedBorderWidths = false
+    }
     if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
     if (m and MASK_POINTER != 0) st.pointer = st.basePointer
     if (m and MASK_HW_TEXTURE != 0 && view !is EngineScreen && st.filterLayerPaint == null) {
       val type = if (st.baseViewFlags and VIEW_FLAG_HARDWARE_TEXTURE != 0) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
       if (view.layerType != type) view.setLayerType(type, null)
+    }
+    if (m and (MASK_TEXT_COLOR or MASK_FONT_SIZE) != 0) {
+      when (view) {
+        is EngineInput -> if (savedInputTextColor) {
+          view.setTextColor(baseInputTextColor)
+          savedInputTextColor = false
+        }
+        is EngineText -> {
+          val spec = view.spec
+          val frags = spec?.fragments
+          val cols = baseFragColors
+          val szs = baseFragSizes
+          if (spec != null && frags != null && cols != null && szs != null && cols.size == frags.size) {
+            var changed = false
+            for (i in 0 until frags.size) {
+              val f = frags[i]
+              if (f.color != cols[i] || f.size != szs[i]) {
+                frags[i] = f.restyled(szs[i], cols[i])
+                changed = true
+              }
+            }
+            if (changed) {
+              spec.prepared = null
+              view.rebuild()
+            }
+          }
+          baseFragColors = null
+          baseFragSizes = null
+        }
+      }
     }
   }
 
@@ -281,6 +358,12 @@ class NodeState {
   /** Pre-API 31 fallback color-matrix paint when CSS filters are active on a view. */
   var filterLayerPaint: Paint? = null
 
+  /** Direct child metadata for `EngineList` (record 88) and `EngineSwipeRow` (record 90). */
+  var listRole = 0
+  var listItemIndex = -1
+  var listItemKey: String? = null
+  var swipeRole = 0
+
   val w get() = r - l
   val h get() = b - t
 
@@ -327,6 +410,10 @@ class NodeState {
     style = null
     appliedFilters = null
     filterLayerPaint = null
+    listRole = 0
+    listItemIndex = -1
+    listItemKey = null
+    swipeRole = 0
   }
 }
 

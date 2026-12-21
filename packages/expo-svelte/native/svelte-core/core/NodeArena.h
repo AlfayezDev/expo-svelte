@@ -7,8 +7,8 @@
 //   - Zero `std::unordered_map`, zero per-node `malloc`, zero `std::vector` per node (intrusive sibling links).
 //   - Direct O(1) indexing by 16-bit `slot`, monotonic 32-bit `gen[slot]`, FIFO `freeList` ring queue.
 //   - Bit-packed 32-bit `tag` in [0x40020000..0x5FFFFFFE] compatible with Android `View.id` & RNGH.
-//   - Every slot transitions back to `Free` ONLY after `reclaimSlot` confirms native teardown, making
-//     ABA reuse while Kotlin still holds an in-flight or `Exiting` view mathematically impossible.
+//   - Every slot transitions back to `Free` only after `reclaimSlot` confirms native teardown,
+//     preventing ABA reuse while Kotlin still holds an in-flight or `Exiting` view.
 //   - Zero recursion; all tree walks bounded by `kMaxTreeDepth`.
 
 #include "WireConstants.h"
@@ -33,7 +33,6 @@ struct AllocResult {
 struct SurfaceSlot {
   bool active = false;
   int32_t surfaceId = 0;
-  uint32_t surfaceGen = 0;
   uint32_t rootSlot = kNoSlot;
   float widthDp = 0.f;
   float heightDp = 0.f;
@@ -51,13 +50,10 @@ class NodeArena {
   uint32_t capacity() const noexcept { return capacity_; }
   uint32_t liveCount() const noexcept { return liveCount_; }
   uint32_t allocatedCount() const noexcept { return allocatedCount_; }
-  uint32_t exitingCount() const noexcept { return exitingCount_; }
   uint32_t pendingReclaimCount() const noexcept { return pendingReclaimCount_; }
   uint32_t freeCount() const noexcept { return freeCount_; }
 
-  // ---------------------------------------------------------------------------
   // SurfaceSlot[0..15] lifecycle
-  // ---------------------------------------------------------------------------
   int32_t findSurfaceIndex(int32_t surfaceId) const noexcept {
     for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
       if (surfaces_[i].active && surfaces_[i].surfaceId == surfaceId) {
@@ -88,8 +84,6 @@ class NodeArena {
         auto &s = surfaces_[i];
         s.active = true;
         s.surfaceId = surfaceId;
-        s.surfaceGen = nextSurfaceGen_++;
-        if (s.surfaceGen == 0) s.surfaceGen = nextSurfaceGen_++;
         s.rootSlot = kNoSlot;
         s.widthDp = widthDp;
         s.heightDp = heightDp;
@@ -105,9 +99,7 @@ class NodeArena {
     return CoreStatus::SurfaceCapacityExceeded;
   }
 
-  // ---------------------------------------------------------------------------
   // Slot allocation & exact-slot creation (JS-allocated handle lockstep)
-  // ---------------------------------------------------------------------------
   [[nodiscard]] AllocResult allocateSlot(uint8_t surfaceIdx, Kind kind) noexcept {
     if (surfaceIdx >= kMaxSurfaces || !surfaces_[surfaceIdx].active) {
       return {CoreStatus::SurfaceNotFound, {}};
@@ -149,7 +141,7 @@ class NodeArena {
     return CoreStatus::Ok;
   }
 
-  // Validates a 32-bit direct tag (checking bit pattern, slot bounds, state != Free, and genLow).
+  // Validates a 32-bit direct tag (bit pattern, slot bounds, live/allocated state, and genLow).
   bool resolveTag(int32_t tag, uint16_t &outSlot) const noexcept {
     if (!isDirectTag(tag)) return false;
     const uint16_t s = slotOfTag(tag);
@@ -166,9 +158,7 @@ class NodeArena {
     return gen_[outSlot] == fullGen;
   }
 
-  // ---------------------------------------------------------------------------
-  // Explicit 5-State Lifecycle Transitions (with paired pre/postconditions)
-  // ---------------------------------------------------------------------------
+  // Explicit slot lifecycle transitions (with paired pre/postconditions)
   [[nodiscard]] CoreStatus transitionToLive(uint16_t slot) noexcept {
     assert(slot < capacity_);
     if (state_[slot] == SlotState::Live) return CoreStatus::Ok;
@@ -176,16 +166,6 @@ class NodeArena {
     --allocatedCount_;
     ++liveCount_;
     state_[slot] = SlotState::Live;
-    return CoreStatus::Ok;
-  }
-
-  [[nodiscard]] CoreStatus transitionToExiting(uint16_t slot) noexcept {
-    assert(slot < capacity_);
-    if (state_[slot] != SlotState::Live) return CoreStatus::InvalidStateTransition;
-    unlinkFromParent(slot);
-    --liveCount_;
-    ++exitingCount_;
-    state_[slot] = SlotState::Exiting;
     return CoreStatus::Ok;
   }
 
@@ -213,7 +193,6 @@ class NodeArena {
     unlinkFromSurface(slot);
     if (prev == SlotState::Allocated) --allocatedCount_;
     else if (prev == SlotState::Live) --liveCount_;
-    else if (prev == SlotState::Exiting) --exitingCount_;
     ++pendingReclaimCount_;
     state_[slot] = SlotState::PendingReclaim;
     auxMask_[slot] = kAuxNone;
@@ -234,9 +213,7 @@ class NodeArena {
     return CoreStatus::Ok;
   }
 
-  // ---------------------------------------------------------------------------
-  // Intrusive Child-List Operations (O(1), zero heap allocations per node)
-  // ---------------------------------------------------------------------------
+  // Intrusive child-list operations (O(1), zero heap allocations per node)
   void unlinkFromParent(uint16_t child) noexcept {
     const uint32_t p = parent_[child];
     if (p == kNoSlot) return;
@@ -310,14 +287,11 @@ class NodeArena {
     return CoreStatus::Ok;
   }
 
-  // Direct read/write accessors to parallel SoA arrays.
   uint32_t genOf(uint16_t s) const noexcept { return gen_[s]; }
   int32_t tagOf(uint16_t s) const noexcept { return packDirectTag(s, gen_[s]); }
   SlotState stateOf(uint16_t s) const noexcept { return state_[s]; }
   Kind kindOf(uint16_t s) const noexcept { return kind_[s]; }
-  uint16_t auxMaskOf(uint16_t s) const noexcept { return auxMask_[s]; }
   void setAuxBit(uint16_t s, uint16_t bit) noexcept { auxMask_[s] |= bit; }
-  void clearAuxBit(uint16_t s, uint16_t bit) noexcept { auxMask_[s] &= static_cast<uint16_t>(~bit); }
   uint8_t surfaceIdxOf(uint16_t s) const noexcept { return surfaceSlot_[s]; }
   uint32_t parentOf(uint16_t s) const noexcept { return parent_[s]; }
   uint32_t firstChildOf(uint16_t s) const noexcept { return firstChild_[s]; }
@@ -334,12 +308,9 @@ class NodeArena {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Universal Arena Invariant Verifier (runs after every step in DST)
-  // ---------------------------------------------------------------------------
   void assertInvariants() const {
-    assert(allocatedCount_ + liveCount_ + exitingCount_ + pendingReclaimCount_ + freeCount_ == capacity_);
-    uint32_t cFree = 0, cAlloc = 0, cLive = 0, cExit = 0, cPend = 0;
+    assert(allocatedCount_ + liveCount_ + pendingReclaimCount_ + freeCount_ == capacity_);
+    uint32_t cFree = 0, cAlloc = 0, cLive = 0, cPend = 0;
     uint32_t surfCounts[kMaxSurfaces] = {};
     for (uint32_t s = 0; s < capacity_; ++s) {
       switch (state_[s]) {
@@ -373,15 +344,13 @@ class NodeArena {
             ++hops;
             assert(hops <= kMaxTreeDepth);
           }
+          (void)hops;
           ++surfCounts[surfaceSlot_[s]];
           ++cLive;
           break;
         }
         case SlotState::Exiting:
-          assert(parent_[s] == kNoSlot);
-          assert(surfaceSlot_[s] < kMaxSurfaces && surfaces_[surfaceSlot_[s]].active);
-          ++surfCounts[surfaceSlot_[s]];
-          ++cExit;
+          assert(false && "NodeArena does not transition directly into Exiting");
           break;
         case SlotState::PendingReclaim:
           assert(parent_[s] == kNoSlot);
@@ -391,7 +360,6 @@ class NodeArena {
           ++cPend;
           break;
       }
-      // Verify intrusive child list count matches `childCount_[s]`.
       uint32_t counted = 0;
       uint32_t prev = kNoSlot;
       for (uint32_t ch = firstChild_[s]; ch != kNoSlot; ch = nextSibling_[ch]) {
@@ -404,9 +372,15 @@ class NodeArena {
       }
       assert(counted == childCount_[s]);
       assert(prev == lastChild_[s]);
+      (void)counted;
+      (void)prev;
     }
     assert(cFree == freeCount_ && cAlloc == allocatedCount_ && cLive == liveCount_ &&
-           cExit == exitingCount_ && cPend == pendingReclaimCount_);
+           cPend == pendingReclaimCount_);
+    (void)cFree;
+    (void)cAlloc;
+    (void)cLive;
+    (void)cPend;
     for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
       if (surfaces_[i].active) assert(surfaces_[i].nodeCount == surfCounts[i]);
     }
@@ -529,12 +503,10 @@ class NodeArena {
   uint32_t capacity_ = 0;
   uint32_t allocatedCount_ = 0;
   uint32_t liveCount_ = 0;
-  uint32_t exitingCount_ = 0;
   uint32_t pendingReclaimCount_ = 0;
   uint32_t freeCount_ = 0;
   uint32_t freeHead_ = 0;
   uint32_t freeTail_ = 0;
-  uint32_t nextSurfaceGen_ = 1;
 
   SurfaceSlot surfaces_[kMaxSurfaces]{};
   std::vector<uint16_t> freeRing_;

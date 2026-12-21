@@ -6,9 +6,11 @@ import android.view.View
 import com.facebook.react.modules.i18nmanager.I18nUtil
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineInput
+import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineScroll
 import expo.modules.svelteengine.views.EngineScrollable
+import expo.modules.svelteengine.views.EngineSwipeRow
 import expo.modules.svelteengine.views.isRtlLayout
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -38,7 +40,16 @@ object Commands {
         bool(args.getOrNull(2)),
       )
       "scrollToEnd" -> (view as? EngineScrollable)?.scrollToEndPx(bool(args.getOrNull(0)))
-      "flashScrollIndicators" -> (view as? EngineScrollable)?.flashIndicators()
+      "scrollToIndex" -> (view as? EngineList)?.scrollToIndexPx(
+        (num(args.getOrNull(0)) ?: 0.0).toInt(),
+        (num(args.getOrNull(1)) ?: 0.0).toFloat(),
+        bool(args.getOrNull(2)),
+      )
+      "close" -> (view as? EngineSwipeRow)?.close(args.getOrNull(0) as? Boolean ?: true)
+      "adjustScrollOffset" -> (view as? EngineScrollable)?.adjustScrollOffsetPx(
+        ((num(args.getOrNull(0)) ?: 0.0) * density).roundToInt(),
+        ((num(args.getOrNull(1)) ?: 0.0) * density).roundToInt(),
+      )
       // An input's own `focus` and `blur` also open and close the keyboard. They are called directly, not found by name: R8 (on in the release build of
       // Expo SDK 58's template) strips a method nothing calls, and the lookup then fell back to `clearFocus()`, which left the keyboard open.
       "focus" -> if (view is EngineInput) view.focus() else view.requestFocus()

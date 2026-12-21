@@ -1,10 +1,7 @@
 /**
- * Packed Binary Command Writer (`src/direct/command-wire.ts`).
- *
- * Encodes `JS DirectHost -> C++20 DirectEngineCore` commands into a growable `Int32Array` +
- * interned `string[]` table with zero per-prop JS object allocations and strict static capacity bounds.
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Packed binary command writer for `DirectHost -> DirectEngineCore`.
+ * Encodes commands into a growable `Int32Array` + interned `string[]` table with static capacity bounds.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
 import { type KindValue, type StylePropIdValue } from "./wire-constants.js";
 export interface EncodedTextFragment {
@@ -48,7 +45,6 @@ export declare class CommandWriter {
     constructor(initialCapacity?: number);
     reset(): void;
     get length(): number;
-    get stringCount(): number;
     private ensure;
     putInt(v: number): void;
     putFloat(v: number): void;
@@ -63,7 +59,7 @@ export declare class CommandWriter {
     beginSetProp(tag: number, propId: StylePropIdValue): void;
     unsetProp(tag: number, propId: StylePropIdValue, edgeOrGutter?: number): void;
     setTextFragments(tag: number, spec: EncodedParagraphSpec): void;
-    /** Zero-allocation fast path for single-fragment plain text (99% of mobile `<Text>` nodes). */
+    /** Zero-allocation fast path for single-fragment plain text. */
     setTextSingleFragment(tag: number, alignment: number, maxLines: number, ellipsize: number, includeFontPadding: boolean, adjustsFontSizeToFit: boolean, minimumFontSizePx: number, baseWritingDirection: number, text: string, fontSizeDp: number, color: number, fontWeight: number, italic: boolean, fontFamily: string | undefined, letterSpacingDp: number, lineHeightDp: number, allowFontScaling: boolean, maxFontSizeMultiplier: number, flags: number, transform: number, targetTag: number): void;
     setModalSize(tag: number, widthDp: number, heightDp: number): void;
     reclaimSlots(slots: readonly number[]): void;

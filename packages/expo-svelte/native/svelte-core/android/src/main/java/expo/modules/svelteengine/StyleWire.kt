@@ -15,6 +15,8 @@ class StyleRecords {
   var shadows: IntArray? = null
   /** Record 143 as it came: [FILTER_INTS] ints per op, null when the view has no CSS filter. */
   var filters: IntArray? = null
+  /** Record 144 payload: [x0, y0, x1, y1] float bits followed by (colorArgb, posBits) per stop, null when absent. */
+  var linearGradient: IntArray? = null
   /** Record 141 came: the sides do not all have one colour, or the border is not solid. */
   var hasSides = false
   /** 0 solid, 1 dashed, 2 dotted. */
@@ -31,6 +33,7 @@ class StyleRecords {
     touched = false
     shadows = null
     filters = null
+    linearGradient = null
     hasSides = false; borderStyle = 0; sideMask = 0
     sideColors.fill(0)
     originXUnit = 0; originX = 0f; originYUnit = 0; originY = 0f
@@ -38,11 +41,12 @@ class StyleRecords {
 
   /** Nothing set: the view has none of these styles. */
   val isEmpty: Boolean
-    get() = shadows == null && filters == null && !hasSides && originXUnit == 0 && originYUnit == 0
+    get() = shadows == null && filters == null && linearGradient == null && !hasSides && originXUnit == 0 && originYUnit == 0
 
   fun copyFrom(other: StyleRecords) {
     shadows = other.shadows
     filters = other.filters
+    linearGradient = other.linearGradient
     hasSides = other.hasSides; borderStyle = other.borderStyle; sideMask = other.sideMask
     other.sideColors.copyInto(sideColors)
     originXUnit = other.originXUnit; originX = other.originX; originYUnit = other.originYUnit; originY = other.originY
@@ -83,6 +87,15 @@ class StyleRecords {
         filters = ops.copyOfRange(i, i + span)
         i += span
       }
+      LINEAR_GRADIENT -> {
+        if (i >= ops.size) return ops.size
+        val n = ops[i++]
+        if (n < 2 || n > MAX_GRADIENT_STOPS) return ops.size
+        val span = GRADIENT_HEADER_INTS + n * GRADIENT_STOP_INTS
+        if (span.toLong() > (ops.size - i).toLong()) return ops.size
+        linearGradient = ops.copyOfRange(i, i + span)
+        i += span
+      }
       else -> throw IllegalStateException("SvelteEngine: unknown style record $id")
     }
     return i
@@ -93,8 +106,12 @@ class StyleRecords {
     const val BORDER_SIDES = 141
     const val TRANSFORM_ORIGIN = 142
     const val FILTER = 143
+    const val LINEAR_GRADIENT = 144
     const val SHADOW_INTS = 6
     const val FILTER_INTS = 5
+    const val GRADIENT_HEADER_INTS = 4
+    const val GRADIENT_STOP_INTS = 2
+    const val MAX_GRADIENT_STOPS = 16
     const val FILTER_BLUR = 0
     const val FILTER_BRIGHTNESS = 1
     const val FILTER_CONTRAST = 2

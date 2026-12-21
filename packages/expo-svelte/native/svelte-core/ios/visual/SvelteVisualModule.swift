@@ -17,6 +17,74 @@ public final class SvelteVisualModule: Module {
       }
       return true
     }
+
+    AsyncFunction("prefetchImage") { (uri: String, headers: [String: String]?, _: String?, cachePolicy: String?, promise: Promise) in
+      guard let url = URL(string: uri) else {
+        promise.resolve(false)
+        return
+      }
+      var request = URLRequest(url: url)
+      request.cachePolicy = cachePolicy == "none" ? .reloadIgnoringLocalCacheData : .returnCacheDataElseLoad
+      if let headers = headers {
+        for (key, value) in headers {
+          request.setValue(value, forHTTPHeaderField: key)
+        }
+      }
+      let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        guard error == nil, let data = data, let response = response else {
+          promise.resolve(false)
+          return
+        }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+          promise.resolve(false)
+          return
+        }
+        if cachePolicy != "none" {
+          let cached = CachedURLResponse(response: response, data: data)
+          URLCache.shared.storeCachedResponse(cached, for: request)
+        }
+        promise.resolve(true)
+      }
+      task.resume()
+    }
+
+    AsyncFunction("clearImageMemoryCache") { () -> Bool in
+      let prev = URLCache.shared.memoryCapacity
+      URLCache.shared.memoryCapacity = 0
+      URLCache.shared.memoryCapacity = prev
+      return true
+    }
+
+    AsyncFunction("clearImageDiskCache") { () -> Bool in
+      URLCache.shared.removeAllCachedResponses()
+      return true
+    }
+  }
+}
+
+/// Notifies React Native Fabric (`RCTViewComponentView`) that `transform` / `opacity` are driven
+/// natively on the UI thread, so:
+/// 1. Fabric `updateProps` does not overwrite live 120 Hz UI-thread animations.
+/// 2. `RCTViewComponentView.prepareForRecycle` synchronously resets `layer.transform` and
+///    `layer.opacity` back to `_props` BEFORE the view re-enters `RCTComponentViewRegistry`'s
+///    recycle pool, so reused views do not inherit stale scale, translate, or opacity.
+enum SvelteFabricRecycleGuard {
+  private static let getterSel = NSSelectorFromString("propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN")
+  private static let setterSel = NSSelectorFromString("setPropKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN:")
+
+  static func markManagedProp(_ view: UIView, key: String) {
+    guard view.responds(to: getterSel), view.responds(to: setterSel) else { return }
+    if let existing = view.perform(getterSel)?.takeUnretainedValue() as? NSSet {
+      if existing.contains(key) { return }
+      _ = view.perform(setterSel, with: existing.adding(key) as NSSet)
+    } else {
+      _ = view.perform(setterSel, with: NSSet(object: key))
+    }
+  }
+
+  static func clearManagedProps(_ view: UIView) {
+    guard view.responds(to: setterSel) else { return }
+    _ = view.perform(setterSel, with: nil)
   }
 }
 
@@ -27,6 +95,10 @@ final class SvelteVisualApplier {
     UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap { $0.windows }
+  }
+
+  var keyWindow: UIWindow? {
+    allWindows.first(where: { $0.isKeyWindow })
   }
 
   func findView(tag: Int) -> UIView? {
@@ -78,6 +150,7 @@ final class SvelteVisualApplier {
       view.layer.backgroundColor = UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a).cgColor
     case SvelteVisualRules.recOpacity:
       let alpha = CGFloat(SvelteVisualRules.floatFromBits(ints[at]))
+      SvelteFabricRecycleGuard.markManagedProp(view, key: "opacity")
       view.alpha = max(0, min(1, alpha))
     case SvelteVisualRules.recRadius:
       let r = CGFloat(max(0, SvelteVisualRules.floatFromBits(ints[at])))
@@ -95,6 +168,7 @@ final class SvelteVisualApplier {
       t = t.translatedBy(x: tx, y: ty)
       if rot != 0 { t = t.rotated(by: rot) }
       if sx != 1 || sy != 1 { t = t.scaledBy(x: sx, y: sy) }
+      SvelteFabricRecycleGuard.markManagedProp(view, key: "transform")
       view.transform = t
     case SvelteVisualRules.recZIndex:
       let z = SvelteVisualRules.floatFromBits(ints[at])

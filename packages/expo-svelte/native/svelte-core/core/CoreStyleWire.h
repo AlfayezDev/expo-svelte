@@ -1,6 +1,6 @@
 #pragma once
 
-// Platform-neutral C++20 box-style wire encoder (records 140..143: boxShadow, borderSides, transformOrigin, filter).
+// Platform-neutral C++20 box-style wire encoder (records 140..144: boxShadow, borderSides, transformOrigin, filter, linearGradient).
 // Zero React Native, Folly, JSI, or JNI headers.
 
 #include <cstdint>
@@ -13,7 +13,37 @@ enum Record : int32_t {
   kBorderSides = 141,
   kTransformOrigin = 142,
   kFilter = 143,
+  kLinearGradient = 144,
 };
+
+constexpr int32_t kMaxGradientStops = 16;
+
+struct GradientStop {
+  int32_t color = 0;
+  float position = 0.f;
+};
+
+struct LinearGradient {
+  float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 1.f;
+  int32_t count = 0;
+  GradientStop stops[kMaxGradientStops]{};
+};
+
+template <class Out>
+bool encodeLinearGradient(Out &out, const LinearGradient &g) {
+  if (g.count < 2 || g.count > kMaxGradientStops) return false;
+  out.begin(kLinearGradient);
+  out.putInt(g.count);
+  out.putFloat(g.x0);
+  out.putFloat(g.y0);
+  out.putFloat(g.x1);
+  out.putFloat(g.y1);
+  for (int32_t i = 0; i < g.count; ++i) {
+    out.putInt(g.stops[i].color);
+    out.putFloat(g.stops[i].position);
+  }
+  return true;
+}
 
 enum FilterOp : int32_t {
   kFilterBlur = 0,

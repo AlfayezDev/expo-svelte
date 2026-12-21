@@ -10,13 +10,14 @@ type EndVisible = { tag: number; visible: boolean };
 type Emitter = { addListener(name: string, listener: (event: EndVisible) => void): { remove(): void } };
 type Engine = Partial<Emitter> & { keyboardDrive?: (tag: number, name: string, args: unknown[]) => boolean; keyboardMotionNext?: () => void };
 
+type KeyboardCommand = "follow" | "avoid" | "lift" | "aware" | "release" | "focus";
 let engine: Engine | null | undefined;
-let driven: boolean | undefined;
+const drivenByCommand = new Map<KeyboardCommand, boolean>();
 
 const module = (): Engine | null => (engine ??= core.requireOptionalNativeModule?.<Engine>("SvelteEngine") ?? core.requireOptionalNativeModule?.<Engine>("SvelteKeyboardDrive") ?? null);
 
 /** Sends the engine a keyboard command for the view of `tag`; false when the engine is not installed (see the file's comment). Lengths are dp. */
-export function driveKeyboard(tag: number, name: "follow" | "avoid" | "lift" | "aware" | "release" | "focus", args: unknown[] = []): boolean {
+export function driveKeyboard(tag: number, name: KeyboardCommand, args: unknown[] = []): boolean {
   return module()?.keyboardDrive?.(tag, name, args) ?? false;
 }
 
@@ -28,19 +29,17 @@ export function keyboardMotionNext(): void {
   module()?.keyboardMotionNext?.();
 }
 
-/** Whether the engine moves views with the keyboard. The first answer is kept: a command for a tag that is not any view's does nothing, and says whether the engine is installed. */
-export function keyboardDriven(): boolean {
-  return (driven ??= driveKeyboard(-1, "release"));
+/** Whether the engine handles `command` natively. Probing `tag = -1` is a no-op that reports capability (Android supports all commands; iOS `SvelteKeyboardDrive` supports `"follow"`/`"release"` only). */
+export function keyboardDriven(command: KeyboardCommand = "release"): boolean {
+  const cached = drivenByCommand.get(command);
+  if (cached !== undefined) return cached;
+  const supported = driveKeyboard(-1, command);
+  drivenByCommand.set(command, supported);
+  return supported;
 }
 
 /** Calls `listener` when the scroll view of `tag` (registered with a `lift` command) has its end in view, and when it does not any more; once at first, when it has been laid out. Returns the unsubscribe function. */
 export function onEndVisible(tag: number, listener: (visible: boolean) => void): () => void {
   const subscription = module()?.addListener?.("endVisible", (event) => { if (event.tag === tag) listener(event.visible); });
   return () => subscription?.remove();
-}
-
-/** Test hook: forget what was found, so the next call looks for the module again. */
-export function resetKeyboardDrive(): void {
-  engine = undefined;
-  driven = undefined;
 }

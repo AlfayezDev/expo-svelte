@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "esbuild";
 import { convertCss } from "../../src/css/convert.ts";
-import { detectFirstStrongDir, LRI, LRM, paragraphBidiPrefix, PDI, RLM, wrapInlineBidi } from "../../src/fabric/bidi.ts";
-import { resolveFontForText, setFontRanges } from "../../src/fabric/font-stack.ts";
+import { detectFirstStrongDir, LRI, LRM, paragraphBidiPrefix, PDI, RLM, wrapInlineBidi } from "../../src/runtime/bidi.ts";
+import { resolveFontForText, setFontRanges } from "../../src/runtime/font-stack.ts";
 import { htmlTextInput } from "../../src/html-input.ts";
 import { textInputProps } from "../../src/text-input-props.ts";
 import { appearanceStub, load, src, tests } from "../support/bundle.ts";
@@ -149,7 +149,7 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
       "react-native/Libraries/Utilities/Appearance": appearanceStub,
       "react-native/Libraries/Image/resolveAssetSource": "export default (s) => (s && typeof s === 'object' ? s : null);",
       "svg-react-native": `
-        import { parseColorArgb } from ${JSON.stringify(src("fabric/view-configs.ts"))};
+        import { parseColorArgb } from ${JSON.stringify(src("runtime/color-parse.ts"))};
         export const processColor = (c) => (typeof c === "number" ? c : typeof c === "string" ? parseColorArgb(c) : null);
         export const PanResponder = { create: () => ({ panHandlers: {} }) };
       `,

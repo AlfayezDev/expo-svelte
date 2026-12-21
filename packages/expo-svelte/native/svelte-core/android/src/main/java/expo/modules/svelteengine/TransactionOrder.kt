@@ -92,12 +92,6 @@ internal class TransactionOrder<T : Any>(
     if (next == 0 && !pending.isEmpty()) post(drain)
   }
 
-  /** Force-clears all nested holds (e.g., hold timeout safety valve). */
-  fun releaseAll() {
-    holdDepth.set(0)
-    if (!pending.isEmpty()) post(drain)
-  }
-
   private fun take(budgeted: Boolean, all: Boolean) {
     if (applying) return
     applying = true
@@ -132,7 +126,7 @@ internal class TransactionOrder<T : Any>(
   companion object {
     /** 50 ms: a few frames, long enough for the commits a hold kept together, short enough that a long held queue does not hold the looper for good. */
     const val DEFAULT_BUDGET_NANOS = 50_000_000L
-    /** Hard upper bound on nested holds matching `WireConstants.h` (`kMaxHoldDepth`). */
+    /** Hard upper bound on nested holds. */
     const val MAX_HOLD_DEPTH = 64
   }
 }

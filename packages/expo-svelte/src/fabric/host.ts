@@ -14,7 +14,7 @@ import { onFirstCommit } from "../updates/launch.ts";
 import { resolveAssetSource, Platform, pixelRatio, appearance } from "./deps-rn.ts";
 import { styleValue, textColor, type Scheme } from "../system-colors.ts";
 import { dynamicStyleOf, stateStylesOf } from "../classes.ts";
-import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, parseColorArgb, viewConfigFor } from "./view-configs.ts";
+import { createPayload, diffPayload, diffPayloadFlat, engineNativeProps, viewConfigFor } from "./view-configs.ts";
 import { encodeInteractiveDelta, int32ArraysEqual, VisualBatchWriter } from "./visual-wire.ts";
 import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
 import { attachUiEntries, extractUiStyle, hasUiSignal, type UiDriveAttachment, type UiStyleEntry } from "../ui-state.ts";
@@ -24,8 +24,10 @@ import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
 import type { Adoption } from "../hmr-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
 import { inheritedStyle, textStyleOf, type TextStyle } from "./text-inherit.ts";
-import { detectFirstStrongDir, inlineBidiPrefix, normalizeHtmlDir, paragraphBidiPrefix, PDI, type HtmlDir } from "./bidi.ts";
-import { resolveFontForText } from "./font-stack.ts";
+import { detectFirstStrongDir, inlineBidiPrefix, normalizeHtmlDir, paragraphBidiPrefix, PDI, type HtmlDir } from "../runtime/bidi.ts";
+import { parseColorArgb } from "../runtime/color-parse.ts";
+import { resolveFontForText } from "../runtime/font-stack.ts";
+import { mayAnimate, plainStyle, wantsAnimation } from "../runtime/animation-keys.ts";
 import { getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme-state.ts";
 import { registerHostResizeObserver, type HostResizeListener, type HostResizeRect } from "../resize-observer.ts";
 import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "./html-flow.ts";
@@ -33,48 +35,7 @@ import { flexKeysOf, isFlexContainer, isHidden, isInlineLevel } from "./html-flo
 // phone) loads on the first node that needs it; a plain first screen boots without it.
 type AnimationModule = typeof import("./animation.ts");
 let animation: AnimationModule | null = null;
-const ANIMATION_ATTRIBUTES = new Set(["animatedStyle", "animatedProps", "entering", "exiting", "layout"]);
-// Reanimated's CSS keys: `animationName`, `animationDuration`, ... and `transitionProperty`, ... and the `transition` shorthand (it has no `animation` shorthand yet).
-const CSS_ANIMATION_KEY = /^(?:animation[A-Z]|transition(?:[A-Z]|$))/;
-function styleWantsAnimation(style: unknown): boolean {
-  if (Array.isArray(style)) { for (let index = 0; index < style.length; index++) if (styleWantsAnimation(style[index])) return true; return false; }
-  if (!style || typeof style !== "object") return false;
-  for (const key in style as Record<string, unknown>) {
-    // Only `animation…` and `transition…` keys can match; the first letter rules out nearly every style key without a regex.
-    const first = key.charCodeAt(0);
-    if ((first === 97 || first === 116) && CSS_ANIMATION_KEY.test(key)) return true;
-  }
-  return false;
-}
-function wantsAnimation(attributes: Record<string, unknown>): boolean {
-  for (const key in attributes) if (ANIMATION_ATTRIBUTES.has(key)) return true;
-  return styleWantsAnimation(attributes.style);
-}
-/** A style whose values are all numbers, strings and booleans: none can be a shared value, and no key is an animation or transition. */
-export function plainStyle(style: unknown): boolean {
-  if (Array.isArray(style)) { for (let index = 0; index < style.length; index++) if (!plainStyle(style[index])) return false; return true; }
-  if (!style || typeof style !== "object") return true;
-  for (const key in style as Record<string, unknown>) {
-    const value = (style as Record<string, unknown>)[key];
-    if (value !== null && (typeof value === "object" || typeof value === "function")) return false;
-    const first = key.charCodeAt(0);
-    if ((first === 97 || first === 116) && CSS_ANIMATION_KEY.test(key)) return false;
-  }
-  return true;
-}
-/**
- * Once the animation layer is loaded: whether a node that has never been through it can need it (`animationProps` returns the attributes
- * as they are for any other node, and building one costs a pass over them): the attributes it reads, a CSS key beside the style or in it,
- * or a style value that could be a shared value.
- */
-export function mayAnimate(attributes: Record<string, unknown>): boolean {
-  for (const key in attributes) {
-    if (ANIMATION_ATTRIBUTES.has(key)) return true;
-    const first = key.charCodeAt(0);
-    if ((first === 97 || first === 116) && CSS_ANIMATION_KEY.test(key)) return true;
-  }
-  return !plainStyle(attributes.style);
-}
+export { mayAnimate, plainStyle };
 /**
  * How many nodes a commit has to attach to the animation layer for the first time for the engine to be told (`animatedBatch`). Registering a node costs
  * the UI runtime about 0.8 ms on the A16's coldest core (0.6 for the animation the app starts on its shared value, 0.17 for the descriptor and the mapper),
@@ -143,6 +104,59 @@ import { applyInlineStyle, effectiveStyle, parseOrigin, transformOps, transformR
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
 import { FabricForeignSlotAdapter, createFabricIslandDriver, maybeInstallDirectRuntime, type DirectEngineModuleLike, type DirectRuntimeController, type ForeignEngineBridgeModule } from "../fabric-bridge/index.ts";
+import { dispatchMotionFinishEvent, dispatchNativeGestureEvent, registerGestureBackend, registerMotionBackend } from "../direct/index.ts";
+
+type IosMotionNativeModule = {
+  motionBatch?: (ints: number[], floats: number[]) => boolean;
+  viewDeleted?: (tag: number) => boolean;
+  addListener?: (event: string, listener: (payload: { id: number; seq: number; finished: boolean; value: number }) => void) => unknown;
+};
+
+type IosGestureNativeModule = {
+  gestureBatch?: (ints: number[], floats: number[]) => boolean;
+  viewDeleted?: (tag: number) => boolean;
+  addListener?: (event: string, listener: (payload: Record<string, unknown>) => void) => unknown;
+};
+
+let iosDirectBridgeInstalled = false;
+let iosMotionMod: IosMotionNativeModule | null = null;
+let iosGestureMod: IosGestureNativeModule | null = null;
+
+function installIosMotionGestureBridge(): void {
+  if (iosDirectBridgeInstalled) return;
+  iosDirectBridgeInstalled = true;
+  if (Platform.OS !== "ios") return;
+  const motion = requireOptionalNativeModule<IosMotionNativeModule>("SvelteMotion");
+  if (motion && typeof motion.motionBatch === "function") {
+    const motionBatch = motion.motionBatch.bind(motion);
+    iosMotionMod = motion;
+    registerMotionBackend({
+      motionBatch(ints: Int32Array, floats: Float32Array): boolean {
+        return Boolean(motionBatch(Array.from(ints), Array.from(floats)));
+      },
+    });
+    motion.addListener?.("motionFinish", (ev) => {
+      if (ev && typeof ev.id === "number" && typeof ev.seq === "number") {
+        dispatchMotionFinishEvent(ev.id, ev.seq, Boolean(ev.finished), typeof ev.value === "number" ? ev.value : 0);
+      }
+    });
+  }
+  const gesture = requireOptionalNativeModule<IosGestureNativeModule>("SvelteGesture");
+  if (gesture && typeof gesture.gestureBatch === "function") {
+    const gestureBatch = gesture.gestureBatch.bind(gesture);
+    iosGestureMod = gesture;
+    registerGestureBackend({
+      gestureBatch(ints: Int32Array, floats: Float32Array): boolean {
+        return Boolean(gestureBatch(Array.from(ints), Array.from(floats)));
+      },
+    });
+    gesture.addListener?.("gestureEvent", (ev) => {
+      if (ev && typeof ev === "object") {
+        dispatchNativeGestureEvent(ev);
+      }
+    });
+  }
+}
 
 type FabricNode = object;
 type Binding = {
@@ -992,17 +1006,30 @@ function drainQueues(): void {
   flushPendingUiDrives();
 }
 
+function normalizeContentFit(contentFit: unknown): string | undefined {
+  if (contentFit === "fill") return "stretch";
+  if (contentFit === "none") return "center";
+  if (contentFit === "scale-down") return "contain";
+  if (contentFit === "cover" || contentFit === "contain") return contentFit;
+  return undefined;
+}
+
 /**
  * The `source` array and default style React Native's Image.android.js builds for the native image, with its `width` and `height` (the size of an image with no style of its
  * own, under the style) and `alt` (its label, and it makes the image an accessibility element), which an HTML `<img>` writes.
  */
 function imageProps(props: Record<string, unknown>): Record<string, unknown> {
-  const { width, height, alt, ...rest } = props;
-  const resolved = Array.isArray(props.source)
-    ? props.source.map((item) => resolveSourceObject(item))
-    : [resolveAssetSource(resolveSourceObject(props.source) as never) ?? { uri: "" }];
+  const { width, height, alt, contentFit, ...rest } = props;
+  const rawSource = typeof props.source === "string" ? { uri: props.source } : props.source;
+  const resolved = Array.isArray(rawSource)
+    ? rawSource.map((item) => resolveSourceObject(typeof item === "string" ? { uri: item } : item))
+    : [resolveAssetSource(resolveSourceObject(rawSource) as never) ?? { uri: "" }];
   const first = (resolved[0] ?? {}) as { width?: number; height?: number };
   const next: Record<string, unknown> = { ...rest, source: resolved, style: [resolved.length === 1 && { width: first.width ?? width, height: first.height ?? height }, { overflow: "hidden" }, props.style] };
+  if (next.resizeMode === undefined && contentFit !== undefined) {
+    const mapped = normalizeContentFit(contentFit);
+    if (mapped !== undefined) next.resizeMode = mapped;
+  }
   if (alt != null) {
     next.accessibilityLabel ??= alt;
     next.accessible = true;
@@ -2260,6 +2287,10 @@ function releaseRefs(node: NativeNode): void {
       const ref = own.ref as (handle: null) => void;
       own.ref = undefined;
       refCount--;
+      if (own.tag > 0) {
+        iosMotionMod?.viewDeleted?.(own.tag);
+        iosGestureMod?.viewDeleted?.(own.tag);
+      }
       ref(null);
     }
   }
@@ -2986,6 +3017,7 @@ export function startSurface<Props extends Record<string, unknown>>(rootTag: num
     return instance;
   }
   if (!binding) throw new Error("nativeFabricUIManager is not installed; the Fabric host needs the new architecture");
+  installIosMotionGestureBridge();
   if (!handlerRegistered) { binding.registerEventHandler(dispatchEvent); handlerRegistered = true; }
   setInvalidationSink(onInvalidate);
   setTransitionSink(onTransition);

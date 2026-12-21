@@ -57,8 +57,8 @@ test("a sticky view tells the engine its tag and offsets once it is mounted, and
   m.engine.current = insets();
   m.resetInsets();
   const { ref } = await mountFixture(m, "sticky", { offset: { closed: 4, opened: 34 } });
-  // The first command is the engine's own probe (`keyboardDriven`), made for the tag -1.
-  expect(m.engine.calls[0]).toEqual([-1, "release", []]);
+  // The first command is the engine's own per-command probe (`keyboardDriven("follow")`), made for the tag -1.
+  expect(m.engine.calls[0]).toEqual([-1, "follow", []]);
   expect(drives(m)).toEqual([]);
   ref("native-view", { tag: 7 });
   await m.tick();

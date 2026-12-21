@@ -1,22 +1,17 @@
 /**
- * Live Runtime Controller for the Direct Svelte Engine (`src/fabric-bridge/direct-runtime.ts`).
+ * Live runtime controller for the Direct Svelte Engine.
  *
  * Bridges `SvelteEngineModule` (`directEvent`, `holdMounts`, `dispatchCommand`, `engineAnimate`)
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional lazy `ForeignSlotAdapter`.
  *
- * Kept in `src/fabric-bridge/` so `src/direct/` remains 100% air-gapped (Law 4).
+ * Lives in `src/fabric-bridge/` so `src/direct/` stays free of Fabric and React imports.
  */
 import { DirectHost, type DirectResolvedAsset, type DirectSurfaceConfig, type ForeignSlotAdapter, type GlobalDirectEngineJsi } from "../direct/index.js";
 import { type Component } from "../fabric/deps-svelte.js";
 import { type EngineAnimatorHost } from "../fabric/engine-animator.js";
-export interface DirectEventEnvelope {
-    readonly tag?: number;
-    readonly name?: string;
-    readonly payload?: string | Record<string, unknown>;
-}
 export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>, "addListener"> {
-    addListener?(eventName: "directEvent", listener: (event: DirectEventEnvelope) => void): {
+    addListener?(eventName: "directWake", listener: () => void): {
         remove(): void;
     };
     addListener?(eventName: "animFinish", listener: (payload: {
@@ -25,7 +20,7 @@ export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>
     }) => void): {
         remove(): void;
     };
-    addListener?(eventName: string, listener: (event: DirectEventEnvelope) => void): {
+    addListener?(eventName: string, listener: (event: Record<string, unknown>) => void): {
         remove(): void;
     };
     holdMounts?(): void;

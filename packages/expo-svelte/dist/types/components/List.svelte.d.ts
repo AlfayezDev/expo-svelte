@@ -3,7 +3,7 @@ import type { ClassProps } from "../classes.js";
 import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import type { GestureProps } from "../gestures/types.js";
 declare function $$render<T>(): {
-    props: Omit<ScrollViewProps, "children" | "onLayout" | "onContentSizeChange" | "onScroll" | "horizontal" | "maintainVisibleContentPosition" | "ref"> & GestureProps & ClassProps & {
+    props: Omit<ScrollViewProps, "children" | "onLayout" | "onContentSizeChange" | "onScroll" | "horizontal" | "maintainVisibleContentPosition" | "onScrollBeginDrag" | "ref"> & GestureProps & ClassProps & {
         items: readonly T[];
         /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
         rowHeight?: number;
@@ -26,6 +26,8 @@ declare function $$render<T>(): {
         initialNumToRender?: number;
         /** Row scrolled to when the first layout arrives, below the header; a list with no rows yet scrolls to it when they arrive. */
         initialScrollIndex?: number;
+        /** Bottom-anchored chat layout: starts pinned to the latest item, clamps short lists to top, and keeps bottom pinned on new items or keyboard rise. */
+        alignToEnd?: boolean;
         /** Keep the currently visible row anchored when older rows are prepended at index 0. */
         maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
         /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
@@ -59,11 +61,13 @@ declare function $$render<T>(): {
         horizontal?: boolean;
         onContentSizeChange?: (width: number, height: number) => void;
         onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+        onScrollBeginDrag?: ScrollViewProps["onScrollBeginDrag"];
         onLayout?: (event: LayoutChangeEvent) => void;
         ref?: (instance: NativeScrollView | null) => void;
     };
     exports: {
         scrollToOffset: (offset: number, animated?: boolean) => void;
+        scrollToEnd: (animated?: boolean) => void;
         scrollToIndex: (index: number, animated?: boolean, viewPosition?: number) => void;
     };
     bindings: "";
@@ -77,6 +81,7 @@ declare class __sveltets_Render<T> {
     bindings(): "";
     exports(): {
         scrollToOffset: (offset: number, animated?: boolean) => void;
+        scrollToEnd: (animated?: boolean) => void;
         scrollToIndex: (index: number, animated?: boolean, viewPosition?: number) => void;
     };
 }

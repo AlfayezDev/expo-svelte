@@ -161,7 +161,7 @@ function syncUi(record: GestureRecord, gestures: readonly GestureType[], rebuild
 }
 
 /**
- * Resolves the native config sent to RNGH for [handler].
+ * Resolves the native config sent to RNGH for `handler`.
  * Matches RNGH's own `<ScrollView>` wrapper (`shouldCancelWhenOutside: false`) when a
  * `NativeViewGestureHandler` attaches to `<native-scroll>` without an explicit override, so a
  * scroll fling whose thumb crosses into a header or composer does not inject `ACTION_CANCEL` and

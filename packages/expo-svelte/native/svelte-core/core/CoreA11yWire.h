@@ -12,9 +12,7 @@ namespace expo::sveltecore::a11y {
 
 enum Record : int32_t {
   kState = 16,
-  kValue = 17,
   kHint = 18,
-  kActions = 19,
   kMode = 25,
   kRole = 26,
 };
@@ -24,11 +22,6 @@ constexpr int32_t kSelected = 2;
 constexpr int32_t kBusy = 4;
 constexpr int32_t kCheckedShift = 3;
 constexpr int32_t kExpandedShift = 5;
-
-constexpr int32_t kMin = 1;
-constexpr int32_t kMax = 2;
-constexpr int32_t kNow = 4;
-constexpr int32_t kText = 8;
 
 enum class CheckedState : uint8_t { None = 0, Unchecked = 1, Checked = 2, Mixed = 3 };
 enum class ExpandedState : uint8_t { Unset = 0, Collapsed = 1, Expanded = 2 };
@@ -43,23 +36,9 @@ struct State {
   ExpandedState expanded = ExpandedState::Unset;
 };
 
-struct Value {
-  std::optional<int32_t> min;
-  std::optional<int32_t> max;
-  std::optional<int32_t> now;
-  std::optional<std::string> text;
-};
-
-struct Action {
-  std::string name;
-  std::optional<std::string> label;
-};
-
 struct Fields {
   std::optional<State> state;
-  Value value;
   std::string hint;
-  std::vector<Action> actions;
   LiveRegion liveRegion = LiveRegion::None;
   Important important = Important::Auto;
   // Ordinal matching `A11yRules.kt` / `facebook::react::Role` (-1 = unset, 0 = alert, ...).
@@ -85,29 +64,9 @@ int32_t encode(Out &out, const Fields &f) {
     out.putInt(stateBits(*f.state));
     ++records;
   }
-  const auto &v = f.value;
-  const int32_t mask = (v.min ? kMin : 0) | (v.max ? kMax : 0) | (v.now ? kNow : 0) | (v.text ? kText : 0);
-  if (mask != 0) {
-    out.begin(kValue);
-    out.putInt(mask);
-    if (v.min) out.putInt(*v.min);
-    if (v.max) out.putInt(*v.max);
-    if (v.now) out.putInt(*v.now);
-    if (v.text) out.putInt(out.addString(*v.text));
-    ++records;
-  }
   if (!f.hint.empty()) {
     out.begin(kHint);
     out.putInt(out.addString(f.hint));
-    ++records;
-  }
-  if (!f.actions.empty()) {
-    out.begin(kActions);
-    out.putInt(static_cast<int32_t>(f.actions.size()));
-    for (const auto &action : f.actions) {
-      out.putInt(out.addString(action.name));
-      out.putInt(action.label ? out.addString(*action.label) : -1);
-    }
     ++records;
   }
   const int32_t mode = modeBits(f.liveRegion, f.important);

@@ -1,21 +1,14 @@
 /**
- * Unified Single-Seed E2E DST (`direct-e2e.test.ts`) — Phase 2 Hard Exit Gate (`SC5`).
- *
- * Drives BOTH real production engines from ONE deterministic 64-bit `u64` seed:
- *   1. Real C++20 `DirectEngineCore` + standalone Yoga compiled with ASan+UBSan+LSan (`direct_core_worker`)
- *   2. Real pure-JVM Kotlin `MountingManagerCore` + `TransactionOrder` + `SimViewBackend` (`direct-e2e-kotlin.jar`)
- *
- * Verifies:
- *   - SC5 Chaos Swarm: >= 500 seeds x 200 ticks (>= 100,000 full-stack steps), 0 violations, 0 ASan/UBSan/LSan errors
- *   - Strict CoverageLedger: 100% of adversarial fault & lifecycle families hit
- *   - 2x Bit-Exact IEEE-754 Reproducibility across combined (C++, Kotlin) 64-bit digests
- *   - All 10/10 Permanent Anti-Theatre Mutation Tests (every single mutant FAILS deterministically!)
+ * Unified single-seed E2E DST driving both production engines from one 64-bit seed:
+ *   - C++20 `DirectEngineCore` + standalone Yoga under ASan+UBSan+LSan (`direct_core_worker`)
+ *   - Pure-JVM Kotlin `MountingManagerCore` + `TransactionOrder` + `SimViewBackend` (`direct-e2e-kotlin.jar`)
  */
 
 import { describe, test, expect, afterAll } from 'bun:test';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { resolve } from 'node:path';
 import * as readline from 'node:readline';
+import { splitmix64 } from '../kernel/rng.ts';
 
 const HERE = resolve(__dirname);
 const BUILD_SCRIPT = resolve(HERE, 'build-e2e-workers.sh');
@@ -67,18 +60,13 @@ function hexEncode(s: string): string {
 	return Buffer.from(s, 'utf8').toString('hex');
 }
 
-// Deterministic 64-bit SplitMix64 PRNG from a single u64 seed.
 class Rng64 {
-	private state: bigint;
+	private state: { value: bigint };
 	constructor(seed: bigint) {
-		this.state = seed & 0xffffffffffffffffn;
+		this.state = { value: seed & 0xffffffffffffffffn };
 	}
 	nextU64(): bigint {
-		this.state = (this.state + 0x9e3779b97f4a7c15n) & 0xffffffffffffffffn;
-		let z = this.state;
-		z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn;
-		z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & 0xffffffffffffffffn;
-		return (z ^ (z >> 31n)) & 0xffffffffffffffffn;
+		return splitmix64(this.state);
 	}
 	nextInt(maxExclusive: number): number {
 		if (maxExclusive <= 1) return 0;
@@ -99,7 +87,6 @@ class LineWorker {
 	private queue: string[] = [];
 	private stderrChunks: string[] = [];
 	private closed = false;
-	private exitCode: number | null = null;
 	private exitPromise: Promise<number>;
 
 	constructor(cmd: string, args: string[], env?: Record<string, string>) {
@@ -119,11 +106,11 @@ class LineWorker {
 		this.exitPromise = new Promise<number>((res) => {
 			this.proc.on('close', (code) => {
 				this.closed = true;
-				this.exitCode = code ?? 0;
+				const exitCode = code ?? 0;
 				while (this.waiters.length > 0) {
 					this.waiters.shift()!.reject(new Error(`worker exited (${code}): ${this.stderr()}`));
 				}
-				res(this.exitCode);
+				res(exitCode);
 			});
 		});
 	}
@@ -886,7 +873,7 @@ async function runSingleSeedEpisode(
 		expect(await h.reclaim(delayedReclaims.splice(0))).toBe(0);
 	}
 
-	// Assert full C++ <-> Kotlin <-> Oracle parity at quiescence!
+	// Assert C++ <-> Kotlin <-> Oracle parity at quiescence.
 	const st = await h.assertBoth();
 	const expectedForeign = [...nodes.values()].filter((n) => n.kind === KIND_FOREIGN).length;
 	expect(st.cppLive).toBe(nodes.size);
@@ -895,7 +882,7 @@ async function runSingleSeedEpisode(
 	expect(st.ktForeign).toBe(expectedForeign);
 	const combinedDigest = `${st.cppDigest}:${st.ktDigest}`;
 
-	// Final sweep: tear down ALL remaining surfaces and prove ZERO Yoga / View / Foreign / Touch leaks!
+	// Final sweep: tear down remaining surfaces and verify zero Yoga, View, Foreign, or Touch leaks.
 	for (const sid of [...activeSurfaces]) {
 		const db = await h.destroySurface(sid);
 		expect(db.status).toBe(0);
@@ -919,7 +906,6 @@ async function runSingleSeedEpisode(
 
 describe('Direct Svelte Engine Single-Seed E2E DST (C++20 ASan+UBSan+LSan <-> Wire <-> Kotlin JVM)', () => {
 	let cppBin = '';
-	let ktJar = '';
 	let cppWorker: LineWorker | null = null;
 	let ktWorker: LineWorker | null = null;
 	let harness: E2eHarness | null = null;
@@ -930,9 +916,8 @@ describe('Direct Svelte Engine Single-Seed E2E DST (C++20 ASan+UBSan+LSan <-> Wi
 		const lastLine = out.split('\n').pop()!;
 		const [bin, jar] = lastLine.split('|');
 		cppBin = bin!;
-		ktJar = jar!;
 		cppWorker = new LineWorker(cppBin, [], { ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1' });
-		ktWorker = new LineWorker('java', ['-cp', ktJar, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
+		ktWorker = new LineWorker('java', ['-cp', jar!, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
 		harness = new E2eHarness(cppWorker, ktWorker);
 		return harness;
 	}

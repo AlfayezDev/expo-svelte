@@ -3,7 +3,7 @@
  * host calls in bridgeless mode), and headless tasks (`registerHeadlessTask`, `startHeadlessTask`: what Android's `HeadlessJsTaskContext`
  * calls, for a background task, a push handler or Expo's task service). No component providers and no `renderApplication`, so no React.
  *
- * Host-agnostic: shared cleanly by both Direct Engine and Fabric hosts via `__svelteSurfaceStop` (falling back to `__svelteFabricStop`
+ * Host-agnostic: shared by both Direct Engine and Fabric hosts via `__svelteSurfaceStop` (falling back to `__svelteFabricStop`
  * for backward compatibility).
  */
 type Runnable = (parameters: { rootTag: number; initialProps?: Record<string, unknown> }, displayMode?: number) => void;
@@ -52,8 +52,7 @@ export function setSurfaceProps(appKey: string, parameters: Parameters<Runnable>
 }
 
 export function unmountApplicationComponentAtRootTag(rootTag: number): void {
-  const g = globalThis as { __svelteSurfaceStop?: (rootTag: number) => void; __svelteFabricStop?: (rootTag: number) => void };
-  (g.__svelteSurfaceStop ?? g.__svelteFabricStop)?.(rootTag);
+  (globalThis as { __svelteFabricStop?: (rootTag: number) => void }).__svelteFabricStop?.(rootTag);
 }
 
 /** A headless task: code that runs without a screen, started by native code (`startHeadlessTask`) under `taskKey`. As React Native's. */

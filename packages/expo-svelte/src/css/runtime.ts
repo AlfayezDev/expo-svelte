@@ -14,7 +14,7 @@ import { createSubscriber } from "svelte/reactivity";
 import { attachDynamicStyle, attachStateStyles, stateStylesOf, type DynamicStyleSpec, type StateStyleKey, type StateStyleMap } from "../classes.ts";
 import { colorScheme } from "../color-scheme.ts";
 import { direction } from "../direction.ts";
-import { setFontRanges } from "../fabric/font-stack.ts";
+import { setFontRanges } from "../runtime/font-stack.ts";
 import { subscribeInsets } from "../fabric/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, PixelRatio, Platform } from "../platform.ts";

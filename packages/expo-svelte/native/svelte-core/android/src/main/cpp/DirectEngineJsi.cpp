@@ -1,20 +1,19 @@
-// Android JSI / JNI Bridge for `DirectEngineCore` (`DirectEngineJsi.cpp`).
+// Android JSI / JNI Bridge for `DirectEngineCore`.
 //
-// Architectural laws enforced here:
-//   - Law 1: Every Yoga / DirectEngineCore entry wraps calls in `try { ... } catch (const std::exception&)`
-//            so Yoga's `assertFatal` (`std::logic_error`) never aborts across JSI/JNI.
-//   - Law 2: Single-owner JS-thread confinement for `DirectEngineCore`; Main thread ONLY writes
-//            leaf-locked `updateDirectScrollOffset` (lock level 0) or emits `dispatchDirectEvent` via JNI.
-//   - Law 3: Process-global `DirectEngineCore` keeps generational `NodeArena` handles monotonic across HMR.
+// Invariants:
+//   - Every Yoga / DirectEngineCore entry catches `std::exception` so Yoga's `assertFatal`
+//     never aborts across JSI/JNI.
+//   - `DirectEngineCore` is confined to the JS thread; the Main thread only writes leaf-locked
+//     `updateDirectScrollOffset` (lock level 0) or pushes to `DirectEventRing` (`onDirectWake`).
+//   - Process-global `DirectEngineCore` keeps generational `NodeArena` handles monotonic across HMR.
 
 #include "DirectEngineJsi.h"
 #include "DirectEngineCore.h"
-#include "ScrollCoalescer.h"
+#include "DirectEventRing.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
 #include <fbjni/fbjni.h>
-#include <folly/json.h>
 #include <jsi/jsi.h>
 
 #include <algorithm>
@@ -44,6 +43,13 @@ struct JTextLayouts : jni::JavaClass<JTextLayouts> {
   static constexpr auto kJavaDescriptor = "Lexpo/modules/svelteengine/TextLayouts;";
 };
 
+inline void unpackFloatPair(jlong packed, float &outW, float &outH) noexcept {
+  const uint32_t wBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) >> 32);
+  const uint32_t hBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) & 0xFFFFFFFFULL);
+  std::memcpy(&outW, &wBits, sizeof(float));
+  std::memcpy(&outH, &hBits, sizeof(float));
+}
+
 // Thread-safe JNI measurer routing Yoga `kText` measurement to `TextLayouts.measureDirectSingle(...)`
 // (zero-array scalar fast path for single-fragment text) or `measureDirect(...)` (multi-fragment),
 // with a 256-slot C++ direct-mapped cache eliminating duplicate Yoga flex double-measurement JNI calls.
@@ -64,17 +70,20 @@ class AndroidHostMeasurer final : public HostMeasurer {
       static const auto cls = JTextLayouts::javaClassStatic();
       static const auto clearFn = cls->getStaticMethod<void()>("clearDirectPreparedBatch");
       clearFn(cls);
+    } catch (const std::exception &ex) {
+      __android_log_print(ANDROID_LOG_WARN, kDirectTag, "clearDirectPreparedBatch failed: %s", ex.what());
     } catch (...) {
+      __android_log_print(ANDROID_LOG_WARN, kDirectTag, "clearDirectPreparedBatch failed with unknown exception");
     }
   }
 
   jni::local_ref<jni::JArrayClass<jni::JObject>> takePreparedOnKotlin(const std::vector<int32_t> &handles) {
-    hasPrepared_ = false;
-    nextPreparedHandle_ = 0;
     if (handles.empty()) {
       clearPreparedOnKotlin();
       return jni::JArrayClass<jni::JObject>::newArray(0);
     }
+    hasPrepared_ = false;
+    nextPreparedHandle_ = 0;
     static const auto cls = JTextLayouts::javaClassStatic();
     static const auto takeFn = cls->getStaticMethod<
         jni::JArrayClass<jni::JObject>(jni::alias_ref<jintArray>)>("takeDirectPreparedBatch");
@@ -98,7 +107,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
     const float widthPx = std::isfinite(widthDp) ? widthDp * safeDensity : 0.f;
     const float heightPx = std::isfinite(heightDp) ? heightDp * safeDensity : 0.f;
 
-    // Fast scalar JNI path + C++ cache for single-fragment plain text (99% of mobile text nodes).
+    // Fast scalar JNI path + C++ cache for single-fragment plain text.
     if (spec.fragments.size() == 1) {
       const auto &f = spec.fragments[0];
       if (f.text.empty()) return {0.f, 0.f, -1};
@@ -201,12 +210,9 @@ class AndroidHostMeasurer final : public HostMeasurer {
             static_cast<jint>(heightMode),
             safeDensity,
             batchHandle);
-        const uint32_t wBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) >> 32);
-        const uint32_t hBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) & 0xFFFFFFFFULL);
         float outW = 0.f;
         float outH = 0.f;
-        std::memcpy(&outW, &wBits, sizeof(float));
-        std::memcpy(&outH, &hBits, sizeof(float));
+        unpackFloatPair(packed, outW, outH);
 
         slot.valid = true;
         slot.hash = h;
@@ -389,12 +395,9 @@ class AndroidHostMeasurer final : public HostMeasurer {
           heightPx,
           static_cast<jint>(heightMode),
           safeDensity);
-      const uint32_t wBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) >> 32);
-      const uint32_t hBits = static_cast<uint32_t>(static_cast<uint64_t>(packed) & 0xFFFFFFFFULL);
       float outW = 0.f;
       float outH = 0.f;
-      std::memcpy(&outW, &wBits, sizeof(float));
-      std::memcpy(&outH, &hBits, sizeof(float));
+      unpackFloatPair(packed, outW, outH);
       return {outW, outH, -1};
     } catch (const std::exception &ex) {
       __android_log_print(ANDROID_LOG_WARN, kDirectTag, "measureInputDirect JNI fallback: %s", ex.what());
@@ -528,9 +531,9 @@ DirectEngineCore &directCoreSingleton() {
 
 std::mutex gCoreMutex;
 std::mutex gManagerMutex;
-// Leaf lock (level 0): guards `gPendingScrolls` only; never held across JNI or `gCoreMutex`.
-std::mutex gPendingScrollMutex;
-ScrollCoalescer gPendingScrolls;
+// Leaf lock (level 0): guards `gEventRing` only; never held across JNI or `gCoreMutex`.
+std::mutex gEventRingMutex;
+DirectEventRing gEventRing;
 jni::global_ref<JMountingManager::javaobject> gMountingManager;
 
 jni::global_ref<JMountingManager::javaobject> currentMountingManager() {
@@ -538,15 +541,388 @@ jni::global_ref<JMountingManager::javaobject> currentMountingManager() {
   return gMountingManager;
 }
 
-void dispatchDirectEventRaw(int32_t tag, const char *eventName, const char *rawJson) {
+void emitDirectWake() noexcept {
   auto mgr = currentMountingManager();
-  if (!mgr || !eventName) return;
+  if (!mgr) return;
   try {
-    static const auto onEv = JMountingManager::javaClassStatic()->getMethod<void(
-        jint, jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>)>("onDirectEvent");
-    onEv(mgr, tag, jni::make_jstring(eventName), jni::make_jstring(rawJson ? rawJson : ""));
+    static const auto onWake = JMountingManager::javaClassStatic()->getMethod<void()>("onDirectWake");
+    onWake(mgr);
   } catch (const std::exception &ex) {
-    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "dispatchDirectEvent(%s) failed: %s", eventName, ex.what());
+    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "onDirectWake failed: %s", ex.what());
+  }
+}
+
+const char *eventNameForKind(DirectEventKind kind) noexcept {
+  switch (kind) {
+    case DirectEventKind::Scroll: return "scroll";
+    case DirectEventKind::ScrollBeginDrag: return "scrollBeginDrag";
+    case DirectEventKind::ScrollEndDrag: return "scrollEndDrag";
+    case DirectEventKind::MomentumScrollBegin: return "momentumScrollBegin";
+    case DirectEventKind::MomentumScrollEnd: return "momentumScrollEnd";
+    case DirectEventKind::TouchStart: return "touchStart";
+    case DirectEventKind::TouchMove: return "touchMove";
+    case DirectEventKind::TouchEnd: return "touchEnd";
+    case DirectEventKind::TouchCancel: return "touchCancel";
+    case DirectEventKind::Click: return "click";
+    case DirectEventKind::InputChange: return "change";
+    case DirectEventKind::InputFocus: return "focus";
+    case DirectEventKind::InputBlur: return "blur";
+    case DirectEventKind::InputEndEditing: return "endEditing";
+    case DirectEventKind::InputSubmitEditing: return "submitEditing";
+    case DirectEventKind::InputKeyPress: return "keyPress";
+    case DirectEventKind::InputSelectionChange: return "selectionChange";
+    case DirectEventKind::InputContentSizeChange: return "contentSizeChange";
+    case DirectEventKind::InputScroll: return "scroll";
+    case DirectEventKind::SwitchChange: return "change";
+    case DirectEventKind::ImageLoadStart: return "loadStart";
+    case DirectEventKind::ImageLoad: return "load";
+    case DirectEventKind::ImageError: return "error";
+    case DirectEventKind::ImageLoadEnd: return "loadEnd";
+    case DirectEventKind::ModalRequestClose: return "requestClose";
+    case DirectEventKind::ModalShow: return "show";
+    case DirectEventKind::ModalDismiss: return "dismiss";
+    case DirectEventKind::ModalSize: return "modalSize";
+    case DirectEventKind::AccessibilityAction: return "accessibilityAction";
+    case DirectEventKind::NavDismissed: return "dismissed";
+    case DirectEventKind::NavExited: return "exited";
+    case DirectEventKind::NavAppear: return "appear";
+    case DirectEventKind::NavDisappear: return "disappear";
+    case DirectEventKind::NavCancel: return "cancel";
+    case DirectEventKind::NavDetentChange: return "detentChange";
+    case DirectEventKind::NavMetrics: return "metrics";
+    case DirectEventKind::NavSelect: return "select";
+    case DirectEventKind::NavPress: return "press";
+    case DirectEventKind::SurfaceConfig: return "surfaceConfig";
+    case DirectEventKind::SwipeEvent: return "swipeEvent";
+    case DirectEventKind::ListRange: return "listRange";
+    case DirectEventKind::MotionFinish: return "motionFinish";
+    case DirectEventKind::GestureEvent: return "gestureEvent";
+    case DirectEventKind::GestureUpdate: return "gestureUpdate";
+  }
+  return "unknown";
+}
+
+jsi::Object buildScrollPayloadJsi(jsi::Runtime &rt, const DirectEventRecord &ev) {
+  auto contentOffset = jsi::Object(rt);
+  contentOffset.setProperty(rt, "x", static_cast<double>(ev.f[0]));
+  contentOffset.setProperty(rt, "y", static_cast<double>(ev.f[1]));
+
+  auto contentSize = jsi::Object(rt);
+  contentSize.setProperty(rt, "width", static_cast<double>(ev.f[2]));
+  contentSize.setProperty(rt, "height", static_cast<double>(ev.f[3]));
+
+  auto layoutMeasurement = jsi::Object(rt);
+  layoutMeasurement.setProperty(rt, "width", static_cast<double>(ev.f[4]));
+  layoutMeasurement.setProperty(rt, "height", static_cast<double>(ev.f[5]));
+
+  auto velocity = jsi::Object(rt);
+  velocity.setProperty(rt, "x", static_cast<double>(ev.f[6]));
+  velocity.setProperty(rt, "y", static_cast<double>(ev.f[7]));
+
+  auto obj = jsi::Object(rt);
+  obj.setProperty(rt, "target", ev.tag);
+  obj.setProperty(rt, "timestamp", ev.timestampMs);
+  obj.setProperty(rt, "contentOffset", std::move(contentOffset));
+  obj.setProperty(rt, "contentSize", std::move(contentSize));
+  obj.setProperty(rt, "layoutMeasurement", std::move(layoutMeasurement));
+  obj.setProperty(rt, "velocity", std::move(velocity));
+  return obj;
+}
+
+jsi::Object buildDirectPayloadJsi(
+    jsi::Runtime &rt,
+    const DirectEventRecord &ev,
+    const std::vector<std::string> &strings) {
+  auto getStr = [&]() -> const std::string & {
+    static const std::string kEmpty;
+    if (ev.strIndex >= 0 && static_cast<size_t>(ev.strIndex) < strings.size()) {
+      return strings[static_cast<size_t>(ev.strIndex)];
+    }
+    return kEmpty;
+  };
+  switch (ev.kind) {
+    case DirectEventKind::Scroll:
+    case DirectEventKind::ScrollBeginDrag:
+    case DirectEventKind::ScrollEndDrag:
+    case DirectEventKind::MomentumScrollBegin:
+    case DirectEventKind::MomentumScrollEnd:
+      return buildScrollPayloadJsi(rt, ev);
+
+    case DirectEventKind::TouchStart:
+    case DirectEventKind::TouchMove:
+    case DirectEventKind::TouchEnd:
+    case DirectEventKind::TouchCancel: {
+      const bool single = (ev.kind == DirectEventKind::TouchStart || ev.kind == DirectEventKind::TouchEnd);
+      const bool isMove = (ev.kind == DirectEventKind::TouchMove);
+      const bool isEnd = (ev.kind == DirectEventKind::TouchEnd);
+      const bool isCancel = (ev.kind == DirectEventKind::TouchCancel);
+      const int count = static_cast<int>(ev.touchCount);
+      const int chIdx = static_cast<int>(ev.changedIndex);
+      const int primaryIdx = (single && chIdx >= 0 && chIdx < count) ? chIdx : 0;
+
+      auto mkTouch = [&](int i) {
+        const auto &tp = ev.touches[i];
+        auto o = jsi::Object(rt);
+        o.setProperty(rt, "identifier", tp.identifier);
+        o.setProperty(rt, "target", tp.target);
+        o.setProperty(rt, "pageX", static_cast<double>(tp.pageX));
+        o.setProperty(rt, "pageY", static_cast<double>(tp.pageY));
+        o.setProperty(rt, "locationX", static_cast<double>(tp.localX));
+        o.setProperty(rt, "locationY", static_cast<double>(tp.localY));
+        o.setProperty(rt, "timestamp", ev.timestampMs);
+        return o;
+      };
+
+      int touchesN = 0;
+      int changedN = 0;
+      int targetN = 0;
+      for (int i = 0; i < count; ++i) {
+        if (isMove || isCancel || i == chIdx) ++changedN;
+        if (!isCancel && !(isEnd && i == chIdx)) {
+          ++touchesN;
+          if (ev.touches[i].target == ev.tag) ++targetN;
+        }
+      }
+      auto touchesArr = jsi::Array(rt, static_cast<size_t>(touchesN));
+      auto changedArr = jsi::Array(rt, static_cast<size_t>(changedN));
+      auto targetArr = jsi::Array(rt, static_cast<size_t>(targetN));
+      size_t ti = 0, ci = 0, tti = 0;
+      for (int i = 0; i < count; ++i) {
+        if (isMove || isCancel || i == chIdx) {
+          changedArr.setValueAtIndex(rt, ci++, mkTouch(i));
+        }
+        if (!isCancel && !(isEnd && i == chIdx)) {
+          touchesArr.setValueAtIndex(rt, ti++, mkTouch(i));
+          if (ev.touches[i].target == ev.tag) {
+            targetArr.setValueAtIndex(rt, tti++, mkTouch(i));
+          }
+        }
+      }
+
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "timestamp", ev.timestampMs);
+      if (count > 0) {
+        const auto &p = ev.touches[primaryIdx];
+        obj.setProperty(rt, "identifier", p.identifier);
+        obj.setProperty(rt, "pageX", static_cast<double>(p.pageX));
+        obj.setProperty(rt, "pageY", static_cast<double>(p.pageY));
+        obj.setProperty(rt, "locationX", static_cast<double>(p.localX));
+        obj.setProperty(rt, "locationY", static_cast<double>(p.localY));
+      }
+      obj.setProperty(rt, "touches", std::move(touchesArr));
+      obj.setProperty(rt, "changedTouches", std::move(changedArr));
+      obj.setProperty(rt, "targetTouches", std::move(targetArr));
+      return obj;
+    }
+
+    case DirectEventKind::InputChange: {
+      auto sel = jsi::Object(rt);
+      sel.setProperty(rt, "start", ev.i1);
+      sel.setProperty(rt, "end", ev.i2);
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "text", jsi::String::createFromUtf8(rt, getStr()));
+      obj.setProperty(rt, "eventCount", ev.i0);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "selection", std::move(sel));
+      return obj;
+    }
+
+    case DirectEventKind::InputEndEditing:
+    case DirectEventKind::InputSubmitEditing: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "text", jsi::String::createFromUtf8(rt, getStr()));
+      return obj;
+    }
+
+    case DirectEventKind::InputKeyPress: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "key", jsi::String::createFromUtf8(rt, getStr()));
+      return obj;
+    }
+
+    case DirectEventKind::InputSelectionChange: {
+      auto sel = jsi::Object(rt);
+      sel.setProperty(rt, "start", ev.i1);
+      sel.setProperty(rt, "end", ev.i2);
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "selection", std::move(sel));
+      return obj;
+    }
+
+    case DirectEventKind::InputContentSizeChange: {
+      auto cs = jsi::Object(rt);
+      cs.setProperty(rt, "width", static_cast<double>(ev.f[0]));
+      cs.setProperty(rt, "height", static_cast<double>(ev.f[1]));
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "contentSize", std::move(cs));
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::InputScroll: {
+      auto co = jsi::Object(rt);
+      co.setProperty(rt, "x", static_cast<double>(ev.f[0]));
+      co.setProperty(rt, "y", static_cast<double>(ev.f[1]));
+      auto lm = jsi::Object(rt);
+      lm.setProperty(rt, "width", static_cast<double>(ev.f[2]));
+      lm.setProperty(rt, "height", static_cast<double>(ev.f[3]));
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "contentOffset", std::move(co));
+      obj.setProperty(rt, "layoutMeasurement", std::move(lm));
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "timestamp", ev.timestampMs);
+      obj.setProperty(rt, "responderIgnoreScroll", true);
+      return obj;
+    }
+
+    case DirectEventKind::SwitchChange: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "value", ev.i0 != 0);
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::ImageLoad: {
+      auto src = jsi::Object(rt);
+      src.setProperty(rt, "uri", jsi::String::createFromUtf8(rt, getStr()));
+      src.setProperty(rt, "width", static_cast<double>(ev.f[0]));
+      src.setProperty(rt, "height", static_cast<double>(ev.f[1]));
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "source", std::move(src));
+      return obj;
+    }
+
+    case DirectEventKind::ImageError: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "error", jsi::String::createFromUtf8(rt, getStr()));
+      return obj;
+    }
+
+    case DirectEventKind::ModalSize: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "width", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "height", static_cast<double>(ev.f[1]));
+      return obj;
+    }
+
+    case DirectEventKind::AccessibilityAction: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "actionName", jsi::String::createFromUtf8(rt, getStr()));
+      return obj;
+    }
+
+    case DirectEventKind::NavDismissed: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "dismissCount", 1);
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::NavDetentChange: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "index", ev.i0);
+      obj.setProperty(rt, "fraction", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::NavMetrics: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "height", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "inset", static_cast<double>(ev.f[1]));
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::NavSelect:
+    case DirectEventKind::NavPress: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "key", jsi::String::createFromUtf8(rt, getStr()));
+      obj.setProperty(rt, "index", ev.i0);
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
+
+    case DirectEventKind::SurfaceConfig: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "widthDp", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "heightDp", static_cast<double>(ev.f[1]));
+      obj.setProperty(rt, "density", static_cast<double>(ev.f[2]));
+      obj.setProperty(rt, "fontScale", static_cast<double>(ev.f[3]));
+      obj.setProperty(rt, "rtl", ev.i0 != 0);
+      return obj;
+    }
+
+    case DirectEventKind::SwipeEvent: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "eventCode", ev.i0);
+      obj.setProperty(rt, "side", ev.i1);
+      return obj;
+    }
+
+    case DirectEventKind::ListRange: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "reqStart", ev.i0);
+      obj.setProperty(rt, "reqEnd", ev.i1);
+      obj.setProperty(rt, "firstVisible", ev.i2);
+      obj.setProperty(rt, "lastVisible", ev.i3);
+      obj.setProperty(rt, "isAtEnd", (ev.i4 & 1) != 0);
+      obj.setProperty(rt, "totalCount", ev.i4 >> 1);
+      obj.setProperty(rt, "scrollOffset", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "contentExtent", static_cast<double>(ev.f[1]));
+      obj.setProperty(rt, "viewport", static_cast<double>(ev.f[2]));
+      obj.setProperty(rt, "velocity", static_cast<double>(ev.f[3]));
+      return obj;
+    }
+
+    case DirectEventKind::MotionFinish: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "id", ev.tag);
+      obj.setProperty(rt, "seq", ev.i0);
+      obj.setProperty(rt, "finished", ev.i1 != 0);
+      obj.setProperty(rt, "value", static_cast<double>(ev.f[0]));
+      return obj;
+    }
+
+    case DirectEventKind::GestureEvent:
+    case DirectEventKind::GestureUpdate: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      obj.setProperty(rt, "gestureId", ev.i0);
+      obj.setProperty(rt, "phase", ev.i1);
+      obj.setProperty(rt, "state", ev.i2);
+      obj.setProperty(rt, "translationX", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "translationY", static_cast<double>(ev.f[1]));
+      obj.setProperty(rt, "velocityX", static_cast<double>(ev.f[2]));
+      obj.setProperty(rt, "velocityY", static_cast<double>(ev.f[3]));
+      obj.setProperty(rt, "x", static_cast<double>(ev.f[4]));
+      obj.setProperty(rt, "y", static_cast<double>(ev.f[5]));
+      obj.setProperty(rt, "scale", static_cast<double>(ev.f[6]));
+      obj.setProperty(rt, "absoluteY", static_cast<double>(ev.f[7]));
+      return obj;
+    }
+
+    case DirectEventKind::Click:
+    case DirectEventKind::InputFocus:
+    case DirectEventKind::InputBlur:
+    case DirectEventKind::ImageLoadStart:
+    case DirectEventKind::ImageLoadEnd:
+    case DirectEventKind::ModalRequestClose:
+    case DirectEventKind::ModalShow:
+    case DirectEventKind::ModalDismiss:
+    case DirectEventKind::NavExited:
+    case DirectEventKind::NavAppear:
+    case DirectEventKind::NavDisappear:
+    case DirectEventKind::NavCancel:
+    default: {
+      auto obj = jsi::Object(rt);
+      obj.setProperty(rt, "target", ev.tag);
+      return obj;
+    }
   }
 }
 
@@ -1063,38 +1439,6 @@ void installDirectReanimatedGlobals(jsi::Runtime &uiRt) {
             return jsi::Value::undefined();
           }));
 
-  global.setProperty(
-      uiRt,
-      "__svelteDirectMeasure",
-      jsi::Function::createFromHostFunction(
-          uiRt,
-          jsi::PropNameID::forAscii(uiRt, "__svelteDirectMeasure"),
-          1,
-          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
-            const int32_t tag = static_cast<int32_t>(args[0].asNumber());
-            auto mgr = currentMountingManager();
-            if (!mgr) return jsi::Value::null();
-            try {
-              static const auto fnMeasure =
-                  JMountingManager::javaClassStatic()->getMethod<jfloatArray(jint)>("measureDirectView");
-              auto arr = fnMeasure(mgr, tag);
-              if (!arr || arr->size() < 6) return jsi::Value::null();
-              jfloat m[6] = {};
-              arr->getRegion(0, 6, m);
-              auto obj = jsi::Object(rt);
-              obj.setProperty(rt, "x", static_cast<double>(m[0]));
-              obj.setProperty(rt, "y", static_cast<double>(m[1]));
-              obj.setProperty(rt, "width", static_cast<double>(m[2]));
-              obj.setProperty(rt, "height", static_cast<double>(m[3]));
-              obj.setProperty(rt, "pageX", static_cast<double>(m[4]));
-              obj.setProperty(rt, "pageY", static_cast<double>(m[5]));
-              return obj;
-            } catch (const std::exception &) {
-              return jsi::Value::null();
-            }
-          }));
-
   __android_log_print(ANDROID_LOG_INFO, kDirectTag, "Direct Reanimated UI runtime globals installed");
 }
 
@@ -1321,7 +1665,7 @@ class DirectEngineHostObject final : public jsi::HostObject {
                 androidMeasurerSingleton().clearPreparedOnKotlin();
               }
 
-              // Drain Kotlin-confirmed deleted/exited slots ONLY when pending reclaims exist (0 JNI cost on mount/update!).
+              // Drain Kotlin-confirmed deleted/exited slots only when pending reclaims exist (0 JNI calls on mount/update).
               std::vector<uint16_t> reclaimed;
               if (pendingReclaim > 0) {
                 reclaimed = drainKotlinReclaimedSlots(mgr);
@@ -1400,68 +1744,70 @@ class DirectEngineHostObject final : public jsi::HostObject {
           });
     }
 
-    if (prop == "takePendingScroll") {
+    if (prop == "drainEvents") {
       return jsi::Function::createFromHostFunction(
-          rt, name, 1,
-          [](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
-            const int32_t tag = static_cast<int32_t>(args[0].asNumber());
-            DirectScrollSnapshot snap{};
-            bool found = false;
+          rt, name, 0,
+          [this](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            scratchDrainedEvents_.clear();
+            scratchDrainedStrings_.clear();
             {
-              std::lock_guard<std::mutex> lock(gPendingScrollMutex);
-              found = gPendingScrolls.take(tag, snap);
+              std::lock_guard<std::mutex> lock(gEventRingMutex);
+              gEventRing.drain(scratchDrainedEvents_, scratchDrainedStrings_);
             }
-            if (!found) return jsi::Value::null();
-
-            auto contentOffset = jsi::Object(runtime);
-            contentOffset.setProperty(runtime, "x", static_cast<double>(snap.offsetX));
-            contentOffset.setProperty(runtime, "y", static_cast<double>(snap.offsetY));
-
-            auto contentSize = jsi::Object(runtime);
-            contentSize.setProperty(runtime, "width", static_cast<double>(snap.contentW));
-            contentSize.setProperty(runtime, "height", static_cast<double>(snap.contentH));
-
-            auto layoutMeasurement = jsi::Object(runtime);
-            layoutMeasurement.setProperty(runtime, "width", static_cast<double>(snap.containerW));
-            layoutMeasurement.setProperty(runtime, "height", static_cast<double>(snap.containerH));
-
-            auto velocity = jsi::Object(runtime);
-            velocity.setProperty(runtime, "x", static_cast<double>(snap.velocityX));
-            velocity.setProperty(runtime, "y", static_cast<double>(snap.velocityY));
-
-            auto obj = jsi::Object(runtime);
-            obj.setProperty(runtime, "target", snap.tag);
-            obj.setProperty(runtime, "timestamp", snap.timestampMs);
-            obj.setProperty(runtime, "contentOffset", std::move(contentOffset));
-            obj.setProperty(runtime, "contentSize", std::move(contentSize));
-            obj.setProperty(runtime, "layoutMeasurement", std::move(layoutMeasurement));
-            obj.setProperty(runtime, "velocity", std::move(velocity));
-            return obj;
+            const size_t n = scratchDrainedEvents_.size();
+            auto out = jsi::Array(runtime, n);
+            for (size_t i = 0; i < n; ++i) {
+              const auto &ev = scratchDrainedEvents_[i];
+              auto item = jsi::Object(runtime);
+              item.setProperty(runtime, "tag", ev.tag);
+              item.setProperty(runtime, "name", jsi::String::createFromAscii(runtime, eventNameForKind(ev.kind)));
+              item.setProperty(runtime, "payload", buildDirectPayloadJsi(runtime, ev, scratchDrainedStrings_));
+              out.setValueAtIndex(runtime, i, std::move(item));
+            }
+            return out;
           });
     }
 
-    if (prop == "reclaimSlots") {
+    if (prop == "motionBatch" || prop == "gestureBatch") {
+      const bool isMotion = (prop == "motionBatch");
       return jsi::Function::createFromHostFunction(
-          rt, name, 1,
-          [this](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (count < 1 || !args[0].isObject()) return jsi::Value(0);
+          rt, name, 2,
+          [isMotion](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (count < 2) return jsi::Value(false);
+            auto mgr = currentMountingManager();
+            if (!mgr) return jsi::Value(false);
             try {
-              auto arr = args[0].asObject(runtime).asArray(runtime);
-              const size_t n = arr.size(runtime);
-              std::vector<uint16_t> slots(n);
-              for (size_t i = 0; i < n; ++i) {
-                slots[i] = static_cast<uint16_t>(arr.getValueAtIndex(runtime, i).asNumber());
+              std::vector<int32_t> ints;
+              std::vector<float> floats;
+              if (!readWordArray<int32_t>(runtime, args[0], ints) ||
+                  !readWordArray<float>(runtime, args[1], floats)) {
+                return jsi::Value(false);
               }
-              CoreStatus st;
-              {
-                std::lock_guard<std::mutex> lock(gCoreMutex);
-                st = core_.reclaimSlots(slots.data(), static_cast<uint32_t>(slots.size()));
+              if (ints.empty()) return jsi::Value(true);
+              auto jInts = jni::JArrayInt::newArray(ints.size());
+              jInts->setRegion(0, ints.size(), ints.data());
+              auto jFloats = jni::JArrayFloat::newArray(floats.size());
+              if (!floats.empty()) {
+                jFloats->setRegion(0, floats.size(), floats.data());
               }
-              return jsi::Value(static_cast<int>(st));
+              if (isMotion) {
+                static const auto fn = JMountingManager::javaClassStatic()->getMethod<void(
+                    jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitMotionBatch");
+                fn(mgr, jInts, jFloats);
+              } else {
+                static const auto fn = JMountingManager::javaClassStatic()->getMethod<void(
+                    jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitGestureBatch");
+                fn(mgr, jInts, jFloats);
+              }
+              return jsi::Value(true);
             } catch (const std::exception &ex) {
-              __android_log_print(ANDROID_LOG_ERROR, kDirectTag, "reclaimSlots exception: %s", ex.what());
-              return jsi::Value(static_cast<int>(CoreStatus::LayoutException));
+              __android_log_print(
+                  ANDROID_LOG_WARN,
+                  kDirectTag,
+                  "%s exception: %s",
+                  isMotion ? "motionBatch" : "gestureBatch",
+                  ex.what());
+              return jsi::Value(false);
             }
           });
     }
@@ -1474,6 +1820,8 @@ class DirectEngineHostObject final : public jsi::HostObject {
   std::vector<int32_t> scratchCmds_;
   std::vector<std::string> scratchStrings_;
   OutBatch scratchOutBatch_;
+  std::vector<DirectEventRecord> scratchDrainedEvents_;
+  std::vector<std::string> scratchDrainedStrings_;
 };
 
 }  // namespace
@@ -1574,8 +1922,8 @@ void detachDirectEngineMountingManager() noexcept {
     gMountingManager.reset();
   }
   {
-    std::lock_guard<std::mutex> lock(gPendingScrollMutex);
-    gPendingScrolls.clearAll();
+    std::lock_guard<std::mutex> lock(gEventRingMutex);
+    gEventRing.clearAll();
   }
 }
 
@@ -1587,9 +1935,33 @@ void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept {
   directCoreSingleton().updateScrollOffset(tag, xDp, yDp);
 }
 
-void dispatchDirectEvent(int32_t tag, const char *eventName, const folly::dynamic &payload) {
-  const std::string json = folly::toJson(payload);
-  dispatchDirectEventRaw(tag, eventName, json.c_str());
+void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload) {
+  EventPushOutcome outcome;
+  {
+    std::lock_guard<std::mutex> lock(gEventRingMutex);
+    outcome = gEventRing.push(ev, strPayload);
+  }
+  if (outcome == EventPushOutcome::EmitWake) {
+    emitDirectWake();
+  }
+}
+
+void dispatchDirectSurfaceConfig(
+    int32_t surfaceId,
+    float widthDp,
+    float heightDp,
+    float density,
+    float fontScale,
+    bool rtl) {
+  DirectEventRecord rec{};
+  rec.kind = DirectEventKind::SurfaceConfig;
+  rec.tag = surfaceId;
+  rec.f[0] = widthDp;
+  rec.f[1] = heightDp;
+  rec.f[2] = density;
+  rec.f[3] = fontScale;
+  rec.i0 = rtl ? 1 : 0;
+  pushDirectEvent(rec);
 }
 
 void dispatchDirectScroll(
@@ -1604,52 +1976,113 @@ void dispatchDirectScroll(
     float velocityX,
     float velocityY) {
   updateDirectScrollOffset(tag, offsetX, offsetY);
-  const double ts = std::chrono::duration<double, std::milli>(
+  static constexpr DirectEventKind kKinds[5] = {
+      DirectEventKind::Scroll,
+      DirectEventKind::ScrollBeginDrag,
+      DirectEventKind::ScrollEndDrag,
+      DirectEventKind::MomentumScrollBegin,
+      DirectEventKind::MomentumScrollEnd,
+  };
+  DirectEventRecord rec{};
+  rec.kind = (kind >= 0 && kind < 5) ? kKinds[kind] : DirectEventKind::Scroll;
+  rec.tag = tag;
+  rec.f[0] = offsetX;
+  rec.f[1] = offsetY;
+  rec.f[2] = contentW;
+  rec.f[3] = contentH;
+  rec.f[4] = containerW;
+  rec.f[5] = containerH;
+  rec.f[6] = velocityX;
+  rec.f[7] = velocityY;
+  rec.timestampMs = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
+  pushDirectEvent(rec);
+}
 
-  if (kind == 0) {
-    DirectScrollSnapshot snap{};
-    snap.tag = tag;
-    snap.offsetX = offsetX;
-    snap.offsetY = offsetY;
-    snap.contentW = contentW;
-    snap.contentH = contentH;
-    snap.containerW = containerW;
-    snap.containerH = containerH;
-    snap.velocityX = velocityX;
-    snap.velocityY = velocityY;
-    snap.timestampMs = ts;
+void dispatchDirectSwipeEvent(int32_t tag, int32_t eventCode, int32_t side) {
+  DirectEventRecord rec{};
+  rec.kind = DirectEventKind::SwipeEvent;
+  rec.tag = tag;
+  rec.i0 = eventCode;
+  rec.i1 = side;
+  pushDirectEvent(rec);
+}
 
-    ScrollPushOutcome outcome;
-    {
-      std::lock_guard<std::mutex> lock(gPendingScrollMutex);
-      outcome = gPendingScrolls.push(snap);
-    }
-    switch (outcome) {
-      case ScrollPushOutcome::EmitWake:
-        // Empty payload wakes JS once; JS pulls the latest coordinates synchronously via JSI.
-        dispatchDirectEventRaw(tag, "scroll", "");
-        return;
-      case ScrollPushOutcome::Coalesced:
-      case ScrollPushOutcome::InvalidTag:
-        return;
-      case ScrollPushOutcome::Overflow:
-        // Fail-safe fallback if >64 scroll views are simultaneously active.
-        break;
-    }
-  }
+void dispatchDirectListRange(
+    int32_t tag,
+    int32_t reqStart,
+    int32_t reqEnd,
+    int32_t firstVisible,
+    int32_t lastVisible,
+    float scrollOffsetDp,
+    float contentExtentDp,
+    float viewportDp,
+    float velocityDpPerSec,
+    bool isAtEnd,
+    int32_t totalCount) {
+  DirectEventRecord rec{};
+  rec.kind = DirectEventKind::ListRange;
+  rec.tag = tag;
+  rec.i0 = reqStart;
+  rec.i1 = reqEnd;
+  rec.i2 = firstVisible;
+  rec.i3 = lastVisible;
+  const uint32_t clampedCount = totalCount > 0 ? static_cast<uint32_t>(totalCount) : 0u;
+  rec.i4 = static_cast<int32_t>((clampedCount << 1) | (isAtEnd ? 1u : 0u));
+  rec.f[0] = scrollOffsetDp;
+  rec.f[1] = contentExtentDp;
+  rec.f[2] = viewportDp;
+  rec.f[3] = velocityDpPerSec;
+  pushDirectEvent(rec);
+}
 
-  static constexpr const char *kScrollNames[5] = {
-      "scroll", "scrollBeginDrag", "scrollEndDrag", "momentumScrollBegin", "momentumScrollEnd"};
-  const char *evName = (kind >= 0 && kind < 5) ? kScrollNames[kind] : "scroll";
-  dispatchDirectEvent(
-      tag,
-      evName,
-      folly::dynamic::object("target", tag)("timestamp", ts)(
-          "contentOffset", folly::dynamic::object("x", static_cast<double>(offsetX))("y", static_cast<double>(offsetY)))(
-          "contentSize", folly::dynamic::object("width", static_cast<double>(contentW))("height", static_cast<double>(contentH)))(
-          "layoutMeasurement", folly::dynamic::object("width", static_cast<double>(containerW))("height", static_cast<double>(containerH)))(
-          "velocity", folly::dynamic::object("x", static_cast<double>(velocityX))("y", static_cast<double>(velocityY))));
+void updateDirectListItemOffsets(
+    const int32_t *tags,
+    const float *xDp,
+    const float *yDp,
+    uint32_t count) noexcept {
+  directCoreSingleton().updateListItemOffsets(tags, xDp, yDp, count);
+}
+
+void dispatchDirectMotionFinish(int32_t motionId, int32_t seq, bool finished, float value) {
+  if (motionId <= 0) return;
+  DirectEventRecord rec{};
+  rec.kind = DirectEventKind::MotionFinish;
+  rec.tag = motionId;
+  rec.i0 = seq;
+  rec.i1 = finished ? 1 : 0;
+  rec.f[0] = value;
+  pushDirectEvent(rec);
+}
+
+void dispatchDirectGestureEvent(
+    int32_t tag,
+    int32_t gestureId,
+    int32_t phase,
+    int32_t stateFlags,
+    float tx,
+    float ty,
+    float vx,
+    float vy,
+    float localX,
+    float localY,
+    float scale,
+    float absY) {
+  DirectEventRecord rec{};
+  rec.kind = (phase == 2) ? DirectEventKind::GestureUpdate : DirectEventKind::GestureEvent;
+  rec.tag = tag;
+  rec.i0 = gestureId;
+  rec.i1 = phase;
+  rec.i2 = stateFlags;
+  rec.f[0] = tx;
+  rec.f[1] = ty;
+  rec.f[2] = vx;
+  rec.f[3] = vy;
+  rec.f[4] = localX;
+  rec.f[5] = localY;
+  rec.f[6] = scale;
+  rec.f[7] = absY;
+  pushDirectEvent(rec);
 }
 
 }  // namespace expo::svelteengine

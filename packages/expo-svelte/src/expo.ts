@@ -874,14 +874,14 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
-    const appMeta = (application as Record<string, unknown>)["meta-data"] as { $: Record<string, string> }[] | undefined;
+    const appMeta = application["meta-data"] as { $: Record<string, string> }[] | undefined;
     const directMetaName = "expo.modules.svelteengine.direct";
     const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
     if (direct) {
       filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
     }
     if (filteredMeta.length > 0 || appMeta !== undefined) {
-      (application as Record<string, unknown>)["meta-data"] = filteredMeta;
+      application["meta-data"] = filteredMeta;
     }
     applyAndroidAdaptiveConfig(config.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config.modResults, locales);

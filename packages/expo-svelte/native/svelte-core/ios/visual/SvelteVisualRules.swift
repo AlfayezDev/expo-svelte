@@ -3,6 +3,10 @@ import Foundation
 /// Pure-Swift rules for UI-thread `CALayer` visual batches and frame-0 interactive overrides on iOS.
 /// Mirrors Android's `AnimatedWire.kt` and `InteractiveVisualRules.kt` record IDs and bounds exactly.
 public enum SvelteVisualRules {
+  /// Bounded escalating retry delays (seconds) when a `scrollTag` or target tag
+  /// is registered before UIKit attaches a pushed `<Screen>` to a window.
+  public static let mountRetryDelaysSec: [Double] = [0.0, 0.016, 0.032, 0.064, 0.128, 0.256, 0.500]
+
   public static let bufferInts = 4096
   public static let recBackground: Int32 = 1
   public static let recOpacity: Int32 = 2
@@ -11,14 +15,6 @@ public enum SvelteVisualRules {
   public static let recTransform: Int32 = 6
   public static let recZIndex: Int32 = 9
   public static let recTextColor: Int32 = 28
-
-  public static let maskBg: UInt32 = 1 << 0
-  public static let maskOpacity: UInt32 = 1 << 1
-  public static let maskRadius: UInt32 = 1 << 2
-  public static let maskBorderColor: UInt32 = 1 << 3
-  public static let maskTransform: UInt32 = 1 << 4
-  public static let maskZIndex: UInt32 = 1 << 5
-  public static let maskTextColor: UInt32 = 1 << 6
 
   /// Number of int32 payload words following `recordId`, or -1 for unknown record ids.
   public static func recordSize(_ id: Int32) -> Int {
@@ -43,17 +39,5 @@ public enum SvelteVisualRules {
 
   public static func floatFromBits(_ bits: Int32) -> Float {
     return Float(bitPattern: UInt32(bitPattern: bits))
-  }
-
-  /// Active state selector matching `InteractiveVisualRules.activeState`:
-  /// 0 = idle, 1 = active, 2 = focus, 3 = focus+active.
-  public static func activeState(pressed: Bool, focused: Bool, disabled: Bool, hasActive: Bool, hasFocus: Bool) -> Int {
-    if disabled { return 0 }
-    let a = pressed && hasActive
-    let f = focused && hasFocus
-    if a && f { return 3 }
-    if f { return 2 }
-    if a { return 1 }
-    return 0
   }
 }

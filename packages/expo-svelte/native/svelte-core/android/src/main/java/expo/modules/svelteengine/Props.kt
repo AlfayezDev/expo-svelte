@@ -6,7 +6,6 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.graphics.Outline
 import expo.modules.svelteengine.views.EngineImage
-import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.EngineScrollable
 import expo.modules.svelteengine.views.EngineText
@@ -291,7 +290,8 @@ object Props {
     val shadows = p.style.shadows
     val widest = StyleRules.widest(p.border)
     if (widest > 0f || shadows != null) StyleRules.sideColors(p.style, p.borderColor, p.sideColors)
-    val kind = StyleRules.boxKind(shadows, p.border, p.sideColors, p.style.borderStyle, p.radii)
+    val baseKind = StyleRules.boxKind(shadows, p.border, p.sideColors, p.style.borderStyle, p.radii)
+    val kind = StyleRules.boxKindWithGradient(baseKind, p.style.linearGradient != null)
     val react = kind == StyleRules.BOX_REACT
     if (st.boxStyle && !react) BoxStyle.drop(view, st)
     if (st.engineBox != null && kind != StyleRules.BOX_ENGINE) BoxStyle.dropEngine(view, st)

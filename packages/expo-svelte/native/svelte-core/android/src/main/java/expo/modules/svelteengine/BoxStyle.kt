@@ -147,6 +147,7 @@ internal object BoxStyle {
       widthsDp[k] = p.border[k] / density
     }
     if (box.set(p.bg, p.sideColors, widthsDp, radiiDp, p.style.borderStyle)) view.invalidateOutline()
+    box.setLinearGradient(p.style.linearGradient)
     p.radii.copyInto(st.radii)
     p.border.copyInto(st.border)
     p.sideColors.copyInto(st.engineColors)
@@ -211,7 +212,7 @@ internal object BoxStyle {
     if (st.boxStyle) return false
     moved[0] = tl; moved[1] = tr; moved[2] = br; moved[3] = bl
     val current = if (st.engineBox != null) StyleRules.BOX_ENGINE else StyleRules.BOX_PLAIN
-    return StyleRules.radiiMoveBox(current, st.border, st.engineColors, st.engineStyle, moved)
+    return StyleRules.radiiMoveBoxWithGradient(current, st.border, st.engineColors, st.engineStyle, moved, st.style?.linearGradient != null)
   }
 
   /** An animated `backgroundColor` or corner radius (px, in the order of record 3) of a view whose box is a [BoxDrawable]. */
@@ -237,6 +238,16 @@ internal object BoxStyle {
     view.invalidateOutline()
   }
 
+  /** Direct border width update (px, left/top/right/bottom) on a view whose box is a [BoxDrawable]. */
+  fun setEngineBorderWidths(view: View, box: BoxDrawable, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
+    val w = st.border
+    w[0] = l; w[1] = t; w[2] = r; w[3] = b
+    val density = view.resources.displayMetrics.density
+    for (k in 0..3) widthsDp[k] = w[k] / density
+    box.setBorderWidths(widthsDp)
+    view.invalidateOutline()
+  }
+
   /** An animated `backgroundColor` of a view React Native's drawables draw. */
   fun setBackground(view: View, st: NodeState, color: Int) {
     st.bg = color
@@ -250,6 +261,15 @@ internal object BoxStyle {
     st.boxColors.fill(color)
     st.style?.let { StyleRules.setBorderColor(it, color) }
     writeColors(view, st.boxRtl, st.boxColors)
+  }
+
+  /** Direct border width update (px, left/top/right/bottom) on a view React Native's drawables draw. */
+  fun setBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
+    val w = st.border
+    w[0] = l; w[1] = t; w[2] = r; w[3] = b
+    w.copyInto(st.boxBorder)
+    writeWidths(view, st.boxRtl, view.resources.displayMetrics.density, st.boxBorder)
+    view.invalidateOutline()
   }
 
   /** An animated corner radius (px, in the order of record 3) of a view React Native's drawables draw. */

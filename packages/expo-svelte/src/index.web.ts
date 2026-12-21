@@ -26,3 +26,15 @@ export type ImageSourceResolver = (src: string) => unknown;
 export function setImageSourceResolver(resolver: ImageSourceResolver | null): void {
   void resolver;
 }
+export {
+  clearImageDiskCache,
+  clearImageMemoryCache,
+  prefetchImage,
+  type NativeImageCachePolicy,
+  type NativeImageContentFit,
+  type NativeImageDecodeFormat,
+  type NativeImagePrefetchCachePolicy,
+  type NativeImagePrefetchOptions,
+  type NativeImageSource,
+  type NativeImageSource as ImageSource,
+} from "./image-cache.web.ts";

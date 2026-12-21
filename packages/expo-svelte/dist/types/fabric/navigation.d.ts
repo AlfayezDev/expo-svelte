@@ -1,5 +1,7 @@
 import { type Snippet } from "svelte";
 import type { NavigationState } from "../hmr-state.js";
+import { BACK_BUTTON_WIDTH, SHEET_DEFAULT_DETENTS, SHEET_MAX_DETENTS, SLOT_CENTER, SLOT_LEFT, SLOT_RIGHT, SLOT_SEARCH, SLOT_TOOLBAR_CENTER, TAB_ICON_SIZE, TOOLBAR_METRICS, badgeText, colorToWire, normalizeDetents, sheetStyle } from "../nav-spec.js";
+export { BACK_BUTTON_WIDTH, SHEET_DEFAULT_DETENTS, SHEET_MAX_DETENTS, SLOT_CENTER, SLOT_LEFT, SLOT_RIGHT, SLOT_SEARCH, SLOT_TOOLBAR_CENTER, TAB_ICON_SIZE, TOOLBAR_METRICS, badgeText, colorToWire, normalizeDetents, sheetStyle, };
 /**
  * The navigation tags on the Fabric host. They are plain `RCTView` nodes: the engine tells them apart by `nativeID`
  * and reads their configuration from it, because `RCTView` has no codegen props for them and Fabric keeps no raw
@@ -98,17 +100,6 @@ export declare const TAB_BAR: Record<NavigationPlatform, number>;
 /** Toolbar height without the bottom inset: Material bottom app bar, UIKit toolbar. */
 export declare const TOOLBAR_BAR: Record<NavigationPlatform, number>;
 /**
- * The toolbar row's horizontal geometry, in dp on Android and pt on iOS. Yoga lays the row out with these numbers (`edge` is the
- * band's horizontal padding, `item` the width of an item, `gap` the margin on each side of one) and the native side places the
- * items by the same numbers, so the center's Yoga width is the free span between the items: an Android item occupies 48, an
- * iOS one `item + 2 * gap` = 52 (UIKit's 44 pt button and the 8 pt between two), the iOS band's edges 32.
- */
-export declare const TOOLBAR_METRICS: Record<NavigationPlatform, {
-    readonly edge: number;
-    readonly item: number;
-    readonly gap: number;
-}>;
-/**
  * Whether the native stack of a platform keeps a screen whose `activityState` JavaScript set to 0 on screen, takes it
  * away with its exit transition and then sends `topExited` (SPEC.md, "Screen exit"). Where it does, the router keeps a
  * popped entry mounted until that event, so the unmount of the page leaves the transition's frames; where it does not,
@@ -117,12 +108,6 @@ export declare const TOOLBAR_METRICS: Record<NavigationPlatform, {
 export declare const EXIT_REPORTED: Record<NavigationPlatform, boolean>;
 /** How long the router waits for `topExited` before it removes a popped entry anyway (and says so). The longest exit is a sheet's, about 0.5 s. */
 export declare const EXIT_TIMEOUT_MS = 2500;
-/** Width reserved at the start of the header for the back button; also the minimum hit area. */
-export declare const BACK_BUTTON_WIDTH = 48;
-/** Size of a tab icon slot. */
-export declare const TAB_ICON_SIZE = 24;
-export declare const SHEET_MAX_DETENTS = 4;
-export declare const SHEET_DEFAULT_DETENTS: readonly Detent[];
 /** Total header height (status bar inset included) before the native side reports its own with `onMetrics`. */
 export declare function headerHeight(platform: NavigationPlatform, inset: number, large: boolean): number;
 /** Total toolbar height (bottom inset included) before the native side reports its own with `onMetrics`. */
@@ -238,7 +223,7 @@ export type ScreenOptions = {
  */
 export declare function mergeScreenOptions(base: Readonly<ScreenOptions>, over: Readonly<ScreenOptions>): ScreenOptions;
 type Pair = readonly [key: string, value: string | number | undefined];
-/** `svelte:<kind>` plus the pairs whose value is defined; values are percent-encoded, a pre-joined list goes through `list`. */
+/** `svelte:<kind>` plus the pairs whose value is defined; values are percent-encoded. */
 export declare function encodeNativeID(kind: string, pairs: readonly Pair[]): string;
 /** The parts of a `nativeID`: its kind and its raw (still encoded) values; use `decodeValue` and `decodeList` to read them. */
 export declare function parseNativeID(id: string): {
@@ -247,25 +232,6 @@ export declare function parseNativeID(id: string): {
 } | null;
 export declare const decodeValue: (raw: string) => string;
 export declare const decodeList: (raw: string) => string[];
-/** `rrggbbaa` for `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `transparent` and React Native's processed `0xAARRGGBB` numbers; undefined for anything else. */
-export declare function colorToWire(value: unknown): string | undefined;
-/** At most `SHEET_MAX_DETENTS` valid entries (fractions in (0, 1] or `"auto"`) in the given order without repeats; the default when none is valid. */
-export declare function normalizeDetents(input: unknown): Detent[];
-/**
- * The Yoga box of a sheet screen: anchored to the bottom, as tall as its tallest fractional detent of `available`
- * (the surface height below the top inset; a percentage of the stack while unknown); with an `"auto"` detent the
- * height follows the content, at least the tallest fraction and at most `available`.
- */
-export declare function sheetStyle(detents: readonly Detent[], available: number | undefined): Record<string, unknown>;
-/** Slot mask bits of the `sl` key and record 121. */
-export declare const SLOT_LEFT = 1;
-export declare const SLOT_CENTER = 2;
-export declare const SLOT_RIGHT = 4;
-export declare const SLOT_SEARCH = 8;
-/** The badge of a tab as the wire carries it: a number or text, `true` for a dot (empty text), undefined for none; numbers above 99 read "99+". */
-export declare function badgeText(badge: unknown): string | undefined;
-/** Slot mask bit of the toolbar's `sl` key and record 128. */
-export declare const SLOT_TOOLBAR_CENTER = 1;
 /** `activityState` 0 detached/inactive, 1 transitioning, 2 active; the other props default as in react-native-screens. */
 export declare function navigationProps(name: string, attributes: Record<string, unknown>): Record<string, unknown>;
 export type NavRecord = {
@@ -283,4 +249,3 @@ export declare function decodeRecords(nativeID: string): {
     kind: number;
     records: NavRecord[];
 } | null;
-export {};

@@ -5,7 +5,7 @@
  * Imports nothing from `react-native`, `expo-modules-core`, or Reanimated so `native-props.ts`,
  * `renderer.ts`, compiler passes, and host tests can share it without native bindings.
  */
-import { parseColorArgb } from "./fabric/color-parse.ts";
+import { parseColorArgb } from "./runtime/color-parse.ts";
 
 export const UI_SIGNAL_BRAND: unique symbol = Symbol.for("expo-svelte.ui-signal") as never;
 

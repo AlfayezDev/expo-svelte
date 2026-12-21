@@ -104,7 +104,11 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		for (const variant of ["production", "qa"] as const) {
 			const sweep = resolved("apple", configuredExclude(variant)).modules.find((module) => module.packageName === library) as { appDelegateSubscribers?: string[]; swiftModuleNames?: string[] } | undefined;
 			// and push's, which is a stub that forwards nothing in a build without push (SVELTE_PUSH, the config plugin's capabilities.push); Expo 59 qualifies subscribers with the Swift module name.
-			expect(sweep?.appDelegateSubscribers).toEqual(["SvelteCore::SvelteCaptureSubscriber", "SvelteCore::SveltePushAppDelegateSubscriber"]);
+			expect(sweep?.appDelegateSubscribers).toEqual([
+				"SvelteCore::SvelteCaptureSubscriber",
+				"SvelteCore::SveltePushAppDelegateSubscriber",
+				"SvelteCore::SvelteStartupChromeSubscriber",
+			]);
 			// the Swift module the generated provider imports: the library's one pod (its Objective-C++ screens are in it too, outside the module's headers)
 			expect(sweep?.swiftModuleNames).toEqual(["SvelteCore"]);
 		}
@@ -141,12 +145,14 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"flushVisualBatch", "setInteractiveState",
 		// UI-thread scroll-driven visual bindings (`ScrollDrive`) and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
 		"scrollDrive", "engineAnimate", "engineCancelAnim", "engineArmFlip",
-		// native startup chrome manifest persistence and frame-0 navigation mount boost
+		// native startup chrome manifest persistence, frame-0 navigation mount boost, and app locale
 		"saveStartupChrome", "dismissStartupChrome", "boostMount", "setApplicationLocale",
 		// native <List> viewport-hold bounds
 		"setViewportHold", "clearViewportHold",
 		// Direct Engine hybrid foreign slot binding/teardown and UI-thread layout animation flags
 		"bindForeignSlot", "prepareForeignUnmount", "setDirectLayoutAnim",
+		// Native EngineImage cache & prefetch helpers
+		"prefetchImage", "clearImageMemoryCache", "clearImageDiskCache",
 	];
 	const engineSource = () => readFileSync(resolve(libraryDirectory, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt"), "utf8");
 	/** Every `Function(...)` and `AsyncFunction(...)` the module defines, and the lab check it opens with (the first statement after the lambda's parameters), if any. */

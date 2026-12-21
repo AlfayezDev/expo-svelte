@@ -38,6 +38,7 @@ echo "=== [3/5] QA harness tests ==="
 (cd apps/qa && bun test --timeout 120000 qa)
 
 echo "=== [4/5] Engine host checks (C++ ASAN/UBSAN + kotlinc) ==="
+bash packages/expo-svelte/tests/dst/direct/run-core-cpp.sh
 bash packages/expo-svelte/native/svelte-core/android/src/test/engine.sh
 bash packages/expo-svelte/native/svelte-core/android/src/test/blur.sh
 bash packages/expo-svelte/native/svelte-core/android/src/test/push.sh

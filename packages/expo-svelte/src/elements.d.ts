@@ -192,16 +192,89 @@ type NativeToolbarItemProps = NativeElementAttributes<ViewProps & {
  */
 type NativeForeignProps = NativeElementAttributes<ViewProps & { component: string; [prop: string]: unknown }>;
 
+export type NativeListConfig = {
+  totalCount: number;
+  estimatedItemDp?: number;
+  horizontal?: boolean;
+  alignToEnd?: boolean;
+  maintainVisible?: boolean;
+  showsVerticalScrollIndicator?: boolean;
+  showsHorizontalScrollIndicator?: boolean;
+  scrollEnabled?: boolean;
+  padStartDp?: number;
+  padEndDp?: number;
+  overscan?: number;
+  initialIndex?: number;
+};
+
+export type NativeListItemMeta = {
+  role: 0 | 1 | 2 | 3;
+  index: number;
+  key?: string | number;
+};
+
+export type NativeListRangeEvent = {
+  nativeEvent: {
+    target: number;
+    reqStart: number;
+    reqEnd: number;
+    firstVisible: number;
+    lastVisible: number;
+    isAtEnd: boolean;
+    totalCount?: number;
+    scrollOffset: number;
+    contentExtent: number;
+    viewport: number;
+    velocity: number;
+  };
+};
+
+export type NativeSwipeConfig = {
+  mode?: "tray" | "pull";
+  enabled?: boolean;
+  leftWidth?: number;
+  rightWidth?: number;
+  armThreshold?: number;
+  hysteresis?: number;
+  pullDirection?: -1 | 1;
+  linearEnd?: number;
+  maxPull?: number;
+  pullArm?: number;
+  pullDisarm?: number;
+  reduceMotion?: boolean;
+  resetKey?: string;
+};
+
+export type NativeSwipeEvent = {
+  nativeEvent: {
+    target: number;
+    eventCode: number;
+    side: -1 | 0 | 1;
+  };
+};
+
+type NativeListProps = NativeElementAttributes<ScrollViewProps & {
+  listConfig?: NativeListConfig;
+  onListRange?: (event: NativeListRangeEvent) => void;
+}>;
+
+type NativeSwipeRowProps = NativeElementAttributes<ViewProps & {
+  swipeConfig?: NativeSwipeConfig;
+  onSwipeEvent?: (event: NativeSwipeEvent) => void;
+}>;
+
 declare module "svelte/elements" {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Must match Svelte's interface parameters.
   interface HTMLAttributes<T> { nativeProps?: object; }
   /** The element names the host maps to native views; see `viewNames` in `fabric/host.ts`. */
   interface SvelteHTMLElements {
-    "native-view": NativeElementAttributes<ViewProps & PressHandlers>;
+    "native-view": NativeElementAttributes<ViewProps & PressHandlers & { listItem?: NativeListItemMeta; swipeRole?: 0 | 1 | 2 | 3 }>;
     "native-text": NativeElementAttributes<TextProps & PressConfig>;
     "native-input": NativeElementAttributes<TextInputProps>;
     "native-pressable": NativeElementAttributes<PressableProps & PressConfig & { animatedStyle?: (() => ViewStyle) | ReadonlyArray<() => ViewStyle>; animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>> }>;
     "native-scroll": NativeElementAttributes<ScrollViewProps>;
+    "native-list": NativeListProps;
+    "native-swipe-row": NativeSwipeRowProps;
     "native-image": NativeElementAttributes<ImageProps>;
     "native-switch": NativeElementAttributes<SwitchProps>;
     "native-spinner": NativeElementAttributes<ActivityIndicatorProps>;

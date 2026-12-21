@@ -198,7 +198,10 @@ jint SvelteEngineNative::scrollStateCount() {
 // `click`, which the host turns into the press (as the Android touch path would).
 void SvelteEngineNative::dispatchClick(jint tag) {
   if (isDirectTag(tag)) {
-    dispatchDirectEvent(tag, "click", folly::dynamic::object("target", tag));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::Click;
+    rec.tag = tag;
+    pushDirectEvent(rec);
     return;
   }
   auto emitter = delegate_->emitterFor(tag);
@@ -206,6 +209,16 @@ void SvelteEngineNative::dispatchClick(jint tag) {
     return;
   }
   emitter->dispatchEvent("click", folly::dynamic::object(), RawEvent::Category::Discrete);
+}
+
+void SvelteEngineNative::dispatchSurfaceConfig(
+    jint surfaceId,
+    jfloat widthDp,
+    jfloat heightDp,
+    jfloat density,
+    jfloat fontScale,
+    jboolean rtl) {
+  dispatchDirectSurfaceConfig(surfaceId, widthDp, heightDp, density, fontScale, rtl == JNI_TRUE);
 }
 
 void SvelteEngineNative::dispatchScroll(
@@ -258,6 +271,92 @@ void SvelteEngineNative::dispatchScroll(
   }
 }
 
+void SvelteEngineNative::dispatchSwipeEvent(jint tag, jint eventCode, jint side) {
+  if (isDirectTag(tag)) {
+    dispatchDirectSwipeEvent(tag, eventCode, side);
+  }
+}
+
+void SvelteEngineNative::dispatchListRange(
+    jint tag,
+    jint reqStart,
+    jint reqEnd,
+    jint firstVisible,
+    jint lastVisible,
+    jfloat scrollOffsetDp,
+    jfloat contentExtentDp,
+    jfloat viewportDp,
+    jfloat velocityDpPerSec,
+    jboolean isAtEnd,
+    jint totalCount) {
+  if (isDirectTag(tag)) {
+    dispatchDirectListRange(
+        tag,
+        reqStart,
+        reqEnd,
+        firstVisible,
+        lastVisible,
+        scrollOffsetDp,
+        contentExtentDp,
+        viewportDp,
+        velocityDpPerSec,
+        isAtEnd == JNI_TRUE,
+        totalCount);
+  }
+}
+
+void SvelteEngineNative::updateListItemOffsets(
+    jint count,
+    jni::alias_ref<jintArray> tags,
+    jni::alias_ref<jfloatArray> xDp,
+    jni::alias_ref<jfloatArray> yDp) {
+  if (count <= 0 || !tags || !xDp || !yDp) return;
+  const size_t n = std::min(
+      static_cast<size_t>(count),
+      std::min(tags->size(), std::min(xDp->size(), yDp->size())));
+  if (n == 0) return;
+  constexpr size_t kStackMax = 128;
+  jint sTags[kStackMax];
+  jfloat sX[kStackMax];
+  jfloat sY[kStackMax];
+  if (n <= kStackMax) {
+    tags->getRegion(0, n, sTags);
+    xDp->getRegion(0, n, sX);
+    yDp->getRegion(0, n, sY);
+    updateDirectListItemOffsets(sTags, sX, sY, static_cast<uint32_t>(n));
+    return;
+  }
+  std::vector<jint> vTags(n);
+  std::vector<jfloat> vX(n);
+  std::vector<jfloat> vY(n);
+  tags->getRegion(0, n, vTags.data());
+  xDp->getRegion(0, n, vX.data());
+  yDp->getRegion(0, n, vY.data());
+  updateDirectListItemOffsets(vTags.data(), vX.data(), vY.data(), static_cast<uint32_t>(n));
+}
+
+void SvelteEngineNative::dispatchMotionFinish(jint motionId, jint seq, jboolean finished, jfloat value) {
+  dispatchDirectMotionFinish(motionId, seq, finished == JNI_TRUE, value);
+}
+
+void SvelteEngineNative::dispatchGestureEvent(
+    jint tag,
+    jint gestureId,
+    jint phase,
+    jint stateFlags,
+    jfloat tx,
+    jfloat ty,
+    jfloat vx,
+    jfloat vy,
+    jfloat localX,
+    jfloat localY,
+    jfloat scale,
+    jfloat absY) {
+  if (isDirectTag(tag)) {
+    dispatchDirectGestureEvent(tag, gestureId, phase, stateFlags, tx, ty, vx, vy, localX, localY, scale, absY);
+  }
+}
+
 void SvelteEngineNative::registerNatives() {
   registerHybrid({
       makeNativeMethod("initHybrid", SvelteEngineNative::initHybrid),
@@ -266,7 +365,13 @@ void SvelteEngineNative::registerNatives() {
       makeNativeMethod("dispatchDirectLayoutAnim", SvelteEngineNative::dispatchDirectLayoutAnim),
       makeNativeMethod("dispatchTouch", SvelteEngineNative::dispatchTouch),
       makeNativeMethod("dispatchScroll", SvelteEngineNative::dispatchScroll),
+      makeNativeMethod("dispatchSwipeEvent", SvelteEngineNative::dispatchSwipeEvent),
+      makeNativeMethod("dispatchListRange", SvelteEngineNative::dispatchListRange),
+      makeNativeMethod("updateListItemOffsets", SvelteEngineNative::updateListItemOffsets),
+      makeNativeMethod("dispatchMotionFinish", SvelteEngineNative::dispatchMotionFinish),
+      makeNativeMethod("dispatchGestureEvent", SvelteEngineNative::dispatchGestureEvent),
       makeNativeMethod("dispatchClick", SvelteEngineNative::dispatchClick),
+      makeNativeMethod("dispatchSurfaceConfig", SvelteEngineNative::dispatchSurfaceConfig),
       makeNativeMethod("reportMount", SvelteEngineNative::reportMount),
       makeNativeMethod("reanimatedLoaded", SvelteEngineNative::reanimatedLoaded),
       makeNativeMethod("registerForeign", SvelteEngineNative::registerForeign),

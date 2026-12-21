@@ -23,6 +23,7 @@ import expo.modules.svelteengine.views.EngineHeader
 import expo.modules.svelteengine.views.EngineHeaderSlot
 import expo.modules.svelteengine.views.EngineImage
 import expo.modules.svelteengine.views.EngineInput
+import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineModal
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineRoot
@@ -31,14 +32,43 @@ import expo.modules.svelteengine.views.EngineScroll
 import expo.modules.svelteengine.views.EngineSheet
 import expo.modules.svelteengine.views.EngineStack
 import expo.modules.svelteengine.views.EngineSpinner
+import expo.modules.svelteengine.views.EngineSwipeRow
 import expo.modules.svelteengine.views.EngineSwitch
 import expo.modules.svelteengine.views.EngineTab
 import expo.modules.svelteengine.views.EngineTabIcon
 import expo.modules.svelteengine.views.EngineTabs
+import expo.modules.svelteengine.core.DirectHandle.KIND_FOREIGN
+import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER
+import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER_SLOT
+import expo.modules.svelteengine.core.DirectHandle.KIND_IMAGE
+import expo.modules.svelteengine.core.DirectHandle.KIND_INPUT
+import expo.modules.svelteengine.core.DirectHandle.KIND_LIST
+import expo.modules.svelteengine.core.DirectHandle.KIND_MODAL
+import expo.modules.svelteengine.core.DirectHandle.KIND_PROGRESS
+import expo.modules.svelteengine.core.DirectHandle.KIND_SCREEN
+import expo.modules.svelteengine.core.DirectHandle.KIND_SCROLL
+import expo.modules.svelteengine.core.DirectHandle.KIND_STACK
+import expo.modules.svelteengine.core.DirectHandle.KIND_SWIPE_ROW
+import expo.modules.svelteengine.core.DirectHandle.KIND_SWITCH
+import expo.modules.svelteengine.core.DirectHandle.KIND_TAB
+import expo.modules.svelteengine.core.DirectHandle.KIND_TAB_ICON
+import expo.modules.svelteengine.core.DirectHandle.KIND_TABS
+import expo.modules.svelteengine.core.DirectHandle.KIND_TEXT
+import expo.modules.svelteengine.core.DirectHandle.KIND_TOOLBAR
+import expo.modules.svelteengine.core.DirectHandle.KIND_TOOLBAR_ITEM
+import expo.modules.svelteengine.core.DirectHandle.OP_CREATE
+import expo.modules.svelteengine.core.DirectHandle.OP_DELETE
+import expo.modules.svelteengine.core.DirectHandle.OP_END
+import expo.modules.svelteengine.core.DirectHandle.OP_INSERT
+import expo.modules.svelteengine.core.DirectHandle.OP_REMOVE
+import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_LAYOUT
+import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_PROPS
+import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_STATE
 import expo.modules.svelteengine.views.EngineText
 import expo.modules.svelteengine.views.EngineToolbar
 import expo.modules.svelteengine.views.EngineToolbarItem
 import expo.modules.svelteengine.views.EngineView
+import expo.modules.svelteengine.views.ImageLoader
 import expo.modules.svelteengine.views.InputWarmup
 import expo.modules.svelteengine.views.Frames
 import expo.modules.svelteengine.views.ViewPool
@@ -46,39 +76,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.roundToInt
 
-private const val OP_CREATE = 1
-private const val OP_DELETE = 2
-private const val OP_INSERT = 3
-private const val OP_REMOVE = 4
-private const val OP_UPDATE_PROPS = 5
-private const val OP_UPDATE_LAYOUT = 6
-private const val OP_UPDATE_STATE = 7
-private const val OP_END = 9
-
 private const val DELETED_TAGS = 1024
 private const val SWEEP_DELAY_MS = 500L
 /** A hold of the transaction queue that JavaScript does not end (a thread that stopped between the two commits) ends by itself after this long. */
 private const val HOLD_TIMEOUT_MS = 100L
 private const val MAX_EARLY_ANIMATED = 64
 private const val EARLY_ANIMATED_MS = 1000L
-
-private const val KIND_TEXT = 2
-private const val KIND_SCROLL = 4
-private const val KIND_INPUT = 5
-private const val KIND_SWITCH = 6
-private const val KIND_PROGRESS = 7
-private const val KIND_IMAGE = 8
-private const val KIND_MODAL = 9
-private const val KIND_STACK = 10
-private const val KIND_SCREEN = 11
-private const val KIND_HEADER = 12
-private const val KIND_HEADER_SLOT = 13
-private const val KIND_TABS = 14
-private const val KIND_TAB = 15
-private const val KIND_TAB_ICON = 16
-private const val KIND_TOOLBAR = 17
-private const val KIND_TOOLBAR_ITEM = 18
-private const val KIND_FOREIGN = 19
 
 /** The changes of the configuration that a view built ahead of time would carry (an input's text size, colours, cursor and direction); rotation and a resize are not among them. */
 private const val SPARE_CONFIGURATION = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_LAYOUT_DIRECTION
@@ -91,7 +94,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val handler = Handler(Looper.getMainLooper())
   private val boost = MountBoost(handler)
   private val registry = SparseArray<View>(512)
-  /** O(1) Direct Engine generational slot table (Law 3): zero SparseArray binary search or array shifts. */
+  /** O(1) Direct Engine generational slot table, avoiding SparseArray binary search and array shifts. */
   private var directViews = arrayOfNulls<View>(256)
   private var directTags = IntArray(256)
   private var directCount = 0
@@ -137,14 +140,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
   private val scratch = PropSet()
   private val dirtyTexts = ArrayList<EngineText>()
+  private val dirtyLists = ArrayList<EngineList>(4)
   private var native: SvelteEngineNative? = null
   private val pool = ViewPool()
 
-  /** True when launched with Direct Svelte Engine Core active (`LabSwitches.directEngine`). */
-  val isDirectEngine: Boolean get() = lab.directEngine
-
-  /** Direct Engine native->JS event sink wired by [SvelteEngineModule] (zero Fabric EventEmitters). */
-  var onDirectEvent: ((tag: Int, name: String, payloadJson: String) -> Unit)? = null
+  /** Single coalesced Direct Engine wake signal wired by [SvelteEngineModule] (JS drains typed `DirectEventRing` via JSI). */
+  var onDirectWake: (() -> Unit)? = null
 
   /** Kotlin-confirmed deleted/exited Direct slot indices drained by C++ `DirectEngineJsi` on the JS thread. */
   private val reclaimedDirectSlots = ConcurrentLinkedQueue<Int>()
@@ -152,8 +153,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   @DoNotStrip
   @Suppress("unused")
-  fun onDirectEvent(tag: Int, name: String, payloadJson: String) {
-    onDirectEvent?.invoke(tag, name, payloadJson)
+  fun onDirectWake() {
+    onDirectWake?.invoke()
   }
 
   @DoNotStrip
@@ -201,6 +202,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** UI-thread Choreographer animation & single-commit FLIP driver (`EngineAnimator.kt`). */
   val animator = EngineAnimator(::viewFor)
 
+  /** Native UI-thread motion graph (`MotionGraph.kt`). */
+  val motion = MotionGraph(::viewFor)
+
+  /** Native UI-thread gesture arena (`EngineGestureHost.kt`) integrated into [EngineRoot]. */
+  val gestureHost = EngineGestureHost(motion)
+
   /**
    * The context of every engine view, built when it is first needed (the first batch, which knows the surface, or
    * [enableGestures]). Not the bare Application context: react-native-gesture-handler reads the surface id of an event's view
@@ -218,14 +225,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     TextLayouts.init(reactContext.assets)
     root.onSurfaceSizeChanged = { sid, widthDp, heightDp, density, fontScale, rtl ->
       if (lab.directEngine && sid > 0) {
-        val json = "{\"widthDp\":$widthDp,\"heightDp\":$heightDp,\"density\":$density,\"fontScale\":$fontScale,\"rtl\":$rtl}"
-        onDirectEvent?.invoke(sid, "surfaceConfig", json)
+        native?.dispatchSurfaceConfig(sid, widthDp, heightDp, density, fontScale, rtl)
       }
     }
     appContext.registerComponentCallbacks(object : ComponentCallbacks2 {
       override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-          handler.post { pool.clear(); TextLayouts.clearCache() }
+          handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
         }
       }
 
@@ -247,15 +253,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
             val wDp = root.width / d
             val hDp = root.height / d
-            val json = "{\"widthDp\":$wDp,\"heightDp\":$hDp,\"density\":$d,\"fontScale\":$fs,\"rtl\":$rtl}"
-            onDirectEvent?.invoke(root.surfaceId, "surfaceConfig", json)
+            native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
           }
         }
       }
 
       @Deprecated("Superseded by onTrimMemory")
       override fun onLowMemory() {
-        handler.post { pool.clear(); TextLayouts.clearCache() }
+        handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
       }
     })
   }
@@ -425,22 +430,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
   }
 
-  /** Synchronous UI-thread view measurement (`__svelteDirectMeasure`) returning `[x, y, w, h, pageX, pageY]` in dp. */
-  @DoNotStrip
-  @Suppress("unused")
-  fun measureDirectView(tag: Int): FloatArray? {
-    val view = getView(tag) ?: return null
-    val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
-    val loc = IntArray(2)
-    view.getLocationInWindow(loc)
-    val node = (view as? EngineNode)?.node
-    val x = (node?.l ?: view.left) / d
-    val y = (node?.t ?: view.top) / d
-    val w = (if (node != null && node.hasFrame) node.w else view.width) / d
-    val h = (if (node != null && node.hasFrame) node.h else view.height) / d
-    return floatArrayOf(x, y, w, h, loc[0] / d, loc[1] / d)
-  }
-
   /** Registers or clears Direct Engine entering/layout animation flags (bit 0 = entering, bit 1 = layout). Thread-safe, takes effect immediately before `submitBatch`. */
   fun setDirectLayoutAnim(tag: Int, flags: Int) {
     if (flags == 0) directLayoutAnimFlags.remove(tag)
@@ -522,6 +511,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   fun attach(native: SvelteEngineNative) {
     this.native = native
     root.native = native
+    root.nativeGestures = gestureHost
+    gestureHost.native = native
+    motion.onFinish = { id, seq, finished, value ->
+      native.dispatchMotionFinish(id, seq, finished, value)
+    }
+    keyboard.onMotionFrame = { h, p, d ->
+      motion.onKeyboardFrame(h, p, d)
+    }
     A11y.clicks = { tag -> native.dispatchClick(tag) }
   }
 
@@ -534,6 +531,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     class AnimCancel(val id: Int, val tag: Int) : Transaction()
     class ArmFlip(val tag: Int, val durationMs: Float, val easing: Int) : Transaction()
     class ViewportHold(val tag: Int, val minDp: Float, val maxDp: Float, val generation: Int, val timeoutMs: Int, val clear: Boolean) : Transaction()
+    class Command(val tag: Int, val name: String, val args: List<Any?>) : Transaction()
+    class MotionBatch(val ints: IntArray, val floats: FloatArray) : Transaction()
+    class GestureBatch(val ints: IntArray, val floats: FloatArray) : Transaction()
   }
 
   /** The transactions in the order Fabric pulled them, whichever thread pulled each (SPEC.md, "Transaction order"). */
@@ -549,9 +549,28 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         is Transaction.AnimCancel -> animator.cancel(it.id, it.tag)
         is Transaction.ArmFlip -> animator.armFlip(it.tag, it.durationMs, it.easing)
         is Transaction.ViewportHold -> applyViewportHold(it)
+        is Transaction.Command -> Commands.dispatch(this, it.tag, it.name, it.args)
+        is Transaction.MotionBatch -> motion.applyBatch(it.ints, it.floats)
+        is Transaction.GestureBatch -> gestureHost.applyBatch(it.ints, it.floats)
       }
     },
   )
+
+  /** Queues a zero-JSON `MotionGraph` typed batch in strict causal order behind pending mounts. Any thread (called from C++ JSI). */
+  @DoNotStrip
+  @Suppress("unused")
+  fun submitMotionBatch(ints: IntArray, floats: FloatArray) {
+    if (ints.isEmpty()) return
+    transactions.submit(Transaction.MotionBatch(ints, floats))
+  }
+
+  /** Queues a zero-JSON `EngineGestureHost` typed batch in strict causal order behind pending mounts. Any thread (called from C++ JSI). */
+  @DoNotStrip
+  @Suppress("unused")
+  fun submitGestureBatch(ints: IntArray, floats: FloatArray) {
+    if (ints.isEmpty()) return
+    transactions.submit(Transaction.GestureBatch(ints, floats))
+  }
 
   /** Queues an engine-driven animation in causal order behind mounts/layouts. Any thread. */
   fun submitAnimStart(spec: AnimTrackSpec) {
@@ -571,6 +590,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Queues a `<List>` viewport-hold range update in strict causal order behind the Fabric mount that attaches the rows. Any thread. */
   fun submitViewportHold(tag: Int, minDp: Float, maxDp: Float, generation: Int, timeoutMs: Int, clear: Boolean = false) {
     transactions.submit(Transaction.ViewportHold(tag, minDp, maxDp, generation, timeoutMs, clear))
+  }
+
+  /** Queues a JS-driven view command (`scrollTo`, `adjustScrollOffset`, `focus`, etc.) in strict causal order behind preceding mounts. Any thread. */
+  fun submitCommand(tag: Int, name: String, args: List<Any?>) {
+    transactions.submit(Transaction.Command(tag, name, args))
   }
 
   private fun applyViewportHold(tx: Transaction.ViewportHold) {
@@ -757,13 +781,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             (view as? EngineForeign)?.let { foreign.dropped(tag, it) }
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
-              // Belt-and-suspenders: a direct child of the persistent EngineRoot never plays an exit
-              // transition (exiting screens live inside EngineStack), so detach it immediately on
-              // OP_DELETE to prevent a zombie root from blocking touches after Activity relaunch.
+              // A direct child of the persistent EngineRoot never plays an exit transition
+              // (exiting screens live inside EngineStack), so detach it immediately on OP_DELETE
+              // to prevent a zombie root from blocking touches after Activity relaunch.
               if (view.parent === root) root.removeView(view)
               root.forgetPress(view)
               scrollDrive.viewDeleted(tag)
               animator.viewDeleted(tag)
+              motion.viewDeleted(tag)
+              gestureHost.viewDeleted(tag)
               earlyDirectReanimated.remove(tag)
               directLayoutAnimFlags.remove(tag)
               (view as? EngineNode)?.node?.interactive = null
@@ -774,6 +800,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               deletedNext = (deletedNext + 1) % DELETED_TAGS
               // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
               if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
+              if (view is EngineList) dirtyLists.remove(view)
               val held = pool.release(view)
               if (DirectHandle.isDirectTag(tag)) {
                 val slot = DirectHandle.slotOf(tag)
@@ -802,7 +829,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               // Fabric inserts top-down: the screen arrives before its subtree. Attaching it at the end of the batch
               // lets the subtree be built, measured and laid out detached, and starts the transition on a finished tree.
               if (parent is EngineStack && child is EngineScreen) pendingScreens.add(PendingScreen(parent, child, index))
-              else parent.addView(child, minOf(index, parent.childCount))
+              else {
+                parent.addView(child, minOf(index, parent.childCount))
+                if (parent is EngineList) markListDirty(parent)
+              }
             } else {
               Log.w("SvelteEngine", "insert dropped parent=$parentTag child=$childTag")
             }
@@ -819,6 +849,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             } else if (child != null && parent != null) {
               if (index < parent.childCount && parent.getChildAt(index) === child) parent.removeViewAt(index)
               else parent.removeView(child)
+              if (parent is EngineList) markListDirty(parent)
             }
             remove++
           }
@@ -872,6 +903,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         textsNs = System.nanoTime() - t1
         Trace.endSection()
       }
+      for (k in 0 until dirtyLists.size) dirtyLists[k].onBatchComplete()
       val t2 = System.nanoTime()
       flushScreens()
       screensNs = System.nanoTime() - t2
@@ -880,6 +912,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       expireEarlyAnimated()
     } finally {
       dirtyTexts.clear()
+      dirtyLists.clear()
       pendingScreens.clear()
       pendingExits.clear()
       Trace.endSection()
@@ -963,6 +996,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!dirtyTexts.contains(t)) dirtyTexts.add(t)
   }
 
+  private fun markListDirty(list: EngineList) {
+    list.markLayoutDirty()
+    if (!dirtyLists.contains(list)) dirtyLists.add(list)
+  }
+
   /** A view of [slot] from the pool, or a new one (`SvelteEngine.newView` marks the constructions in a trace). */
   private inline fun pooled(slot: Int, construct: () -> View): View {
     pool.obtain(slot)?.let { return it }
@@ -1003,6 +1041,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       KIND_TOOLBAR -> EngineToolbar(context)
       KIND_TOOLBAR_ITEM -> EngineToolbarItem(context)
       KIND_FOREIGN -> EngineForeign(context)
+      KIND_LIST -> EngineList(context).also { it.native = native }
+      KIND_SWIPE_ROW -> EngineSwipeRow(context).also { it.native = native }
       KIND_MODAL -> EngineModal(context, root)
       else -> pooled(ViewPool.VIEW) { EngineView(context) }
     }
@@ -1020,6 +1060,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (earlyDirectReanimated.size() > 0) replayEarlyDirectReanimated(tag, view)
     keyboard.viewCreated(tag)
     scrollDrive.viewCreated(tag)
+    motion.viewCreated(tag)
     if (view is EngineForeign) foreign.created(tag, view)
   }
 
@@ -1059,6 +1100,36 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       is EngineHScroll -> {
         view.bridge.configure(p, create)
         view.isHorizontalScrollBarEnabled = p.indicator == 1
+      }
+      is EngineList -> {
+        view.apply(p.views, create)
+        markListDirty(view)
+      }
+      is EngineSwipeRow -> view.apply(p.views)
+    }
+    if (p.views.touched || node.listItemIndex != -1 || node.listRole != 0 || node.listItemKey != null || node.swipeRole != 0) {
+      val prevIdx = node.listItemIndex
+      val prevRole = node.listRole
+      val prevKey = node.listItemKey
+      val prevSwipeRole = node.swipeRole
+      if (p.views.hasListItem) {
+        node.listRole = p.views.listRole
+        node.listItemIndex = p.views.listItemIndex
+        node.listItemKey = p.views.listItemKey
+      } else {
+        node.listRole = 0
+        node.listItemIndex = -1
+        node.listItemKey = null
+      }
+      node.swipeRole = p.views.swipeRole
+      val parent = view.parent
+      if (parent is EngineList &&
+        (prevIdx != node.listItemIndex || prevRole != node.listRole || prevKey != node.listItemKey)
+      ) {
+        markListDirty(parent)
+      }
+      if (parent is EngineSwipeRow && prevSwipeRole != node.swipeRole) {
+        parent.syncRoles()
       }
     }
   }
@@ -1100,10 +1171,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     // out once, with its screen: placing each view now would be repeated by every ancestor's own pass.
     if (!view.isAttachedToWindow) return
     val parent = view.parent
-    if (parent is EngineView || parent is EngineRoot) Frames.place(view) else parent?.requestLayout()
+    if (parent is EngineList) markListDirty(parent)
+    else if (parent is EngineView || parent is EngineRoot) Frames.place(view)
+    else parent?.requestLayout()
     // Single-commit native FLIP: if armed and this attached view moved or resized, start the inverse transform now.
     if (hadFrame) animator.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
-    // Direct Engine entering/layout worklets (`BoardCell`, `AttachmentTile`, `LinearTransition`).
+    // Direct Engine entering/layout worklets.
     if (!suppressLayoutAnim && DirectHandle.isDirectTag(node.tag)) {
       val lflags = directLayoutAnimFlags[node.tag] ?: 0
       if (lflags != 0) {

@@ -57,8 +57,8 @@ export type ExpoViewKind = Pick<Kind, "colors" | "colorLists" | "assetSources">;
 export declare function expoViewName(moduleName: string, viewName?: string, kind?: ExpoViewKind): string;
 /** An `expo-video` player (or any Expo shared object) as the view's prop takes it: the registry id the native side resolves. */
 export declare function sharedObjectId(value: unknown): number | null;
-/** `StyleSheet.flatten`: a style given as nested arrays with falsy entries, as one object (a later entry wins). */
-export declare function flattenStyle(style: unknown): Record<string, unknown>;
+import { flattenStyle } from "../runtime/flatten-style.js";
+export { flattenStyle };
 /** The part of the host's element handle (`HostHandle` in `host.ts`) the command wrappers below need. */
 export type Commandable = {
     readonly tag: number;

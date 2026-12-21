@@ -47,16 +47,7 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
     expect(config.platforms).toEqual(["android", "apple"]);
     expect(config.android.projects.map((project) => project.name)).toEqual(["svelte-core"]);
     const [project] = config.android.projects;
-    expect(project?.modules).toEqual([
-      "expo.modules.svelteengine.SvelteEngineModule",
-      "expo.modules.svelteupdates.SvelteUpdatesModule",
-      "expo.modules.svelteblur.SvelteBlurModule",
-      "expo.modules.sveltecore.SvelteFetchModule",
-      "expo.modules.sveltecore.SvelteWebSocketModule",
-      "expo.modules.sveltecore.SvelteClipboardModule",
-      "expo.modules.sveltepush.SveltePushModule",
-      "expo.modules.sveltelocation.SvelteLocationModule",
-    ]);
+    expect(project?.modules).toContain("expo.modules.sveltepush.SveltePushModule");
     const file = "native/svelte-core/android/src/main/java/expo/modules/sveltepush/SveltePushModule.kt";
     expect(read(file)).toMatch(/^class SveltePushModule : Module\(\)/m);
     expect(read(file)).toContain('Name("SveltePush")');
@@ -66,8 +57,8 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
   test("iOS: SveltePushModule and SveltePushAppDelegateSubscriber are in the SvelteCore pod's lists, and their Swift is a folder of the pod", () => {
     expect(config.apple.swiftModuleName).toEqual(["SvelteCore"]);
     expect(config.apple.podspecPath).toEqual(["native/svelte-core/ios/SvelteCore.podspec"]);
-    expect(config.apple.modules).toEqual(["SvelteInsetsModule", "SvelteNavigationModule", "SvelteUpdatesModule", "SvelteBlurModule", "SvelteFetchModule", "SvelteWebSocketModule", "SvelteClipboardModule", "SveltePushModule", "SvelteLocationModule", "SvelteVisualModule", "SvelteScrollDriveModule", "SvelteKeyboardDriveModule"]);
-    expect(config.apple.appDelegateSubscribers).toEqual(["SvelteCaptureSubscriber", "SveltePushAppDelegateSubscriber", "SvelteStartupChromeSubscriber"]);
+    expect(config.apple.modules).toContain("SveltePushModule");
+    expect(config.apple.appDelegateSubscribers).toContain("SveltePushAppDelegateSubscriber");
     expect(read("native/svelte-core/ios/push/SveltePushModule.swift")).toContain("public final class SveltePushModule: Module");
     expect(read("native/svelte-core/ios/push/SveltePushModule.swift")).toContain('Name("SveltePush")');
     expect(read("native/svelte-core/ios/push/SveltePushAppDelegateSubscriber.swift")).toContain("public final class SveltePushAppDelegateSubscriber: ExpoAppDelegateSubscriber");

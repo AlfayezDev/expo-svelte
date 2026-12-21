@@ -24,6 +24,8 @@ export declare const Kind: {
     readonly Toolbar: 17;
     readonly ToolbarItem: 18;
     readonly Foreign: 19;
+    readonly List: 20;
+    readonly SwipeRow: 21;
 };
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 export declare const CmdOp: {
@@ -65,6 +67,7 @@ export declare const StylePropId: {
     readonly BorderStyle: 141;
     readonly TransformOrigin: 142;
     readonly Filter: 143;
+    readonly LinearGradient: 144;
     readonly ScrollHorizontal: 30;
     readonly ScrollIndicator: 31;
     readonly ScrollEnabled: 32;
@@ -100,6 +103,11 @@ export declare const StylePropId: {
     readonly ImageResizeMode: 81;
     readonly ImageTint: 82;
     readonly ImageHeaders: 83;
+    readonly ImageOptions: 84;
+    readonly ListConfig: 87;
+    readonly ListItem: 88;
+    readonly SwipeConfig: 89;
+    readonly SwipeRole: 90;
     readonly ModalProps: 100;
     readonly Width: 1000;
     readonly Height: 1001;
@@ -169,25 +177,12 @@ export declare const CoreStatus: {
     readonly LayoutException: 11;
 };
 export type CoreStatusValue = (typeof CoreStatus)[keyof typeof CoreStatus];
-export declare const DIRECT_TAG_PREFIX = 1073741824;
-export declare const DIRECT_TAG_PREFIX_MASK = 3758096384;
-export declare const SLOT_SHIFT = 1;
-export declare const SLOT_MASK = 65535;
-export declare const GEN_LOW_SHIFT = 17;
-export declare const GEN_LOW_MASK = 4095;
-export declare const GEN_LOW_MODULUS = 4095;
 export declare const INITIAL_SLOT_CAPACITY = 256;
 export declare const MAX_SLOTS = 65536;
-export declare const MAX_SURFACES = 16;
-export declare const MAX_TREE_DEPTH = 256;
 export declare const MAX_COMMAND_INTS_PER_BATCH: number;
 export declare const MAX_STRINGS_PER_BATCH = 65536;
 export declare const MAX_ATOMS_IN_POOL = 65536;
 export declare const MAX_TEXT_FRAGMENTS_PER_NODE = 4096;
-export declare function genLowOf(fullGen: number): number;
 export declare function packDirectTag(slot: number, fullGen: number): number;
 export declare function isDirectTag(tag: number): boolean;
-export declare function slotOfTag(tag: number): number;
-export declare function genLowOfTag(tag: number): number;
 export declare function floatToBits(v: number): number;
-export declare function bitsToFloat(bits: number): number;

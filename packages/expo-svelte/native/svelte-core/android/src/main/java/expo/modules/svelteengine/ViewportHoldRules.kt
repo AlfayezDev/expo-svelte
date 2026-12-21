@@ -1,7 +1,9 @@
 package expo.modules.svelteengine
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Pure deterministic state machine for native `<List>` `ScrollView` viewport-hold.
@@ -59,7 +61,7 @@ object ViewportHoldRules {
   /**
    * Pure scroll-event throttle gate (`scrollEventThrottle` in ms; `<= 0` or non-finite = unthrottled).
    * Uses a 15 ms floor for 16 ms throttles so 60 Hz frames (16.67 ms ± 1 ms jitter) never skip every
-   * other tick, while 90 Hz (11.1 ms) and 120 Hz (8.3 ms) throttle cleanly to ~45–60 Hz.
+   * other tick, while 90 Hz (11.1 ms) and 120 Hz (8.3 ms) throttle cleanly to ~45-60 Hz.
    */
   fun shouldThrottleScroll(throttleMs: Float, nowMs: Long, lastDispatchMs: Long): Boolean {
     if (!throttleMs.isFinite() || throttleMs <= 0f) return false
@@ -126,6 +128,46 @@ object ViewportHoldRules {
     state.holdStartedAtMs = ViewportHoldState.UNSET_MS
     state.clampedEdge = 0
     state.lastWakeAtMs = ViewportHoldState.UNSET_MS
+  }
+
+  /**
+   * Shifts finite committed window bounds by [deltaPx] during an atomic prepend `adjustScrollOffset`
+   * while preserving `UNBOUNDED_MIN` / `UNBOUNDED_MAX` sentinels and clearing any in-progress clamp timer.
+   */
+  fun shiftBounds(state: ViewportHoldState, deltaPx: Int) {
+    if (!state.active || deltaPx == 0) return
+    if (state.minOffsetPx != ViewportHoldState.UNBOUNDED_MIN) {
+      state.minOffsetPx = max(0, state.minOffsetPx + deltaPx)
+    }
+    if (state.maxOffsetPx != ViewportHoldState.UNBOUNDED_MAX) {
+      state.maxOffsetPx = max(0, state.maxOffsetPx + deltaPx)
+    }
+    state.holdStartedAtMs = ViewportHoldState.UNSET_MS
+    state.clampedEdge = 0
+  }
+
+  /**
+   * Recovers signed fling velocity (px/s) from Android `OverScroller.getCurrVelocity()` (which is
+   * unsigned magnitude) and its travel vector `[startPos -> finalPos]`. Returns 0 when finished,
+   * non-finite, or stationary.
+   */
+  fun signedScrollerVelocity(currVelocity: Float, startPos: Int, finalPos: Int): Int {
+    if (!currVelocity.isFinite() || currVelocity <= 0f || startPos == finalPos) return 0
+    val mag = abs(currVelocity).roundToInt()
+    if (mag == 0) return 0
+    return if (finalPos > startPos) mag else -mag
+  }
+
+  /**
+   * Bounds the first post-hold fling step so wall-clock `OverScroller` drift accumulated while
+   * `ViewportHold` clamped `mScrollY` (`mScroller.currY - mScrollY`) cannot teleport across
+   * most of the viewport in one frame on release or timeout.
+   */
+  fun capPostHoldStep(rawDeltaPx: Int, viewportPx: Int): Int {
+    if (rawDeltaPx == 0 || viewportPx <= 0) return rawDeltaPx
+    val limit = max(1, viewportPx / 4)
+    if (abs(rawDeltaPx) <= limit) return rawDeltaPx
+    return if (rawDeltaPx > 0) limit else -limit
   }
 
   /**

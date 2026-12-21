@@ -1,26 +1,12 @@
 /**
- * Direct Engine UI-Thread CSS Animations, CSS Transitions, Inline SharedValues & Layout Animations
- * (`src/fabric-bridge/direct-css-anim.ts`).
+ * Direct Engine UI-thread CSS animations, CSS transitions, inline SharedValues, and layout animations.
  *
- * Runs 100% on Reanimated's UI worklet runtime via `scheduleOnUI` + `requestAnimationFrame` ->
- * `globalThis.__svelteDirectUIUpdate(tag, patch, false)` (0 JS wakeups, 90/120fps, 0 Fabric ShadowNodes).
- *
- * Supports:
- *   - CSS Keyframes (`animationName` single or chained array like `Skeleton.svelte`, `animationDuration`,
- *     `animationDelay`, `animationTimingFunction`, `animationIterationCount`, `animationDirection`,
- *     `animationFillMode`, `animationPlayState`)
- *   - CSS Transitions (`transitionProperty`, `transitionDuration`, `transitionDelay`,
- *     `transitionTimingFunction`, `transition` shorthand) with seamless mid-flight interruption
- *   - Layout Animations (`entering`, `layout`) for both Reanimated builders (`LinearTransition.springify()`)
- *     and custom worklets (`BoardCell.svelte`), running position moves via GPU transforms (0 Yoga churn)
- *   - Inline `SharedValue`s inside `style` via UI worklet mappers
+ * Runs on Reanimated's UI worklet runtime via `scheduleOnUI` + `requestAnimationFrame` ->
+ * `globalThis.__svelteDirectUIUpdate(tag, patch, false)`.
  */
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { startMapper, stopMapper } from "#vendor/react-native-reanimated";
+import { startMapper, stopMapper, type SharedValue } from "#vendor/react-native-reanimated";
 import { scheduleOnUI } from "#vendor/react-native-worklets";
-import { parseColorArgb } from "../fabric/view-configs.ts";
-
-export const isDirectEngineTag = (tag: number): boolean => (tag & 0x60000000) === 0x40000000;
+import { parseColorRgba as parseCssColorRgba } from "../runtime/color-parse.ts";
 
 type Bezier = [number, number, number, number];
 type Rgba = [number, number, number, number];
@@ -179,10 +165,10 @@ function parseColorRgba(raw: unknown): Rgba | null {
     return [(u >>> 16) & 0xff, (u >>> 8) & 0xff, u & 0xff, ((u >>> 24) & 0xff) / 255];
   }
   if (typeof raw === "string") {
-    const argb = parseColorArgb(raw);
-    if (argb !== undefined) {
-      const u = argb >>> 0;
-      return [(u >>> 16) & 0xff, (u >>> 8) & 0xff, u & 0xff, ((u >>> 24) & 0xff) / 255];
+    const rgba = parseCssColorRgba(raw.trim().toLowerCase());
+    if (rgba !== undefined) {
+      const u = rgba >>> 0;
+      return [(u >>> 24) & 0xff, (u >>> 16) & 0xff, (u >>> 8) & 0xff, (u & 0xff) / 255];
     }
   }
   return null;
@@ -311,9 +297,86 @@ function parseTransitionSpecs(css: Record<string, unknown>): Array<{ prop: strin
   return out;
 }
 
-// ============================================================================
-// UI-Thread Worklet Runtime Engine (zero JS wakeups during 90/120fps playback)
-// ============================================================================
+// UI-thread worklet runtime
+
+type UiTransitionState = {
+  from: SerializedPropValue;
+  to: SerializedPropValue;
+  cur: SerializedPropValue;
+  start: number;
+  dur: number;
+  delay: number;
+  bezier: Bezier;
+};
+
+type UiCssNodeState = {
+  kf: SerializedKeyframesAnim[];
+  kfStart: number;
+  tr: Record<string, UiTransitionState>;
+};
+
+type UiReanimatedAnim = {
+  current?: unknown;
+  finished?: boolean;
+  timestamp?: number;
+  callback?: (finished: boolean) => void;
+  onStart?: (anim: UiReanimatedAnim, value: unknown, now: number, prev: unknown) => void;
+  onFrame?: (anim: UiReanimatedAnim, now: number) => boolean;
+  callStart?: ((ts: number) => void) | null;
+};
+
+type UiLayoutAnimSpec = {
+  initialValues?: Record<string, unknown>;
+  animations?: Record<string, unknown>;
+  callback?: (finished: boolean) => void;
+};
+
+type UiLayoutAnimFn = (values: Record<string, number>) => UiLayoutAnimSpec | null | undefined;
+
+type UiLayoutActiveState = {
+  anims: Record<string, unknown>;
+  targetX: number;
+  targetY: number;
+  targetW: number;
+  targetH: number;
+  callback?: (finished: boolean) => void;
+  cancelled: boolean;
+};
+
+type UiPendingLayoutTrigger = {
+  isEntering: boolean;
+  curX: number;
+  curY: number;
+  curW: number;
+  curH: number;
+  targetX: number;
+  targetY: number;
+  targetW: number;
+  targetH: number;
+  winW: number;
+  winH: number;
+};
+
+type UiAnimState = {
+  cssNodes: Record<string | number, UiCssNodeState>;
+  layoutRegs: Record<string | number, { entering?: UiLayoutAnimFn; layout?: UiLayoutAnimFn }>;
+  layoutActive: Record<string | number, UiLayoutActiveState>;
+  pendingLayoutTriggers: Record<string | number, UiPendingLayoutTrigger>;
+  rafRunning: boolean;
+};
+
+type DirectUiAnimGlobals = {
+  _getAnimationTimestamp?: () => number;
+  __svelteDirectUIUpdate?: (tag: number, patch: Record<string, unknown>, isAnimatedProps: boolean) => void;
+  __svelteDirectUIClear?: (tag: number) => void;
+  __svelteDirectOnLayoutAnim?: typeof triggerLayoutAnimOnUi;
+  __svelteDirectUiAnimState?: UiAnimState;
+};
+
+function isReanimatedAnim(v: unknown): v is UiReanimatedAnim {
+  "worklet";
+  return Boolean(v && typeof v === "object" && typeof (v as UiReanimatedAnim).onFrame === "function");
+}
 
 function evalCubicBezier(x1: number, y1: number, x2: number, y2: number, x: number): number {
   "worklet";
@@ -339,12 +402,12 @@ function evalCubicBezier(x1: number, y1: number, x2: number, y2: number, x: numb
   return ((ay * t + by) * t + cy) * t;
 }
 
-function lerpSerialized(a: any, b: any, p: number): any {
+function lerpSerialized(a: SerializedPropValue, b: SerializedPropValue, p: number): SerializedPropValue {
   "worklet";
-  if (a.kind === "num") {
+  if (a.kind === "num" && b.kind === "num") {
     return { kind: "num", v: a.v + (b.v - a.v) * p };
   }
-  if (a.kind === "color") {
+  if (a.kind === "color" && b.kind === "color") {
     const av = a.v; const bv = b.v;
     return {
       kind: "color",
@@ -356,20 +419,23 @@ function lerpSerialized(a: any, b: any, p: number): any {
       ],
     };
   }
-  const av = a.v; const bv = b.v;
-  return {
-    kind: "transform",
-    v: [
-      av[0] + (bv[0] - av[0]) * p,
-      av[1] + (bv[1] - av[1]) * p,
-      av[2] + (bv[2] - av[2]) * p,
-      av[3] + (bv[3] - av[3]) * p,
-      av[4] + (bv[4] - av[4]) * p,
-    ],
-  };
+  if (a.kind === "transform" && b.kind === "transform") {
+    const av = a.v; const bv = b.v;
+    return {
+      kind: "transform",
+      v: [
+        av[0] + (bv[0] - av[0]) * p,
+        av[1] + (bv[1] - av[1]) * p,
+        av[2] + (bv[2] - av[2]) * p,
+        av[3] + (bv[3] - av[3]) * p,
+        av[4] + (bv[4] - av[4]) * p,
+      ],
+    };
+  }
+  return p < 0.5 ? a : b;
 }
 
-function emitSerializedToPatch(key: string, sv: any, patch: Record<string, any>): void {
+function emitSerializedToPatch(key: string, sv: SerializedPropValue, patch: Record<string, unknown>): void {
   "worklet";
   if (sv.kind === "num") {
     patch[key] = sv.v;
@@ -385,7 +451,7 @@ function emitSerializedToPatch(key: string, sv: any, patch: Record<string, any>)
     return;
   }
   const tr = sv.v;
-  const arr: any[] = [];
+  const arr: Record<string, number | string>[] = [];
   if (tr[0] !== 0) arr.push({ translateX: tr[0] });
   if (tr[1] !== 0) arr.push({ translateY: tr[1] });
   if (tr[2] !== 1) arr.push({ scaleX: tr[2] });
@@ -394,22 +460,26 @@ function emitSerializedToPatch(key: string, sv: any, patch: Record<string, any>)
   patch[key] = arr;
 }
 
-function getUiAnimState(): any {
+function getUiAnimState(): UiAnimState {
   "worklet";
-  const g = globalThis as any;
+  const g = globalThis as unknown as DirectUiAnimGlobals;
   if (!g.__svelteDirectUiAnimState) {
     g.__svelteDirectUiAnimState = {
-      cssNodes: {}, // tag -> { kf: [...], kfStart: number, tr: { [prop]: { from, to, start, dur, delay, bezier, cur } } }
-      layoutRegs: {}, // tag -> { entering?: fn, layout?: fn }
-      layoutActive: {}, // tag -> { anims, values, targetX, targetY, targetW, targetH, callback, cancelled }
-      pendingLayoutTriggers: {}, // tag -> { isEntering, vals }
+      cssNodes: {},
+      layoutRegs: {},
+      layoutActive: {},
+      pendingLayoutTriggers: {},
       rafRunning: false,
     };
   }
   return g.__svelteDirectUiAnimState;
 }
 
-function evalKeyframeAnim(anim: any, elapsedMs: number, outProps: Record<string, any>): { active: boolean; alive: boolean } {
+function evalKeyframeAnim(
+  anim: SerializedKeyframesAnim,
+  elapsedMs: number,
+  outProps: Record<string, SerializedPropValue>,
+): { active: boolean; alive: boolean } {
   "worklet";
   const dur = anim.durationMs;
   const delay = anim.delayMs;
@@ -422,16 +492,16 @@ function evalKeyframeAnim(anim: any, elapsedMs: number, outProps: Record<string,
     const eased = evalCubicBezier(anim.bezier[0], anim.bezier[1], anim.bezier[2], anim.bezier[3], rawP);
     const propKeys: Record<string, boolean> = {};
     for (let i = 0; i < stops.length; i++) {
-      const ks = Object.keys(stops[i].props);
+      const ks = Object.keys(stops[i]!.props);
       for (let j = 0; j < ks.length; j++) propKeys[ks[j]!] = true;
     }
     const allKeys = Object.keys(propKeys);
     for (let k = 0; k < allKeys.length; k++) {
       const prop = allKeys[k]!;
-      let prevStop: any = null;
-      let nextStop: any = null;
+      let prevStop: SerializedKeyframeStop | null = null;
+      let nextStop: SerializedKeyframeStop | null = null;
       for (let i = 0; i < stops.length; i++) {
-        const st = stops[i];
+        const st = stops[i]!;
         if (st.props[prop] !== undefined) {
           if (st.offset <= eased) prevStop = st;
           if (st.offset >= eased && nextStop === null) nextStop = st;
@@ -440,11 +510,11 @@ function evalKeyframeAnim(anim: any, elapsedMs: number, outProps: Record<string,
       if (prevStop && nextStop && prevStop !== nextStop) {
         const span = nextStop.offset - prevStop.offset;
         const localP = span > 0 ? (eased - prevStop.offset) / span : 1;
-        outProps[prop] = lerpSerialized(prevStop.props[prop], nextStop.props[prop], localP);
+        outProps[prop] = lerpSerialized(prevStop.props[prop]!, nextStop.props[prop]!, localP);
       } else if (prevStop) {
-        outProps[prop] = prevStop.props[prop];
+        outProps[prop] = prevStop.props[prop]!;
       } else if (nextStop) {
-        outProps[prop] = nextStop.props[prop];
+        outProps[prop] = nextStop.props[prop]!;
       }
     }
   };
@@ -491,25 +561,25 @@ function startUiRafLoop(): void {
   st.rafRunning = true;
 
   const tick = (nowTs: number) => {
-    const g = globalThis as any;
+    const g = globalThis as unknown as DirectUiAnimGlobals;
     const now = typeof g._getAnimationTimestamp === "function" ? g._getAnimationTimestamp() : nowTs;
     const uiUpdate = g.__svelteDirectUIUpdate;
     let keepGoing = false;
 
-    // 1. Tick CSS Keyframe animations + CSS Transitions
+    // Tick CSS keyframe animations and transitions
     const cssTags = Object.keys(st.cssNodes);
     for (let i = 0; i < cssTags.length; i++) {
       const tagKey = cssTags[i]!;
       const tag = Number(tagKey);
       const node = st.cssNodes[tagKey];
       if (!node) continue;
-      const resolved: Record<string, any> = {};
+      const resolved: Record<string, SerializedPropValue> = {};
       let nodeNeedsNext = false;
 
       if (node.kf && node.kf.length > 0) {
         const elapsed = now - node.kfStart;
         for (let k = 0; k < node.kf.length; k++) {
-          const r = evalKeyframeAnim(node.kf[k], elapsed, resolved);
+          const r = evalKeyframeAnim(node.kf[k]!, elapsed, resolved);
           if (r.alive) nodeNeedsNext = true;
         }
       }
@@ -518,7 +588,7 @@ function startUiRafLoop(): void {
         const trKeys = Object.keys(node.tr);
         for (let k = 0; k < trKeys.length; k++) {
           const prop = trKeys[k]!;
-          const tr = node.tr[prop];
+          const tr = node.tr[prop]!;
           const dt = now - tr.start - tr.delay;
           if (dt <= 0) {
             tr.cur = tr.from;
@@ -540,10 +610,10 @@ function startUiRafLoop(): void {
 
       const outKeys = Object.keys(resolved);
       if (outKeys.length > 0 && uiUpdate) {
-        const patch: Record<string, any> = {};
+        const patch: Record<string, unknown> = {};
         for (let k = 0; k < outKeys.length; k++) {
           const prop = outKeys[k]!;
-          emitSerializedToPatch(prop, resolved[prop], patch);
+          emitSerializedToPatch(prop, resolved[prop]!, patch);
         }
         uiUpdate(tag, patch, false);
       }
@@ -551,7 +621,7 @@ function startUiRafLoop(): void {
       if (nodeNeedsNext) keepGoing = true;
     }
 
-    // 2. Tick Direct Layout Animations (`entering` / `layout`)
+    // Tick Direct layout animations (`entering` / `layout`)
     const layoutTags = Object.keys(st.layoutActive);
     for (let i = 0; i < layoutTags.length; i++) {
       const tagKey = layoutTags[i]!;
@@ -563,7 +633,7 @@ function startUiRafLoop(): void {
       }
       const anims = la.anims;
       const animKeys = Object.keys(anims);
-      const patch: Record<string, any> = {};
+      const patch: Record<string, unknown> = {};
       let tx = 0;
       let ty = 0;
       let hasPos = false;
@@ -572,14 +642,14 @@ function startUiRafLoop(): void {
       for (let k = 0; k < animKeys.length; k++) {
         const key = animKeys[k]!;
         const a = anims[key];
-        let val: any = a;
-        if (a && typeof a === "object" && typeof a.onFrame === "function") {
+        let val: unknown = a;
+        if (isReanimatedAnim(a)) {
           if (!a.finished) {
             if (a.callStart) {
               a.callStart(now);
               a.callStart = null;
             }
-            const done = a.onFrame(a, now);
+            const done = a.onFrame!(a, now);
             a.timestamp = now;
             if (done) {
               a.finished = true;
@@ -670,13 +740,13 @@ function triggerLayoutAnimOnUi(
   };
   const spec = fn(values);
   if (!spec || typeof spec !== "object") return;
-  const g = globalThis as any;
+  const g = globalThis as unknown as DirectUiAnimGlobals;
   const now = typeof g._getAnimationTimestamp === "function" ? g._getAnimationTimestamp() : 0;
   const initVals = spec.initialValues ?? {};
   const anims = spec.animations ?? {};
 
-  // Apply initialValues immediately on this frame so there is ZERO 1-frame flash at the target position!
-  const initPatch: Record<string, any> = {};
+  // Apply initialValues on this frame so the view does not flash at the target position.
+  const initPatch: Record<string, unknown> = {};
   let initTx = 0; let initTy = 0; let hasInitPos = false;
   const initKeys = Object.keys(initVals);
   for (let i = 0; i < initKeys.length; i++) {
@@ -691,15 +761,14 @@ function triggerLayoutAnimOnUi(
     g.__svelteDirectUIUpdate(tag, initPatch, false);
   }
 
-  // Prepare Reanimated animation objects (`onStart`)
   const animKeys = Object.keys(anims);
   for (let i = 0; i < animKeys.length; i++) {
     const k = animKeys[i]!;
     const a = anims[k];
-    if (a && typeof a === "object" && typeof a.onFrame === "function" && typeof a.onStart === "function") {
+    if (isReanimatedAnim(a) && typeof a.onStart === "function") {
       const startVal = initVals[k] !== undefined ? initVals[k] : a.current;
       a.callStart = (ts: number) => {
-        a.onStart(a, startVal, ts, null);
+        a.onStart!(a, startVal, ts, null);
       };
       a.callStart(now);
       a.callStart = null;
@@ -720,15 +789,13 @@ function triggerLayoutAnimOnUi(
 
 function ensureLayoutHookOnUi(): void {
   "worklet";
-  const g = globalThis as any;
+  const g = globalThis as unknown as DirectUiAnimGlobals;
   if (!g.__svelteDirectOnLayoutAnim) {
     g.__svelteDirectOnLayoutAnim = triggerLayoutAnimOnUi;
   }
 }
 
-// ============================================================================
-// JS-Thread State & Public Bridge API
-// ============================================================================
+// JS-thread state and bridge API
 
 interface JsCssTracker {
   kfKey: string;
@@ -759,13 +826,13 @@ export function updateDirectCss(tag: number, css: Record<string, unknown> | null
     cssTrackers.set(tag, tracker);
   }
 
-  // 1. Keyframe animations
+  // Keyframe animations
   const kfAnims = parseKeyframeAnims(css);
   const kfKey = kfAnims.length > 0 ? JSON.stringify(kfAnims) : "";
   const kfChanged = kfKey !== tracker.kfKey;
   tracker.kfKey = kfKey;
 
-  // 2. CSS Transitions
+  // CSS transitions
   const trSpecs = parseTransitionSpecs(css);
   const kicks: SerializedTransitionKick[] = [];
   if (trSpecs.length > 0) {
@@ -813,7 +880,7 @@ export function updateDirectCss(tag: number, css: Record<string, unknown> | null
   scheduleOnUI(() => {
     "worklet";
     const st = getUiAnimState();
-    const g = globalThis as any;
+    const g = globalThis as unknown as DirectUiAnimGlobals;
     const now = typeof g._getAnimationTimestamp === "function" ? g._getAnimationTimestamp() : 0;
     let node = st.cssNodes[tag];
     if (!node) {
@@ -823,14 +890,14 @@ export function updateDirectCss(tag: number, css: Record<string, unknown> | null
     if (kfChanged) {
       node.kf = kfAnims;
       node.kfStart = now;
-      // Apply frame 0 immediately (critical for `fillMode: "backwards"` like `Skeleton.svelte` so opacity=0 before delay!)
+      // Apply frame 0 immediately so `fillMode: "backwards"` holds its initial state during delay.
       if (kfAnims.length > 0 && g.__svelteDirectUIUpdate) {
-        const resolved: Record<string, any> = {};
-        for (let k = 0; k < kfAnims.length; k++) evalKeyframeAnim(kfAnims[k], 0, resolved);
+        const resolved: Record<string, SerializedPropValue> = {};
+        for (let k = 0; k < kfAnims.length; k++) evalKeyframeAnim(kfAnims[k]!, 0, resolved);
         const ks = Object.keys(resolved);
         if (ks.length > 0) {
-          const patch: Record<string, any> = {};
-          for (let k = 0; k < ks.length; k++) emitSerializedToPatch(ks[k]!, resolved[ks[k]!], patch);
+          const patch: Record<string, unknown> = {};
+          for (let k = 0; k < ks.length; k++) emitSerializedToPatch(ks[k]!, resolved[ks[k]!]!, patch);
           g.__svelteDirectUIUpdate(tag, patch, false);
         }
       }
@@ -838,7 +905,7 @@ export function updateDirectCss(tag: number, css: Record<string, unknown> | null
     for (let i = 0; i < kicks.length; i++) {
       const kick = kicks[i]!;
       const active = node.tr[kick.prop];
-      // Seamless mid-flight interruption: start from current interpolated value instead of jumping back to old static value.
+      // Mid-flight interruption starts from the current interpolated value rather than jumping to the old static value.
       const startVal = active && active.cur ? active.cur : kick.from;
       node.tr[kick.prop] = {
         from: startVal,
@@ -883,7 +950,7 @@ export function registerDirectLayoutAnim(
       reg = {};
       st.layoutRegs[tag] = reg;
     }
-    reg[kind] = workletFn ?? undefined;
+    reg[kind] = typeof workletFn === "function" ? (workletFn as UiLayoutAnimFn) : undefined;
     if (!reg.entering && !reg.layout) delete st.layoutRegs[tag];
     // Replay any early trigger that fired before `scheduleOnUI` finished installing this worklet.
     const pending = st.pendingLayoutTriggers[tag];
@@ -899,28 +966,33 @@ export function registerDirectLayoutAnim(
   });
 }
 
+function isSharedValue(v: unknown): v is SharedValue<unknown> {
+  return Boolean(v && typeof v === "object" && "_isReanimatedSharedValue" in v);
+}
+
 /** Starts a lightweight UI-thread Reanimated mapper for inline SharedValues inside `style` on a Direct Engine tag. */
 export function startDirectInlineProps(tag: number, rawStyle: unknown): () => void {
-  const entries: Array<{ key: string; sv: any }> = [];
-  const transformEntries: Array<{ key: string; sv: any }> = [];
+  const entries: Array<{ key: string; sv: SharedValue<unknown> }> = [];
+  const transformEntries: Array<{ key: string; sv: SharedValue<unknown> }> = [];
   const collect = (s: unknown) => {
     if (Array.isArray(s)) { for (const x of s) collect(x); return; }
     if (!s || typeof s !== "object") return;
-    const obj = s as Record<string, any>;
+    const obj = s as Record<string, unknown>;
     for (const key of Object.keys(obj)) {
       const v = obj[key];
       if (key === "transform" && Array.isArray(v)) {
         for (const item of v) {
           if (item && typeof item === "object") {
-            for (const tk of Object.keys(item)) {
-              const tv = item[tk];
-              if (tv && typeof tv === "object" && "_isReanimatedSharedValue" in tv) {
+            const tObj = item as Record<string, unknown>;
+            for (const tk of Object.keys(tObj)) {
+              const tv = tObj[tk];
+              if (isSharedValue(tv)) {
                 transformEntries.push({ key: tk, sv: tv });
               }
             }
           }
         }
-      } else if (v && typeof v === "object" && "_isReanimatedSharedValue" in v) {
+      } else if (isSharedValue(v)) {
         entries.push({ key, sv: v });
       }
     }
@@ -930,18 +1002,18 @@ export function startDirectInlineProps(tag: number, rawStyle: unknown): () => vo
   const deps = [...entries.map((e) => e.sv), ...transformEntries.map((e) => e.sv)];
   const mapperId = startMapper(() => {
     "worklet";
-    const fn = (globalThis as any).__svelteDirectUIUpdate;
+    const fn = (globalThis as unknown as DirectUiAnimGlobals).__svelteDirectUIUpdate;
     if (!fn) return;
-    const patch: Record<string, any> = {};
+    const patch: Record<string, unknown> = {};
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i]!;
       patch[e.key] = e.sv.value;
     }
     if (transformEntries.length > 0) {
-      const tr: any[] = [];
+      const tr: Record<string, unknown>[] = [];
       for (let i = 0; i < transformEntries.length; i++) {
         const te = transformEntries[i]!;
-        const o: Record<string, any> = {};
+        const o: Record<string, unknown> = {};
         o[te.key] = te.sv.value;
         tr.push(o);
       }
@@ -967,7 +1039,7 @@ export function cleanupDirectNodeAnimations(tag: number, setNativeFlags?: (tag: 
       active.cancelled = true;
       delete st.layoutActive[tag];
     }
-    const clearFn = (globalThis as any).__svelteDirectUIClear;
+    const clearFn = (globalThis as unknown as DirectUiAnimGlobals).__svelteDirectUIClear;
     if (typeof clearFn === "function") clearFn(tag);
   });
 }

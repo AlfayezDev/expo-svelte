@@ -6,19 +6,10 @@
  * inputs. Nothing here imports `expo-image`: the native view is mounted by name (`expoViewName("ExpoImage")`).
  */
 import { flattenStyle } from "./foreign.ts";
+import type { NativeImageSource } from "../image-cache.ts";
 import { resolveSourceObject } from "../renderer.ts";
 
-export type ImageSource = {
-  uri?: string;
-  headers?: Record<string, string>;
-  width?: number | null;
-  height?: number | null;
-  blurhash?: string;
-  thumbhash?: string;
-  cacheKey?: string;
-  webMaxViewportWidth?: number;
-  isAnimated?: boolean;
-};
+export type ImageSource = NativeImageSource;
 export type ImageContentFit = "cover" | "contain" | "fill" | "none" | "scale-down";
 export type ImageResizeMode = "cover" | "contain" | "stretch" | "repeat" | "center" | "none";
 type Position = number | string;
@@ -248,72 +239,9 @@ export function expoImageHandlers(callbacks: ImageCallbacks): Record<string, (ev
   };
 }
 
-export type ImagePrefetchCachePolicy = "memory" | "disk" | "memory-disk";
-export type ImagePrefetchOptions = {
-  cachePolicy?: ImagePrefetchCachePolicy;
-  headers?: Record<string, string>;
-};
+import type { NativeImagePrefetchCachePolicy, NativeImagePrefetchOptions } from "../image-cache.ts";
 
-type ExpoImageNativeModule = {
-  prefetch?: (urls: string[], cachePolicy?: ImagePrefetchCachePolicy, headers?: Record<string, string>) => Promise<boolean>;
-  clearDiskCache?: () => Promise<boolean>;
-  clearMemoryCache?: () => Promise<boolean>;
-};
+export type ImagePrefetchCachePolicy = NativeImagePrefetchCachePolicy;
+export type ImagePrefetchOptions = NativeImagePrefetchOptions;
 
-function expoImageModule(): ExpoImageNativeModule | null {
-  // Expo Modules Core registers every native module on `globalThis.expo.modules` in Hermes/JSI; reading it directly
-  // avoids pulling `expo-modules-core` into `expo-svelte/foreign` (`tests/foreign/bundle.test.ts`).
-  const globalMod = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo?.modules?.ExpoImage;
-  if (globalMod && typeof globalMod === "object") return globalMod as ExpoImageNativeModule;
-  return null;
-}
-
-/**
- * Prefetches one or more image URLs into `expo-image`'s disk/memory cache.
- * Applies any registered `setImageSourceResolver` to relative URLs and returns `false` when `expo-image` is unavailable.
- */
-export async function prefetchImage(
-  urls: string | readonly string[],
-  options?: ImagePrefetchCachePolicy | ImagePrefetchOptions,
-): Promise<boolean> {
-  const mod = expoImageModule();
-  if (!mod || typeof mod.prefetch !== "function") return false;
-  const list = Array.isArray(urls) ? urls : [urls];
-  let cachePolicy: ImagePrefetchCachePolicy = "memory-disk";
-  let explicitHeaders: Record<string, string> | undefined;
-  if (typeof options === "string") {
-    cachePolicy = options;
-  } else if (options) {
-    if (options.cachePolicy) cachePolicy = options.cachePolicy;
-    if (options.headers) explicitHeaders = options.headers;
-  }
-  const resolvedUrls: string[] = [];
-  let resolvedHeaders: Record<string, string> | undefined;
-  for (const raw of list) {
-    const mapped = resolveSourceObject(raw);
-    const obj = mapped !== null && typeof mapped === "object" ? (mapped as { uri?: unknown; headers?: Record<string, string> }) : null;
-    if (typeof obj?.uri === "string") {
-      resolvedUrls.push(obj.uri);
-      if (!resolvedHeaders && obj.headers) resolvedHeaders = obj.headers;
-    } else {
-      resolvedUrls.push(raw);
-    }
-  }
-  if (resolvedUrls.length === 0) return true;
-  const headers = resolvedHeaders && explicitHeaders ? { ...resolvedHeaders, ...explicitHeaders } : (explicitHeaders ?? resolvedHeaders);
-  return Boolean(await mod.prefetch(resolvedUrls, cachePolicy, headers));
-}
-
-/** Clears `expo-image`'s native disk cache; resolves to `false` when `expo-image` is unavailable. */
-export async function clearImageDiskCache(): Promise<boolean> {
-  const mod = expoImageModule();
-  if (!mod || typeof mod.clearDiskCache !== "function") return false;
-  return Boolean(await mod.clearDiskCache());
-}
-
-/** Clears `expo-image`'s native memory cache; resolves to `false` when `expo-image` is unavailable. */
-export async function clearImageMemoryCache(): Promise<boolean> {
-  const mod = expoImageModule();
-  if (!mod || typeof mod.clearMemoryCache !== "function") return false;
-  return Boolean(await mod.clearMemoryCache());
-}
+export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "../image-cache.ts";

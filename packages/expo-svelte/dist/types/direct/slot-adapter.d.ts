@@ -1,10 +1,7 @@
 /**
- * Air-gapped `ForeignSlotAdapter` interface (`src/direct/slot-adapter.ts`).
- *
- * Keeps `src/direct/` 100% free of React Native Fabric, `react`, `react-reconciler`, and Reanimated.
- * Pure-Svelte apps never instantiate or import an adapter (`foreignAdapter == null` -> 0 Fabric calls).
- * When an app mounts `<Foreign>`, `<ExpoImage>`, `<MapView>`, Skia/WebGPU, or `<native-foreign>`,
- * `src/fabric-bridge/foreign-slot-adapter.ts` implements this contract cleanly.
+ * `ForeignSlotAdapter` boundary between `src/direct/` and `src/fabric-bridge/`.
+ * Pure-Svelte apps leave `foreignAdapter == null` (no Fabric calls); apps mounting foreign views
+ * supply `src/fabric-bridge/foreign-slot-adapter.ts`.
  */
 export interface ForeignSlotFrame {
     readonly widthPx: number;
@@ -32,7 +29,7 @@ export interface ForeignSlotAdapter {
     flushForeign?(surfaceId: number): void;
     /** Optional intrinsic measure callback for auto-sized foreign leaves (SVG, Lottie, ExpoImage, JBAnimatedText). */
     measureLeaf?(slotTag: number, viewName: string, props: Readonly<Record<string, unknown>>, maxWidthDp: number, maxHeightDp: number): ForeignMeasureResult | null;
-    /** Tears down the foreign surface island cleanly when the `EngineSlot` is unmounted or `stopSurface` runs. */
+    /** Tears down the foreign surface island when the `EngineSlot` is unmounted or `stopSurface` runs. */
     unmountSlot(slotTag: number): void;
     /** Resolves the current native Fabric tag of a foreign slot (used for live `expoViewHandle.nativeTag`). */
     getForeignTag(slotTag: number): number | null;

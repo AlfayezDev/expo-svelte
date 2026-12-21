@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { computeOverscanSplit, computeViewportHoldBounds, FAST_FLING_VELOCITY_DP_MS } from "../../src/list-window.ts";
+import {
+  armPrependShiftGuard,
+  assignRecycleSlots,
+  computeAnimatedJumpApproach,
+  computeOverscanSplit,
+  computeViewportHoldBounds,
+  FAST_FLING_VELOCITY_DP_MS,
+  LONG_JUMP_APPROACH_VIEWPORTS,
+  reconcilePrependScrollEvent,
+  shiftRecycleSlotsForPrepend,
+} from "../../src/list-window.ts";
 
 describe("List velocity-aware overscan and native viewport-hold bounds (#169)", () => {
   test("computeOverscanSplit scales lead overscan dynamically on fast flings while preserving total budget", () => {
@@ -84,5 +94,67 @@ describe("List velocity-aware overscan and native viewport-hold bounds (#169)", 
       lastEndOffset: 25000,
     });
     expect(atEnd).toEqual({ active: true, minOffsetDp: 23600, maxOffsetDp: -1 });
+  });
+
+  test("computeAnimatedJumpApproach returns null for short/unmeasured jumps and lands 0.6 viewports ahead for long jumps", () => {
+    const vp = 800;
+    // Short jumps (<= 2 viewports) glide directly without pre-hop.
+    expect(computeAnimatedJumpApproach(1000, 2600, vp)).toBeNull();
+    expect(computeAnimatedJumpApproach(2600, 1000, vp)).toBeNull();
+    // Unmeasured / non-finite inputs fail safe to null.
+    expect(computeAnimatedJumpApproach(0, 50000, 0)).toBeNull();
+    expect(computeAnimatedJumpApproach(Number.NaN, 50000, vp)).toBeNull();
+
+    // Long forward jump (e.g. Jump to latest from #320 -> #500): approach lands 0.6 viewports before target.
+    const fwd = computeAnimatedJumpApproach(10000, 50000, vp);
+    expect(fwd).toBe(50000 - vp * LONG_JUMP_APPROACH_VIEWPORTS);
+
+    // Long backward jump (e.g. Jump to top): approach lands 0.6 viewports after target and never goes negative.
+    const back = computeAnimatedJumpApproach(50000, 0, vp);
+    expect(back).toBe(vp * LONG_JUMP_APPROACH_VIEWPORTS);
+
+    // Forward jump lands 0.6 viewports (600 dp) before target 5000.
+    expect(computeAnimatedJumpApproach(0, 5000, 1000)).toBe(4400);
+  });
+
+  test("reconcilePrependScrollEvent drops stale pre-prepend scroll events and accepts confirmed post-prepend events", () => {
+    // Before prepend: 200 items (~21,000 dp). Prepend 100 items (+11,000 dp) -> 32,000 dp.
+    const guard = armPrependShiftGuard(null, 11000, 32000, 1000);
+    expect(guard).not.toBeNull();
+
+    // Stale in-flight pre-prepend scroll event (contentSize=21,000 dp, y=420 dp) MUST be dropped!
+    const stale = reconcilePrependScrollEvent(guard, 21000, 1015);
+    expect(stale).toEqual({ accept: false, clearGuard: false });
+
+    // Confirmed post-prepend event (even if a day separator collapsed -200 dp -> 31,800 dp) MUST be accepted & clear guard.
+    const fresh = reconcilePrependScrollEvent(guard, 31800, 1030);
+    expect(fresh).toEqual({ accept: true, clearGuard: true });
+
+    // Fail-safe timeout (after 250 ms) opens cleanly so scroll can never lock out.
+    const expired = reconcilePrependScrollEvent(guard, 21000, 1300);
+    expect(expired).toEqual({ accept: true, clearGuard: true });
+
+    // Synthetic events omitting contentSize (0) fail open cleanly.
+    expect(reconcilePrependScrollEvent(guard, 0, 1010)).toEqual({ accept: true, clearGuard: true });
+  });
+
+  test("shiftRecycleSlotsForPrepend keeps already-mounted on-screen rows pinned in their exact slots across 100-item prepend", () => {
+    const before = assignRecycleSlots([], 0, 15, 200, 16, (i) => (i % 3 === 0 ? "note" : "msg"));
+    const shifted = shiftRecycleSlotsForPrepend(before, 100, 300);
+    const after = assignRecycleSlots(shifted, 92, 115, 300, 16, (i) => ((i - 100) % 3 === 0 ? "note" : "msg"));
+    // Every single row previously at [0..15] (now [100..115]) stays at the EXACT SAME slot index!
+    for (let s = 0; s < before.length; s++) {
+      const oldIdx = before[s]!.index;
+      if (oldIdx >= 0 && oldIdx <= 15) {
+        expect(after[s]!.index).toBe(oldIdx + 100);
+      }
+    }
+    // Mutation pin: proves unshifted `before` fails to preserve slot identity after prepend.
+    const buggyUnshifted = assignRecycleSlots(before, 92, 115, 300, 16, (i) => ((i - 100) % 3 === 0 ? "note" : "msg"));
+    let preservedWithoutShift = 0;
+    for (let s = 0; s < before.length; s++) {
+      if (before[s]!.index >= 0 && buggyUnshifted[s]!.index === before[s]!.index + 100) preservedWithoutShift++;
+    }
+    expect(preservedWithoutShift).toBeLessThan(before.length);
   });
 });

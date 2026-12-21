@@ -290,14 +290,30 @@ for (const side of ["Top", "Right", "Bottom", "Left"]) handlers[`border-${side.t
 handlers["border-inline"] = borderShorthand(["borderLeftWidth", "borderRightWidth"], ["borderLeftColor", "borderRightColor"]);
 handlers["border-block"] = borderShorthand(["borderTopWidth", "borderBottomWidth"], ["borderTopColor", "borderBottomColor"]);
 
-// Colors.
+// Colors and native linear gradients.
 handlers["background-color"] = (d, text) => void d.color(["backgroundColor"], text);
+handlers["background-image"] = (d, text) => {
+  const trimmed = text.trim();
+  if (trimmed.toLowerCase() === "none") {
+    d.set("backgroundImage", null);
+    return;
+  }
+  if (/^linear-gradient\(/i.test(trimmed)) {
+    d.set("backgroundImage", trimmed);
+    return;
+  }
+  d.fail("only linear-gradient() or none is supported for background-image");
+};
 handlers.color = (d, text) => void d.color(["color"], text);
 // Internal pseudo-property emitted by `convert.ts` for `::placeholder { color: ... }`: peeled off by `fabric/host.ts` onto `TextInput`'s `placeholderTextColor` prop.
 handlers["placeholder-text-color"] = (d, text) => void d.color(["placeholderTextColor"], text);
 handlers.background = (d, text) => {
-  // Only a plain color: images, gradients and positions have no style key.
-  if (splitTop(text, " ").length > 1 || /^(url|linear-gradient|radial-gradient|conic-gradient)\(/i.test(text)) return d.fail("only a background color is supported");
+  const trimmed = text.trim();
+  if (/^linear-gradient\(/i.test(trimmed)) {
+    d.set("backgroundImage", trimmed);
+    return;
+  }
+  if (splitTop(text, " ").length > 1 || /^(url|radial-gradient|conic-gradient)\(/i.test(trimmed)) return d.fail("only a background color or linear-gradient() is supported");
   d.color(["backgroundColor"], text);
 };
 

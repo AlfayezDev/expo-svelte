@@ -28,7 +28,8 @@ import { mark } from "../boot-marks.ts";
 import { makeMutable, startMapper, stopMapper, type SharedValue } from "#vendor/react-native-reanimated";
 import { makeShareable } from "#vendor/react-native-worklets";
 import { CSSManager, filterCSSAndStyleProperties, getInlineStyle, hasInlineStyles, initialUpdaterRun, InlinePropManager, isAnimated, LayoutAnimationType, makeViewDescriptorsSet, markNodeAsRemovable, maybeBuild, processColorsInProps, shallowEqual, updateLayoutAnimations, updateProps, validateAnimatedStyles, type ViewDescriptorsSet } from "./reanimated-internals.js";
-import { cleanupDirectNodeAnimations, isDirectEngineTag, registerDirectLayoutAnim, startDirectInlineProps, updateDirectCss } from "../fabric-bridge/direct-css-anim.ts";
+import { isDirectTag } from "../direct/wire-constants.ts";
+import { cleanupDirectNodeAnimations, registerDirectLayoutAnim, startDirectInlineProps, updateDirectCss } from "../fabric-bridge/direct-css-anim.ts";
 
 /** What the host keeps per element that the animation layer reads: its tag, Fabric component name and current shadow node handle. */
 export type AnimationTarget = {
@@ -194,7 +195,7 @@ function runAnimations(animation: any, timestamp: number, key: number | string, 
 function dispatchStyleUpdates(viewDescriptors: SharedValue<any>, updates: any, isAnimatedProps?: boolean): void {
   "worklet";
   const list = viewDescriptors.value;
-  if (list && list.length > 0 && ((list[0].tag & 0x60000000) === 0x40000000)) {
+  if (list && list.length > 0 && (((list[0].tag >>> 0) & 0xe0000000) === 0x40000000)) {
     const fn = (globalThis as any).__svelteDirectUIUpdate;
     if (fn) {
       for (let i = 0; i < list.length; i++) fn(list[i].tag, updates, isAnimatedProps === true);
@@ -330,8 +331,8 @@ export function animationProps(node: object, target: AnimationTarget, props: Rec
     record = { target, first: true, wrapper: null, wantsStyle: false, wantsProps: false, wantsInline: false, css: null, cssChanged: false, rawStyle: undefined, style: null, props: null, inline: null, directInlineStop: null, directAttached: false, cssManager: null, enteringId: null, layoutProps: {}, layoutRegistered: {} };
     records.set(node, record);
     if (props.entering !== undefined) {
-      if (isDirectEngineTag(target.tag)) {
-        // Direct Engine: register entering worklet & native flag BEFORE `submitBatch` commits the view!
+      if (isDirectTag(target.tag)) {
+        // Direct Engine: register entering worklet & native flag before `submitBatch` commits the view.
         registerDirectLayoutAnim(target.tag, "entering", maybeBuild(props.entering), target.setDirectLayoutAnim);
       } else {
         // Before the commit that inserts the view, like the constructor in AnimatedComponent.
@@ -417,7 +418,7 @@ export function attachAnimation(node: object): void {
   const record = records.get(node);
   if (!record) return;
   const { tag, viewName } = record.target;
-  const direct = isDirectEngineTag(tag);
+  const direct = isDirectTag(tag);
   const wrapper = record.target.node;
   if (!direct && !wrapper) return;
 
@@ -581,7 +582,7 @@ export function detachAnimation(node: object): void {
   record.directInlineStop = null;
   record.inline?.detachInlineProps();
   record.cssManager?.unmountCleanup();
-  if (isDirectEngineTag(tag)) {
+  if (isDirectTag(tag)) {
     cleanupDirectNodeAnimations(tag, record.target.setDirectLayoutAnim);
   } else if (record.wrapper) {
     markRemovable(record.wrapper);

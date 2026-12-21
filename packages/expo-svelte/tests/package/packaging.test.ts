@@ -234,7 +234,7 @@ describe("what `files` packs", () => {
       expect([unvendored, listed.some((path) => path.startsWith(`vendor/${unvendored}/`))]).toEqual([unvendored, false]);
     }
     // The patches are applied to the copies when the library is written; the files are packed too, beside them (`vendor-patches/<name>/`: VENDOR.md lists each with its sha256).
-    expect(listed.filter((path) => path.startsWith("vendor-patches/react-native-reanimated/")).length).toBe(4);
+    expect(listed.filter((path) => path.startsWith("vendor-patches/react-native-reanimated/")).length).toBe(5);
     expect(listed.some((path) => /^patches\//.test(path))).toBe(false);
   });
 

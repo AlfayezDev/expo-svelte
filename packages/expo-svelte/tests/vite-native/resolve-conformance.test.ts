@@ -71,7 +71,7 @@ describe("Vite native resolution conformance (1:1 with Metro + Svelte/Vite defau
       { label: "$app/state", origin: "/app/src/a.svelte", spec: "$app/state", expected: sourceFile("kit/state.ts") },
       { label: "$app/env", origin: "/app/src/a.svelte", spec: "$app/env", expected: sourceFile("kit/env.ts") },
       { label: "$app/paths", origin: "/app/src/a.svelte", spec: "$app/paths", expected: sourceFile("kit/paths.ts") },
-      { label: "AppRegistry stub", origin: "/app/node_modules/expo/index.js", spec: "react-native/Libraries/ReactNative/AppRegistry", fakeReal: "/rn/react-native/Libraries/ReactNative/AppRegistry.js", expected: sourceFile("fabric/app-registry.ts") },
+      { label: "AppRegistry stub", origin: "/app/node_modules/expo/index.js", spec: "react-native/Libraries/ReactNative/AppRegistry", fakeReal: "/rn/react-native/Libraries/ReactNative/AppRegistry.js", expected: sourceFile("runtime/app-registry.ts") },
       { label: "InitializeCore -> init.ts", origin: "/app/node_modules/expo/src/winter/index.js", spec: "react-native/Libraries/Core/InitializeCore", fakeReal: "/rn/react-native/Libraries/Core/InitializeCore.js", expected: sourceFile("init.ts") },
       { label: "expo-video lean resolveAssetSource", origin: "/app/vendor/expo-video/index.js", spec: "./resolveAssetSource", fakeReal: "/app/node_modules/expo-video/build/resolveAssetSource.js", expected: sourceFile("fabric/expo-video-asset-source.ts") },
     ];

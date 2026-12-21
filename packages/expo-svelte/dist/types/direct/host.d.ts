@@ -1,14 +1,12 @@
 /**
- * Direct Svelte Engine Host (`src/direct/host.ts`) — Pure Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
+ * Direct Svelte Engine Host: Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
  *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
- * Implements all 18 native view kinds + air-gapped `ForeignSlotAdapter` hook + all 13 preserved
- * `host.ts` invariants with zero `F_VISUAL_AHEAD`, zero `nativeID` string encoding, and zero global singletons.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Implements native view kinds and the `ForeignSlotAdapter` hook with no global singletons.
  */
-import type { Invalidation, NativeNode } from "../renderer.js";
+import { type Invalidation, type NativeNode } from "../renderer.js";
 import type { DirectHostContext, DirectRect } from "./host-context.js";
 import { DirectStyleAtomPool } from "./style-atoms.js";
-import { ValueUnit } from "./wire-constants.js";
 export interface DirectHostHandle {
     readonly tag: number;
     readonly _nativeTag: number;
@@ -34,6 +32,8 @@ export interface DirectHostHandle {
     isFocused(): boolean;
     setSelection(start: number, end: number): void;
     setNativeProps(props: Record<string, unknown>): void;
+    /** Runs `fn(tag)` immediately if committed on C++ Core, or right after the next surface commit. */
+    onTagReady(fn: (tag: number) => void): () => void;
 }
 export type DirectResizeListener = (rect: DirectRect) => void;
 export interface DirectSurfaceConfig {
@@ -76,7 +76,6 @@ export declare class DirectHost {
     private atomPoolUploaded;
     private atomPoolDirty;
     constructor(ctx: DirectHostContext);
-    get currentColorScheme(): "light" | "dark";
     /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
     syncAtomPool(): void;
     /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */
@@ -87,7 +86,7 @@ export declare class DirectHost {
     startSurface(surfaceId: number, rootNode: NativeNode, config: DirectSurfaceConfig): void;
     /** Updates runtime surface geometry/DPR/fontScale/RTL (`configChanges`) and marks surface dirty. */
     setSurfaceConfig(surfaceId: number, patch: Partial<DirectSurfaceConfig>): void;
-    /** Tears down a surface cleanly: unmounts all foreign slots, nulls refs, releases slots, and destroys native surface. */
+    /** Tears down a surface: unmounts foreign slots, nulls refs, releases slots, and destroys native surface. */
     stopSurface(surfaceId: number): void;
     /** Receives Svelte renderer invalidations (`setInvalidationSink`). */
     onInvalidate(node: NativeNode, reason: Invalidation): void;
@@ -95,21 +94,23 @@ export declare class DirectHost {
     onUnlink(node: NativeNode): void;
     /** Bubbles `subtreeDirty` up to the surface root, stopping at the first ancestor already marked dirty (O(depth)). */
     private markAncestorsSubtreeDirty;
-    /** Subscribes to layout box changes on `node` (fixes `host.ts:2446` post-mount ResizeObserver bug!). */
+    /** Subscribes to layout box changes on `node`. */
     observeResize(node: NativeNode, listener: DirectResizeListener): () => void;
     /** Causal `ViewportHold` pass-through (zero microtask hop hacks). */
     holdMounts(): void;
-    releaseMounts(): void;
+    /**
+     * Flushes any pending mutations on the surface owning `tag` BEFORE running `fn`, bracketing both
+     * in `holdMounts()`/`releaseMounts()` when a flush occurs so `Transaction.Mount` and a following
+     * scroll command or `ViewportHold` update execute atomically in ONE UI-thread Looper message.
+     */
+    commitAtomicWithTag(tag: number, fn: () => void): void;
     /** Feeds Kotlin-confirmed `reclaimedSlots` back into the lockstep `SlotAllocator` + C++ `NodeArena`. */
     reclaimSlots(slots: readonly number[]): void;
     /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
     dispatchNativeEvent(tag: number, eventName: string, payload?: Record<string, unknown>): boolean;
     /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
     getBoundingClientRect(node: NativeNode): DirectRect;
-    /**
-     * Press region measurement walking cleanly past BOTH nested text spans AND zero-view `native-slot`
-     * wrappers (fixes `host.ts:2588`).
-     */
+    /** Press region measurement walking past nested text spans and zero-view `native-slot` wrappers. */
     measurePressRegion(node: NativeNode, cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
     /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
     tagOf(node: NativeNode): number | null;
@@ -131,9 +132,7 @@ export declare class DirectHost {
     private scheduleFlush;
     private findSurfaceForNode;
     private nearestNativeRecord;
-    /** Climbs past `native-slot` and nested text spans to find the enclosing native view with a Yoga frame. */
-    private resolvePressableOrNativeRecord;
-    /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode` (fixes `host.ts:1057`). */
+    /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
     private inheritedClampAbove;
     private reconcileElement;
     private reconcileContainerChildren;
@@ -148,4 +147,3 @@ export declare class DirectHost {
     private notifyLayoutHandlers;
     private notifyResizeObservers;
 }
-export { ValueUnit };

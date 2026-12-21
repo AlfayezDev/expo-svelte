@@ -76,6 +76,8 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
       jdouble timestampMs);
   /** An accessibility click on a clickable node: emits `click` on its event emitter. */
   void dispatchClick(jint tag);
+  /** Direct surface config update (size, density, fontScale, RTL). */
+  void dispatchSurfaceConfig(jint surfaceId, jfloat widthDp, jfloat heightDp, jfloat density, jfloat fontScale, jboolean rtl);
   // Pushes a ScrollView's content offset (points) into its Fabric state (Commands.cpp).
   void updateScrollState(jint tag, jfloat offsetX, jfloat offsetY);
   void dispatchScroll(
@@ -89,6 +91,38 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
       jfloat containerH,
       jfloat velocityX,
       jfloat velocityY);
+  void dispatchSwipeEvent(jint tag, jint eventCode, jint side);
+  void dispatchListRange(
+      jint tag,
+      jint reqStart,
+      jint reqEnd,
+      jint firstVisible,
+      jint lastVisible,
+      jfloat scrollOffsetDp,
+      jfloat contentExtentDp,
+      jfloat viewportDp,
+      jfloat velocityDpPerSec,
+      jboolean isAtEnd,
+      jint totalCount);
+  void updateListItemOffsets(
+      jint count,
+      facebook::jni::alias_ref<jintArray> tags,
+      facebook::jni::alias_ref<jfloatArray> xDp,
+      facebook::jni::alias_ref<jfloatArray> yDp);
+  void dispatchMotionFinish(jint motionId, jint seq, jboolean finished, jfloat value);
+  void dispatchGestureEvent(
+      jint tag,
+      jint gestureId,
+      jint phase,
+      jint stateFlags,
+      jfloat tx,
+      jfloat ty,
+      jfloat vx,
+      jfloat vy,
+      jfloat localX,
+      jfloat localY,
+      jfloat scale,
+      jfloat absY);
 
  private:
   friend HybridBase;

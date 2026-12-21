@@ -23,7 +23,7 @@
     ref?: (handle: HostHandle | null) => void;
   } = $props();
   connectInsets();
-  const driven = keyboardDriven();
+  const driven = keyboardDriven("follow");
   const resolveProps = createNativeProps();
   let handle = $state<HostHandle | null>(null);
   const closed = $derived(offset?.closed ?? 0);

@@ -44,7 +44,7 @@ export { default as I18nManager } from "react-native/Libraries/ReactNative/I18nM
 import * as TurboModuleRegistry from "react-native/Libraries/TurboModule/TurboModuleRegistry";
 export { TurboModuleRegistry };
 // Expo's `Expo.fx` registers a placeholder "main" component through `AppRegistry` in development.
-export { AppRegistry } from "./app-registry.ts";
+export { AppRegistry } from "../runtime/app-registry.ts";
 export const StyleSheet = lazyObject<Record<string, unknown>>(() => require("react-native/Libraries/StyleSheet/StyleSheet").default);
 export const codegenNativeComponent = lazyFunction<(name: string, options?: object) => unknown>(() => require("react-native/Libraries/Utilities/codegenNativeComponent").default);
 /**

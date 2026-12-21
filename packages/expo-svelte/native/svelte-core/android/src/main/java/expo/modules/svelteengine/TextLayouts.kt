@@ -226,8 +226,8 @@ object TextLayouts {
         }
       }
       apply(ds)
-      if (frag.flags and 1 != 0) ds.isUnderlineText = true
-      if (frag.flags and 2 != 0) ds.isStrikeThruText = true
+      ds.isUnderlineText = frag.flags and 1 != 0
+      ds.isStrikeThruText = frag.flags and 2 != 0
       if ((frag.shadowDx != 0f || frag.shadowDy != 0f || frag.shadowRadius != 0f) && Color.alpha(frag.shadowColor) != 0) {
         ds.setShadowLayer(frag.shadowRadius, frag.shadowDx, frag.shadowDy, frag.shadowColor)
       }
@@ -510,10 +510,25 @@ object TextLayouts {
     return built
   }
 
+  private fun maxLineWidth(layout: Layout): Float {
+    var maxW = 0f
+    for (l in 0 until layout.lineCount) {
+      val lw = layout.getLineWidth(l)
+      if (lw > maxW) maxW = lw
+    }
+    return maxW
+  }
+
+  private fun clampMeasure(raw: Float, spec: Float, mode: Int): Float = when (mode) {
+    1 -> if (spec.isFinite() && spec >= 0f) spec else raw
+    2 -> if (spec.isFinite() && spec >= 0f) kotlin.math.min(raw, spec) else raw
+    else -> raw
+  }
+
   /**
    * Thread-safe JNI entry called by C++20 `DirectEngineCore`'s `AndroidHostMeasurer` on the JS thread.
-   * Builds and caches the exact `StaticLayout` via [build] so `EngineText.rebuild()` hits the same
-   * cached [BuiltText] on draw (zero duplicate StaticLayout construction, 100% measure == draw parity).
+   * Builds and caches the `StaticLayout` via [build] so `EngineText.rebuild()` hits the same
+   * cached [BuiltText] on draw for measure/draw parity.
    * Returns `[measuredWidthDp, measuredHeightDp]`.
    */
   @DoNotStrip
@@ -585,27 +600,13 @@ object TextLayouts {
 
     val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return floatArrayOf(0f, 0f)
     val layout = built.layout
-    var maxLineW = 0f
-    for (l in 0 until layout.lineCount) {
-      val lw = layout.getLineWidth(l)
-      if (lw > maxLineW) maxLineW = lw
-    }
-    val measuredW = when (widthMode) {
-      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else ceil(maxLineW)
-      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(ceil(maxLineW), widthPx) else ceil(maxLineW)
-      else -> ceil(maxLineW)
-    }
-    val rawH = layout.height.toFloat()
-    val measuredH = when (heightMode) {
-      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
-      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
-      else -> rawH
-    }
+    val measuredW = clampMeasure(ceil(maxLineWidth(layout)), widthPx, widthMode)
+    val measuredH = clampMeasure(layout.height.toFloat(), heightPx, heightMode)
     return floatArrayOf(measuredW / safeDensity, measuredH / safeDensity)
   }
 
   /**
-   * Zero-array scalar JNI fast path for single-fragment plain text (99% of Yoga text measurements).
+   * Scalar JNI fast path for single-fragment plain text.
    * Packs `(widthDp.toRawBits() << 32) | heightDp.toRawBits()` into a single `Long`, avoiding
    * 11 Java array allocations per text measurement while still populating [cache] for draw parity.
    */
@@ -674,32 +675,19 @@ object TextLayouts {
 
     val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return 0L
     val layout = built.layout
-    var maxLineW = 0f
-    for (l in 0 until layout.lineCount) {
-      val lw = layout.getLineWidth(l)
-      if (lw > maxLineW) maxLineW = lw
-    }
-    val measuredW = when (widthMode) {
-      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else ceil(maxLineW)
-      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(ceil(maxLineW), widthPx) else ceil(maxLineW)
-      else -> ceil(maxLineW)
-    }
-    val rawH = layout.height.toFloat()
-    val measuredH = when (heightMode) {
-      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
-      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
-      else -> rawH
-    }
+    val maxLineW = maxLineWidth(layout)
+    val measuredW = clampMeasure(ceil(maxLineW), widthPx, widthMode)
+    val measuredH = clampMeasure(layout.height.toFloat(), heightPx, heightMode)
     val minW = ceil(maxLineW).toInt()
     val ellipsized = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
-    // Any un-ellipsized single-line left-aligned LTR layout (even with `maxLines > 0`, e.g. `list-300-clipped`)
-    // is invariant across all wider widths >= minW; RTL / centered / ellipsized layouts still transfer via exact width match.
+    // Un-ellipsized single-line left-aligned LTR layouts (including with maxLines > 0) are invariant
+    // across wider widths >= minW; RTL, centered, and ellipsized layouts still transfer via exact width match.
     val singleLineLeftLtr = layout.lineCount == 1 && !ellipsized && align == 0 && !rtl && vAlign == 0 && !fit
     if (constrainedWidth) {
       // Yoga pixel-rounds frames (`round(x+w) - round(x)`), which can be 1px narrower than `ceil(widthPx)`.
       // Cache under the rounded width too so C++ `singleCache_` hits still hit `TextLayouts.cache` on draw.
       val roundedW = widthPx.roundToInt()
-      if (roundedW > 0 && roundedW != availWidthPx && ((singleLineLeftLtr && roundedW >= minW) || (!ellipsized && roundedW >= minW && align == 0 && !rtl))) {
+      if (roundedW > 0 && roundedW != availWidthPx && !ellipsized && roundedW >= minW && align == 0 && !rtl) {
         val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
         val present = synchronized(cacheLock) { cache.containsKey(probe) }
         if (!present) store(probe.snapshot(), built)
@@ -719,7 +707,7 @@ object TextLayouts {
 
   /**
    * Thread-safe JNI entry measuring an `EngineInput` (`TextInput`) with Android's actual font metrics /
-   * `StaticLayout` so single-line and multiline Composer inputs size identically to `EngineInput` draw.
+   * `StaticLayout` so single-line and multiline inputs size identically to `EngineInput` draw.
    * Returns packed `(widthDpBits << 32) | heightDpBits`.
    */
   @DoNotStrip
@@ -763,24 +751,10 @@ object TextLayouts {
     val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
     val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
     val built = build(spec, availWidthPx, availHeightPx, safeDensity)
-    val rawW = if (built != null && built.layout.lineCount > 0) {
-      var m = 0f
-      for (l in 0 until built.layout.lineCount) m = max(m, built.layout.getLineWidth(l))
-      ceil(m)
-    } else {
-      0f
-    }
+    val rawW = if (built != null && built.layout.lineCount > 0) ceil(maxLineWidth(built.layout)) else 0f
     val rawH = max(built?.layout?.height?.toFloat() ?: (fontSizePx * 1.35f), if (multiline && lineHeightPx > 0f) lineHeightPx else 0f)
-    val measuredW = when (widthMode) {
-      1 -> if (widthPx.isFinite() && widthPx >= 0f) widthPx else rawW
-      2 -> if (widthPx.isFinite() && widthPx >= 0f) kotlin.math.min(rawW, widthPx) else rawW
-      else -> rawW
-    }
-    val measuredH = when (heightMode) {
-      1 -> if (heightPx.isFinite() && heightPx >= 0f) heightPx else rawH
-      2 -> if (heightPx.isFinite() && heightPx >= 0f) kotlin.math.min(rawH, heightPx) else rawH
-      else -> rawH
-    }
+    val measuredW = clampMeasure(rawW, widthPx, widthMode)
+    val measuredH = clampMeasure(rawH, heightPx, heightMode)
     val wBits = (measuredW / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
     val hBits = (measuredH / safeDensity).toRawBits().toLong() and 0xFFFFFFFFL
     return (wBits shl 32) or hBits
@@ -948,7 +922,9 @@ object TextLayouts {
         sb.append(transformed(fr.text, fr.transform))
         val end = sb.length
         if (end <= start) continue
-        val flags = if (start == 0) Spannable.SPAN_INCLUSIVE_INCLUSIVE else Spannable.SPAN_EXCLUSIVE_INCLUSIVE
+        // Exclusive-exclusive prevents subsequent `sb.append()` fragments from stretching earlier spans
+        // (e.g. a link's underline/color span) across the remainder of the paragraph.
+        val flags = Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
         val span = FragmentSpan(fr)
         spans.add(span)
         sb.setSpan(span, start, end, flags)

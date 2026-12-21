@@ -84,6 +84,33 @@ internal object StyleRules {
   fun radiiMoveBox(current: Int, widths: FloatArray, colors: IntArray, borderStyle: Int, radii: FloatArray): Boolean =
     current != BOX_REACT && boxKind(null, widths, colors, borderStyle, radii) != current
 
+  /** Number of color stops in a decoded record-144 [StyleRecords.linearGradient] payload, or 0 when absent/invalid. */
+  fun gradientStopCount(raw: IntArray?): Int {
+    if (raw == null || raw.size < StyleRecords.GRADIENT_HEADER_INTS + 2 * StyleRecords.GRADIENT_STOP_INTS) return 0
+    val rem = raw.size - StyleRecords.GRADIENT_HEADER_INTS
+    if (rem % StyleRecords.GRADIENT_STOP_INTS != 0) return 0
+    val count = rem / StyleRecords.GRADIENT_STOP_INTS
+    return if (count in 2..StyleRecords.MAX_GRADIENT_STOPS) count else 0
+  }
+
+  /** Promotes [BOX_PLAIN] to [BOX_ENGINE] (`BoxDrawable`) whenever a native linear gradient is present. */
+  fun boxKindWithGradient(baseKind: Int, hasGradient: Boolean): Int =
+    if (hasGradient && baseKind == BOX_PLAIN) BOX_ENGINE else baseKind
+
+  /** Variant of [radiiMoveBox] that accounts for a native linear gradient keeping the box on [BOX_ENGINE]. */
+  fun radiiMoveBoxWithGradient(
+    current: Int,
+    widths: FloatArray,
+    colors: IntArray,
+    borderStyle: Int,
+    radii: FloatArray,
+    hasGradient: Boolean,
+  ): Boolean {
+    if (current == BOX_REACT) return false
+    val next = boxKindWithGradient(boxKind(null, widths, colors, borderStyle, radii), hasGradient)
+    return next != current
+  }
+
   fun widest(widths: FloatArray): Float = maxOf(maxOf(widths[0], widths[1]), maxOf(widths[2], widths[3]))
 
   /**

@@ -25,7 +25,7 @@
     /** Receives the host handle: React Native's ScrollView instance (`scrollTo`, `scrollToEnd`, `measure`) plus `dispatchCommand`, or null on unmount. */
     ref?: (instance: NativeScrollView | null) => void;
   } = $props();
-  const driven = keyboardDriven();
+  const driven = keyboardDriven("aware");
   let handle = $state<HostHandle | null>(null);
   $effect(() => {
     if (!driven || !handle) return;

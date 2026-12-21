@@ -9,12 +9,11 @@ import java.util.ArrayDeque
 import java.util.StringTokenizer
 
 /**
- * Persistent pure-JVM Kotlin E2E DST worker hosting real `MountingManagerCore` + `TransactionOrder` + `SimViewBackend`.
- * Zero `android.jar` required! Communicates over stdin/stdout with `direct-e2e.test.ts`.
+ * Persistent pure-JVM Kotlin E2E DST worker hosting `MountingManagerCore`, `TransactionOrder`, and `SimViewBackend`.
+ * Requires no `android.jar`; communicates over stdin/stdout with `direct-e2e.test.ts`.
  */
 private sealed class QueuedTx {
   class Mount(val surfaceId: Int, val txSeq: Long, val ops: IntArray, val strings: Array<String>, val exitScreens: Boolean) : QueuedTx()
-  class Visual(val txSeq: Long, val ints: IntArray) : QueuedTx()
   class ThrowBoom : QueuedTx()
 }
 
@@ -35,7 +34,6 @@ fun main() {
   var fakeClockNs = 0L
   var lastStatus = MountingManagerCore.Status.OK
   val accumulatedReclaims = ArrayList<Int>(32)
-  var applyThrowsCount = 0
 
   fun makeOrder(): TransactionOrder<QueuedTx> = TransactionOrder(
     onMain = { false }, // Simulate JS->Main looper queueing unless PUMP runs on Main
@@ -48,12 +46,7 @@ fun main() {
           lastStatus = res.status
           for (s in res.reclaimedSlots) accumulatedReclaims.add(s)
         }
-        is QueuedTx.Visual -> {
-          val ok = core.applyVisualBatch(tx.txSeq, tx.ints)
-          if (!ok) lastStatus = MountingManagerCore.Status.TRUNCATED_OR_INVALID_WIRE
-        }
         is QueuedTx.ThrowBoom -> {
-          applyThrowsCount++
           throw RuntimeException("DST injected apply() failure")
         }
       }
@@ -88,7 +81,6 @@ fun main() {
           fakeClockNs = 0L
           lastStatus = MountingManagerCore.Status.OK
           accumulatedReclaims.clear()
-          applyThrowsCount = 0
           order = makeOrder()
           println("OK ${hexDigest()} 0 0")
         }
@@ -115,13 +107,6 @@ fun main() {
           val nStrs = st.nextToken().toInt()
           val strs = Array(nStrs) { hexDecode(st.nextToken()) }
           order.submit(QueuedTx.Mount(surfaceId, txSeq, ops, strs, exitScreens))
-          println("OK ${posted.size}")
-        }
-        "SUBMIT_VISUAL" -> {
-          val txSeq = st.nextToken().toLong()
-          val nInts = st.nextToken().toInt()
-          val ints = IntArray(nInts) { st.nextToken().toInt() }
-          order.submit(QueuedTx.Visual(txSeq, ints))
           println("OK ${posted.size}")
         }
         "SUBMIT_THROW" -> {

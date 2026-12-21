@@ -27,7 +27,7 @@ export { default as AnimateableText } from "./components/AnimateableText.svelte"
 export { dismissDatePicker, openDatePicker } from "./fabric/foreign-datetime.js";
 export { captureRef, captureScreen, releaseCapture } from "./fabric/foreign-capture.js";
 export { shadowStyle } from "./fabric/foreign-shadow.js";
-export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "./fabric/foreign-image.js";
+export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "./image-cache.js";
 export type { ExpoViewProps } from "./components/define-expo-view.js";
 export type { ExpoViewHandle, UntypedExpoViewHandle } from "./fabric/foreign-expo-view.js";
 export type { Camera, EdgePadding, LatLng, MapHandle, Region, WebViewHandle, WebViewMessage, WebViewRequest, WebViewSource } from "./fabric/foreign.js";

@@ -7,7 +7,7 @@
  * platform UI thread with zero JS wakeups, zero Fabric commits, and zero Reanimated load.
  */
 import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
-import { parseColorArgb } from "./fabric/view-configs.ts";
+import { parseColorArgb } from "./runtime/color-parse.ts";
 import { evalUiInterpolate } from "./ui-state-core.ts";
 import type { HostHandle } from "./fabric/host.ts";
 

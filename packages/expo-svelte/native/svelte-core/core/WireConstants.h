@@ -8,14 +8,11 @@
 //
 // ZERO React Native, Folly, JSI, JNI, or Android headers may ever be included here.
 
-#include <cstddef>
 #include <cstdint>
 
 namespace expo::sveltecore {
 
-// -----------------------------------------------------------------------------
 // View kinds (matches Android `MountingManager.kt` and `navigation.ts` NAV_KINDS)
-// -----------------------------------------------------------------------------
 enum Kind : int32_t {
   kSkip = 0,
   kView = 1,
@@ -36,26 +33,21 @@ enum Kind : int32_t {
   kToolbar = 17,
   kToolbarItem = 18,
   kForeign = 19,
+  kList = 20,
+  kSwipeRow = 21,
 };
 
-constexpr int32_t kMaxKind = kForeign;
+constexpr int32_t kMaxKind = kSwipeRow;
 
 inline constexpr bool isNavKind(Kind kind) noexcept {
   return kind >= kStack && kind <= kToolbarItem;
-}
-
-inline constexpr bool isViewKind(Kind kind) noexcept {
-  return kind >= kInput && kind <= kModal;
 }
 
 inline constexpr bool kindHasState(Kind kind) noexcept {
   return kind == kText || kind == kInput;
 }
 
-// -----------------------------------------------------------------------------
-// Outbound mounting opcodes (DirectEngineCore -> MountingManagerCore)
-// Matches existing `OP_*` constants in `MountingManager.kt` and `PropsEncoder.h`.
-// -----------------------------------------------------------------------------
+// Outbound mounting opcodes (DirectEngineCore -> MountingManagerCore; matches `MountingManager.kt` and `PropsEncoder.h`).
 enum MountOp : int32_t {
   kOpCreate = 1,
   kOpDelete = 2,
@@ -67,9 +59,7 @@ enum MountOp : int32_t {
   kOpEnd = 9,
 };
 
-// -----------------------------------------------------------------------------
 // Inbound command opcodes (JS DirectHost -> DirectEngineCore)
-// -----------------------------------------------------------------------------
 enum CmdOp : int32_t {
   kCmdCreateSurface = 1,
   kCmdDestroySurface = 2,
@@ -87,9 +77,7 @@ enum CmdOp : int32_t {
   kCmdCommit = 14,
 };
 
-// -----------------------------------------------------------------------------
 // Wire property record IDs (DirectEngineCore -> MountingManagerCore `Props.decode`)
-// -----------------------------------------------------------------------------
 enum PropRecordId : int32_t {
   kRecBackgroundColor = 1,
   kRecOpacity = 2,
@@ -106,48 +94,36 @@ enum PropRecordId : int32_t {
   kRecAccessibilityRole = 13,
   kRecHitSlop = 14,
   kRecViewFlags = 15,
-  kRecA11yState = 16,
-  kRecA11yValue = 17,
-  kRecA11yHint = 18,
-  kRecA11yActions = 19,
+  // Accessibility (16..19, 25..27) defined in `CoreA11yWire.h`; box styles (140..144) in `CoreStyleWire.h`.
   kRecParagraph = 20,
   kRecFragment = 21,
   kRecPreparedLayout = 22,
   kRecParagraphExtra = 23,
   kRecFragmentExtra = 24,
-  kRecA11yMode = 25,
-  kRecA11yRole = 26,
-  kRecFragmentTarget = 27,
   kRecHorizontal = 30,
   kRecShowsScrollIndicator = 31,
   kRecScrollEnabled = 32,
   kRecScrollEventThrottle = 33,
   kRecScrollContentOffset = 34,
   kRecScrollSnap = 35,
-  kRecScrollSnapOffsets = 36,
   kRecScrollDecelerationRate = 37,
   kRecScrollKeyboardDismiss = 38,
   kRecScrollOverScroll = 39,
-  // Navigation records (PropsEncoderNavRecords.h)
+  kRecInputState = 48,
+  // Navigation records (NavBinaryWire.h)
   kRecNavScreen = 110,
   kRecNavHeader = 120,
-  kRecNavHeaderSearch = 121,
+  kRecNavHeaderSlots = 121,
   kRecNavSheet = 122,
   kRecNavTabs = 123,
   kRecNavTab = 124,
   kRecNavSystemBars = 125,
   kRecNavHeaderSlot = 126,
-  kRecNavToolbarSlot = 127,
+  kRecNavSearch = 127,
   kRecNavToolbar = 128,
   kRecNavToolbarItem = 129,
-  // Box style records (StyleWire.h)
-  kRecBoxShadow = 140,
-  kRecBorderSides = 141,
-  kRecTransformOrigin = 142,
-  kRecFilter = 143,
 };
 
-// -----------------------------------------------------------------------------
 // Generational SoA NodeArena bit-packed 32-bit handle / Android View.id layout
 //
 // Bit 31      : 0 (strictly positive signed int32_t)
@@ -163,7 +139,6 @@ enum PropRecordId : int32_t {
 //   - GestureRules.INTERNAL_ID_BASE (0x70000000..0x7DFFFFFF)
 //   - GestureRules.ROOT_ID (0x7E000000)
 //   - Android AAPT resource IDs (0x7F000000+)
-// -----------------------------------------------------------------------------
 constexpr uint32_t kDirectTagPrefix = 0x40000000u;
 constexpr uint32_t kDirectTagPrefixMask = 0xE0000000u;  // bits 31..29 must be 0b010
 constexpr uint32_t kSlotShift = 1u;
@@ -221,9 +196,7 @@ static_assert(!isDirectTag(0) && !isDirectTag(2) && !isDirectTag(1) && !isDirect
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureInternalIdBase)), "INTERNAL_ID_BASE must not look like direct tag");
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureRootId)), "ROOT_ID must not look like direct tag");
 
-// -----------------------------------------------------------------------------
-// Explicit 5-State Slot Lifetime Machine & Auxiliary Subsystem Bitmask
-// -----------------------------------------------------------------------------
+// Explicit 5-state slot lifetime machine & auxiliary subsystem bitmask
 enum class SlotState : uint8_t {
   Free = 0,
   Allocated = 1,
@@ -234,22 +207,13 @@ enum class SlotState : uint8_t {
 
 enum AuxBit : uint16_t {
   kAuxNone = 0,
-  kAuxAnim = 1u << 0,
-  kAuxScrollDrive = 1u << 1,
-  kAuxKbDrive = 1u << 2,
-  kAuxInteractive = 1u << 3,
   kAuxForeign = 1u << 4,
-  kAuxTouchActive = 1u << 5,
-  kAuxDirtyText = 1u << 6,
   kAuxModalRoot = 1u << 7,
   kAuxTextSpec = 1u << 8,
   kAuxNavSpec = 1u << 9,
-  kAuxScrollState = 1u << 10,
 };
 
-// -----------------------------------------------------------------------------
-// TigerStyle Static Upper Bounds (Power-of-Two / Explicit Hard Caps)
-// -----------------------------------------------------------------------------
+// Static upper bounds (power-of-two / explicit hard caps)
 constexpr uint32_t kInitialSlotCapacity = 256u;
 constexpr uint32_t kMaxSlots = 65536u;
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
@@ -259,15 +223,12 @@ constexpr uint32_t kMaxCommandIntsPerBatch = 1u << 20;  // 1,048,576 ints (~4 Mi
 constexpr uint32_t kMaxStringsPerBatch = 65536u;
 constexpr uint32_t kMaxAtomsInPool = 65536u;
 constexpr uint32_t kMaxTextFragmentsPerNode = 4096u;
-constexpr uint32_t kMaxHoldDepth = 64u;
 
 static_assert((kInitialSlotCapacity & (kInitialSlotCapacity - 1u)) == 0u, "Initial slot capacity must be power of two");
 static_assert((kMaxSlots & (kMaxSlots - 1u)) == 0u && kMaxSlots <= 65536u, "Max slots must fit uint16_t");
 static_assert((kMaxSurfaces & (kMaxSurfaces - 1u)) == 0u, "Max surfaces must be power of two");
 
-// -----------------------------------------------------------------------------
-// Closed, [[nodiscard]] Outcome Status (No Assumed Success)
-// -----------------------------------------------------------------------------
+// Closed, [[nodiscard]] outcome status
 enum class [[nodiscard]] CoreStatus : uint8_t {
   Ok = 0,
   SurfaceNotFound = 1,

@@ -4,7 +4,7 @@
  * Implements `ForeignSlotAdapter` from `../direct/slot-adapter.ts` using cohesive `F_FOREIGN`
  * Fabric mini-islands while keeping `src/direct/` 100% Fabric-free.
  *
- * Handles all 4 nesting topologies cleanly (Master Plan Seam 5, SC4):
+ * Handles the 4 nesting topologies:
  *   - T1 (Pure Svelte): never instantiated (`activeCount() === 0`, 0 Fabric calls).
  *   - T2 (Svelte -> Foreign leaf): `SlotBinding(slotTag -> foreignSurfaceId, foreignRootTag)`,
  *     disjoint Fabric tags (`2, 4, ...`), leaf intrinsic `measureLeaf` for `auto`-sized views,
@@ -23,7 +23,7 @@ import type {
   ForeignSlotFrame,
 } from "../direct/slot-adapter.ts";
 
-/** Props owned by the outer Direct Engine `EngineSlot` — stripped from inner Fabric content to prevent double-transforms. */
+/** Props owned by the outer Direct Engine `EngineSlot`, stripped from inner Fabric content to prevent double-transforms. */
 const OUTER_OWNED_STYLE_KEYS = new Set([
   "opacity",
   "transform",
@@ -129,7 +129,7 @@ export function foreignTouchPassesToParent(viewName: string, hasForeignPressHand
  */
 export class FabricForeignSlotAdapter implements ForeignSlotAdapter {
   private readonly driver: FabricIslandDriver;
-  private readonly islands = new Map<number, ActiveIsland>(); // slotTag -> ActiveIsland
+  private readonly islands = new Map<number, ActiveIsland>();
   private nextForeignSurfaceId = 101;
   private nextForeignRootTag = 2;
 

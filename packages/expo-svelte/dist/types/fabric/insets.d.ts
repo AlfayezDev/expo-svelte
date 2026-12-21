@@ -22,8 +22,8 @@ export type InsetsEvent = {
 /** Subscribes to insets changes and delivers the current value first when the engine already has one. Returns the unsubscribe function, or null without the engine module. */
 export declare function subscribeInsets(listener: (event: InsetsEvent) => void): (() => void) | null;
 type StyleValue = unknown;
-/** Flattens a React Native style (arrays, falsy entries) into one object; sufficient for the padding keys the components read. */
-export declare function flattenStyle(style: StyleValue): Record<string, unknown>;
+import { flattenStyle } from "../runtime/flatten-style.js";
+export { flattenStyle };
 /**
  * The `transform` of a view that sticks to the keyboard (without the engine's frames), for the `own` transform its style has: the keyboard's `translateY` first, then the view's own
  * entries. A transform list applies the later entries before the earlier ones (React Native multiplies the matrices in order), so a translation put first is outside the rest: a view
@@ -50,4 +50,3 @@ export declare function keyboardOverlap(args: {
 }): number;
 /** The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding" and "height"; the inner container of "position" uses `{ bottom }`). */
 export declare function avoidingStyle(behavior: AvoidBehavior, style: StyleValue, bottom: number, initialHeight: number): StyleValue;
-export {};

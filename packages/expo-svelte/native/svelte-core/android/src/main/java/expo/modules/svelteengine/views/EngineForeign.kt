@@ -84,7 +84,7 @@ class EngineForeign(context: Context) : EngineView(context) {
     content = null
     originalParent = null
     removeView(view)
-    if (holder != null && view.parent == null && holder.indexOfChild(view) == -1) {
+    if (holder != null && view.parent == null) {
       holder.addView(view, 0)
     }
   }

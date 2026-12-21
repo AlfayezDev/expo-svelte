@@ -14,9 +14,7 @@ import {
   INITIAL_SLOT_CAPACITY,
   MAX_SLOTS,
   SlotState,
-  isDirectTag,
   packDirectTag,
-  slotOfTag,
   type CoreStatusValue,
   type KindValue,
 } from "./wire-constants.ts";
@@ -71,7 +69,6 @@ export interface DirectEngineTransport {
   releaseMounts?(): void;
   dispatchCommand?(tag: number, name: string, args: readonly unknown[]): void;
   setNativeProps?(tag: number, props: Record<string, unknown>): void;
-  setInteractiveState?(tag: number, active: boolean, focus: boolean, focusActive: boolean, disabled: boolean): void;
   onFirstCommit?(surfaceId: number): void;
 }
 
@@ -122,7 +119,7 @@ export interface AllocatedHandle {
 /**
  * Lockstep Generational SoA `SlotAllocator` mirroring `native/svelte-core/core/NodeArena.h`.
  * Uses a FIFO ring buffer so deleted slots wait for Kotlin `reclaimSlots` confirmation and sit at the
- * tail of the free queue, maximizing reuse distance and making ABA hazards mathematically impossible.
+ * tail of the free queue, maximizing reuse distance and preventing stale-handle ABA collisions.
  */
 export class SlotAllocator {
   private cap: number;
@@ -153,10 +150,6 @@ export class SlotAllocator {
     this.freeHead = 0;
     this.freeTail = 0;
     this.freeCount = this.cap;
-  }
-
-  get capacity(): number {
-    return this.cap;
   }
 
   get activeSlots(): number {
@@ -262,15 +255,6 @@ export class SlotAllocator {
     }
   }
 
-  isTagLive(tag: number): boolean {
-    if (!isDirectTag(tag)) return false;
-    const slot = slotOfTag(tag);
-    if (slot >= this.cap) return false;
-    const st = this.states[slot]!;
-    if (st !== SlotState.Allocated && st !== SlotState.Live) return false;
-    return packDirectTag(slot, this.gens[slot]!) === tag;
-  }
-
   assertInvariants(): void {
     if (this.activeCount + this.pendingReclaimCount + this.freeCount !== this.cap) {
       throw new Error(
@@ -285,7 +269,9 @@ export function createHostContext(deps: {
   scheduler?: DirectScheduler;
   transport: DirectEngineTransport;
   foreignAdapter?: ForeignSlotAdapter | null;
+  resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
   onError?: (error: unknown) => void;
+  hooks?: DirectHostHooks;
   initialSlotCapacity?: number;
 }): DirectHostContext {
   const defaultClock: DirectClock = {
@@ -293,6 +279,7 @@ export function createHostContext(deps: {
   };
   const defaultScheduler: DirectScheduler = {
     scheduleMicrotask: (fn) => queueMicrotask(fn),
+    // Hermes and browsers return numeric timer IDs; Node/Bun @types return NodeJS.Timeout, so bridge both.
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms) as unknown as number,
     clearTimeout: (id) => globalThis.clearTimeout(id as unknown as ReturnType<typeof setTimeout>),
   };
@@ -301,7 +288,9 @@ export function createHostContext(deps: {
     scheduler: deps.scheduler ?? defaultScheduler,
     transport: deps.transport,
     foreignAdapter: deps.foreignAdapter ?? null,
+    resolveAssetSource: deps.resolveAssetSource,
     onError: deps.onError,
+    hooks: deps.hooks,
     allocator: new SlotAllocator(deps.initialSlotCapacity ?? INITIAL_SLOT_CAPACITY),
   };
 }

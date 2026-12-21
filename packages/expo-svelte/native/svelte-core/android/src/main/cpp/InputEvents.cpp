@@ -60,20 +60,44 @@ void input(
     jint selStart,
     jint selEnd) {
   if (isDirectTag(tag)) {
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.tag = tag;
+    rec.i0 = eventCount;
+    rec.i1 = selStart;
+    rec.i2 = selEnd;
+    std::string s;
     switch (kind) {
       case 0:
-        dispatchDirectEvent(tag, "change",
-            folly::dynamic::object("text", toStd(text))("eventCount", eventCount)("target", tag)(
-                "selection", folly::dynamic::object("start", selStart)("end", selEnd)));
+        rec.kind = expo::sveltecore::DirectEventKind::InputChange;
+        s = toStd(text);
+        pushDirectEvent(rec, &s);
         break;
-      case 1: dispatchDirectEvent(tag, "focus", folly::dynamic::object("target", tag)); break;
-      case 2: dispatchDirectEvent(tag, "blur", folly::dynamic::object("target", tag)); break;
-      case 3: dispatchDirectEvent(tag, "endEditing", folly::dynamic::object("target", tag)("text", toStd(text))); break;
-      case 4: dispatchDirectEvent(tag, "submitEditing", folly::dynamic::object("target", tag)("text", toStd(text))); break;
-      case 5: dispatchDirectEvent(tag, "keyPress", folly::dynamic::object("key", toStd(text))); break;
+      case 1:
+        rec.kind = expo::sveltecore::DirectEventKind::InputFocus;
+        pushDirectEvent(rec);
+        break;
+      case 2:
+        rec.kind = expo::sveltecore::DirectEventKind::InputBlur;
+        pushDirectEvent(rec);
+        break;
+      case 3:
+        rec.kind = expo::sveltecore::DirectEventKind::InputEndEditing;
+        s = toStd(text);
+        pushDirectEvent(rec, &s);
+        break;
+      case 4:
+        rec.kind = expo::sveltecore::DirectEventKind::InputSubmitEditing;
+        s = toStd(text);
+        pushDirectEvent(rec, &s);
+        break;
+      case 5:
+        rec.kind = expo::sveltecore::DirectEventKind::InputKeyPress;
+        s = toStd(text);
+        pushDirectEvent(rec, &s);
+        break;
       case 6:
-        dispatchDirectEvent(tag, "selectionChange",
-            folly::dynamic::object("selection", folly::dynamic::object("start", selStart)("end", selEnd)));
+        rec.kind = expo::sveltecore::DirectEventKind::InputSelectionChange;
+        pushDirectEvent(rec);
         break;
       default: break;
     }
@@ -108,9 +132,12 @@ void input(
 // override `canCoalesce`, so it is a unique event: one JavaScript has not read yet is replaced by the newer size.
 void inputContentSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat heightDp) {
   if (isDirectTag(tag)) {
-    dispatchDirectEvent(tag, "contentSizeChange",
-        folly::dynamic::object("contentSize", folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)))(
-            "target", tag));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::InputContentSizeChange;
+    rec.tag = tag;
+    rec.f[0] = widthDp;
+    rec.f[1] = heightDp;
+    pushDirectEvent(rec);
     return;
   }
   auto emitter = emitterFor(tag);
@@ -125,11 +152,15 @@ void inputContentSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat h
 // Unique like every scroll event (`canCoalesce`): the newest offset replaces one JavaScript has not read yet.
 void inputScroll(jni::alias_ref<jclass>, jint tag, jfloat xDp, jfloat yDp, jfloat widthDp, jfloat heightDp) {
   if (isDirectTag(tag)) {
-    const double timestamp = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    dispatchDirectEvent(tag, "scroll",
-        folly::dynamic::object("contentOffset", folly::dynamic::object("x", static_cast<double>(xDp))("y", static_cast<double>(yDp)))(
-            "layoutMeasurement", folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)))(
-            "target", tag)("timestamp", timestamp)("responderIgnoreScroll", true));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::InputScroll;
+    rec.tag = tag;
+    rec.f[0] = xDp;
+    rec.f[1] = yDp;
+    rec.f[2] = widthDp;
+    rec.f[3] = heightDp;
+    rec.timestampMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    pushDirectEvent(rec);
     return;
   }
   auto emitter = emitterFor(tag);
@@ -146,7 +177,11 @@ void inputScroll(jni::alias_ref<jclass>, jint tag, jfloat xDp, jfloat yDp, jfloa
 
 void switchChange(jni::alias_ref<jclass>, jint tag, jboolean value) {
   if (isDirectTag(tag)) {
-    dispatchDirectEvent(tag, "change", folly::dynamic::object("value", value == JNI_TRUE)("target", tag));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::SwitchChange;
+    rec.tag = tag;
+    rec.i0 = value == JNI_TRUE ? 1 : 0;
+    pushDirectEvent(rec);
     return;
   }
   auto emitter = emitterFor(tag);
@@ -166,14 +201,30 @@ void image(
     jni::alias_ref<jstring> uri,
     jni::alias_ref<jstring> error) {
   if (isDirectTag(tag)) {
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.tag = tag;
+    rec.f[0] = width;
+    rec.f[1] = height;
+    std::string s;
     switch (kind) {
-      case 0: dispatchDirectEvent(tag, "loadStart", folly::dynamic::object("target", tag)); break;
-      case 1:
-        dispatchDirectEvent(tag, "load",
-            folly::dynamic::object("source", folly::dynamic::object("uri", toStd(uri))("width", static_cast<double>(width))("height", static_cast<double>(height))));
+      case 0:
+        rec.kind = expo::sveltecore::DirectEventKind::ImageLoadStart;
+        pushDirectEvent(rec);
         break;
-      case 2: dispatchDirectEvent(tag, "error", folly::dynamic::object("error", toStd(error))); break;
-      case 3: dispatchDirectEvent(tag, "loadEnd", folly::dynamic::object("target", tag)); break;
+      case 1:
+        rec.kind = expo::sveltecore::DirectEventKind::ImageLoad;
+        s = toStd(uri);
+        pushDirectEvent(rec, &s);
+        break;
+      case 2:
+        rec.kind = expo::sveltecore::DirectEventKind::ImageError;
+        s = toStd(error);
+        pushDirectEvent(rec, &s);
+        break;
+      case 3:
+        rec.kind = expo::sveltecore::DirectEventKind::ImageLoadEnd;
+        pushDirectEvent(rec);
+        break;
       default: break;
     }
     return;
@@ -206,8 +257,17 @@ void image(
 // Modal kinds (ViewEvents.MODAL_*): 0 requestClose, 1 show, 2 dismiss.
 void modal(jni::alias_ref<jclass>, jint tag, jint kind) {
   if (isDirectTag(tag)) {
-    static constexpr const char *kNames[3] = {"requestClose", "show", "dismiss"};
-    if (kind >= 0 && kind < 3) dispatchDirectEvent(tag, kNames[kind], folly::dynamic::object("target", tag));
+    static constexpr expo::sveltecore::DirectEventKind kKinds[3] = {
+        expo::sveltecore::DirectEventKind::ModalRequestClose,
+        expo::sveltecore::DirectEventKind::ModalShow,
+        expo::sveltecore::DirectEventKind::ModalDismiss,
+    };
+    if (kind >= 0 && kind < 3) {
+      expo::sveltecore::DirectEventRecord rec{};
+      rec.kind = kKinds[kind];
+      rec.tag = tag;
+      pushDirectEvent(rec);
+    }
     return;
   }
   auto emitter = emitterFor(tag);
@@ -224,7 +284,11 @@ void modal(jni::alias_ref<jclass>, jint tag, jint kind) {
 // An accessibility action the user chose (`accessibilityActions`): React Native's AccessibilityActionEvent, `topAccessibilityAction { actionName }`.
 void accessibilityAction(jni::alias_ref<jclass>, jint tag, jni::alias_ref<jstring> name) {
   if (isDirectTag(tag)) {
-    dispatchDirectEvent(tag, "accessibilityAction", folly::dynamic::object("actionName", toStd(name)));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::AccessibilityAction;
+    rec.tag = tag;
+    std::string s = toStd(name);
+    pushDirectEvent(rec, &s);
     return;
   }
   auto emitter = emitterFor(tag);
@@ -234,8 +298,12 @@ void accessibilityAction(jni::alias_ref<jclass>, jint tag, jni::alias_ref<jstrin
 
 void modalSize(jni::alias_ref<jclass>, jint tag, jfloat widthDp, jfloat heightDp) {
   if (isDirectTag(tag)) {
-    dispatchDirectEvent(tag, "modalSize",
-        folly::dynamic::object("width", static_cast<double>(widthDp))("height", static_cast<double>(heightDp)));
+    expo::sveltecore::DirectEventRecord rec{};
+    rec.kind = expo::sveltecore::DirectEventKind::ModalSize;
+    rec.tag = tag;
+    rec.f[0] = widthDp;
+    rec.f[1] = heightDp;
+    pushDirectEvent(rec);
     return;
   }
   if (!updateModalSize(tag, widthDp, heightDp)) {

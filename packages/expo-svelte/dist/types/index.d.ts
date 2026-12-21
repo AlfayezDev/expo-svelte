@@ -23,6 +23,7 @@ export { windowSize } from "./window-size.js";
 export { hasActiveModalPortal } from "./portal.svelte.js";
 export { registerBackHandler, useBackHandler, type BackHandlerCallback, type BackHandlerOptions, } from "./back-handler.svelte.js";
 export { setImageSourceResolver, type ImageSourceResolver } from "./renderer.js";
+export { clearImageDiskCache, clearImageMemoryCache, prefetchImage, type NativeImageCachePolicy, type NativeImageContentFit, type NativeImageDecodeFormat, type NativeImagePrefetchCachePolicy, type NativeImagePrefetchOptions, type NativeImageSource, type NativeImageSource as ImageSource, } from "./image-cache.js";
 export { saveStartupChrome, type HostHandle, type StartupChromeManifest, type StartupChromePlaceholder, type TextLayoutLine, type TextLayoutMetrics } from "./fabric/host.js";
 export { ResizeObserver as NativeResizeObserver, type ResizeObserverEntryLike, type ResizeObserverSizeLike } from "./resize-observer.js";
 export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";

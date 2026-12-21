@@ -1,25 +1,24 @@
-// Phase 1 C++20 ASan+UBSan+LSan Verification Suite (`direct_core_vopr.cpp`):
-//   1. SC2: All 19 view kinds + full wire decoder & topological OP_REMOVE < OP_DELETE / OP_INSERT check
-//   2. 3-Way Nav Parity: NavBinaryWire <-> Android PropsEncoderNavRecords.h <-> iOS ExpoSvelteID.cpp (500+ fuzzed specs)
-//   3. SC3: 250+ Golden + Fuzzed Differential Layout Parity cases (fractional DPR, RTL symmetry, contentInsets=padding+border,
-//           Text/Input fontScale invalidation, Modal detached Yoga root, Switch/Spinner/Image intrinsic sizing, Scroll gBCR,
-//           StyleAtomPool + CMD_UNSET_PROP)
-//   4. 100,000-op Generational SoA NodeArena + DirectEngineCore chaos swarm (delayed reclaim, 2x bit-exact digest, 0 leaks)
-//   5. Anti-theatre mutation verification proving mutants #3, #4, #8, #10 fail deterministically.
+// C++20 ASan+UBSan+LSan verification suite for DirectEngineCore:
+//   - All view kinds + wire decoder & topological OP_REMOVE < OP_DELETE / OP_INSERT checks
+//   - 3-way nav parity: NavBinaryWire <-> Android PropsEncoderNavRecords.h <-> iOS ExpoSvelteID.cpp
+//   - Differential layout parity (fractional DPR, RTL symmetry, contentInsets=padding+border,
+//     Text/Input fontScale invalidation, Modal detached Yoga root, intrinsic sizing, Scroll gBCR,
+//     StyleAtomPool + CMD_UNSET_PROP)
+//   - Generational SoA NodeArena + DirectEngineCore chaos swarm (delayed reclaim, 2x bit-exact digest)
+//   - Anti-theatre mutation checks proving mutants #3, #4, #8, #10 fail deterministically.
 
-#include "DirectCoreCAPI.h"
 #include "DirectEngineCore.h"
+#include "DirectEventRing.h"
 #include "ExpoSvelteID.h"
 #include "PropsEncoderNavRecords.h"
-#include "ScrollCoalescer.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -52,6 +51,151 @@ inline float bfloat(int32_t b) {
   return f;
 }
 
+bool skipPropRecords(const OutBatch &batch, size_t &i, int32_t nProps, std::string &err) {
+  const auto &ops = batch.ops;
+  const size_t n = ops.size();
+  for (int32_t r = 0; r < nProps; ++r) {
+    if (i >= n) { err = "truncated record id"; return false; }
+    const int32_t id = ops[i++];
+    auto need = [&](size_t cnt) -> bool {
+      if (i + cnt > n) { err = "truncated record payload id=" + std::to_string(id); return false; }
+      return true;
+    };
+    auto checkStr = [&](int32_t idx) -> bool {
+      if (idx < -1 || (idx >= 0 && static_cast<size_t>(idx) >= batch.strings.size())) {
+        err = "OOB string index=" + std::to_string(idx);
+        return false;
+      }
+      return true;
+    };
+    switch (id) {
+      case 1: case 2: case 5: case 7: case 8: case 12: case 15: case 16: case 22: case 25: case 26:
+      case 30: case 31: case 32: case 33: case 37: case 38: case 39:
+      case 60: case 61: case 70: case 71: case 81: case 90: case 121: case 126:
+        if (!need(1)) return false;
+        i += 1;
+        break;
+      case 10: case 11: case 13: case 18:
+        if (!need(1) || !checkStr(ops[i])) return false;
+        i += 1;
+        break;
+      case 9: case 27: case 34: case 45: case 51: case 52: case 62: case 63: case 64: case 65:
+      case 72: case 73: case 82:
+        if (!need(2)) return false;
+        i += 2;
+        break;
+      case 41: case 48:
+        if (!need(2) || !checkStr(ops[i])) return false;
+        i += 2;
+        break;
+      case 20: case 44: case 47: case 49:
+        if (!need(3)) return false;
+        i += 3;
+        break;
+      case 42: case 50:
+        if (!need(3) || !checkStr(ops[i])) return false;
+        i += 3;
+        break;
+      case 88:
+        if (!need(3) || !checkStr(ops[i + 2])) return false;
+        i += 3;
+        break;
+      case 127:
+        if (!need(3) || !checkStr(ops[i]) || !checkStr(ops[i + 1])) return false;
+        i += 3;
+        break;
+      case 3: case 4: case 14: case 46: case 142:
+        if (!need(4)) return false;
+        i += 4;
+        break;
+      case 80:
+        if (!need(4) || !checkStr(ops[i])) return false;
+        i += 4;
+        break;
+      case 6: case 43: case 110: case 125:
+        if (!need(5)) return false;
+        i += 5;
+        break;
+      case 84:
+        if (!need(5) || !checkStr(ops[i]) || !checkStr(ops[i + 1])) return false;
+        i += 5;
+        break;
+      case 35: case 100: case 128: case 141:
+        if (!need(6)) return false;
+        i += 6;
+        break;
+      case 23: case 87:
+        if (!need(7)) return false;
+        i += 7;
+        break;
+      case 21:
+        if (!need(8) || !checkStr(ops[i]) || !checkStr(ops[i + 5])) return false;
+        i += 8;
+        break;
+      case 120: case 124: case 129:
+        if (!need(8)) return false;
+        if (id == 120 && (!checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 3]))) return false;
+        if (id == 124 && (!checkStr(ops[i]) || !checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 3]) || !checkStr(ops[i + 6]))) return false;
+        if (id == 129 && (!checkStr(ops[i]) || !checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 5]))) return false;
+        i += 8;
+        break;
+      case 24: case 123:
+        if (!need(9)) return false;
+        i += 9;
+        break;
+      case 40:
+        if (!need(11) || !checkStr(ops[i + 5])) return false;
+        i += 11;
+        break;
+      case 89:
+        if (!need(13) || !checkStr(ops[i + 12])) return false;
+        i += 13;
+        break;
+      case 83: {
+        if (!need(1)) return false;
+        const int32_t hc = ops[i++];
+        if (hc < 0 || !need(static_cast<size_t>(hc) * 2)) return false;
+        for (int32_t h = 0; h < hc; ++h) {
+          if (!checkStr(ops[i++]) || !checkStr(ops[i++])) return false;
+        }
+        break;
+      }
+      case 122: {
+        if (!need(1)) return false;
+        const int32_t dCount = ops[i++];
+        if (dCount < 0 || dCount > 4 || !need(static_cast<size_t>(dCount) + 4)) return false;
+        i += static_cast<size_t>(dCount) + 4;
+        break;
+      }
+      case 140: {
+        if (!need(1)) return false;
+        const int32_t sc = ops[i++];
+        if (sc < 0 || !need(static_cast<size_t>(sc) * 6)) return false;
+        i += static_cast<size_t>(sc) * 6;
+        break;
+      }
+      case 143: {
+        if (!need(1)) return false;
+        const int32_t fc = ops[i++];
+        if (fc < 0 || !need(static_cast<size_t>(fc) * 5)) return false;
+        i += static_cast<size_t>(fc) * 5;
+        break;
+      }
+      case 144: {
+        if (!need(1)) return false;
+        const int32_t gc = ops[i++];
+        if (gc < 2 || gc > 16 || !need(4u + static_cast<size_t>(gc) * 2)) return false;
+        i += 4u + static_cast<size_t>(gc) * 2;
+        break;
+      }
+      default:
+        err = "unknown prop record id=" + std::to_string(id);
+        return false;
+    }
+  }
+  return true;
+}
+
 // Validates wire framing & topological invariants of any emitted `OutBatch`.
 // Returns false (with reason) on any truncation, unknown opcode, OOB string index, or Delete-before-Remove violation.
 bool verifyBatchWireAndTopology(const OutBatch &batch, std::string &err) {
@@ -62,130 +206,6 @@ bool verifyBatchWireAndTopology(const OutBatch &batch, std::string &err) {
     return false;
   }
   std::unordered_set<int32_t> deletedInBatch;
-  std::unordered_set<int32_t> createdInBatch;
-
-  auto skipRecords = [&](size_t &i, int32_t nProps) -> bool {
-    for (int32_t r = 0; r < nProps; ++r) {
-      if (i >= n) { err = "truncated record id"; return false; }
-      const int32_t id = ops[i++];
-      auto need = [&](size_t cnt) -> bool {
-        if (i + cnt > n) { err = "truncated record payload id=" + std::to_string(id); return false; }
-        return true;
-      };
-      auto checkStr = [&](int32_t idx) -> bool {
-        if (idx < -1 || (idx >= 0 && static_cast<size_t>(idx) >= batch.strings.size())) {
-          err = "OOB string index=" + std::to_string(idx);
-          return false;
-        }
-        return true;
-      };
-      switch (id) {
-        case 1: case 2: case 5: case 7: case 8: case 12: case 15: case 16: case 25: case 26:
-        case 30: case 31: case 32: case 33: case 37: case 38: case 39:
-        case 60: case 61: case 70: case 71: case 81: case 121: case 126:
-          if (!need(1)) return false;
-          i += 1;
-          break;
-        case 10: case 11: case 13: case 18:
-          if (!need(1) || !checkStr(ops[i])) return false;
-          i += 1;
-          break;
-        case 9: case 27: case 34: case 45: case 51: case 52: case 62: case 63: case 64: case 65:
-        case 72: case 73: case 82:
-          if (!need(2)) return false;
-          i += 2;
-          break;
-        case 41: case 48:
-          if (!need(2) || !checkStr(ops[i])) return false;
-          i += 2;
-          break;
-        case 20: case 44: case 47: case 49:
-          if (!need(3)) return false;
-          i += 3;
-          break;
-        case 42: case 50:
-          if (!need(3) || !checkStr(ops[i])) return false;
-          i += 3;
-          break;
-        case 127:
-          if (!need(3) || !checkStr(ops[i]) || !checkStr(ops[i + 1])) return false;
-          i += 3;
-          break;
-        case 3: case 4: case 14: case 46: case 142:
-          if (!need(4)) return false;
-          i += 4;
-          break;
-        case 80:
-          if (!need(4) || !checkStr(ops[i])) return false;
-          i += 4;
-          break;
-        case 6: case 43: case 110: case 125:
-          if (!need(5)) return false;
-          i += 5;
-          break;
-        case 35: case 100: case 141:
-          if (!need(6)) return false;
-          i += 6;
-          break;
-        case 128:
-          if (!need(6)) return false;
-          i += 6;
-          break;
-        case 23:
-          if (!need(7)) return false;
-          i += 7;
-          break;
-        case 21:
-          if (!need(8) || !checkStr(ops[i]) || !checkStr(ops[i + 5])) return false;
-          i += 8;
-          break;
-        case 120: case 124: case 129:
-          if (!need(8)) return false;
-          if (id == 120 && (!checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 3]))) return false;
-          if (id == 124 && (!checkStr(ops[i]) || !checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 3]) || !checkStr(ops[i + 6]))) return false;
-          if (id == 129 && (!checkStr(ops[i]) || !checkStr(ops[i + 1]) || !checkStr(ops[i + 2]) || !checkStr(ops[i + 5]))) return false;
-          i += 8;
-          break;
-        case 24: case 123:
-          if (!need(9)) return false;
-          i += 9;
-          break;
-        case 40:
-          if (!need(11) || !checkStr(ops[i + 5])) return false;
-          i += 11;
-          break;
-        case 122: {
-          if (!need(1)) return false;
-          const int32_t dCount = ops[i++];
-          if (dCount < 0 || dCount > 4 || !need(static_cast<size_t>(dCount) + 4)) return false;
-          i += static_cast<size_t>(dCount) + 4;
-          break;
-        }
-        case 140: {
-          if (!need(1)) return false;
-          const int32_t sc = ops[i++];
-          if (sc < 0 || !need(static_cast<size_t>(sc) * 6)) return false;
-          i += static_cast<size_t>(sc) * 6;
-          break;
-        }
-        case 143: {
-          if (!need(1)) return false;
-          const int32_t fc = ops[i++];
-          if (fc < 0 || !need(static_cast<size_t>(fc) * 5)) return false;
-          i += static_cast<size_t>(fc) * 5;
-          break;
-        }
-        case 22:
-          if (!need(1)) return false;
-          i += 1;
-          break;
-        default:
-          err = "unknown prop record id=" + std::to_string(id);
-          return false;
-      }
-    }
-    return true;
-  };
 
   size_t i = 0;
   while (i < n) {
@@ -198,8 +218,7 @@ bool verifyBatchWireAndTopology(const OutBatch &batch, std::string &err) {
         const int32_t kind = ops[i++];
         const int32_t np = ops[i++];
         if (!isDirectTag(tag) || kind <= 0 || kind > kMaxKind) { err = "bad CREATE tag/kind"; return false; }
-        createdInBatch.insert(tag);
-        if (!skipRecords(i, np)) return false;
+        if (!skipPropRecords(batch, i, np, err)) return false;
         break;
       }
       case kOpDelete: {
@@ -240,7 +259,7 @@ bool verifyBatchWireAndTopology(const OutBatch &batch, std::string &err) {
         const int32_t np = ops[i++];
         (void)kind;
         if (deletedInBatch.count(tag)) { err = "UPDATE after DELETE"; return false; }
-        if (!skipRecords(i, np)) return false;
+        if (!skipPropRecords(batch, i, np, err)) return false;
         break;
       }
       case kOpUpdateLayout: {
@@ -507,8 +526,9 @@ void testDifferentialLayoutParity() {
           OutBatch b;
           assert(core.commit(1, 1, b) == CoreStatus::Ok);
 
-          // Check contentInsets on root == (padding 10 + border 2) * dpr == 12 * dpr!
+          // Check contentInsets on root == (padding 10 + border 2) * dpr == 12 * dpr.
           bool checkedRootInsets = false;
+          std::string scanErr;
           for (size_t i = 0; i < b.ops.size();) {
             const int32_t op = b.ops[i++];
             if (op == kOpEnd) break;
@@ -524,23 +544,21 @@ void testDifferentialLayoutParity() {
             } else if (op == kOpCreate || op == kOpUpdateProps || op == kOpUpdateState) {
               i += 2;
               const int32_t np = b.ops[i++];
-              // Quick scan using verified batch structure by inspecting layout directly via getLayoutFrame below.
-              (void)np;
-              break;
+              assert(skipPropRecords(b, i, np, scanErr));
             } else if (op == kOpInsert || op == kOpRemove) {
               i += 3;
             } else if (op == kOpDelete) {
               i += 1;
             }
           }
-          (void)checkedRootInsets;
+          assert(checkedRootInsets);
           std::vector<LayoutRect> frames;
           for (int32_t tag : kids) {
             LayoutRect r{};
             assert(core.getLayoutFrame(tag, r));
             frames.push_back(r);
           }
-          // Edge-snapped zero-seam check in physical pixels: round(x_i + w_i) == round(x_{i+1})!
+          // Edge-snapped zero-seam check in physical pixels: round(x_i + w_i) == round(x_{i+1}).
           if (!rtl) {
             for (size_t k = 0; k + 1 < frames.size(); ++k) {
               const int32_t rightPx = static_cast<int32_t>(std::floor((frames[k].x + frames[k].width) * dpr + 0.5f));
@@ -645,7 +663,7 @@ void testDifferentialLayoutParity() {
     };
     const uint32_t offsets[] = {0u};
     const uint32_t lengths[] = {8u};
-    const uint32_t metas[] = {kAtomMetaNone};
+    const uint32_t metas[] = {0u};
     assert(core.atomPool().load(poolOps, 8, offsets, lengths, metas, 1, nullptr, 0) == CoreStatus::Ok);
     assert(core.createSurface(1, 300.f, 300.f, 2.f, 1.f, false) == CoreStatus::Ok);
     auto r = core.createNode(1, kView);
@@ -1330,30 +1348,14 @@ void testDestroySurfaceDetachesRoot() {
   // Model Android's persistent EngineRoot child list across Activity finish (destroySurface 1)
   // and relaunch (createSurface 11).
   std::vector<int32_t> engineRootChildren;
-  auto applyRootOps = [&](int32_t surfaceId, const OutBatch &batch, bool *sawRemoveBeforeDelete) {
+  auto applyDestroyRootOps = [&](int32_t surfaceId, const OutBatch &batch, bool *sawRemoveBeforeDelete) {
     bool sawDelete = false;
     bool removeBeforeDelete = false;
     size_t i = 0;
     while (i < batch.ops.size()) {
       const int32_t op = batch.ops[i++];
       if (op == kOpEnd) break;
-      if (op == kOpCreate) {
-        i += 2;
-        const int32_t n = batch.ops[i++];
-        // Skip prop words via sentinel-free scan? No — testDestroySurface only inspects
-        // kOpRemove / kOpDelete / kOpInsert in destroy batches and top-level mount batches.
-        (void)n;
-        break;
-      } else if (op == kOpInsert) {
-        const int32_t parentTag = batch.ops[i++];
-        const int32_t childTag = batch.ops[i++];
-        const int32_t idx = batch.ops[i++];
-        if (parentTag == surfaceId) {
-          const size_t pos = static_cast<size_t>(idx) < engineRootChildren.size()
-              ? static_cast<size_t>(idx) : engineRootChildren.size();
-          engineRootChildren.insert(engineRootChildren.begin() + static_cast<ptrdiff_t>(pos), childTag);
-        }
-      } else if (op == kOpRemove) {
+      if (op == kOpRemove) {
         const int32_t parentTag = batch.ops[i++];
         const int32_t childTag = batch.ops[i++];
         const int32_t idx = batch.ops[i++];
@@ -1380,16 +1382,16 @@ void testDestroySurfaceDetachesRoot() {
   // Seed persistent EngineRoot with root1 (committed on surface 1).
   engineRootChildren.push_back(root1.handle.tag);
 
-  // Destroy surface 1: MUST emit kOpRemove(1, root1.tag, 0) strictly before any kOpDelete.
+  // Destroy surface 1: must emit kOpRemove(1, root1.tag, 0) strictly before any kOpDelete.
   OutBatch destroyBatch;
   assert(core.destroySurface(1, &destroyBatch) == CoreStatus::Ok);
   bool removedBeforeDelete = false;
-  applyRootOps(1, destroyBatch, &removedBeforeDelete);
+  applyDestroyRootOps(1, destroyBatch, &removedBeforeDelete);
   assert(removedBeforeDelete);
   assert(engineRootChildren.empty());
   assert(core.yogaAllocatedCount() == 0);
 
-  // Relaunch as surface 11: EngineRoot must contain ONLY root11 (zero zombie generation-1 root on top).
+  // Relaunch as surface 11: EngineRoot must contain only root11.
   assert(core.createSurface(11, 384.f, 832.f, 2.8125f, 1.f, false) == CoreStatus::Ok);
   auto root11 = core.createNode(11, kView);
   assert(root11.status == CoreStatus::Ok);
@@ -1401,142 +1403,193 @@ void testDestroySurfaceDetachesRoot() {
 
   assert(core.destroySurface(11, &destroyBatch) == CoreStatus::Ok);
   removedBeforeDelete = false;
-  applyRootOps(11, destroyBatch, &removedBeforeDelete);
+  applyDestroyRootOps(11, destroyBatch, &removedBeforeDelete);
   assert(removedBeforeDelete);
   assert(engineRootChildren.empty());
   std::printf("PASS  direct:destroy-surface-detaches-root (OP_REMOVE before OP_DELETE, 0 zombie EngineRoot children)\n");
 }
 
-void testScrollCoalescerDstAndMutant() {
-  ScrollCoalescer c;
-  c.assertInvariants();
+void testDirectEventRingDstAndMutants() {
+  DirectEventRing ring;
+  std::vector<DirectEventRecord> drained;
+  std::vector<std::string> strings;
 
-  // 1. Invalid tag fails closed with zero state change.
-  DirectScrollSnapshot bad{};
-  bad.tag = 0;
-  assert(c.push(bad) == ScrollPushOutcome::InvalidTag);
-  assert(c.activeCount() == 0);
+  // 1. Invalid tag rejected fail-closed with zero wake.
+  DirectEventRecord invalid{};
+  invalid.tag = 0;
+  invalid.kind = DirectEventKind::Click;
+  assert(ring.push(invalid) == EventPushOutcome::InvalidTag);
+  assert(!ring.wakeArmed() && ring.size() == 0u);
 
-  // 2. Burst of 120 UI-thread scroll ticks on one tag emits STRICTLY 1 wake and returns latest coordinates.
+  // 2. Burst of 100 Scroll + 50 TouchMove + 1 InputChange emits STRICTLY 1 wake, coalesces Scroll & TouchMove,
+  //    and preserves strict FIFO ordering across causal barriers!
   const int32_t kScrollTag = 0x40020100;
-  uint32_t wakes = 0;
-  for (int i = 1; i <= 120; ++i) {
-    DirectScrollSnapshot s{};
-    s.tag = kScrollTag;
-    s.offsetY = static_cast<float>(i * 75);
-    s.contentH = 90000.f;
-    s.containerH = 800.f;
-    s.velocityY = -4.5f;
-    s.timestampMs = static_cast<double>(i * 11);
-    const auto out = c.push(s);
-    if (out == ScrollPushOutcome::EmitWake) ++wakes;
-    else assert(out == ScrollPushOutcome::Coalesced);
+  const int32_t kTouchTag = 0x40020200;
+  const int32_t kInputTag = 0x40020300;
+  uint32_t wakes = 0u;
+  auto pushAndCount = [&](const DirectEventRecord &r, const std::string *s = nullptr) {
+    const auto out = ring.push(r, s);
+    if (out == EventPushOutcome::EmitWake) ++wakes;
+    return out;
+  };
+
+  for (int i = 1; i <= 50; ++i) {
+    DirectEventRecord sc{};
+    sc.kind = DirectEventKind::Scroll;
+    sc.tag = kScrollTag;
+    sc.f[1] = static_cast<float>(i * 10);
+    pushAndCount(sc);
   }
+  // ScrollEndDrag barrier: subsequent Scroll MUST NOT coalesce into the pre-barrier Scroll!
+  DirectEventRecord endDrag{};
+  endDrag.kind = DirectEventKind::ScrollEndDrag;
+  endDrag.tag = kScrollTag;
+  endDrag.f[1] = 500.f;
+  pushAndCount(endDrag);
+
+  for (int i = 51; i <= 100; ++i) {
+    DirectEventRecord sc{};
+    sc.kind = DirectEventKind::Scroll;
+    sc.tag = kScrollTag;
+    sc.f[1] = static_cast<float>(i * 10);
+    pushAndCount(sc);
+  }
+
+  for (int i = 1; i <= 50; ++i) {
+    DirectEventRecord tm{};
+    tm.kind = DirectEventKind::TouchMove;
+    tm.tag = kTouchTag;
+    tm.touchCount = 1u;
+    tm.touches[0].target = kTouchTag;
+    tm.touches[0].identifier = 1;
+    tm.touches[0].pageY = static_cast<float>(i * 5);
+    pushAndCount(tm);
+  }
+  DirectEventRecord te{};
+  te.kind = DirectEventKind::TouchEnd;
+  te.tag = kTouchTag;
+  te.touchCount = 1u;
+  te.changedIndex = 0;
+  te.touches[0].target = kTouchTag;
+  te.touches[0].pageY = 250.f;
+  pushAndCount(te);
+
+  DirectEventRecord inp{};
+  inp.kind = DirectEventKind::InputChange;
+  inp.tag = kInputTag;
+  inp.i0 = 7;
+  inp.i1 = 5;
+  inp.i2 = 5;
+  std::string txt = "hello";
+  pushAndCount(inp, &txt);
+
   assert(wakes == 1u);
-  assert(c.activeCount() == 1u);
-  assert(c.wakeCount() == 1u);
-  assert(c.coalescedCount() == 119u);
+  assert(ring.size() == 6u); // [Scroll(500), ScrollEndDrag(500), Scroll(1000), TouchMove(250), TouchEnd(250), InputChange("hello")]
+  ring.drain(drained, strings);
+  assert(!ring.wakeArmed() && ring.size() == 0u);
+  assert(drained.size() == 6u);
+  assert(drained[0].kind == DirectEventKind::Scroll && drained[0].f[1] == 500.f);
+  assert(drained[1].kind == DirectEventKind::ScrollEndDrag && drained[1].f[1] == 500.f);
+  assert(drained[2].kind == DirectEventKind::Scroll && drained[2].f[1] == 1000.f);
+  assert(drained[3].kind == DirectEventKind::TouchMove && drained[3].touches[0].pageY == 250.f);
+  assert(drained[4].kind == DirectEventKind::TouchEnd && drained[4].touches[0].pageY == 250.f);
+  assert(drained[5].kind == DirectEventKind::InputChange && drained[5].strIndex == 0 && strings[0] == "hello");
 
-  DirectScrollSnapshot got{};
-  assert(c.take(kScrollTag, got));
-  assert(got.tag == kScrollTag);
-  assert(got.offsetY == 120.f * 75.f);
-  assert(got.timestampMs == 120.0 * 11.0);
-  assert(c.activeCount() == 0u);
-  // Second take without another push returns false cleanly.
-  assert(!c.take(kScrollTag, got));
-
-  // 3. Re-push after take arms a fresh single wake; non-finite floats sanitize to 0.
-  DirectScrollSnapshot nanSnap{};
-  nanSnap.tag = kScrollTag;
-  nanSnap.offsetX = std::nanf("");
-  nanSnap.offsetY = 4242.f;
-  nanSnap.velocityY = INFINITY;
-  assert(c.push(nanSnap) == ScrollPushOutcome::EmitWake);
-  assert(c.take(kScrollTag, got));
-  assert(got.offsetX == 0.f && got.offsetY == 4242.f && got.velocityY == 0.f);
-
-  // 4. Bounded 64-slot capacity overflow fails closed (`Overflow`), then recovers after `take`.
-  for (uint32_t i = 0; i < kMaxPendingScrollSlots; ++i) {
-    DirectScrollSnapshot s{};
-    s.tag = 0x40020001 + static_cast<int32_t>(i);
-    s.offsetY = static_cast<float>(i);
-    assert(c.push(s) == ScrollPushOutcome::EmitWake);
+  // 3. Overflow backpressure drops coalescable events before discrete events and bounds size <= 256.
+  for (uint32_t i = 0; i < kMaxQueuedDirectEvents + 32u; ++i) {
+    DirectEventRecord e{};
+    e.tag = 0x40021000 + static_cast<int32_t>(i);
+    e.kind = (i % 2u == 0u) ? DirectEventKind::Scroll : DirectEventKind::Click;
+    (void)ring.push(e);
   }
-  assert(c.activeCount() == kMaxPendingScrollSlots);
-  DirectScrollSnapshot overflowSnap{};
-  overflowSnap.tag = 0x40029999;
-  assert(c.push(overflowSnap) == ScrollPushOutcome::Overflow);
-  assert(c.take(0x40020001, got));
-  assert(c.push(overflowSnap) == ScrollPushOutcome::EmitWake);
-  c.clearAll();
-  assert(c.activeCount() == 0u);
+  assert(ring.size() == kMaxQueuedDirectEvents);
+  assert(ring.droppedCount() == 32u);
+  ring.drain(drained, strings);
+  // Every single discrete Click (144 of them) survived while 32 coalescable Scrolls were evicted!
+  uint32_t survivingClicks = 0u;
+  for (const auto &e : drained) if (e.kind == DirectEventKind::Click) ++survivingClicks;
+  assert(survivingClicks == (kMaxQueuedDirectEvents + 32u) / 2u);
 
-  // 5. 10,000-step deterministic multi-tag burst & interleaved JS consumer oracle DST.
-  SplitMix64 rng(0x5C011C0A1E5C0ULL);
-  constexpr uint32_t kNumTags = 8u;
-  int32_t tags[kNumTags];
-  bool oracleInFlight[kNumTags] = {};
-  float oracleLatestY[kNumTags] = {};
-  uint32_t maxInFlightPerTag = 0u;
-  uint32_t inFlightWakes[kNumTags] = {};
-
-  for (uint32_t i = 0; i < kNumTags; ++i) tags[i] = 0x40021000 + static_cast<int32_t>(i);
-
+  // 4. 10,000-step randomized multi-tag oracle DST: verifies strict <= 1 wake in flight, zero lost wakes,
+  //    exact FIFO barrier preservation, and NaN/Inf sanitization.
+  SplitMix64 rng(0xE7E472146ULL);
+  uint32_t inFlightWakes = 0u;
+  uint32_t maxInFlightWakes = 0u;
+  uint64_t totalClicksPushed = 0u;
+  uint64_t totalClicksDrained = 0u;
   for (uint32_t step = 0; step < 10000u; ++step) {
-    const uint32_t idx = rng.bound(kNumTags);
-    const uint32_t action = rng.bound(10u);
-    if (action < 7u) {
-      // UI-thread scroll burst
-      const float y = static_cast<float>(step * 17u + idx);
-      DirectScrollSnapshot s{};
-      s.tag = tags[idx];
-      s.offsetY = y;
-      s.timestampMs = static_cast<double>(step);
-      const auto out = c.push(s);
-      if (!oracleInFlight[idx]) {
-        assert(out == ScrollPushOutcome::EmitWake);
-        oracleInFlight[idx] = true;
-        inFlightWakes[idx] += 1u;
+    const uint32_t op = rng.bound(10u);
+    if (op < 8u) {
+      DirectEventRecord r{};
+      r.tag = 0x40022000 + static_cast<int32_t>(rng.bound(6u));
+      const uint32_t kindPick = rng.bound(6u);
+      std::string s;
+      const std::string *sp = nullptr;
+      if (kindPick == 0u) {
+        r.kind = DirectEventKind::Scroll;
+        r.f[1] = (step % 97u == 0u) ? std::nanf("") : static_cast<float>(step);
+      } else if (kindPick == 1u) {
+        r.kind = DirectEventKind::ScrollEndDrag;
+        r.f[1] = static_cast<float>(step);
+      } else if (kindPick == 2u) {
+        r.kind = DirectEventKind::TouchMove;
+        r.touchCount = 1u;
+        r.touches[0].target = r.tag;
+        r.touches[0].pageY = static_cast<float>(step);
+      } else if (kindPick == 3u) {
+        r.kind = DirectEventKind::Click;
+        if (ring.size() < kMaxQueuedDirectEvents) ++totalClicksPushed;
+      } else if (kindPick == 4u) {
+        r.kind = DirectEventKind::InputChange;
+        s = "msg";
+        sp = &s;
       } else {
-        assert(out == ScrollPushOutcome::Coalesced);
+        r.kind = DirectEventKind::SurfaceConfig;
+        r.f[0] = 390.f;
+        r.f[1] = 844.f;
       }
-      oracleLatestY[idx] = y;
-      if (inFlightWakes[idx] > maxInFlightPerTag) maxInFlightPerTag = inFlightWakes[idx];
-      assert(inFlightWakes[idx] <= 1u);
-    } else if (action < 9u) {
-      // JS-thread takePendingScroll
-      DirectScrollSnapshot took{};
-      const bool ok = c.take(tags[idx], took);
-      assert(ok == oracleInFlight[idx]);
-      if (ok) {
-        assert(took.tag == tags[idx]);
-        assert(took.offsetY == oracleLatestY[idx]);
-        oracleInFlight[idx] = false;
-        inFlightWakes[idx] = 0u;
+      const auto out = ring.push(r, sp);
+      if (out == EventPushOutcome::EmitWake) {
+        ++inFlightWakes;
+        if (inFlightWakes > maxInFlightWakes) maxInFlightWakes = inFlightWakes;
       }
+      assert(inFlightWakes == 1u);
     } else {
-      // View unmount / clearTag
-      c.clearTag(tags[idx]);
-      oracleInFlight[idx] = false;
-      inFlightWakes[idx] = 0u;
+      ring.drain(drained, strings);
+      inFlightWakes = 0u;
+      for (const auto &e : drained) {
+        assert(std::isfinite(e.f[0]) && std::isfinite(e.f[1]));
+        if (e.kind == DirectEventKind::Click) ++totalClicksDrained;
+      }
     }
   }
-  assert(maxInFlightPerTag == 1u);
-  c.clearAll();
+  ring.drain(drained, strings);
+  for (const auto &e : drained) if (e.kind == DirectEventKind::Click) ++totalClicksDrained;
+  assert(maxInFlightWakes == 1u);
+  assert(totalClicksDrained == totalClicksPushed);
 
-  // 6. Anti-theatre mutation test: mutant #1 emits wake on every push and MUST violate `<= 1` in-flight wake.
-  ScrollCoalescer mutant;
-  mutant.setDstMutant(1u);
-  DirectScrollSnapshot mSnap{};
-  mSnap.tag = kScrollTag;
-  mSnap.offsetY = 100.f;
-  assert(mutant.push(mSnap) == ScrollPushOutcome::EmitWake);
-  mSnap.offsetY = 200.f;
-  // Production must coalesce; mutant #1 erroneously emits a second wake!
-  assert(mutant.push(mSnap) == ScrollPushOutcome::EmitWake);
-  assert(mutant.wakeCount() == 2u);
-  std::printf("PASS  direct:scroll-coalescer-dst (10,000-step oracle + overflow + anti-theatre mutant, max_in_flight=1)\n");
+  // 5. Anti-theatre mutation proofs:
+  //    Mutant #1 emits duplicate wakes; Mutant #2 illegally coalesces Scroll past ScrollEndDrag barrier.
+  DirectEventRing m1;
+  m1.setDstMutant(1u);
+  DirectEventRecord sc1{};
+  sc1.kind = DirectEventKind::Scroll;
+  sc1.tag = kScrollTag;
+  assert(m1.push(sc1) == EventPushOutcome::EmitWake);
+  assert(m1.push(sc1) == EventPushOutcome::EmitWake);
+  assert(m1.wakeCount() == 2u);
+
+  DirectEventRing m2;
+  m2.setDstMutant(2u);
+  sc1.f[1] = 100.f;
+  assert(m2.push(sc1) == EventPushOutcome::EmitWake);
+  assert(m2.push(endDrag) == EventPushOutcome::Queued);
+  sc1.f[1] = 999.f;
+  assert(m2.push(sc1) == EventPushOutcome::Coalesced); // illegally overwrote pre-barrier Scroll!
+  m2.drain(drained, strings);
+  assert(drained.size() == 2u && drained[0].f[1] == 999.f);
+
+  std::printf("PASS  direct:event-ring-dst (10,000-step zero-JSON oracle + barriers + overflow + 2 anti-theatre mutants)\n");
 }
 
 void testLeakMutant10() {
@@ -1548,6 +1601,216 @@ void testLeakMutant10() {
   assert(core.destroySurface(1) == CoreStatus::Ok);
   assert(core.yogaAllocatedCount() > 0);
   std::printf("PASS  direct:anti-theatre-mutant10 (Yoga leak mutant caught deterministically)\n");
+}
+
+void testNativeGradientAndImageOptionsWire() {
+  DirectEngineCore core;
+  assert(core.createSurface(42, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(42, kView);
+  auto box = core.createNode(42, kView);
+  auto img = core.createNode(42, kImage);
+  assert(root.status == CoreStatus::Ok && box.status == CoreStatus::Ok && img.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(42, root.handle.tag) == CoreStatus::Ok);
+  const int32_t kids[] = {box.handle.tag, img.handle.tag};
+  assert(core.setChildren(root.handle.tag, kids, 2) == CoreStatus::Ok);
+
+  const std::string strs[] = {
+      "https://cdn.example/photo.jpg?sig=1",
+      "file:abc123",
+      "msg-row-7",
+  };
+  const int32_t cmds[] = {
+      kCmdSetProp, box.handle.tag, kPropLinearGradient,
+      2, fbits(0.5f), fbits(0.f), fbits(0.5f), fbits(1.f),
+      static_cast<int32_t>(0xFF112233), fbits(0.f),
+      static_cast<int32_t>(0x00112233), fbits(1.f),
+      kCmdSetProp, img.handle.tag, kPropImageSource, 0, fbits(220.f), fbits(165.f), fbits(1.f),
+      kCmdSetProp, img.handle.tag, kPropImageOptions, 1, 2, 0, 1, 120,
+      kCmdCommit, 42, 1, 0,
+  };
+  OutBatch out;
+  assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 3, &out) == CoreStatus::Ok);
+
+  bool sawGrad = false;
+  bool sawImgOpts = false;
+  for (size_t i = 0; i < out.ops.size(); ++i) {
+    if (i + 6 < out.ops.size() && out.ops[i] == 144 && out.ops[i + 1] == 2 && out.ops[i + 6] == static_cast<int32_t>(0xFF112233)) {
+      sawGrad = true;
+    }
+    if (i + 5 < out.ops.size() && out.ops[i] == 84 && out.ops[i + 3] == 0 && out.ops[i + 4] == 1 && out.ops[i + 5] == 120) {
+      const int32_t ckIdx = out.ops[i + 1];
+      const int32_t rkIdx = out.ops[i + 2];
+      if (ckIdx >= 0 && rkIdx >= 0 &&
+          out.strings[static_cast<size_t>(ckIdx)] == "file:abc123" &&
+          out.strings[static_cast<size_t>(rkIdx)] == "msg-row-7") {
+        sawImgOpts = true;
+      }
+    }
+  }
+  assert(sawGrad);
+  assert(sawImgOpts);
+
+  // Unset linear gradient -> next commit omits record 144.
+  const int32_t unsetCmds[] = {
+      kCmdUnsetProp, box.handle.tag, kPropLinearGradient,
+      kCmdCommit, 42, 2, 0,
+  };
+  OutBatch out2;
+  assert(core.execCommands(unsetCmds, static_cast<uint32_t>(std::size(unsetCmds)), nullptr, 0, &out2) == CoreStatus::Ok);
+  for (size_t i = 0; i < out2.ops.size(); ++i) {
+    assert(out2.ops[i] != 144);
+  }
+  assert(core.destroySurface(42) == CoreStatus::Ok);
+  std::printf("PASS  direct:native-gradient-and-image-options (record 144 + record 84 encode/unset)\n");
+}
+
+void testListAndSwipeWireAndRing() {
+  DirectEngineCore core;
+  assert(core.createSurface(43, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(43, kView);
+  auto list = core.createNode(43, kList);
+  auto row = core.createNode(43, kSwipeRow);
+  auto tray = core.createNode(43, kView);
+  auto content = core.createNode(43, kView);
+  assert(root.status == CoreStatus::Ok && list.status == CoreStatus::Ok && row.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(43, root.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(root.handle.tag, &list.handle.tag, 1) == CoreStatus::Ok);
+  assert(core.setChildren(list.handle.tag, &row.handle.tag, 1) == CoreStatus::Ok);
+  const int32_t rowKids[] = {tray.handle.tag, content.handle.tag};
+  assert(core.setChildren(row.handle.tag, rowKids, 2) == CoreStatus::Ok);
+
+  const std::string strs[] = {"conv-99", "reset-99"};
+  const int32_t cmds[] = {
+      kCmdSetProp, list.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+      kCmdSetProp, list.handle.tag, kStyleHeight, kUnitPoint, fbits(640.f),
+      kCmdSetProp, list.handle.tag, kPropListConfig, 500, fbits(72.f), 0x1A, fbits(16.f), fbits(24.f), 8, 499,
+      kCmdSetProp, row.handle.tag, kStylePositionType, 2,
+      kCmdSetProp, row.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+      kCmdSetProp, row.handle.tag, kStyleHeight, kUnitPoint, fbits(80.f),
+      kCmdSetProp, row.handle.tag, kPropListItem, 0, 499, 0,
+      kCmdSetProp, row.handle.tag, kPropSwipeConfig, 0, 1, fbits(84.f), fbits(168.f), fbits(156.f), fbits(12.f), -1, fbits(56.f), fbits(76.f), fbits(50.f), fbits(42.f), 0, 1,
+      kCmdSetProp, tray.handle.tag, kPropSwipeRole, 2,
+      kCmdCommit, 43, 1, 0,
+  };
+  OutBatch out;
+  assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2, &out) == CoreStatus::Ok);
+
+  bool sawListCfg = false, sawListItem = false, sawSwipeCfg = false, sawSwipeRole = false;
+  for (size_t i = 0; i < out.ops.size(); ++i) {
+    if (i + 7 < out.ops.size() && out.ops[i] == 87 && out.ops[i + 1] == 500 && out.ops[i + 3] == 0x1A && out.ops[i + 6] == 8 && out.ops[i + 7] == 499) {
+      sawListCfg = true;
+    }
+    if (i + 3 < out.ops.size() && out.ops[i] == 88 && out.ops[i + 1] == 0 && out.ops[i + 2] == 499 && out.ops[i + 3] >= 0 &&
+        out.strings[static_cast<size_t>(out.ops[i + 3])] == "conv-99") {
+      sawListItem = true;
+    }
+    if (i + 7 < out.ops.size() && out.ops[i] == 89 && out.ops[i + 1] == 0 && out.ops[i + 2] == 1 && out.ops[i + 7] == -1) {
+      sawSwipeCfg = true;
+    }
+    if (i + 1 < out.ops.size() && out.ops[i] == 90 && out.ops[i + 1] == 2) {
+      sawSwipeRole = true;
+    }
+  }
+  assert(sawListCfg && sawListItem && sawSwipeCfg && sawSwipeRole);
+
+  // Leaf-locked `updateListItemOffsets` updates `getBoundingClientRect` for row + descendants.
+  const int32_t offTags[] = {row.handle.tag};
+  const float offX[] = {0.f};
+  const float offY[] = {420.f};
+  core.updateListItemOffsets(offTags, offX, offY, 1u);
+  LayoutRect rr{};
+  assert(core.getBoundingClientRect(row.handle.tag, true, rr));
+  assert(std::abs(rr.y - 420.f) < 0.01f);
+  LayoutRect cr{};
+  assert(core.getBoundingClientRect(content.handle.tag, true, cr));
+  assert(std::abs(cr.y - 420.f) < 0.01f);
+
+  // DirectEventRing: SwipeEvent is discrete (never coalesced), ListRange coalesces in-place.
+  DirectEventRing ring;
+  DirectEventRecord sw1{};
+  sw1.kind = DirectEventKind::SwipeEvent;
+  sw1.tag = row.handle.tag;
+  sw1.i0 = 4; sw1.i1 = 1;
+  DirectEventRecord sw2 = sw1;
+  sw2.i0 = 7;
+  assert(ring.push(sw1) == EventPushOutcome::EmitWake);
+  assert(ring.push(sw2) == EventPushOutcome::Queued);
+
+  DirectEventRecord lr1{};
+  lr1.kind = DirectEventKind::ListRange;
+  lr1.tag = list.handle.tag;
+  lr1.i0 = 0; lr1.i1 = 20; lr1.i2 = 4; lr1.i3 = 14; lr1.i4 = 0;
+  DirectEventRecord lr2 = lr1;
+  lr2.i0 = 10; lr2.i1 = 35; lr2.i2 = 16; lr2.i3 = 26; lr2.i4 = 1;
+  assert(ring.push(lr1) == EventPushOutcome::Queued);
+  assert(ring.push(lr2) == EventPushOutcome::Coalesced);
+
+  std::vector<DirectEventRecord> drained;
+  std::vector<std::string> dStrings;
+  ring.drain(drained, dStrings);
+  assert(drained.size() == 3u);
+  assert(drained[0].kind == DirectEventKind::SwipeEvent && drained[0].i0 == 4);
+  assert(drained[1].kind == DirectEventKind::SwipeEvent && drained[1].i0 == 7);
+  assert(drained[2].kind == DirectEventKind::ListRange && drained[2].i0 == 10 && drained[2].i3 == 26 && drained[2].i4 == 1);
+
+  assert(core.destroySurface(43) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0);
+  std::printf("PASS  direct:list-and-swipe-wire-and-ring (records 87..90, live rect sync, SwipeEvent/ListRange ring)\n");
+}
+
+void testMotionAndGestureEventRing() {
+  DirectEventRing ring;
+
+  // 1. MotionFinish is discrete (never coalesced even for same motionId) and preserves FIFO seq order.
+  DirectEventRecord mf1{};
+  mf1.kind = DirectEventKind::MotionFinish;
+  mf1.tag = 7;
+  mf1.i0 = 1; mf1.i1 = 0; mf1.f[0] = 0.42f;
+  DirectEventRecord mf2 = mf1;
+  mf2.i0 = 2; mf2.i1 = 1; mf2.f[0] = 1.0f;
+  assert(ring.push(mf1) == EventPushOutcome::EmitWake);
+  assert(ring.push(mf2) == EventPushOutcome::Queued);
+
+  // 2. GestureEvent acts as a causal barrier; GestureUpdate coalesces per (tag, gestureId) between barriers.
+  const int32_t tag = 0x40020100;
+  DirectEventRecord gAct{};
+  gAct.kind = DirectEventKind::GestureEvent;
+  gAct.tag = tag; gAct.i0 = 11; gAct.i1 = 1; // PHASE_ACTIVE
+  assert(ring.push(gAct) == EventPushOutcome::Queued);
+
+  DirectEventRecord gUpd1{};
+  gUpd1.kind = DirectEventKind::GestureUpdate;
+  gUpd1.tag = tag; gUpd1.i0 = 11; gUpd1.i1 = 2; gUpd1.f[0] = 12.f;
+  DirectEventRecord gUpdOther{};
+  gUpdOther.kind = DirectEventKind::GestureUpdate;
+  gUpdOther.tag = tag; gUpdOther.i0 = 12; gUpdOther.i1 = 2; gUpdOther.f[0] = 99.f;
+  DirectEventRecord gUpd2 = gUpd1;
+  gUpd2.f[0] = 48.f;
+  assert(ring.push(gUpd1) == EventPushOutcome::Queued);
+  assert(ring.push(gUpdOther) == EventPushOutcome::Queued);
+  assert(ring.push(gUpd2) == EventPushOutcome::Coalesced);
+
+  DirectEventRecord gEnd = gAct;
+  gEnd.i1 = 3; gEnd.f[0] = 52.f; // PHASE_END
+  assert(ring.push(gEnd) == EventPushOutcome::Queued);
+
+  // A GestureUpdate AFTER PHASE_END must NOT coalesce back across the GestureEvent barrier!
+  DirectEventRecord gUpdAfter = gUpd1;
+  gUpdAfter.f[0] = 5.f;
+  assert(ring.push(gUpdAfter) == EventPushOutcome::Queued);
+
+  std::vector<DirectEventRecord> drained;
+  std::vector<std::string> dStrings;
+  ring.drain(drained, dStrings);
+  assert(drained.size() == 7u);
+  assert(drained[0].kind == DirectEventKind::MotionFinish && drained[0].i0 == 1 && drained[0].i1 == 0);
+  assert(drained[1].kind == DirectEventKind::MotionFinish && drained[1].i0 == 2 && drained[1].i1 == 1);
+  assert(drained[2].kind == DirectEventKind::GestureEvent && drained[2].i1 == 1);
+  assert(drained[3].kind == DirectEventKind::GestureUpdate && drained[3].i0 == 11 && drained[3].f[0] == 48.f);
+  assert(drained[4].kind == DirectEventKind::GestureUpdate && drained[4].i0 == 12 && drained[4].f[0] == 99.f);
+  assert(drained[5].kind == DirectEventKind::GestureEvent && drained[5].i1 == 3);
+  assert(drained[6].kind == DirectEventKind::GestureUpdate && drained[6].i0 == 11 && drained[6].f[0] == 5.f);
+  std::printf("PASS  direct:motion-and-gesture-event-ring (discrete MotionFinish, barrier-safe GestureUpdate coalesce)\n");
 }
 
 }  // namespace
@@ -1565,7 +1828,10 @@ int main(int argc, char **argv) {
   testNodeRtlDirectionResolution();
   testAnimatedTransformRectSync();
   testDestroySurfaceDetachesRoot();
-  testScrollCoalescerDstAndMutant();
+  testDirectEventRingDstAndMutants();
+  testNativeGradientAndImageOptionsWire();
+  testListAndSwipeWireAndRing();
+  testMotionAndGestureEventRing();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

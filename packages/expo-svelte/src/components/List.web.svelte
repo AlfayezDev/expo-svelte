@@ -71,6 +71,7 @@
     overscan?: number;
     initialNumToRender?: number;
     initialScrollIndex?: number;
+    alignToEnd?: boolean;
     horizontal?: boolean;
     onEndReached?: () => void;
     onEndReachedThreshold?: number;

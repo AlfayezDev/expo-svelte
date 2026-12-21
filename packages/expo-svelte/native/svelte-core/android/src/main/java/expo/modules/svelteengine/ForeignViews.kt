@@ -40,11 +40,8 @@ class ForeignViews : UIManagerListener {
   // Set on the thread that installs the engine, read on the main thread.
   @Volatile private var fabric: FabricUIManager? = null
 
-  /** Explicit Direct-slot to Fabric-island binding (`slotTag != foreignRootTag` by construction). */
-  data class SlotBinding(val slotTag: Int, val foreignSurfaceId: Int, val foreignRootTag: Int)
-
-  /** Direct Engine slot bindings keyed by Direct `slotTag` (`[0x40020000..0x5FFFFFFE]`), thread-safe across JS & Main. */
-  private val slotBindings = ConcurrentHashMap<Int, SlotBinding>(8)
+  /** Direct Engine slotTag -> Fabric foreign island root tag (`slotTag != foreignRootTag`), thread-safe across JS & Main. */
+  private val slotBindings = ConcurrentHashMap<Int, Int>(8)
 
   /** Direct Engine slots about to be unmounted on Fabric: released back to their holder before `willMountItems` runs. */
   private val pendingReleases = ConcurrentLinkedQueue<Int>()
@@ -82,8 +79,8 @@ class ForeignViews : UIManagerListener {
   }
 
   /** Associates a Direct Engine `EngineSlot` tag with its disjoint Fabric foreign island root tag. Thread-safe. */
-  fun bindSlot(slotTag: Int, foreignSurfaceId: Int, foreignRootTag: Int) {
-    slotBindings[slotTag] = SlotBinding(slotTag, foreignSurfaceId, foreignRootTag)
+  fun bindSlot(slotTag: Int, foreignRootTag: Int) {
+    slotBindings[slotTag] = foreignRootTag
   }
 
   /** Attempts immediate adoption on the main thread when `bindSlot` arrives after `created(slotTag, frame)`. */
@@ -102,13 +99,7 @@ class ForeignViews : UIManagerListener {
     pendingReleases.add(slotTag)
   }
 
-  fun unbindSlot(slotTag: Int) {
-    slotBindings.remove(slotTag)
-  }
-
-  fun foreignRootForSlot(slotTag: Int): Int = slotBindings[slotTag]?.foreignRootTag ?: slotTag
-
-  fun slotBindingCount(): Int = slotBindings.size
+  fun foreignRootForSlot(slotTag: Int): Int = slotBindings[slotTag] ?: slotTag
 
   private fun recordDropped(foreignTag: Int) {
     if (foreignTag == 0) return
@@ -119,9 +110,9 @@ class ForeignViews : UIManagerListener {
   private fun drainPendingReleases() {
     while (true) {
       val slotTag = pendingReleases.poll() ?: break
-      val binding = slotBindings.remove(slotTag)
+      val foreignRootTag = slotBindings.remove(slotTag)
       val frame = live.get(slotTag)
-      if (binding != null) recordDropped(binding.foreignRootTag)
+      if (foreignRootTag != null) recordDropped(foreignRootTag)
       if (frame != null) {
         waiting.remove(frame)
         frame.releaseToOriginalParent()
@@ -145,9 +136,9 @@ class ForeignViews : UIManagerListener {
 
   /** The engine deleted the frame of foreign node [tag]; React Native deletes (and drops) the view on its own. */
   fun dropped(tag: Int, frame: EngineForeign) {
-    val binding = slotBindings.remove(tag)
-    if (binding != null) {
-      recordDropped(binding.foreignRootTag)
+    val foreignRootTag = slotBindings.remove(tag)
+    if (foreignRootTag != null) {
+      recordDropped(foreignRootTag)
       frame.releaseToOriginalParent()
     } else {
       recordDropped(tag)
@@ -158,7 +149,7 @@ class ForeignViews : UIManagerListener {
     waiting.remove(frame)
   }
 
-  /** The view React Native created for [tag] (resolving explicit Direct `SlotBinding` when present), or null while it has not. */
+  /** The view React Native created for [tag] (resolving explicit Direct slot binding when present), or null while it has not. */
   private fun resolve(tag: Int): View? = fabric?.resolveView(foreignRootForSlot(tag))
 
   /** The view React Native made for foreign node [tag] or for a node inside a foreign view, for the lab's readback ([Inspect]); null for an engine node. */

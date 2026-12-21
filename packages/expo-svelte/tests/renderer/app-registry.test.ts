@@ -16,7 +16,7 @@ afterEach(() => globals.restore());
 
 /** The registry module bundled with React Native's two headless-task modules stubbed: `globalThis.__support` records what native code is told. */
 const registry = (): Promise<any> => load({
-  entry: `export * from ${JSON.stringify(src("fabric/app-registry.ts"))};`,
+  entry: `export * from ${JSON.stringify(src("runtime/app-registry.ts"))};`,
   stubs: {
     "react-native/Libraries/ReactNative/NativeHeadlessJsTaskSupport": `const s = globalThis.__support; export default s && { notifyTaskFinished: (id) => { s.finished.push(id); }, notifyTaskRetry: async (id) => { s.retried.push(id); return s.retryPosted; } };`,
     // React Native's class, as the test defines it (a task throws one to ask for a retry).

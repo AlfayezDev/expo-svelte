@@ -18,7 +18,7 @@ export const DEFAULT_VIEWPORT_HOLD_TIMEOUT_MS = 48;
 
 /**
  * Updates the native ScrollView viewport-hold committed range (`minDp`/`maxDp`, `-1` for unbounded)
- * in strict causal order behind the Fabric mount commit. No-op when the native module is absent.
+ * in strict causal order behind the mount commit. No-op when the native module is absent.
  */
 export function setNativeViewportHold(
   tag: number,

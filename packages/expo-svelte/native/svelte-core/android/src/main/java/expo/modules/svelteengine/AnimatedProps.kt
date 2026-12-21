@@ -283,6 +283,14 @@ object AnimatedProps {
     st.borderColor = color
   }
 
+  internal fun writeBorderWidths(view: View, st: expo.modules.svelteengine.views.NodeState, l: Float, t: Float, r: Float, b: Float) {
+    val w = st.border
+    if (w[0] == l && w[1] == t && w[2] == r && w[3] == b) return
+    st.engineBox?.let { return BoxStyle.setEngineBorderWidths(view, it, st, l, t, r, b) }
+    if (st.boxStyle) return BoxStyle.setBorderWidths(view, st, l, t, r, b)
+    w[0] = l; w[1] = t; w[2] = r; w[3] = b
+  }
+
   private fun setRadius(view: View, st: expo.modules.svelteengine.views.NodeState, px: Float) = writeRadii(view, st, px, px, px, px)
 
   /** Corner radii in px, in the order of prop record 3: top-left, top-right, bottom-right, bottom-left. */

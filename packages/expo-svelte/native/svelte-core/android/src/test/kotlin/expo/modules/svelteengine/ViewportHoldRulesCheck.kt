@@ -51,7 +51,7 @@ private fun unitChecks() {
   equal("still clamped at +16 ms", hit2.offsetPx, 1200)
   check("second clamped step within timeout", hit2.clamped && !hit2.timedOut)
 
-  // New Fabric commit bumps generation=3 -> opens to 2400 -> immediately releases!
+  // New commit bumps generation=3 -> opens to 2400 -> immediately releases.
   check("stale generation=1 rejected", !ViewportHoldRules.updateRange(st, 0, 500, 1, 48L))
   equal("stale gen did not alter maxOffsetPx", st.maxOffsetPx, 1200)
   check("fresh generation=3 updates max to 2400", ViewportHoldRules.updateRange(st, 400, 2400, 3, 48L))
@@ -62,7 +62,7 @@ private fun unitChecks() {
   // Stall with non-widening commits must NOT reset the 48 ms fail-safe timer (catches chatty-JS starvation).
   val stall0 = ViewportHoldRules.evaluateStep(st, 2900, 200L)
   check("stall starts clamp", stall0.clamped && stall0.offsetPx == 2400)
-  ViewportHoldRules.updateRange(st, 400, 2400, 4, 48L) // same max=2400 -> timer must keep ticking!
+  ViewportHoldRules.updateRange(st, 400, 2400, 4, 48L) // same max=2400 -> timer must keep ticking
   val stallRelease = ViewportHoldRules.evaluateStep(st, 3100, 248L)
   check("stall releases after timeoutMs even after non-widening commit", !stallRelease.clamped && stallRelease.timedOut && stallRelease.offsetPx == 3100)
   check("fail-safe disarms hold until next commit", !st.active)
@@ -93,9 +93,32 @@ private fun unitChecks() {
   check("throttle=16 allows 60 Hz frame (16 ms)", !ViewportHoldRules.shouldThrottleScroll(16f, 1016L, 1000L))
   check("throttle=50 throttles at 49 ms", ViewportHoldRules.shouldThrottleScroll(50f, 1049L, 1000L))
   check("throttle=50 emits at 50 ms", !ViewportHoldRules.shouldThrottleScroll(50f, 1050L, 1000L))
-  // Mutation pin: proves the historical inverted bug (`throttleMs >= max(17L, elapsed)`) fails on 16 ms / 11 ms.
-  val buggyInvertedWouldThrottle = 16f >= kotlin.math.max(17L, 1011L - 1000L)
-  check("mutation pin: old inverted formula failed to throttle 16 ms at 90 Hz", !buggyInvertedWouldThrottle && ViewportHoldRules.shouldThrottleScroll(16f, 1011L, 1000L))
+
+  // Post-hold OverScroller drift cap: prevents single-frame 65%+ teleport when ViewportHold releases/times out.
+  equal("capPostHoldStep passes small forward step untouched", ViewportHoldRules.capPostHoldStep(120, 2100), 120)
+  equal("capPostHoldStep passes small backward step untouched", ViewportHoldRules.capPostHoldStep(-120, 2100), -120)
+  equal("capPostHoldStep bounds 1500 px forward drift to viewport/4", ViewportHoldRules.capPostHoldStep(1500, 2100), 525)
+  equal("capPostHoldStep bounds -1500 px backward drift to -viewport/4", ViewportHoldRules.capPostHoldStep(-1500, 2100), -525)
+  equal("capPostHoldStep passes through when viewport <= 0", ViewportHoldRules.capPostHoldStep(1500, 0), 1500)
+
+  // Signed OverScroller velocity recovery from unsigned currVelocity + [start -> final] vector.
+  equal("signedScrollerVelocity forward", ViewportHoldRules.signedScrollerVelocity(4200.4f, 100, 9000), 4200)
+  equal("signedScrollerVelocity backward", ViewportHoldRules.signedScrollerVelocity(4200.6f, 9000, 100), -4201)
+  equal("signedScrollerVelocity stationary returns 0", ViewportHoldRules.signedScrollerVelocity(4200f, 500, 500), 0)
+  equal("signedScrollerVelocity NaN returns 0", ViewportHoldRules.signedScrollerVelocity(Float.NaN, 0, 1000), 0)
+
+  // Atomic prepend shiftBounds preserves UNBOUNDED sentinels and shifts finite bounds.
+  val shifted = ViewportHoldState()
+  ViewportHoldRules.updateRange(shifted, ViewportHoldState.UNBOUNDED_MIN, 2400, 1, 48L)
+  ViewportHoldRules.evaluateStep(shifted, 2900, 500L) // arm hold timer
+  ViewportHoldRules.shiftBounds(shifted, 12000)
+  equal("shiftBounds keeps UNBOUNDED_MIN sentinel", shifted.minOffsetPx, ViewportHoldState.UNBOUNDED_MIN)
+  equal("shiftBounds shifts finite maxOffsetPx by +12000", shifted.maxOffsetPx, 14400)
+  equal("shiftBounds clears in-progress hold timer", shifted.holdStartedAtMs, ViewportHoldState.UNSET_MS)
+  ViewportHoldRules.updateRange(shifted, 400, ViewportHoldState.UNBOUNDED_MAX, 2, 48L)
+  ViewportHoldRules.shiftBounds(shifted, 3000)
+  equal("shiftBounds shifts finite minOffsetPx by +3000", shifted.minOffsetPx, 3400)
+  equal("shiftBounds keeps UNBOUNDED_MAX sentinel", shifted.maxOffsetPx, ViewportHoldState.UNBOUNDED_MAX)
 }
 
 private fun dstNeverDeadlocks() {
@@ -132,7 +155,7 @@ private fun dstNeverDeadlocks() {
       lastClampedOffset = Int.MIN_VALUE
     }
   }
-  // Never stays frozen at the same boundary for >= timeoutMs (48 ms) — strict zero-deadlock invariant.
+  // Never stays frozen at the same boundary for >= timeoutMs (48 ms).
   check("DST: max stalled-at-boundary duration ($maxStalledMs ms) < 48 ms (zero deadlock)", maxStalledMs < 48L)
 
   // Post-timeout monotonicity: when currentPx is already past a stale boundary (e.g. after fail-safe release
@@ -146,22 +169,44 @@ private fun dstNeverDeadlocks() {
   // ViewPool reuse: reset() zeroes generation so a new <List> starting at generation=1 is accepted.
   mono.reset()
   check("reset() zeroes generation for ViewPool reuse", ViewportHoldRules.updateRange(mono, 0, 800, generation = 1, timeoutMs = 48L) && mono.active)
+
+  // Adversarial post-hold OverScroller drift invariant: across 1,000 random viewport sizes & drift spikes,
+  // post-hold release NEVER teleports > viewport / 4 in one frame and always preserves travel sign.
+  val driftRng = Random(0xA16_D21F7L)
+  for (i in 0 until 1000) {
+    val vp = 600 + driftRng.nextInt(2400)
+    val raw = (driftRng.nextInt(8000) + 1) * (if (driftRng.nextBoolean()) 1 else -1)
+    val capped = ViewportHoldRules.capPostHoldStep(raw, vp)
+    check("DST post-hold step $i bounded <= vp/4", kotlin.math.abs(capped) <= kotlin.math.max(1, vp / 4))
+    check("DST post-hold step $i preserves sign", (raw > 0 && capped > 0) || (raw < 0 && capped < 0))
+  }
 }
 
 private fun wiringChecks(dir: String) {
   val scroll = File("$dir/views/EngineScroll.kt").readText().replace(Regex("\\s+"), " ")
   val mm = File("$dir/MountingManager.kt").readText().replace(Regex("\\s+"), " ")
   val mod = File("$dir/SvelteEngineModule.kt").readText().replace(Regex("\\s+"), " ")
-  check("EngineScroll intercepts vertical overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollY + dy, scrollY)"))
-  check("EngineHScroll intercepts horizontal overScrollBy with currentPx", scroll.contains("bridge.clampAxisOffset(scrollX + dx, scrollX)"))
+  val cmd = File("$dir/Commands.kt").readText().replace(Regex("\\s+"), " ")
+  check("EngineScroll intercepts vertical overScrollBy with filterAxisDelta", scroll.contains("bridge.filterAxisDelta(dy, scrollY, isTouchEvent)"))
+  check("EngineHScroll intercepts horizontal overScrollBy with filterAxisDelta", scroll.contains("bridge.filterAxisDelta(dx, scrollX, isTouchEvent)"))
   check("EngineScroll finishes overscroll step after super.overScrollBy", scroll.contains("bridge.finishOverScrollStep()"))
+  check("ScrollBridge caps post-hold OverScroller drift and re-seeds scroller", scroll.contains("ViewportHoldRules.capPostHoldStep(deltaPx, viewport())") && scroll.contains("pendingReseedScroller"))
   check("ScrollBridge uses ViewportHoldRules.shouldThrottleScroll", scroll.contains("ViewportHoldRules.shouldThrottleScroll(throttleMs, now, lastScrollDispatch)"))
   check("ScrollBridge flushes throttled final offset before end events", scroll.contains("flushThrottledScroll()"))
   check("EngineScroll/HScroll implement full RNGH ScrollViewHook parity", scroll.split("override fun shouldClearChildTouchTargets() = true").size - 1 == 2 && scroll.split("override fun shouldStopNestedScroll() = true").size - 1 == 2)
+  check("EngineScroll/HScroll sync Frames.layoutContent before clamping scrollTo/adjustScrollOffset/scrollToEnd", scroll.split("Frames.layoutContent(this)").size - 1 >= 8)
+  check("EngineScroll/HScroll implement momentum-preserving adjustScrollOffsetPx with forced coalescer sync", scroll.split("override fun adjustScrollOffsetPx(dx: Int, dy: Int)").size - 1 == 2 && scroll.contains("bridge.beginAtomicOffsetShift(dx, dy)") && scroll.split("bridge.emit(0, forceScroll = true)").size - 1 >= 2)
+  check("Commands dispatches adjustScrollOffset", cmd.contains("\"adjustScrollOffset\" -> (view as? EngineScrollable)?.adjustScrollOffsetPx("))
   check("EngineScroll clears hold on programmatic scrollToPx", scroll.contains("bridge.clearViewportHold()"))
   check("ScrollBridge resets viewportHold generation on resetForReuse", scroll.substringAfter("fun resetForReuse()").substringBefore("fun beginProgrammatic").contains("viewportHold.reset()"))
-  check("MountingManager queues ViewportHold in TransactionOrder", mm.contains("Transaction.ViewportHold") && mm.contains("fun submitViewportHold("))
+  check("MountingManager queues ViewportHold and Command in TransactionOrder", mm.contains("Transaction.ViewportHold") && mm.contains("fun submitViewportHold(") && mm.contains("Transaction.Command") && mm.contains("fun submitCommand("))
+  check("SvelteEngineModule routes dispatchCommand through TransactionOrder", mod.contains("manager.submitCommand(tag, name, args)"))
   check("SvelteEngineModule exposes setViewportHold and clearViewportHold", mod.contains("Function(\"setViewportHold\")") && mod.contains("Function(\"clearViewportHold\")"))
+  // Zero-JSON Direct Engine event pipeline pins: no folly/json or toJson in DirectEngineJsi, and surfaceConfig routes via JNI.
+  val jsiCpp = File("$dir/../../../../cpp/DirectEngineJsi.cpp").readText()
+  check("DirectEngineJsi has zero folly/json.h or folly::toJson on Direct event path", !jsiCpp.contains("folly/json.h") && !jsiCpp.contains("folly::toJson") && jsiCpp.contains("drainEvents"))
+  check("MountingManager routes surfaceConfig via dispatchSurfaceConfig with zero JSON formatting", !mm.contains("\\\"widthDp\\\"") && mm.contains("dispatchSurfaceConfig(") && mm.contains("fun onDirectWake()"))
+  check("SvelteEngineModule wires single coalesced directWake event", mod.contains("\"directWake\"") && mod.contains("manager.onDirectWake"))
 }
 
 fun main(args: Array<String>) {

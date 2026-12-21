@@ -10,9 +10,51 @@
     SvgElement: Component<any>;
   };
 
-  let cachedSvg: SvgFallbackMods | undefined;
-  function loadSvgFallback(): SvgFallbackMods {
-    if (cachedSvg) return cachedSvg;
+  let cachedSvg: SvgFallbackMods | null | undefined;
+  let checkedNativeSvg: boolean | undefined;
+
+  function hasNativeSvgViewManager(): boolean {
+    if (checkedNativeSvg !== undefined) return checkedNativeSvg;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const platformMod = require("react-native/Libraries/Utilities/Platform") as {
+        default?: { OS?: string };
+        OS?: string;
+      };
+      const os = platformMod.default?.OS ?? platformMod.OS;
+      const viewName = os === "android" ? "RNSVGSvgViewAndroid" : "RNSVGSvgView";
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const uiMod = require("react-native/Libraries/ReactNative/UIManager") as {
+        default?: {
+          hasViewManagerConfig?: (name: string) => boolean;
+          getViewManagerConfig?: (name: string) => unknown;
+        };
+        hasViewManagerConfig?: (name: string) => boolean;
+        getViewManagerConfig?: (name: string) => unknown;
+      };
+      const ui = uiMod.default ?? uiMod;
+      if (ui && typeof ui.hasViewManagerConfig === "function") {
+        checkedNativeSvg = Boolean(ui.hasViewManagerConfig(viewName));
+        return checkedNativeSvg;
+      }
+      if (ui && typeof ui.getViewManagerConfig === "function") {
+        checkedNativeSvg = ui.getViewManagerConfig(viewName) != null;
+        return checkedNativeSvg;
+      }
+    } catch {
+      // Non-RN test harnesses without `UIManager` keep SVG fallback enabled.
+    }
+    checkedNativeSvg = true;
+    return true;
+  }
+
+  function loadSvgFallback(): SvgFallbackMods | null {
+    if (cachedSvg !== undefined) return cachedSvg;
+    if (!hasNativeSvgViewManager()) {
+      // Slim `fabric: false` builds omit `react-native-svg`; stay on the rasterized `<native-image>` instead of crashing.
+      cachedSvg = null;
+      return null;
+    }
     // Lazy synchronous load: apps whose icons all take the `<native-image tintColor>` fast path never initialize `react-native-svg`.
     // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any
     const svgMod = require("./svg/Svg.svelte") as { default: Component<any> } | Component<any>;

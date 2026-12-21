@@ -141,7 +141,6 @@ register("AppRegistry", AppRegistry);
 globals.RN$AppRegistry = AppRegistry;
 // `AppRegistryBinding::stopSurface` (surface teardown, host reload) calls this global; React Native installs it from its renderer shim.
 globals.RN$stopSurface = (rootTag: number) => {
-  const g = globalThis as { __svelteSurfaceStop?: (rootTag: number) => void; __svelteFabricStop?: (rootTag: number) => void };
-  (g.__svelteSurfaceStop ?? g.__svelteFabricStop)?.(rootTag);
+  (globalThis as { __svelteFabricStop?: (rootTag: number) => void }).__svelteFabricStop?.(rootTag);
 };
 mark("init");

@@ -313,6 +313,37 @@ int main(int argc, char **argv) {
         "filters=3 [0:4 3:1 9:0,2,3.5,#40000000]");
   }
 
+  // Native linear gradient (record 144): <2 stops omitted; >=2 stops encoded with normalized (x0,y0,x1,y1) + (color,pos) pairs.
+  {
+    LinearGradient emptyG{};
+    Out eOut;
+    encodeLinearGradient(eOut, emptyG);
+    run("gradient-empty", eOut, {0}, "");
+
+    LinearGradient oneStop{};
+    oneStop.count = 1;
+    oneStop.stops[0] = {static_cast<int32_t>(0xFFFF0000), 0.f};
+    Out oOut;
+    encodeLinearGradient(oOut, oneStop);
+    run("gradient-one-stop", oOut, {0}, "");
+
+    LinearGradient fade{};
+    fade.x0 = 0.5f; fade.y0 = 0.f; fade.x1 = 0.5f; fade.y1 = 1.f;
+    fade.count = 3;
+    fade.stops[0] = {static_cast<int32_t>(0xF5ECE8E0), 0.f};
+    fade.stops[1] = {static_cast<int32_t>(0x80ECE8E0), 0.5f};
+    fade.stops[2] = {static_cast<int32_t>(0x00ECE8E0), 1.f};
+    Out gOut;
+    encodeLinearGradient(gOut, fade);
+    run("gradient-fade", gOut,
+        {1, 144, 3,
+         bits(0.5f), bits(0.f), bits(0.5f), bits(1.f),
+         static_cast<int32_t>(0xF5ECE8E0), bits(0.f),
+         static_cast<int32_t>(0x80ECE8E0), bits(0.5f),
+         static_cast<int32_t>(0x00ECE8E0), bits(1.f)},
+        "gradient=3 (0.5,0->0.5,1) [#f5ece8e0@0 #80ece8e0@0.5 #00ece8e0@1]");
+  }
+
   fixture.close();
   if (failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);

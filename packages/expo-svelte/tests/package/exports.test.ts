@@ -78,14 +78,20 @@ describe("the main entry exports the animation, the gestures, the SVG components
     expect(readFileSync(src("svg.ts"), "utf8")).toContain('export { default as SvgMarker } from "./components/svg/Marker.svelte";');
   });
 
-  test("the main entry exports no name that `/foreign` exports for another component (BlurView, which both export, is one component)", () => {
+  test("the main entry exports no name that `/foreign` exports for another component (BlurView and image-cache helpers, which both export, are identical implementations)", () => {
     const foreign = exportsOf(src("foreign.ts"));
-    const shared = (a: Names, b: Names) => [...a.values].filter((name) => b.values.has(name));
-    expect(shared(main, foreign)).toEqual(["BlurView"]);
-    const line = 'export { default as BlurView } from "./components/BlurView.svelte";';
-    expect([readFileSync(src("index.ts"), "utf8").includes(line), readFileSync(src("foreign.ts"), "utf8").includes(line)]).toEqual([true, true]);
-    // The types too: a type of the same name from two entries is as confusing as a component.
-    expect([...main.types].filter((name) => foreign.types.has(name))).toEqual([]);
+    const shared = (a: Names, b: Names) => [...a.values].filter((name) => b.values.has(name)).sort();
+    expect(shared(main, foreign)).toEqual(["BlurView", "clearImageDiskCache", "clearImageMemoryCache", "prefetchImage"]);
+    const blurLine = 'export { default as BlurView } from "./components/BlurView.svelte";';
+    expect([readFileSync(src("index.ts"), "utf8").includes(blurLine), readFileSync(src("foreign.ts"), "utf8").includes(blurLine)]).toEqual([true, true]);
+    const cacheLine = 'export { clearImageDiskCache, clearImageMemoryCache, prefetchImage } from "./image-cache.ts";';
+    expect([readFileSync(src("index.ts"), "utf8").includes("prefetchImage"), readFileSync(src("foreign.ts"), "utf8").includes(cacheLine)]).toEqual([true, true]);
+    // The types too: the only shared type name is `ImageSource`, unified onto `NativeImageSource` in `image-cache.ts`.
+    expect([...main.types].filter((name) => foreign.types.has(name))).toEqual(["ImageSource"]);
+    expect([
+      readFileSync(src("index.ts"), "utf8").includes("type NativeImageSource as ImageSource"),
+      readFileSync(src("fabric/foreign-image.ts"), "utf8").includes("export type ImageSource = NativeImageSource;"),
+    ]).toEqual([true, true]);
   });
 
   test("no name is exported twice with two meanings: the groups share nothing, but the two worklets exports the gestures entry takes from the animation module", () => {

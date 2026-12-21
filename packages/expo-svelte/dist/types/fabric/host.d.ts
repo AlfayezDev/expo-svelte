@@ -1,14 +1,8 @@
 import type { Adoption } from "../hmr-state.js";
 import { type Component } from "./deps-svelte.js";
+import { mayAnimate, plainStyle } from "../runtime/animation-keys.js";
 import { type HostResizeListener, type HostResizeRect } from "../resize-observer.js";
-/** A style whose values are all numbers, strings and booleans: none can be a shared value, and no key is an animation or transition. */
-export declare function plainStyle(style: unknown): boolean;
-/**
- * Once the animation layer is loaded: whether a node that has never been through it can need it (`animationProps` returns the attributes
- * as they are for any other node, and building one costs a pass over them): the attributes it reads, a CSS key beside the style or in it,
- * or a style value that could be a shared value.
- */
-export declare function mayAnimate(attributes: Record<string, unknown>): boolean;
+export { mayAnimate, plainStyle };
 /**
  * How many nodes a commit has to attach to the animation layer for the first time for the engine to be told (`animatedBatch`). Registering a node costs
  * the UI runtime about 0.8 ms on the A16's coldest core (0.6 for the animation the app starts on its shared value, 0.17 for the descriptor and the mapper),

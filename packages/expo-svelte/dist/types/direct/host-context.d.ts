@@ -55,7 +55,6 @@ export interface DirectEngineTransport {
     releaseMounts?(): void;
     dispatchCommand?(tag: number, name: string, args: readonly unknown[]): void;
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
-    setInteractiveState?(tag: number, active: boolean, focus: boolean, focusActive: boolean, disabled: boolean): void;
     onFirstCommit?(surfaceId: number): void;
 }
 export interface DirectResolvedAsset {
@@ -95,7 +94,7 @@ export interface AllocatedHandle {
 /**
  * Lockstep Generational SoA `SlotAllocator` mirroring `native/svelte-core/core/NodeArena.h`.
  * Uses a FIFO ring buffer so deleted slots wait for Kotlin `reclaimSlots` confirmation and sit at the
- * tail of the free queue, maximizing reuse distance and making ABA hazards mathematically impossible.
+ * tail of the free queue, maximizing reuse distance and preventing stale-handle ABA collisions.
  */
 export declare class SlotAllocator {
     private cap;
@@ -110,7 +109,6 @@ export declare class SlotAllocator {
     private activeCount;
     private pendingReclaimCount;
     constructor(initialCapacity?: number);
-    get capacity(): number;
     get activeSlots(): number;
     get pendingReclaimSlots(): number;
     private grow;
@@ -120,7 +118,6 @@ export declare class SlotAllocator {
     release(slot: number, immediateReclaim: boolean): void;
     reclaimSlot(slot: number): void;
     reclaimSlots(slots: readonly number[]): void;
-    isTagLive(tag: number): boolean;
     assertInvariants(): void;
 }
 export declare function createHostContext(deps: {
@@ -128,6 +125,8 @@ export declare function createHostContext(deps: {
     scheduler?: DirectScheduler;
     transport: DirectEngineTransport;
     foreignAdapter?: ForeignSlotAdapter | null;
+    resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
     onError?: (error: unknown) => void;
+    hooks?: DirectHostHooks;
     initialSlotCapacity?: number;
 }): DirectHostContext;

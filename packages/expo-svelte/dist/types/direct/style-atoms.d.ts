@@ -1,15 +1,11 @@
 /**
- * Two-Tier Lossless Binary CSS Atoms & Diff Encoder (`src/direct/style-atoms.ts`).
+ * Two-tier lossless binary CSS atoms and diff encoder:
+ *   - Tier 1 (`StyleAtomPool`): pre-bakes static merged styles into immutable binary
+ *     `(StylePropId, payload...)` slices + 32-bit `AtomMetaFlag` + side-metadata + lazy `decodeAtom()`.
+ *   - Tier 2 (`encodeStyleDiff`): emits `CMD_APPLY_ATOM` plus typed `CMD_SET_PROP` overrides
+ *     and explicit `CMD_UNSET_PROP` (distinct from `0`, so `undefined` resets to defaults / `YGUndefined`).
  *
- * Solves all 12 Red Team 2 CSS edge cases cleanly:
- *   - Tier 1 (`StyleAtomPool`): pre-bakes whole static merged style objects into immutable binary
- *     `(StylePropId, payload...)` slices + 32-bit `AtomMetaFlag` + side-metadata (`gridCols`,
- *     `gridColSpan`, `clampLines`, `clampMode`) + `(scheme, dir)` 4-slot lookup + lazy `decodeAtom()`.
- *   - Tier 2 (`encodeStyleDiff`): emits `CMD_APPLY_ATOM` (when applicable) plus typed `CMD_SET_PROP`
- *     overrides AND explicit `CMD_UNSET_PROP` (strictly distinct from `0`, so `opacity: undefined`,
- *     `width: undefined`, `shadow-none`, etc. reset to exact defaults / `YGUndefined`).
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
 import type { CommandWriter } from "./command-wire.js";
 import type { DirectAtomPoolPayload } from "./host-context.js";
@@ -30,13 +26,6 @@ export interface BakedAtom {
 export type VariantAtomTuple = readonly [lightLtr: number, darkLtr: number, lightRtl: number, darkRtl: number];
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
 export declare function flattenStyle(input: unknown, out?: Record<string, unknown>): Record<string, unknown>;
-/** Computes the 32-bit `AtomMetaFlag` word and side-metadata for a flattened style object. */
-export declare function analyzeStyleMeta(style: StyleObject): {
-    metaFlags: number;
-    sideMeta: AtomSideMeta;
-};
-/** Emits an explicit `CMD_UNSET_PROP` when a previously-set style property disappears (`undefined` or `null`). */
-export declare function emitStyleUnset(w: CommandWriter, tag: number, key: string): void;
 /**
  * Tier-1 Pre-Baked Style Atom Pool (`StyleAtomPool`).
  *
@@ -49,7 +38,6 @@ export declare class DirectStyleAtomPool {
     private offsets;
     private lengths;
     private metaFlags;
-    private strings;
     private atoms;
     private frozenStyles;
     get size(): number;

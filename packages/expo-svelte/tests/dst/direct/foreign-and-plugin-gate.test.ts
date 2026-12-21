@@ -1,10 +1,8 @@
 /**
- * Phase 4 Hard Exit Gate (`foreign-and-plugin-gate.test.ts` — `SC4` & `fabric: false` Gate):
- *   - SC4 Topologies T1–T4: pure Svelte (0 Fabric), Foreign leaf (intrinsic measure, zero double-transform,
+ * ForeignSlotAdapter and `fabric: false` plugin gate:
+ *   - Topologies T1-T4: pure Svelte (0 Fabric), Foreign leaf (intrinsic measure, no double-transform,
  *     passive touch forwarding, live `expoViewHandle.nativeTag` getter, disjoint Fabric tags),
  *     T3/T4 cohesive `F_FOREIGN` subtree islands with 0 `registryLeaks`.
- *   - Zero Null-`ShadowNodeWrapper` Reanimated contract (direct paint bridge, Fabric auto-promotion,
- *     fail-loud slim-mode diagnostic).
  *   - Opt-in `fabric: false` Android plugin gate (`linkVendored`, `splitLinks`, `applyHeadlessSettings`,
  *     and `createNativeTransformPlugins` worklets pass gating).
  */
@@ -26,18 +24,17 @@ import {
 } from '../../../src/direct/index.ts';
 import {
 	FabricForeignSlotAdapter,
-	classifyAnimatedStyleKeys,
-	dispatchDirectAnimatedStyle,
 	foreignTouchPassesToParent,
-	resolveReanimatedRoute,
 	sanitizeForeignInnerProps,
 	type FabricIslandDriver,
 } from '../../../src/fabric-bridge/index.ts';
 import { expoViewHandle } from '../../../src/fabric/foreign-expo-view.ts';
+import type { HostHandle } from '../../../src/fabric/host.ts';
 import { fabricBridgePackages, linkVendored } from '../../../src/vendored.ts';
 import { splitLinks } from '../../../src/autolinking.ts';
 import { applyHeadlessSettings } from '../../../src/expo.ts';
 import { createNativeTransformPlugins } from '../../../src/vite-native/transform.ts';
+import { createNativeResolvePlugin } from '../../../src/vite-native/resolve.ts';
 import { resolveNativeOptions } from '../../../src/vite-native/options.ts';
 
 function el(name: string, props: Record<string, unknown> = {}, children: NativeNode[] = []): NativeNode {
@@ -64,6 +61,7 @@ class RecordingFabricDriver implements FabricIslandDriver {
 	readonly stopped: Array<{ surfaceId: number; rootTag: number }> = [];
 	readonly commands: Array<{ rootTag: number; name: string; args: readonly unknown[] }> = [];
 	readonly liveSurfaces = new Set<number>();
+	flushCount = 0;
 
 	startForeignSurface(surfaceId: number, rootTag: number, viewName: string, props: Record<string, unknown>): void {
 		this.liveSurfaces.add(surfaceId);
@@ -82,6 +80,9 @@ class RecordingFabricDriver implements FabricIslandDriver {
 	dispatchForeignCommand(rootTag: number, commandName: string, args: readonly unknown[]): void {
 		this.commands.push({ rootTag, name: commandName, args });
 	}
+	flush(): void {
+		this.flushCount++;
+	}
 }
 
 class StubDirectTransport implements DirectEngineTransport {
@@ -96,7 +97,7 @@ class StubDirectTransport implements DirectEngineTransport {
 	}
 }
 
-describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contract & Live nativeTag', () => {
+describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 	test('T1 (Pure Svelte): ForeignSlotAdapter stays completely idle with 0 Fabric calls', () => {
 		const driver = new RecordingFabricDriver();
 		const adapter = new FabricForeignSlotAdapter(driver);
@@ -124,10 +125,10 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 			style: {
 				width: 24,
 				height: 24,
-				opacity: 0.5, // outer-owned -> stripped from inner Fabric view!
-				transform: [{ translateX: 12 }], // outer-owned -> stripped!
-				zIndex: 5, // outer-owned -> stripped!
-				backgroundColor: '#123456', // inner-kept!
+				opacity: 0.5, // outer-owned: stripped from inner Fabric view
+				transform: [{ translateX: 12 }], // outer-owned: stripped
+				zIndex: 5, // outer-owned: stripped
+				backgroundColor: '#123456', // inner-kept
 			},
 			vbWidth: 24,
 		});
@@ -141,7 +142,7 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 		expect(isDirectTag(foreignTag)).toBe(false);
 		expect(foreignTag).not.toBe(slotTag);
 
-		// Verify zero double-transform: outer-owned style keys stripped cleanly from Fabric props!
+		// Verify no double-transform: outer-owned style keys stripped from Fabric props.
 		expect(driver.started.length).toBe(1);
 		const innerStyle = driver.started[0]!.props.style as Record<string, unknown>;
 		expect(innerStyle.opacity).toBeUndefined();
@@ -159,20 +160,30 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 		expect(foreignTouchPassesToParent('RNSVGSvgViewAndroid', true)).toBe(false);
 		expect(foreignTouchPassesToParent('RNMapsAirMap', false)).toBe(false);
 
-		// Verify live `expoViewHandle.nativeTag` getter fix (`foreign-expo-view.ts:48`):
+		// Verify live `expoViewHandle.nativeTag` getter:
 		let dynamicTag = 2;
-		const fakeHost = {
+		const fakeHost: HostHandle = {
 			get tag() {
 				return dynamicTag;
 			},
 			measure() {},
+			measureInWindow() {},
+			dispatchCommand() {},
+			position: () => [],
+			scrollTo() {},
+			scrollToEnd() {},
+			focus() {},
+			blur() {},
+			isFocused: () => false,
+			setSelection() {},
+			setNativeProps() {},
 		};
-		const handle = expoViewHandle(fakeHost as never, null);
+		const handle = expoViewHandle(fakeHost, null);
 		expect(handle.nativeTag).toBe(2);
 		dynamicTag = 42;
 		expect(handle.nativeTag).toBe(42);
 
-		// Resize + dispatchCommand + teardown -> 0 registryLeaks!
+		// Resize + dispatchCommand + teardown -> 0 registryLeaks.
 		adapter.resizeSlot(slotTag, { widthPx: 48, heightPx: 48, widthDp: 24, heightDp: 24 });
 		expect(driver.resized.length).toBe(1);
 		adapter.dispatchCommand(slotTag, 'play', [0, 1]);
@@ -204,50 +215,12 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 		expect(adapter.attachSubtreeNode(reactScrollSlot, 2002)).toBe(true); // Nested BlurView
 		expect(adapter.totalTaintedDescendants()).toBe(4);
 
-		// Unmount both -> atomic sweep leaves 0 active islands, 0 tainted descendants, 0 live Fabric surfaces!
+		// Unmount both -> atomic sweep leaves 0 active islands, 0 tainted descendants, 0 live Fabric surfaces.
 		adapter.unmountSlot(mapSlot);
 		adapter.unmountSlot(reactScrollSlot);
 		expect(adapter.activeCount()).toBe(0);
 		expect(adapter.totalTaintedDescendants()).toBe(0);
 		expect(driver.liveSurfaces.size).toBe(0);
-	});
-
-	test('Zero Null-ShadowNodeWrapper Reanimated Contract: direct paint bridge, Fabric auto-promotion & slim fail-loud', () => {
-		expect(classifyAnimatedStyleKeys(['opacity', 'backgroundColor', 'transform'])).toBe('paint-style');
-		expect(classifyAnimatedStyleKeys(['opacity', 'width'])).toBe('layout-style');
-
-		// Paint-only routes directly to AnimatedBridge even when `fabricEnabled: false`!
-		const paintRoute = resolveReanimatedRoute(0x40020002, 'paint-style', {
-			fabricEnabled: false,
-			styleKeys: ['opacity', 'transform'],
-		});
-		expect(paintRoute.mode).toBe('direct-bridge');
-
-		const patches: Array<{ tag: number; patch: Record<string, unknown> }> = [];
-		dispatchDirectAnimatedStyle(
-			{
-				updateDirectVisualProps(tag, patch) {
-					patches.push({ tag, patch: { ...patch } });
-				},
-			},
-			0x40020002,
-			{ opacity: 0.3 },
-		);
-		expect(patches).toEqual([{ tag: 0x40020002, patch: { opacity: 0.3 } }]);
-
-		// Fabric-only features auto-promote cleanly when Fabric bridge is enabled (never pass null ShadowNodeWrapper).
-		for (const feat of ['layout-style', 'layout-animation', 'css-manager', 'animated-ref'] as const) {
-			const res = resolveReanimatedRoute(0x40020002, feat, { fabricEnabled: true });
-			expect(res.mode).toBe('promote-foreign-slot');
-		}
-
-		// Under slim `fabric: false`, Fabric-only Reanimated features throw an actionable diagnostic error!
-		for (const feat of ['layout-style', 'layout-animation', 'css-manager', 'animated-ref'] as const) {
-			expect(() => resolveReanimatedRoute(0x40020002, feat, { fabricEnabled: false })).toThrow(/fabric: false/);
-		}
-		expect(() =>
-			resolveReanimatedRoute(0x40020002, 'paint-style', { fabricEnabled: false, styleKeys: ['opacity', 'height'] }),
-		).toThrow(/fabric: false/);
 	});
 
 	test('sanitizeForeignInnerProps strips all outer-owned layout/paint keys without mutating input', () => {
@@ -263,7 +236,6 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 	});
 
 	test('DirectHost deliverEarlyRef queues onMount commands until commit, fixes measureLayout relative offset, and flushes foreign slots once per surface commit', () => {
-		let flushCount = 0;
 		const driver = new RecordingFabricDriver();
 		const dispatched: Array<{ tag: number; name: string; args: readonly unknown[] }> = [];
 		const rects = new Map<number, { x: number; y: number; width: number; height: number }>();
@@ -278,17 +250,7 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 				dispatched.push({ tag, name, args });
 			},
 		};
-		const adapter = new FabricForeignSlotAdapter({
-			...driver,
-			startForeignSurface: (s, r, v, p) => driver.startForeignSurface(s, r, v, p),
-			updateForeignProps: (r, v, p) => driver.updateForeignProps(r, v, p),
-			setForeignSize: (s, r, w, h, wp, hp) => driver.setForeignSize(s, r, w, h, wp, hp),
-			stopForeignSurface: (s, r) => driver.stopForeignSurface(s, r),
-			dispatchForeignCommand: (r, n, a) => driver.dispatchForeignCommand(r, n, a),
-			flush() {
-				flushCount++;
-			},
-		});
+		const adapter = new FabricForeignSlotAdapter(driver);
 		const host = new DirectHost(createHostContext({ transport, foreignAdapter: adapter }));
 
 		let captured: ReturnType<DirectHost['handleForNode']> | null = null;
@@ -306,7 +268,7 @@ describe('Phase 4 SC4: ForeignSlotAdapter Topologies T1–T4, Reanimated Contrac
 		host.startSurface(1, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
 		expect(dispatched.length).toBe(1);
 		expect(dispatched[0]!.name).toBe('focus');
-		expect(flushCount).toBe(1);
+		expect(driver.flushCount).toBe(1);
 
 		const inputTag = host.tagOf(input)!;
 		const childTag = host.tagOf(child)!;
@@ -579,6 +541,37 @@ describe('Phase 4 Opt-In `fabric: false` Slim Direct-Only Plugin Gate', () => {
 			expect(iosNoFabric.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(true);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test('createNativeResolvePlugin stubs fabricBridgePackages on Android when fabric: false (prevents Nitro worklets boot crash)', async () => {
+		const qaRoot = join(import.meta.dir, '../../../../apps/qa');
+		const slimAndroid = createNativeResolvePlugin(
+			resolveNativeOptions({ root: qaRoot, platform: 'android', dev: false, fabric: false }),
+		);
+		const fullAndroid = createNativeResolvePlugin(
+			resolveNativeOptions({ root: qaRoot, platform: 'android', dev: false, fabric: true }),
+		);
+		const iosNoFabric = createNativeResolvePlugin(
+			resolveNativeOptions({ root: qaRoot, platform: 'ios', dev: false, fabric: false }),
+		);
+
+		const callResolve = async (
+			plugin: ReturnType<typeof createNativeResolvePlugin>['plugin'],
+			specifier: string,
+		) => {
+			const hook = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId?.handler;
+			const ctx = { resolve: async () => null };
+			const res = await (hook as (this: typeof ctx, id: string, importer?: string, opts?: Record<string, unknown>) => Promise<string | { id: string } | null>)
+				.call(ctx, specifier, join(qaRoot, 'src/a.ts'), {});
+			return typeof res === 'string' ? res : res?.id ?? null;
+		};
+
+		for (const pkg of fabricBridgePackages) {
+			expect(await callResolve(slimAndroid.plugin, pkg)).toBe(`\0expo-svelte:stub:${pkg}`);
+			expect(await callResolve(slimAndroid.plugin, `#vendor/${pkg}`)).toBe(`\0expo-svelte:stub:${pkg}`);
+			expect(await callResolve(fullAndroid.plugin, pkg)).not.toBe(`\0expo-svelte:stub:${pkg}`);
+			expect(await callResolve(iosNoFabric.plugin, pkg)).not.toBe(`\0expo-svelte:stub:${pkg}`);
 		}
 	});
 });

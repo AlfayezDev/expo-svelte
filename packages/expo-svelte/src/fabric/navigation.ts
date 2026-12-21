@@ -1,5 +1,40 @@
 import { getContext, type Snippet } from "svelte";
 import type { NavigationState } from "../hmr-state.ts";
+import {
+  BACK_BUTTON_WIDTH,
+  SHEET_DEFAULT_DETENTS,
+  SHEET_MAX_DETENTS,
+  SLOT_CENTER,
+  SLOT_LEFT,
+  SLOT_RIGHT,
+  SLOT_SEARCH,
+  SLOT_TOOLBAR_CENTER,
+  TAB_ICON_SIZE,
+  TOOLBAR_METRICS,
+  badgeText,
+  colorToWire,
+  encodeNavSpecToNativeId,
+  navLayoutStyle,
+  normalizeDetents,
+  normalizeNavSpec,
+  sheetStyle,
+} from "../nav-spec.ts";
+export {
+  BACK_BUTTON_WIDTH,
+  SHEET_DEFAULT_DETENTS,
+  SHEET_MAX_DETENTS,
+  SLOT_CENTER,
+  SLOT_LEFT,
+  SLOT_RIGHT,
+  SLOT_SEARCH,
+  SLOT_TOOLBAR_CENTER,
+  TAB_ICON_SIZE,
+  TOOLBAR_METRICS,
+  badgeText,
+  colorToWire,
+  normalizeDetents,
+  sheetStyle,
+};
 
 /**
  * The navigation tags on the Fabric host. They are plain `RCTView` nodes: the engine tells them apart by `nativeID`
@@ -111,16 +146,6 @@ export const TAB_BAR: Record<NavigationPlatform, number> = { android: 64, ios: 4
 /** Toolbar height without the bottom inset: Material bottom app bar, UIKit toolbar. */
 export const TOOLBAR_BAR: Record<NavigationPlatform, number> = { android: 56, ios: 44 };
 /**
- * The toolbar row's horizontal geometry, in dp on Android and pt on iOS. Yoga lays the row out with these numbers (`edge` is the
- * band's horizontal padding, `item` the width of an item, `gap` the margin on each side of one) and the native side places the
- * items by the same numbers, so the center's Yoga width is the free span between the items: an Android item occupies 48, an
- * iOS one `item + 2 * gap` = 52 (UIKit's 44 pt button and the 8 pt between two), the iOS band's edges 32.
- */
-export const TOOLBAR_METRICS: Record<NavigationPlatform, { readonly edge: number; readonly item: number; readonly gap: number }> = {
-  android: { edge: 4, item: 48, gap: 0 },
-  ios: { edge: 16, item: 44, gap: 4 },
-};
-/**
  * Whether the native stack of a platform keeps a screen whose `activityState` JavaScript set to 0 on screen, takes it
  * away with its exit transition and then sends `topExited` (SPEC.md, "Screen exit"). Where it does, the router keeps a
  * popped entry mounted until that event, so the unmount of the page leaves the transition's frames; where it does not,
@@ -129,12 +154,6 @@ export const TOOLBAR_METRICS: Record<NavigationPlatform, { readonly edge: number
 export const EXIT_REPORTED: Record<NavigationPlatform, boolean> = { android: true, ios: true };
 /** How long the router waits for `topExited` before it removes a popped entry anyway (and says so). The longest exit is a sheet's, about 0.5 s. */
 export const EXIT_TIMEOUT_MS = 2500;
-/** Width reserved at the start of the header for the back button; also the minimum hit area. */
-export const BACK_BUTTON_WIDTH = 48;
-/** Size of a tab icon slot. */
-export const TAB_ICON_SIZE = 24;
-export const SHEET_MAX_DETENTS = 4;
-export const SHEET_DEFAULT_DETENTS: readonly Detent[] = [0.5, 1];
 
 /** Total header height (status bar inset included) before the native side reports its own with `onMetrics`. */
 export function headerHeight(platform: NavigationPlatform, inset: number, large: boolean): number {
@@ -265,17 +284,13 @@ export function mergeScreenOptions(base: Readonly<ScreenOptions>, over: Readonly
 // Grammar.
 
 type Pair = readonly [key: string, value: string | number | undefined];
-const encode = (value: string | number) => encodeURIComponent(String(value));
 
-/** `svelte:<kind>` plus the pairs whose value is defined; values are percent-encoded, a pre-joined list goes through `list`. */
+/** `svelte:<kind>` plus the pairs whose value is defined; values are percent-encoded. */
 export function encodeNativeID(kind: string, pairs: readonly Pair[]): string {
   let id = `svelte:${kind}`;
   for (const [key, value] of pairs) if (value !== undefined) id += `;${key}=${value}`;
   return id;
 }
-const text = (value: unknown): string | undefined => typeof value === "string" && value !== "" ? encode(value) : undefined;
-const list = (items: readonly (string | number)[]): string => items.map(encode).join(",");
-const flag = (value: unknown): 1 | undefined => value === true ? 1 : undefined;
 
 /** The parts of a `nativeID`: its kind and its raw (still encoded) values; use `decodeValue` and `decodeList` to read them. */
 export function parseNativeID(id: string): { kind: string; pairs: Record<string, string> } | null {
@@ -297,23 +312,6 @@ export const decodeValue = (raw: string): string => {
 };
 export const decodeList = (raw: string): string[] => raw === "" ? [] : raw.split(",").map(decodeValue);
 
-/** `rrggbbaa` for `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `transparent` and React Native's processed `0xAARRGGBB` numbers; undefined for anything else. */
-export function colorToWire(value: unknown): string | undefined {
-  const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
-  if (typeof value === "number") return Number.isInteger(value) ? `${byte((value >>> 16) & 255)}${byte((value >>> 8) & 255)}${byte(value & 255)}${byte((value >>> 24) & 255)}` : undefined;
-  if (typeof value !== "string") return undefined;
-  const source = value.trim().toLowerCase();
-  if (source === "transparent") return "00000000";
-  const hex = /^#([0-9a-f]+)$/.exec(source)?.[1];
-  if (hex && [3, 4, 6, 8].includes(hex.length)) {
-    const full = hex.length <= 4 ? [...hex].map((digit) => digit + digit).join("") : hex;
-    return full.length === 6 ? `${full}ff` : full;
-  }
-  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(\d*\.?\d+)\s*)?\)$/.exec(source);
-  if (rgb) return `${byte(Number(rgb[1]))}${byte(Number(rgb[2]))}${byte(Number(rgb[3]))}${byte(rgb[4] === undefined ? 255 : Number(rgb[4]) * 255)}`;
-  return undefined;
-}
-
 const wireInt = (raw: string | undefined, fallback: number): number => {
   const value = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
   return Number.isNaN(value) ? fallback : value;
@@ -324,194 +322,32 @@ const argb = (raw: string | undefined): [number, number] => {
   return [1, (((rgba & 255) << 24) | (rgba >>> 8)) >>> 0];
 };
 
-// Screen.
-
-const presentations = new Set<string>(["push", "modal", "transparentModal", "sheet", "formSheet"]);
-const animations = new Set<string>(["default", "none", "fade", "slide_from_right", "slide_from_left", "slide_from_bottom", "fade_from_bottom", "simple_push", "flip", "android_activity"]);
-const screenStyle = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 };
-const stackStyle = { flex: 1 };
-const barStyleCode: Record<string, string> = { light: "l", dark: "d" };
-
-/** At most `SHEET_MAX_DETENTS` valid entries (fractions in (0, 1] or `"auto"`) in the given order without repeats; the default when none is valid. */
-export function normalizeDetents(input: unknown): Detent[] {
-  const out: Detent[] = [];
-  if (Array.isArray(input)) {
-    for (const item of input) {
-      const valid = item === "auto" || (typeof item === "number" && item > 0 && item <= 1);
-      if (valid && !out.includes(item) && out.length < SHEET_MAX_DETENTS) out.push(item);
-    }
-  }
-  return out.length ? out : [...SHEET_DEFAULT_DETENTS];
-}
-
-/**
- * The Yoga box of a sheet screen: anchored to the bottom, as tall as its tallest fractional detent of `available`
- * (the surface height below the top inset; a percentage of the stack while unknown); with an `"auto"` detent the
- * height follows the content, at least the tallest fraction and at most `available`.
- */
-export function sheetStyle(detents: readonly Detent[], available: number | undefined): Record<string, unknown> {
-  const fractions = detents.filter((detent): detent is number => detent !== "auto");
-  const tallest = fractions.length ? Math.max(...fractions) : 0;
-  const size = (fraction: number) => available === undefined ? `${Math.round(fraction * 100)}%` : Math.round(fraction * available);
-  const box: Record<string, unknown> = { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: available === undefined ? "100%" : Math.round(available) };
-  if (detents.includes("auto")) { if (tallest) box.minHeight = size(tallest); }
-  else box.height = size(tallest);
-  return box;
-}
-
 const SCREEN_KEYS = ["activityState", "stackPresentation", "gestureEnabled", "stackAnimation", "nativeBackButtonDismissalEnabled", "sheetDetents", "sheetInitialDetent", "sheetGrabber", "sheetDismissible", "sheetBackdrop", "availableHeight", "topInset", "statusBarStyle", "statusBarHidden", "navigationBarColor", "navigationBarStyle"];
-
-function screenProps(attributes: Record<string, unknown>): Record<string, unknown> {
-  const presentation = typeof attributes.stackPresentation === "string" && presentations.has(attributes.stackPresentation) ? attributes.stackPresentation : "push";
-  const animation = typeof attributes.stackAnimation === "string" && animations.has(attributes.stackAnimation) ? attributes.stackAnimation : "default";
-  const state = typeof attributes.activityState === "number" ? attributes.activityState : 2;
-  const pairs: Pair[] = [
-    ["a", state], ["p", presentation], ["g", attributes.gestureEnabled === false ? 0 : 1], ["s", animation], ["b", attributes.nativeBackButtonDismissalEnabled === false ? 0 : 1],
-  ];
-  let style: Record<string, unknown> = screenStyle;
-  const dismissible = ["dm", attributes.sheetDismissible === false ? 0 : undefined] as const;
-  const backdrop = ["bd", attributes.sheetBackdrop === "none" ? 1 : undefined] as const;
-  if (presentation === "sheet") {
-    const detents = normalizeDetents(attributes.sheetDetents);
-    const initial = Math.max(0, detents.indexOf(attributes.sheetInitialDetent as Detent));
-    pairs.push(["dt", list(detents)], ["di", initial === 0 ? undefined : initial], ["gr", attributes.sheetGrabber === false ? 0 : undefined], dismissible, backdrop);
-    style = sheetStyle(detents, typeof attributes.availableHeight === "number" ? attributes.availableHeight : undefined);
-  } else if (presentation === "formSheet") {
-    // One fixed detent below the top inset; no grabber unless asked for.
-    pairs.push(["gr", attributes.sheetGrabber === true ? 1 : undefined], dismissible, backdrop);
-    style = { position: "absolute", top: typeof attributes.topInset === "number" ? attributes.topInset : 0, left: 0, right: 0, bottom: 0 };
-  }
-  pairs.push(
-    ["ss", barStyleCode[attributes.statusBarStyle as string]], ["sx", flag(attributes.statusBarHidden)],
-    ["nc", colorToWire(attributes.navigationBarColor)], ["ns", barStyleCode[attributes.navigationBarStyle as string]],
-  );
-  return withId(attributes, SCREEN_KEYS, encodeNativeID("screen", pairs), style);
-}
-
-// Header.
-
 const HEADER_KEYS = ["title", "subtitle", "backTitle", "large", "translucent", "back", "hideShadow", "tint", "background", "slots", "headerHeight", "headerInset", "align"];
-
-/** Slot mask bits of the `sl` key and record 121. */
-export const SLOT_LEFT = 1;
-export const SLOT_CENTER = 2;
-export const SLOT_RIGHT = 4;
-export const SLOT_SEARCH = 8;
-
-function headerProps(attributes: Record<string, unknown>): Record<string, unknown> {
-  const overlay = attributes.large === true || attributes.translucent === true;
-  const inset = typeof attributes.headerInset === "number" ? attributes.headerInset : 0;
-  const height = typeof attributes.headerHeight === "number" ? attributes.headerHeight : 0;
-  // An overlay header sits over the content view, which comes after it in the tree: the z-index keeps it drawn and hit first.
-  const box = {
-    ...(overlay ? { position: "absolute", top: 0, left: 0, right: 0, zIndex: 1 } : {}),
-    height, paddingTop: inset, paddingStart: attributes.back === true ? BACK_BUTTON_WIDTH : 0, flexDirection: "row", alignItems: "center",
-  };
-  const id = encodeNativeID("header", [
-    ["t", text(attributes.title)], ["st", text(attributes.subtitle)], ["bt", text(attributes.backTitle)],
-    ["l", flag(attributes.large)], ["tl", flag(attributes.translucent)], ["bk", flag(attributes.back)], ["hs", flag(attributes.hideShadow)],
-    ["tc", colorToWire(attributes.tint)], ["bg", colorToWire(attributes.background)], ["sl", typeof attributes.slots === "number" && attributes.slots > 0 ? attributes.slots : undefined],
-  ]);
-  return withId(attributes, HEADER_KEYS, id, box);
-}
-
 const SLOT_KEYS = ["placeholder", "value", "eventCount", "align", "surfaceHeight", "headerHeight"];
-
-function slotProps(name: string, attributes: Record<string, unknown>): Record<string, unknown> {
-  const row = { flexDirection: "row", alignItems: "center" };
-  if (name === "native-header-left") return withId(attributes, SLOT_KEYS, encodeNativeID("header-left", []), row);
-  if (name === "native-header-right") return withId(attributes, SLOT_KEYS, encodeNativeID("header-right", []), row);
-  if (name === "native-header-center") {
-    return withId(attributes, SLOT_KEYS, encodeNativeID("header-center", []), { ...row, flex: 1, justifyContent: attributes.align === "start" ? "flex-start" : "center" });
-  }
-  // The search slot hosts the results shown while the search is active: absolute, from the header's bottom edge to the surface's.
-  const below = typeof attributes.surfaceHeight === "number" && typeof attributes.headerHeight === "number" ? Math.max(0, attributes.surfaceHeight - attributes.headerHeight) : undefined;
-  const box = { position: "absolute", top: "100%", left: 0, right: 0, ...(below === undefined ? { bottom: 0 } : { height: below }) };
-  const id = encodeNativeID("header-search", [
-    ["ph", text(attributes.placeholder)], ["v", text(attributes.value)], ["ec", typeof attributes.eventCount === "number" && attributes.eventCount > 0 ? attributes.eventCount : undefined],
-  ]);
-  return withId(attributes, SLOT_KEYS, id, box);
-}
-
-// Tabs.
-
 const TABS_KEYS = ["selectedIndex", "selectCount", "tint", "inactiveTint", "background", "labels", "barHeight"];
 const TAB_KEYS = ["tabKey", "title", "icon", "selectedIcon", "iconView", "badge", "disabled", "barHeight"];
-
-/** The badge of a tab as the wire carries it: a number or text, `true` for a dot (empty text), undefined for none; numbers above 99 read "99+". */
-export function badgeText(badge: unknown): string | undefined {
-  if (badge === true) return "";
-  if (typeof badge === "number" && Number.isFinite(badge) && badge > 0) return badge > 99 ? "99+" : String(Math.floor(badge));
-  return typeof badge === "string" && badge !== "" ? badge : undefined;
-}
-
-function tabsProps(name: string, attributes: Record<string, unknown>): Record<string, unknown> {
-  if (name === "native-tabs") {
-    const id = encodeNativeID("tabs", [
-      ["sel", typeof attributes.selectedIndex === "number" ? attributes.selectedIndex : 0], ["sc", typeof attributes.selectCount === "number" && attributes.selectCount > 0 ? attributes.selectCount : undefined],
-      ["tc", colorToWire(attributes.tint)], ["uc", colorToWire(attributes.inactiveTint)], ["bg", colorToWire(attributes.background)], ["lb", attributes.labels === "never" ? 1 : undefined],
-    ]);
-    return withId(attributes, TABS_KEYS, id, stackStyle);
-  }
-  if (name === "native-tab") {
-    const badge = badgeText(attributes.badge);
-    const id = encodeNativeID("tab", [
-      ["k", text(attributes.tabKey)], ["t", text(attributes.title)], ["ic", text(attributes.icon)], ["is", text(attributes.selectedIcon)],
-      ["iv", flag(attributes.iconView)], ["bd", badge === undefined ? undefined : encode(badge)], ["ds", flag(attributes.disabled)],
-    ]);
-    const bottom = typeof attributes.barHeight === "number" ? attributes.barHeight : 0;
-    return withId(attributes, TAB_KEYS, id, { position: "absolute", top: 0, left: 0, right: 0, bottom });
-  }
-  // Out of the pane's flow, so the content below is not pushed down; the bar draws it, the pane does not.
-  return withId(attributes, TAB_KEYS, encodeNativeID("tab-icon", []), { position: "absolute", top: 0, left: 0, width: TAB_ICON_SIZE, height: TAB_ICON_SIZE, alignItems: "center", justifyContent: "center" });
-}
-
-// Toolbar.
-
 const TOOLBAR_KEYS = ["hidden", "translucent", "tint", "background", "slots", "toolbarHeight", "toolbarInset", "toolbarPlatform"];
 const TOOLBAR_ITEM_KEYS = ["itemKey", "title", "icon", "iconView", "badge", "disabled", "spacer", "centered", "toolbarPlatform"];
-/** Slot mask bit of the toolbar's `sl` key and record 128. */
-export const SLOT_TOOLBAR_CENTER = 1;
 
-function toolbarProps(name: string, attributes: Record<string, unknown>): Record<string, unknown> {
-  // `Screen` passes the platform like the band's height; a node without it is laid out as on Android.
-  const metrics = TOOLBAR_METRICS[attributes.toolbarPlatform === "ios" ? "ios" : "android"];
-  if (name === "native-toolbar") {
-    const inset = typeof attributes.toolbarInset === "number" ? attributes.toolbarInset : 0;
-    const height = typeof attributes.toolbarHeight === "number" ? attributes.toolbarHeight : 0;
-    // In flow below the content view (`flex: 1`), or over it at the bottom edge when translucent; the node is the last child of the screen, so it is drawn and hit last.
-    const box = {
-      ...(attributes.translucent === true ? { position: "absolute", left: 0, right: 0, bottom: 0 } : {}),
-      height, paddingBottom: inset, paddingHorizontal: metrics.edge, flexDirection: "row", alignItems: "center",
-    };
-    const id = encodeNativeID("toolbar", [
-      ["hd", flag(attributes.hidden)], ["tl", flag(attributes.translucent)],
-      ["tc", colorToWire(attributes.tint)], ["bg", colorToWire(attributes.background)], ["sl", typeof attributes.slots === "number" && attributes.slots > 0 ? attributes.slots : undefined],
-    ]);
-    return withId(attributes, TOOLBAR_KEYS, id, box);
-  }
-  if (name === "native-toolbar-item") {
-    // Flexible space carries no other key. With a center slot the center takes all the free width (natively, on both platforms,
-    // the other spacers are then zero), so Yoga must not share it with the spacers: they do not grow.
-    if (attributes.spacer === true) return withId(attributes, TOOLBAR_ITEM_KEYS, encodeNativeID("toolbar-item", [["sp", 1]]), { flexGrow: attributes.centered === true ? 0 : 1 });
-    const badge = badgeText(attributes.badge);
-    const id = encodeNativeID("toolbar-item", [
-      ["k", text(attributes.itemKey)], ["t", text(attributes.title)], ["ic", text(attributes.icon)],
-      ["iv", flag(attributes.iconView)], ["bd", badge === undefined ? undefined : encode(badge)], ["ds", flag(attributes.disabled)],
-    ]);
-    // A fixed width, not a minimum: the native side places every item at exactly `item` (plus `gap` each side), so the center's
-    // Yoga width is the span it gets. A snippet icon is drawn inside, centered by the native side.
-    const style = { width: metrics.item, marginHorizontal: metrics.gap, flexDirection: "row", alignItems: "center", justifyContent: "center" };
-    // The item is the only press (`toolbar.onPress(key)`, from the native control): `box-only` ends a JavaScript touch at the item
-    // node, which has no press handler, so a Pressable inside a snippet never fires, on either platform.
-    return { ...withId(attributes, TOOLBAR_ITEM_KEYS, id, style), pointerEvents: "box-only" };
-  }
-  // The custom content between the items: fills what they leave, centered like the header's center slot.
-  return withId(attributes, TOOLBAR_ITEM_KEYS, encodeNativeID("toolbar-center", []), { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center" });
-}
+const CONSUMED_KEYS: Record<string, readonly string[]> = {
+  "native-screen": SCREEN_KEYS,
+  "native-header": HEADER_KEYS,
+  "native-header-left": SLOT_KEYS,
+  "native-header-center": SLOT_KEYS,
+  "native-header-right": SLOT_KEYS,
+  "native-header-search": SLOT_KEYS,
+  "native-tabs": TABS_KEYS,
+  "native-tab": TAB_KEYS,
+  "native-tab-icon": TAB_KEYS,
+  "native-toolbar": TOOLBAR_KEYS,
+  "native-toolbar-item": TOOLBAR_ITEM_KEYS,
+  "native-toolbar-center": TOOLBAR_ITEM_KEYS,
+};
 
 /** Attributes the encoder consumed leave the props; the rest (handlers, `ref`, accessibility, `testID`) pass through. */
-function withId(attributes: Record<string, unknown>, consumed: readonly string[], nativeID: string, style: Record<string, unknown>): Record<string, unknown> {
+function withId(attributes: Record<string, unknown>, consumed: readonly string[] | undefined, nativeID: string, style: Record<string, unknown>): Record<string, unknown> {
+  if (!consumed) return { ...attributes, nativeID, style: [style, attributes.style] };
   const rest: Record<string, unknown> = {};
   for (const key in attributes) if (!consumed.includes(key)) rest[key] = attributes[key];
   return { ...rest, nativeID, style: [style, attributes.style] };
@@ -519,12 +355,16 @@ function withId(attributes: Record<string, unknown>, consumed: readonly string[]
 
 /** `activityState` 0 detached/inactive, 1 transitioning, 2 active; the other props default as in react-native-screens. */
 export function navigationProps(name: string, attributes: Record<string, unknown>): Record<string, unknown> {
-  if (name === "native-stack") return { ...attributes, nativeID: "svelte:stack", style: [stackStyle, attributes.style] };
-  if (name === "native-screen") return screenProps(attributes);
-  if (name === "native-header") return headerProps(attributes);
-  if (name === "native-header-left" || name === "native-header-center" || name === "native-header-right" || name === "native-header-search") return slotProps(name, attributes);
-  if (name === "native-toolbar" || name === "native-toolbar-item" || name === "native-toolbar-center") return toolbarProps(name, attributes);
-  return tabsProps(name, attributes);
+  const spec = normalizeNavSpec(name, attributes);
+  const nativeID = spec ? encodeNavSpecToNativeId(spec) : "svelte:stack";
+  const style = navLayoutStyle(name, attributes);
+  const encoded = withId(attributes, CONSUMED_KEYS[name], nativeID, style);
+  // The item is the only press (`toolbar.onPress(key)`, from the native control): `box-only` ends a JavaScript touch at the item
+  // node, which has no press handler, so a Pressable inside a snippet never fires, on either platform.
+  if (name === "native-toolbar-item" && attributes.spacer !== true) {
+    return { ...encoded, pointerEvents: "box-only" };
+  }
+  return encoded;
 }
 
 // Reference decoder: what the engine's C++ (Android) and the iOS components must read out of a `nativeID`.

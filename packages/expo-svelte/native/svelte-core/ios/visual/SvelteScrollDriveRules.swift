@@ -23,9 +23,8 @@ public enum SvelteScrollDriveRules {
   public static let maxStops = 32
   public static let maxBindingsPerScroll = 64
 
-  /// Bounded escalating retry delays (seconds) when a `scrollTag` or driven `targetTag`
-  /// is registered before UIKit attaches a pushed `<Screen>` to a window.
-  public static let mountRetryDelaysSec: [Double] = [0.0, 0.016, 0.032, 0.064, 0.128, 0.256, 0.500]
+  /// Bounded escalating retry delays (seconds) forwarded from `SvelteVisualRules`.
+  public static let mountRetryDelaysSec: [Double] = SvelteVisualRules.mountRetryDelaysSec
 
   public static func validInputs(_ inputs: [Double]) -> Bool {
     guard !inputs.isEmpty && inputs.count <= maxStops else { return false }

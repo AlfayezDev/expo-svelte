@@ -4,6 +4,7 @@ import android.util.Log
 import android.util.SparseArray
 import android.view.View
 import expo.modules.svelteengine.views.EngineHScroll
+import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.EngineScroll
@@ -237,6 +238,7 @@ class ScrollDrive(private val viewFor: (Int) -> View?) {
     when (scrollView) {
       is EngineScroll -> scrollView.bridge.driveListener = cb
       is EngineHScroll -> scrollView.bridge.driveListener = cb
+      is EngineList -> scrollView.driveListener = cb
     }
   }
 
@@ -244,11 +246,16 @@ class ScrollDrive(private val viewFor: (Int) -> View?) {
     when (scrollView) {
       is EngineScroll -> scrollView.bridge.driveListener = null
       is EngineHScroll -> scrollView.bridge.driveListener = null
+      is EngineList -> scrollView.driveListener = null
     }
   }
 
   private fun evaluateScroll(scrollTag: Int, scrollView: View) {
-    onScrollPx(scrollTag, scrollView, scrollView.scrollX, scrollView.scrollY)
+    if (scrollView is EngineList) {
+      onScrollPx(scrollTag, scrollView, scrollView.currentScrollXPx, scrollView.currentScrollYPx)
+    } else {
+      onScrollPx(scrollTag, scrollView, scrollView.scrollX, scrollView.scrollY)
+    }
   }
 
   /** Hot path: runs synchronously on UI thread on every `onScrollChanged` frame. Zero allocations. */

@@ -17,6 +17,8 @@ import expo.modules.svelteengine.views.NodeState
 internal object InteractiveVisual {
   private const val MAX_ANCESTOR_DEPTH = 256
   private val scratch = VisualSnapshot()
+  /** Stays `false` on Direct Engine (which never calls `setInteractiveState`), letting [NativePressTracker] skip parent walks in O(1). */
+  internal var anyConfigured = false
 
   /** Captures the view's currently drawn visual values as [iv]'s initial base snapshot when first attached. */
   private fun captureBase(view: View, st: NodeState, iv: InteractiveVisualState) {
@@ -63,6 +65,7 @@ internal object InteractiveVisual {
       st.interactive = null
       return
     }
+    anyConfigured = true
     var iv = st.interactive
     if (iv == null) {
       iv = InteractiveVisualState()
@@ -174,6 +177,7 @@ internal class NativePressTracker {
 
   fun onDown(root: ViewGroup, target: View, ev: MotionEvent) {
     clear()
+    if (!InteractiveVisual.anyConfigured) return
     var v: View? = target
     var steps = 0
     while (v != null && v !== root && steps < 256) {

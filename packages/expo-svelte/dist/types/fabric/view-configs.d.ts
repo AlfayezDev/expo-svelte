@@ -1,20 +1,3 @@
-/**
- * Static view configs and the prop payload builder for the views the Fabric host mounts itself.
- *
- * React Native encodes props for Fabric from a view config's `validAttributes` (which keys are native props and how a
- * value is converted) through `ReactNativeAttributePayload`. Loading that module and the native components that register
- * the configs costs about 50 ms of boot, so the host's own view names carry the tables below, equal to what React Native
- * 0.88 registers on Android and iOS (`tests/renderer/view-configs.test.ts` compares them with React Native's own modules). A name
- * outside the tables, from a third-party native component, takes React Native's registry and payload code, required on
- * first use.
- *
- * The payload holds only native props: style arrays are flattened (a later entry wins), conversions run (colours become
- * ARGB integers), functions become `true`, and an update carries the keys whose encoded value changed, `null` for a removed
- * one. React Native's nested-array diff repeats a key that moved between style entries without changing; this builder
- * compares the flattened result, so it omits such a key, and the native side ends with the same props.
- */
-import { parseColorArgb } from "./color-parse.js";
-export { parseColorArgb };
 export type Platform = "android" | "ios";
 export type Payload = Record<string, unknown>;
 type Props = Record<string, unknown>;
@@ -73,10 +56,11 @@ export declare function createPayload(props: Props, config: ViewConfig): Payload
 export declare function engineNativeProps(props: Props, platform: Platform): Props;
 /** The payload for a cloned node: the native props whose value changed, `null` for each one that went away; `null` when nothing did. */
 export declare function diffPayload(previous: Props, next: Props, config: ViewConfig): Payload | null;
-export type FlatDiff = {
+type FlatDiff = {
     payload: Payload | null;
     before: Props;
     after: Props;
 };
 /** Single-pass diff returning both the changed payload and the flattened encoded before/after props (for zero-clone visual wire encoding). */
 export declare function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig): FlatDiff | null;
+export {};

@@ -35,7 +35,7 @@ const F32 = new Float32Array(1);
 const I32 = new Int32Array(F32.buffer);
 const NAN_BITS = floatBits(Number.NaN);
 
-export function floatBits(value: number): number {
+function floatBits(value: number): number {
   F32[0] = value;
   return I32[0] as number;
 }

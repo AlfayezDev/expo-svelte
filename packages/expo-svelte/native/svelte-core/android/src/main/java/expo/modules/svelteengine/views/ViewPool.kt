@@ -121,7 +121,7 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
 
     if (view.hasFocus()) view.clearFocus()
     if (view.alpha != 1f) view.alpha = 1f
-    if (st.transformed) {
+    if (st.transformed || view.translationX != 0f || view.translationY != 0f || view.scaleX != 1f || view.scaleY != 1f || view.rotation != 0f) {
       view.translationX = 0f
       view.translationY = 0f
       view.scaleX = 1f

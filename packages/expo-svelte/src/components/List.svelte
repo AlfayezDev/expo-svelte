@@ -1,12 +1,24 @@
 <script lang="ts" generics="T">
   import { untrack, onDestroy, type Snippet } from "svelte";
-  import type {} from "../elements.d.ts";
+  import type { NativeListConfig, NativeListItemMeta, NativeListRangeEvent } from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
+  import { createNativeProps } from "../native-props.ts";
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, ViewStyle, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
   import ScrollView from "./ScrollView.svelte";
   import { Platform } from "../fabric/deps-rn.ts";
+  import { getDirectEngineJsi } from "../direct/jsi-transport.ts";
   import type { GestureProps } from "../gestures/types.ts";
-  import { assignRecycleSlots, computeOverscanSplit, computeViewportHoldBounds, type RecycleSlot } from "../list-window.ts";
+  import {
+    armPrependShiftGuard,
+    assignRecycleSlots,
+    computeAnimatedJumpApproach,
+    computeOverscanSplit,
+    computeViewportHoldBounds,
+    reconcilePrependScrollEvent,
+    shiftRecycleSlotsForPrepend,
+    type PendingShiftGuard,
+    type RecycleSlot,
+  } from "../list-window.ts";
   import { clearNativeViewportHold, setNativeViewportHold } from "../viewport-hold.ts";
 
   type Scroller = { readonly tag?: number; dispatchCommand(name: string, args: unknown[]): void };
@@ -26,6 +38,7 @@
     overscan = 4,
     initialNumToRender,
     initialScrollIndex,
+    alignToEnd = false,
     maintainVisibleContentPosition,
     recycle = false,
     preventBlankFrames,
@@ -39,10 +52,11 @@
     contentContainerStyle,
     onContentSizeChange,
     onScroll,
+    onScrollBeginDrag,
     onLayout,
     ref,
     ...rest
-  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & ClassProps & {
+  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onScrollBeginDrag" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & ClassProps & {
     items: readonly T[];
     /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
     rowHeight?: number;
@@ -65,6 +79,8 @@
     initialNumToRender?: number;
     /** Row scrolled to when the first layout arrives, below the header; a list with no rows yet scrolls to it when they arrive. */
     initialScrollIndex?: number;
+    /** Bottom-anchored chat layout: starts pinned to the latest item, clamps short lists to top, and keeps bottom pinned on new items or keyboard rise. */
+    alignToEnd?: boolean;
     /** Keep the currently visible row anchored when older rows are prepended at index 0. */
     maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
     /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
@@ -82,12 +98,33 @@
     horizontal?: boolean;
     onContentSizeChange?: (width: number, height: number) => void;
     onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+    onScrollBeginDrag?: ScrollViewProps["onScrollBeginDrag"];
     onLayout?: (event: LayoutChangeEvent) => void;
     ref?: (instance: NativeScrollView | null) => void;
   } = $props();
 
   /** Frames between the rows that show and the overscan rows around them. */
   const OVERSCAN_FRAMES = 4;
+  const useNativeList = Platform.OS === "android" && getDirectEngineJsi() !== null;
+  const resolveNativeListProps = createNativeProps();
+
+  const HEADER_META: NativeListItemMeta = { role: 1, index: -1, key: "__header" };
+  const FOOTER_META: NativeListItemMeta = { role: 2, index: -1, key: "__footer" };
+  const EMPTY_META: NativeListItemMeta = { role: 3, index: -1, key: "__empty" };
+  const HIDDEN_META: NativeListItemMeta = { role: 0, index: -1, key: "" };
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive metadata identity cache
+  const listItemMetaCache = new Map<string, NativeListItemMeta>();
+  function listItemMeta(index: number, key: string): NativeListItemMeta {
+    const prev = listItemMetaCache.get(key);
+    if (prev && prev.index === index) return prev;
+    const next: NativeListItemMeta = { role: 0, index, key };
+    if (listItemMetaCache.size > 512) listItemMetaCache.clear();
+    listItemMetaCache.set(key, next);
+    return next;
+  }
+
+  let nativeRange = $state<{ start: number; end: number } | null>(null);
+  let nativeAtEnd = untrack(() => alignToEnd);
 
   const fixed = $derived(rowHeight !== undefined);
   const measured = $derived(rowHeight === undefined && !rowHeights);
@@ -136,6 +173,9 @@
 
   const layout = $derived.by(() => {
     const n = items.length;
+    if (useNativeList) {
+      return { total: 0, offsetOf: () => 0, indexAt: () => 0, endIndex: () => -1 };
+    }
     if (rowHeight !== undefined) {
       const size = rowHeight;
       return {
@@ -211,7 +251,18 @@
   const holdEnabled = $derived(preventBlankFrames ?? recycle);
   let holdGeneration = 0;
   let lastHoldKey = "";
+  let pendingPrependDelta = 0;
+  let prependTick = $state(0);
+  let pendingShiftGuard: PendingShiftGuard | null = null;
+  let jumpBand = $state<{ min: number; max: number } | null>(null);
+  let jumpBandTimer: ReturnType<typeof setTimeout> | undefined;
+  let jumpRequest: { approach: number; target: number } | null = null;
+  let jumpTick = $state(0);
+  let pinToEnd = false;
+  let pinToEndTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastPinnedTotal = -1;
   $effect(() => {
+    if (useNativeList) return;
     if (!filled) { overscanFrom = false; return; }
     if (overscanFrom) return;
     const scope = globalThis as { requestAnimationFrame?: (callback: () => void) => number; cancelAnimationFrame?: (handle: number) => void };
@@ -237,7 +288,8 @@
   });
   const first = $derived.by(() => {
     if (!viewport) return Math.max(0, Math.min(count - 1, start));
-    const top = Math.max(0, windowAt - headerSize);
+    const anchor = jumpBand ? Math.min(windowAt, jumpBand.min) : windowAt;
+    const top = Math.max(0, anchor - headerSize);
     return Math.max(0, Math.min(count - 1, layout.indexAt(top) - overscanSplit.before));
   });
   // Before the first layout the viewport is unknown. A list that says its size in its style gets the rows that fill it (the
@@ -253,9 +305,91 @@
     return size;
   });
   const firstWindow = $derived(initialNumToRender ?? (styleSize ? Math.max(1, Math.ceil(styleSize / (fixed ? (rowHeight as number) : typeof estimatedRowHeight === "number" ? estimatedRowHeight : 48))) : 10));
+
+  const nativeInitRange = $derived.by(() => {
+    if (!useNativeList || count === 0) return { start: 0, end: -1 };
+    const win = Math.max(firstWindow, 16);
+    if (alignToEnd && initialScrollIndex === undefined) {
+      return { start: Math.max(0, count - win), end: count - 1 };
+    }
+    if (initialScrollIndex !== undefined) {
+      const idx = Math.max(0, Math.min(count - 1, initialScrollIndex));
+      const s = Math.max(0, idx - Math.floor(win / 2));
+      return { start: s, end: Math.min(count - 1, s + win - 1) };
+    }
+    return { start: 0, end: Math.min(count - 1, win - 1) };
+  });
+  const nativeFirst = $derived.by(() => {
+    if (!useNativeList || count === 0) return 0;
+    const r = nativeRange ?? nativeInitRange;
+    return Math.max(0, Math.min(count - 1, r.start));
+  });
+  const nativeLast = $derived.by(() => {
+    if (!useNativeList || count === 0) return -1;
+    const r = nativeRange ?? nativeInitRange;
+    return Math.max(nativeFirst, Math.min(count - 1, r.end));
+  });
+  const nativeIndices = $derived.by(() => {
+    if (!useNativeList || count === 0) return [] as number[];
+    const out: number[] = [];
+    for (let index = nativeFirst; index <= nativeLast; index++) out.push(index);
+    return out;
+  });
+  function contentAxisPadding(style: unknown, isHoriz: boolean): { start: number; end: number; crossStart: number; crossEnd: number } {
+    const flat: Record<string, unknown> = {};
+    const walk = (one: unknown) => {
+      if (Array.isArray(one)) for (const inner of one) walk(inner);
+      else if (one && typeof one === "object") Object.assign(flat, one);
+    };
+    walk(style);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const padAll = num(flat.padding) ?? 0;
+    const padV = num(flat.paddingVertical) ?? padAll;
+    const padH = num(flat.paddingHorizontal) ?? padAll;
+    const padTop = num(flat.paddingTop) ?? padV;
+    const padBottom = num(flat.paddingBottom) ?? padV;
+    const padLeft = num(flat.paddingLeft) ?? num(flat.paddingStart) ?? padH;
+    const padRight = num(flat.paddingRight) ?? num(flat.paddingEnd) ?? padH;
+    return isHoriz
+      ? { start: padLeft, end: padRight, crossStart: padTop, crossEnd: padBottom }
+      : { start: padTop, end: padBottom, crossStart: padLeft, crossEnd: padRight };
+  }
+
+  const nativePadding = $derived(contentAxisPadding(contentContainerStyle, horizontal));
+  const nativeEstimatedDp = $derived.by(() => {
+    if (rowHeight !== undefined) return rowHeight;
+    if (typeof estimatedRowHeight === "number") return estimatedRowHeight;
+    return count > 0 ? estimatedRowHeight(items[0], 0) : 72;
+  });
+  const nativeListConfig = $derived<NativeListConfig>({
+    totalCount: count,
+    estimatedItemDp: nativeEstimatedDp,
+    horizontal,
+    alignToEnd,
+    maintainVisible: Boolean(maintainVisibleContentPosition),
+    showsVerticalScrollIndicator: rest.showsVerticalScrollIndicator,
+    showsHorizontalScrollIndicator: rest.showsHorizontalScrollIndicator,
+    scrollEnabled: rest.scrollEnabled,
+    padStartDp: nativePadding.start,
+    padEndDp: nativePadding.end,
+    overscan: Math.max(4, overscan),
+    initialIndex: initialScrollIndex ?? (alignToEnd && count > 0 ? count - 1 : -1),
+  });
+  const nativeSlotStyle = $derived<ViewStyle>(
+    horizontal
+      ? { position: "absolute", left: 0, top: nativePadding.crossStart, bottom: nativePadding.crossEnd }
+      : { position: "absolute", top: 0, left: nativePadding.crossStart, right: nativePadding.crossEnd },
+  );
+  const nativeRowStyle = $derived<ViewStyle>(
+    horizontal
+      ? { position: "absolute", left: 0, top: nativePadding.crossStart, bottom: nativePadding.crossEnd, ...(rowHeight !== undefined ? { width: rowHeight } : {}) }
+      : { position: "absolute", top: 0, left: nativePadding.crossStart, right: nativePadding.crossEnd, ...(rowHeight !== undefined ? { height: rowHeight } : {}) },
+  );
+
   const last = $derived.by(() => {
     if (!viewport) return Math.min(count - 1, first + firstWindow - 1);
-    const bottom = Math.max(0, windowAt - headerSize) + viewport;
+    const anchor = jumpBand ? Math.max(windowAt, jumpBand.max) : windowAt;
+    const bottom = Math.max(0, anchor - headerSize) + viewport;
     return Math.min(count - 1, layout.endIndex(bottom) + overscanSplit.after);
   });
   const indices = $derived.by(() => {
@@ -294,9 +428,11 @@
       prevSlots = [];
       return [] as RecycleSlot[];
     }
+    const winFirst = useNativeList ? nativeFirst : first;
+    const winLast = useNativeList ? nativeLast : last;
     const minPool = fixed && viewport ? Math.min(count, Math.ceil(viewport / (rowHeight as number)) + 1 + 2 * overscan) : 0;
     const typeAt = itemType ? (idx: number) => itemType(items[idx], idx) : undefined;
-    const next = assignRecycleSlots(prevSlots, first, last, count, minPool, typeAt);
+    const next = assignRecycleSlots(prevSlots, winFirst, winLast, count, minPool, typeAt);
     prevSlots = next;
     return next;
   });
@@ -414,27 +550,65 @@
   }
   onDestroy(() => {
     clearTimeout(viewableTimer); clearTimeout(frame); clearTimeout(fallback); clearTimeout(dirResetTimer);
-    if (scroller?.tag) clearNativeViewportHold(scroller.tag);
+    clearTimeout(jumpBandTimer); clearTimeout(pinToEndTimer);
+    if (!useNativeList && scroller?.tag) clearNativeViewportHold(scroller.tag);
   });
   // Re-evaluate once heights or items change under a stationary viewport.
-  $effect(() => { void layout; void count; untrack(scheduleViewable); });
-  function startAxisPadding(style: ScrollViewProps["contentContainerStyle"], isHoriz: boolean): number {
-    if (!style || typeof style !== "object") return 0;
-    const flat = Array.isArray(style)
-      ? Object.assign({}, ...style.filter((s): s is ViewStyle => Boolean(s && typeof s === "object")))
-      : (style as ViewStyle);
-    const axis = isHoriz
-      ? (flat.paddingStart ?? flat.paddingLeft ?? flat.paddingHorizontal ?? flat.padding)
-      : (flat.paddingTop ?? flat.paddingVertical ?? flat.padding);
-    return typeof axis === "number" && Number.isFinite(axis) && axis > 0 ? axis : 0;
-  }
+  $effect(() => { if (useNativeList) return; void layout; void count; untrack(scheduleViewable); });
+
+  // Apply prepend / header-shift offset AFTER template effects resize the spacer & shift row wrappers,
+  // and BEFORE `setNativeViewportHold` submits updated bounds, so `DirectHost` flushes `Transaction.Mount`
+  // + `adjustScrollOffset` atomically in ONE UI-thread Looper message while preserving fling velocity.
+  $effect(() => {
+    if (useNativeList) return;
+    void prependTick;
+    const delta = pendingPrependDelta;
+    if (delta === 0) return;
+    pendingPrependDelta = 0;
+    untrack(() => whenReady(() => adjustScrollOffset(delta)));
+  });
+
+  // Execute long animated jump AFTER template effects mount the destination + approach band rows,
+  // snapping atomically to `approach` alongside `Transaction.Mount` before gliding smoothly to `target`.
+  $effect(() => {
+    if (useNativeList) return;
+    void jumpTick;
+    const req = jumpRequest;
+    if (!req) return;
+    jumpRequest = null;
+    untrack(() => {
+      whenReady(() => {
+        dispatchScrollTo(req.approach, false);
+        dispatchScrollTo(req.target, true);
+      });
+    });
+  });
+
+  // Keep `scrollToEnd` pinned to the exact measured bottom when destination rows measure taller than estimates.
+  $effect(() => {
+    if (useNativeList) return;
+    const currentEndExtent = layout.total + footerSize;
+    if (!pinToEnd || jumpRequest !== null) return;
+    if (currentEndExtent <= lastPinnedTotal + 0.5) return;
+    lastPinnedTotal = currentEndExtent;
+    clearTimeout(pinToEndTimer);
+    pinToEndTimer = setTimeout(() => { pinToEnd = false; pinToEndTimer = undefined; }, 450);
+    untrack(() => {
+      const endOffset = reachable();
+      scroll = endOffset;
+      lastScrollSample = endOffset;
+      const stillGliding = jumpBand !== null;
+      whenReady(() => dispatchScrollTo(endOffset, stillGliding));
+    });
+  });
 
   // Push committed window bounds to native ScrollView viewport-hold after each window/layout commit.
   $effect(() => {
+    if (useNativeList) return;
     const enabled = holdEnabled;
     const tag = scrollerTag;
     const isHoriz = horizontal;
-    const contentStart = headerSize + startAxisPadding(contentContainerStyle, isHoriz);
+    const contentStart = headerSize + Math.max(0, contentAxisPadding(contentContainerStyle, isHoriz).start);
     const bounds = computeViewportHoldBounds({
       enabled,
       waiting,
@@ -463,9 +637,15 @@
   });
 
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
-    const { contentOffset } = event.nativeEvent;
-    const nextPos = horizontal ? contentOffset.x : contentOffset.y;
+    const { contentOffset, contentSize } = event.nativeEvent;
     const nowMs = performance.now();
+    if (pendingShiftGuard) {
+      const eventExtent = contentSize ? (horizontal ? contentSize.width : contentSize.height) : 0;
+      const decision = reconcilePrependScrollEvent(pendingShiftGuard, eventExtent, nowMs);
+      if (decision.clearGuard) pendingShiftGuard = null;
+      if (!decision.accept) return;
+    }
+    const nextPos = horizontal ? contentOffset.x : contentOffset.y;
     if (lastScrollAt > 0) {
       const dt = nowMs - lastScrollAt;
       const delta = nextPos - lastScrollSample;
@@ -503,17 +683,8 @@
   const SPACER_WAIT_MS = 1000;
   /** The sum of the numeric padding of a content container style at the two ends of the axis: the content the platform scrolls holds it too. A value that is not a number (a percentage) counts for none. */
   function axisPadding(style: unknown): number {
-    const flat: Record<string, unknown> = {};
-    const walk = (one: unknown) => {
-      if (Array.isArray(one)) for (const inner of one) walk(inner);
-      else if (one && typeof one === "object") Object.assign(flat, one);
-    };
-    walk(style);
-    const number = (value: unknown) => (typeof value === "number" ? value : undefined);
-    const both = number(flat[horizontal ? "paddingHorizontal" : "paddingVertical"]) ?? number(flat.padding) ?? 0;
-    const start = number(flat[horizontal ? "paddingLeft" : "paddingTop"]) ?? (horizontal ? number(flat.paddingStart) : undefined) ?? both;
-    const end = number(flat[horizontal ? "paddingRight" : "paddingBottom"]) ?? (horizontal ? number(flat.paddingEnd) : undefined) ?? both;
-    return start + end;
+    const pad = contentAxisPadding(style, horizontal);
+    return pad.start + pad.end;
   }
   /** The inset after the content that the platform scrolls into: `contentInset` is iOS's; Android's scroll view has none, so it is not counted there. */
   function insetAfter(): number {
@@ -556,10 +727,10 @@
     checkEnd();
     scheduleViewable();
   }
-  $effect(() => { void count; untrack(() => sendInitial()); });
+  $effect(() => { if (useNativeList) return; void count; untrack(() => sendInitial()); });
   // The header goes (or comes): the jump and a request for a row stop waiting for a first layout of it that will not come, and the size it had is gone with it.
   $effect(() => {
-    if (header) return;
+    if (useNativeList || header) return;
     untrack(() => {
       headerSize = 0;
       headerSeen = false;
@@ -569,7 +740,7 @@
   });
 
   $effect(() => {
-    if (footer) return;
+    if (useNativeList || footer) return;
     untrack(() => { footerSize = 0; });
   });
   // `ScrollView` wraps `native-scroll`, which does not synthesize React Native's `onContentSizeChange`;
@@ -577,6 +748,7 @@
   let lastContentW = -1;
   let lastContentH = -1;
   $effect(() => {
+    if (useNativeList) return;
     const cb = onContentSizeChange;
     if (!cb) return;
     const main = axisPadding(contentContainerStyle) + headerSize + layout.total + footerSize;
@@ -596,6 +768,64 @@
   // Only while the jump waits for it: a list that is not scrolled to a row asks for no layout events of its spacer.
   const spacerProps = { onLayout: handleSpacerLayout };
 
+  function handleNativeLayout(event: LayoutChangeEvent) {
+    const { width, height } = event.nativeEvent.layout;
+    viewport = horizontal ? width : height;
+    viewportCross = horizontal ? height : width;
+    laidOut = true;
+    sendPendingScroll();
+    onLayout?.(event);
+  }
+
+  function handleListRange(event: NativeListRangeEvent) {
+    const ev = event.nativeEvent;
+    // Drop stale pre-prepend / pre-filter events that were already queued before a dataset length change committed.
+    if (typeof ev.totalCount === "number" && ev.totalCount !== count) return;
+    nativeAtEnd = ev.isAtEnd;
+    if (ev.viewport > 0) viewport = ev.viewport;
+    if (count === 0 || ev.reqEnd < ev.reqStart) {
+      if (nativeRange !== null) nativeRange = null;
+    } else {
+      const s = Math.max(0, Math.min(count - 1, ev.reqStart));
+      const e = Math.max(s, Math.min(count - 1, ev.reqEnd));
+      if (!nativeRange || nativeRange.start !== s || nativeRange.end !== e) {
+        nativeRange = { start: s, end: e };
+      }
+    }
+    if (onContentSizeChange && ev.contentExtent > 0) {
+      const w = horizontal ? ev.contentExtent : viewportCross;
+      const h = horizontal ? viewportCross : ev.contentExtent;
+      if (Math.abs(w - lastContentW) >= 0.5 || Math.abs(h - lastContentH) >= 0.5) {
+        lastContentW = w;
+        lastContentH = h;
+        onContentSizeChange(w, h);
+      }
+    }
+    if (onEndReached && count > 0 && ev.lastVisible >= 0 && !(firedFor === count && firedForItems === items)) {
+      const remaining = ev.contentExtent - (ev.scrollOffset + ev.viewport);
+      if (remaining <= onEndReachedThreshold * Math.max(1, ev.viewport) || ev.lastVisible >= count - 1) {
+        firedFor = count;
+        firedForItems = items;
+        onEndReached();
+      }
+    }
+    if (onViewableItemsChanged && count > 0 && ev.firstVisible >= 0 && ev.lastVisible >= ev.firstVisible) {
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient viewability diff set, never rendered
+      const now = new Map<string | number, ViewToken<T>>();
+      const lo = Math.max(0, Math.min(count - 1, ev.firstVisible));
+      const hi = Math.max(lo, Math.min(count - 1, ev.lastVisible));
+      for (let i = lo; i <= hi; i++) {
+        const key = keyAt(i);
+        now.set(key, { item: items[i], key, index: i, isViewable: true });
+      }
+      const changed: ViewToken<T>[] = [];
+      for (const [key, token] of now) if (!viewable.has(key)) changed.push(token);
+      for (const [key, token] of viewable) if (!now.has(key)) changed.push({ ...token, isViewable: false });
+      viewable = now;
+      if (changed.length) onViewableItemsChanged({ viewableItems: [...now.values()], changed });
+    }
+  }
+
   function handleLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
     viewport = horizontal ? width : height;
@@ -611,8 +841,25 @@
 
   function handleHeaderLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
-    headerSize = horizontal ? width : height;
+    const nextHeader = horizontal ? width : height;
+    const prevHeader = headerSize;
+    const wasSeen = headerSeen;
+    headerSize = nextHeader;
     headerSeen = true;
+    if (maintainVisibleContentPosition && wasSeen && !waiting) {
+      const headerDelta = nextHeader - prevHeader;
+      if (Math.abs(headerDelta) >= 1 && scroll > Math.max(prevHeader, 1)) {
+        const nextScroll = Math.max(0, scroll + headerDelta);
+        scroll = nextScroll;
+        lastScrollSample += headerDelta;
+        if (headerDelta > 0) {
+          const postExtent = axisPadding(contentContainerStyle) + nextHeader + layout.total + footerSize;
+          pendingShiftGuard = armPrependShiftGuard(pendingShiftGuard, headerDelta, postExtent, performance.now());
+        }
+        pendingPrependDelta += headerDelta;
+        prependTick++;
+      }
+    }
     sendInitial();
     sendPendingScroll();
   }
@@ -643,7 +890,20 @@
     pendingScroll = null;
     send();
   }
-  function scrollTo(position: number, animated: boolean) {
+  function clearJumpState() {
+    pinToEnd = false;
+    clearTimeout(pinToEndTimer);
+    pinToEndTimer = undefined;
+    jumpRequest = null;
+    if (jumpBand !== null) jumpBand = null;
+    clearTimeout(jumpBandTimer);
+    jumpBandTimer = undefined;
+  }
+  function handleScrollBeginDrag(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    clearJumpState();
+    onScrollBeginDrag?.(event);
+  }
+  function dispatchScrollTo(position: number, animated: boolean) {
     if (scroller?.tag) {
       lastHoldKey = "";
       clearNativeViewportHold(scroller.tag);
@@ -651,6 +911,35 @@
     const x = horizontal ? position : 0;
     const y = horizontal ? 0 : position;
     scroller?.dispatchCommand("scrollTo", [x, y, animated]);
+  }
+  function adjustScrollOffset(delta: number) {
+    if (delta === 0) return;
+    if (Platform.OS === "android") {
+      const dx = horizontal ? delta : 0;
+      const dy = horizontal ? 0 : delta;
+      scroller?.dispatchCommand("adjustScrollOffset", [dx, dy]);
+      return;
+    }
+    dispatchScrollTo(Math.max(0, scroll), false);
+  }
+  function scrollTo(position: number, animated: boolean) {
+    const clampedTarget = viewport > 0 ? Math.min(position, reachable()) : position;
+    const approach = animated ? computeAnimatedJumpApproach(scroll, clampedTarget, viewport) : null;
+    if (approach !== null) {
+      jumpRequest = { approach, target: position };
+      queueMicrotask(() => {
+        const req = jumpRequest;
+        if (!req) return;
+        scroll = clampedTarget;
+        lastScrollSample = clampedTarget;
+        jumpBand = { min: Math.min(req.approach, clampedTarget), max: Math.max(req.approach, clampedTarget) };
+        clearTimeout(jumpBandTimer);
+        jumpBandTimer = setTimeout(() => { jumpBand = null; jumpBandTimer = undefined; }, 400);
+        jumpTick++;
+      });
+      return;
+    }
+    dispatchScrollTo(position, animated);
   }
 
   // Commands, not reads: called from an effect they must not subscribe it to the list's own state (the window, the row sizes, the header), and from anywhere, a derived included, so they write no state: the
@@ -661,7 +950,40 @@
     if (!initialSent) queueMicrotask(() => { if (!initialSent) initialSent = true; });
   }
   export function scrollToOffset(offset: number, animated = true) {
-    untrack(() => { takeOver(); whenReady(() => scrollTo(Math.max(0, offset), animated)); });
+    if (useNativeList) {
+      untrack(() => {
+        const clamped = Math.max(0, offset);
+        if (clamped <= 0 && count > 0) {
+          nativeRange = { start: 0, end: Math.min(count - 1, Math.max(firstWindow, 16) + overscan) };
+          nativeAtEnd = false;
+        }
+        const send = () => scroller?.dispatchCommand("scrollTo", [horizontal ? clamped : 0, horizontal ? 0 : clamped, animated]);
+        if (scroller) send(); else pendingScroll = { send, needsHeader: false };
+      });
+      return;
+    }
+    untrack(() => { clearJumpState(); takeOver(); whenReady(() => scrollTo(Math.max(0, offset), animated)); });
+  }
+  export function scrollToEnd(animated = true) {
+    if (useNativeList) {
+      untrack(() => {
+        if (count > 0) {
+          nativeRange = { start: Math.max(0, count - Math.max(firstWindow, 16) - overscan), end: count - 1 };
+          nativeAtEnd = true;
+        }
+        const send = () => scroller?.dispatchCommand("scrollToEnd", [animated]);
+        if (scroller) send(); else pendingScroll = { send, needsHeader: false };
+      });
+      return;
+    }
+    untrack(() => {
+      takeOver();
+      pinToEnd = true;
+      lastPinnedTotal = layout.total + footerSize;
+      clearTimeout(pinToEndTimer);
+      pinToEndTimer = setTimeout(() => { pinToEnd = false; pinToEndTimer = undefined; }, 750);
+      whenReady(() => scrollTo(reachable(), animated), true);
+    });
   }
 
   let prevFirstKey: string | number | undefined;
@@ -669,15 +991,62 @@
   $effect.pre(() => {
     const n = items.length;
     const firstKey = n > 0 ? keyAt(0) : undefined;
+    if (useNativeList) {
+      if (prevLength === 0 && n > 0) {
+        nativeRange = null;
+        nativeAtEnd = alignToEnd;
+      } else if (maintainVisibleContentPosition && prevFirstKey !== undefined && n > prevLength && firstKey !== prevFirstKey) {
+        const shiftLimit = Math.min(n, n - prevLength + 2);
+        for (let i = 1; i < shiftLimit; i++) {
+          if (keyAt(i) === prevFirstKey) {
+            if (recycle && prevSlots.length > 0) {
+              prevSlots = shiftRecycleSlotsForPrepend(prevSlots, i, n);
+            }
+            const curRange = untrack(() => nativeRange);
+            if (curRange !== null) {
+              nativeRange = {
+                start: Math.min(n - 1, curRange.start + i),
+                end: Math.min(n - 1, curRange.end + i),
+              };
+            }
+            break;
+          }
+        }
+      } else if (alignToEnd && nativeAtEnd && n > prevLength && firstKey === prevFirstKey) {
+        const curRange = untrack(() => nativeRange);
+        if (curRange !== null) {
+          const win = Math.max(firstWindow, 16);
+          nativeRange = {
+            start: Math.max(0, Math.min(curRange.start, n - win)),
+            end: n - 1,
+          };
+        }
+      } else if (n > 0) {
+        const curRange = untrack(() => nativeRange);
+        if (curRange !== null && curRange.start >= n) {
+          nativeRange = null;
+        }
+      }
+      prevFirstKey = firstKey;
+      prevLength = n;
+      return;
+    }
     if (maintainVisibleContentPosition && prevFirstKey !== undefined && n > prevLength && firstKey !== prevFirstKey) {
       const shiftLimit = Math.min(n, n - prevLength + 2);
       for (let i = 1; i < shiftLimit; i++) {
         if (keyAt(i) === prevFirstKey) {
+          if (recycle && prevSlots.length > 0) {
+            prevSlots = shiftRecycleSlotsForPrepend(prevSlots, i, n);
+          }
           const delta = untrack(() => layout.offsetOf(i));
           if (delta > 0) {
             const nextScroll = untrack(() => scroll) + delta;
             scroll = nextScroll;
-            untrack(() => whenReady(() => scrollTo(nextScroll, false)));
+            lastScrollSample += delta;
+            const postExtent = untrack(() => axisPadding(contentContainerStyle) + headerSize + layout.total + footerSize);
+            pendingShiftGuard = armPrependShiftGuard(pendingShiftGuard, delta, postExtent, performance.now());
+            pendingPrependDelta += delta;
+            prependTick++;
           }
           break;
         }
@@ -688,7 +1057,23 @@
   });
 
   export function scrollToIndex(index: number, animated = true, viewPosition = 0) {
+    if (useNativeList) {
+      untrack(() => {
+        if (count === 0) return;
+        const clamped = Math.max(0, Math.min(count - 1, index));
+        const win = Math.max(firstWindow, 16);
+        nativeRange = {
+          start: Math.max(0, clamped - Math.floor(win / 2) - overscan),
+          end: Math.min(count - 1, clamped + Math.ceil(win / 2) + overscan),
+        };
+        nativeAtEnd = alignToEnd && clamped === count - 1 && viewPosition >= 0.9;
+        const send = () => scroller?.dispatchCommand("scrollToIndex", [clamped, viewPosition, animated]);
+        if (scroller) send(); else pendingScroll = { send, needsHeader: false };
+      });
+      return;
+    }
     untrack(() => {
+      clearJumpState();
       takeOver();
       whenReady(() => {
         if (count === 0) return;
@@ -702,7 +1087,56 @@
   }
 </script>
 
-<ScrollView {...rest} {horizontal} {scrollEventThrottle} maintainVisibleContentPosition={typeof maintainVisibleContentPosition === "object" ? maintainVisibleContentPosition : undefined} contentContainerStyle={contentStyle} onScroll={handleScroll} onLayout={handleLayout} ref={handleRef}>
+{#if useNativeList}
+  <native-list
+    nativeProps={resolveNativeListProps({
+      ...rest,
+      listConfig: nativeListConfig,
+      onListRange: handleListRange,
+      onScroll,
+      onScrollBeginDrag,
+      onLayout: handleNativeLayout,
+      ref: handleRef,
+    })}
+  >
+    {#if header}
+      <native-view nativeStyle={nativeSlotStyle} listItem={HEADER_META}>
+        {@render header()}
+      </native-view>
+    {/if}
+    {#if recycle}
+      {#each slots as slot (slot)}
+        {@const index = indexOfSlot(slot)}
+        <native-view
+          nativeStyle={index < 0 ? hiddenStyle : nativeRowStyle}
+          listItem={index >= 0 ? listItemMeta(index, String(keyAt(index))) : HIDDEN_META}
+        >
+          {#if index >= 0}{@render row(items[index], index)}{/if}
+        </native-view>
+      {/each}
+    {:else}
+      {#each nativeIndices as index (keyAt(index))}
+        <native-view
+          nativeStyle={nativeRowStyle}
+          listItem={listItemMeta(index, String(keyAt(index)))}
+        >
+          {@render row(items[index], index)}
+        </native-view>
+      {/each}
+    {/if}
+    {#if count === 0 && empty}
+      <native-view nativeStyle={nativeSlotStyle} listItem={EMPTY_META}>
+        {@render empty()}
+      </native-view>
+    {/if}
+    {#if footer}
+      <native-view nativeStyle={nativeSlotStyle} listItem={FOOTER_META}>
+        {@render footer()}
+      </native-view>
+    {/if}
+  </native-list>
+{:else}
+<ScrollView {...rest} {horizontal} {scrollEventThrottle} maintainVisibleContentPosition={typeof maintainVisibleContentPosition === "object" ? maintainVisibleContentPosition : undefined} contentContainerStyle={contentStyle} onScroll={handleScroll} onScrollBeginDrag={handleScrollBeginDrag} onLayout={handleLayout} ref={handleRef}>
   {#if header}<native-view nativeProps={headerProps}>{@render header()}</native-view>{/if}
   <native-view nativeStyle={spacerStyle} nativeProps={initialScrollIndex !== undefined && !initialSent ? spacerProps : undefined}>
     {#if recycle}
@@ -739,3 +1173,4 @@
   {#if count === 0 && empty}<native-view>{@render empty()}</native-view>{/if}
   {#if footer}<native-view nativeProps={onContentSizeChange || (initialScrollIndex !== undefined && !initialSent) ? footerProps : undefined}>{@render footer()}</native-view>{/if}
 </ScrollView>
+{/if}

@@ -1,11 +1,12 @@
 #pragma once
 
 #include <fbjni/fbjni.h>
-#include <folly/dynamic.h>
 #include <jsi/jsi.h>
 
 #include <cstdint>
+#include <string>
 
+#include "DirectEventRing.h"
 #include "MountingDelegate.h"
 
 namespace expo::svelteengine {
@@ -16,7 +17,7 @@ void installDirectEngineJsi(
     facebook::jsi::Runtime &rt,
     facebook::jni::global_ref<JMountingManager::javaobject> mountingManager);
 
-// Clears the active `MountingManager` reference when the module tears down.
+// Clears the active `MountingManager` reference and drains pending event rings on teardown.
 void detachDirectEngineMountingManager() noexcept;
 
 // True when `tag` lies in `NodeArena`'s disjoint Direct Engine handle space (`[0x40020000..0x5FFFFFFE]`).
@@ -25,15 +26,22 @@ bool isDirectTag(int32_t tag) noexcept;
 // Leaf-locked scroll offset update (lock level 0: safe from Android Main thread, zero `DirectEngineCore` lock).
 void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept;
 
-// Routes any native Android event (touch/click/scroll/input/switch/image/modal/nav) for a Direct tag
-// straight to JS `DirectHost` via `MountingManager.onDirectEvent` (zero Fabric EventEmitters).
-void dispatchDirectEvent(int32_t tag, const char *eventName, const folly::dynamic &payload);
+// Enqueues any native Android event for a Direct tag into `DirectEventRing`,
+// emitting at most ONE coalesced `onDirectWake()` across all pending events until JS calls `drainEvents()`.
+void pushDirectEvent(const expo::sveltecore::DirectEventRecord &ev, const std::string *strPayload = nullptr);
 
-// Coalesced zero-JSON Direct scroll dispatch (Main thread only, leaf lock level 0):
-// - `kind == 0` ("scroll"): overwrites per-tag latest snapshot in `ScrollCoalescer` and emits at
-//   most ONE empty-payload wake while in flight; JS pulls the latest coordinates synchronously via
-//   `__svelteDirectEngine.takePendingScroll(tag)`.
-// - `kind == 1..4` (drag/momentum lifecycle): delivered intact as discrete events (never dropped).
+// Enqueues a Direct surface configuration update (window size/density/fontScale/RTL) via `DirectEventRing`.
+void dispatchDirectSurfaceConfig(
+    int32_t surfaceId,
+    float widthDp,
+    float heightDp,
+    float density,
+    float fontScale,
+    bool rtl);
+
+// Coalesced Direct scroll dispatch (Main thread only, leaf lock level 0):
+// - `kind == 0` ("scroll"): overwrites in-place in `DirectEventRing` unless blocked by a drag/momentum barrier.
+// - `kind == 1..4` (drag/momentum lifecycle): delivered intact in strict FIFO order.
 void dispatchDirectScroll(
     int32_t tag,
     int32_t kind,
@@ -46,8 +54,46 @@ void dispatchDirectScroll(
     float velocityX,
     float velocityY);
 
-// Attaches Direct Engine UI-thread Reanimated globals (`__svelteDirectUIUpdate`, `__svelteDirectUIClear`,
-// `__svelteDirectMeasure`) via `dlsym` on `libreanimated.so` (zero compile-time coupling when Reanimated is absent).
+// Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`).
+void dispatchDirectSwipeEvent(int32_t tag, int32_t eventCode, int32_t side);
+
+// Coalesced Direct `EngineList` requested-window & viewport metrics update.
+void dispatchDirectListRange(
+    int32_t tag,
+    int32_t reqStart,
+    int32_t reqEnd,
+    int32_t firstVisible,
+    int32_t lastVisible,
+    float scrollOffsetDp,
+    float contentExtentDp,
+    float viewportDp,
+    float velocityDpPerSec,
+    bool isAtEnd,
+    int32_t totalCount);
+
+// Leaf-locked batch update of `EngineList` mounted child viewport offsets (dp) for `getBoundingClientRect`.
+void updateDirectListItemOffsets(const int32_t *tags, const float *xDp, const float *yDp, uint32_t count) noexcept;
+
+// Direct `MotionGraph` discrete completion callback (`DirectEventKind::MotionFinish`).
+void dispatchDirectMotionFinish(int32_t motionId, int32_t seq, bool finished, float value);
+
+// Direct `EngineGestureHost` discrete/coalescable gesture callback (`GestureEvent` / `GestureUpdate`).
+void dispatchDirectGestureEvent(
+    int32_t tag,
+    int32_t gestureId,
+    int32_t phase,
+    int32_t stateFlags,
+    float tx,
+    float ty,
+    float vx,
+    float vy,
+    float localX,
+    float localY,
+    float scale,
+    float absY);
+
+// Attaches Direct Engine UI-thread Reanimated globals (`__svelteDirectUIUpdate`, `__svelteDirectUIClear`)
+// via `dlsym` on `libreanimated.so` (zero compile-time coupling when Reanimated is absent).
 void attachDirectReanimatedUiRuntime() noexcept;
 
 // Dispatches a Direct Engine entering/layout animation synchronously on Reanimated's UI worklet runtime

@@ -17,6 +17,7 @@
 
 import { mergeHostProps, peekMergedHostProps } from "../native-props.ts";
 import { NativeNode } from "../renderer.ts";
+import { wantsAnimation } from "../runtime/animation-keys.ts";
 import { foreignText } from "../fabric/foreign-text.ts";
 import { loadReanimated } from "../fabric/reanimated-load.ts";
 import type * as ViewConfigsMod from "../fabric/view-configs.ts";
@@ -51,7 +52,6 @@ interface FabricUIManagerBinding {
 export interface ForeignEngineBridgeModule {
   bindForeignSlot?(slotTag: number, surfaceId: number, foreignRootTag: number): boolean;
   prepareForeignUnmount?(slotTag: number): boolean;
-  reanimatedLoaded?(): void;
 }
 
 interface SubtreeState {
@@ -83,18 +83,8 @@ interface LiveIsland {
   dirty: boolean;
 }
 
-const ANIMATION_KEYS = new Set(["animatedStyle", "animatedProps", "entering", "exiting", "layout"]);
-const CSS_ANIM_RE = /^(?:animation[A-Z]|transition(?:[A-Z]|$))/;
-
 type AnimationMod = typeof import("../fabric/animation.ts");
 let cachedAnimMod: AnimationMod | null = null;
-
-function hasAnyAnimationProp(props: Record<string, unknown>): boolean {
-  for (const k in props) {
-    if (ANIMATION_KEYS.has(k) || CSS_ANIM_RE.test(k)) return true;
-  }
-  return false;
-}
 
 function positionOf(node: NativeNode): number[] {
   const out: number[] = [];
@@ -164,7 +154,7 @@ function flattenChildNodes(parent: NativeNode, out: NativeNode[]): void {
   }
 }
 
-export interface ProductionFabricIslandDriver extends FabricIslandDriver {
+interface ProductionFabricIslandDriver extends FabricIslandDriver {
   flush(surfaceId?: number): void;
   dispose(): void;
 }
@@ -397,7 +387,7 @@ export function createFabricIslandDriver(
       };
     }
 
-    if (st.animated || hasAnyAnimationProp(propsForSplit)) {
+    if (st.animated || wantsAnimation(propsForSplit)) {
       const animMod = ensureAnimationMod();
       st.animated = true;
       propsForSplit = animMod.animationProps(node, st.animTarget, propsForSplit);
@@ -406,7 +396,6 @@ export function createFabricIslandDriver(
     const { rnProps, handlers, config } = splitForeignProps(propsForSplit, viewName, node);
     st.handlers = handlers;
 
-    // Build children recursively.
     const flatKids: NativeNode[] = [];
     if (!lone) flattenChildNodes(node, flatKids);
     const childFabricNodes: object[] = [];

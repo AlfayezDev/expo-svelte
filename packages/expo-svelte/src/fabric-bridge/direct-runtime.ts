@@ -1,11 +1,11 @@
 /**
- * Live Runtime Controller for the Direct Svelte Engine (`src/fabric-bridge/direct-runtime.ts`).
+ * Live runtime controller for the Direct Svelte Engine.
  *
  * Bridges `SvelteEngineModule` (`directEvent`, `holdMounts`, `dispatchCommand`, `engineAnimate`)
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional lazy `ForeignSlotAdapter`.
  *
- * Kept in `src/fabric-bridge/` so `src/direct/` remains 100% air-gapped (Law 4).
+ * Lives in `src/fabric-bridge/` so `src/direct/` stays free of Fabric and React imports.
  */
 
 import { dynamicStyleOf, stateStylesOf } from "../classes.ts";
@@ -14,6 +14,8 @@ import {
   DirectHost,
   Kind,
   createDefaultDirectHostContext,
+  dispatchMotionFinishEvent,
+  dispatchNativeGestureEvent,
   getDirectEngineJsi,
   type DirectHostHandle,
   type DirectHostHooks,
@@ -35,6 +37,7 @@ import renderer, {
   setUnlinkSink,
   type AnimationDriver,
 } from "../renderer.ts";
+import { mayAnimate, wantsAnimation } from "../runtime/animation-keys.ts";
 import { registerHostResizeObserver } from "../resize-observer.ts";
 import { getLinkPrepareSink } from "../router-hooks.ts";
 import { extractUiStyle, hasUiSignal, type UiStyleEntry } from "../ui-state-core.ts";
@@ -47,16 +50,10 @@ import { Pressability, type PressabilityConfig, type ResponderHandlers } from ".
 import { loadReanimated } from "../fabric/reanimated-load.ts";
 import { createResponder } from "../fabric/responder.ts";
 
-export interface DirectEventEnvelope {
-  readonly tag?: number;
-  readonly name?: string;
-  readonly payload?: string | Record<string, unknown>;
-}
-
 export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>, "addListener"> {
-  addListener?(eventName: "directEvent", listener: (event: DirectEventEnvelope) => void): { remove(): void };
+  addListener?(eventName: "directWake", listener: () => void): { remove(): void };
   addListener?(eventName: "animFinish", listener: (payload: { id: number; finished: boolean }) => void): { remove(): void };
-  addListener?(eventName: string, listener: (event: DirectEventEnvelope) => void): { remove(): void };
+  addListener?(eventName: string, listener: (event: Record<string, unknown>) => void): { remove(): void };
   holdMounts?(): void;
   releaseMounts?(): void;
   dispatchCommand?(tag: number, name: string, args: unknown[]): void;
@@ -106,51 +103,10 @@ interface MountedDirectSurface {
 
 const PRESS_HANDLER_NAMES = ["onPress", "onPressIn", "onPressOut", "onPressMove", "onLongPress", "onPressChange"] as const;
 
-const ANIMATION_ATTRIBUTES = new Set(["animatedStyle", "animatedProps", "entering", "exiting", "layout"]);
-const CSS_ANIMATION_KEY = /^(?:animation[A-Z]|transition(?:[A-Z]|$))/;
 const BULK_ANIMATED_NODES = 8;
 
 type AnimationModule = typeof import("../fabric/animation.ts");
 type GesturesModule = typeof import("../fabric/gestures.ts");
-
-function styleHasCssAnimKey(style: unknown): boolean {
-  if (Array.isArray(style)) {
-    for (let i = 0; i < style.length; i++) if (styleHasCssAnimKey(style[i])) return true;
-    return false;
-  }
-  if (!style || typeof style !== "object") return false;
-  for (const key in style as Record<string, unknown>) {
-    const c = key.charCodeAt(0);
-    if ((c === 97 || c === 116) && CSS_ANIMATION_KEY.test(key)) return true;
-  }
-  return false;
-}
-
-function isPlainStyleValues(style: unknown): boolean {
-  if (Array.isArray(style)) {
-    for (let i = 0; i < style.length; i++) if (!isPlainStyleValues(style[i])) return false;
-    return true;
-  }
-  if (!style || typeof style !== "object") return true;
-  const obj = style as Record<string, unknown>;
-  for (const key in obj) {
-    const v = obj[key];
-    if (v !== null && (typeof v === "object" || typeof v === "function")) return false;
-    const c = key.charCodeAt(0);
-    if ((c === 97 || c === 116) && CSS_ANIMATION_KEY.test(key)) return false;
-  }
-  return true;
-}
-
-function attrsWantAnimation(attrs: Readonly<Record<string, unknown>>, loaded: boolean): boolean {
-  for (const key in attrs) {
-    if (ANIMATION_ATTRIBUTES.has(key)) return true;
-    const c = key.charCodeAt(0);
-    if ((c === 97 || c === 116) && CSS_ANIMATION_KEY.test(key)) return true;
-  }
-  if (styleHasCssAnimKey(attrs.style)) return true;
-  return loaded ? !isPlainStyleValues(attrs.style) : false;
-}
 
 function kindToViewName(kind: KindValue): string {
   switch (kind) {
@@ -261,12 +217,7 @@ function defaultReadWindowConfig(): DirectSurfaceConfig {
   } catch {
     // Fallback to Dimensions scale or default 2.
   }
-  let rtl: boolean;
-  try {
-    rtl = getDirection() === "rtl";
-  } catch {
-    rtl = false;
-  }
+  const rtl = getDirection() === "rtl";
   return { widthDp, heightDp, density, fontScale, rtl };
 }
 
@@ -300,14 +251,18 @@ function defaultSubscribeColorScheme(onChange: (scheme: "light" | "dark") => voi
   };
 }
 
-function parseEventPayload(raw: string | Record<string, unknown> | undefined): Record<string, unknown> {
+function parseEventPayload(
+  raw: string | Record<string, unknown> | undefined,
+  onError?: (error: unknown) => void,
+): Record<string, unknown> {
   if (!raw) return {};
   if (typeof raw === "string") {
     if (raw.length === 0) return {};
     try {
       const parsed = JSON.parse(raw) as unknown;
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-    } catch {
+    } catch (err) {
+      onError?.(err);
       return {};
     }
   }
@@ -329,9 +284,12 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const engineMod = options.engineModule ?? null;
   const foreignAdapter = options.foreignAdapter ?? null;
 
-  // Lazy Reanimated & RNGH bridges (loaded only on first animated/gesture node -> 0 boot tax on plain screens).
+  // Lazy Reanimated & RNGH bridges (loaded only on first animated/gesture node).
+  // In `fabric: false` Android builds where Reanimated/RNGH are stubbed out, `animationUnavailable` latches
+  // once so universal Tailwind `transition-*` / `animate-*` styles degrade without crashing.
   let animationMod: AnimationModule | null = null;
   let gesturesMod: GesturesModule | null = null;
+  let animationUnavailable = false;
   let reanimatedNotified = false;
   const animTargets = new WeakMap<NativeNode, AnimationTarget>();
   const animatedNodes = new WeakSet<NativeNode>();
@@ -348,9 +306,21 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const uiDriveRecords = new Map<NativeNode, { tag: number; entries: readonly UiStyleEntry[]; handle: UiDriveAttachment | null }>();
   const pendingUiDrives = new Set<NativeNode>();
 
-  const loadAnimation = (): AnimationModule => {
+  const loadAnimation = (): AnimationModule | null => {
+    if (animationUnavailable) return null;
     if (animationMod) return animationMod;
-    loadReanimated();
+    try {
+      const loaded = loadReanimated();
+      const reaMod = loaded?.reanimated as Record<string, unknown> | undefined;
+      if (!reaMod || typeof reaMod.makeMutable !== "function") {
+        animationUnavailable = true;
+        return null;
+      }
+    } catch (err) {
+      options.onError?.(err);
+      animationUnavailable = true;
+      return null;
+    }
     if (!reanimatedNotified) {
       reanimatedNotified = true;
       options.onReanimatedLoaded?.();
@@ -365,10 +335,10 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     return animationMod;
   };
 
-  const loadGestures = (): GesturesModule => {
+  const loadGestures = (): GesturesModule | null => {
     if (gesturesMod) return gesturesMod;
     // RNGH UI-thread callbacks require Reanimated/Worklets initialized first.
-    loadAnimation();
+    if (!loadAnimation()) return null;
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy RNGH load on first gesture node
     gesturesMod = require("../fabric/gestures.ts") as GesturesModule;
     return gesturesMod;
@@ -404,7 +374,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       const node = rawNode as NativeNode;
       let next: Record<string, unknown> = attrs as Record<string, unknown>;
 
-      // 1. Resolve interactive pseudo-state & attribute styles (`disabled:`, `focus:`, `active:`, `focus-within:`, `aria-*:`, `data-*:`).
+      // Resolve interactive pseudo-state & attribute styles (`disabled:`, `focus:`, `active:`, `focus-within:`, `aria-*:`, `data-*:`).
       if (next.style !== undefined) {
         const isDisabled = isDisabledAttrs(next);
         if (isDisabled) pressedNodes.delete(node);
@@ -422,7 +392,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         interactiveFlags.delete(node);
       }
 
-      // 2. Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) entries.
+      // Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) entries.
       if (kind !== Kind.Foreign && (uiDriveRecords.has(node) || hasUiSignal(next.style))) {
         const extracted = extractUiStyle(next.style);
         if (extracted.entries.length > 0) {
@@ -442,22 +412,26 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         }
       }
 
-      // 3. Reanimated (`animatedStyle`, `animatedProps`, CSS animations/transitions, `entering`/`exiting`/`layout`, inline SharedValues).
+      // Reanimated (`animatedStyle`, `animatedProps`, CSS animations/transitions, `entering`/`exiting`/`layout`, inline SharedValues).
       // Foreign nodes run their own Fabric Reanimated attachment inside `fabric-island-driver.ts`.
-      if (kind !== Kind.Foreign) {
+      if (kind !== Kind.Foreign && !animationUnavailable) {
         const wasAnim = animatedNodes.has(node);
-        if (wasAnim || attrsWantAnimation(next, animationMod !== null)) {
+        if (wasAnim || (animationMod !== null ? mayAnimate(next) : wantsAnimation(next))) {
           const anim = loadAnimation();
-          animatedNodes.add(node);
-          next = anim.animationProps(node, targetFor(node, tag, kind), next);
+          if (anim) {
+            animatedNodes.add(node);
+            next = anim.animationProps(node, targetFor(node, tag, kind), next);
+          }
         }
       }
 
-      // 4. RNGH gestures (`gesture={Gesture.Pan()...}`).
-      if (next.gesture !== undefined || gestureNodes.has(node)) {
+      // RNGH gestures (`gesture={Gesture.Pan()...}`).
+      if (!animationUnavailable && (next.gesture !== undefined || gestureNodes.has(node))) {
         const gest = loadGestures();
-        if (next.gesture !== undefined) gestureNodes.add(node);
-        next = gest.gestureProps(node, targetFor(node, tag, kind), next);
+        if (gest) {
+          if (next.gesture !== undefined) gestureNodes.add(node);
+          next = gest.gestureProps(node, targetFor(node, tag, kind), next);
+        }
       }
 
       return next;
@@ -528,10 +502,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     hooks,
   });
   const host = new DirectHost(ctx);
-  // Cache JSI HostFunction once so hot coalesced scroll wakes never hit `HostObject::get`.
-  const takePendingScrollFn = options.jsi.takePendingScroll
-    ? options.jsi.takePendingScroll.bind(options.jsi)
-    : null;
+  // Cache JSI HostFunction once so hot wakes never hit `HostObject::get`.
+  const drainEventsFn = options.jsi.drainEvents ? options.jsi.drainEvents.bind(options.jsi) : null;
   const surfaces = new Map<number, MountedDirectSurface>();
   const pressabilities = new WeakMap<NativeNode, Pressability>();
 
@@ -659,16 +631,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   });
 
   const handleDirectEvent = (tag: number, name: string, rawPayload: string | Record<string, unknown>): boolean => {
-    // Coalesced Direct scroll wake: always drain the C++ slot first (even if the node unmounted)
-    // so the in-flight bit clears and JS renders directly at the latest offset with zero JSON parse.
-    if (name === "scroll" && (rawPayload === "" || rawPayload === undefined) && takePendingScrollFn) {
-      const latest = takePendingScrollFn(tag);
-      if (!latest) return false;
-      const scrollNode = host.nodeForTag(tag);
-      if (!scrollNode) return false;
-      return host.dispatchNativeEvent(tag, "scroll", latest);
-    }
-    const payload = parseEventPayload(rawPayload);
+    const payload = parseEventPayload(rawPayload, options.onError);
     if (name === "surfaceConfig") {
       const patch: Partial<DirectSurfaceConfig> = {};
       if (typeof payload.widthDp === "number" && payload.widthDp > 0) patch.widthDp = payload.widthDp;
@@ -684,6 +647,16 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       const h = typeof payload.height === "number" ? payload.height : 0;
       host.setModalSize(tag, w, h);
       return true;
+    }
+    if (name === "motionFinish") {
+      const id = typeof payload.id === "number" ? payload.id : tag;
+      const seq = typeof payload.seq === "number" ? payload.seq : 0;
+      const finished = payload.finished === true;
+      const value = typeof payload.value === "number" ? payload.value : 0;
+      return dispatchMotionFinishEvent(id, seq, finished, value);
+    }
+    if (name === "gestureEvent" || name === "gestureUpdate") {
+      return dispatchNativeGestureEvent(payload);
     }
     const node = host.nodeForTag(tag);
     if (!node) return false;
@@ -712,10 +685,19 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     return host.dispatchNativeEvent(tag, name, payload);
   };
 
-  const eventSub = engineMod?.addListener?.("directEvent", (ev) => {
-    if (!ev || typeof ev.tag !== "number" || typeof ev.name !== "string") return;
-    handleDirectEvent(ev.tag, ev.name, ev.payload ?? "");
-  });
+  const EMPTY_EVENT_PAYLOAD: Record<string, unknown> = Object.freeze({});
+  const drainPendingEvents = (): void => {
+    if (!drainEventsFn) return;
+    const batch = drainEventsFn();
+    for (let i = 0; i < batch.length; i++) {
+      const ev = batch[i]!;
+      if (typeof ev.tag === "number" && typeof ev.name === "string") {
+        handleDirectEvent(ev.tag, ev.name, ev.payload ?? EMPTY_EVENT_PAYLOAD);
+      }
+    }
+  };
+
+  const wakeSub = engineMod?.addListener?.("directWake", drainPendingEvents);
 
   const stopColorScheme = (options.subscribeColorScheme ?? defaultSubscribeColorScheme)((scheme) => {
     host.setColorScheme(scheme);
@@ -780,6 +762,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       }
       const config = (options.readWindowConfig ?? defaultReadWindowConfig)();
       host.startSurface(rootTag, rootNode, config);
+      drainPendingEvents();
       return instance;
     },
     stopSurface(rootTag: number): void {
@@ -804,7 +787,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       };
     },
     dispose(): void {
-      eventSub?.remove();
+      wakeSub?.remove();
       dirSub?.remove();
       stopColorScheme();
       for (const rec of uiDriveRecords.values()) rec.handle?.dispose();

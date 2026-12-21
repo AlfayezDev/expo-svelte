@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds both persistent E2E DST workers into tests/dst/.cache/direct-e2e/:
-#   1. `direct_core_worker` — C++20 DirectEngineCore + Standalone Yoga under ASan+UBSan+LSan (-Wall -Wextra -Werror)
-#   2. `direct-e2e-kotlin.jar` — Pure JVM Kotlin MountingManagerCore + TransactionOrder + SimViewBackend (0 android.jar!)
+#   1. direct_core_worker: C++20 DirectEngineCore + Standalone Yoga under ASan+UBSan+LSan (-Wall -Wextra -Werror)
+#   2. direct-e2e-kotlin.jar: Pure JVM Kotlin MountingManagerCore + TransactionOrder + SimViewBackend (no android.jar)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,8 +54,8 @@ fi
 KT_INPUTS=(
   "$KT_MAIN/TransactionOrder.kt"
   "$KT_MAIN/core/DirectHandle.kt"
-  "$KT_MAIN/core/ViewBackend.kt"
-  "$KT_MAIN/core/MountingManagerCore.kt"
+  "$HERE/ViewBackend.kt"
+  "$HERE/MountingManagerCore.kt"
   "$HERE/SimViewBackend.kt"
   "$HERE/DirectE2eWorker.kt"
 )

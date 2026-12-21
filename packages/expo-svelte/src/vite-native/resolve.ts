@@ -28,7 +28,7 @@ import {
 } from "../native-resolution.ts";
 import { packageRoot, sourceFile } from "../package-root.ts";
 import { remoteResolution } from "../remote/transform.ts";
-import { vendoredImport, vendoredRoot } from "../vendored.ts";
+import { fabricBridgePackages, vendoredImport, vendoredRoot } from "../vendored.ts";
 import { assetModuleSource, discoverAsset, isAssetPath, type DiscoveredAsset } from "./assets.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
 
@@ -443,9 +443,14 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     label: `${relative(options.root, resolve(dir))}/`,
   }));
   const enabledLibs = options.libraries;
+  const omitFabricBridge = options.platform === "android" && options.fabric === false;
+  const fabricBridgeSet = omitFabricBridge ? new Set<string>(fabricBridgePackages) : null;
   const disabledLibraries = new Set<string>(
     enabledLibs !== undefined ? libraryNames.filter((name) => !enabledLibs.includes(name)) : [],
   );
+  if (fabricBridgeSet) {
+    for (const name of fabricBridgeSet) disabledLibraries.add(name);
+  }
 
   // Built-in live-direction shims (`I18nManager` and `Modal`) from `react-native-live-direction`.
   const liveDirectionRedirects = new Map<string, string>();
@@ -596,7 +601,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       if (kit !== undefined) return kit;
 
       // Direct `expo-svelte` / `expo-svelte/*` package exports (works even from `node_modules/@sveltejs/kit`).
-      // Upgrade to `.android.*` / `.ios.*` / `.native.*` siblings so platform-specific entrypoints resolve cleanly.
+      // Upgrade to `.android.*` / `.ios.*` / `.native.*` siblings for platform-specific entrypoints.
       if (moduleName === "expo-svelte" || moduleName.startsWith("expo-svelte/")) {
         const selfTarget = resolveExpoSvelteExport(moduleName);
         if (selfTarget) return upgradeToPlatformVariant(selfTarget, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
@@ -657,7 +662,11 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       const vendored = vendoredImport(moduleName);
       const maybeOptional = vendored ?? (moduleName.startsWith("#vendor/") ? vendoredImport(moduleName.slice("#vendor/".length)) : undefined);
       if (maybeOptional && disabledLibraries.has(maybeOptional.vendored.name)) {
-        return registerStub(maybeOptional.vendored.name, enableMessage(maybeOptional.vendored.name));
+        const name = maybeOptional.vendored.name;
+        const msg = fabricBridgeSet?.has(name)
+          ? `${name} is not linked on Android because fabric: false is set in expo-svelte plugin options.`
+          : enableMessage(name);
+        return registerStub(name, msg);
       }
       if (vendored) {
         const target = vendored.subpath

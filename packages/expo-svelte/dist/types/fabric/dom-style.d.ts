@@ -58,8 +58,8 @@ export declare function transformRect(box: Rect, ops: readonly TransformOp[], or
     x: number;
     y: number;
 }): Rect;
-/** A style (an object, or arrays of them, with falsy entries) as one object, later entries winning; a shared value or any other object that is not a plain record is skipped. */
-export declare function flattenStyle(style: unknown, into?: Record<string, unknown>): Record<string, unknown>;
+import { flattenStyle } from "../runtime/flatten-style.js";
+export { flattenStyle };
 /** The style a node's own attributes give it (`style`, `nativeStyle`, the style of `class`), flattened. */
 export declare function naturalStyle(props: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /** The inline-style property names a node's `style` has accessors for (`NativeNode.style`): the ones Svelte's transitions and `animate:` write. */

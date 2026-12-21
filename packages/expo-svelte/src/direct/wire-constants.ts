@@ -25,6 +25,8 @@ export const Kind = {
   Toolbar: 17,
   ToolbarItem: 18,
   Foreign: 19,
+  List: 20,
+  SwipeRow: 21,
 } as const;
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 
@@ -69,6 +71,7 @@ export const StylePropId = {
   BorderStyle: 141,
   TransformOrigin: 142,
   Filter: 143,
+  LinearGradient: 144,
 
   // Scroll
   ScrollHorizontal: 30,
@@ -108,6 +111,11 @@ export const StylePropId = {
   ImageResizeMode: 81,
   ImageTint: 82,
   ImageHeaders: 83,
+  ImageOptions: 84,
+  ListConfig: 87,
+  ListItem: 88,
+  SwipeConfig: 89,
+  SwipeRole: 90,
   ModalProps: 100,
 
   // Yoga layout
@@ -185,24 +193,22 @@ export const CoreStatus = {
 export type CoreStatusValue = (typeof CoreStatus)[keyof typeof CoreStatus];
 
 // Bit-packed 32-bit handle layout matching `WireConstants.h` (`[0x40020000..0x5FFFFFFE]`).
-export const DIRECT_TAG_PREFIX = 0x40000000;
-export const DIRECT_TAG_PREFIX_MASK = 0xe0000000;
-export const SLOT_SHIFT = 1;
-export const SLOT_MASK = 0xffff;
-export const GEN_LOW_SHIFT = 17;
-export const GEN_LOW_MASK = 0xfff;
-export const GEN_LOW_MODULUS = 4095;
+const DIRECT_TAG_PREFIX = 0x40000000;
+const DIRECT_TAG_PREFIX_MASK = 0xe0000000;
+const SLOT_SHIFT = 1;
+const SLOT_MASK = 0xffff;
+const GEN_LOW_SHIFT = 17;
+const GEN_LOW_MASK = 0xfff;
+const GEN_LOW_MODULUS = 4095;
 
 export const INITIAL_SLOT_CAPACITY = 256;
 export const MAX_SLOTS = 65536;
-export const MAX_SURFACES = 16;
-export const MAX_TREE_DEPTH = 256;
 export const MAX_COMMAND_INTS_PER_BATCH = 1 << 20;
 export const MAX_STRINGS_PER_BATCH = 65536;
 export const MAX_ATOMS_IN_POOL = 65536;
 export const MAX_TEXT_FRAGMENTS_PER_NODE = 4096;
 
-export function genLowOf(fullGen: number): number {
+function genLowOf(fullGen: number): number {
   return fullGen === 0 ? 0 : (((fullGen - 1) % GEN_LOW_MODULUS) + 1);
 }
 
@@ -218,14 +224,6 @@ export function isDirectTag(tag: number): boolean {
   return ((u >>> GEN_LOW_SHIFT) & GEN_LOW_MASK) !== 0;
 }
 
-export function slotOfTag(tag: number): number {
-  return (tag >>> SLOT_SHIFT) & SLOT_MASK;
-}
-
-export function genLowOfTag(tag: number): number {
-  return (tag >>> GEN_LOW_SHIFT) & GEN_LOW_MASK;
-}
-
 // IEEE-754 float32 <-> int32 bit reinterpretation (zero allocations).
 const _f32Buf = new ArrayBuffer(4);
 const _f32 = new Float32Array(_f32Buf);
@@ -234,9 +232,4 @@ const _i32 = new Int32Array(_f32Buf);
 export function floatToBits(v: number): number {
   _f32[0] = v;
   return _i32[0]!;
-}
-
-export function bitsToFloat(bits: number): number {
-  _i32[0] = bits | 0;
-  return _f32[0]!;
 }

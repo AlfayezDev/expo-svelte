@@ -37,7 +37,8 @@ export function diffPayload(previous: Record<string, unknown>, next: Record<stri
 }
 
 export const diffPayloadFlat = real.diffPayloadFlat;
-export const parseColorArgb = real.parseColorArgb;
+import { parseColorArgb } from "../../src/runtime/color-parse.ts";
+export { parseColorArgb };
 
 /** What `setNativeProps` hands the engine: not a payload of a node, so nothing is compared. */
 export const engineNativeProps = real.engineNativeProps;
