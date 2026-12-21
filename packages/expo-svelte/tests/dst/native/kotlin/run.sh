@@ -12,9 +12,8 @@ mkdir -p "$CACHE_DIR"
 
 GRADLE_CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 find_cached_jar() {
-  local dir="$1"
-  local pattern="$2"
-  if [ ! -d "$dir" ]; then return 0; fi
+  local dir="$1" pattern="$2"
+  [ -d "$dir" ] || return 0
   find "$dir" -name "$pattern" ! -name '*-sources.jar' 2>/dev/null | head -n 1 || true
 }
 OKHTTP="${OKHTTP_JAR:-$(find_cached_jar "$GRADLE_CACHE/com.squareup.okhttp3/okhttp" 'okhttp-*.jar')}"

@@ -187,7 +187,11 @@ describe("the class checks on the host: the real table, resolver, renderer and p
 	test("an inline style that the host puts under the class instead of over it fails the inline check, and only it (the real merge, with its order swapped)", async () => {
 		const table = builtTable();
 		// `native-props.ts`: the line that puts the class under the element's own style
-		const swapped: Mutation = { file: /native-props\.ts$/, from: "[fromClass, merged.style]", to: "[merged.style, fromClass]" };
+		const swapped: Mutation = {
+			file: /native-props\.ts$/,
+			from: "if (fromClass != null) merged.style = prependStyle(merged.style, fromClass);",
+			to: "if (fromClass != null) merged.style = merged.style == null ? fromClass : [merged.style, fromClass];",
+		};
 		expect(failed(await ran(await load(table)))).toEqual([]);
 		expect(failed(await ran(await load(table, [swapped])))).toEqual([classCheckNames[7]]);
 	}, 60_000);
