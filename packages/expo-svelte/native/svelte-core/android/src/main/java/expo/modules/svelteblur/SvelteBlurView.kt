@@ -25,16 +25,20 @@ import expo.modules.svelteappearance.isNight
  * holds the children, so the container's rounded `overflow: hidden` clip rounds the blur and the children are the engine's views (they take touches).
  */
 @SuppressLint("ViewConstructor")
-class SvelteBlurView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class SvelteBlurView(context: Context, appContext: AppContext) : ExpoView(context, appContext), BlurHost {
+  override val blurView: android.view.View
+    get() = this
+  override val blurIntensity: Double
+    get() = intensity
   internal var intensity = BlurRules.DEFAULT_INTENSITY
     private set
   private var tint = BlurRules.DEFAULT_TINT
 
   /** True while [Backdrop] draws the window: this view is what the picture stops at, and draws nothing. */
-  internal var snapshotting = false
+  override var snapshotting = false
 
   /** Whether the drawing of the window got as far as this view (the picture is only complete when it did). */
-  internal var reached = false
+  override var reached = false
 
   private val backdrop: Backdrop? = if (Build.VERSION.SDK_INT >= BlurRules.MIN_BLUR_SDK) Backdrop(this) else null
   private val paint = Paint()

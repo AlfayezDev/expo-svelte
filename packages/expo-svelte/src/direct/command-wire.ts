@@ -29,6 +29,13 @@ export interface EncodedTextFragment {
   readonly transform: number;
   readonly targetTag: number;
   readonly isLink: boolean;
+  readonly backgroundColor?: number;
+  readonly opacity?: number;
+  readonly shadowDxDp?: number;
+  readonly shadowDyDp?: number;
+  readonly shadowRadiusDp?: number;
+  readonly shadowColor?: number;
+  readonly fontVariant?: number;
 }
 
 export interface EncodedParagraphSpec {
@@ -182,7 +189,22 @@ export class CommandWriter {
 
   setTextFragments(tag: number, spec: EncodedParagraphSpec): void {
     const count = Math.min(spec.fragments.length, MAX_TEXT_FRAGMENTS_PER_NODE);
-    this.ensure(13 + count * 14);
+    let extraWords = 0;
+    for (let i = 0; i < count; i++) {
+      const f = spec.fragments[i]!;
+      if (
+        (f.backgroundColor !== undefined && f.backgroundColor !== 0) ||
+        (f.opacity !== undefined && !Number.isNaN(f.opacity)) ||
+        (f.shadowDxDp !== undefined && f.shadowDxDp !== 0) ||
+        (f.shadowDyDp !== undefined && f.shadowDyDp !== 0) ||
+        (f.shadowRadiusDp !== undefined && f.shadowRadiusDp !== 0) ||
+        (f.shadowColor !== undefined && f.shadowColor !== 0) ||
+        (f.fontVariant !== undefined && f.fontVariant !== 0)
+      ) {
+        extraWords += 7;
+      }
+    }
+    this.ensure(13 + count * 14 + extraWords);
     this.buf[this.len++] = CmdOp.SetTextFragments;
     this.buf[this.len++] = tag | 0;
     this.buf[this.len++] = spec.alignment | 0;
@@ -197,8 +219,17 @@ export class CommandWriter {
     this.buf[this.len++] = spec.baseWritingDirection | 0;
     this.buf[this.len++] = count | 0;
 
+    const FRAG_HAS_EXTRA = 1 << 30;
     for (let i = 0; i < count; i++) {
       const f = spec.fragments[i]!;
+      const hasExtra =
+        (f.backgroundColor !== undefined && f.backgroundColor !== 0) ||
+        (f.opacity !== undefined && !Number.isNaN(f.opacity)) ||
+        (f.shadowDxDp !== undefined && f.shadowDxDp !== 0) ||
+        (f.shadowDyDp !== undefined && f.shadowDyDp !== 0) ||
+        (f.shadowRadiusDp !== undefined && f.shadowRadiusDp !== 0) ||
+        (f.shadowColor !== undefined && f.shadowColor !== 0) ||
+        (f.fontVariant !== undefined && f.fontVariant !== 0);
       const textIdx = this.addString(f.text);
       const famIdx = f.fontFamily ? this.addString(f.fontFamily) : -1;
       this.buf[this.len++] = textIdx;
@@ -211,10 +242,19 @@ export class CommandWriter {
       this.buf[this.len++] = floatToBits(f.lineHeightDp);
       this.buf[this.len++] = f.allowFontScaling ? 1 : 0;
       this.buf[this.len++] = floatToBits(f.maxFontSizeMultiplier);
-      this.buf[this.len++] = f.flags | 0;
+      this.buf[this.len++] = ((f.flags & ~FRAG_HAS_EXTRA) | (hasExtra ? FRAG_HAS_EXTRA : 0)) | 0;
       this.buf[this.len++] = f.transform | 0;
       this.buf[this.len++] = f.targetTag | 0;
       this.buf[this.len++] = f.isLink ? 1 : 0;
+      if (hasExtra) {
+        this.buf[this.len++] = (f.backgroundColor ?? 0) | 0;
+        this.buf[this.len++] = floatToBits(f.opacity ?? Number.NaN);
+        this.buf[this.len++] = floatToBits(f.shadowDxDp ?? 0);
+        this.buf[this.len++] = floatToBits(f.shadowDyDp ?? 0);
+        this.buf[this.len++] = floatToBits(f.shadowRadiusDp ?? 0);
+        this.buf[this.len++] = (f.shadowColor ?? 0) | 0;
+        this.buf[this.len++] = (f.fontVariant ?? 0) | 0;
+      }
     }
   }
 

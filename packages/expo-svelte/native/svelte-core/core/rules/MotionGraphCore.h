@@ -1,0 +1,1108 @@
+#pragma once
+
+// Platform-neutral C++20 UI-thread MotionGraph Core (`native/svelte-core/core/rules/MotionGraphCore.h`).
+// Single source of truth shared by Android JNI (`MotionGraph`), iOS ObjC++ (`SvelteMotionModule`),
+// and the Linux ASan+UBSan+LSan VOPR suite. ZERO Android, UIKit, Fabric, Folly, or JSI headers.
+//
+// TigerStyle invariants:
+// - Fixed static capacities (`kMaxNodes = 512`, `kMaxBindings = 1024`, `kMaxStops = 8`, `kMaxSeqSteps = 4`).
+// - Zero heap allocations inside `applyBatch`, `step`, `evaluateGraph`, `collectDirtyTags`, `wouldCreateCycle`.
+// - Sub-stepped RK4 spring integration (`<= 1/240s`) for stability at high stiffness.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+namespace expo::sveltecore::motion {
+
+constexpr int32_t kMaxNodes = 512;
+constexpr int32_t kMaxBindings = 1024;
+constexpr int32_t kMaxStops = 8;
+constexpr int32_t kMaxSeqSteps = 4;
+constexpr int32_t kMaxEvalPasses = 8;
+constexpr int32_t kMaxScrollLinks = 64;
+constexpr int32_t kMaxKeyboardLinks = 32;
+
+static_assert((kMaxNodes & (kMaxNodes - 1)) == 0, "kMaxNodes must be power of two");
+static_assert((kMaxBindings & (kMaxBindings - 1)) == 0, "kMaxBindings must be power of two");
+
+// Node kinds
+constexpr int32_t kKindFree = 0;
+constexpr int32_t kKindValue = 1;
+constexpr int32_t kKindDerived = 2;
+
+// Active animation kinds on a VALUE node
+constexpr int32_t kAnimNone = 0;
+constexpr int32_t kAnimTiming = 1;
+constexpr int32_t kAnimSpring = 2;
+constexpr int32_t kAnimDecay = 3;
+
+// Easing modes
+constexpr int32_t kEaseLinear = 0;
+constexpr int32_t kEaseCubicOut = 1;
+constexpr int32_t kEaseCubicInOut = 2;
+constexpr int32_t kEaseQuadOut = 3;
+constexpr int32_t kEaseBezier = 4;
+
+// Extrapolation modes
+constexpr int32_t kExtrapClamp = 0;
+constexpr int32_t kExtrapExtend = 1;
+
+// Derived DAG ops
+constexpr int32_t kOpInterp = 1;
+constexpr int32_t kOpAdd = 2;
+constexpr int32_t kOpSub = 3;
+constexpr int32_t kOpMul = 4;
+constexpr int32_t kOpDiv = 5;
+constexpr int32_t kOpMin = 6;
+constexpr int32_t kOpMax = 7;
+constexpr int32_t kOpClamp = 8;
+constexpr int32_t kOpAffine = 9;
+constexpr int32_t kOpStep = 10;
+constexpr int32_t kOpAbs = 11;
+
+// Target view property codes (matches TS `src/direct/motion.ts`)
+constexpr int32_t kPropOpacity = 1;
+constexpr int32_t kPropTx = 2;
+constexpr int32_t kPropTy = 3;
+constexpr int32_t kPropSx = 4;
+constexpr int32_t kPropSy = 5;
+constexpr int32_t kPropScale = 6;
+constexpr int32_t kPropRot = 7;
+constexpr int32_t kPropBgColor = 8;
+constexpr int32_t kPropBorderColor = 9;
+constexpr int32_t kPropBorderRadius = 10;
+constexpr int32_t kPropZIndex = 11;
+constexpr int32_t kPropWidth = 12;
+constexpr int32_t kPropHeight = 13;
+constexpr int32_t kPropTop = 14;
+constexpr int32_t kPropOriginX = 15;
+constexpr int32_t kPropOriginY = 16;
+constexpr int32_t kPropLeft = 17;
+constexpr int32_t kPropPointerEvents = 18;
+constexpr int32_t kPropTextColor = 19;
+
+// Wire opcodes (`__svelteDirectEngine.motionBatch(ints, floats)`)
+constexpr int32_t kCmdCreateValue = 1;
+constexpr int32_t kCmdSetValue = 2;
+constexpr int32_t kCmdTiming = 3;
+constexpr int32_t kCmdSpring = 4;
+constexpr int32_t kCmdCancel = 5;
+constexpr int32_t kCmdReleaseNode = 6;
+constexpr int32_t kCmdDerive = 7;
+constexpr int32_t kCmdBindProp = 8;
+constexpr int32_t kCmdUnbindProp = 9;
+constexpr int32_t kCmdUnbindTag = 10;
+constexpr int32_t kCmdBindScroll = 11;
+constexpr int32_t kCmdBindKeyboard = 12;
+constexpr int32_t kCmdSequenceStep = 13;
+constexpr int32_t kCmdDecay = 14;
+
+inline bool isColorProp(int32_t propCode) noexcept {
+  return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
+}
+
+inline float clampf(float v, float lo, float hi) noexcept {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+inline float cubicBezier(float xRaw, float x1, float y1, float x2, float y2) noexcept {
+  const float x = clampf(xRaw, 0.f, 1.f);
+  if (x <= 0.f) return 0.f;
+  if (x >= 1.f) return 1.f;
+  const float cx = 3.f * x1;
+  const float bx = 3.f * (x2 - x1) - cx;
+  const float ax = 1.f - cx - bx;
+  const float cy = 3.f * y1;
+  const float by = 3.f * (y2 - y1) - cy;
+  const float ay = 1.f - cy - by;
+  float t = x;
+  for (int iter = 0; iter < 5; ++iter) {
+    const float curX = ((ax * t + bx) * t + cx) * t - x;
+    if (std::fabs(curX) < 1e-5f) break;
+    const float dx = (3.f * ax * t + 2.f * bx) * t + cx;
+    if (std::fabs(dx) < 1e-5f) break;
+    t = clampf(t - curX / dx, 0.f, 1.f);
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+inline float ease(float tRaw, int32_t easing, float x1, float y1, float x2, float y2) noexcept {
+  const float t = clampf(tRaw, 0.f, 1.f);
+  switch (easing) {
+    case kEaseCubicOut: {
+      const float u = 1.f - t;
+      return 1.f - u * u * u;
+    }
+    case kEaseCubicInOut: {
+      if (t < 0.5f) return 4.f * t * t * t;
+      const float u = -2.f * t + 2.f;
+      return 1.f - (u * u * u) * 0.5f;
+    }
+    case kEaseQuadOut: {
+      const float u = 1.f - t;
+      return 1.f - u * u;
+    }
+    case kEaseBezier:
+      return cubicBezier(t, x1, y1, x2, y2);
+    default:
+      return t;
+  }
+}
+
+inline float interpolateFloat(
+    float x,
+    const float *inputs,
+    const float *outputs,
+    int32_t count,
+    int32_t extrap) noexcept {
+  if (count <= 0) return x;
+  if (count == 1) return outputs[0];
+  if (x <= inputs[0]) {
+    if (extrap == kExtrapClamp) return outputs[0];
+    const float span = inputs[1] - inputs[0];
+    if (std::fabs(span) < 1e-6f) return outputs[0];
+    return outputs[0] + ((x - inputs[0]) / span) * (outputs[1] - outputs[0]);
+  }
+  const int32_t last = count - 1;
+  if (x >= inputs[last]) {
+    if (extrap == kExtrapClamp) return outputs[last];
+    const float span = inputs[last] - inputs[last - 1];
+    if (std::fabs(span) < 1e-6f) return outputs[last];
+    return outputs[last - 1] + ((x - inputs[last - 1]) / span) * (outputs[last] - outputs[last - 1]);
+  }
+  for (int32_t i = 0; i < last; ++i) {
+    const float lo = inputs[i];
+    const float hi = inputs[i + 1];
+    if (x <= hi) {
+      const float span = hi - lo;
+      const float frac = std::fabs(span) < 1e-6f ? 0.f : (x - lo) / span;
+      return outputs[i] + (outputs[i + 1] - outputs[i]) * frac;
+    }
+  }
+  return outputs[last];
+}
+
+inline int32_t blendArgb(int32_t c0, int32_t c1, float tRaw) noexcept {
+  const float t = clampf(tRaw, 0.f, 1.f);
+  const uint32_t u0 = static_cast<uint32_t>(c0);
+  const uint32_t u1 = static_cast<uint32_t>(c1);
+  const int32_t a0 = static_cast<int32_t>((u0 >> 24) & 0xFFu);
+  const int32_t r0 = static_cast<int32_t>((u0 >> 16) & 0xFFu);
+  const int32_t g0 = static_cast<int32_t>((u0 >> 8) & 0xFFu);
+  const int32_t b0 = static_cast<int32_t>(u0 & 0xFFu);
+  const int32_t a1 = static_cast<int32_t>((u1 >> 24) & 0xFFu);
+  const int32_t r1 = static_cast<int32_t>((u1 >> 16) & 0xFFu);
+  const int32_t g1 = static_cast<int32_t>((u1 >> 8) & 0xFFu);
+  const int32_t b1 = static_cast<int32_t>(u1 & 0xFFu);
+  const auto ch = [t](int32_t v0, int32_t v1) noexcept -> uint32_t {
+    const int32_t v = static_cast<int32_t>(static_cast<float>(v0) + static_cast<float>(v1 - v0) * t + 0.5f);
+    return static_cast<uint32_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+  };
+  return static_cast<int32_t>((ch(a0, a1) << 24) | (ch(r0, r1) << 16) | (ch(g0, g1) << 8) | ch(b0, b1));
+}
+
+inline int32_t interpolateColor(
+    float x,
+    const float *inputs,
+    const int32_t *colors,
+    int32_t count) noexcept {
+  if (count <= 0) return 0;
+  if (count == 1 || x <= inputs[0]) return colors[0];
+  const int32_t last = count - 1;
+  if (x >= inputs[last]) return colors[last];
+  for (int32_t i = 0; i < last; ++i) {
+    const float lo = inputs[i];
+    const float hi = inputs[i + 1];
+    if (x <= hi) {
+      const float span = hi - lo;
+      const float frac = std::fabs(span) < 1e-6f ? 0.f : clampf((x - lo) / span, 0.f, 1.f);
+      return blendArgb(colors[i], colors[i + 1], frac);
+    }
+  }
+  return colors[last];
+}
+
+struct SeqStep {
+  int32_t animKind = kAnimNone;
+  int32_t seq = 0;
+  float toValue = 0.f;
+  float durationMs = 0.f;
+  float delayMs = 0.f;
+  int32_t easing = kEaseLinear;
+  float bx1 = 0.f, by1 = 0.f, bx2 = 1.f, by2 = 1.f;
+  float stiffness = 380.f, damping = 36.f, mass = 1.f;
+  bool overshootClamping = false;
+  float restDisp = 0.005f, restSpeed = 0.005f;
+};
+
+struct Node {
+  int32_t kind = kKindFree;
+  float value = 0.f;
+  bool dirty = false;
+
+  int32_t animKind = kAnimNone;
+  int32_t animSeq = 0;
+  float fromValue = 0.f;
+  float toValue = 0.f;
+  float velocity = 0.f;
+  float elapsedMs = 0.f;
+  float delayMs = 0.f;
+  float durationMs = 0.f;
+  int32_t easing = kEaseLinear;
+  float bx1 = 0.f, by1 = 0.f, bx2 = 1.f, by2 = 1.f;
+  float stiffness = 380.f;
+  float damping = 36.f;
+  float mass = 1.f;
+  bool overshootClamping = false;
+  float restDisp = 0.005f;
+  float restSpeed = 0.005f;
+  float decayDecel = 0.998f;
+  float clampMin = -std::numeric_limits<float>::infinity();
+  float clampMax = std::numeric_limits<float>::infinity();
+
+  SeqStep seqQueue[kMaxSeqSteps]{};
+  int32_t seqCount = 0;
+
+  int32_t op = 0;
+  int32_t parentA = 0;
+  int32_t parentB = 0;
+  float p0 = 0.f;
+  float p1 = 0.f;
+  int32_t stopCount = 0;
+  int32_t extrap = kExtrapClamp;
+  float inputs[kMaxStops]{};
+  float outputs[kMaxStops]{};
+
+  void reset() noexcept {
+    kind = kKindFree;
+    value = 0.f;
+    dirty = false;
+    animKind = kAnimNone;
+    animSeq = 0;
+    velocity = 0.f;
+    elapsedMs = 0.f;
+    seqCount = 0;
+    op = 0;
+    parentA = 0;
+    parentB = 0;
+    p0 = 0.f;
+    p1 = 0.f;
+    stopCount = 0;
+    extrap = kExtrapClamp;
+  }
+};
+
+struct PropBinding {
+  bool active = false;
+  int32_t bindingId = 0;
+  int32_t targetTag = 0;
+  int32_t propCode = 0;
+  int32_t valueId = 0;
+  int32_t stopCount = 0;
+  int32_t extrap = kExtrapClamp;
+  float inputs[kMaxStops]{};
+  float outputs[kMaxStops]{};
+  int32_t colors[kMaxStops]{};
+};
+
+struct FinishEvent {
+  int32_t id = 0;
+  int32_t seq = 0;
+  bool finished = false;
+  float value = 0.f;
+};
+
+struct ScrollLink {
+  int32_t scrollTag = 0;
+  int32_t valueId = 0;
+  int32_t axis = 1;       // 0 = x, 1 = y
+  bool clamp = false;
+  float maxDp = 0.f;
+};
+
+struct KeyboardLink {
+  int32_t heightId = 0;
+  int32_t progressId = 0;
+};
+
+struct BatchEffects {
+  bool needsEval = false;
+  int32_t unboundTagCount = 0;
+  int32_t unboundTags[64]{};
+  int32_t addedScrollCount = 0;
+  ScrollLink addedScrollLinks[32]{};
+  int32_t removedScrollValueCount = 0;
+  int32_t removedScrollValues[32]{};
+  bool keyboardLinksChanged = false;
+};
+
+class GraphState {
+ public:
+  Node nodes[kMaxNodes]{};
+  PropBinding bindings[kMaxBindings]{};
+  FinishEvent finishes[kMaxNodes]{};
+  int32_t dirtyTags[kMaxBindings]{};
+  KeyboardLink keyboardLinks[kMaxKeyboardLinks]{};
+
+  int32_t activeAnimCount = 0;
+  int32_t bindingCount = 0;
+  int32_t finishCount = 0;
+  int32_t dirtyTagCount = 0;
+  int32_t keyboardLinkCount = 0;
+
+  void clearFinishes() noexcept { finishCount = 0; }
+
+  static constexpr bool validId(int32_t id) noexcept { return id >= 1 && id < kMaxNodes; }
+
+  bool createValue(int32_t id, float initial) noexcept {
+    if (!validId(id)) return false;
+    Node &n = nodes[id];
+    if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
+    n.reset();
+    n.kind = kKindValue;
+    n.value = std::isfinite(initial) ? initial : 0.f;
+    n.dirty = true;
+    return true;
+  }
+
+  bool setValue(int32_t id, float value) noexcept {
+    if (!validId(id)) return false;
+    Node &n = nodes[id];
+    if (n.kind == kKindFree) {
+      n.kind = kKindValue;
+    } else if (n.kind != kKindValue) {
+      return false;
+    }
+    cancelInternal(id, n);
+    const float safe = std::isfinite(value) ? value : 0.f;
+    if (n.value != safe || !n.dirty) {
+      n.value = safe;
+      n.dirty = true;
+    }
+    return true;
+  }
+
+  bool startTiming(
+      int32_t id,
+      int32_t seq,
+      float toValue,
+      float durationMs,
+      int32_t easing,
+      float delayMs = 0.f,
+      float bx1 = 0.f,
+      float by1 = 0.f,
+      float bx2 = 1.f,
+      float by2 = 1.f) noexcept {
+    if (!validId(id) || !std::isfinite(toValue)) return false;
+    Node &n = nodes[id];
+    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind != kKindValue) return false;
+    cancelInternal(id, n);
+    if (durationMs <= 0.f && delayMs <= 0.f) {
+      n.value = toValue;
+      n.dirty = true;
+      pushFinish(id, seq, true, toValue);
+      return true;
+    }
+    n.animKind = kAnimTiming;
+    n.animSeq = seq;
+    n.fromValue = n.value;
+    n.toValue = toValue;
+    n.elapsedMs = 0.f;
+    n.delayMs = std::max(0.f, delayMs);
+    n.durationMs = std::max(0.f, durationMs);
+    n.easing = easing;
+    n.bx1 = bx1; n.by1 = by1; n.bx2 = bx2; n.by2 = by2;
+    ++activeAnimCount;
+    return true;
+  }
+
+  bool startSpring(
+      int32_t id,
+      int32_t seq,
+      float toValue,
+      float stiffness,
+      float damping,
+      float mass,
+      float initVelocity = std::numeric_limits<float>::quiet_NaN(),
+      bool overshootClamping = false,
+      float restDisp = 0.005f,
+      float restSpeed = 0.005f) noexcept {
+    if (!validId(id) || !std::isfinite(toValue)) return false;
+    Node &n = nodes[id];
+    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind != kKindValue) return false;
+    const float inheritedVel = std::isfinite(initVelocity)
+        ? initVelocity
+        : (n.animKind == kAnimSpring ? n.velocity : 0.f);
+    cancelInternal(id, n);
+    n.animKind = kAnimSpring;
+    n.animSeq = seq;
+    n.fromValue = n.value;
+    n.toValue = toValue;
+    n.velocity = inheritedVel;
+    n.stiffness = std::max(1.f, stiffness);
+    n.damping = std::max(0.1f, damping);
+    n.mass = std::max(0.05f, mass);
+    n.overshootClamping = overshootClamping;
+    n.restDisp = std::max(1e-4f, restDisp);
+    n.restSpeed = std::max(1e-4f, restSpeed);
+    ++activeAnimCount;
+    return true;
+  }
+
+  bool startDecay(
+      int32_t id,
+      int32_t seq,
+      float velocity,
+      float deceleration = 0.998f,
+      float clampMin = -std::numeric_limits<float>::infinity(),
+      float clampMax = std::numeric_limits<float>::infinity()) noexcept {
+    if (!validId(id) || !std::isfinite(velocity)) return false;
+    Node &n = nodes[id];
+    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind != kKindValue) return false;
+    cancelInternal(id, n);
+    n.animKind = kAnimDecay;
+    n.animSeq = seq;
+    n.velocity = velocity;
+    n.decayDecel = clampf(deceleration, 0.8f, 0.9999f);
+    n.clampMin = clampMin;
+    n.clampMax = clampMax;
+    ++activeAnimCount;
+    return true;
+  }
+
+  bool enqueueSequenceTiming(
+      int32_t id,
+      int32_t seq,
+      float toValue,
+      float durationMs,
+      int32_t easing,
+      float delayMs = 0.f,
+      float bx1 = 0.f,
+      float by1 = 0.f,
+      float bx2 = 1.f,
+      float by2 = 1.f) noexcept {
+    if (!validId(id)) return false;
+    Node &n = nodes[id];
+    if (n.kind != kKindValue) return false;
+    if (n.animKind == kAnimNone) {
+      return startTiming(id, seq, toValue, durationMs, easing, delayMs, bx1, by1, bx2, by2);
+    }
+    if (n.seqCount >= kMaxSeqSteps) return false;
+    SeqStep &s = n.seqQueue[n.seqCount++];
+    s = SeqStep{};
+    s.animKind = kAnimTiming;
+    s.seq = seq;
+    s.toValue = toValue;
+    s.durationMs = std::max(0.f, durationMs);
+    s.delayMs = std::max(0.f, delayMs);
+    s.easing = easing;
+    s.bx1 = bx1; s.by1 = by1; s.bx2 = bx2; s.by2 = by2;
+    return true;
+  }
+
+  bool enqueueSequenceSpring(
+      int32_t id,
+      int32_t seq,
+      float toValue,
+      float stiffness,
+      float damping,
+      float mass,
+      bool overshootClamping = false,
+      float restDisp = 0.005f,
+      float restSpeed = 0.005f) noexcept {
+    if (!validId(id)) return false;
+    Node &n = nodes[id];
+    if (n.kind != kKindValue) return false;
+    if (n.animKind == kAnimNone) {
+      return startSpring(
+          id, seq, toValue, stiffness, damping, mass,
+          std::numeric_limits<float>::quiet_NaN(), overshootClamping, restDisp, restSpeed);
+    }
+    if (n.seqCount >= kMaxSeqSteps) return false;
+    SeqStep &s = n.seqQueue[n.seqCount++];
+    s = SeqStep{};
+    s.animKind = kAnimSpring;
+    s.seq = seq;
+    s.toValue = toValue;
+    s.stiffness = std::max(1.f, stiffness);
+    s.damping = std::max(0.1f, damping);
+    s.mass = std::max(0.05f, mass);
+    s.overshootClamping = overshootClamping;
+    s.restDisp = std::max(1e-4f, restDisp);
+    s.restSpeed = std::max(1e-4f, restSpeed);
+    return true;
+  }
+
+  void cancel(int32_t id) noexcept {
+    if (!validId(id)) return;
+    cancelInternal(id, nodes[id]);
+  }
+
+  bool defineDerived(
+      int32_t outId,
+      int32_t op,
+      int32_t aId,
+      int32_t bId,
+      float p0 = 0.f,
+      float p1 = 0.f,
+      int32_t stopCount = 0,
+      int32_t extrap = kExtrapClamp,
+      const float *inputs = nullptr,
+      const float *outputs = nullptr) noexcept {
+    if (!validId(outId)) return false;
+    if (wouldCreateCycle(outId, aId) || wouldCreateCycle(outId, bId)) return false;
+    Node &n = nodes[outId];
+    if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
+    n.reset();
+    n.kind = kKindDerived;
+    n.op = op;
+    n.parentA = validId(aId) ? aId : 0;
+    n.parentB = validId(bId) ? bId : 0;
+    n.p0 = p0;
+    n.p1 = p1;
+    const int32_t sc = stopCount < 0 ? 0 : (stopCount > kMaxStops ? kMaxStops : stopCount);
+    n.stopCount = sc;
+    n.extrap = extrap;
+    if (sc > 0 && inputs != nullptr && outputs != nullptr) {
+      for (int32_t i = 0; i < sc; ++i) {
+        n.inputs[i] = inputs[i];
+        n.outputs[i] = outputs[i];
+      }
+    }
+    n.dirty = true;
+    return true;
+  }
+
+  void releaseNode(int32_t id) noexcept {
+    if (!validId(id)) return;
+    Node &n = nodes[id];
+    if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
+    n.reset();
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].valueId == id) bindings[i].active = false;
+    }
+    compactBindings();
+    int32_t kw = 0;
+    for (int32_t i = 0; i < keyboardLinkCount; ++i) {
+      if (keyboardLinks[i].heightId != id && keyboardLinks[i].progressId != id) {
+        keyboardLinks[kw++] = keyboardLinks[i];
+      }
+    }
+    keyboardLinkCount = kw;
+  }
+
+  bool bindProp(
+      int32_t bindingId,
+      int32_t targetTag,
+      int32_t propCode,
+      int32_t valueId,
+      int32_t stopCount,
+      int32_t extrap,
+      const float *inputs,
+      const float *outputs,
+      const int32_t *colors) noexcept {
+    if (targetTag <= 0 || !validId(valueId)) return false;
+    int32_t slot = -1;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].bindingId == bindingId) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) {
+      if (bindingCount >= kMaxBindings) return false;
+      slot = bindingCount++;
+    }
+    PropBinding &b = bindings[slot];
+    b.active = true;
+    b.bindingId = bindingId;
+    b.targetTag = targetTag;
+    b.propCode = propCode;
+    b.valueId = valueId;
+    const int32_t sc = stopCount < 0 ? 0 : (stopCount > kMaxStops ? kMaxStops : stopCount);
+    b.stopCount = sc;
+    b.extrap = extrap;
+    for (int32_t i = 0; i < sc; ++i) {
+      b.inputs[i] = inputs ? inputs[i] : 0.f;
+      b.outputs[i] = outputs ? outputs[i] : 0.f;
+      b.colors[i] = colors ? colors[i] : 0;
+    }
+    nodes[valueId].dirty = true;
+    return true;
+  }
+
+  void unbindProp(int32_t bindingId) noexcept {
+    bool changed = false;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].bindingId == bindingId) {
+        bindings[i].active = false;
+        changed = true;
+      }
+    }
+    if (changed) compactBindings();
+  }
+
+  void unbindTag(int32_t targetTag) noexcept {
+    bool changed = false;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].targetTag == targetTag) {
+        bindings[i].active = false;
+        changed = true;
+      }
+    }
+    if (changed) compactBindings();
+  }
+
+  /** Zero-allocation binary batch decoder shared verbatim across Android & iOS. */
+  BatchEffects applyBatch(
+      const int32_t *ints,
+      uint32_t iLen,
+      const float *floats,
+      uint32_t fLen,
+      float lastKbHeightDp = 0.f,
+      float lastKbProgress = 0.f) noexcept {
+    BatchEffects fx{};
+    if (!ints || iLen == 0u) return fx;
+    uint32_t ii = 0u;
+    uint32_t fi = 0u;
+    while (ii < iLen) {
+      const int32_t cmd = ints[ii++];
+      switch (cmd) {
+        case kCmdCreateValue: {
+          if (ii + 1u > iLen || !floats || fi + 1u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const float initVal = floats[fi++];
+          if (createValue(id, initVal)) fx.needsEval = true;
+          break;
+        }
+        case kCmdSetValue: {
+          if (ii + 1u > iLen || !floats || fi + 1u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const float v = floats[fi++];
+          if (setValue(id, v)) fx.needsEval = true;
+          break;
+        }
+        case kCmdTiming: {
+          if (ii + 4u > iLen || !floats || fi + 6u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const int32_t seq = ints[ii++];
+          const int32_t easing = ints[ii++];
+          const float delayMs = static_cast<float>(ints[ii++]);
+          const float toVal = floats[fi++];
+          const float durMs = floats[fi++];
+          const float bx1 = floats[fi++], by1 = floats[fi++], bx2 = floats[fi++], by2 = floats[fi++];
+          if (startTiming(id, seq, toVal, durMs, easing, delayMs, bx1, by1, bx2, by2)) fx.needsEval = true;
+          break;
+        }
+        case kCmdSpring: {
+          if (ii + 3u > iLen || !floats || fi + 7u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const int32_t seq = ints[ii++];
+          const bool clamp = ints[ii++] != 0;
+          const float toVal = floats[fi++], stiff = floats[fi++], damp = floats[fi++], mass = floats[fi++];
+          const float vel = floats[fi++], rDisp = floats[fi++], rSpeed = floats[fi++];
+          if (startSpring(id, seq, toVal, stiff, damp, mass, vel, clamp, rDisp, rSpeed)) fx.needsEval = true;
+          break;
+        }
+        case kCmdDecay: {
+          if (ii + 2u > iLen || !floats || fi + 4u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const int32_t seq = ints[ii++];
+          const float vel = floats[fi++], decel = floats[fi++], cMin = floats[fi++], cMax = floats[fi++];
+          if (startDecay(id, seq, vel, decel, cMin, cMax)) fx.needsEval = true;
+          break;
+        }
+        case kCmdSequenceStep: {
+          if (ii + 5u > iLen || !floats || fi + 7u > fLen) return fx;
+          const int32_t id = ints[ii++];
+          const int32_t seq = ints[ii++];
+          const int32_t animKind = ints[ii++];
+          const int32_t easingOrClamp = ints[ii++];
+          const float delayMs = static_cast<float>(ints[ii++]);
+          const float toVal = floats[fi++];
+          const float p0 = floats[fi++], p1 = floats[fi++], p2 = floats[fi++], p3 = floats[fi++], p4 = floats[fi++];
+          ++fi;  // p5 reserved
+          if (animKind == kAnimTiming) {
+            enqueueSequenceTiming(id, seq, toVal, p0, easingOrClamp, delayMs, p1, p2, p3, p4);
+          } else if (animKind == kAnimSpring) {
+            enqueueSequenceSpring(id, seq, toVal, p0, p1, p2, easingOrClamp != 0, p3, p4);
+          }
+          fx.needsEval = true;
+          break;
+        }
+        case kCmdCancel: {
+          if (ii + 1u > iLen) return fx;
+          cancel(ints[ii++]);
+          break;
+        }
+        case kCmdReleaseNode: {
+          if (ii + 1u > iLen) return fx;
+          const int32_t id = ints[ii++];
+          releaseNode(id);
+          if (fx.removedScrollValueCount < 32) fx.removedScrollValues[fx.removedScrollValueCount++] = id;
+          break;
+        }
+        case kCmdDerive: {
+          if (ii + 6u > iLen || !floats || fi + 2u > fLen) return fx;
+          const int32_t outId = ints[ii++], op = ints[ii++], aId = ints[ii++], bId = ints[ii++];
+          const int32_t rawSc = ints[ii++];
+          const int32_t sc = rawSc < 0 ? 0 : (rawSc > kMaxStops ? kMaxStops : rawSc);
+          const int32_t extrap = ints[ii++];
+          const float p0 = floats[fi++], p1 = floats[fi++];
+          if (fi + static_cast<uint32_t>(sc * 2) > fLen) return fx;
+          const float *ins = sc > 0 ? (floats + fi) : nullptr;
+          fi += static_cast<uint32_t>(sc);
+          const float *outs = sc > 0 ? (floats + fi) : nullptr;
+          fi += static_cast<uint32_t>(sc);
+          if (defineDerived(outId, op, aId, bId, p0, p1, sc, extrap, ins, outs)) fx.needsEval = true;
+          break;
+        }
+        case kCmdBindProp: {
+          if (ii + 6u > iLen) return fx;
+          const int32_t bid = ints[ii++], targetTag = ints[ii++], propCode = ints[ii++], valueId = ints[ii++];
+          const int32_t rawSc = ints[ii++];
+          const int32_t sc = rawSc < 0 ? 0 : (rawSc > kMaxStops ? kMaxStops : rawSc);
+          const int32_t extrap = ints[ii++];
+          const float *ins = nullptr;
+          const float *outs = nullptr;
+          const int32_t *cols = nullptr;
+          if (sc > 0) {
+            if (isColorProp(propCode)) {
+              if (!floats || fi + static_cast<uint32_t>(sc) > fLen || ii + static_cast<uint32_t>(sc) > iLen) return fx;
+              ins = floats + fi; fi += static_cast<uint32_t>(sc);
+              cols = ints + ii; ii += static_cast<uint32_t>(sc);
+            } else {
+              if (!floats || fi + static_cast<uint32_t>(sc * 2) > fLen) return fx;
+              ins = floats + fi; fi += static_cast<uint32_t>(sc);
+              outs = floats + fi; fi += static_cast<uint32_t>(sc);
+            }
+          }
+          if (bindProp(bid, targetTag, propCode, valueId, sc, extrap, ins, outs, cols)) fx.needsEval = true;
+          break;
+        }
+        case kCmdUnbindProp: {
+          if (ii + 1u > iLen) return fx;
+          unbindProp(ints[ii++]);
+          break;
+        }
+        case kCmdUnbindTag: {
+          if (ii + 1u > iLen) return fx;
+          const int32_t tag = ints[ii++];
+          unbindTag(tag);
+          if (fx.unboundTagCount < 64) fx.unboundTags[fx.unboundTagCount++] = tag;
+          break;
+        }
+        case kCmdBindScroll: {
+          if (ii + 4u > iLen || !floats || fi + 1u > fLen) return fx;
+          ScrollLink lnk{};
+          lnk.scrollTag = ints[ii++];
+          lnk.valueId = ints[ii++];
+          lnk.axis = ints[ii++];
+          lnk.clamp = ints[ii++] != 0;
+          lnk.maxDp = floats[fi++];
+          if (fx.addedScrollCount < 32) fx.addedScrollLinks[fx.addedScrollCount++] = lnk;
+          fx.needsEval = true;
+          break;
+        }
+        case kCmdBindKeyboard: {
+          if (ii + 2u > iLen) return fx;
+          const int32_t hId = ints[ii++];
+          const int32_t pId = ints[ii++];
+          int32_t kw = 0;
+          for (int32_t i = 0; i < keyboardLinkCount; ++i) {
+            if (!(keyboardLinks[i].heightId == hId && keyboardLinks[i].progressId == pId)) {
+              keyboardLinks[kw++] = keyboardLinks[i];
+            }
+          }
+          keyboardLinkCount = kw;
+          if ((hId > 0 || pId > 0) && keyboardLinkCount < kMaxKeyboardLinks) {
+            keyboardLinks[keyboardLinkCount++] = {hId, pId};
+            if (hId > 0) setValue(hId, lastKbHeightDp);
+            if (pId > 0) setValue(pId, lastKbProgress);
+            fx.keyboardLinksChanged = true;
+            fx.needsEval = true;
+          }
+          break;
+        }
+        default:
+          return fx;
+      }
+    }
+    return fx;
+  }
+
+  bool step(float dtSecRaw) noexcept {
+    const float dtSec = clampf(dtSecRaw, 0.f, 0.05f);
+    const float dtMs = dtSec * 1000.f;
+    bool anyMoved = false;
+    int32_t remaining = 0;
+    for (int32_t id = 1; id < kMaxNodes; ++id) {
+      Node &n = nodes[id];
+      if (n.kind != kKindValue || n.animKind == kAnimNone) continue;
+      const bool settled = advanceNode(n, dtSec, dtMs);
+      n.dirty = true;
+      anyMoved = true;
+      if (settled) {
+        const int32_t doneSeq = n.animSeq;
+        const float doneVal = n.value;
+        if (n.seqCount > 0) {
+          popNextSequenceStep(n);
+          ++remaining;
+        } else {
+          n.animKind = kAnimNone;
+          n.animSeq = 0;
+          pushFinish(id, doneSeq, true, doneVal);
+        }
+      } else {
+        ++remaining;
+      }
+    }
+    activeAnimCount = remaining;
+    evaluateGraph();
+    return anyMoved;
+  }
+
+  void evaluateGraph() noexcept {
+    for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
+      bool changed = false;
+      for (int32_t id = 1; id < kMaxNodes; ++id) {
+        Node &n = nodes[id];
+        if (n.kind != kKindDerived) continue;
+        const float a = n.parentA != 0 ? nodes[n.parentA].value : 0.f;
+        const float b = n.parentB != 0 ? nodes[n.parentB].value : 0.f;
+        float nextVal = a;
+        switch (n.op) {
+          case kOpInterp: nextVal = interpolateFloat(a, n.inputs, n.outputs, n.stopCount, n.extrap); break;
+          case kOpAdd: nextVal = a + b; break;
+          case kOpSub: nextVal = a - b; break;
+          case kOpMul: nextVal = a * b; break;
+          case kOpDiv: nextVal = std::fabs(b) > 1e-6f ? (a / b) : 0.f; break;
+          case kOpMin: nextVal = std::min(a, b); break;
+          case kOpMax: nextVal = std::max(a, b); break;
+          case kOpClamp: nextVal = clampf(a, std::min(n.p0, n.p1), std::max(n.p0, n.p1)); break;
+          case kOpAffine: nextVal = a * n.p0 + n.p1; break;
+          case kOpStep: nextVal = a >= n.p0 ? n.p1 : 0.f; break;
+          case kOpAbs: nextVal = std::fabs(a); break;
+          default: break;
+        }
+        const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
+        if (safe != n.value || n.dirty) {
+          n.value = safe;
+          n.dirty = true;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
+  int32_t collectDirtyTags() noexcept {
+    dirtyTagCount = 0;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      const PropBinding &b = bindings[i];
+      if (!b.active || !nodes[b.valueId].dirty) continue;
+      const int32_t tag = b.targetTag;
+      bool seen = false;
+      for (int32_t k = 0; k < dirtyTagCount; ++k) {
+        if (dirtyTags[k] == tag) { seen = true; break; }
+      }
+      if (!seen && dirtyTagCount < kMaxBindings) dirtyTags[dirtyTagCount++] = tag;
+    }
+    for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].dirty = false;
+    return dirtyTagCount;
+  }
+
+  float evaluateBindingFloat(const PropBinding &b) const noexcept {
+    const float v = nodes[b.valueId].value;
+    return b.stopCount > 0 ? interpolateFloat(v, b.inputs, b.outputs, b.stopCount, b.extrap) : v;
+  }
+
+  int32_t evaluateBindingColor(const PropBinding &b) const noexcept {
+    const float v = nodes[b.valueId].value;
+    return b.stopCount > 0 ? interpolateColor(v, b.inputs, b.colors, b.stopCount) : 0;
+  }
+
+  void clear() noexcept {
+    for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].reset();
+    for (int32_t i = 0; i < bindingCount; ++i) bindings[i].active = false;
+    bindingCount = 0;
+    activeAnimCount = 0;
+    finishCount = 0;
+    dirtyTagCount = 0;
+    keyboardLinkCount = 0;
+  }
+
+  uint64_t stateDigest64() const noexcept {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
+    mix(static_cast<uint64_t>(activeAnimCount));
+    mix(static_cast<uint64_t>(bindingCount));
+    for (int32_t id = 1; id < kMaxNodes; ++id) {
+      if (nodes[id].kind == kKindFree) continue;
+      uint32_t vb = 0u;
+      const float v = (nodes[id].value == 0.f) ? 0.f : nodes[id].value;
+      std::memcpy(&vb, &v, 4);
+      mix((static_cast<uint64_t>(id) << 32) | vb);
+      mix(static_cast<uint64_t>((nodes[id].kind << 8) | nodes[id].animKind));
+    }
+    return h;
+  }
+
+ private:
+  void pushFinish(int32_t id, int32_t seq, bool finished, float value) noexcept {
+    if (seq <= 0 || finishCount >= kMaxNodes) return;
+    FinishEvent &e = finishes[finishCount++];
+    e.id = id;
+    e.seq = seq;
+    e.finished = finished;
+    e.value = value;
+  }
+
+  void cancelInternal(int32_t id, Node &n) noexcept {
+    if (n.animKind != kAnimNone) {
+      const int32_t prevSeq = n.animSeq;
+      n.animKind = kAnimNone;
+      n.animSeq = 0;
+      n.seqCount = 0;
+      if (activeAnimCount > 0) --activeAnimCount;
+      pushFinish(id, prevSeq, false, n.value);
+    }
+  }
+
+  bool wouldCreateCycle(int32_t outId, int32_t depId) const noexcept {
+    if (depId == 0) return false;
+    if (depId == outId) return true;
+    int32_t stack[32]{};
+    int32_t sp = 0;
+    stack[sp++] = depId;
+    int32_t steps = 0;
+    while (sp > 0 && steps < 64) {
+      ++steps;
+      const int32_t cur = stack[--sp];
+      if (cur == outId) return true;
+      if (!validId(cur)) continue;
+      const Node &cn = nodes[cur];
+      if (cn.kind != kKindDerived) continue;
+      if (cn.parentA != 0 && sp < 32) stack[sp++] = cn.parentA;
+      if (cn.parentB != 0 && sp < 32) stack[sp++] = cn.parentB;
+    }
+    return steps >= 64;
+  }
+
+  void compactBindings() noexcept {
+    int32_t write = 0;
+    for (int32_t read = 0; read < bindingCount; ++read) {
+      if (bindings[read].active) {
+        if (write != read) bindings[write] = bindings[read];
+        ++write;
+      }
+    }
+    bindingCount = write;
+  }
+
+  static bool advanceNode(Node &n, float dtSec, float dtMs) noexcept {
+    switch (n.animKind) {
+      case kAnimTiming: {
+        n.elapsedMs += dtMs;
+        if (n.elapsedMs < n.delayMs) return false;
+        const float active = n.elapsedMs - n.delayMs;
+        if (n.durationMs <= 0.f || active >= n.durationMs) {
+          n.value = n.toValue;
+          n.velocity = 0.f;
+          return true;
+        }
+        const float u = ease(active / n.durationMs, n.easing, n.bx1, n.by1, n.bx2, n.by2);
+        n.value = n.fromValue + (n.toValue - n.fromValue) * u;
+        return false;
+      }
+      case kAnimSpring: {
+        const int32_t subSteps = std::max<int32_t>(1, static_cast<int32_t>(dtSec / 0.004f) + 1);
+        const float h = dtSec / static_cast<float>(subSteps);
+        float x = n.value;
+        float v = n.velocity;
+        const float target = n.toValue;
+        const float k = n.stiffness;
+        const float c = n.damping;
+        const float invM = 1.f / n.mass;
+        const float startSide = target - n.fromValue;
+        for (int32_t s = 0; s < subSteps; ++s) {
+          const float a1 = (k * (target - x) - c * v) * invM;
+          const float x2 = x + 0.5f * h * v;
+          const float v2 = v + 0.5f * h * a1;
+          const float a2 = (k * (target - x2) - c * v2) * invM;
+          const float x3 = x + 0.5f * h * v2;
+          const float v3 = v + 0.5f * h * a2;
+          const float a3 = (k * (target - x3) - c * v3) * invM;
+          const float x4 = x + h * v3;
+          const float v4 = v + h * a3;
+          const float a4 = (k * (target - x4) - c * v4) * invM;
+          x += (h / 6.f) * (v + 2.f * v2 + 2.f * v3 + v4);
+          v += (h / 6.f) * (a1 + 2.f * a2 + 2.f * a3 + a4);
+          if (n.overshootClamping) {
+            const bool crossed = (startSide > 0.f && x >= target) || (startSide < 0.f && x <= target);
+            if (crossed) {
+              n.value = target;
+              n.velocity = 0.f;
+              return true;
+            }
+          }
+        }
+        if (!std::isfinite(x) || !std::isfinite(v)) {
+          n.value = target;
+          n.velocity = 0.f;
+          return true;
+        }
+        n.value = x;
+        n.velocity = v;
+        const bool done = std::fabs(target - x) <= n.restDisp && std::fabs(v) <= n.restSpeed;
+        if (done) {
+          n.value = target;
+          n.velocity = 0.f;
+        }
+        return done;
+      }
+      case kAnimDecay: {
+        const float factor = static_cast<float>(std::pow(static_cast<double>(n.decayDecel), static_cast<double>(dtMs)));
+        const float nextVel = n.velocity * factor;
+        const float avgVel = 0.5f * (n.velocity + nextVel);
+        float nextPos = n.value + avgVel * dtSec;
+        bool clamped = false;
+        if (nextPos < n.clampMin) { nextPos = n.clampMin; clamped = true; }
+        if (nextPos > n.clampMax) { nextPos = n.clampMax; clamped = true; }
+        n.value = nextPos;
+        n.velocity = clamped ? 0.f : nextVel;
+        return clamped || std::fabs(n.velocity) < 5.f;
+      }
+      default:
+        return true;
+    }
+  }
+
+  static void popNextSequenceStep(Node &n) noexcept {
+    const SeqStep s = n.seqQueue[0];
+    n.animKind = s.animKind;
+    n.animSeq = s.seq;
+    n.fromValue = n.value;
+    n.toValue = s.toValue;
+    n.elapsedMs = 0.f;
+    n.delayMs = s.delayMs;
+    n.durationMs = s.durationMs;
+    n.easing = s.easing;
+    n.bx1 = s.bx1; n.by1 = s.by1; n.bx2 = s.bx2; n.by2 = s.by2;
+    n.stiffness = s.stiffness; n.damping = s.damping; n.mass = s.mass;
+    n.overshootClamping = s.overshootClamping;
+    n.restDisp = s.restDisp; n.restSpeed = s.restSpeed;
+    for (int32_t i = 1; i < n.seqCount; ++i) {
+      n.seqQueue[i - 1] = n.seqQueue[i];
+    }
+    --n.seqCount;
+  }
+};
+
+}  // namespace expo::sveltecore::motion

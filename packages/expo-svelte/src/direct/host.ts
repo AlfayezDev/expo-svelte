@@ -197,6 +197,7 @@ const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-expo-view": Kind.Foreign,
   "native-list": Kind.List,
   "native-swipe-row": Kind.SwipeRow,
+  "native-blur": Kind.Blur,
 };
 
 const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -1739,6 +1740,44 @@ export class DirectHost {
       w.beginSetProp(tag, StylePropId.A11yHint);
       w.putInt(w.addString(attrs.accessibilityHint));
     }
+    const rawVal = attrs.accessibilityValue && typeof attrs.accessibilityValue === "object"
+      ? (attrs.accessibilityValue as { min?: unknown; max?: unknown; now?: unknown; text?: unknown })
+      : null;
+    const ariaMin = typeof attrs["aria-valuemin"] === "number" ? attrs["aria-valuemin"] : typeof rawVal?.min === "number" ? rawVal.min : undefined;
+    const ariaMax = typeof attrs["aria-valuemax"] === "number" ? attrs["aria-valuemax"] : typeof rawVal?.max === "number" ? rawVal.max : undefined;
+    const ariaNow = typeof attrs["aria-valuenow"] === "number" ? attrs["aria-valuenow"] : typeof rawVal?.now === "number" ? rawVal.now : undefined;
+    const ariaValText = typeof attrs["aria-valuetext"] === "string" ? attrs["aria-valuetext"] : typeof rawVal?.text === "string" ? rawVal.text : undefined;
+    const valMask =
+      (ariaMin !== undefined && Number.isFinite(ariaMin) ? 1 : 0) |
+      (ariaMax !== undefined && Number.isFinite(ariaMax) ? 2 : 0) |
+      (ariaNow !== undefined && Number.isFinite(ariaNow) ? 4 : 0) |
+      (ariaValText !== undefined ? 8 : 0);
+    if (valMask !== 0) {
+      w.beginSetProp(tag, StylePropId.A11yValue);
+      w.putInt(valMask);
+      if (valMask & 1) w.putInt(Math.round(ariaMin!));
+      if (valMask & 2) w.putInt(Math.round(ariaMax!));
+      if (valMask & 4) w.putInt(Math.round(ariaNow!));
+      if (valMask & 8) w.putInt(w.addString(ariaValText!));
+    }
+    if (Array.isArray(attrs.accessibilityActions) && attrs.accessibilityActions.length > 0) {
+      const actions: Array<{ name: string; label?: string }> = [];
+      for (const item of attrs.accessibilityActions) {
+        if (actions.length >= 32) break;
+        if (item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string") {
+          const a = item as { name: string; label?: unknown };
+          actions.push({ name: a.name, label: typeof a.label === "string" ? a.label : undefined });
+        }
+      }
+      if (actions.length > 0) {
+        w.beginSetProp(tag, StylePropId.A11yActions);
+        w.putInt(actions.length);
+        for (const a of actions) {
+          w.putInt(w.addString(a.name));
+          w.putInt(a.label !== undefined ? w.addString(a.label) : -1);
+        }
+      }
+    }
     const rawState = attrs.accessibilityState && typeof attrs.accessibilityState === "object"
       ? (attrs.accessibilityState as Record<string, unknown>)
       : null;
@@ -1884,6 +1923,18 @@ export class DirectHost {
           w.putInt(attrs.disableIntervalMomentum === true ? 1 : 0);
           w.putInt(attrs.snapToStart === false ? 0 : 1);
           w.putInt(attrs.snapToEnd === false ? 0 : 1);
+        }
+        if (Array.isArray(attrs.snapToOffsets) && attrs.snapToOffsets.length > 0) {
+          const offs: number[] = [];
+          for (const v of attrs.snapToOffsets) {
+            if (offs.length >= 256) break;
+            if (typeof v === "number" && Number.isFinite(v)) offs.push(v);
+          }
+          if (offs.length > 0) {
+            w.beginSetProp(tag, StylePropId.ScrollSnapOffsets);
+            w.putInt(offs.length);
+            for (const v of offs) w.putFloat(v);
+          }
         }
         if (attrs.decelerationRate !== undefined) {
           const decel =
@@ -2229,6 +2280,17 @@ export class DirectHost {
         w.putFloat(pullDisarm);
         w.putInt(reduceMotion);
         w.putInt(resetKey.length > 0 ? w.addString(resetKey) : -1);
+        break;
+      }
+      case Kind.Blur: {
+        const rawInt = attrs.intensity;
+        const intensity = typeof rawInt === "number" && Number.isFinite(rawInt)
+          ? Math.max(0, Math.min(100, rawInt))
+          : 50;
+        const tint = typeof attrs.tint === "string" && attrs.tint.length > 0 ? attrs.tint : "default";
+        w.beginSetProp(tag, StylePropId.BlurConfig);
+        w.putFloat(intensity);
+        w.putInt(w.addString(tint));
         break;
       }
       default:

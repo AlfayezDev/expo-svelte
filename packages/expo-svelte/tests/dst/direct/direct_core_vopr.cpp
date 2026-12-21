@@ -13,12 +13,14 @@
 #include "PropsEncoderNavRecords.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -1813,6 +1815,136 @@ void testMotionAndGestureEventRing() {
   std::printf("PASS  direct:motion-and-gesture-event-ring (discrete MotionFinish, barrier-safe GestureUpdate coalesce)\n");
 }
 
+void testPhase0ACoreHardening() {
+  // 1. Reject unassigned Kind gap 3 in both allocateSlot and createAtHandle.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(50, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto bad = core.createNode(50, static_cast<Kind>(3));
+    assert(bad.status == CoreStatus::InvalidKind);
+    assert(core.createNodeAt(50, packDirectTag(0, 1), 1, static_cast<Kind>(3)) == CoreStatus::InvalidKind);
+    assert(core.destroySurface(50) == CoreStatus::Ok);
+  }
+
+  // 2. emitPixels = false (iOS points) preserves true Retina Yoga grid snapping (1/3 pt) without multiplying wire coords by 3x.
+  {
+    DirectEngineCore iosCore;
+    iosCore.setEmitPixels(false);
+    assert(!iosCore.emitPixels());
+    assert(iosCore.createSurface(51, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto root = iosCore.createNode(51, kView);
+    auto blur = iosCore.createNode(51, kBlur);
+    auto sc = iosCore.createNode(51, kScroll);
+    auto tx = iosCore.createNode(51, kText);
+    assert(root.status == CoreStatus::Ok && blur.status == CoreStatus::Ok &&
+           sc.status == CoreStatus::Ok && tx.status == CoreStatus::Ok);
+    assert(iosCore.setSurfaceRoot(51, root.handle.tag) == CoreStatus::Ok);
+    const int32_t kids[] = {blur.handle.tag, sc.handle.tag, tx.handle.tag};
+    assert(iosCore.setChildren(root.handle.tag, kids, 3) == CoreStatus::Ok);
+
+    const std::string strs[] = {
+        "systemChromeMaterial", // 0
+        "50%",                  // 1
+        "activate",             // 2
+        "Open thread",          // 3
+        "Tabular 1234",         // 4
+        "",                     // 5
+    };
+    constexpr int32_t kFragHasExtra = 1 << 30;
+    const int32_t cmds[] = {
+        kCmdSetProp, blur.handle.tag, kStyleWidth, kUnitPoint, fbits(100.f),
+        kCmdSetProp, blur.handle.tag, kStyleHeight, kUnitPoint, fbits(44.f),
+        kCmdSetProp, blur.handle.tag, kPropBorderRadiusEdge, 0, fbits(12.f),
+        kCmdSetProp, blur.handle.tag, kPropBlurConfig, fbits(75.f), 0,
+        kCmdSetProp, blur.handle.tag, kPropA11yValue, 1 | 2 | 4 | 8, 0, 100, 50, 1,
+        kCmdSetProp, blur.handle.tag, kPropA11yActions, 1, 2, 3,
+        kCmdSetProp, sc.handle.tag, kStyleHeight, kUnitPoint, fbits(200.f),
+        kCmdSetProp, sc.handle.tag, kPropScrollSnapOffsets, 2, fbits(0.f), fbits(120.f),
+        kCmdSetTextFragments, tx.handle.tag, 0, 0, 0, 1, 1, 0, 0, fbits(0.f), 0, -1, 1,
+        4, fbits(16.f), static_cast<int32_t>(0xFF112233u), 400, 0, 5, fbits(0.f), fbits(20.f),
+        1, fbits(0.f), kFragHasExtra, 0, tx.handle.tag, 0,
+        static_cast<int32_t>(0x33FFEE00u), fbits(0.85f), fbits(1.f), fbits(2.f), fbits(3.f),
+        static_cast<int32_t>(0x88000000u), 1,
+    };
+    assert(iosCore.execCommands(cmds, sizeof(cmds) / sizeof(cmds[0]), strs, 6) == CoreStatus::Ok);
+    OutBatch b;
+    assert(iosCore.commit(51, 1, b) == CoreStatus::Ok);
+
+    // Verify wire frames are in points (100pt, NOT 300px) and records 91, 17, 19, 36, 24 all emitted.
+    bool sawBlurLayoutPt = false, sawBlurConfig = false, sawA11yVal = false, sawA11yAct = false, sawSnapOff = false, sawFragExtra = false;
+    for (size_t i = 0; i < b.ops.size(); ++i) {
+      if (b.ops[i] == kOpUpdateLayout && i + 5 < b.ops.size() && b.ops[i + 1] == blur.handle.tag) {
+        float w = 0.f, h = 0.f;
+        std::memcpy(&w, &b.ops[i + 4], 4);
+        std::memcpy(&h, &b.ops[i + 5], 4);
+        assert(std::abs(w - 100.f) < 0.01f && std::abs(h - 44.f) < 0.01f);
+        sawBlurLayoutPt = true;
+      }
+      if (b.ops[i] == kPropBlurConfig && i + 2 < b.ops.size()) {
+        float inten = 0.f;
+        std::memcpy(&inten, &b.ops[i + 1], 4);
+        if (std::abs(inten - 75.f) < 0.01f && b.ops[i + 2] >= 0 &&
+            b.strings[static_cast<size_t>(b.ops[i + 2])] == "systemChromeMaterial") {
+          sawBlurConfig = true;
+        }
+      }
+      if (b.ops[i] == a11y::kValue && i + 5 < b.ops.size() && b.ops[i + 1] == 15 && b.ops[i + 4] == 50) sawA11yVal = true;
+      if (b.ops[i] == a11y::kActions && i + 3 < b.ops.size() && b.ops[i + 1] == 1) sawA11yAct = true;
+      if (b.ops[i] == kRecScrollSnapOffsets && i + 3 < b.ops.size() && b.ops[i + 1] == 2) {
+        float second = 0.f;
+        std::memcpy(&second, &b.ops[i + 3], 4);
+        if (std::abs(second - 120.f) < 0.01f) sawSnapOff = true;
+      }
+      if (b.ops[i] == kRecFragmentExtra && i + 9 < b.ops.size() && b.ops[i + 9] == 1) sawFragExtra = true;
+    }
+    assert(sawBlurLayoutPt && sawBlurConfig && sawA11yVal && sawA11yAct && sawSnapOff && sawFragExtra);
+    assert(iosCore.destroySurface(51) == CoreStatus::Ok);
+    assert(iosCore.yogaAllocatedCount() == 0);
+  }
+
+  // 3. Concurrent UI-thread `updateScrollOffset` vs JS-thread `NodeArena::growTo()` + stale-tag isolation.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(52, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(52, kScroll);
+    auto child = core.createNode(52, kView);
+    assert(core.setSurfaceRoot(52, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &child.handle.tag, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(52, 1, b) == CoreStatus::Ok);
+
+    std::atomic<bool> done{false};
+    const int32_t scTag = root.handle.tag;
+    std::thread uiThread([&]() {
+      for (int iter = 0; iter < 5000 && !done.load(std::memory_order_relaxed); ++iter) {
+        core.updateScrollOffset(scTag, 0.f, static_cast<float>(iter % 300));
+        // Also fire stale-generation tag on same slot to verify tag isolation never corrupts live offset.
+        core.updateScrollOffset(packDirectTag(slotOfTag(scTag), 99), 0.f, 9999.f);
+      }
+    });
+    // Force multiple NodeArena `growTo()` reallocations (256 -> 512 -> 1024) on JS thread concurrently!
+    std::vector<int32_t> extraTags;
+    extraTags.reserve(700);
+    for (int i = 0; i < 700; ++i) {
+      auto n = core.createNode(52, kView);
+      assert(n.status == CoreStatus::Ok);
+      extraTags.push_back(n.handle.tag);
+    }
+    done.store(true, std::memory_order_relaxed);
+    uiThread.join();
+
+    // Final deterministic write on live tag -> getBoundingClientRect must observe exact offset, ignoring stale tags.
+    core.updateScrollOffset(scTag, 0.f, 42.f);
+    LayoutRect r{};
+    assert(core.getBoundingClientRect(child.handle.tag, false, r));
+    assert(std::abs(r.y - (-42.f)) < 0.01f);
+    assert(core.destroySurface(52) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0);
+  }
+
+  std::printf("PASS  direct:phase0a-core-hardening (gap-3 reject, emitPixels=false, kBlur, a11y 17/19, snap 36, fragExtra, concurrent scroll race)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1832,6 +1964,7 @@ int main(int argc, char **argv) {
   testNativeGradientAndImageOptionsWire();
   testListAndSwipeWireAndRing();
   testMotionAndGestureEventRing();
+  testPhase0ACoreHardening();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

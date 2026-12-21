@@ -12,10 +12,18 @@ namespace expo::sveltecore::a11y {
 
 enum Record : int32_t {
   kState = 16,
+  kValue = 17,
   kHint = 18,
+  kActions = 19,
   kMode = 25,
   kRole = 26,
 };
+
+constexpr uint32_t kValueMin = 1u << 0;
+constexpr uint32_t kValueMax = 1u << 1;
+constexpr uint32_t kValueNow = 1u << 2;
+constexpr uint32_t kValueText = 1u << 3;
+constexpr int32_t kMaxActions = 32;
 
 constexpr int32_t kDisabled = 1;
 constexpr int32_t kSelected = 2;
@@ -36,9 +44,25 @@ struct State {
   ExpandedState expanded = ExpandedState::Unset;
 };
 
+struct Value {
+  uint32_t mask = 0;
+  int32_t min = 0;
+  int32_t max = 0;
+  int32_t now = 0;
+  std::string text;
+};
+
+struct Action {
+  std::string name;
+  std::string label;
+  bool hasLabel = false;
+};
+
 struct Fields {
   std::optional<State> state;
+  Value value{};
   std::string hint;
+  std::vector<Action> actions;
   LiveRegion liveRegion = LiveRegion::None;
   Important important = Important::Auto;
   // Ordinal matching `A11yRules.kt` / `facebook::react::Role` (-1 = unset, 0 = alert, ...).
@@ -64,9 +88,29 @@ int32_t encode(Out &out, const Fields &f) {
     out.putInt(stateBits(*f.state));
     ++records;
   }
+  if (f.value.mask != 0u) {
+    out.begin(kValue);
+    out.putInt(static_cast<int32_t>(f.value.mask));
+    if (f.value.mask & kValueMin) out.putInt(f.value.min);
+    if (f.value.mask & kValueMax) out.putInt(f.value.max);
+    if (f.value.mask & kValueNow) out.putInt(f.value.now);
+    if (f.value.mask & kValueText) out.putInt(out.addString(f.value.text));
+    ++records;
+  }
   if (!f.hint.empty()) {
     out.begin(kHint);
     out.putInt(out.addString(f.hint));
+    ++records;
+  }
+  if (!f.actions.empty()) {
+    out.begin(kActions);
+    const int32_t n = static_cast<int32_t>(
+        f.actions.size() > static_cast<size_t>(kMaxActions) ? static_cast<size_t>(kMaxActions) : f.actions.size());
+    out.putInt(n);
+    for (int32_t i = 0; i < n; ++i) {
+      out.putInt(out.addString(f.actions[static_cast<size_t>(i)].name));
+      out.putInt(f.actions[static_cast<size_t>(i)].hasLabel ? out.addString(f.actions[static_cast<size_t>(i)].label) : -1);
+    }
     ++records;
   }
   const int32_t mode = modeBits(f.liveRegion, f.important);

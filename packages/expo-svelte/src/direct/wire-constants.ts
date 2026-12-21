@@ -27,6 +27,7 @@ export const Kind = {
   Foreign: 19,
   List: 20,
   SwipeRow: 21,
+  Blur: 22,
 } as const;
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 
@@ -64,7 +65,9 @@ export const StylePropId = {
   HitSlop: 14,
   ViewFlags: 15,
   A11yState: 16,
+  A11yValue: 17,
   A11yHint: 18,
+  A11yActions: 19,
   A11yMode: 25,
   A11yRole: 26,
   BoxShadow: 140,
@@ -80,6 +83,7 @@ export const StylePropId = {
   ScrollThrottle: 33,
   ScrollContentOffset: 34,
   ScrollSnap: 35,
+  ScrollSnapOffsets: 36,
   ScrollDeceleration: 37,
   ScrollKeyboardDismiss: 38,
   ScrollOverScroll: 39,
@@ -116,6 +120,7 @@ export const StylePropId = {
   ListItem: 88,
   SwipeConfig: 89,
   SwipeRole: 90,
+  BlurConfig: 91,
   ModalProps: 100,
 
   // Yoga layout

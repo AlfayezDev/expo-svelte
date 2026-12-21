@@ -17,6 +17,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.DirectReanimatedState
+import expo.modules.svelteengine.views.EngineBlur
 import expo.modules.svelteengine.views.EngineForeign
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineHeader
@@ -37,6 +38,7 @@ import expo.modules.svelteengine.views.EngineSwitch
 import expo.modules.svelteengine.views.EngineTab
 import expo.modules.svelteengine.views.EngineTabIcon
 import expo.modules.svelteengine.views.EngineTabs
+import expo.modules.svelteengine.core.DirectHandle.KIND_BLUR
 import expo.modules.svelteengine.core.DirectHandle.KIND_FOREIGN
 import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER
 import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER_SLOT
@@ -1043,6 +1045,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       KIND_FOREIGN -> EngineForeign(context)
       KIND_LIST -> EngineList(context).also { it.native = native }
       KIND_SWIPE_ROW -> EngineSwipeRow(context).also { it.native = native }
+      KIND_BLUR -> EngineBlur(context)
       KIND_MODAL -> EngineModal(context, root)
       else -> pooled(ViewPool.VIEW) { EngineView(context) }
     }
@@ -1106,6 +1109,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         markListDirty(view)
       }
       is EngineSwipeRow -> view.apply(p.views)
+      is EngineBlur -> view.apply(p.views)
     }
     if (p.views.touched || node.listItemIndex != -1 || node.listRole != 0 || node.listItemKey != null || node.swipeRole != 0) {
       val prevIdx = node.listItemIndex

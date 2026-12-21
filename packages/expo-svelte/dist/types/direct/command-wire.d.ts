@@ -19,6 +19,13 @@ export interface EncodedTextFragment {
     readonly transform: number;
     readonly targetTag: number;
     readonly isLink: boolean;
+    readonly backgroundColor?: number;
+    readonly opacity?: number;
+    readonly shadowDxDp?: number;
+    readonly shadowDyDp?: number;
+    readonly shadowRadiusDp?: number;
+    readonly shadowColor?: number;
+    readonly fontVariant?: number;
 }
 export interface EncodedParagraphSpec {
     readonly alignment: number;

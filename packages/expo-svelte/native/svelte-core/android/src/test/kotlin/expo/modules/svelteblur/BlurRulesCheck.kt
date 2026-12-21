@@ -238,7 +238,7 @@ fun main(args: Array<String>) {
   val copies = File(args[3]).readText()
   expect("a copy is made once per bitmap and kept weakly", copies.contains("WeakHashMap<Bitmap, Copy>") && copies.contains("known.generation == source.generationId") && copies.contains("Bitmap.Config.ARGB_8888, false"), true)
   expect("and within a budget", copies.contains("BlurRules.COPY_BUDGET_BYTES"), true)
-  expect("the flag is set around the window's drawing and cleared in a finally", Regex("""view\.snapshotting = true[\s\S]*?try \{\s*root\.draw\(canvas\)[\s\S]*?finally \{\s*view\.snapshotting = false""").containsMatchIn(backdrop), true)
+  expect("the flag is set around the window's drawing and cleared in a finally", Regex("""(?:view|host)\.snapshotting = true[\s\S]*?try \{\s*root\.draw\(canvas\)[\s\S]*?finally \{\s*(?:view|host)\.snapshotting = false""").containsMatchIn(backdrop), true)
   expect("no bitmap is made per frame: only fit makes them, and only through the capacity rule", Regex("""createBitmap""").findAll(backdrop).count() == 1 && backdrop.indexOf("createBitmap") > backdrop.indexOf("private fun fit") && backdrop.contains("BlurRules.capacity(shape.pictureWidth, capacityWidth)"), true)
 
   if (args.size > 4 && File(args[4]).exists()) {

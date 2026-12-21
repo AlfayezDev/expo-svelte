@@ -1,0 +1,412 @@
+#pragma once
+
+// Platform-neutral C++20 Gesture Arena Core (`native/svelte-core/core/rules/GestureArenaCore.h`).
+// Single source of truth shared by Android JNI (`EngineGestureHost`), iOS ObjC++ (`SvelteGestureModule`),
+// and the Linux ASan+UBSan+LSan VOPR suite. ZERO Android, UIKit, Fabric, Folly, or JSI headers.
+//
+// Fixes prior Android (128) vs iOS (512) capacity drift by unifying `kMaxGestures = 512`.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace expo::sveltecore::gesture {
+
+constexpr int32_t kMaxGestures = 512;
+static_assert((kMaxGestures & (kMaxGestures - 1)) == 0, "kMaxGestures must be power of two");
+
+// Recognizer types
+constexpr int32_t kTypePan = 1;
+constexpr int32_t kTypeTap = 2;
+constexpr int32_t kTypeLongPress = 3;
+constexpr int32_t kTypePinch = 4;
+
+// Event phases (`DirectEventKind::GestureEvent = 42` / `GestureUpdate = 43`)
+constexpr int32_t kPhaseActive = 1;
+constexpr int32_t kPhaseUpdate = 2;
+constexpr int32_t kPhaseEnd = 3;
+constexpr int32_t kPhaseCancel = 4;
+
+// Config flags
+constexpr int32_t kFlagEnabled = 1 << 0;
+constexpr int32_t kFlagOnlyWhenScrollTop = 1 << 1;
+constexpr int32_t kFlagEmitUpdates = 1 << 2;
+constexpr int32_t kFlagEdgeLeft = 1 << 3;
+constexpr int32_t kFlagEdgeRight = 1 << 4;
+
+// Direct MotionValue drive modes
+constexpr int32_t kDriveAbsolute = 0;
+constexpr int32_t kDriveAddStart = 1;
+constexpr int32_t kDriveRubber = 2;
+
+// Pan move decision
+constexpr int32_t kPanWait = 0;
+constexpr int32_t kPanActivate = 1;
+constexpr int32_t kPanFail = 2;
+
+// Wire opcodes (`__svelteDirectEngine.gestureBatch(ints, floats)`)
+constexpr int32_t kCmdUpsertPan = 1;
+constexpr int32_t kCmdUpsertTap = 2;
+constexpr int32_t kCmdUpsertLongPress = 3;
+constexpr int32_t kCmdUpsertPinch = 4;
+constexpr int32_t kCmdSetEnabled = 5;
+constexpr int32_t kCmdDetach = 6;
+
+struct GestureSpec {
+  bool active = false;
+  int32_t gestureId = 0;
+  int32_t tag = 0;
+  int32_t type = 0;
+  int32_t flags = kFlagEnabled;
+  int32_t maxPointers = 1;
+
+  // Pan thresholds (dp/pt)
+  float minDistDp = 10.f;
+  float activeXMinDp = std::numeric_limits<float>::quiet_NaN();
+  float activeXMaxDp = std::numeric_limits<float>::quiet_NaN();
+  float activeYMinDp = std::numeric_limits<float>::quiet_NaN();
+  float activeYMaxDp = std::numeric_limits<float>::quiet_NaN();
+  float failXMinDp = std::numeric_limits<float>::quiet_NaN();
+  float failXMaxDp = std::numeric_limits<float>::quiet_NaN();
+  float failYMinDp = std::numeric_limits<float>::quiet_NaN();
+  float failYMaxDp = std::numeric_limits<float>::quiet_NaN();
+  float edgeZoneDp = 0.f;
+
+  // Direct MotionValue drive for Pan
+  int32_t driveTxId = 0;
+  int32_t driveTxMode = kDriveAbsolute;
+  float txScale = 1.f;
+  float txMin = -std::numeric_limits<float>::infinity();
+  float txMax = std::numeric_limits<float>::infinity();
+
+  int32_t driveTyId = 0;
+  int32_t driveTyMode = kDriveAbsolute;
+  float tyScale = 1.f;
+  float tyMin = -std::numeric_limits<float>::infinity();
+  float tyMax = std::numeric_limits<float>::infinity();
+
+  float rubberLinearEndDp = 44.f;
+  float rubberFactor = 0.28f;
+  int32_t armMotionId = 0;
+  float armThreshold = 0.f;
+  float disarmThreshold = 0.f;
+
+  // Tap / DoubleTap / LongPress
+  int32_t numberOfTaps = 1;
+  int32_t durationMs = 260;
+  float maxDistDp = 12.f;
+
+  // Pinch
+  int32_t pinchScaleId = 0;
+  int32_t pinchFocalXId = 0;
+  int32_t pinchFocalYId = 0;
+  float pinchMinScale = 1.f;
+  float pinchMaxScale = 4.f;
+
+  bool enabled() const noexcept { return (flags & kFlagEnabled) != 0; }
+  bool onlyWhenScrollTop() const noexcept { return (flags & kFlagOnlyWhenScrollTop) != 0; }
+  bool emitUpdates() const noexcept { return (flags & kFlagEmitUpdates) != 0; }
+  bool edgeLeft() const noexcept { return (flags & kFlagEdgeLeft) != 0; }
+  bool edgeRight() const noexcept { return (flags & kFlagEdgeRight) != 0; }
+
+  void reset() noexcept { *this = GestureSpec{}; flags = 0; }
+};
+
+inline bool canBeginPan(
+    const GestureSpec &spec,
+    int32_t pointerCount,
+    float localXDp,
+    float viewWidthDp,
+    bool scrollAtTop) noexcept {
+  if (!spec.enabled() || spec.type != kTypePan) return false;
+  if (spec.maxPointers > 0 && pointerCount > spec.maxPointers) return false;
+  if (spec.onlyWhenScrollTop() && !scrollAtTop) return false;
+  if (spec.edgeZoneDp > 0.f && (spec.edgeLeft() || spec.edgeRight())) {
+    const bool onLeft = spec.edgeLeft() && localXDp <= spec.edgeZoneDp;
+    const bool onRight = spec.edgeRight() && (viewWidthDp - localXDp) <= spec.edgeZoneDp;
+    if (!onLeft && !onRight) return false;
+  }
+  return true;
+}
+
+inline int32_t evaluatePanMove(const GestureSpec &spec, float dxDp, float dyDp) noexcept {
+  if (!spec.enabled()) return kPanFail;
+  // Fail bounds checked first so vertical scroll cleanly rejects horizontal pan and vice versa.
+  if (!std::isnan(spec.failXMinDp) && dxDp <= spec.failXMinDp) return kPanFail;
+  if (!std::isnan(spec.failXMaxDp) && dxDp >= spec.failXMaxDp) return kPanFail;
+  if (!std::isnan(spec.failYMinDp) && dyDp <= spec.failYMinDp) return kPanFail;
+  if (!std::isnan(spec.failYMaxDp) && dyDp >= spec.failYMaxDp) return kPanFail;
+
+  const bool hasActiveX = !std::isnan(spec.activeXMinDp) || !std::isnan(spec.activeXMaxDp);
+  const bool hasActiveY = !std::isnan(spec.activeYMinDp) || !std::isnan(spec.activeYMaxDp);
+  if (hasActiveX || hasActiveY) {
+    if (!std::isnan(spec.activeXMinDp) && dxDp <= spec.activeXMinDp) return kPanActivate;
+    if (!std::isnan(spec.activeXMaxDp) && dxDp >= spec.activeXMaxDp) return kPanActivate;
+    if (!std::isnan(spec.activeYMinDp) && dyDp <= spec.activeYMinDp) return kPanActivate;
+    if (!std::isnan(spec.activeYMaxDp) && dyDp >= spec.activeYMaxDp) return kPanActivate;
+    return kPanWait;
+  }
+  const float dist = std::hypot(dxDp, dyDp);
+  return dist >= std::max(0.f, spec.minDistDp) ? kPanActivate : kPanWait;
+}
+
+inline float mapPanDrive(
+    float startValue,
+    float deltaDp,
+    int32_t mode,
+    float scale,
+    float minVal,
+    float maxVal,
+    float rubberLinearEndDp,
+    float rubberFactor) noexcept {
+  float raw = 0.f;
+  if (mode == kDriveAddStart) {
+    raw = startValue + deltaDp * scale;
+  } else if (mode == kDriveRubber) {
+    const float scaled = deltaDp * scale;
+    if (scaled <= 0.f) {
+      raw = startValue;
+    } else {
+      const float lin = std::max(1.f, rubberLinearEndDp);
+      const float rf = rubberFactor < 0.05f ? 0.05f : (rubberFactor > 1.f ? 1.f : rubberFactor);
+      const float mapped = scaled <= lin ? (scaled * 0.72f) : (lin * 0.72f + (scaled - lin) * rf);
+      raw = startValue + mapped;
+    }
+  } else {
+    raw = deltaDp * scale;
+  }
+  const float lo = std::isfinite(minVal) ? minVal : -std::numeric_limits<float>::infinity();
+  const float hi = std::isfinite(maxVal) ? maxVal : std::numeric_limits<float>::infinity();
+  const float mn = std::min(lo, hi);
+  const float mx = std::max(lo, hi);
+  return raw < mn ? mn : (raw > mx ? mx : raw);
+}
+
+inline int32_t updateArmHysteresis(
+    float value,
+    int32_t prevArmed,
+    float armThresh,
+    float disarmThresh) noexcept {
+  if (armThresh <= 0.f) return 0;
+  const float disarm = (disarmThresh > 0.f && disarmThresh < armThresh) ? disarmThresh : (armThresh * 0.85f);
+  if (prevArmed == 0 && value >= armThresh) return 1;
+  if (prevArmed != 0 && value < disarm) return 0;
+  return prevArmed;
+}
+
+inline bool isValidTap(
+    float dxDp,
+    float dyDp,
+    int64_t elapsedMs,
+    float maxDistDp,
+    int32_t maxDurationMs) noexcept {
+  if (elapsedMs < 0 || elapsedMs > static_cast<int64_t>(maxDurationMs)) return false;
+  return std::hypot(dxDp, dyDp) <= std::max(1.f, maxDistDp);
+}
+
+inline bool isValidDoubleTap(
+    int64_t firstUpMs,
+    int64_t secondDownMs,
+    float dxBetweenTapsDp,
+    float dyBetweenTapsDp,
+    int32_t maxDelayMs = 260,
+    float maxSlopDp = 36.f) noexcept {
+  const int64_t gap = secondDownMs - firstUpMs;
+  if (gap < 0 || gap > static_cast<int64_t>(maxDelayMs)) return false;
+  return std::hypot(dxBetweenTapsDp, dyBetweenTapsDp) <= maxSlopDp;
+}
+
+inline float clampPinchScale(
+    float startScale,
+    float spanRatio,
+    float minScale,
+    float maxScale) noexcept {
+  const float lo = std::min(minScale, maxScale);
+  const float hi = std::max(minScale, maxScale);
+  if (!std::isfinite(spanRatio) || spanRatio <= 0.f) {
+    return startScale < lo ? lo : (startScale > hi ? hi : startScale);
+  }
+  const float s = startScale * spanRatio;
+  return s < lo ? lo : (s > hi ? hi : s);
+}
+
+/** Fixed-capacity zero-allocation gesture spec store + wire batch decoder. */
+class SpecStore {
+ public:
+  GestureSpec specs[kMaxGestures]{};
+  int32_t specCount = 0;
+
+  GestureSpec *findById(int32_t gestureId) noexcept {
+    for (int32_t i = 0; i < specCount; ++i) {
+      if (specs[i].active && specs[i].gestureId == gestureId) return &specs[i];
+    }
+    return nullptr;
+  }
+
+  const GestureSpec *findById(int32_t gestureId) const noexcept {
+    for (int32_t i = 0; i < specCount; ++i) {
+      if (specs[i].active && specs[i].gestureId == gestureId) return &specs[i];
+    }
+    return nullptr;
+  }
+
+  bool detachGesture(int32_t gestureId) noexcept {
+    bool changed = false;
+    for (int32_t i = 0; i < specCount; ++i) {
+      if (specs[i].active && specs[i].gestureId == gestureId) {
+        specs[i].reset();
+        changed = true;
+      }
+    }
+    if (changed) compact();
+    return changed;
+  }
+
+  bool detachTag(int32_t tag) noexcept {
+    bool changed = false;
+    for (int32_t i = 0; i < specCount; ++i) {
+      if (specs[i].active && specs[i].tag == tag) {
+        specs[i].reset();
+        changed = true;
+      }
+    }
+    if (changed) compact();
+    return changed;
+  }
+
+  void clear() noexcept {
+    for (int32_t i = 0; i < specCount; ++i) specs[i].reset();
+    specCount = 0;
+  }
+
+  /** Decodes `__svelteDirectEngine.gestureBatch(ints, floats)` identically on Android & iOS. */
+  bool applyBatch(const int32_t *ints, uint32_t iLen, const float *floats, uint32_t fLen) noexcept {
+    if (!ints || iLen == 0u) return false;
+    uint32_t ii = 0u;
+    uint32_t fi = 0u;
+    bool changed = false;
+    while (ii < iLen) {
+      const int32_t cmd = ints[ii++];
+      switch (cmd) {
+        case kCmdUpsertPan: {
+          if (ii + 9u > iLen || !floats || fi + 20u > fLen) return changed;
+          const int32_t gid = ints[ii++], tag = ints[ii++], flags = ints[ii++], maxPtr = ints[ii++];
+          const int32_t dTxId = ints[ii++], dTxMode = ints[ii++], dTyId = ints[ii++], dTyMode = ints[ii++], armId = ints[ii++];
+          GestureSpec *s = obtain(gid);
+          if (!s) {
+            fi += 20u;
+            continue;
+          }
+          s->reset();
+          s->active = true; s->gestureId = gid; s->tag = tag; s->type = kTypePan;
+          s->flags = flags; s->maxPointers = maxPtr;
+          s->driveTxId = dTxId; s->driveTxMode = dTxMode;
+          s->driveTyId = dTyId; s->driveTyMode = dTyMode; s->armMotionId = armId;
+          s->minDistDp = floats[fi++];
+          s->activeXMinDp = floats[fi++]; s->activeXMaxDp = floats[fi++];
+          s->activeYMinDp = floats[fi++]; s->activeYMaxDp = floats[fi++];
+          s->failXMinDp = floats[fi++]; s->failXMaxDp = floats[fi++];
+          s->failYMinDp = floats[fi++]; s->failYMaxDp = floats[fi++];
+          s->edgeZoneDp = floats[fi++];
+          s->txScale = floats[fi++]; s->txMin = floats[fi++]; s->txMax = floats[fi++];
+          s->tyScale = floats[fi++]; s->tyMin = floats[fi++]; s->tyMax = floats[fi++];
+          s->rubberLinearEndDp = floats[fi++]; s->rubberFactor = floats[fi++];
+          s->armThreshold = floats[fi++]; s->disarmThreshold = floats[fi++];
+          changed = true;
+          break;
+        }
+        case kCmdUpsertTap: {
+          if (ii + 5u > iLen || !floats || fi + 1u > fLen) return changed;
+          const int32_t gid = ints[ii++], tag = ints[ii++], flags = ints[ii++], taps = ints[ii++], maxDur = ints[ii++];
+          const float maxDist = floats[fi++];
+          GestureSpec *s = obtain(gid);
+          if (!s) continue;
+          s->reset();
+          s->active = true; s->gestureId = gid; s->tag = tag; s->type = kTypeTap;
+          s->flags = flags; s->numberOfTaps = std::max<int32_t>(1, taps);
+          s->durationMs = std::max<int32_t>(50, maxDur); s->maxDistDp = maxDist;
+          changed = true;
+          break;
+        }
+        case kCmdUpsertLongPress: {
+          if (ii + 4u > iLen || !floats || fi + 1u > fLen) return changed;
+          const int32_t gid = ints[ii++], tag = ints[ii++], flags = ints[ii++], minDur = ints[ii++];
+          const float maxDist = floats[fi++];
+          GestureSpec *s = obtain(gid);
+          if (!s) continue;
+          s->reset();
+          s->active = true; s->gestureId = gid; s->tag = tag; s->type = kTypeLongPress;
+          s->flags = flags; s->durationMs = std::max<int32_t>(100, minDur); s->maxDistDp = maxDist;
+          changed = true;
+          break;
+        }
+        case kCmdUpsertPinch: {
+          if (ii + 6u > iLen || !floats || fi + 2u > fLen) return changed;
+          const int32_t gid = ints[ii++], tag = ints[ii++], flags = ints[ii++];
+          const int32_t scId = ints[ii++], fxId = ints[ii++], fyId = ints[ii++];
+          const float minS = floats[fi++], maxS = floats[fi++];
+          GestureSpec *s = obtain(gid);
+          if (!s) continue;
+          s->reset();
+          s->active = true; s->gestureId = gid; s->tag = tag; s->type = kTypePinch;
+          s->flags = flags; s->pinchScaleId = scId; s->pinchFocalXId = fxId; s->pinchFocalYId = fyId;
+          s->pinchMinScale = minS; s->pinchMaxScale = maxS;
+          changed = true;
+          break;
+        }
+        case kCmdSetEnabled: {
+          if (ii + 2u > iLen) return changed;
+          const int32_t gid = ints[ii++];
+          const bool en = ints[ii++] != 0;
+          if (GestureSpec *s = findById(gid)) {
+            s->flags = en ? (s->flags | kFlagEnabled) : (s->flags & ~kFlagEnabled);
+            changed = true;
+          }
+          break;
+        }
+        case kCmdDetach: {
+          if (ii + 1u > iLen) return changed;
+          if (detachGesture(ints[ii++])) changed = true;
+          break;
+        }
+        default:
+          return changed;
+      }
+    }
+    return changed;
+  }
+
+  uint64_t stateDigest64() const noexcept {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
+    mix(static_cast<uint64_t>(specCount));
+    for (int32_t i = 0; i < specCount; ++i) {
+      if (!specs[i].active) continue;
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(specs[i].gestureId)) << 32) |
+          static_cast<uint32_t>(specs[i].tag));
+      mix(static_cast<uint64_t>((specs[i].type << 16) | (specs[i].flags & 0xFFFF)));
+    }
+    return h;
+  }
+
+ private:
+  GestureSpec *obtain(int32_t gestureId) noexcept {
+    if (GestureSpec *existing = findById(gestureId)) return existing;
+    if (specCount >= kMaxGestures) return nullptr;
+    return &specs[specCount++];
+  }
+
+  void compact() noexcept {
+    int32_t write = 0;
+    for (int32_t read = 0; read < specCount; ++read) {
+      if (specs[read].active) {
+        if (write != read) specs[write] = specs[read];
+        ++write;
+      }
+    }
+    specCount = write;
+  }
+};
+
+}  // namespace expo::sveltecore::gesture

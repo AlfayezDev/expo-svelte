@@ -28,7 +28,7 @@ import android.view.View
  *  - A hardware bitmap (what Glide, Fresco and `ImageDecoder` decode into) is drawn from its software copy ([SoftCopies]), made once and smaller than the bitmap.
  *  - A draw of a shape with a hardware bitmap in its shader, and a render node (React Native's box shadows), is left out ([skipped] counts them).
  */
-internal class BackdropCanvas : Canvas() {
+class BackdropCanvas : Canvas() {
   private var stopped = false
   private var copyScale = 1f
   private val scaledSource = Rect()
@@ -202,8 +202,18 @@ internal class BackdropCanvas : Canvas() {
  * the corner of the same bitmaps, which are made again only when the picture no longer fits or is under half of them (a size change makes one small [BlurRules.Picture]).
  * A frame whose picture equals the last is not recorded again, so a still screen does not keep itself drawing.
  */
+/** Host view contract shared by `SvelteBlurView` (Fabric) and `EngineBlur` (Direct Engine). */
+interface BlurHost {
+  val blurView: View
+  val blurIntensity: Double
+  var snapshotting: Boolean
+  var reached: Boolean
+}
+
 @TargetApi(Build.VERSION_CODES.S)
-internal class Backdrop(private val view: SvelteBlurView) {
+class Backdrop(private val host: BlurHost) {
+  private val view: View
+    get() = host.blurView
   private val node = RenderNode("SvelteBlur backdrop").also { it.clipToBounds = true }
   private val bitmaps = arrayOfNulls<Bitmap>(SLOTS)
   private val canvases = Array(SLOTS) { BackdropCanvas() }
@@ -260,7 +270,7 @@ internal class Backdrop(private val view: SvelteBlurView) {
     val width = view.width
     val height = view.height
     val reason = BlurRules.idleReason(
-      width, height, view.intensity, view.isShown, view.windowVisibility == View.VISIBLE,
+      width, height, host.blurIntensity, view.isShown, view.windowVisibility == View.VISIBLE,
       { view.getGlobalVisibleRect(visible) }, { view.rootView === view }, { layered() },
     )
     if (reason != null) {
@@ -306,8 +316,8 @@ internal class Backdrop(private val view: SvelteBlurView) {
     canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
     canvas.scale(1f / shape.scaleX, 1f / shape.scaleY)
     canvas.translate(-(location[0] - rootLocation[0]).toFloat(), -(location[1] - rootLocation[1]).toFloat())
-    view.snapshotting = true
-    view.reached = false
+    host.snapshotting = true
+    host.reached = false
     try {
       root.draw(canvas)
     } catch (error: Throwable) {
@@ -318,14 +328,14 @@ internal class Backdrop(private val view: SvelteBlurView) {
       }
       return
     } finally {
-      view.snapshotting = false
+      host.snapshotting = false
     }
     if (canvas.skipped > 0 && !warnedSkips) {
       warnedSkips = true
       Log.w(TAG, "${canvas.skipped} draws (a hardware bitmap in a shader, a render node) are left out of the backdrop")
     }
-    note(if (view.reached) DRAWING else NOT_REACHED)
-    if (!view.reached) return
+    note(if (host.reached) DRAWING else NOT_REACHED)
+    if (!host.reached) return
     val last = bitmaps.getOrNull(current)
     if (!BlurRules.shouldRecord(last != null && last.sameAs(bitmap), stale, lost)) return
     stale = false
@@ -349,7 +359,7 @@ internal class Backdrop(private val view: SvelteBlurView) {
   /** Draws the blurred backdrop onto the view's hardware canvas; false when there is none to draw (the caller draws the stronger tint). */
   fun draw(canvas: Canvas): Boolean {
     val shape = picture
-    if (!ready || shape == null || view.intensity <= 0.0 || !canvas.isHardwareAccelerated) return false
+    if (!ready || shape == null || host.blurIntensity <= 0.0 || !canvas.isHardwareAccelerated) return false
     canvas.save()
     canvas.scale(shape.scaleX, shape.scaleY)
     canvas.drawRenderNode(node)
@@ -441,7 +451,7 @@ internal class Backdrop(private val view: SvelteBlurView) {
 
   private fun applyEffect(shape: BlurRules.Picture) {
     // The nominal divisor, not the exact ratio, so that an animated size does not make an effect per frame.
-    val radius = BlurRules.radius(view.intensity, view.resources.displayMetrics.density, 1f / shape.divisor)
+    val radius = BlurRules.radius(host.blurIntensity, view.resources.displayMetrics.density, 1f / shape.divisor)
     if (radius == appliedRadius) return
     appliedRadius = radius
     effect = if (BlurRules.hasEffect(radius)) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
@@ -458,19 +468,19 @@ internal class Backdrop(private val view: SvelteBlurView) {
       NOT_REACHED -> "drew the window without reaching the view: the picture is left as it is"
       else -> "idle (${BlurRules.Idle.values()[state]})${if (state == BlurRules.Idle.LAYER.ordinal) ", under ${layerOwner()}" else ""}"
     }
-    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${view.intensity}: $what")
+    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${host.blurIntensity}: $what")
   }
 
   /** No frame came for a while under a layer and the view asked for one: one line of the log, within the view's [MAX_NOTES]. */
   private fun logQuiet() {
     if (notes++ >= MAX_NOTES) return
-    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${view.intensity}: under ${layerOwner()} with no frame for ${BlurRules.QUIET_MS} ms: asks for one")
+    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${host.blurIntensity}: under ${layerOwner()} with no frame for ${BlurRules.QUIET_MS} ms: asks for one")
   }
 
   /** The node lost its display list and the picture was recorded again: one line of the log, within the view's [MAX_NOTES]. */
   private fun logLost() {
     if (notes++ >= MAX_NOTES) return
-    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${view.intensity}: the node had lost its display list (no frame drew it for a while): recorded again")
+    Log.i(TAG, "backdrop ${view.width}x${view.height} intensity ${host.blurIntensity}: the node had lost its display list (no frame drew it for a while): recorded again")
   }
 
   /** The first view with a layer on the way up from the view, for the log. */

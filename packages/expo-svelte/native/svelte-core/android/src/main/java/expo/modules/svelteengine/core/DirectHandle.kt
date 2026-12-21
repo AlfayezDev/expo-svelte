@@ -27,7 +27,8 @@ object DirectHandle {
   const val KIND_FOREIGN = 19
   const val KIND_LIST = 20
   const val KIND_SWIPE_ROW = 21
-  const val MAX_KIND = KIND_SWIPE_ROW
+  const val KIND_BLUR = 22
+  const val MAX_KIND = KIND_BLUR
 
   // Outbound mounting opcodes (DirectEngineCore -> MountingManagerCore)
   const val OP_CREATE = 1

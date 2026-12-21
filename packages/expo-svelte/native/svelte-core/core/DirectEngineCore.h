@@ -41,7 +41,9 @@ enum StylePropId : int32_t {
   kPropHitSlop = 14,           // L, T, R, B float dp
   kPropViewFlags = 15,         // bitmask (1 offscreenAlpha, 2 hwTex, 4 clickable)
   kPropA11yState = 16,         // bitmask (disabled|selected|busy|checked|expanded)
+  kPropA11yValue = 17,         // mask, optional min, max, now, textStrIdx
   kPropA11yHint = 18,          // strIdx
+  kPropA11yActions = 19,       // count, then (nameStrIdx, labelStrIdx|-1) * count
   kPropA11yMode = 25,          // liveRegion | (important << 2)
   kPropA11yRole = 26,          // roleOrdinal
   kPropBorderStyle = 141,      // 0 solid, 1 dashed, 2 dotted
@@ -57,6 +59,7 @@ enum StylePropId : int32_t {
   kPropScrollThrottle = 33,
   kPropScrollContentOffset = 34,  // xDp, yDp
   kPropScrollSnap = 35,           // paging, intervalDp, align, disableMom, snapStart, snapEnd
+  kPropScrollSnapOffsets = 36,    // count, then offsetDpFloat * count
   kPropScrollDeceleration = 37,   // float
   kPropScrollKeyboardDismiss = 38,
   kPropScrollOverScroll = 39,
@@ -93,6 +96,7 @@ enum StylePropId : int32_t {
   kPropListItem = 88,             // role, itemIndex, itemKeyStrIdx
   kPropSwipeConfig = 89,          // mode, enabled, leftW, rightW, arm, hyst, pullDir, linEnd, maxPull, pullArm, pullDisarm, reduceMotion, resetKeyStrIdx
   kPropSwipeRole = 90,            // role (0=content, 1=leftTray, 2=rightTray, 3=pullBadge)
+  kPropBlurConfig = 91,           // intensityFloat (0..100), tintStrIdx
   kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
 
   // Yoga layout props (1000..1050)
@@ -197,6 +201,7 @@ struct ScrollState {
   bool disableIntervalMomentum = false;
   bool snapToStart = true;
   bool snapToEnd = true;
+  std::vector<float> snapToOffsets;
   float decelerationRate = 0.998f;
   int32_t keyboardDismissMode = 0;
   int32_t overScrollMode = 0;
@@ -323,6 +328,11 @@ struct SwipeState {
   std::string resetKey;
 };
 
+struct BlurState {
+  float intensity = 50.f;
+  std::string tint;
+};
+
 struct NodeProps {
   // Common paint props
   int32_t backgroundColor = 0;
@@ -372,6 +382,7 @@ struct NodeProps {
   ModalState modal{};
   ListState list{};
   SwipeState swipe{};
+  BlurState blur{};
 
   void reset(Kind prevKind) {
     if (!propsTouched) return;
@@ -417,6 +428,7 @@ struct NodeProps {
     else if (prevKind == kModal) modal = ModalState{};
     else if (prevKind == kList) list = ListState{};
     else if (prevKind == kSwipeRow) swipe = SwipeState{};
+    else if (prevKind == kBlur) blur = BlurState{};
     propsTouched = false;
   }
 };
@@ -454,6 +466,9 @@ class DirectEngineCore {
   const NodeArena &arena() const noexcept { return arena_; }
   uint32_t yogaAllocatedCount() const noexcept { return yogaAllocatedCount_; }
   StyleAtomPool &atomPool() noexcept { return atomPool_; }
+  // Android emits physical pixels (`true`); iOS UIKit operates in points (`false`) while Yoga still snaps to Retina scale.
+  void setEmitPixels(bool emitPixels) noexcept { emitPixels_ = emitPixels; }
+  bool emitPixels() const noexcept { return emitPixels_; }
 
   // Surface management
   [[nodiscard]] CoreStatus createSurface(
@@ -640,6 +655,7 @@ class DirectEngineCore {
   std::vector<uint8_t> scratchKeepOld_;
 
   // Surface config currently active during `YGNodeCalculateLayout` (JS thread only).
+  bool emitPixels_ = true;
   float activeDensity_ = 1.f;
   float lastPointScaleFactor_ = 1.f;
   float activeFontScale_ = 1.f;
@@ -647,8 +663,12 @@ class DirectEngineCore {
   bool surfaceLayoutConfigDirty_[kMaxSurfaces] = {};
   uint32_t activeModalCount_ = 0;
 
+  inline float wireScale() const noexcept { return emitPixels_ ? activeDensity_ : 1.f; }
+
   // Leaf-locked UI-thread overrides (lock level 0: never acquires any other lock or calls JNI).
   mutable std::mutex scrollMutex_;
+  // Tag-matched UI-thread scroll offsets (`scrollOffsetTag_[slot] == tag` when valid, `0` when cleared).
+  std::vector<int32_t> scrollOffsetTag_;
   std::vector<float> scrollOffsetX_;
   std::vector<float> scrollOffsetY_;
   // Tag-matched UI-thread animated transforms (`animTransformTag_[slot] == tag` when active, `0` when cleared).

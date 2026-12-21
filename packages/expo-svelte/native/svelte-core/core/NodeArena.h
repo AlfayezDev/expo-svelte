@@ -104,7 +104,7 @@ class NodeArena {
     if (surfaceIdx >= kMaxSurfaces || !surfaces_[surfaceIdx].active) {
       return {CoreStatus::SurfaceNotFound, {}};
     }
-    if (kind == kSkip || kind < 0 || kind > kMaxKind) {
+    if (!isValidKind(kind)) {
       return {CoreStatus::InvalidKind, {}};
     }
     if (freeCount_ == 0) {
@@ -126,7 +126,7 @@ class NodeArena {
   // Fails closed if `slot` is not `Free`, `tag` mismatches `(slot, gen32)`, or `gen32 <= gen_[slot]`.
   [[nodiscard]] CoreStatus createAtHandle(uint8_t surfaceIdx, int32_t tag, uint32_t fullGen, Kind kind) noexcept {
     if (surfaceIdx >= kMaxSurfaces || !surfaces_[surfaceIdx].active) return CoreStatus::SurfaceNotFound;
-    if (kind == kSkip || kind < 0 || kind > kMaxKind) return CoreStatus::InvalidKind;
+    if (!isValidKind(kind)) return CoreStatus::InvalidKind;
     if (!isDirectTag(tag) || fullGen == 0u) return CoreStatus::StaleGeneration;
     const uint16_t slot = slotOfTag(tag);
     if (packDirectTag(slot, fullGen) != tag) return CoreStatus::StaleGeneration;

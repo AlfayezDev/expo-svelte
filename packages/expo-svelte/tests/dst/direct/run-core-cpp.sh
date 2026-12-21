@@ -15,7 +15,7 @@ CACHE_DIR="$PKG/tests/dst/.cache/direct-core"
 BIN="$CACHE_DIR/direct_core_vopr"
 mkdir -p "$CACHE_DIR"
 
-g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror \
   -fsanitize=address,undefined \
   -I"$CORE_DIR" -I"$YOGA_ROOT" -I"$ANDROID_CPP" -I"$IOS_CORE" \
   "$HERE/direct_core_vopr.cpp" \
@@ -28,3 +28,12 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
 ASAN_OPTIONS=detect_leaks=1 "$BIN" "$@"
 # Separately prove leak mutant #10 is caught deterministically.
 ASAN_OPTIONS=detect_leaks=0 "$BIN" --mutant10
+
+# Compile & run unified C++20 rules core VOPR (MotionGraph, GestureArena, ListAnchor, SwipeRow).
+RULES_BIN="$CACHE_DIR/rules_core_vopr"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+  -fsanitize=address,undefined \
+  -I"$CORE_DIR" \
+  "$HERE/rules_core_vopr.cpp" \
+  -o "$RULES_BIN"
+ASAN_OPTIONS=detect_leaks=1 "$RULES_BIN"

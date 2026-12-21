@@ -363,14 +363,21 @@ void encodeTextRecords(
   }
 }
 
-void appendForeignFrame(OutBatch &out, int32_t tag, const CommittedLayout &lm, float density) {
-  const float xPx = bitsToFloat(lm.xPxBits);
-  const float yPx = bitsToFloat(lm.yPxBits);
-  const float wPx = bitsToFloat(lm.wPxBits);
-  const float hPx = bitsToFloat(lm.hPxBits);
-  const int32_t rw = static_cast<int32_t>(std::floor(xPx + wPx + 0.5f) - std::floor(xPx + 0.5f));
-  const int32_t rh = static_cast<int32_t>(std::floor(yPx + hPx + 0.5f) - std::floor(yPx + 0.5f));
-  out.foreignFrames.push_back({tag, rw, rh, rw / density, rh / density});
+void appendForeignFrame(OutBatch &out, int32_t tag, const CommittedLayout &lm, float wScale, float density) {
+  const float xWire = bitsToFloat(lm.xPxBits);
+  const float yWire = bitsToFloat(lm.yPxBits);
+  const float wWire = bitsToFloat(lm.wPxBits);
+  const float hWire = bitsToFloat(lm.hPxBits);
+  const float safeDensity = density > 0.f ? density : 1.f;
+  if (wScale > 0.f && std::abs(wScale - safeDensity) < 1e-4f) {
+    const int32_t rw = static_cast<int32_t>(std::floor(xWire + wWire + 0.5f) - std::floor(xWire + 0.5f));
+    const int32_t rh = static_cast<int32_t>(std::floor(yWire + hWire + 0.5f) - std::floor(yWire + 0.5f));
+    out.foreignFrames.push_back({tag, rw, rh, rw / safeDensity, rh / safeDensity});
+  } else {
+    const int32_t rw = static_cast<int32_t>(std::floor((xWire + wWire) * safeDensity + 0.5f) - std::floor(xWire * safeDensity + 0.5f));
+    const int32_t rh = static_cast<int32_t>(std::floor((yWire + hWire) * safeDensity + 0.5f) - std::floor(yWire * safeDensity + 0.5f));
+    out.foreignFrames.push_back({tag, rw, rh, wWire, hWire});
+  }
 }
 
 }  // namespace
@@ -457,6 +464,7 @@ void DirectEngineCore::ensureParallelCapacity(uint32_t cap) {
   aux_.resize(cap);
   animatedLayoutOverrides_.resize(cap);
   std::lock_guard<std::mutex> lock(scrollMutex_);
+  scrollOffsetTag_.resize(cap, 0);
   scrollOffsetX_.resize(cap, 0.f);
   scrollOffsetY_.resize(cap, 0.f);
   animTransformTag_.resize(cap, 0);
@@ -495,6 +503,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   animatedLayoutOverrides_[slot].clear();
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
     if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
     if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
   }
@@ -519,6 +528,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
     std::lock_guard<std::mutex> lock(scrollMutex_);
+    scrollOffsetTag_[slot] = 0;
     scrollOffsetX_[slot] = 0.f;
     scrollOffsetY_[slot] = 0.f;
   }
@@ -527,6 +537,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
     std::lock_guard<std::mutex> lock(scrollMutex_);
+    scrollOffsetTag_[slot] = 0;
     scrollOffsetX_[slot] = 0.f;
     scrollOffsetY_[slot] = 0.f;
   }
@@ -565,6 +576,7 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   animatedLayoutOverrides_[slot].clear();
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
     if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
     if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
   }
@@ -1437,6 +1449,41 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
+    case kPropA11yValue: {
+      int32_t rawMask = 0;
+      if (!readInt(ops, cursor, end, rawMask)) return CoreStatus::TruncatedCommand;
+      const uint32_t mask = static_cast<uint32_t>(rawMask) & (a11y::kValueMin | a11y::kValueMax | a11y::kValueNow | a11y::kValueText);
+      a11y::Value v{};
+      v.mask = mask;
+      if ((mask & a11y::kValueMin) && !readInt(ops, cursor, end, v.min)) return CoreStatus::TruncatedCommand;
+      if ((mask & a11y::kValueMax) && !readInt(ops, cursor, end, v.max)) return CoreStatus::TruncatedCommand;
+      if ((mask & a11y::kValueNow) && !readInt(ops, cursor, end, v.now)) return CoreStatus::TruncatedCommand;
+      if ((mask & a11y::kValueText) && !readStringIdx(ops, cursor, end, strings, stringCount, v.text)) return CoreStatus::TruncatedCommand;
+      p.a11y.value = std::move(v);
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropA11yActions: {
+      int32_t n = 0;
+      if (!readInt(ops, cursor, end, n) || n < 0 || n > a11y::kMaxActions) return CoreStatus::TruncatedCommand;
+      p.a11y.actions.clear();
+      p.a11y.actions.reserve(static_cast<size_t>(n));
+      for (int32_t i = 0; i < n; ++i) {
+        a11y::Action act{};
+        int32_t labelIdx = -1;
+        if (!readStringIdx(ops, cursor, end, strings, stringCount, act.name) ||
+            !readInt(ops, cursor, end, labelIdx))
+          return CoreStatus::TruncatedCommand;
+        if (labelIdx >= 0) {
+          if (static_cast<uint32_t>(labelIdx) >= stringCount) return CoreStatus::TruncatedCommand;
+          act.hasLabel = true;
+          act.label = strings[static_cast<uint32_t>(labelIdx)];
+        }
+        p.a11y.actions.push_back(std::move(act));
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
     case kPropA11yMode: {
       int32_t mode = 0;
       if (!readInt(ops, cursor, end, mode)) return CoreStatus::TruncatedCommand;
@@ -1566,6 +1613,17 @@ CoreStatus DirectEngineCore::applySingleProp(
       p.scroll.disableIntervalMomentum = disMom != 0;
       p.scroll.snapToStart = sStart != 0;
       p.scroll.snapToEnd = sEnd != 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
+    case kPropScrollSnapOffsets: {
+      int32_t count = 0;
+      if (!readInt(ops, cursor, end, count) || count < 0 || count > 256) return CoreStatus::TruncatedCommand;
+      p.scroll.snapToOffsets.resize(static_cast<size_t>(count));
+      for (int32_t i = 0; i < count; ++i) {
+        if (!readFloat(ops, cursor, end, p.scroll.snapToOffsets[static_cast<size_t>(i)]))
+          return CoreStatus::TruncatedCommand;
+      }
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -1901,6 +1959,18 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
+    case kPropBlurConfig: {
+      float intensity = 50.f;
+      if (!readFloat(ops, cursor, end, intensity) ||
+          !readStringIdx(ops, cursor, end, strings, stringCount, p.blur.tint))
+        return CoreStatus::TruncatedCommand;
+      if (!std::isfinite(intensity)) intensity = 50.f;
+      if (intensity < 0.f) intensity = 0.f;
+      if (intensity > 100.f) intensity = 100.f;
+      p.blur.intensity = intensity;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    }
     case kPropModalProps: {
       int32_t tr = 0, sb = 0, nb = 0, hw = 0, vis = 1;
       if (!readInt(ops, cursor, end, p.modal.animationType) || !readInt(ops, cursor, end, tr) ||
@@ -2126,6 +2196,22 @@ CoreStatus DirectEngineCore::unsetSingleProp(
       p.swipeRole = 0;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    case kPropBlurConfig:
+      p.blur = BlurState{};
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropA11yValue:
+      p.a11y.value = a11y::Value{};
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropA11yActions:
+      p.a11y.actions.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollSnapOffsets:
+      p.scroll.snapToOffsets.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
     default:
       return CoreStatus::InvalidOpcode;
   }
@@ -2257,9 +2343,10 @@ CoreStatus DirectEngineCore::execCommands(
         spec.textAlignVertical = vAlign;
         spec.baseWritingDirection = baseDir;
         spec.fragments.resize(static_cast<size_t>(fragCount));
+        constexpr int32_t kFragHasExtraBit = 1 << 30;
         for (int32_t i = 0; i < fragCount; ++i) {
           auto &f = spec.fragments[static_cast<size_t>(i)];
-          int32_t italic = 0, allowScale = 1, isLink = 0;
+          int32_t italic = 0, allowScale = 1, isLink = 0, rawFlags = 0;
           if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, f.text) ||
               !readFloat(cmds, cursor, cmdCount, f.fontSizeDp) ||
               !readInt(cmds, cursor, cmdCount, f.color) ||
@@ -2270,14 +2357,25 @@ CoreStatus DirectEngineCore::execCommands(
               !readFloat(cmds, cursor, cmdCount, f.lineHeightDp) ||
               !readInt(cmds, cursor, cmdCount, allowScale) ||
               !readFloat(cmds, cursor, cmdCount, f.maxFontSizeMultiplier) ||
-              !readInt(cmds, cursor, cmdCount, f.flags) ||
+              !readInt(cmds, cursor, cmdCount, rawFlags) ||
               !readInt(cmds, cursor, cmdCount, f.transform) ||
               !readInt(cmds, cursor, cmdCount, f.targetTag) ||
               !readInt(cmds, cursor, cmdCount, isLink))
             return CoreStatus::TruncatedCommand;
+          f.flags = rawFlags & ~kFragHasExtraBit;
           f.italic = italic != 0;
           f.allowFontScaling = allowScale != 0;
           f.isLink = isLink != 0;
+          if ((rawFlags & kFragHasExtraBit) != 0) {
+            if (!readInt(cmds, cursor, cmdCount, f.backgroundColor) ||
+                !readFloat(cmds, cursor, cmdCount, f.opacity) ||
+                !readFloat(cmds, cursor, cmdCount, f.shadowDxDp) ||
+                !readFloat(cmds, cursor, cmdCount, f.shadowDyDp) ||
+                !readFloat(cmds, cursor, cmdCount, f.shadowRadiusDp) ||
+                !readInt(cmds, cursor, cmdCount, f.shadowColor) ||
+                !readInt(cmds, cursor, cmdCount, f.fontVariant))
+              return CoreStatus::TruncatedCommand;
+          }
         }
         const CoreStatus st = setTextParagraph(tag, std::move(spec));
         if (st != CoreStatus::Ok) return st;
@@ -2713,6 +2811,11 @@ void DirectEngineCore::encodePropsForSlot(
     out.putInt(sc.disableIntervalMomentum ? 1 : 0);
     out.putInt(sc.snapToStart ? 1 : 0);
     out.putInt(sc.snapToEnd ? 1 : 0);
+    if (!sc.snapToOffsets.empty()) {
+      r.begin(kRecScrollSnapOffsets);
+      out.putInt(static_cast<int32_t>(sc.snapToOffsets.size()));
+      for (float off : sc.snapToOffsets) out.putFloat(sanitizeFloat(off * scale));
+    }
     r.begin(kRecScrollDecelerationRate);
     out.putFloat(sanitizeFloat(sc.decelerationRate));
     r.begin(kRecScrollKeyboardDismiss);
@@ -2849,6 +2952,11 @@ void DirectEngineCore::encodePropsForSlot(
     out.putFloat(sanitizeFloat(sw.pullDisarmDp * scale));
     out.putInt(sw.reduceMotion ? 1 : 0);
     out.putInt(sw.resetKey.empty() ? -1 : out.addString(sw.resetKey));
+  } else if (kind == kBlur) {
+    const auto &bl = p.blur;
+    r.begin(kPropBlurConfig);
+    out.putFloat(sanitizeFloat(bl.intensity));
+    out.putInt(bl.tint.empty() ? -1 : out.addString(bl.tint));
   } else if (isNavKind(kind) && aux_[slot].navSpec) {
     NavSinkAdapter sink{out};
     if (dstMutant_ == 5 && kind == kScreen) {
@@ -2982,6 +3090,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   if (dstMutant_ == 3) emitPendingDeletes();
 
   // Emit OP_CREATE for newly created slots (fuses kText fragments into OP_CREATE to avoid a second OP_UPDATE_STATE).
+  const float wScale = wireScale();
   for (uint16_t slot : ordered) {
     if (!aux_[slot].createdOnWire) {
       const int32_t tag = arena_.tagOf(slot);
@@ -2990,7 +3099,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(tag);
       outBatch.putInt(kind);
       const bool fuseText = (kind == kText && aux_[slot].textSpec != nullptr);
-      encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_, fuseText, activeFontScale_);
+      encodePropsForSlot(outBatch, slot, wScale, activeRtl_, fuseText, activeFontScale_);
       aux_[slot].createdOnWire = true;
       aux_[slot].propsDirty = false;
       if (fuseText) {
@@ -3171,16 +3280,16 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         outBatch.putInt(kOpUpdateProps);
         outBatch.putInt(rootTag);
         outBatch.putInt(kind);
-        encodePropsForSlot(outBatch, rootSlot, activeDensity_, activeRtl_);
+        encodePropsForSlot(outBatch, rootSlot, wScale, activeRtl_);
       }
       if (kindHasState(kind) && aux_[rootSlot].stateDirty) {
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(rootTag);
         outBatch.putInt(kind);
-        encodeStateForSlot(outBatch, rootSlot, activeDensity_, activeFontScale_, activeRtl_);
+        encodeStateForSlot(outBatch, rootSlot, wScale, activeFontScale_, activeRtl_);
         aux_[rootSlot].lastPreparedHandle = -1;
       }
-      const CommittedLayout lm = computeCommittedLayout(rootSlot, activeDensity_);
+      const CommittedLayout lm = computeCommittedLayout(rootSlot, wScale);
       encodeLayoutOp(outBatch, rootTag, lm);
       if (ygNodes_[rootSlot]) YGNodeSetHasNewLayout(ygNodes_[rootSlot], false);
       aux_[rootSlot].committedLayout = lm;
@@ -3213,7 +3322,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         outBatch.putInt(kOpUpdateProps);
         outBatch.putInt(chTag);
         outBatch.putInt(chKind);
-        encodePropsForSlot(outBatch, ch, activeDensity_, activeRtl_);
+        encodePropsForSlot(outBatch, ch, wScale, activeRtl_);
         aux_[ch].propsDirty = false;
       }
 
@@ -3221,11 +3330,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(chTag);
         outBatch.putInt(chKind);
-        encodeStateForSlot(outBatch, ch, activeDensity_, activeFontScale_, activeRtl_);
+        encodeStateForSlot(outBatch, ch, wScale, activeFontScale_, activeRtl_);
         aux_[ch].stateDirty = false;
         aux_[ch].lastPreparedHandle = -1;
       }
-      const CommittedLayout lm = computeCommittedLayout(ch, activeDensity_);
+      const CommittedLayout lm = computeCommittedLayout(ch, wScale);
       encodeLayoutOp(outBatch, chTag, lm);
       if (ygNodes_[ch]) YGNodeSetHasNewLayout(ygNodes_[ch], false);
       aux_[ch].committedLayout = lm;
@@ -3233,7 +3342,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       aux_[ch].committedParent = slot;
 
       if (chKind == kForeign) {
-        appendForeignFrame(outBatch, chTag, lm, activeDensity_);
+        appendForeignFrame(outBatch, chTag, lm, wScale, activeDensity_);
       }
     }
     a.committedChildren.assign(nextChildren.begin(), nextChildren.end());
@@ -3249,21 +3358,21 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(kOpUpdateProps);
       outBatch.putInt(tag);
       outBatch.putInt(kind);
-      encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_);
+      encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
       a.propsDirty = false;
     }
     if (a.stateDirty && kindHasState(kind)) {
       outBatch.putInt(kOpUpdateState);
       outBatch.putInt(tag);
       outBatch.putInt(kind);
-      encodeStateForSlot(outBatch, slot, activeDensity_, activeFontScale_, activeRtl_);
+      encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
       a.stateDirty = false;
       a.lastPreparedHandle = -1;
     }
     if (ranLayout || !a.committedLayout.valid || configDirty) {
       YGNodeRef yg = ygNodes_[slot];
       if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty) {
-        const CommittedLayout lm = computeCommittedLayout(slot, activeDensity_);
+        const CommittedLayout lm = computeCommittedLayout(slot, wScale);
         if (yg) YGNodeSetHasNewLayout(yg, false);
         if (lm != a.committedLayout) {
           const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
@@ -3273,10 +3382,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             outBatch.putInt(kOpUpdateProps);
             outBatch.putInt(tag);
             outBatch.putInt(kind);
-            encodePropsForSlot(outBatch, slot, activeDensity_, activeRtl_);
+            encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
           }
           if (kind == kForeign) {
-            appendForeignFrame(outBatch, tag, lm, activeDensity_);
+            appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
           }
         }
       }
@@ -3508,7 +3617,7 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
       const uint16_t s = f.slot;
       YGNodeRef yg = ygNodes_[s];
       if (aux_[s].createdOnWire && (!yg || YGNodeGetHasNewLayout(yg))) {
-        const CommittedLayout lm = computeCommittedLayout(s, activeDensity_);
+        const CommittedLayout lm = computeCommittedLayout(s, wireScale());
         if (yg) YGNodeSetHasNewLayout(yg, false);
         if (lm != aux_[s].committedLayout) {
           aux_[s].committedLayout = lm;
@@ -3592,10 +3701,11 @@ CoreStatus DirectEngineCore::clearAnimatedLayout(int32_t tag, std::vector<int32_
 }
 
 void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return;
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
   std::lock_guard<std::mutex> lock(scrollMutex_);
-  if (slot < scrollOffsetX_.size()) {
+  if (slot < scrollOffsetTag_.size()) {
+    scrollOffsetTag_[slot] = tag;
     scrollOffsetX_[slot] = sanitizeFloat(offsetXDp);
     scrollOffsetY_[slot] = sanitizeFloat(offsetYDp);
   }
@@ -3691,7 +3801,8 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
     const uint16_t ps = static_cast<uint16_t>(cur);
     if (arena_.kindOf(ps) == kModal) break;  // Modal children live in their own Dialog window coordinate space.
-    if (arena_.kindOf(ps) == kScroll && ps < scrollOffsetX_.size()) {
+    if (arena_.kindOf(ps) == kScroll && ps < scrollOffsetTag_.size() &&
+        scrollOffsetTag_[ps] == arena_.tagOf(ps)) {
       x -= scrollOffsetX_[ps];
       y -= scrollOffsetY_[ps];
     }

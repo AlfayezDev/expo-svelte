@@ -9,7 +9,7 @@ import kotlin.math.min
  * (zero Android imports). Verified on host JVM by `GestureArenaRulesCheck.kt`.
  */
 object GestureArenaRules {
-  const val MAX_GESTURES = 128
+  const val MAX_GESTURES = 512
 
   // Recognizer types
   const val TYPE_PAN = 1

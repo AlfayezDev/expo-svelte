@@ -122,6 +122,10 @@ class ViewProps {
   var swipeResetKey: String? = null
   var swipeRole = 0
 
+  // Blur 91
+  var blurIntensity = 50f
+  var blurTint: String? = null
+
   // Modal 100
   var animationType = 0
   var transparent = false
@@ -161,6 +165,7 @@ class ViewProps {
     swipeLeftWidthPx = 0f; swipeRightWidthPx = 0f; swipeArmPx = 0f; swipeHysteresisPx = 12f
     swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
     swipeReduceMotion = false; swipeResetKey = null; swipeRole = 0
+    blurIntensity = 50f; blurTint = null
     animationType = 0; transparent = false; statusBarTranslucent = false
     navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
   }
@@ -270,6 +275,11 @@ object PropsViews {
       }
       90 -> {
         v.swipeRole = ops[i++]
+      }
+      91 -> {
+        v.blurIntensity = f(ops, i)
+        v.blurTint = if (ops[i + 1] >= 0) strings[ops[i + 1]] else null
+        i += 2
       }
       100 -> {
         v.animationType = ops[i]; v.transparent = ops[i + 1] == 1; v.statusBarTranslucent = ops[i + 2] == 1

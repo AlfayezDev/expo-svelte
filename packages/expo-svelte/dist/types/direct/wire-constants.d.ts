@@ -26,6 +26,7 @@ export declare const Kind: {
     readonly Foreign: 19;
     readonly List: 20;
     readonly SwipeRow: 21;
+    readonly Blur: 22;
 };
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 export declare const CmdOp: {
@@ -60,7 +61,9 @@ export declare const StylePropId: {
     readonly HitSlop: 14;
     readonly ViewFlags: 15;
     readonly A11yState: 16;
+    readonly A11yValue: 17;
     readonly A11yHint: 18;
+    readonly A11yActions: 19;
     readonly A11yMode: 25;
     readonly A11yRole: 26;
     readonly BoxShadow: 140;
@@ -74,6 +77,7 @@ export declare const StylePropId: {
     readonly ScrollThrottle: 33;
     readonly ScrollContentOffset: 34;
     readonly ScrollSnap: 35;
+    readonly ScrollSnapOffsets: 36;
     readonly ScrollDeceleration: 37;
     readonly ScrollKeyboardDismiss: 38;
     readonly ScrollOverScroll: 39;
@@ -108,6 +112,7 @@ export declare const StylePropId: {
     readonly ListItem: 88;
     readonly SwipeConfig: 89;
     readonly SwipeRole: 90;
+    readonly BlurConfig: 91;
     readonly ModalProps: 100;
     readonly Width: 1000;
     readonly Height: 1001;

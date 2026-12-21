@@ -306,6 +306,7 @@ object MotionGraphRules {
     val dirtyTags = IntArray(MAX_BINDINGS)
     var dirtyTagCount = 0
       private set
+    private val cycleStack = IntArray(32)
 
     fun clearFinishes() { finishCount = 0 }
 
@@ -521,8 +522,8 @@ object MotionGraphRules {
     private fun wouldCreateCycle(outId: Int, depId: Int): Boolean {
       if (depId == 0) return false
       if (depId == outId) return true
-      // Bounded iterative DFS (zero recursion, TigerStyle).
-      val stack = IntArray(32)
+      // Bounded iterative DFS using pre-allocated scratch stack (zero recursion, zero allocation).
+      val stack = cycleStack
       var sp = 0
       stack[sp++] = depId
       var steps = 0

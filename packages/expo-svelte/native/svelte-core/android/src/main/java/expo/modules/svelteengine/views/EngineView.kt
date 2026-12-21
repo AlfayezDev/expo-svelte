@@ -560,8 +560,12 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   /** How the view clips what it draws: `canvas` (overflow hidden, the padding box), `none`. What the lab's `inspect` reports. */
   val clipMode: String get() = if (hidesOverflow) "canvas" else "none"
 
+  /** Subclasses (e.g. `EngineBlur`) draw inside the view's padding-box clip before children draw. */
+  protected open fun drawBeforeChildren(canvas: Canvas) {}
+
   override fun dispatchDraw(canvas: Canvas) {
     if (!hidesOverflow) {
+      drawBeforeChildren(canvas)
       super.dispatchDraw(canvas)
       return
     }
@@ -571,6 +575,7 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
       val widths = node.border
       canvas.clipRect(widths[0], widths[1], width - widths[2], height - widths[3])
     }
+    drawBeforeChildren(canvas)
     super.dispatchDraw(canvas)
     canvas.restoreToCount(saved)
   }

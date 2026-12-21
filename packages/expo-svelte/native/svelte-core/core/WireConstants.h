@@ -35,9 +35,15 @@ enum Kind : int32_t {
   kForeign = 19,
   kList = 20,
   kSwipeRow = 21,
+  kBlur = 22,
 };
 
-constexpr int32_t kMaxKind = kSwipeRow;
+constexpr int32_t kMaxKind = kBlur;
+
+inline constexpr bool isValidKind(Kind kind) noexcept {
+  const int32_t v = static_cast<int32_t>(kind);
+  return v > static_cast<int32_t>(kSkip) && v <= kMaxKind && v != 3;
+}
 
 inline constexpr bool isNavKind(Kind kind) noexcept {
   return kind >= kStack && kind <= kToolbarItem;
@@ -106,6 +112,7 @@ enum PropRecordId : int32_t {
   kRecScrollEventThrottle = 33,
   kRecScrollContentOffset = 34,
   kRecScrollSnap = 35,
+  kRecScrollSnapOffsets = 36,
   kRecScrollDecelerationRate = 37,
   kRecScrollKeyboardDismiss = 38,
   kRecScrollOverScroll = 39,
