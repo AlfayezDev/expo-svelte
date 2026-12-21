@@ -3,7 +3,7 @@
   import type {} from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { BACKGROUND_CONTEXT, IN_STACK_CONTEXT, PANE_CONTEXT, SCREEN_CONTEXT } from "../fabric/navigation.ts";
+  import { BACKGROUND_CONTEXT, IN_STACK_CONTEXT, PANE_CONTEXT, SCREEN_CONTEXT } from "../runtime/navigation.ts";
   import type { ModalProps } from "react-native";
   import Platform from "react-native/Libraries/Utilities/Platform";
   import { keyboard } from "../keyboard.ts";

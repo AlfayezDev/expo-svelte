@@ -1,4 +1,4 @@
-/** Image disk/memory cache helpers routed to `SvelteEngine` (Android) or `SvelteVisual` (iOS), falling back to `ExpoImage` when present. */
+/** Image disk/memory cache helpers routed to `SvelteEngine` (Android) or `SvelteDirect` (iOS), falling back to `ExpoImage` when present. */
 import { resolveSourceObject } from "./renderer.ts";
 
 export type NativeImageSource = {
@@ -47,7 +47,7 @@ function expoModules(): Record<string, unknown> | undefined {
 
 function svelteEngineModule(): SvelteEngineImageModule | null {
   const mods = expoModules();
-  const mod = mods?.SvelteEngine ?? mods?.SvelteDirect ?? mods?.SvelteVisual;
+  const mod = mods?.SvelteEngine ?? mods?.SvelteDirect;
   return mod && typeof mod === "object" ? (mod as SvelteEngineImageModule) : null;
 }
 

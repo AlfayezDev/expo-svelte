@@ -18,7 +18,6 @@ import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.DirectReanimatedState
 import expo.modules.svelteengine.views.EngineBlur
-import expo.modules.svelteengine.views.EngineForeign
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineHeader
 import expo.modules.svelteengine.views.EngineHeaderSlot
@@ -171,8 +170,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     return IntArray(list.size) { list[it] }
   }
 
-  /** Views other libraries own, mounted by React Native's own mounting (SPEC.md, "Foreign views"). */
-  val foreign = ForeignViews()
+  /** Optional third-party foreign slot bridge supplied by `@expo-svelte/foreign` when installed. */
+  val foreign: ForeignSlotBridge? = ForeignSlotRegistry.factory?.invoke()
 
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)
@@ -721,7 +720,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val tag = ops[i++]
             val view = removeViewByTag(tag)
             (view as? EngineModal)?.onDrop()
-            (view as? EngineForeign)?.let { foreign.dropped(tag, it) }
+            if (view is ForeignSlotView) foreign?.dropped(tag, view)
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
               // A direct child of the persistent EngineRoot never plays an exit transition
@@ -973,7 +972,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       KIND_TAB_ICON -> EngineTabIcon(context)
       KIND_TOOLBAR -> EngineToolbar(context)
       KIND_TOOLBAR_ITEM -> EngineToolbarItem(context)
-      KIND_FOREIGN -> EngineForeign(context)
+      KIND_FOREIGN -> foreign?.createSlotView(context) ?: EngineView(context)
       KIND_LIST -> EngineList(context).also { it.native = native }
       KIND_SWIPE_ROW -> EngineSwipeRow(context).also { it.native = native }
       KIND_BLUR -> EngineBlur(context)
@@ -981,11 +980,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       else -> pooled(ViewPool.VIEW) { EngineView(context) }
     }
     (view as EngineNode).node.tag = tag
-    // The id is the tag: react-native-gesture-handler finds the handlers of a view, and Reanimated and the events name it,
-    // by `View.id`. A foreign frame has none; the view inside carries the tag (React Native set it). The id would also make
-    // Android save and restore the view's state (an input's text, a scroll offset) across a recreation, which the tree
-    // rebuilt by JavaScript does not want.
-    if (view !is EngineForeign) view.id = GestureRules.viewId(tag)
+    if (view !is ForeignSlotView) view.id = GestureRules.viewId(tag)
     if (view.isSaveEnabled) view.isSaveEnabled = false
     viewsCreated++
     putView(tag, view)
@@ -994,7 +989,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     keyboard.viewCreated(tag)
     scrollDrive.viewCreated(tag)
     motion.viewCreated(tag)
-    if (view is EngineForeign) foreign.created(tag, view)
+    if (view is ForeignSlotView) foreign?.created(tag, view)
   }
 
   private fun applyProps(view: View, kind: Int, p: PropSet, create: Boolean) {

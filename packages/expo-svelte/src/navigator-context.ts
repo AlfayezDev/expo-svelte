@@ -1,5 +1,5 @@
 import type { Snippet } from "svelte";
-import type { ScreenOptions, TabItem } from "./fabric/navigation.ts";
+import type { ScreenOptions, TabItem } from "./runtime/navigation.ts";
 import type { NativeLocation } from "./router.svelte.ts";
 
 /** Context keys between a navigator's router and the layout around it: `<Stack>` gives the screens of its navigator, `<Tabs>` gives the panes the router renders inside it. */

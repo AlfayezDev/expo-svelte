@@ -4,7 +4,7 @@
   import type { ViewProps } from "react-native";
   import { mergeClass, type ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { safeAreaStyle, type Edge } from "../fabric/insets.ts";
+  import { safeAreaStyle, type Edge } from "../runtime/insets.ts";
   import { connectInsets, insets } from "../insets.svelte.ts";
   /** A plain view padded by the insets store on the selected `edges` (default all). */
   let { children, edges, ...attributes }: Omit<ViewProps, "children"> & { children?: Snippet; edges?: readonly Edge[] } & ClassProps = $props();

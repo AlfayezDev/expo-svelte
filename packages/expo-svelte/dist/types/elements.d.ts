@@ -5,10 +5,9 @@
 // reference out (`scripts/build-types.ts`).
 import "svelte/elements";
 import type { ActivityIndicatorProps, ImageProps, Insets, KeyboardAvoidingViewProps, ModalProps, PressableProps, ScrollViewProps, SwitchProps, TextInputProps, TextProps, ViewProps, ViewStyle } from "react-native";
-import type { BarStyle, Detent, DetentChange, HeaderMetrics, Presentation, ScreenAnimation } from "./fabric/navigation.js";
-import type { GestureProps } from "./gestures/types.js";
+import type { BarStyle, Detent, DetentChange, HeaderMetrics, Presentation, ScreenAnimation } from "./runtime/navigation.js";
 
-/** What a `ref` attribute on a host element receives: the host's handle for the element (see `fabric/host.ts`), or null on unmount. */
+/** What a `ref` attribute on a host element receives: the host's handle for the element (see `runtime/host.ts`), or null on unmount. */
 // biome-ignore lint/suspicious/noExplicitAny: the handle type depends on the element
 type HostRef = (handle: any) => void; // eslint-disable-line @typescript-eslint/no-explicit-any -- The handle type depends on the element.
 
@@ -47,7 +46,7 @@ type PressHandlerAttributes<Props> = {
   nativeOnLongPress?: Props extends { onLongPress?: infer Handler } ? Handler : unknown;
   nativeOnPressChange?: Props extends { onPressChange?: infer Handler } ? Handler : unknown;
 };
-type NativeElementAttributes<Props> = Omit<Props, "children" | "ref"> & GestureProps & PressHandlerAttributes<Props> & { nativeProps?: Record<string, unknown>; nativeStyle?: (Props extends { style?: infer Style } ? Style : unknown) | string; nativeClass?: unknown; /** A style under the class and the style (an `<hr>`'s default). */ nativeBase?: unknown; /** Set by the lowering of an HTML element: text style inherits through it (`fabric/text-inherit.ts`). */ nativeHtml?: boolean; /** Set on a rasterized monochrome SVG icon `<native-image>`: inherits enclosing HTML text `color` into `tintColor`. */ nativeRasterIcon?: boolean; /** Set on a lowered `<form>`: submit buttons and Enter in its inputs fire its `submit` (`hostSubmit`). */ nativeForm?: boolean; /** Set on a lowered `<button>`: Enter in an input of its form finds the default button by it (`hostSubmit`). */ nativeButton?: boolean; ref?: HostRef };
+type NativeElementAttributes<Props> = Omit<Props, "children" | "ref"> & PressHandlerAttributes<Props> & { nativeProps?: Record<string, unknown>; nativeStyle?: (Props extends { style?: infer Style } ? Style : unknown) | string; nativeClass?: unknown; /** A style under the class and the style (an `<hr>`'s default). */ nativeBase?: unknown; /** Set by the lowering of an HTML element: text style inherits through it. */ nativeHtml?: boolean; /** Set on a rasterized monochrome SVG icon `<native-image>`: inherits enclosing HTML text `color` into `tintColor`. */ nativeRasterIcon?: boolean; /** Set on a lowered `<form>`: submit buttons and Enter in its inputs fire its `submit` (`hostSubmit`). */ nativeForm?: boolean; /** Set on a lowered `<button>`: Enter in an input of its form finds the default button by it (`hostSubmit`). */ nativeButton?: boolean; ref?: HostRef };
 type ElementProps = NativeElementAttributes<Record<string, unknown>>;
 /**
  * What the engine's navigation container reads from a `native-screen` (see `fabric/navigation.ts`, SPEC.md "Navigation"

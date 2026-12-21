@@ -1,7 +1,0 @@
-export declare const DEFAULT_TOUCH_SLOP = 15;
-export declare const MINIMAL_RECOGNIZABLE_MAGNITUDE = 0.1;
-export declare const NATIVE_GESTURE_ROLE_ATTRIBUTE = "rngh-role";
-export declare const DEFAULT_TOUCH_ACTION = "none";
-export declare const DEFAULT_USER_SELECT = "none";
-export declare const DEFAULT_ENABLE_CONTEXT_MENU: null;
-//# sourceMappingURL=constants.d.ts.map

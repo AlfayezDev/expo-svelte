@@ -6,10 +6,10 @@
  * `SvelteScrollDrive` on iOS). Every scroll frame updates target views synchronously on the
  * platform UI thread with zero JS wakeups, zero Fabric commits, and zero Reanimated load.
  */
-import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
+import { requireOptionalNativeModule } from "./runtime/deps-expo.ts";
 import { parseColorArgb } from "./runtime/color-parse.ts";
 import { evalUiInterpolate } from "./ui-state-core.ts";
-import type { HostHandle } from "./fabric/host.ts";
+import type { HostHandle } from "./runtime/host.ts";
 
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
 export type ScrollAxis = "y" | "x";
@@ -118,7 +118,7 @@ const thresholdCallbacks = new Map<number, (above: boolean) => void>();
 function resolveDriveModule(): NativeScrollDriveModule | null {
   return (
     requireOptionalNativeModule<NativeScrollDriveModule>("SvelteEngine") ??
-    requireOptionalNativeModule<NativeScrollDriveModule>("SvelteScrollDrive")
+    requireOptionalNativeModule<NativeScrollDriveModule>("SvelteDirect")
   );
 }
 

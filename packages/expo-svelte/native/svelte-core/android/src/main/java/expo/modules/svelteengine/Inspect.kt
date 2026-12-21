@@ -22,7 +22,7 @@ object Inspect {
   private const val MAX_DEPTH = 6
 
   fun of(mm: MountingManager, tag: Int): Map<String, Any?>? {
-    val react = mm.foreign.viewFor(tag)
+    val react = mm.foreign?.viewFor(tag)
     val view = react ?: mm.viewFor(tag) ?: return null
     val location = IntArray(2)
     view.getLocationOnScreen(location)

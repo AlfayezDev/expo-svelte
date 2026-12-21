@@ -1,8 +1,7 @@
 import type { Snippet } from "svelte";
 import type { ScrollViewInstance as NativeScrollView, ScrollViewProps } from "react-native";
 import type { ClassProps } from "../classes.js";
-import type { GestureProps } from "../gestures/types.js";
-type $$ComponentProps = Omit<ScrollViewProps, "children" | "ref"> & GestureProps & ClassProps & {
+type $$ComponentProps = Omit<ScrollViewProps, "children" | "ref"> & ClassProps & {
     children?: Snippet;
     /** The distance, in dp, to keep between the keyboard and the bottom of the input. */
     bottomOffset?: number;

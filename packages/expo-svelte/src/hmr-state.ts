@@ -1,5 +1,5 @@
 import type { Component } from "svelte";
-import type { Presentation } from "./fabric/navigation.ts";
+import type { Presentation } from "./runtime/navigation.ts";
 
 /** One stack of a router as it is kept across a hot update, a recreated Activity or a restarted process: its entries bottom first, each with the state of the navigator it is the screen of. */
 export type StackSnapshot = {

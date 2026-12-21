@@ -3,8 +3,7 @@
   import type {} from "../elements.d.ts";
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps } from "react-native";
   import type { ClassProps } from "../classes.ts";
-  import type { GestureProps } from "../gestures/types.ts";
-  import type { HostHandle } from "../fabric/host.ts";
+  import type { HostHandle } from "../runtime/host.ts";
   import ScrollView from "./ScrollView.svelte";
   import { driveKeyboard, keyboardDriven } from "../keyboard-drive.ts";
   /**
@@ -12,7 +11,7 @@
    * scrolls the focused input above it, frame by frame as the keyboard rises, and back as it closes; moving to another input while the keyboard is up scrolls to that one. The
    * scroll view keeps the room the keyboard takes at its bottom while it is up. The scrolling is the engine's, on the main thread (Android); elsewhere this is a `ScrollView`.
    */
-  let { children, bottomOffset = 0, extraKeyboardSpace = 0, disableScrollOnKeyboardHide = false, enabled = true, ref, ...attributes }: Omit<ScrollViewProps, "children" | "ref"> & GestureProps & ClassProps & {
+  let { children, bottomOffset = 0, extraKeyboardSpace = 0, disableScrollOnKeyboardHide = false, enabled = true, ref, ...attributes }: Omit<ScrollViewProps, "children" | "ref"> & ClassProps & {
     children?: Snippet;
     /** The distance, in dp, to keep between the keyboard and the bottom of the input. */
     bottomOffset?: number;

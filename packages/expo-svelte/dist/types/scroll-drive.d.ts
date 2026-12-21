@@ -1,5 +1,5 @@
 import { evalUiInterpolate } from "./ui-state-core.js";
-import type { HostHandle } from "./fabric/host.js";
+import type { HostHandle } from "./runtime/host.js";
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
 export type ScrollAxis = "y" | "x";
 export type ScrollDriveProperty = "opacity" | "translateX" | "translateY" | "scaleX" | "scaleY" | "rotate" | "borderRadius";

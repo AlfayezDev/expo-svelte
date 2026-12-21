@@ -18,7 +18,6 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import expo.modules.kotlin.Promise
-import expo.modules.svelteengine.views.EngineForeign
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
@@ -121,7 +120,7 @@ object Capture {
     val withSurfaces = options["handleGLSurfaceViewOnAndroid"] == true
     // The mounting manager is main thread only, so the lookup and the recording (which read the view tree) run there.
     val found = manager.viewFor(tag)
-    val view = if (found is EngineForeign) null else found
+    val view = if (found is ForeignSlotView) null else found
     when (val plan = CaptureRules.plan(view != null, options)) {
       CaptureRules.Plan.NotEngine -> { promise.resolve(null); return }
       is CaptureRules.Plan.Reject -> { promise.reject(ERROR, plan.message, null); return }

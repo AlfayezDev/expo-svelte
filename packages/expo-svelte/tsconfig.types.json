@@ -11,8 +11,6 @@
     "src/core.ts",
     "src/universal.ts",
     "src/platform.ts",
-    "src/foreign.ts",
-    "src/react/index.ts",
     "src/mmkv.ts",
     "src/router.svelte.ts",
     "src/remote/index.ts",
@@ -25,6 +23,7 @@
     "src/routes-table.ts",
     "src/css/empty-table.ts",
     "src/app.ts",
+    "src/bridge.ts",
     "src/renderer.ts",
     "src/elements.d.ts"
   ]

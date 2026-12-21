@@ -1,5 +1,5 @@
 import { type Snippet } from "svelte";
-import { type TabHandle, type TabItem } from "../fabric/navigation.js";
+import { type TabHandle, type TabItem } from "../runtime/navigation.js";
 type $$ComponentProps = {
     items: readonly TabItem[];
     selected?: string;

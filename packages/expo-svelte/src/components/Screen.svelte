@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export { useHeader, useToolbar } from "../fabric/navigation.ts";
+  export { useHeader, useToolbar } from "../runtime/navigation.ts";
 </script>
 
 <script lang="ts">
@@ -8,7 +8,7 @@
   import Platform from "react-native/Libraries/Utilities/Platform";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { resolveAssetSource } from "../fabric/deps-rn.ts";
+  import { resolveAssetSource } from "../runtime/deps-rn.ts";
   import { connectInsets, insets } from "../insets.svelte.ts";
   import { colorScheme } from "../color-scheme.ts";
   import { screenBackground, styleValue } from "../system-colors.ts";
@@ -16,7 +16,7 @@
     BACKGROUND_CONTEXT, HEADER_CONTEXT, IN_STACK_CONTEXT, PANE_CONTEXT, SCREEN_CONTEXT, SLOT_CENTER, SLOT_LEFT, SLOT_RIGHT, SLOT_SEARCH, SLOT_TOOLBAR_CENTER, TOOLBAR_CONTEXT,
     headerHeight, mergeScreenOptions, toolbarHeight,
     type DetentChange, type HeaderMetrics, type NavigationPlatform, type ScreenOptions, type TabIconSource,
-  } from "../fabric/navigation.ts";
+  } from "../runtime/navigation.ts";
 
   /**
    * One screen of a stack, with its header, sheet and system bar configuration (contract: SPEC.md "Screen API contract").

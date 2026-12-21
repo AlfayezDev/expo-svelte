@@ -1,4 +1,4 @@
-import { subscribeInsets, type Frame, type InsetsEvent } from "./fabric/insets.ts";
+import { subscribeInsets, type Frame, type InsetsEvent } from "./runtime/insets.ts";
 
 export type KeyboardState = "closed" | "opening" | "open" | "closing";
 

@@ -1,6 +1,6 @@
 import type { ClassProps } from "../classes.js";
 import type { TextInputInstance as NativeTextInput, TextInputProps } from "react-native";
-import type { HostHandle } from "../fabric/host.js";
+import type { HostHandle } from "../runtime/host.js";
 type Handle = NativeTextInput & Pick<HostHandle, "dispatchCommand">;
 type $$ComponentProps = TextInputProps & {
     /** Set by the lowering of an HTML `<input>` or `<textarea>` (`lower-html.ts`): the attributes are HTML's (`type`, `disabled`, `oninput`, ...) and are worked out here (`html-input.ts`), and the input takes the text style of the HTML elements around it (`fabric/text-inherit.ts`). */

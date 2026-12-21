@@ -1,6 +1,6 @@
 import type { Snippet } from "svelte";
 import type { ClassProps } from "../classes.js";
-import type { BlurTint } from "../fabric/foreign-blur.js";
+import type { BlurTint } from "../runtime/blur.js";
 import type { ViewProps } from "react-native";
 type $$ComponentProps = Omit<ViewProps, "children"> & {
     tint?: BlurTint;

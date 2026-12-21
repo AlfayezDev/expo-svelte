@@ -4,7 +4,7 @@
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
   import type { TextInputInstance as NativeTextInput, TextInputProps } from "react-native";
-  import type { HostHandle } from "../fabric/host.ts";
+  import type { HostHandle } from "../runtime/host.ts";
   import { htmlTextInput } from "../html-input.ts";
   import { inputBlurred, inputFocused, inputGone } from "../keyboard.ts";
   import { textInputProps } from "../text-input-props.ts";

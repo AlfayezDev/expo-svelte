@@ -6,7 +6,7 @@
   import { connectInsets, insets } from "../insets.svelte.ts";
   import { nearestRouter } from "../router.svelte.ts";
   import Tab from "./Tab.svelte";
-  import { IN_STACK_CONTEXT, PANE_CONTEXT, SCREEN_CONTEXT, TAB_BAR, type HeaderMetrics, type NavigationPlatform, type TabHandle, type TabItem } from "../fabric/navigation.ts";
+  import { IN_STACK_CONTEXT, PANE_CONTEXT, SCREEN_CONTEXT, TAB_BAR, type HeaderMetrics, type NavigationPlatform, type TabHandle, type TabItem } from "../runtime/navigation.ts";
   import { TABS_CONTEXT, type TabsBar } from "../navigator-context.ts";
 
   /**

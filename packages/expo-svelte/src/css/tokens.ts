@@ -7,15 +7,16 @@
  * - `tokens.current`: reactive frozen snapshot of all active tokens for the current `(scheme, lang)`.
  * - `cssVarShared(name)`: lazy singleton Reanimated `SharedValue` per token name; Reanimated loads only if called.
  */
-import type { SharedValue } from "#vendor/react-native-reanimated";
 import { colorScheme, getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme.ts";
-import { loadReanimated } from "../fabric/reanimated-load.ts";
 import { addLangListener, getLang, lang as appLang, matchesLang } from "../lang.ts";
 import { Appearance } from "../platform.ts";
 import { getClassTable, onClassTableChange, resolveDynamicValue, subscribeClassTable } from "./runtime.ts";
 import type { CssVarTable, CssVarValue } from "./table.ts";
 
 export type ResolvedCssVar = string | number;
+export interface SharedCssVar<T extends ResolvedCssVar = ResolvedCssVar> {
+  value: T;
+}
 
 function normalizeName(name: string): string {
   return name.startsWith("--") ? name : `--${name}`;
@@ -139,7 +140,7 @@ export const tokens = {
   },
 };
 
-const sharedTokens = new Map<string, { sv: SharedValue<ResolvedCssVar>; fallback: ResolvedCssVar }>();
+const sharedTokens = new Map<string, { sv: SharedCssVar<ResolvedCssVar>; fallback: ResolvedCssVar }>();
 let sharedListenersInstalled = false;
 
 function syncSharedTokens(): void {
@@ -164,16 +165,15 @@ function ensureSharedListeners(): void {
 }
 
 /**
- * Returns a shared singleton Reanimated `SharedValue` for a CSS custom property, kept in sync with `colorScheme`,
- * `lang`, and development HMR table updates. Reanimated is only loaded when this function is called.
+ * Returns a shared singleton reactive value box for a CSS custom property, kept in sync with `colorScheme`,
+ * `lang`, and development HMR table updates.
  */
-export function cssVarShared(name: string, fallback: ResolvedCssVar = ""): SharedValue<ResolvedCssVar> {
+export function cssVarShared(name: string, fallback: ResolvedCssVar = ""): SharedCssVar<ResolvedCssVar> {
   const key = normalizeName(name);
   const existing = sharedTokens.get(key);
   if (existing !== undefined) return existing.sv;
   ensureSharedListeners();
-  const initial = getCssVar(key, fallback);
-  const sv = loadReanimated().reanimated.makeMutable<ResolvedCssVar>(initial);
+  const sv: SharedCssVar<ResolvedCssVar> = { value: getCssVar(key, fallback) };
   sharedTokens.set(key, { sv, fallback });
   return sv;
 }

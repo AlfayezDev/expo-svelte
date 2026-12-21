@@ -4,9 +4,8 @@
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps } from "react-native";
-  import type { HostHandle } from "../fabric/host.ts";
-  import type { GestureProps } from "../gestures/types.ts";
-  let { children, ref, ...attributes }: Omit<ScrollViewProps, "children"> & GestureProps & {
+  import type { HostHandle } from "../runtime/host.ts";
+  let { children, ref, ...attributes }: Omit<ScrollViewProps, "children"> & {
     children?: Snippet;
     /** Receives the host handle: React Native's ScrollView instance (`scrollTo`, `scrollToEnd`, `measure`) plus `dispatchCommand`, or null on unmount. */
     ref?: (instance: (NativeScrollView & Pick<HostHandle, "dispatchCommand">) | null) => void;

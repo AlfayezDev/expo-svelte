@@ -94,16 +94,16 @@ function buildTree(files) {
     const found = /* @__PURE__ */ new Map();
     for (const source of everyDirectory) {
       if (!source.key.startsWith(`${tabs.key}/`)) continue;
-      const relative3 = source.directory.slice(tabs.directory.length);
+      const relative2 = source.directory.slice(tabs.directory.length);
       let groups = 0;
-      while (groups < relative3.length && isGroup(relative3[groups])) groups++;
-      if (groups === relative3.length) {
+      while (groups < relative2.length && isGroup(relative2[groups])) groups++;
+      if (groups === relative2.length) {
         const isPage = pages.get(source.key) === source;
         if (isPage || navigators.has(source.key)) throw new Error(`${source.path}: a ${isPage ? "page" : "navigator layout"} directly under a tabs layout has no pane to show in; move it into a pane directory`);
         continue;
       }
-      const key = relative3[groups];
-      const directory = tabs.directory.concat(relative3.slice(0, groups + 1));
+      const key = relative2[groups];
+      const directory = tabs.directory.concat(relative2.slice(0, groups + 1));
       const known = found.get(key);
       if (known && known.directory.join("/") !== directory.join("/")) throw new Error(`pane ${key} of ${tabs.key} is defined twice: ${known.directory.join("/")} and ${directory.join("/")}`);
       if (key.startsWith("[")) throw new Error(`${source.path}: a pane is a fixed directory, not a parameter`);
@@ -603,285 +603,6 @@ var init_config = __esm({
   }
 });
 
-// src/optional-libraries.ts
-var react, expo, optionalLibraries;
-var init_optional_libraries = __esm({
-  "src/optional-libraries.ts"() {
-    "use strict";
-    react = "react-native";
-    expo = "expo";
-    optionalLibraries = [
-      // Expo modules: found by Expo's autolinker through `expo-module.config.json`, which lists the Android class and the Swift module, so they have no `android` or `ios` entry here.
-      { name: "expo-blur", version: "59.0.0", optional: { kind: expo } },
-      { name: "expo-conic-gradient", version: "0.2.1", optional: { kind: expo } },
-      { name: "expo-image", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
-      { name: "expo-linear-gradient", version: "59.0.0", optional: { kind: expo } },
-      { name: "expo-video", version: "59.0.0", optional: { kind: expo, plugin: "app.plugin.js" } },
-      // React Native packages: an entry of the autolinking config for each platform.
-      {
-        name: "@react-native-community/datetimepicker",
-        version: "9.3.1",
-        android: { packageImportPath: "import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage;", packageInstance: "new RNDateTimePickerPackage()" },
-        ios: { podspec: "RNDateTimePicker.podspec" },
-        optional: { kind: react, plugin: "app.plugin.js" }
-      },
-      {
-        name: "lottie-react-native",
-        version: "7.5.2",
-        android: { packageImportPath: "import com.airbnb.android.react.lottie.LottiePackage;", packageInstance: "new LottiePackage()", componentDescriptors: ["LottieAnimationViewComponentDescriptor"] },
-        ios: { podspec: "lottie-react-native.podspec" },
-        optional: { kind: react }
-      },
-      {
-        name: "react-native-animateable-text",
-        version: "0.19.3",
-        android: {
-          packageImportPath: "import com.reactnativereanimatedtext.ReanimatedTextPackage;",
-          packageInstance: "new ReanimatedTextPackage()",
-          libraryName: "JBAnimatedText",
-          componentDescriptors: ["CParagraphComponentDescriptor"],
-          cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
-        },
-        ios: { podspec: "react-native-animateable-text.podspec" },
-        optional: { kind: react }
-      },
-      {
-        name: "react-native-blob-util",
-        version: "1.2.0",
-        android: { packageImportPath: "import com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage;", packageInstance: "new ReactNativeBlobUtilPackage()" },
-        ios: { podspec: "react-native-blob-util.podspec" },
-        optional: { kind: react }
-      },
-      {
-        // No iOS code: `ShadowedView` is React Native's own `View` there (the layer's shadow), so the library has no podspec.
-        name: "react-native-fast-shadow",
-        version: "0.1.1",
-        android: { packageImportPath: "import com.reactnativefastshadow.FastShadowPackage;", packageInstance: "new FastShadowPackage()" },
-        optional: { kind: react }
-      },
-      {
-        name: "react-native-maps",
-        version: "1.29.11",
-        android: {
-          packageImportPath: "import com.rnmaps.maps.MapsPackage;",
-          packageInstance: "new MapsPackage()",
-          componentDescriptors: [
-            "RNMapsCalloutComponentDescriptor",
-            "RNMapsCircleComponentDescriptor",
-            "RNMapsGoogleMapViewComponentDescriptor",
-            "RNMapsGoogleMarkerComponentDescriptor",
-            "RNMapsGooglePolygonComponentDescriptor",
-            "RNMapsMapViewComponentDescriptor",
-            "RNMapsMarkerComponentDescriptor",
-            "RNMapsOverlayComponentDescriptor",
-            "RNMapsPolygonComponentDescriptor",
-            "RNMapsPolylineComponentDescriptor",
-            "RNMapsUrlTileComponentDescriptor",
-            "RNMapsWMSTileComponentDescriptor"
-          ],
-          cmakeListsPath: "android/src/main/jni/CMakeLists.txt"
-        },
-        ios: { podspec: "react-native-maps.podspec" },
-        optional: { kind: react, plugin: "app.plugin.js" }
-      },
-      {
-        // The PDF view reads its files through react-native-blob-util's native module, so turning it on turns that one on.
-        name: "react-native-pdf",
-        version: "7.0.5",
-        android: { packageImportPath: "import org.wonday.pdf.RNPDFPackage;", packageInstance: "new RNPDFPackage()", componentDescriptors: ["RNPDFPdfViewComponentDescriptor"] },
-        ios: { podspec: "react-native-pdf.podspec" },
-        optional: { kind: react, requires: ["react-native-blob-util"] }
-      },
-      {
-        name: "react-native-video",
-        version: "6.20.0",
-        android: { packageImportPath: "import com.brentvatne.react.ReactVideoPackage;", packageInstance: "new ReactVideoPackage()" },
-        ios: { podspec: "react-native-video.podspec" },
-        optional: { kind: react, plugin: "app.plugin.js" }
-      },
-      {
-        name: "react-native-view-shot",
-        version: "6.4.0",
-        android: { packageImportPath: "import fr.greweb.reactnativeviewshot.RNViewShotPackage;", packageInstance: "new RNViewShotPackage()" },
-        ios: { podspec: "react-native-view-shot.podspec" },
-        optional: { kind: react }
-      },
-      {
-        name: "react-native-webview",
-        version: "14.0.1",
-        android: { packageImportPath: "import com.reactnativecommunity.webview.RNCWebViewPackage;", packageInstance: "new RNCWebViewPackage()", componentDescriptors: ["RNCWebViewComponentDescriptor"] },
-        ios: { podspec: "react-native-webview.podspec" },
-        optional: { kind: react }
-      },
-      {
-        name: "rive-react-native",
-        version: "9.8.6",
-        android: { packageImportPath: "import com.rivereactnative.RiveReactNativePackage;", packageInstance: "new RiveReactNativePackage()" },
-        ios: { podspec: "rive-react-native.podspec" },
-        optional: { kind: react }
-      }
-    ];
-  }
-});
-
-// src/vendored.ts
-function declaredVendored(appRoot) {
-  const manifest = readJson((0, import_node_path4.join)(appRoot, "package.json"));
-  if (!manifest) return [];
-  const declared = /* @__PURE__ */ new Set();
-  for (const group of ["dependencies", "devDependencies", "optionalDependencies"]) {
-    const entries = manifest[group];
-    if (typeof entries === "object" && entries !== null) for (const name of Object.keys(entries)) declared.add(name);
-  }
-  return vendoredNames.filter((name) => declared.has(name));
-}
-function collisionMessage(names, library = "expo-svelte") {
-  const list = names.map((name) => `${name} ${vendoredPackage(name)?.version ?? ""}`.trim());
-  const them = names.length === 1 ? "it" : "them";
-  const optional = names.filter((name) => vendoredPackage(name)?.optional !== void 0);
-  const turnOn = optional.length === 0 ? "" : ` ${optional.length === 1 ? "It is" : "They are"} optional: turn ${optional.length === 1 ? "it" : "them"} on with \`libraries: { ${optional.map((name) => `"${name}": true`).join(", ")} }\` in the ${library} plugin's options (its own plugin options go there instead of in \`plugins\`).`;
-  return `${library} includes ${list.join(" and ")}; remove ${them} from the app's dependencies (package.json) and any \`patchedDependencies\` entry for ${them} (pnpm stops on a patch of a package it no longer installs), reinstall, and prebuild again. The library links its own copy; a second one would be linked beside it. A library of the app that asks for ${them} as a peer dependency is served by the copy (Metro resolves the name to it; the Gradle project and the pod keep the name), so nothing needs to take ${them === "it" ? "its" : "their"} place.${turnOn}`;
-}
-function withRequired(names) {
-  const all = /* @__PURE__ */ new Set();
-  const add = (name) => {
-    if (all.has(name)) return;
-    all.add(name);
-    for (const required of vendoredPackage(name)?.optional?.requires ?? []) add(required);
-  };
-  for (const name of names) add(name);
-  return [...all];
-}
-var import_node_fs4, import_node_path4, vendoredPackages, vendoredNames, optionalPackages, alwaysLinkedPackages, fabricBridgePackages, fabricBridgeSet, vendoredPackage, vendorDirectory, vendoredRoot, readJson;
-var init_vendored = __esm({
-  "src/vendored.ts"() {
-    "use strict";
-    import_node_fs4 = require("node:fs");
-    import_node_path4 = require("node:path");
-    init_optional_libraries();
-    init_package_root();
-    vendoredPackages = [
-      // The optional view libraries (`optional-libraries.ts`).
-      ...optionalLibraries,
-      {
-        name: "react-native-gesture-handler",
-        version: "3.5.1",
-        // The three component descriptors and the CMake file its `react-native.config.js` names (`android/CMakeLists.txt` builds them with the codegen's). `libraryName` is `codegenConfig.name`.
-        android: {
-          packageImportPath: "import com.swmansion.gesturehandler.RNGestureHandlerPackage;",
-          packageInstance: "new RNGestureHandlerPackage()",
-          componentDescriptors: [
-            "RNGestureHandlerButtonComponentDescriptor",
-            "RNGestureHandlerDetectorComponentDescriptor",
-            "RNGestureHandlerRootViewComponentDescriptor"
-          ],
-          cmakeListsPath: "android/CMakeLists.txt"
-        },
-        ios: { podspec: "RNGestureHandler.podspec" }
-      },
-      {
-        name: "react-native-worklets",
-        version: "0.14.1",
-        android: { packageImportPath: "import com.swmansion.worklets.WorkletsPackage;", packageInstance: "new WorkletsPackage()" },
-        ios: { podspec: "RNWorklets.podspec" }
-      },
-      {
-        name: "react-native-reanimated",
-        version: "4.8.1",
-        // The one component of its `react-native.config.js` (the shared-transition boundary) and its codegen CMake file, which is in the sources and not below `android/build/` (a test reads both from the copy).
-        android: {
-          packageImportPath: "import com.swmansion.reanimated.ReanimatedPackage;",
-          packageInstance: "new ReanimatedPackage()",
-          componentDescriptors: ["REASharedTransitionBoundaryComponentDescriptor"],
-          cmakeListsPath: "Common/NativeView/CMakeLists.txt"
-        },
-        ios: { podspec: "RNReanimated.podspec" }
-      }
-    ];
-    vendoredNames = vendoredPackages.map((vendored) => vendored.name);
-    optionalPackages = vendoredPackages.filter((vendored) => vendored.optional !== void 0);
-    alwaysLinkedPackages = vendoredPackages.filter((vendored) => vendored.optional === void 0);
-    fabricBridgePackages = [
-      "react-native-gesture-handler",
-      "react-native-worklets",
-      "react-native-reanimated"
-    ];
-    fabricBridgeSet = new Set(fabricBridgePackages);
-    vendoredPackage = (name) => vendoredPackages.find((vendored) => vendored.name === name);
-    vendorDirectory = (root = packageRoot) => (0, import_node_path4.join)(root, "vendor");
-    vendoredRoot = (name, root = packageRoot) => (0, import_node_path4.join)(vendorDirectory(root), name);
-    readJson = (file) => {
-      try {
-        const parsed = JSON.parse((0, import_node_fs4.readFileSync)(file, "utf8"));
-        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : void 0;
-      } catch {
-        return void 0;
-      }
-    };
-  }
-});
-
-// src/libraries.ts
-function checkLibraries(option) {
-  if (option === void 0 || option === null) return { listed: /* @__PURE__ */ new Map(), enabled: [] };
-  if (!isObject(option)) throw new LibrariesConfigError('`libraries` takes an object of library names: `libraries: { "react-native-maps": true }`');
-  const listed = /* @__PURE__ */ new Map();
-  for (const [name, value] of Object.entries(option)) {
-    const vendored = vendoredPackage(name);
-    if (vendored?.optional === void 0) {
-      const always = vendored !== void 0 ? ` ${name} is in every app: there is nothing to turn on.` : "";
-      throw new LibrariesConfigError(`\`libraries\` names "${name}", which is not one of the optional libraries expo-svelte carries.${always} The libraries: ${libraryNames.join(", ")}.`);
-    }
-    if (value === false) continue;
-    if (value === true) {
-      listed.set(name, void 0);
-      continue;
-    }
-    if (!isObject(value)) throw new LibrariesConfigError(`libraries["${name}"] is \`true\`, \`false\` or the options of ${name}'s config plugin (an object), not ${JSON.stringify(value) ?? String(value)}`);
-    if (vendored.optional.plugin === void 0 && Object.keys(value).length > 0) {
-      throw new LibrariesConfigError(`libraries["${name}"] has options (${Object.keys(value).join(", ")}), and ${name} has no config plugin to give them to: write \`libraries: { "${name}": true }\``);
-    }
-    listed.set(name, value);
-  }
-  const wanted = withRequired(listed.keys());
-  return { listed, enabled: libraryNames.filter((name) => wanted.includes(name)) };
-}
-function libraryLinks(enabled) {
-  const on = new Set(withRequired(enabled));
-  const ordered = libraryNames.filter((name) => on.has(name));
-  return {
-    enabled: ordered,
-    reactNative: ordered.filter((name) => kindOf(name) === "react-native"),
-    expo: ordered.filter((name) => kindOf(name) === "expo"),
-    expoOff: libraryNames.filter((name) => kindOf(name) === "expo" && !on.has(name))
-  };
-}
-function libraryPlugin(vendored, root) {
-  const file = vendored.optional?.plugin;
-  if (file === void 0) return void 0;
-  const path = (0, import_node_path5.join)(vendoredRoot(vendored.name, root), file);
-  const loaded = (0, import_node_module2.createRequire)(__importMetaUrl)(path);
-  const plugin = typeof loaded === "function" ? loaded : loaded?.default;
-  if (typeof plugin !== "function") throw new LibrariesConfigError(`${path} is the config plugin of ${vendored.name} and exports no function`);
-  return plugin;
-}
-var import_node_module2, import_node_path5, LibrariesConfigError, libraryNames, isObject, kindOf;
-var init_libraries = __esm({
-  "src/libraries.ts"() {
-    "use strict";
-    import_node_module2 = require("node:module");
-    import_node_path5 = require("node:path");
-    init_config();
-    init_vendored();
-    LibrariesConfigError = class extends Error {
-      name = "LibrariesConfigError";
-    };
-    libraryNames = optionalPackages.map((vendored) => vendored.name);
-    isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    kindOf = (name) => vendoredPackage(name)?.optional?.kind ?? "react-native";
-  }
-});
-
 // src/expo.ts
 var expo_exports = {};
 __export(expo_exports, {
@@ -900,10 +621,8 @@ __export(expo_exports, {
   applyMainActivity: () => applyMainActivity,
   applyPodfileAutolinkingExclude: () => applyPodfileAutolinkingExclude,
   applyPodfileSodium: () => applyPodfileSodium,
-  applyPodfileVendoredLinking: () => applyPodfileVendoredLinking,
   applySceneDelegate: () => applySceneDelegate,
   applyXcodeViteEnv: () => applyXcodeViteEnv,
-  assertNoVendoredOriginals: () => assertNoVendoredOriginals,
   baselineProfile: () => baselineProfile,
   default: () => expo_default,
   defaultAndroidFeatureFlags: () => defaultAndroidFeatureFlags,
@@ -912,14 +631,12 @@ __export(expo_exports, {
   headlessPackageSource: () => headlessPackageSource,
   leaveOutOfAutoPlugins: () => leaveOutOfAutoPlugins,
   localesConfigXml: () => localesConfigXml,
-  onDemandForLibraries: () => onDemandForLibraries,
   onDemandPackageSource: () => onDemandPackageSource,
-  validateLocales: () => validateLocales,
-  withLibraries: () => withLibraries
+  validateLocales: () => validateLocales
 });
 module.exports = __toCommonJS(expo_exports);
 var import_promises2 = require("node:fs/promises");
-var import_node_path7 = require("node:path");
+var import_node_path5 = require("node:path");
 var import_config_plugins3 = require("expo/config-plugins");
 init_build();
 
@@ -1363,8 +1080,8 @@ function withPush(config, push, context) {
   return settings.android ? withPushAndroid(config, settings.android, context.projectRoot) : withoutPushAndroid(config, context);
 }
 
-// src/expo.ts
-init_libraries();
+// src/remote/plugin.ts
+var import_config_plugins2 = require("expo/config-plugins");
 
 // src/remote/host.ts
 var RemoteConfigError = class extends Error {
@@ -1400,7 +1117,6 @@ function normalizeAppDir(value) {
 }
 
 // src/remote/plugin.ts
-var import_config_plugins2 = require("expo/config-plugins");
 function remoteExtra(extra, remote) {
   const host = { origin: normalizeOrigin(remote.origin), base: normalizeBase(remote.base), appDir: normalizeAppDir(remote.appDir) };
   return { ...extra, [EXTRA_KEY]: { ...extra?.[EXTRA_KEY], remote: host } };
@@ -1438,8 +1154,8 @@ var withRemoteHost = (config, remote) => {
 };
 
 // src/user-interface-style.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path6 = require("node:path");
+var import_node_fs4 = require("node:fs");
+var import_node_path4 = require("node:path");
 var userInterfaceStyleMetaData = "expo.modules.svelteappearance.user_interface_style";
 function userInterfaceStyleOf(config) {
   const style = config.android?.userInterfaceStyle ?? config.userInterfaceStyle ?? "light";
@@ -1449,7 +1165,7 @@ function userInterfaceStyleOf(config) {
 function hasSystemUi(projectRoot) {
   let manifest;
   try {
-    manifest = JSON.parse((0, import_node_fs5.readFileSync)((0, import_node_path6.join)(projectRoot, "package.json"), "utf8"));
+    manifest = JSON.parse((0, import_node_fs4.readFileSync)((0, import_node_path4.join)(projectRoot, "package.json"), "utf8"));
   } catch {
     return false;
   }
@@ -1462,9 +1178,6 @@ function applyUserInterfaceStyle(application, style) {
   const others = (application["meta-data"] ?? []).filter((item) => item.$["android:name"] !== userInterfaceStyleMetaData);
   application["meta-data"] = style === null ? others : [...others, { $: { "android:name": userInterfaceStyleMetaData, "android:value": style } }];
 }
-
-// src/expo.ts
-init_vendored();
 
 // src/android-adaptive.ts
 var ANDROID_ADAPTIVE_CONFIG_CHANGES = [
@@ -1730,32 +1443,20 @@ ${sceneUiKitImport}${stripped.slice(importEnd, declarationEnd)}
 ${block}${stripped.slice(declarationEnd)}`;
 }
 var communityCall = "expoSvelteConfigCommand + expoSvelteCommunityCommand, expoSvelteAppRoot.asFile, expoSvelteLockFiles";
-function applyHeadlessSettings(contents, extra = [], links, fabric = true) {
+function applyHeadlessSettings(contents, extra = []) {
   const stripped = contents.replace(blockPattern(gradleBegin, gradleEnd), "").replace(/autolinkLibrariesFromCommand\((?:(?:expoSvelte|svelteNative)ConfigCommand \+ )?expoAutolinking\.rnConfigCommand \+ (?:expoSvelte|svelteNative)ExcludeArgs(?:, (?:expoSvelte|svelteNative)AppRoot\.asFile, (?:expoSvelte|svelteNative)LockFiles)?\)/, "autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)").replace(`autolinkLibrariesFromCommand(${communityCall})`, "autolinkLibrariesFromCommand()");
   const anchor = /^extensions\.configure\(com\.facebook\.react\.ReactSettingsExtension\)/m.exec(stripped);
   if (!anchor || !stripped.includes("autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")) throw new Error("Svelte native could not find the autolinking block in settings.gradle");
   const quoted = (names) => names.map((name) => `"${name}"`).join(", ");
-  const fabricExcludes = fabric ? [] : fabricBridgePackages;
-  const list = quoted([.../* @__PURE__ */ new Set([...headlessExcludedPackages, ...fabricExcludes, ...extra, ...links?.expoOff ?? []])]);
-  const expoModules = links?.expo ?? [];
-  const reactNative = links?.reactNative ?? [];
-  const fabricFlag = fabric ? "" : ', "--no-fabric"';
+  const list = quoted([.../* @__PURE__ */ new Set([...headlessExcludedPackages, ...extra])]);
   const block = [
     gradleBegin,
     `def expoSvelteExclude = [${list}]`,
     'def expoSvelteExcludeArgs = expoSvelteExclude.collectMany { ["--exclude", it] }',
     "expoAutolinking.exclude = expoSvelteExclude",
     `def expoSvelteCli = new File(providers.exec { workingDir(rootDir); commandLine("node", "--print", "require.resolve('${libraryPackage}/package.json')") }.standardOutput.asText.get().trim()).getParentFile().toPath().resolve("dist/node/cli.js").toString()`,
-    ...expoModules.length === 0 ? [] : [
-      `// The Expo modules the app turned on (libraries): the directories of their copies in the library are Expo's search paths. "--" first: see applyHeadlessSettings.`,
-      `def expoSvelteExpoModules = [${quoted(expoModules)}]`,
-      "def expoSvelteLibrary = new File(expoSvelteCli).getParentFile().getParentFile().getParentFile()",
-      'expoAutolinking.searchPaths = ["--"] + expoSvelteExpoModules.collect { new File(expoSvelteLibrary, "vendor/" + it).toString() }'
-    ],
-    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${fabricFlag}${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
+    'def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"]',
     'def expoSvelteCommunityCommand = (System.getProperty("os.name").toLowerCase().contains("windows") ? ["cmd", "/c"] : []) + ["npx", "@react-native-community/cli", "config"]',
-    // React Native keeps the command's output until a lockfile of the app changes: React Native's own list, the CLI, and this file, so that a new version of the
-    // library (a workspace or file: dependency changes no lockfile) and a changed `libraries` (the `--link` arguments above) run the command again.
     'def expoSvelteAppRoot = settings.layout.rootDirectory.dir("../")',
     'def expoSvelteLockFiles = expoSvelteAppRoot.files("yarn.lock", "package-lock.json", "package.json", "react-native.config.js", expoSvelteCli, new File(settingsDir, "settings.gradle").toString())',
     gradleEnd,
@@ -1767,19 +1468,15 @@ var podfileBegin = "  # Svelte native: autolinking excludes (generated, do not e
 var podfileEnd = "  # Svelte native: end of autolinking excludes";
 var podfileCommandBegin = "  # Svelte native: autolinking excludes for React Native's config command (generated, do not edit)";
 var podfileCommandEnd = "  # Svelte native: end of config command excludes";
-function applyPodfileAutolinkingExclude(contents, names, expoModules = []) {
+function applyPodfileAutolinkingExclude(contents, names) {
   const stripped = contents.replace(blockPattern(podfileBegin, podfileEnd), "").replace(blockPattern(podfileCommandBegin, podfileCommandEnd), "").replace(/use_expo_modules!\((?:exclude: (?:expo_svelte|svelte_native)_exclude)?(?:, )?(?:searchPaths: [^\n]*?)?\)(?=[ \t]*$)/m, "use_expo_modules!");
-  if (names.length === 0 && expoModules.length === 0) return stripped;
+  if (names.length === 0) return stripped;
   const useAnchor = /^[ \t]*use_expo_modules!(?!\()[ \t]*$/m.exec(stripped);
   const commandAnchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
   if (!useAnchor || !commandAnchor || useAnchor.index > commandAnchor.index) throw new Error("Svelte native could not find use_expo_modules! and use_native_modules!(config_command) in the Podfile");
   const list = [
     podfileBegin,
     `  expo_svelte_exclude = [${[...new Set(names)].map((name) => `"${name}"`).join(", ")}]`,
-    ...expoModules.length === 0 ? [] : [
-      `  expo_svelte_expo_modules = [${expoModules.map((name) => `"${name}"`).join(", ")}]`,
-      `  expo_svelte_library = File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`)`
-    ],
     podfileEnd
   ].join("\n");
   const command = [
@@ -1787,27 +1484,11 @@ function applyPodfileAutolinkingExclude(contents, names, expoModules = []) {
     "  config_command += expo_svelte_exclude.flat_map { |name| ['--exclude', name] } if ENV['EXPO_USE_COMMUNITY_AUTOLINKING'] != '1'",
     podfileCommandEnd
   ].join("\n");
-  const useCall = `use_expo_modules!(exclude: expo_svelte_exclude${expoModules.length === 0 ? "" : ", searchPaths: expo_svelte_expo_modules.map { |name| File.join(expo_svelte_library, 'vendor', name) }"})`;
+  const useCall = "use_expo_modules!(exclude: expo_svelte_exclude)";
   const useEnd = useAnchor.index + useAnchor[0].length;
   return `${stripped.slice(0, useAnchor.index)}${list}
 ${stripped.slice(useAnchor.index, useEnd).replace("use_expo_modules!", useCall)}${stripped.slice(useEnd, commandAnchor.index)}${command}
 ${stripped.slice(commandAnchor.index)}`;
-}
-var podfileLinkBegin = "  # Svelte native: the packages the library carries are linked from its own directory (generated, do not edit)";
-var podfileLinkEnd = "  # Svelte native: end of the library's own packages";
-function applyPodfileVendoredLinking(contents, links = [], fabric = true) {
-  const stripped = contents.replace(blockPattern(podfileLinkBegin, podfileLinkEnd), "");
-  const anchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
-  if (!anchor) throw new Error("Svelte native could not find use_native_modules!(config_command) in the Podfile");
-  const fabricFlag = fabric ? "" : ", '--no-fabric'";
-  const block = [
-    podfileLinkBegin,
-    `  expo_svelte_cli = File.join(File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`), 'dist/node/cli.js')`,
-    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${fabricFlag}${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
-    podfileLinkEnd
-  ].join("\n");
-  return `${stripped.slice(0, anchor.index)}${block}
-${stripped.slice(anchor.index)}`;
 }
 var podfileSodiumBegin = "# Svelte native: libsodium for react-native-quick-crypto (generated, do not edit)";
 var podfileSodiumEnd = "# Svelte native: end of libsodium";
@@ -1932,32 +1613,6 @@ function leaveOutOfAutoPlugins(config, names) {
   for (const name of names) history[name] ??= { name, version: "left out of autolinking" };
   return config;
 }
-function assertNoVendoredOriginals(projectRoot) {
-  const declared = declaredVendored(projectRoot);
-  if (declared.length > 0) throw new Error(collisionMessage(declared, libraryPackage));
-}
-function onDemandForLibraries(onDemand, enabled) {
-  if (onDemand === void 0) return void 0;
-  const absent = optionalPackages.filter((vendored) => !enabled.includes(vendored.name)).map((vendored) => /^import ([\w.]+);$/.exec(vendored.android?.packageImportPath ?? "")?.[1]);
-  return Object.fromEntries(Object.entries(onDemand).filter(([packageClass]) => !absent.includes(packageClass)));
-}
-var withLibraries = (config, libraries) => {
-  const listedPlugins = (config.plugins ?? []).map((plugin) => String(Array.isArray(plugin) ? plugin[0] : plugin)).filter((name) => vendoredPackage(name) !== void 0);
-  const optionalPlugins = listedPlugins.filter((name) => vendoredPackage(name)?.optional !== void 0);
-  if (optionalPlugins.length > 0) {
-    throw new LibrariesConfigError(`\`plugins\` lists ${optionalPlugins.join(", ")}, which ${libraryPackage} carries and is not installed: its plugin runs from the library's copy, with its options under \`libraries\` (\`["${libraryPackage}", { libraries: { ${optionalPlugins.map((name) => `"${name}": { … }`).join(", ")} } }]\`). Remove it from \`plugins\`.`);
-  }
-  if (listedPlugins.length > 0) {
-    throw new LibrariesConfigError(`\`plugins\` lists ${listedPlugins.join(", ")}, which ${libraryPackage} carries and links itself, and is not installed. Remove it from \`plugins\`.`);
-  }
-  for (const name of libraries.enabled) {
-    const vendored = vendoredPackage(name);
-    const plugin = vendored && libraryPlugin(vendored);
-    if (plugin) config = plugin(config, libraries.listed.get(name));
-  }
-  const expoSvelte = config.extra?.[EXTRA_KEY] ?? {};
-  return { ...config, extra: { ...config.extra, [EXTRA_KEY]: { ...expoSvelte, libraries: [...libraries.enabled] } } };
-};
 function validateLocales(locales) {
   if (!Array.isArray(locales)) throw new Error(`Svelte native: locales must be an array of BCP-47 locale tags, not ${JSON.stringify(locales)}`);
   const out = [];
@@ -2033,22 +1688,14 @@ function applyIosDirectionConfig(infoPlist, locales = []) {
 var withExpoSvelte = (config, options) => {
   if (options?.sodiumEnabled !== void 0 && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== void 0 && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
-  if (options?.fabric !== void 0 && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
-  if (options?.direct !== void 0 && typeof options.direct !== "boolean") throw new Error(`Svelte native: direct must be true or false, not ${JSON.stringify(options.direct)}`);
   const sodium = options?.sodiumEnabled === true;
-  const fabric = options?.fabric !== false;
-  const direct = options?.direct ?? !fabric;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
-  const libraries = checkLibraries(options?.libraries);
-  const links = libraryLinks(libraries.enabled);
   config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
-  config = withLibraries(config, libraries);
   config = withCapabilities(config, options?.capabilities, { excluded: options?.autolinkingExclude });
   if (options?.remote) config = withRemoteHost(config, options.remote);
   for (const platform of ["android", "ios"]) {
     config = (0, import_config_plugins3.withDangerousMod)(config, [platform, async (config2) => {
-      assertNoVendoredOriginals(config2.modRequest.projectRoot);
       await syncNative(config2.modRequest.projectRoot, { variant: options?.variant });
       return config2;
     }]);
@@ -2056,11 +1703,11 @@ var withExpoSvelte = (config, options) => {
   config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
     const applicationId = config2.android?.package;
     if (!applicationId) throw new Error("Svelte native needs android.package in the Expo config");
-    const directory = (0, import_node_path7.join)(config2.modRequest.platformProjectRoot, "app/src/main/java", ...applicationId.split("."));
-    const file = (0, import_node_path7.join)(directory, `${headlessPackageName}.kt`);
+    const directory = (0, import_node_path5.join)(config2.modRequest.platformProjectRoot, "app/src/main/java", ...applicationId.split("."));
+    const file = (0, import_node_path5.join)(directory, `${headlessPackageName}.kt`);
     await (0, import_promises2.mkdir)(directory, { recursive: true });
     await (0, import_promises2.writeFile)(file, headlessPackageSource(applicationId));
-    await (0, import_promises2.writeFile)((0, import_node_path7.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    await (0, import_promises2.writeFile)((0, import_node_path5.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
     return config2;
   }]);
   config = (0, import_config_plugins3.withAndroidManifest)(config, (config2) => {
@@ -2078,12 +1725,8 @@ var withExpoSvelte = (config, options) => {
     const appMeta = application["meta-data"];
     const directMetaName = "expo.modules.svelteengine.direct";
     const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    if (direct) {
-      filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
-    }
-    if (filteredMeta.length > 0 || appMeta !== void 0) {
-      application["meta-data"] = filteredMeta;
-    }
+    filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
+    application["meta-data"] = filteredMeta;
     applyAndroidAdaptiveConfig(config2.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config2.modResults, locales);
     applyUserInterfaceStyle(application, hasSystemUi(config2.modRequest.projectRoot) ? null : userInterfaceStyleOf(config2));
@@ -2091,28 +1734,23 @@ var withExpoSvelte = (config, options) => {
   });
   config = (0, import_config_plugins3.withInfoPlist)(config, (config2) => {
     applyIosDirectionConfig(config2.modResults, locales);
-    if (options?.direct === false) {
-      config2.modResults.ExpoSvelteDirectEngine = false;
-    } else {
-      delete config2.modResults.ExpoSvelteDirectEngine;
-    }
+    delete config2.modResults.ExpoSvelteDirectEngine;
     return config2;
   });
   if (locales.length > 0) {
     config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
-      const xmlDir = (0, import_node_path7.join)(config2.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");
+      const xmlDir = (0, import_node_path5.join)(config2.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");
       await (0, import_promises2.mkdir)(xmlDir, { recursive: true });
-      await (0, import_promises2.writeFile)((0, import_node_path7.join)(xmlDir, "locales_config.xml"), localesConfigXml(locales));
+      await (0, import_promises2.writeFile)((0, import_node_path5.join)(xmlDir, "locales_config.xml"), localesConfigXml(locales));
       return config2;
     }]);
   }
   config = (0, import_config_plugins3.withSettingsGradle)(config, (config2) => {
-    config2.modResults.contents = applyHeadlessSettings(config2.modResults.contents, options?.autolinkingExclude, links, fabric);
+    config2.modResults.contents = applyHeadlessSettings(config2.modResults.contents, options?.autolinkingExclude);
     return config2;
   });
   config = (0, import_config_plugins3.withPodfile)(config, (config2) => {
-    const iosExcludes = [...options?.autolinkingExclude ?? [], ...links.expoOff, ...fabric ? [] : fabricBridgePackages];
-    config2.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config2.modResults.contents, iosExcludes, links.expo), links.reactNative, fabric), sodium);
+    config2.modResults.contents = applyPodfileSodium(applyPodfileAutolinkingExclude(config2.modResults.contents, options?.autolinkingExclude ?? []), sodium);
     return config2;
   });
   config = (0, import_config_plugins3.withGradleProperties)(config, (config2) => {
@@ -2128,9 +1766,9 @@ var withExpoSvelte = (config, options) => {
     });
   }
   config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
-    const dir = (0, import_node_path7.join)(config2.modRequest.platformProjectRoot, "app", "src", "main");
+    const dir = (0, import_node_path5.join)(config2.modRequest.platformProjectRoot, "app", "src", "main");
     await (0, import_promises2.mkdir)(dir, { recursive: true });
-    await (0, import_promises2.writeFile)((0, import_node_path7.join)(dir, "baseline-prof.txt"), baselineProfile());
+    await (0, import_promises2.writeFile)((0, import_node_path5.join)(dir, "baseline-prof.txt"), baselineProfile());
     return config2;
   }]);
   config = (0, import_config_plugins3.withMainActivity)(config, (config2) => {
@@ -2147,7 +1785,7 @@ var withExpoSvelte = (config, options) => {
     const root = config2.modRequest.platformProjectRoot;
     const folders = (await (0, import_promises2.readdir)(root, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     for (const folder of folders) {
-      const file = (0, import_node_path7.join)(root, folder, "SceneDelegate.swift");
+      const file = (0, import_node_path5.join)(root, folder, "SceneDelegate.swift");
       const contents = await (0, import_promises2.readFile)(file, "utf8").catch(() => void 0);
       if (contents !== void 0) await (0, import_promises2.writeFile)(file, applySceneDelegate(contents));
     }
@@ -2155,11 +1793,11 @@ var withExpoSvelte = (config, options) => {
   }]);
   config = (0, import_config_plugins3.withMainApplication)(config, (config2) => {
     if (config2.modResults.language !== "kt") throw new Error("Svelte native requires Expo's Kotlin MainApplication");
-    config2.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config2.modResults.contents, androidFeatureFlagsFor(options)), onDemandForLibraries(options?.androidOnDemandViewManagers, links.enabled));
+    config2.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config2.modResults.contents, androidFeatureFlagsFor(options)), options?.androidOnDemandViewManagers);
     return config2;
   });
   config = (0, import_config_plugins3.withDangerousMod)(config, ["ios", async (config2) => {
-    const xcodeEnvPath = (0, import_node_path7.join)(config2.modRequest.platformProjectRoot, ".xcode.env.local");
+    const xcodeEnvPath = (0, import_node_path5.join)(config2.modRequest.platformProjectRoot, ".xcode.env.local");
     const existing = await (0, import_promises2.readFile)(xcodeEnvPath, "utf8").catch(() => void 0);
     const updated = applyXcodeViteEnv(existing ?? "", true);
     if (updated !== (existing ?? "")) {
@@ -2228,8 +1866,8 @@ function applyGradleViteBundler(contents, enableVite) {
 ${block}${stripped.slice(at)}`;
   }
   const beforeClose = stripped.slice(0, closeBrace);
-  const sep3 = beforeClose.endsWith("\n") ? "" : "\n";
-  return `${beforeClose}${sep3}${block}
+  const sep2 = beforeClose.endsWith("\n") ? "" : "\n";
+  return `${beforeClose}${sep2}${block}
 ${stripped.slice(closeBrace)}`;
 }
 function applyXcodeViteEnv(contents, enableVite) {
@@ -2265,8 +1903,8 @@ function applyGradleCmakeFlags(contents) {
     end
   ].join("\n");
   const beforeClose = stripped.slice(0, closeBrace);
-  const sep3 = beforeClose.endsWith("\n") ? "" : "\n";
-  return `${beforeClose}${sep3}${block}
+  const sep2 = beforeClose.endsWith("\n") ? "" : "\n";
+  return `${beforeClose}${sep2}${block}
 ${stripped.slice(closeBrace)}`;
 }
 var expo_default = withExpoSvelte;
@@ -2296,10 +1934,8 @@ function baselineProfile() {
   applyMainActivity,
   applyPodfileAutolinkingExclude,
   applyPodfileSodium,
-  applyPodfileVendoredLinking,
   applySceneDelegate,
   applyXcodeViteEnv,
-  assertNoVendoredOriginals,
   baselineProfile,
   defaultAndroidFeatureFlags,
   headlessDroppedTurboModules,
@@ -2307,8 +1943,6 @@ function baselineProfile() {
   headlessPackageSource,
   leaveOutOfAutoPlugins,
   localesConfigXml,
-  onDemandForLibraries,
   onDemandPackageSource,
-  validateLocales,
-  withLibraries
+  validateLocales
 });

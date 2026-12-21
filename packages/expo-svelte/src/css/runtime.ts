@@ -15,7 +15,7 @@ import { attachDynamicStyle, attachStateStyles, stateStylesOf, type DynamicStyle
 import { colorScheme } from "../color-scheme.ts";
 import { direction } from "../direction.ts";
 import { setFontRanges } from "../runtime/font-stack.ts";
-import { subscribeInsets } from "../fabric/insets.ts";
+import { subscribeInsets } from "../runtime/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, PixelRatio, Platform } from "../platform.ts";
 import { readReducedMotion } from "../reduced-motion.ts";

@@ -3,10 +3,10 @@
   import type {} from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { avoidingStyle, keyboardOverlap, type AvoidBehavior } from "../fabric/insets.ts";
+  import { avoidingStyle, keyboardOverlap, type AvoidBehavior } from "../runtime/insets.ts";
   import { connectInsets, insets } from "../insets.svelte.ts";
   import { driveKeyboard, keyboardDriven } from "../keyboard-drive.ts";
-  import type { HostHandle } from "../fabric/host.ts";
+  import type { HostHandle } from "../runtime/host.ts";
   import type { KeyboardAvoidingViewProps } from "react-native";
   /**
    * React Native's KeyboardAvoidingView on the insets store: "padding" adds bottom padding, "height" shrinks the view,

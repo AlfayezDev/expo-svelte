@@ -8,11 +8,43 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { appPluginOptions, enabledLibraries, pushPlatformsOf } from "../libraries.ts";
 import type { NativePlatform } from "../native-resolution.ts";
 import { packageRoot } from "../package-root.ts";
+import { checkPushConfig, pushIsOn } from "../push/config.ts";
 import { labIncludedFor, variantName } from "../variant.ts";
-import { withRequired } from "../vendored.ts";
+
+const PLUGIN_NAMES: ReadonlySet<string> = new Set(["expo-svelte", "expo-svelte/app.plugin", "expo-svelte/app.plugin.js", "expo-svelte/expo"]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function isLibraryPlugin(entry: unknown): boolean {
+  if (typeof entry !== "string") return false;
+  if (PLUGIN_NAMES.has(entry)) return true;
+  const path = entry.replace(/\\/g, "/").replace(/\/$/, "").replace(/\.js$/, "");
+  return [...PLUGIN_NAMES].some((name) => path.endsWith(`/node_modules/${name}`));
+}
+
+function appPluginOptions(projectRoot: string, from: string = import.meta.url): { options: Record<string, unknown> | undefined } | { unknown: string } {
+  let plugins: unknown;
+  try {
+    const { getConfig } = createRequire(from)("expo/config") as typeof import("expo/config");
+    plugins = getConfig(projectRoot, { skipSDKVersionRequirement: true }).exp.plugins;
+  } catch (error) {
+    return { unknown: `could not read the app's config: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const entry = (Array.isArray(plugins) ? plugins : []).find((plugin: unknown) => isLibraryPlugin(Array.isArray(plugin) ? plugin[0] : plugin));
+  if (entry === undefined) return { unknown: "no entry of the app's `plugins` names expo-svelte" };
+  const opts: unknown = Array.isArray(entry) ? entry[1] : undefined;
+  return { options: isRecord(opts) ? opts : undefined };
+}
+
+function pushPlatformsOf(options: Record<string, unknown> | undefined): { android: boolean; ios: boolean } | undefined {
+  const push: unknown = isRecord(options?.capabilities) ? (options.capabilities as { push?: unknown }).push : undefined;
+  if (!pushIsOn(push)) return { android: false, ios: false };
+  const checked = checkPushConfig(push);
+  return "config" in checked ? { android: checked.config.android !== undefined, ios: checked.config.ios !== undefined } : undefined;
+}
 
 export type ViteNativeOptions = {
   /** Project root (defaults to Vite `config.root` or `process.cwd()`). */
@@ -33,8 +65,6 @@ export type ViteNativeOptions = {
   css?: string;
   /** Emit iOS `borderCurve: "continuous"` on non-zero `border-radius` utilities (default `false`). */
   continuousCorners?: boolean;
-  /** Optional vendored libraries explicitly enabled (defaults to reading `app.config.ts`). */
-  libraries?: readonly string[];
   /** Packages under `node_modules` whose `.svelte` files should also run HTML/SVG lowering on native (e.g. `["@lucide/svelte"]`). */
   lowerPackages?: readonly string[];
   /** Opt-in packages under `node_modules` whose static monochrome SVG icons are rasterized at build time to `<native-image tintColor>`. */
@@ -65,8 +95,6 @@ export type ViteNativeOptions = {
   entryFile?: string;
   /** Load `resolve.alias`, `define`, and `expoSvelte(...)` options from `vite.config.*` (default `true`). */
   loadViteConfig?: boolean;
-  /** Enable React Native Fabric / Reanimated / Worklets bridge (default `true`; set `false` for slim Direct-only Android). */
-  fabric?: boolean;
 };
 
 export type UserViteNativeConfig = {
@@ -283,7 +311,6 @@ export type ResolvedNativeOptions = {
   async: boolean;
   css?: string;
   continuousCorners: boolean;
-  libraries?: readonly string[];
   pushOff: boolean;
   lowerPackages: readonly string[];
   rasterizeSvgPackages: readonly string[];
@@ -299,7 +326,6 @@ export type ResolvedNativeOptions = {
   cacheDir: string;
   resetCache: boolean;
   entryFile?: string;
-  fabric: boolean;
 };
 
 type PackageManifest = {
@@ -416,19 +442,11 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
   const read = appPluginOptions(root);
   const pushOn = "unknown" in read ? undefined : pushPlatformsOf(read.options);
   const pushOff = pushOn !== undefined && (options.platform === "ios" ? !pushOn.ios : !pushOn.android);
-  const libraries = options.libraries !== undefined
-    ? withRequired(options.libraries)
-    : "unknown" in read
-      ? undefined
-      : enabledLibraries(read.options)?.enabled;
 
   // Auto-shim `expo-crypto` onto C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
   const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
 
   const stubbedPackages = options.stubbedPackages ?? [];
-
-  const pluginFabric = "unknown" in read ? undefined : typeof read.options?.fabric === "boolean" ? read.options.fabric : undefined;
-  const fabric = options.fabric ?? pluginFabric ?? true;
 
   return {
     root,
@@ -440,7 +458,6 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     async: options.async ?? false,
     css: options.css,
     continuousCorners: options.continuousCorners ?? false,
-    libraries,
     pushOff,
     lowerPackages: options.lowerPackages ?? [],
     rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
@@ -456,6 +473,5 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
     resetCache: options.resetCache ?? false,
     entryFile: options.entryFile,
-    fabric,
   };
 }

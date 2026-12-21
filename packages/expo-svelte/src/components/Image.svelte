@@ -3,7 +3,6 @@
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
   import type { ImageProps, ImageStyle } from "react-native";
-  import type { GestureProps } from "../gestures/types.ts";
   import type { UiStyleProp } from "../ui-state-core.ts";
   import type {
     NativeImageCachePolicy,
@@ -22,7 +21,7 @@
     recyclingKey?: string | null;
     transition?: number | { duration?: number } | null;
     allowDownscaling?: boolean;
-  } & GestureProps & ClassProps;
+  } & ClassProps;
 
   let { ...attributes }: NativeImageProps = $props();
   const resolveProps = createNativeProps();

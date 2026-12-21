@@ -1,4 +1,4 @@
-/// <reference path="./fabric/react-native-internals.d.ts" />
+/// <reference path="./runtime/react-native-internals.d.ts" />
 /// <reference path="./kit/modules.d.ts" />
 import { fork, getContext, onDestroy, setContext, untrack } from "svelte";
 import { SvelteMap, SvelteURL } from "svelte/reactivity";
@@ -9,7 +9,7 @@ import { registerBackHandler, ROUTER_BACK_PRIORITY, setNativeBackHandler } from 
 import { hmrState, type NavigationState, type StackSnapshot } from "./hmr-state.ts";
 import { linkRouter } from "./remote/router-link.ts";
 import { boostNavigationMount, setLinkPrepareSink } from "./router-hooks.ts";
-import { EXIT_REPORTED, EXIT_TIMEOUT_MS, type Presentation, type RouterScopeOptions } from "./fabric/navigation.ts";
+import { EXIT_REPORTED, EXIT_TIMEOUT_MS, type Presentation, type RouterScopeOptions } from "./runtime/navigation.ts";
 import {
   fillPath, locate, matchPath, plan, resolve,
   type Navigation, type Operation, type PageRoute, type Resolution, type RouteModules, type RouteNode, type StackNode, type State, type TabsNode,

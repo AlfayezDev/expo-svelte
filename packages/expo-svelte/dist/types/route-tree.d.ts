@@ -1,5 +1,5 @@
 import type { Component } from "svelte";
-import type { Presentation } from "./fabric/navigation.js";
+import type { Presentation } from "./runtime/navigation.js";
 /**
  * The route tree (contract: SPEC.md "Route tree: layouts as navigators"): the pure core of the router. `buildTree` turns the
  * route files into the tree the generator writes, `resolve` finds the page and the chain of navigators for an href, and `plan`

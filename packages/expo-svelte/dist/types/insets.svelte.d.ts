@@ -1,4 +1,4 @@
-import { type Frame, type InsetsEvent } from "./fabric/insets.js";
+import { type Frame, type InsetsEvent } from "./runtime/insets.js";
 export type KeyboardState = "closed" | "opening" | "open" | "closing";
 /**
  * Safe-area and keyboard insets in dp, reactive, fed by the engine (see `connectInsets`).

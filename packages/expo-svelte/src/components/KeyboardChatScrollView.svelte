@@ -3,8 +3,7 @@
   import type {} from "../elements.d.ts";
   import type { NativeScrollEvent, NativeSyntheticEvent, ScrollViewInstance as NativeScrollView, ScrollViewProps } from "react-native";
   import type { ClassProps } from "../classes.ts";
-  import type { GestureProps } from "../gestures/types.ts";
-  import type { HostHandle } from "../fabric/host.ts";
+  import type { HostHandle } from "../runtime/host.ts";
   import ScrollView from "./ScrollView.svelte";
   import { driveKeyboard, keyboardDriven, onEndVisible as endVisible } from "../keyboard-drive.ts";
   /**
@@ -12,7 +11,7 @@
    * the last message stays where the keyboard pushes it, and `keyboardLiftBehavior` says when. The scroll view keeps the room the keyboard takes at its bottom while the
    * keyboard is up, so the list can be scrolled past its last message. The lift is the engine's, on the main thread (Android); elsewhere this is a `ScrollView`.
    */
-  let { children, keyboardLiftBehavior = "always", offset = 0, onEndVisible, onScroll, scrollEventThrottle, ref, ...attributes }: Omit<ScrollViewProps, "children" | "ref"> & GestureProps & ClassProps & {
+  let { children, keyboardLiftBehavior = "always", offset = 0, onEndVisible, onScroll, scrollEventThrottle, ref, ...attributes }: Omit<ScrollViewProps, "children" | "ref"> & ClassProps & {
     children?: Snippet;
     /**
      * When the content lifts with the keyboard. `"always"`: whatever the scroll position. `"whenAtEnd"`: only when the last message is in view (within 20 dp of

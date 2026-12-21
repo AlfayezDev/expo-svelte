@@ -1,21 +1,17 @@
 /**
- * `expo-svelte android-autolinking <command...>` and `expo-svelte ios-autolinking <command...>`: run React Native's autolinking config command (the one `settings.gradle` gives
- * `autolinkLibrariesFromCommand` and the Podfile gives `use_native_modules!`, Expo's `react-native-config`) and print its JSON with the packages the library carries linked from
- * its own `vendor/` directory (`vendored.ts`, VENDORING.md), so the app's package.json lists none of them; on Android, with the Nitro modules' packages relinked, so that their
- * native libraries load after the start instead of during it. The app's `settings.gradle` and Podfile run them (`applyHeadlessSettings` and `applyPodfileVendoredLinking` in
- * `expo.ts` write the commands); they are not commands for people.
+ * `expo-svelte android-autolinking <command...>` and `expo-svelte ios-autolinking <command...>`: run React Native's
+ * autolinking config command (the one `settings.gradle` gives `autolinkLibrariesFromCommand` and the Podfile gives
+ * `use_native_modules!`, Expo's `react-native-config`) and on Android relink the Nitro modules' packages so that their
+ * native libraries load after startup instead of during it.
  *
- * The optional libraries (`libraries.ts`) are linked only when named: `--link <name>` before the command, once per library, which the plugin writes from the app's `libraries`
- * option. A library that is not named is taken out of the config if autolinking found an original of it.
- *
- * Each package below exists only to load its module's library, from a static initializer, which `PackageList` runs on the main thread while the
- * host is being built (7 ms of a cold start on the Galaxy A16). Linked instead: `DeferredNitroPackage`, which registers the library, and around
- * Nitro's own package `NitroGate`, which loads what is registered before Nitro is installed in JavaScript (`DeferredLibraries.kt`, svelte-core).
- * A package the app links its own way (a `packageInstance` or `packageImportPath` of its own) is left alone, and so is everything when Nitro's
- * package is not the one expected: without the gate, a deferred library could be missing when JavaScript asks for its module.
+ * Each package below exists only to load its module's library, from a static initializer, which `PackageList` runs on
+ * the main thread while the host is being built (7 ms of a cold start on the Galaxy A16). Linked instead:
+ * `DeferredNitroPackage`, which registers the library, and around Nitro's own package `NitroGate`, which loads what is
+ * registered before Nitro is installed in JavaScript (`DeferredLibraries.kt`, svelte-core).
  */
 import { spawnSync } from "node:child_process";
-import { linkVendored, VendoredCollision, type LinkPlatform } from "./vendored.ts";
+
+type LinkPlatform = "android" | "ios";
 
 type AndroidDependency = { packageImportPath?: string | null; packageInstance?: string | null; [key: string]: unknown };
 type Dependency = { platforms?: { android?: AndroidDependency | null; [platform: string]: unknown }; [key: string]: unknown };
@@ -85,11 +81,11 @@ export function splitLinks(argv: readonly string[]): { link: string[]; command: 
 }
 
 /**
- * Runs the config command in `given` (after its `--link` pairs), and prints what it printed with the vendored packages linked and `transform` applied; its standard error and its exit status are its own. Output that is
- * not a JSON object is printed as it came (the build then fails on it where it would have). An app that declares a vendored package itself is refused (`VendoredCollision`).
+ * Runs the config command in `given`, and prints its JSON with `transform` applied; its standard error and its exit
+ * status are its own. Output that is not a JSON object is printed verbatim.
  */
 function runAutolinking(name: string, platform: LinkPlatform, given: readonly string[], transform: (config: AutolinkingConfig) => AutolinkingConfig): number {
-  const { link, fabric, command } = splitLinks(given);
+  const { command } = splitLinks(given);
   const [program, ...args] = command;
   if (!program) {
     console.error(`expo-svelte ${name}: no command (${platform === "android" ? "settings.gradle" : "the Podfile"} gives it React Native's config command)`);
@@ -115,18 +111,12 @@ function runAutolinking(name: string, platform: LinkPlatform, given: readonly st
     process.stdout.write(result.stdout);
     return 0;
   }
-  try {
-    process.stdout.write(JSON.stringify(transform(linkVendored(config as AutolinkingConfig, platform, undefined, link, { fabric: fabric !== false }))));
-  } catch (error) {
-    if (!(error instanceof VendoredCollision)) throw error;
-    console.error(`expo-svelte ${name}: ${error.message}`);
-    return 1;
-  }
+  process.stdout.write(JSON.stringify(transform(config as AutolinkingConfig)));
   return 0;
 }
 
-/** `expo-svelte android-autolinking`: the config with the vendored packages linked and the Nitro libraries deferred. */
+/** `expo-svelte android-autolinking`: the autolinking config with Nitro libraries deferred. */
 export const runAndroidAutolinking = (command: readonly string[]): number => runAutolinking("android-autolinking", "android", command, deferNitroLibraries);
 
-/** `expo-svelte ios-autolinking`: the config with the vendored packages linked. */
+/** `expo-svelte ios-autolinking`: passthrough wrapper around React Native's autolinking config command. */
 export const runIosAutolinking = (command: readonly string[]): number => runAutolinking("ios-autolinking", "ios", command, (config) => config);

@@ -1,5 +1,14 @@
 import type { Component } from "svelte";
 export type RasterIconNode = readonly (readonly [string, Readonly<Record<string, string | number>>])[];
+export type RasterIconSvgFallback = {
+    Svg: Component<any>;
+    SvgElement: Component<any>;
+};
+/**
+ * Optional registration hook allowing companion SVG packages (e.g. `@expo-svelte/foreign`) to supply
+ * a vector SVG fallback for rasterized icons that request dynamic strokes/fills or child elements.
+ */
+export declare function registerRasterIconSvgFallback(fallback: RasterIconSvgFallback | null): void;
 import type { ImageProps } from "react-native";
 import type { Snippet } from "svelte";
 import { type ClassValue } from "../classes.js";

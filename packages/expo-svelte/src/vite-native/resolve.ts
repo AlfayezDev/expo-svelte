@@ -1,6 +1,6 @@
 /**
  * Vite 8 / Rolldown resolution and virtual-module plugin for `expo-svelte` native environments (`ios`, `android`).
- * Consumes `native-resolution.ts` for redirects, stubs, vendored packages, and server-only guards.
+ * Consumes `native-resolution.ts` for redirects, stubs, and server-only guards.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -10,7 +10,6 @@ import { buildTree } from "../route-tree.ts";
 import { findRootLayoutFile, hooksFile, routeFilesSync, serializeRouteTree } from "../build.ts";
 import { buildClasses } from "../css/build.ts";
 import { kitResolution } from "../kit/modules.ts";
-import { enableMessage, libraryNames } from "../libraries.ts";
 import {
   NODE_CRYPTO,
   QUICK_CRYPTO,
@@ -21,14 +20,12 @@ import {
   isServerOnlySpecifier,
   platformExtensions,
   realOr,
-  redirectVendoredNodeModule,
   rewriteResolvedFile,
   splitCompoundExt,
   type NativePlatform,
 } from "../native-resolution.ts";
 import { packageRoot, sourceFile } from "../package-root.ts";
 import { remoteResolution } from "../remote/transform.ts";
-import { fabricBridgePackages, vendoredImport, vendoredRoot } from "../vendored.ts";
 import { assetModuleSource, discoverAsset, isAssetPath, type DiscoveredAsset } from "./assets.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
 
@@ -442,15 +439,6 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
     prefix: resolve(dir).replace(/[\\/]+$/, "") + sep,
     label: `${relative(options.root, resolve(dir))}/`,
   }));
-  const enabledLibs = options.libraries;
-  const omitFabricBridge = options.platform === "android" && options.fabric === false;
-  const fabricBridgeSet = omitFabricBridge ? new Set<string>(fabricBridgePackages) : null;
-  const disabledLibraries = new Set<string>(
-    enabledLibs !== undefined ? libraryNames.filter((name) => !enabledLibs.includes(name)) : [],
-  );
-  if (fabricBridgeSet) {
-    for (const name of fabricBridgeSet) disabledLibraries.add(name);
-  }
 
   // Built-in live-direction shims (`I18nManager` and `Modal`) from `react-native-live-direction`.
   const liveDirectionRedirects = new Map<string, string>();
@@ -616,7 +604,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
 
       // `react-native` lite shim for native-module packages (`LITE_ORIGINS`).
       if (moduleName === "react-native" && effectiveImporter && isLiteOrigin(effectiveImporter)) {
-        return sourceFile("fabric/react-native-lite.ts");
+        return sourceFile("runtime/react-native-lite.ts");
       }
       if (moduleName === "esm-env") return sourceFile("environment.ts");
 
@@ -628,7 +616,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
           || moduleName === "@expo/metro/metro-runtime/modules/HMRClient"
           || moduleName === "metro-runtime/src/modules/HMRClient")
       ) {
-        return sourceFile("fabric/vite-hmr-client.ts");
+        return sourceFile("runtime/vite-hmr-client.ts");
       }
 
       // `@react-native/js-polyfills/*` (console.js, error-guard.js) is a dependency of `react-native`:
@@ -656,27 +644,6 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
           }
           return hit;
         }
-      }
-
-      // Vendored packages & `#vendor/<name>` internal imports.
-      const vendored = vendoredImport(moduleName);
-      const maybeOptional = vendored ?? (moduleName.startsWith("#vendor/") ? vendoredImport(moduleName.slice("#vendor/".length)) : undefined);
-      if (maybeOptional && disabledLibraries.has(maybeOptional.vendored.name)) {
-        const name = maybeOptional.vendored.name;
-        const msg = fabricBridgeSet?.has(name)
-          ? `${name} is not linked on Android because fabric: false is set in expo-svelte plugin options.`
-          : enableMessage(name);
-        return registerStub(name, msg);
-      }
-      if (vendored) {
-        const target = vendored.subpath
-          ? join(vendoredRoot(vendored.vendored.name), vendored.subpath)
-          : vendoredRoot(vendored.vendored.name);
-        const direct = resolveWithPlatformExtensions(target, options.platform, undefined, dirEntriesCache, cachedRealOr);
-        if (direct) return direct;
-        // Let Rolldown resolve package.json main/exports inside vendor/<name>.
-        const resolved = await this.resolve(target, effectiveImporter, { ...resolveOpts, skipSelf: true });
-        if (resolved) return upgradeToPlatformVariant(resolved.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
       }
 
       // Static assets (including `@2x`/`@3x`-only assets where the 1x file does not exist).
@@ -778,22 +745,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
       }
 
       // Upgrade to `.android.*` / `.ios.*` / `.native.*` sibling when package.json `exports` pointed at base `.js`.
-      let finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
-
-      // Redirect any `node_modules/<vendored>` reached via browser/react-native field rewrites back to `vendor/`.
-      if (vendored === undefined) {
-        const redirected = redirectVendoredNodeModule(finalPath);
-        if (redirected !== undefined) {
-          if (options.stubbedPackages.includes(redirected.name)) return registerStub(redirected.name);
-          if (disabledLibraries.has(redirected.name)) return registerStub(redirected.name, enableMessage(redirected.name));
-          if (redirected.exactFile) {
-            finalPath = upgradeToPlatformVariant(redirected.exactFile, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
-          } else {
-            const vendorResolved = await this.resolve(redirected.rootDir, effectiveImporter, { ...resolveOpts, skipSelf: true });
-            if (vendorResolved) finalPath = upgradeToPlatformVariant(vendorResolved.id, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
-          }
-        }
-      }
+      const finalPath = upgradeToPlatformVariant(cleanPath, effectiveImporter, options.platform, dirEntriesCache, cachedRealOr);
 
       // Stubbed file / directory checks.
       const fileLabel = stubbedFiles.get(withoutExt(finalPath));
@@ -809,7 +761,7 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): { plu
 
       // Renderer stubs, lean imports, and InitializeCore -> init.ts.
       if (options.dev && finalPath.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
-        return sourceFile("fabric/vite-hmr-client.ts");
+        return sourceFile("runtime/vite-hmr-client.ts");
       }
       const rewritten = rewriteResolvedFile(finalPath);
       if (rewritten) return rewritten;

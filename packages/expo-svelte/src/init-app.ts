@@ -6,7 +6,6 @@ import { patchFiles, patchKey, type PatchFile } from "./doctor/patches.ts";
 import { packageRoot } from "./package-root.ts";
 import { isMobileLayoutFile, isMobilePageFile } from "./route-tree.ts";
 import { requiredSvelte } from "./svelte-build.ts";
-import { collisionMessage, vendoredNames } from "./vendored.ts";
 
 /**
  * `expo-svelte init`: turns a SvelteKit project (what `npx sv create` makes) into an Expo Svelte one, after the library is installed in it with
@@ -20,14 +19,10 @@ import { collisionMessage, vendoredNames } from "./vendored.ts";
 /** The dependencies of an Expo Svelte app, at the versions the library was exercised on (`examples/minimal`; a test keeps the two equal and inside the peer ranges). */
 export const appDependencies: Readonly<Record<string, string>> = {
   expo: "59.0.1",
-  react: "19.3.1",
   "react-native": "0.89.0",
 };
 
-/**
- * Packages whose patch every app needs; the others are declared when the app has the package (SvelteKit). The packages the library carries itself (`vendored.ts`: gesture handler, Reanimated,
- * Worklets, svg, the view libraries, ...) are not here and not in `appDependencies`: their patches are in the library's own copies of them (`vendor-patches/`), and the app lists none of them and declares nothing for them.
- */
+/** Packages whose patch every app needs (none for core Direct Svelte Engine apps). */
 const alwaysPatched: readonly string[] = [];
 // The package's own name: Expo finds the package's `app.plugin.js`, the same plugin as `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the file's name, which a hand-written entry may have: init keeps it and adds no second one).
 const plugin = "expo-svelte";
@@ -175,9 +170,6 @@ function planPackageJson(original: string, options: InitOptions): PackagePlan {
   let changedPeers = 0;
   for (const [name, version] of Object.entries(appDependencies)) if (setDependency(name, version, "dependencies")) changedPeers++;
   if (changedPeers > 0) summary.push(`${plural(changedPeers, "dependency")} (the versions the library was exercised on)`);
-  // A package the library carries and the project lists (an app from before the library did) is not removed for the person: the prebuild, the autolinking and the doctor refuse it, and this says why.
-  const listed = vendoredNames.filter(has);
-  if (listed.length > 0) warnings.push(`package.json: ${collisionMessage(listed)}`);
 
   // The scripts: the project's own (`dev`, `build`, `check`) stay. A script of the same name that does something else stays too.
   const nextScripts = { ...(manifest.scripts ?? {}) };

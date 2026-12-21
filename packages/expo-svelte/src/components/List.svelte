@@ -5,9 +5,8 @@
   import { createNativeProps } from "../native-props.ts";
   import type { ScrollViewInstance as NativeScrollView, ScrollViewProps, ViewStyle, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
   import ScrollView from "./ScrollView.svelte";
-  import { Platform } from "../fabric/deps-rn.ts";
+  import { Platform } from "../runtime/deps-rn.ts";
   import { getDirectEngineJsi } from "../direct/jsi-transport.ts";
-  import type { GestureProps } from "../gestures/types.ts";
   import {
     armPrependShiftGuard,
     assignRecycleSlots,
@@ -56,7 +55,7 @@
     onLayout,
     ref,
     ...rest
-  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onScrollBeginDrag" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & GestureProps & ClassProps & {
+  }: Omit<ScrollViewProps, "children" | "horizontal" | "onContentSizeChange" | "onScroll" | "onScrollBeginDrag" | "onLayout" | "ref" | "maintainVisibleContentPosition"> & ClassProps & {
     items: readonly T[];
     /** Fixed size of every row along the scroll axis, in dp (height, or width when `horizontal`). Omit to measure rows. */
     rowHeight?: number;

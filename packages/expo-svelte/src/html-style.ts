@@ -5,7 +5,7 @@
  * converted when the file is built, by the converter of the classes (`css/inline.ts`), which this module does not need and the app does not carry.
  */
 
-import { NATIVE_DISPLAY } from "./fabric/html-flow.ts";
+import { NATIVE_DISPLAY } from "./runtime/html-flow.ts";
 
 const LENGTH = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)?$/;
 const EM = /^(-?(?:\d+\.?\d*|\.\d+))em$/;

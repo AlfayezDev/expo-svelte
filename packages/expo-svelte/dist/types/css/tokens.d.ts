@@ -1,14 +1,7 @@
-/**
- * Reactive CSS custom properties: O(1) lookups into the build-time resolved `table.vars` table
- * (pre-converted `oklch`/`color-mix` colors and dp lengths, no runtime CSS parsing).
- *
- * - `cssVar(name)`: reactive Svelte read (tracks `colorScheme` and `lang` only when `name` varies on them).
- * - `getCssVar(name)`: non-reactive snapshot read for imperative APIs (`StatusBar`, `expo-system-ui`, callbacks).
- * - `tokens.current`: reactive frozen snapshot of all active tokens for the current `(scheme, lang)`.
- * - `cssVarShared(name)`: lazy singleton Reanimated `SharedValue` per token name; Reanimated loads only if called.
- */
-import type { SharedValue } from "#vendor/react-native-reanimated";
 export type ResolvedCssVar = string | number;
+export interface SharedCssVar<T extends ResolvedCssVar = ResolvedCssVar> {
+    value: T;
+}
 /**
  * Reads a build-time resolved CSS custom property (`"--primary"` or `"primary"`).
  * Tracks `colorScheme` and `lang` only if the token varies by scheme or language.
@@ -23,7 +16,7 @@ export declare const tokens: {
     readonly current: Readonly<Record<string, ResolvedCssVar>>;
 };
 /**
- * Returns a shared singleton Reanimated `SharedValue` for a CSS custom property, kept in sync with `colorScheme`,
- * `lang`, and development HMR table updates. Reanimated is only loaded when this function is called.
+ * Returns a shared singleton reactive value box for a CSS custom property, kept in sync with `colorScheme`,
+ * `lang`, and development HMR table updates.
  */
-export declare function cssVarShared(name: string, fallback?: ResolvedCssVar): SharedValue<ResolvedCssVar>;
+export declare function cssVarShared(name: string, fallback?: ResolvedCssVar): SharedCssVar<ResolvedCssVar>;

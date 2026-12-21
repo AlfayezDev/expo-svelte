@@ -1,5 +1,5 @@
 /// <reference path="./kit/modules.d.ts" />
-import { type Presentation, type RouterScopeOptions } from "./fabric/navigation.js";
+import { type Presentation, type RouterScopeOptions } from "./runtime/navigation.js";
 import { type Navigation, type PageRoute, type RouteModules, type RouteNode, type StackNode, type TabsNode } from "./route-tree.js";
 export type { Pane, PageRoute, RouteModules, RouteNode, StackNode, TabsNode } from "./route-tree.js";
 export type NavigateOptions = Navigation;

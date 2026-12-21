@@ -1,5 +1,5 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s and `__DEV__`: it cannot be imported, only referenced
-/// <reference path="../fabric/react-native-internals.d.ts" />
+/// <reference path="../runtime/react-native-internals.d.ts" />
 import Constants from "expo-constants";
 import type * as Kit from "$app/env";
 

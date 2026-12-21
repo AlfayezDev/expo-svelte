@@ -1,5 +1,5 @@
 import type { Component } from "svelte";
-import type { Presentation } from "./fabric/navigation.ts";
+import type { Presentation } from "./runtime/navigation.ts";
 
 /**
  * The route tree (contract: SPEC.md "Route tree: layouts as navigators"): the pure core of the router. `buildTree` turns the

@@ -4,7 +4,7 @@
   import type { NativeSwipeConfig, NativeSwipeEvent } from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { Platform } from "../fabric/deps-rn.ts";
+  import { Platform } from "../runtime/deps-rn.ts";
   import View from "./View.svelte";
   import { getDirectEngineJsi, getGestureBackend, getMotionBackend } from "../direct/jsi-transport.ts";
   import {

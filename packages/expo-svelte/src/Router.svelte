@@ -2,7 +2,7 @@
   import { getContext, onMount, setContext, type Snippet } from "svelte";
   import Screen from "./components/Screen.svelte";
   import RouteView from "./RouteView.svelte";
-  import { BACKGROUND_CONTEXT, IN_STACK_CONTEXT, SCREEN_CONTEXT } from "./fabric/navigation.ts";
+  import { BACKGROUND_CONTEXT, IN_STACK_CONTEXT, SCREEN_CONTEXT } from "./runtime/navigation.ts";
   import { styleValue } from "./system-colors.ts";
   import { PLACEHOLDER_CONTEXT, STACK_CONTEXT, type PlaceholderContext, type StackContext } from "./navigator-context.ts";
   // (`type Router as RouterHandle`: the component is named `Router` by its file, and its declaration may not import another `Router`.)

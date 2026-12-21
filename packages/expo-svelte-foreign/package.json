@@ -1,0 +1,48 @@
+{
+  "name": "@expo-svelte/foreign",
+  "version": "0.4.0-rc.23",
+  "type": "module",
+  "license": "MIT",
+  "description": "Optional React Native Fabric / third-party native view interop, SVG, and React bridge for expo-svelte Direct Engine.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlfayezDev/expo-svelte.git",
+    "directory": "packages/expo-svelte-foreign"
+  },
+  "exports": {
+    ".": {
+      "expo-svelte-source": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./svg": {
+      "expo-svelte-source": "./src/svg.ts",
+      "default": "./src/svg.ts"
+    },
+    "./react": {
+      "expo-svelte-source": "./src/react/index.ts",
+      "default": "./src/react/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "native"
+  ],
+  "peerDependencies": {
+    "expo-svelte": "workspace:*",
+    "react": "19.3.1",
+    "react-native": "0.89.0",
+    "svelte": "5.61.0"
+  },
+  "dependencies": {
+    "react-reconciler": "0.34.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "test": "bun test --timeout 60000"
+  }
+}

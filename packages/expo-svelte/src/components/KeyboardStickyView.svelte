@@ -3,11 +3,11 @@
   import type {} from "../elements.d.ts";
   import type { ViewProps } from "react-native";
   import type { ClassProps } from "../classes.ts";
-  import type { HostHandle } from "../fabric/host.ts";
+  import type { HostHandle } from "../runtime/host.ts";
   import { createNativeProps } from "../native-props.ts";
   import { connectInsets, insets } from "../insets.svelte.ts";
   import { driveKeyboard, keyboardDriven } from "../keyboard-drive.ts";
-  import { flattenStyle, keyboardTransform } from "../fabric/insets.ts";
+  import { flattenStyle, keyboardTransform } from "../runtime/insets.ts";
   /**
    * A view that sticks to the keyboard: its translation follows the keyboard's height, `height + interpolate(progress, [0, 1], [closed, opened])`, as
    * react-native-keyboard-controller's `KeyboardStickyView`. On Android the engine moves it with every frame of the keyboard's animation, on the main thread, in the

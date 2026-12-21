@@ -14,7 +14,7 @@ type KeyboardCommand = "follow" | "avoid" | "lift" | "aware" | "release" | "focu
 let engine: Engine | null | undefined;
 const drivenByCommand = new Map<KeyboardCommand, boolean>();
 
-const module = (): Engine | null => (engine ??= core.requireOptionalNativeModule?.<Engine>("SvelteEngine") ?? core.requireOptionalNativeModule?.<Engine>("SvelteKeyboardDrive") ?? null);
+const module = (): Engine | null => (engine ??= core.requireOptionalNativeModule?.<Engine>("SvelteEngine") ?? core.requireOptionalNativeModule?.<Engine>("SvelteDirect") ?? null);
 
 /** Sends the engine a keyboard command for the view of `tag`; false when the engine is not installed (see the file's comment). Lengths are dp. */
 export function driveKeyboard(tag: number, name: KeyboardCommand, args: unknown[] = []): boolean {

@@ -1,2 +1,0 @@
-export declare let createReactDOMStyle: ((style: Record<string, unknown>, writingDirection?: 'ltr' | 'rtl') => Record<string, unknown>) | undefined;
-//# sourceMappingURL=webUtils.native.d.ts.map

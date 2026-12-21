@@ -9,9 +9,6 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.fabric.FabricUIManager
-import com.facebook.react.uimanager.UIManagerHelper
-import com.facebook.react.uimanager.common.UIManagerType
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -69,10 +66,7 @@ class SvelteEngineModule : Module() {
       manager.onDirectWake = {
         sendEvent("directWake", emptyMap<String, Any>())
       }
-      val fabric = runCatching { UIManagerHelper.getUIManager(reactContext, UIManagerType.FABRIC) as? FabricUIManager }.getOrNull()
-      if (fabric != null) {
-        manager.foreign.install(fabric)
-      }
+      manager.foreign?.install(reactContext)
       val jsPtr = reactContext.javaScriptContextHolder?.get() ?: 0L
       if (jsPtr != 0L) {
         engine.installDirect(jsPtr)
@@ -297,11 +291,11 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Associates a Direct Engine `EngineForeign` slot tag with its disjoint Fabric foreign island root tag.
+    // Associates a Direct Engine foreign slot tag with its disjoint Fabric foreign island root tag (when `@expo-svelte/foreign` is installed).
     Function("bindForeignSlot") { slotTag: Int, _: Int, foreignRootTag: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.foreign.bindSlot(slotTag, foreignRootTag)
-      onMain { manager.foreign.tryAdoptBound(slotTag) }
+      val foreign = mountingManager?.foreign ?: return@Function false
+      foreign.bindSlot(slotTag, foreignRootTag)
+      onMain { foreign.tryAdoptBound(slotTag) }
       true
     }
 
@@ -314,8 +308,8 @@ class SvelteEngineModule : Module() {
 
     // Releases a Direct foreign view back to its Fabric holder before `completeRoot` removes it.
     Function("prepareForeignUnmount") { slotTag: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.foreign.prepareUnmount(slotTag)
+      val foreign = mountingManager?.foreign ?: return@Function false
+      foreign.prepareUnmount(slotTag)
       true
     }
 
@@ -332,7 +326,7 @@ class SvelteEngineModule : Module() {
     Function("tap") { x: Double, y: Double ->
       requireLab("tap")
       val manager = mountingManager ?: return@Function false
-      onMain { ForeignViews.tap(manager.root, x.toFloat(), y.toFloat()) }
+      onMain { LabTouch.tap(manager.root, x.toFloat(), y.toFloat()) }
       true
     }
 
@@ -340,7 +334,7 @@ class SvelteEngineModule : Module() {
     Function("drag") { x0: Double, y0: Double, x1: Double, y1: Double, durationMs: Int ->
       requireLab("drag")
       val manager = mountingManager ?: return@Function false
-      onMain { ForeignViews.drag(manager.root, x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat(), durationMs.toLong(), 12) }
+      onMain { LabTouch.drag(manager.root, x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat(), durationMs.toLong(), 12) }
       true
     }
 

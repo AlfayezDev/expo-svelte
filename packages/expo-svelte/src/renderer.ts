@@ -1,10 +1,10 @@
 import { createRenderer } from "svelte/renderer";
 import { classList, classStyle, registerScopedTable, unregisterScopedTable } from "./classes.ts";
-import { computedStyleOf, domRect, inlineProperties, type ComputedStyle, type Rect, type Size } from "./fabric/dom-style.ts";
-import type { AnimationOptions, Keyframe } from "./fabric/keyframes.ts";
+import { computedStyleOf, domRect, inlineProperties, type ComputedStyle, type Rect, type Size } from "./runtime/dom-style.ts";
+import type { AnimationOptions, Keyframe } from "./runtime/keyframes.ts";
 import { INLINE, hostTagOf } from "./html-tags.ts";
 
-export type { AnimationOptions, Keyframe } from "./fabric/keyframes.ts";
+export type { AnimationOptions, Keyframe } from "./runtime/keyframes.ts";
 
 /**
  * The React Native props the host builds from a host node's attributes (`peekProps()`): the host calls this itself, so what it returns is what a node sends to the native view (its `style` is the

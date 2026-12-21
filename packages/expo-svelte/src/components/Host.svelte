@@ -3,7 +3,7 @@
   import type {} from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { IN_STACK_CONTEXT } from "../fabric/navigation.ts";
+  import { IN_STACK_CONTEXT } from "../runtime/navigation.ts";
   /**
    * A host element whose tag is chosen at runtime; the host throws on a name it does not map.
    * It is a `<svelte:element>`, and while Svelte renders one the children that render with it (the first render of its children) hand their `animate:` to the effect around it

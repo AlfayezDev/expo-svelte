@@ -1,19 +1,13 @@
-import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
-import { Platform } from "./fabric/deps-rn.ts";
+import { requireOptionalNativeModule } from "./runtime/deps-expo.ts";
+import { Platform } from "./runtime/deps-rn.ts";
 
-type AndroidHoldModule = {
+type DirectHoldModule = {
   setViewportHold?: (tag: number, minDp: number, maxDp: number, generation: number, timeoutMs: number) => boolean;
   clearViewportHold?: (tag: number) => boolean;
 };
 
-type IosHoldModule = {
-  setViewportHold?: (tag: number, minPt: number, maxPt: number, generation: number, timeoutMs: number, horizontal: boolean) => boolean;
-  clearViewportHold?: (tag: number) => boolean;
-};
-
-let androidMod: AndroidHoldModule | null | undefined;
-let iosDirectMod: AndroidHoldModule | null | undefined;
-let iosMod: IosHoldModule | null | undefined;
+let androidMod: DirectHoldModule | null | undefined;
+let iosDirectMod: DirectHoldModule | null | undefined;
 
 export const DEFAULT_VIEWPORT_HOLD_TIMEOUT_MS = 48;
 
@@ -31,16 +25,11 @@ export function setNativeViewportHold(
 ): void {
   if (tag <= 0) return;
   if (Platform.OS === "android") {
-    androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
+    androidMod ??= requireOptionalNativeModule<DirectHoldModule>("SvelteEngine");
     androidMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs);
   } else if (Platform.OS === "ios") {
-    iosDirectMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteDirect");
-    if (iosDirectMod?.setViewportHold) {
-      iosDirectMod.setViewportHold(tag, minDp, maxDp, generation, timeoutMs);
-      return;
-    }
-    iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
-    iosMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs, horizontal);
+    iosDirectMod ??= requireOptionalNativeModule<DirectHoldModule>("SvelteDirect");
+    iosDirectMod?.setViewportHold?.(tag, minDp, maxDp, generation, timeoutMs);
   }
 }
 
@@ -48,15 +37,10 @@ export function setNativeViewportHold(
 export function clearNativeViewportHold(tag: number): void {
   if (tag <= 0) return;
   if (Platform.OS === "android") {
-    androidMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteEngine");
+    androidMod ??= requireOptionalNativeModule<DirectHoldModule>("SvelteEngine");
     androidMod?.clearViewportHold?.(tag);
   } else if (Platform.OS === "ios") {
-    iosDirectMod ??= requireOptionalNativeModule<AndroidHoldModule>("SvelteDirect");
-    if (iosDirectMod?.clearViewportHold) {
-      iosDirectMod.clearViewportHold(tag);
-      return;
-    }
-    iosMod ??= requireOptionalNativeModule<IosHoldModule>("SvelteScrollDrive");
-    iosMod?.clearViewportHold?.(tag);
+    iosDirectMod ??= requireOptionalNativeModule<DirectHoldModule>("SvelteDirect");
+    iosDirectMod?.clearViewportHold?.(tag);
   }
 }

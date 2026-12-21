@@ -4,12 +4,9 @@ import { withAndroidManifest, withAppBuildGradle, withAppDelegate, withDangerous
 import { syncNative } from "./build.ts";
 import { withCapabilities, type Capabilities } from "./capabilities.ts";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.ts";
-import { checkLibraries, LibrariesConfigError, libraryLinks, libraryPlugin, type Libraries, type LibraryLinks, type LibrariesOption } from "./libraries.ts";
-export type { LibrariesOption, LibraryOptions } from "./libraries.ts";
-import { EXTRA_KEY, type RemoteHostConfig } from "./remote/host.ts";
+import { type RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
-import { collisionMessage, declaredVendored, fabricBridgePackages, optionalPackages, vendoredPackage } from "./vendored.ts";
 
 export type ViewRecycling = { view?: boolean; text?: boolean; image?: boolean; scrollView?: boolean };
 export type ExpoSvelteOptions = {
@@ -65,20 +62,9 @@ export type ExpoSvelteOptions = {
    */
   capabilities?: Capabilities;
   /**
-   * The optional native view libraries the app uses, from the ones `expo-svelte` carries (`vendor/`): `expo-image`, `expo-blur`, `expo-linear-gradient`, `expo-conic-gradient`,
-   * `expo-video`, `react-native-video`, `lottie-react-native`, `rive-react-native`, `@react-native-community/datetimepicker`, `react-native-pdf` (which turns `react-native-blob-util` on too),
-   * `react-native-webview`, `react-native-maps`, `react-native-view-shot`, `react-native-fast-shadow` and `react-native-animateable-text`. Each is `true`, or the options of the library's own
-   * config plugin (`"react-native-maps": { androidGoogleMapsApiKey }`, `"expo-video": { supportsPictureInPicture: true }`), which the plugin runs from the library's copy; `false` is the same as
-   * leaving it out. A listed library is linked on Android and iOS and bundled by Metro. An unlisted one is neither: no native code of it in the build (on iOS not even compiled: react-native-maps
-   * references CoreLocation, which App Store Connect would hold every app to), and its name resolves to a stub that says how to turn it on. Nothing is installed for any of them: an app that lists
-   * one in its `package.json` or `plugins` is refused. Prebuild again after changing it.
-   */
-  libraries?: LibrariesOption;
-  /**
-   * libsodium in `crypto` and in Node's `crypto` (react-native-quick-crypto, which the library carries: `vendor/react-native-quick-crypto`): the algorithms OpenSSL lacks (XSalsa20 and the other
-   * libsodium ciphers). It is the option of the same name that react-native-quick-crypto's own Expo plugin took, and an app that lists that plugin moves the option here, since the package is not
-   * the app's any more. Android: `sodiumEnabled=true` in `gradle.properties`, which links `io.github.ronickg:sodium`; iOS: `ENV['SODIUM_ENABLED'] = '1'` at the top of the Podfile, which makes
-   * the pod download libsodium's source (1.0.20) and compile it. Default `false`: neither platform has libsodium. The plugin owns the setting: it is written again, or removed, on every prebuild.
+   * libsodium in `crypto` and in Node's `crypto` (`react-native-quick-crypto`): the algorithms OpenSSL lacks
+   * (XSalsa20 and the other libsodium ciphers). Android: `sodiumEnabled=true` in `gradle.properties`;
+   * iOS: `ENV['SODIUM_ENABLED'] = '1'` at the top of the Podfile. Default `false`.
    */
   sodiumEnabled?: boolean;
   /**
@@ -96,18 +82,6 @@ export type ExpoSvelteOptions = {
    * `windowSize` reactively without recreating the Activity. Defaults to `true`; pass `false` to opt out.
    */
   androidAdaptiveConfigChanges?: boolean;
-  /**
-   * Opt-in Direct Svelte Engine on Android: routes all Svelte native views through `DirectEngineCore` (C++20
-   * standalone Yoga + generational arena) while keeping Reanimated, RNGH, and hybrid `<Foreign>` views active
-   * when `fabric` is true. Defaults to `!fabric`.
-   */
-  direct?: boolean;
-  /**
-   * Opt-in slim Direct Engine gate on Android: pass `fabric: false` on pure-Svelte Android apps to omit
-   * `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` from Android
-   * autolinking and disable the Worklets Babel pass (~16 MB APK + ~90 ms UI-VM boot saved). Defaults to `true`.
-   */
-  fabric?: boolean;
 };
 
 /**
@@ -420,46 +394,25 @@ export function applySceneDelegate(contents: string): string {
 const communityCall = "expoSvelteConfigCommand + expoSvelteCommunityCommand, expoSvelteAppRoot.asFile, expoSvelteLockFiles";
 
 /**
- * `settings.gradle`: excludes packages from Expo and React Native autolinking, the headless ones and `extra`, and runs React Native's config command
- * through the library's `android-autolinking` (`autolinking.ts`: the packages the library carries are linked from its directory, and the Nitro modules' native libraries load
- * after the start). With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the community CLI's command goes through it too: the copies are in no app's `package.json`, so the community CLI alone
- * would link none of them. Idempotent.
- *
- * The optional libraries the app turned on (`links`, `libraries.ts`): the React Native ones are `--link` arguments of `android-autolinking`, and the Expo modules are search paths of Expo's
- * autolinker (`expoAutolinking.searchPaths`: the directory of each copy, under the library's own directory, which the block finds from the CLI's path). The Expo modules that are off join
- * Expo's `exclude`, so a copy installed for another package's sake is not linked either. Expo's command line puts the search paths after its `--exclude` options, and `--exclude` takes any
- * number of values, so without a `--` in front the paths would be read as names to leave out and the modules would not be found: the first search path is that `--`. The block's
- * lock files include `settings.gradle` itself: React Native keeps the command's output until a lock file changes, and a changed `libraries` changes the `--link` arguments.
+ * `settings.gradle`: excludes packages from Expo and React Native autolinking, the headless ones and `extra`, and runs
+ * React Native's config command through the library's `android-autolinking` (`autolinking.ts`: Nitro modules' native
+ * libraries load lazily after startup). Idempotent.
  */
-export function applyHeadlessSettings(contents: string, extra: readonly string[] = [], links?: LibraryLinks, fabric = true): string {
+export function applyHeadlessSettings(contents: string, extra: readonly string[] = []): string {
   const stripped = contents.replace(blockPattern(gradleBegin, gradleEnd), "").replace(/autolinkLibrariesFromCommand\((?:(?:expoSvelte|svelteNative)ConfigCommand \+ )?expoAutolinking\.rnConfigCommand \+ (?:expoSvelte|svelteNative)ExcludeArgs(?:, (?:expoSvelte|svelteNative)AppRoot\.asFile, (?:expoSvelte|svelteNative)LockFiles)?\)/, "autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")
     .replace(`autolinkLibrariesFromCommand(${communityCall})`, "autolinkLibrariesFromCommand()");
   const anchor = /^extensions\.configure\(com\.facebook\.react\.ReactSettingsExtension\)/m.exec(stripped);
   if (!anchor || !stripped.includes("autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)")) throw new Error("Svelte native could not find the autolinking block in settings.gradle");
   const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
-  const fabricExcludes = fabric ? [] : fabricBridgePackages;
-  const list = quoted([...new Set([...headlessExcludedPackages, ...fabricExcludes, ...extra, ...(links?.expoOff ?? [])])]);
-  const expoModules = links?.expo ?? [];
-  const reactNative = links?.reactNative ?? [];
-  const fabricFlag = fabric ? "" : ', "--no-fabric"';
+  const list = quoted([...new Set([...headlessExcludedPackages, ...extra])]);
   const block = [
     gradleBegin,
     `def expoSvelteExclude = [${list}]`,
     'def expoSvelteExcludeArgs = expoSvelteExclude.collectMany { ["--exclude", it] }',
     "expoAutolinking.exclude = expoSvelteExclude",
     `def expoSvelteCli = new File(providers.exec { workingDir(rootDir); commandLine("node", "--print", "require.resolve('${libraryPackage}/package.json')") }.standardOutput.asText.get().trim()).getParentFile().toPath().resolve("dist/node/cli.js").toString()`,
-    ...(expoModules.length === 0
-      ? []
-      : [
-          `// The Expo modules the app turned on (libraries): the directories of their copies in the library are Expo's search paths. "--" first: see applyHeadlessSettings.`,
-          `def expoSvelteExpoModules = [${quoted(expoModules)}]`,
-          'def expoSvelteLibrary = new File(expoSvelteCli).getParentFile().getParentFile().getParentFile()',
-          'expoAutolinking.searchPaths = ["--"] + expoSvelteExpoModules.collect { new File(expoSvelteLibrary, "vendor/" + it).toString() }',
-        ]),
-    `def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"${fabricFlag}${reactNative.map((name) => `, "--link", "${name}"`).join("")}]`,
+    'def expoSvelteConfigCommand = ["node", expoSvelteCli, "android-autolinking"]',
     'def expoSvelteCommunityCommand = (System.getProperty("os.name").toLowerCase().contains("windows") ? ["cmd", "/c"] : []) + ["npx", "@react-native-community/cli", "config"]',
-    // React Native keeps the command's output until a lockfile of the app changes: React Native's own list, the CLI, and this file, so that a new version of the
-    // library (a workspace or file: dependency changes no lockfile) and a changed `libraries` (the `--link` arguments above) run the command again.
     'def expoSvelteAppRoot = settings.layout.rootDirectory.dir("../")',
     'def expoSvelteLockFiles = expoSvelteAppRoot.files("yarn.lock", "package-lock.json", "package.json", "react-native.config.js", expoSvelteCli, new File(settingsDir, "settings.gradle").toString())',
     gradleEnd,
@@ -478,28 +431,19 @@ const podfileCommandEnd = "  # Svelte native: end of config command excludes";
  * `Podfile`: the packages Expo's `use_expo_modules!` and the React Native config command (`expo-modules-autolinking
  * react-native-config`) leave out. With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the command is the community CLI's own, which
  * reads `react-native.config.js` instead. Idempotent; an empty list restores the template.
- *
- * `expoModules` are the optional Expo modules the app turned on (`libraries.ts`): `use_expo_modules!` gets their directories in the library (`vendor/<name>`, which the block finds from the
- * app with `require.resolve`, as it finds the CLI) as `searchPaths`, and nothing else of the library's copies is looked at.
  */
-export function applyPodfileAutolinkingExclude(contents: string, names: readonly string[], expoModules: readonly string[] = []): string {
+export function applyPodfileAutolinkingExclude(contents: string, names: readonly string[]): string {
   const stripped = contents
     .replace(blockPattern(podfileBegin, podfileEnd), "")
     .replace(blockPattern(podfileCommandBegin, podfileCommandEnd), "")
     .replace(/use_expo_modules!\((?:exclude: (?:expo_svelte|svelte_native)_exclude)?(?:, )?(?:searchPaths: [^\n]*?)?\)(?=[ \t]*$)/m, "use_expo_modules!");
-  if (names.length === 0 && expoModules.length === 0) return stripped;
+  if (names.length === 0) return stripped;
   const useAnchor = /^[ \t]*use_expo_modules!(?!\()[ \t]*$/m.exec(stripped);
   const commandAnchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
   if (!useAnchor || !commandAnchor || useAnchor.index > commandAnchor.index) throw new Error("Svelte native could not find use_expo_modules! and use_native_modules!(config_command) in the Podfile");
   const list = [
     podfileBegin,
     `  expo_svelte_exclude = [${[...new Set(names)].map((name) => `"${name}"`).join(", ")}]`,
-    ...(expoModules.length === 0
-      ? []
-      : [
-          `  expo_svelte_expo_modules = [${expoModules.map((name) => `"${name}"`).join(", ")}]`,
-          `  expo_svelte_library = File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`)`,
-        ]),
     podfileEnd,
   ].join("\n");
   const command = [
@@ -507,33 +451,9 @@ export function applyPodfileAutolinkingExclude(contents: string, names: readonly
     "  config_command += expo_svelte_exclude.flat_map { |name| ['--exclude', name] } if ENV['EXPO_USE_COMMUNITY_AUTOLINKING'] != '1'",
     podfileCommandEnd,
   ].join("\n");
-  const useCall = `use_expo_modules!(exclude: expo_svelte_exclude${expoModules.length === 0 ? "" : ", searchPaths: expo_svelte_expo_modules.map { |name| File.join(expo_svelte_library, 'vendor', name) }"})`;
+  const useCall = "use_expo_modules!(exclude: expo_svelte_exclude)";
   const useEnd = useAnchor.index + useAnchor[0].length;
   return `${stripped.slice(0, useAnchor.index)}${list}\n${stripped.slice(useAnchor.index, useEnd).replace("use_expo_modules!", useCall)}${stripped.slice(useEnd, commandAnchor.index)}${command}\n${stripped.slice(commandAnchor.index)}`;
-}
-
-const podfileLinkBegin = "  # Svelte native: the packages the library carries are linked from its own directory (generated, do not edit)";
-const podfileLinkEnd = "  # Svelte native: end of the library's own packages";
-
-/**
- * `Podfile`: the config command that `use_native_modules!` runs goes through the library's `ios-autolinking` (`autolinking.ts`), which adds the packages the library carries
- * (`vendored.ts`, which lists them, and the optional libraries `links` names, `libraries.ts`) to its output, with the podspecs
- * of `vendor/` in the library's directory, so the app's package.json lists none of them. The block goes in front of the line that reads the config, after anything that already extended the
- * command; stripped and written again on every prebuild, so an update of the library moves it. With `EXPO_USE_COMMUNITY_AUTOLINKING=1` the command underneath is the community CLI's, and its output
- * gets the same entries.
- */
-export function applyPodfileVendoredLinking(contents: string, links: readonly string[] = [], fabric = true): string {
-  const stripped = contents.replace(blockPattern(podfileLinkBegin, podfileLinkEnd), "");
-  const anchor = /^[ \t]*config = use_native_modules!\(config_command\)[ \t]*$/m.exec(stripped);
-  if (!anchor) throw new Error("Svelte native could not find use_native_modules!(config_command) in the Podfile");
-  const fabricFlag = fabric ? "" : ", '--no-fabric'";
-  const block = [
-    podfileLinkBegin,
-    `  expo_svelte_cli = File.join(File.dirname(\`node --print "require.resolve('${libraryPackage}/package.json')"\`), 'dist/node/cli.js')`,
-    `  config_command = ['node', expo_svelte_cli, 'ios-autolinking'${fabricFlag}${links.map((name) => `, '--link', '${name}'`).join("")}] + config_command`,
-    podfileLinkEnd,
-  ].join("\n");
-  return `${stripped.slice(0, anchor.index)}${block}\n${stripped.slice(anchor.index)}`;
 }
 
 const podfileSodiumBegin = "# Svelte native: libsodium for react-native-quick-crypto (generated, do not edit)";
@@ -682,50 +602,6 @@ export function leaveOutOfAutoPlugins<Config extends { _internal?: Record<string
   return config;
 }
 
-/**
- * The prebuild stops for an app that installs a package the library carries (`vendored.ts`): the library links its copy, and the app's own would be linked beside it, two
- * native modules of one name. The same refusal as `expo-svelte doctor`'s and `ios-autolinking`'s.
- */
-export function assertNoVendoredOriginals(projectRoot: string): void {
-  const declared = declaredVendored(projectRoot);
-  if (declared.length > 0) throw new Error(collisionMessage(declared, libraryPackage));
-}
-
-/**
- * The `androidOnDemandViewManagers` the app gave, without the entries of an optional library that is off: the entry names the library's package class, which is not in the build
- * (Kotlin would not compile `is com.rnmaps.maps.MapsPackage` without it), so one config can serve the builds that turn a library on and those that do not.
- */
-export function onDemandForLibraries(onDemand: Record<string, string[]> | undefined, enabled: readonly string[]): Record<string, string[]> | undefined {
-  if (onDemand === undefined) return undefined;
-  const absent = optionalPackages.filter((vendored) => !enabled.includes(vendored.name)).map((vendored) => /^import ([\w.]+);$/.exec(vendored.android?.packageImportPath ?? "")?.[1]);
-  return Object.fromEntries(Object.entries(onDemand).filter(([packageClass]) => !absent.includes(packageClass)));
-}
-
-/**
- * The optional libraries the app turned on, applied to the Expo config: each library's own config plugin runs from its copy in `vendor/` with the options the app gave it (as if the app
- * had listed the library in `plugins`), and the names of the libraries that are on go to `extra.expoSvelte.libraries`, which the device reads from the manifest embedded in the build
- * (`fabric/foreign-libraries.ts`) so that a component whose library is not in the build says how to turn it on. An app that lists a library's own plugin in `plugins` is refused: the
- * package is not installed, so Expo could not find the plugin, and its options belong to `libraries`.
- */
-export const withLibraries: ConfigPlugin<Libraries> = (config, libraries) => {
-  const listedPlugins = (config.plugins ?? []).map((plugin) => String(Array.isArray(plugin) ? plugin[0] : plugin)).filter((name) => vendoredPackage(name) !== undefined);
-  const optionalPlugins = listedPlugins.filter((name) => vendoredPackage(name)?.optional !== undefined);
-  if (optionalPlugins.length > 0) {
-    throw new LibrariesConfigError(`\`plugins\` lists ${optionalPlugins.join(", ")}, which ${libraryPackage} carries and is not installed: its plugin runs from the library's copy, with its options under \`libraries\` ` +
-      `(\`["${libraryPackage}", { libraries: { ${optionalPlugins.map((name) => `"${name}": { … }`).join(", ")} } }]\`). Remove it from \`plugins\`.`);
-  }
-  if (listedPlugins.length > 0) {
-    throw new LibrariesConfigError(`\`plugins\` lists ${listedPlugins.join(", ")}, which ${libraryPackage} carries and links itself, and is not installed. Remove it from \`plugins\`.`);
-  }
-  for (const name of libraries.enabled) {
-    const vendored = vendoredPackage(name);
-    const plugin = vendored && libraryPlugin(vendored);
-    if (plugin) config = plugin(config as never, libraries.listed.get(name) as never) as typeof config;
-  }
-  const expoSvelte = (config.extra?.[EXTRA_KEY] ?? {}) as Record<string, unknown>;
-  return { ...config, extra: { ...config.extra, [EXTRA_KEY]: { ...expoSvelte, libraries: [...libraries.enabled] } } };
-};
-
 /** Validates BCP-47 locale tags for `locales` and removes duplicates while preserving order. */
 export function validateLocales(locales: unknown): string[] {
   if (!Array.isArray(locales)) throw new Error(`Svelte native: locales must be an array of BCP-47 locale tags, not ${JSON.stringify(locales)}`);
@@ -832,22 +708,14 @@ export function applyIosDirectionConfig(
 const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, options) => {
   if (options?.sodiumEnabled !== undefined && typeof options.sodiumEnabled !== "boolean") throw new Error(`Svelte native: sodiumEnabled must be true or false, not ${JSON.stringify(options.sodiumEnabled)}`);
   if (options?.androidAdaptiveConfigChanges !== undefined && typeof options.androidAdaptiveConfigChanges !== "boolean") throw new Error(`Svelte native: androidAdaptiveConfigChanges must be true or false, not ${JSON.stringify(options.androidAdaptiveConfigChanges)}`);
-  if (options?.fabric !== undefined && typeof options.fabric !== "boolean") throw new Error(`Svelte native: fabric must be true or false, not ${JSON.stringify(options.fabric)}`);
-  if (options?.direct !== undefined && typeof options.direct !== "boolean") throw new Error(`Svelte native: direct must be true or false, not ${JSON.stringify(options.direct)}`);
   const sodium = options?.sodiumEnabled === true;
-  const fabric = options?.fabric !== false;
-  const direct = options?.direct ?? !fabric;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
-  const libraries = checkLibraries(options?.libraries);
-  const links = libraryLinks(libraries.enabled);
   config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
-  config = withLibraries(config, libraries);
   config = withCapabilities(config, options?.capabilities, { excluded: options?.autolinkingExclude });
   if (options?.remote) config = withRemoteHost(config, options.remote);
   for (const platform of ["android", "ios"] as const) {
     config = withDangerousMod(config, [platform, async (config) => {
-      assertNoVendoredOriginals(config.modRequest.projectRoot);
       await syncNative(config.modRequest.projectRoot, { variant: options?.variant });
       return config;
     }]);
@@ -878,12 +746,8 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     const appMeta = application["meta-data"] as { $: Record<string, string> }[] | undefined;
     const directMetaName = "expo.modules.svelteengine.direct";
     const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    if (direct) {
-      filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
-    }
-    if (filteredMeta.length > 0 || appMeta !== undefined) {
-      application["meta-data"] = filteredMeta;
-    }
+    filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
+    application["meta-data"] = filteredMeta;
     applyAndroidAdaptiveConfig(config.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config.modResults, locales);
     applyUserInterfaceStyle(application as AndroidConfig.Manifest.ManifestApplication, hasSystemUi(config.modRequest.projectRoot) ? null : userInterfaceStyleOf(config));
@@ -891,11 +755,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   });
   config = withInfoPlist(config, (config) => {
     applyIosDirectionConfig(config.modResults as Record<string, unknown>, locales);
-    if (options?.direct === false) {
-      (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine = false;
-    } else {
-      delete (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine;
-    }
+    delete (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine;
     return config;
   });
   if (locales.length > 0) {
@@ -907,12 +767,11 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     }]);
   }
   config = withSettingsGradle(config, (config) => {
-    config.modResults.contents = applyHeadlessSettings(config.modResults.contents, options?.autolinkingExclude, links, fabric);
+    config.modResults.contents = applyHeadlessSettings(config.modResults.contents, options?.autolinkingExclude);
     return config;
   });
   config = withPodfile(config, (config) => {
-    const iosExcludes = [...(options?.autolinkingExclude ?? []), ...links.expoOff, ...(fabric ? [] : fabricBridgePackages)];
-    config.modResults.contents = applyPodfileSodium(applyPodfileVendoredLinking(applyPodfileAutolinkingExclude(config.modResults.contents, iosExcludes, links.expo), links.reactNative, fabric), sodium);
+    config.modResults.contents = applyPodfileSodium(applyPodfileAutolinkingExclude(config.modResults.contents, options?.autolinkingExclude ?? []), sodium);
     return config;
   });
   config = withGradleProperties(config, (config) => {
@@ -960,7 +819,7 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   }]);
   config = withMainApplication(config, (config) => {
     if (config.modResults.language !== "kt") throw new Error("Svelte native requires Expo's Kotlin MainApplication");
-    config.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config.modResults.contents, androidFeatureFlagsFor(options)), onDemandForLibraries(options?.androidOnDemandViewManagers, links.enabled));
+    config.modResults.contents = applyHeadlessApplication(applyFeatureFlags(config.modResults.contents, androidFeatureFlagsFor(options)), options?.androidOnDemandViewManagers);
     return config;
   });
   config = withDangerousMod(config, ["ios", async (config) => {

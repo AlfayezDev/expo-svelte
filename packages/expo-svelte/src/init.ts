@@ -1,5 +1,5 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
-/// <reference path="./fabric/react-native-internals.d.ts" />
+/// <reference path="./runtime/react-native-internals.d.ts" />
 /**
  * Pre-main setup for the React-free Fabric entry, run instead of React Native's `InitializeCore`.
  *
@@ -82,7 +82,7 @@ if (!globals.__fbDisableExceptionsManager) {
         shown = showRuntimeError(e);
         if (!shown) {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
-          shown = (require("./fabric/hmr.ts") as typeof import("./fabric/hmr.ts")).showError(e);
+          shown = (require("./runtime/hmr.ts") as typeof import("./runtime/hmr.ts")).showError(e);
         }
       } catch (inner) { console.error("Expo Svelte could not show the error screen", inner); }
     }

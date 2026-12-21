@@ -1,7 +1,7 @@
 import { registerScopedTable, unregisterScopedTable } from "./classes.js";
-import { type ComputedStyle, type Rect, type Size } from "./fabric/dom-style.js";
-import type { AnimationOptions, Keyframe } from "./fabric/keyframes.js";
-export type { AnimationOptions, Keyframe } from "./fabric/keyframes.js";
+import { type ComputedStyle, type Rect, type Size } from "./runtime/dom-style.js";
+import type { AnimationOptions, Keyframe } from "./runtime/keyframes.js";
+export type { AnimationOptions, Keyframe } from "./runtime/keyframes.js";
 /**
  * The React Native props the host builds from a host node's attributes (`peekProps()`): the host calls this itself, so what it returns is what a node sends to the native view (its `style` is the
  * style of its `class` under its own). For tests and the QA lab, which read a mounted node's resolved props.

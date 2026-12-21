@@ -5,9 +5,9 @@
  * Routes signal bindings to `ScrollDrive`, `KeyboardDrive`, `VisualBatchWriter`, and `EngineAnimator`.
  * Imports nothing from Reanimated or Worklets.
  */
-import { requireOptionalNativeModule } from "./fabric/deps-expo.ts";
+import { requireOptionalNativeModule } from "./runtime/deps-expo.ts";
 import { parseColorArgb } from "./runtime/color-parse.ts";
-import { VisualBatchWriter } from "./fabric/visual-wire.ts";
+import { VisualBatchWriter } from "./runtime/visual-wire.ts";
 import { driveKeyboard } from "./keyboard-drive.ts";
 import { bindScrollDrive, scrollColor, scrollInterpolate, type ScrollDriveBinding } from "./scroll-drive.ts";
 import {
@@ -105,7 +105,7 @@ let nextUiAnimId = 900_000;
 function resolveVisualModule(): NativeVisualModule | null {
   return (
     requireOptionalNativeModule<NativeVisualModule>("SvelteEngine") ??
-    requireOptionalNativeModule<NativeVisualModule>("SvelteVisual")
+    requireOptionalNativeModule<NativeVisualModule>("SvelteDirect")
   );
 }
 

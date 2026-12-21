@@ -1,8 +1,7 @@
 import type { Snippet } from "svelte";
 import type { ScrollViewInstance as NativeScrollView, ScrollViewProps } from "react-native";
 import type { ClassProps } from "../classes.js";
-import type { GestureProps } from "../gestures/types.js";
-type $$ComponentProps = Omit<ScrollViewProps, "children" | "ref"> & GestureProps & ClassProps & {
+type $$ComponentProps = Omit<ScrollViewProps, "children" | "ref"> & ClassProps & {
     children?: Snippet;
     /**
      * When the content lifts with the keyboard. `"always"`: whatever the scroll position. `"whenAtEnd"`: only when the last message is in view (within 20 dp of

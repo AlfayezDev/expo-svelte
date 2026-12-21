@@ -3,9 +3,8 @@
  *
  * Uses Rolldown's native `filter` hooks so plain JS/TS modules stay on the Rust side.
  * Babel runs only for:
- *   - React Native Fabric `codegenNativeComponent` specs (disk-cached),
- *   - Flow-typed React Native internals (disk-cached),
- *   - Modules matching `vendor/react-native-worklets/plugin` triggers (disk-cached), and
+ *   - React Native `codegenNativeComponent` specs (disk-cached),
+ *   - Flow-typed React Native internals (disk-cached), and
  *   - Modules needing Hermes compatibility transforms (async generators or loop block-scoping, disk-cached).
  */
 import { createHash } from "node:crypto";
@@ -23,16 +22,11 @@ import { packageRoot, sourceDirectory } from "../package-root.ts";
 import { isRemoteModule, kitGlobalsImport, kitRoot, transformRemoteModule } from "../remote/transform.ts";
 import { assertCustomRenderer } from "../svelte-build.ts";
 import { svelteCompiler } from "../svelte-compiler.ts";
-import { vendoredRoot } from "../vendored.ts";
 import type { ResolvedNativeOptions } from "./options.ts";
 import {
-  FUNCTION_NODES,
   lowerAsyncGeneratorsOxc,
   needsLoopBlockScoping,
-  parseAstSync,
   stripTypeScriptFast,
-  walkAst,
-  type AstNode,
 } from "./oxc.ts";
 import { rewriteReactNativeImports } from "./rn-imports.ts";
 import { rewriteLucideBarrelImports, tryRasterizeIconComponent } from "./svg-raster.ts";
@@ -40,13 +34,6 @@ import { rewriteLucideBarrelImports, tryRasterizeIconComponent } from "./svg-ras
 export { needsLoopBlockScoping };
 
 const require = createRequire(import.meta.url);
-
-/**
- * Exhaustive pre-filter matching every directive, hook, builder method, config property, and bundle-mode flag
- * handled by `vendor/react-native-worklets/plugin/index.js`.
- */
-export const WORKLET_TRIGGER_RE =
-  /['"]worklet['"]|\b(?:useFrameCallback|useAnimatedStyle|useAnimatedProps|createAnimatedPropAdapter|useDerivedValue|useAnimatedScrollHandler|useAnimatedReaction|withTiming|withSpring|withDecay|withRepeat|runOnUI|executeOnUIRuntimeSync|scheduleOnUI|runOnUISync|runOnUIAsync|runOnRuntime|runOnRuntimeSync|runOnRuntimeAsync|scheduleOnRuntime|runOnRuntimeSyncWithId|runOnRuntimeAsyncWithId|scheduleOnRuntimeWithId|createWorkletRuntime|createShareable|registerCustomSerializable|useHandler|useTapGesture|usePanGesture|usePinchGesture|useRotationGesture|useFlingGesture|useLongPressGesture|useNativeGesture|useManualGesture|useHoverGesture|Gesture|withCallback|progressAnimation|_WORKLETS_BUNDLE_MODE_ENABLED|__workletClass)\b|\.custom\s*\(/;
 
 const FLOW_CODE_RE =
   /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
@@ -68,20 +55,6 @@ export function isFlowFile(id: string, code: string): boolean {
   }
   // Third-party RN/Expo npm packages occasionally omit `@flow` in `.js` files that still contain Flow-only declarations.
   return FLOW_LINE_DECL_RE.test(code);
-}
-
-export function needsWorkletsTransform(code: string): boolean {
-  return WORKLET_TRIGGER_RE.test(code);
-}
-
-let cachedWorkletsPluginPath: string | undefined;
-let cachedWorkletsPluginHash: string | undefined;
-function workletsPluginInfo(): { path: string; hash: string } {
-  if (!cachedWorkletsPluginPath || !cachedWorkletsPluginHash) {
-    cachedWorkletsPluginPath = join(vendoredRoot("react-native-worklets"), "plugin/index.js");
-    cachedWorkletsPluginHash = createHash("sha256").update(readFileSync(cachedWorkletsPluginPath)).digest("hex").slice(0, 16);
-  }
-  return { path: cachedWorkletsPluginPath, hash: cachedWorkletsPluginHash };
 }
 
 function createBabelPluginResolver(projectRoot: string): (name: string) => string | undefined {
@@ -214,69 +187,6 @@ function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): Sour
   return remapping(present.slice().reverse(), () => null) as SourceMapInput;
 }
 
-function hasWorkletDirective(block: AstNode): boolean {
-  // Babel AST stores directives in `block.directives`; ESTree / Oxc stores leading `ExpressionStatement.directive`.
-  if (Array.isArray(block.directives)) {
-    for (const d of block.directives as AstNode[]) {
-      const val = d?.value as AstNode | undefined;
-      if (val && val.value === "worklet") return true;
-    }
-  }
-  if (Array.isArray(block.body)) {
-    for (const stmt of block.body as AstNode[]) {
-      if (stmt?.type !== "ExpressionStatement") break;
-      if (stmt.directive === "worklet") return true;
-      const expr = stmt.expression as AstNode | undefined;
-      if (expr && (expr.type === "Literal" || expr.type === "StringLiteral") && expr.value === "worklet") return true;
-      if (!stmt.directive) break;
-    }
-  }
-  return false;
-}
-
-function assertWorkletsReadNoState(filename: string, code: string, runes: boolean, rawSource = "", appRunes = true): void {
-  if (!/["']worklet["']/.test(code)) return;
-  const parsed = parseAstSync(code, filename.endsWith(".svelte") ? `${filename}.js` : filename, {
-    lang: "js",
-    sourceType: "module",
-  });
-  if (!parsed) return;
-  const state = new Set<string>();
-  let reached = false;
-  walkAst(parsed.program, (node) => {
-    if (!FUNCTION_NODES.has(node.type)) return;
-    const body = node.body as AstNode | undefined;
-    if (!body || body.type !== "BlockStatement" || !hasWorkletDirective(body)) return;
-    walkAst(body, (inner) => {
-      if (inner.type === "MemberExpression") {
-        const obj = inner.object as AstNode | undefined;
-        if (obj && obj.type === "Identifier" && obj.name === "$") reached = true;
-      }
-      if (inner.type === "CallExpression") {
-        const callee = inner.callee as AstNode | undefined;
-        const calleeObj = callee?.type === "MemberExpression" ? (callee.object as AstNode | undefined) : undefined;
-        const firstArg = Array.isArray(inner.arguments) ? (inner.arguments[0] as AstNode | undefined) : undefined;
-        if (calleeObj && calleeObj.type === "Identifier" && calleeObj.name === "$" && firstArg && firstArg.type === "Identifier" && typeof firstArg.name === "string") {
-          state.add(firstArg.name);
-        }
-      }
-    });
-  });
-  if (!reached) return;
-  const names = [...state].map((name) => `\`${name}\``).join(", ");
-  const what = names ? `${names}, which Svelte compiled into reactive state` : "reactive state (Svelte's runtime, `$`)";
-  const advice = runes
-    ? "State in runes mode is `$state`, `$derived` and props: copy the value into a shared value (`createSharedValue`) on the JavaScript side and read that in the worklet."
-    : /runes\s*=\s*\{\s*false\s*\}/.test(rawSource)
-      ? "This component opted out with `runes={false}`: remove it or use `<svelte:options runes />` so a `const` shared value stays a plain constant."
-      : !appRunes
-        ? "The app sets `runes: false`, so Svelte inferred legacy mode for this file: add `<svelte:options runes />` so a `const` shared value stays a plain constant."
-        : "Put the component in runes mode with `<svelte:options runes />`: there a `const` shared value stays a plain constant.";
-  throw new Error(
-    `${filename}: a worklet reads ${what}. A worklet runs on the UI runtime, which has no Svelte, so it cannot read state; on the device it would throw "Tried to synchronously call a Remote Function" when the screen mounts. ${advice}`,
-  );
-}
-
 type SvelteDiagnostic = Error & { code?: string; start?: { line: number; column: number } };
 type Locate = (line: number, column: number) => { line: number; column: number } | undefined;
 
@@ -315,8 +225,6 @@ export type TransformStats = {
   lucideImportRewrites: number;
   rasterizedIcons: number;
   rasterizedIconCacheHits: number;
-  workletFiles: number;
-  workletCacheHits: number;
   asyncGenFiles: number;
   blockScopingFiles: number;
   blockScopingCacheHits: number;
@@ -326,7 +234,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
   const flowCacheDir = join(options.cacheDir, "flow");
   const codegenCacheDir = join(options.cacheDir, "codegen");
   const svelteCacheDir = join(options.cacheDir, "svelte");
-  const workletsCacheDir = join(options.cacheDir, "worklets");
   const hermesCompatCacheDir = join(options.cacheDir, "hermes-compat");
   const stats: TransformStats = {
     flowFiles: 0,
@@ -336,8 +243,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     lucideImportRewrites: 0,
     rasterizedIcons: 0,
     rasterizedIconCacheHits: 0,
-    workletFiles: 0,
-    workletCacheHits: 0,
     asyncGenFiles: 0,
     blockScopingFiles: 0,
     blockScopingCacheHits: 0,
@@ -568,7 +473,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             if (options.dev) console.warn(msg);
           }
           code = compiled.js.code;
-          assertWorkletsReadNoState(id, code, compiled.metadata.runes, rawCode, options.runes);
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
           const composedMap = composeMaps(maps);
           writeDiskCache(svelteCacheDir, svelteKey, {
@@ -615,7 +519,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
             });
           }
           code = compiled.js.code;
-          assertWorkletsReadNoState(id, code, true);
           if (compiled.js.map) maps.push(compiled.js.map as unknown as SourceMapInput);
           const composedMap = composeMaps(maps);
           writeDiskCache(svelteCacheDir, modKey, { code, map: composedMap });
@@ -640,7 +543,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0];
         const normalized = id.replaceAll("\\", "/");
-        if (isLiteOrigin(id) || normalized.includes("/expo-svelte/src/fabric/")) return null;
+        if (isLiteOrigin(id) || normalized.includes("/expo-svelte/src/runtime/") || normalized.includes("/expo-svelte/src/direct/")) return null;
         const rewritten = rewriteReactNativeImports(rawCode, id);
         if (rewritten === null) return null;
         stats.rnImportRewrites++;
@@ -671,58 +574,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
         },
       }
     : null;
-
-  // Selective Reanimated / Worklets Babel pass (runs only on modules matching `WORKLET_TRIGGER_RE`).
-  const workletsPlugin: Plugin = {
-    name: "expo-svelte:transform-worklets",
-    transform: {
-      filter: {
-        id: { exclude: [/^\0/, /\.json$/] },
-        code: { include: WORKLET_TRIGGER_RE },
-      },
-      handler(rawCode, rawId) {
-        const id = rawId.split("?")[0];
-        stats.workletFiles++;
-        const wp = workletsPluginInfo();
-        const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
-        const key = sha256Short("worklets-v2", wp.hash, options.dev ? "dev" : "prod", alreadyStripped, id, rawCode);
-        const hit = readDiskCache(workletsCacheDir, key, options.resetCache);
-        if (hit) {
-          stats.workletCacheHits++;
-          markStripped(id, hit.code);
-          return { code: hit.code, map: hit.map as never };
-        }
-
-        const maps: (SourceMapInput | null | undefined)[] = [];
-        const tsStep = stripTsIfNeeded(id, rawCode);
-        if (tsStep.map) maps.push(tsStep.map);
-        const code = tsStep.code;
-
-        const prevNodeEnv = process.env.NODE_ENV;
-        process.env.NODE_ENV = options.dev ? "development" : "production";
-        try {
-          const result = runBabelTransform(options.root, code, {
-            filename: id,
-            babelrc: false,
-            configFile: false,
-            sourceMaps: true,
-            parserOpts: { plugins: ["jsx", "typescript"] },
-            plugins: [[wp.path, { disableInlineStylesWarning: true }]],
-          });
-          if (result?.code == null) throw new Error(`expo-svelte: Worklets Babel transform returned null output for ${id}`);
-          maps.push((result.map as SourceMapInput | null) ?? null);
-          const composed = composeMaps(maps);
-          const entry: CachedTransform = { code: result.code, map: composed };
-          writeDiskCache(workletsCacheDir, key, entry);
-          markStripped(id, entry.code);
-          return { code: entry.code, map: entry.map as never };
-        } finally {
-          if (prevNodeEnv === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
-          else process.env.NODE_ENV = prevNodeEnv;
-        }
-      },
-    },
-  };
 
   // Selective Hermes compatibility pass:
   // - ES2018 async generators (`async function*` / `for await`), which `hermesc` rejects.
@@ -803,15 +654,12 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): { 
     },
   };
 
-  // Under slim Direct-only Android builds (`fabric: false`), skip the Reanimated/Worklets Babel pass completely.
-  const enableWorklets = options.fabric !== false || options.platform !== "android";
   const plugins: Plugin[] = [
     ...(codegenPlugin ? [codegenPlugin] : []),
     flowPlugin,
     sveltePlugin,
     rnImportsPlugin,
     ...(lucideBarrelPlugin ? [lucideBarrelPlugin] : []),
-    ...(enableWorklets ? [workletsPlugin] : []),
     hermesCompatPlugin,
   ];
   return { plugins, stats };

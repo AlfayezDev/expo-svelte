@@ -1,7 +1,7 @@
 import type { Snippet } from "svelte";
 import type { ViewProps } from "react-native";
 import type { ClassProps } from "../classes.js";
-import type { HostHandle } from "../fabric/host.js";
+import type { HostHandle } from "../runtime/host.js";
 type $$ComponentProps = Omit<ViewProps, "children"> & ClassProps & {
     children?: Snippet;
     /** Extra translation (dp) added to the keyboard's, `closed` while the keyboard is closed and `opened` while it is open, in between in proportion. */

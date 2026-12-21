@@ -1,43 +1,27 @@
 /**
- * Native module resolution policy for `vite-native/resolve.ts`: redirects, stubs, vendored rewrites,
+ * Native module resolution policy for `vite-native/resolve.ts`: redirects, stubs,
  * renderer shims, and server-only guards kept in one pure module.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { extname, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { extname } from "node:path";
 import { sourceFile } from "./package-root.ts";
-import { vendoredFileAs, vendoredImport, vendoredRoot } from "./vendored.ts";
 
 export type NativePlatform = "ios" | "android";
 
 /**
- * Packages whose `react-native` import gets the lite shim (`fabric/react-native-lite.ts`): they only read
+ * Packages whose `react-native` import gets the lite shim (`runtime/react-native-lite.ts`): they only read
  * non-visual APIs (`TurboModuleRegistry`, `Platform`, ...) and never need React Native's full index.
  */
 export const LITE_ORIGINS =
-  /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:hermes-intl|expo|expo-modules-core|expo-file-system|react-native-reanimated|react-native-worklets|react-native-is-edge-to-edge|expo-secure-store|expo-image-picker|expo-localization|expo-crypto|expo-constants|expo-font|expo-asset|expo-splash-screen|expo-status-bar|expo-system-ui|expo-keep-awake|expo-application|react-native-nitro-modules|react-native-mmkv|react-native-quick-crypto|react-native-quick-base64|react-native-svg)[\\/]/;
+  /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:hermes-intl|expo|expo-modules-core|expo-file-system|expo-secure-store|expo-image-picker|expo-localization|expo-crypto|expo-constants|expo-font|expo-asset|expo-splash-screen|expo-status-bar|expo-system-ui|expo-keep-awake|expo-application|react-native-nitro-modules|react-native-mmkv|react-native-quick-crypto|react-native-quick-base64)[\\/]/;
 
-/** Specifiers for Node's `crypto` redirected onto vendored `react-native-quick-crypto`. */
+/** Specifiers for Node's `crypto` redirected onto `react-native-quick-crypto`. */
 export const NODE_CRYPTO: ReadonlySet<string> = new Set(["crypto", "node:crypto"]);
 export const QUICK_CRYPTO = "react-native-quick-crypto";
 
-const NODE_MODULES_SEGMENT = "/node_modules/";
-
-/**
- * A vendored package reached through `node_modules` instead of `vendor/`, e.g. via a dependency's `"react-native"` browser-field alias
- * (`@craftzdog/react-native-buffer` mapping `"base64-js"` to `"react-native-quick-base64"`).
- */
-export function vendoredFromNodeModules(filePath: string): ReturnType<typeof vendoredImport> {
-  const normalized = filePath.replaceAll("\\", "/");
-  const idx = normalized.lastIndexOf(NODE_MODULES_SEGMENT);
-  if (idx === -1) return undefined;
-  return vendoredImport(normalized.slice(idx + NODE_MODULES_SEGMENT.length));
-}
-
-/** Whether a file is one `react-native` is shimmed for (`LITE_ORIGINS`), including vendored packages. */
+/** Whether a file is one `react-native` is shimmed for (`LITE_ORIGINS`). */
 export function isLiteOrigin(path: string): boolean {
-  if (LITE_ORIGINS.test(path)) return true;
-  const vendored = vendoredFileAs(path);
-  return vendored !== undefined && LITE_ORIGINS.test(`/node_modules/${vendored}`);
+  return LITE_ORIGINS.test(path);
 }
 
 export const INITIALIZE_CORE = /react-native[\\/]Libraries[\\/]Core[\\/]InitializeCore\.js$/;
@@ -46,21 +30,19 @@ export const INITIALIZE_CORE = /react-native[\\/]Libraries[\\/]Core[\\/]Initiali
  * React Native modules that reach the React renderer (118 KB + React + public-instance classes), keyed by file suffix.
  */
 export const RENDERER_STUBS: Record<string, string> = {
-  "react-native/Libraries/ReactNative/RendererProxy.js": "./fabric/renderer-stub.ts",
-  "react-native/Libraries/Renderer/shims/ReactFabric.js": "./fabric/react-fabric-stub.ts",
-  "react-native/Libraries/Renderer/shims/createReactNativeComponentClass.js": "./fabric/component-class-stub.ts",
+  "react-native/Libraries/ReactNative/RendererProxy.js": "./runtime/renderer-stub.ts",
+  "react-native/Libraries/Renderer/shims/ReactFabric.js": "./runtime/react-fabric-stub.ts",
+  "react-native/Libraries/Renderer/shims/createReactNativeComponentClass.js": "./runtime/component-class-stub.ts",
   "react-native/Libraries/ReactNative/AppRegistry.js": "./runtime/app-registry.ts",
   "react-native/Libraries/ReactNative/AppRegistryImpl.js": "./runtime/app-registry.ts",
-  "react-native/Libraries/Image/NativeImageLoaderAndroid.js": "./fabric/image-loader-stub.ts",
-  "react-native/src/private/specs_DEPRECATED/modules/NativeImageLoaderAndroid.js": "./fabric/image-loader-stub.ts",
+  "react-native/Libraries/Image/NativeImageLoaderAndroid.js": "./runtime/image-loader-stub.ts",
+  "react-native/src/private/specs_DEPRECATED/modules/NativeImageLoaderAndroid.js": "./runtime/image-loader-stub.ts",
 };
 
 /**
  * Library files that import the whole `react-native` barrel for one helper, rewritten to lean deep-path helpers.
  */
-export const LEAN_IMPORTS: Record<string, string> = {
-  "expo-video/build/resolveAssetSource.js": "./fabric/expo-video-asset-source.ts",
-};
+export const LEAN_IMPORTS: Record<string, string> = {};
 
 /** Whether [moduleName] is [name] or a path inside it. */
 export const isInPackage = (moduleName: string, name: string): boolean => moduleName === name || moduleName.startsWith(`${name}/`);
@@ -164,21 +146,4 @@ export function splitCompoundExt(filePath: string): { stem: string; ext: string 
   if (match) return { stem: filePath.slice(0, match.index), ext: match[0] };
   const ext = extname(filePath);
   return { stem: ext ? filePath.slice(0, -ext.length) : filePath, ext };
-}
-
-/** Checks whether a resolved node_modules file belongs to a vendored package and returns its vendor path (or root when entry differs). */
-export function redirectVendoredNodeModule(filePath: string): {
-  name: string;
-  exactFile?: string;
-  rootDir: string;
-} | undefined {
-  const redirected = vendoredFromNodeModules(filePath);
-  if (redirected === undefined) return undefined;
-  const rootDir = vendoredRoot(redirected.vendored.name);
-  const candidate = join(rootDir, redirected.subpath);
-  return {
-    name: redirected.vendored.name,
-    exactFile: existsSync(candidate) ? candidate : undefined,
-    rootDir,
-  };
 }
