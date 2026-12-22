@@ -121,27 +121,28 @@ export function encodeCommonAndKindProps(
   const rawState = attrs.accessibilityState && typeof attrs.accessibilityState === "object"
     ? (attrs.accessibilityState as Record<string, unknown>)
     : null;
-  const ariaDisabled = attrs["aria-disabled"] ?? rawState?.disabled ?? (attrs.disabled === true ? true : undefined);
+  const ariaDisabled = attrs["aria-disabled"] ?? rawState?.disabled ?? (typeof attrs.disabled === "boolean" ? attrs.disabled : undefined);
   const ariaSelected = attrs["aria-selected"] ?? rawState?.selected;
   const ariaBusy = attrs["aria-busy"] ?? rawState?.busy;
   const ariaChecked = attrs["aria-checked"] ?? rawState?.checked;
   const ariaExpanded = attrs["aria-expanded"] ?? rawState?.expanded;
-  if (
+  const hasExplicitState =
     ariaDisabled !== undefined ||
     ariaSelected !== undefined ||
     ariaBusy !== undefined ||
     ariaChecked !== undefined ||
-    ariaExpanded !== undefined
-  ) {
-    let stateBits = 0;
-    if (ariaDisabled === true) stateBits |= 1;
-    if (ariaSelected === true) stateBits |= 2;
-    if (ariaBusy === true) stateBits |= 4;
-    if (ariaChecked === false) stateBits |= 1 << 3;
-    else if (ariaChecked === true) stateBits |= 2 << 3;
-    else if (ariaChecked === "mixed") stateBits |= 3 << 3;
-    if (ariaExpanded === false) stateBits |= 1 << 5;
-    else if (ariaExpanded === true) stateBits |= 2 << 5;
+    ariaExpanded !== undefined;
+  let stateBits = 0;
+  if (ariaDisabled === true) stateBits |= 1;
+  if (ariaSelected === true) stateBits |= 2;
+  if (ariaBusy === true) stateBits |= 4;
+  if (ariaChecked === false) stateBits |= 1 << 3;
+  else if (ariaChecked === true) stateBits |= 2 << 3;
+  else if (ariaChecked === "mixed") stateBits |= 3 << 3;
+  if (ariaExpanded === false) stateBits |= 1 << 5;
+  else if (ariaExpanded === true) stateBits |= 2 << 5;
+  if (stateBits !== rec.prevA11yState || (!rec.committedOnCore && hasExplicitState)) {
+    rec.prevA11yState = stateBits;
     w.beginSetProp(tag, StylePropId.A11yState);
     w.putInt(stateBits);
   }

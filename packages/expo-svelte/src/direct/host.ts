@@ -1246,6 +1246,7 @@ export class DirectHost {
         atomId: null,
         prevStyle: null,
         prevViewFlags: 0,
+        prevA11yState: 0,
         prevA11yMode: 0,
         prevAuxMask: 0,
         prevChildTags: [],

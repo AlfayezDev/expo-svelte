@@ -82,6 +82,7 @@ export interface NodeRecord {
   atomId: number | null;
   prevStyle: StyleObject | null;
   prevViewFlags: number;
+  prevA11yState: number;
   prevA11yMode: number;
   prevAuxMask: number;
   prevChildTags: number[];
