@@ -515,6 +515,7 @@ struct NodeProps {
   static constexpr uint8_t kFlagHasExplicitHeight = 1u << 3;
   static constexpr uint8_t kFlagPropsTouched = 1u << 4;
   static constexpr uint8_t kFlagHasListItem = 1u << 5;
+  static constexpr uint8_t kFlagAccessibleFalse = 1u << 6;
 
   int32_t backgroundColor = 0;
   float opacity = 1.f;
@@ -546,7 +547,19 @@ struct NodeProps {
   bool clipsToBounds() const noexcept { return (flags & kFlagClipsToBounds) != 0u; }
   void setClipsToBounds(bool v) noexcept { flags = v ? (flags | kFlagClipsToBounds) : (flags & ~kFlagClipsToBounds); }
   bool accessible() const noexcept { return (flags & kFlagAccessible) != 0u; }
-  void setAccessible(bool v) noexcept { flags = v ? (flags | kFlagAccessible) : (flags & ~kFlagAccessible); }
+  void setAccessible(bool v) noexcept {
+    flags = v ? ((flags | kFlagAccessible) & ~kFlagAccessibleFalse) : (flags & ~kFlagAccessible);
+  }
+  uint8_t accessibleMode() const noexcept {
+    if ((flags & kFlagAccessible) != 0u) return 1u;
+    if ((flags & kFlagAccessibleFalse) != 0u) return 2u;
+    return 0u;
+  }
+  void setAccessibleMode(uint8_t mode) noexcept {
+    flags &= static_cast<uint8_t>(~(kFlagAccessible | kFlagAccessibleFalse));
+    if (mode == 1u) flags |= kFlagAccessible;
+    else if (mode == 2u) flags |= kFlagAccessibleFalse;
+  }
   bool hasExplicitWidth() const noexcept { return (flags & kFlagHasExplicitWidth) != 0u; }
   void setHasExplicitWidth(bool v) noexcept { flags = v ? (flags | kFlagHasExplicitWidth) : (flags & ~kFlagHasExplicitWidth); }
   bool hasExplicitHeight() const noexcept { return (flags & kFlagHasExplicitHeight) != 0u; }

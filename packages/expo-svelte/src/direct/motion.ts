@@ -27,6 +27,8 @@ export const MOTION_CMD_SET_NODE_OWNER = 15;
 export const MOTION_CMD_KEYFRAME_TRACK = 16;
 export const MOTION_CMD_CANCEL_TRACK = 17;
 export const MOTION_CMD_ARM_FLIP = 18;
+export const MOTION_CMD_UNBIND_KEYBOARD = 19;
+export const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
 
 export const MOTION_ANIM_TIMING = 1;
 export const MOTION_ANIM_SPRING = 2;
@@ -328,11 +330,8 @@ export function resolveMotionTag(ref: MotionTargetRef): number {
  * Returns a cancellation function that suppresses deferred execution if disposed before commit.
  */
 export function whenMotionTagReady(ref: MotionTargetRef, fn: (tag: number) => void): () => void {
-  const tag = resolveMotionTag(ref);
-  if (tag > 0) {
-    fn(tag);
-    return () => {};
-  }
+  // Prefer `onTagReady` first: it executes synchronously when `committedOnCore` is already true,
+  // and defers until right after `submitBatch` (`OP_CREATE`) when called from an early `ref` callback.
   if (ref && typeof ref === "object") {
     if (typeof ref.onTagReady === "function") {
       return ref.onTagReady(fn);
@@ -343,6 +342,10 @@ export function whenMotionTagReady(ref: MotionTargetRef, fn: (tag: number) => vo
         return h.onTagReady(fn);
       }
     }
+  }
+  const tag = resolveMotionTag(ref);
+  if (tag > 0) {
+    fn(tag);
   }
   return () => {};
 }
@@ -397,6 +400,7 @@ export function createMotionValue(initial: number): MotionValue {
   const id = hasNativeMotion() ? allocNodeId() : 0;
   let cur = Number.isFinite(initial) ? initial : 0;
   let activeSeq = 0;
+  let cancelledSeq = 0;
   let disposed = false;
 
   if (id > 0) {
@@ -408,7 +412,10 @@ export function createMotionValue(initial: number): MotionValue {
         if (Number.isFinite(v)) cur = v;
       },
       syncFromFinish(seq: number, v: number) {
-        if (seq === activeSeq && Number.isFinite(v)) cur = v;
+        if ((seq === activeSeq || (cancelledSeq !== 0 && seq === cancelledSeq)) && Number.isFinite(v)) {
+          cur = v;
+          if (seq === cancelledSeq) cancelledSeq = 0;
+        }
       },
     });
   }
@@ -554,6 +561,7 @@ export function createMotionValue(initial: number): MotionValue {
     },
     cancel() {
       if (disposed || id <= 0) return;
+      cancelledSeq = activeSeq;
       activeSeq = nextSeq++;
       finishCallbacks.delete(id);
       pendingInts.push(MOTION_CMD_CANCEL, id);
@@ -872,15 +880,13 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
       if (disposed) return;
       disposed = true;
       cancelReady();
+      const unbindCmd = restoreBase ? MOTION_CMD_UNBIND_PROP_RESTORE : MOTION_CMD_UNBIND_PROP;
       for (let i = 0; i < boundIds.length; i++) {
         const bid = boundIds[i]!;
-        pendingInts.push(MOTION_CMD_UNBIND_PROP, bid);
+        pendingInts.push(unbindCmd, bid);
         releaseBindingId(bid);
       }
-      if (restoreBase && boundTag > 0) {
-        pendingInts.push(MOTION_CMD_UNBIND_TAG, boundTag);
-      }
-      if (boundIds.length > 0 || (restoreBase && boundTag > 0)) scheduleFlush();
+      if (boundIds.length > 0) scheduleFlush();
     },
   };
 }
@@ -909,9 +915,13 @@ export function motionBindKeyboard(options: { readonly height?: MotionValue; rea
   const hId = options.height?.id ?? 0;
   const pId = options.progress?.id ?? 0;
   if (hId <= 0 && pId <= 0) return () => {};
+  let disposed = false;
   pendingInts.push(MOTION_CMD_BIND_KEYBOARD, hId, pId);
   scheduleFlush();
   return () => {
-    // Links are automatically removed when their MotionValues are disposed.
+    if (disposed) return;
+    disposed = true;
+    pendingInts.push(MOTION_CMD_UNBIND_KEYBOARD, hId, pId);
+    scheduleFlush();
   };
 }

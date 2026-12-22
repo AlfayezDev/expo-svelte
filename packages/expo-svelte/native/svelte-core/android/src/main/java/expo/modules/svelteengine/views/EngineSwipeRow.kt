@@ -174,6 +174,11 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
 
   override fun onViewRemoved(child: View) {
     super.onViewRemoved(child)
+    (child as? EngineNode)?.node?.let { st ->
+      st.swipeOverridesTransform = false
+      st.swipeOverridesAlpha = false
+      st.swipeOverridesVisibility = false
+    }
     syncRoles()
   }
 
@@ -191,7 +196,13 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
     var badge: View? = null
     for (i in 0 until childCount) {
       val c = getChildAt(i)
-      val role = (c as? EngineNode)?.node?.swipeRole ?: SwipeRowCoreJni.ROLE_CONTENT
+      val st = (c as? EngineNode)?.node
+      st?.let {
+        it.swipeOverridesTransform = false
+        it.swipeOverridesAlpha = false
+        it.swipeOverridesVisibility = false
+      }
+      val role = st?.swipeRole ?: SwipeRowCoreJni.ROLE_CONTENT
       when (role) {
         SwipeRowCoreJni.ROLE_LEFT_TRAY -> leftTray = c
         SwipeRowCoreJni.ROLE_RIGHT_TRAY -> rightTray = c
@@ -207,9 +218,14 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
 
   private fun applyVisuals() {
     val content = contentView
-    if (content != null && content.translationX != offsetPx) {
-      content.translationX = offsetPx
-      (content as? EngineNode)?.node?.transformed = offsetPx != 0f
+    if (content != null) {
+      val st = (content as? EngineNode)?.node
+      val active = offsetPx != 0f
+      if (st != null) st.swipeOverridesTransform = active
+      if (content.translationX != offsetPx) {
+        content.translationX = offsetPx
+        if (st != null) st.transformed = active || st.baseTx != 0f || st.baseTy != 0f || st.baseSx != 1f || st.baseSy != 1f || st.baseRot != 0f || st.drivenY != 0f
+      }
     }
 
     if (mode == SwipeRowCoreJni.MODE_PULL) {
@@ -230,17 +246,29 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
         val nudgePx = badgeFloats[2]
         val rotationDeg = badgeFloats[3]
         val wantVis = if (opacity > 0.01f) View.VISIBLE else View.INVISIBLE
+        val bst = (badge as? EngineNode)?.node
+        if (bst != null) {
+          bst.swipeOverridesVisibility = true
+          bst.swipeOverridesAlpha = true
+          bst.swipeOverridesTransform = true
+          expo.modules.svelteengine.Props.applyPivot(badge, bst)
+          bst.transformed = scale != 1f || nudgePx != 0f || rotationDeg != 0f
+        }
         if (badge.visibility != wantVis) badge.visibility = wantVis
         badge.alpha = opacity
         badge.scaleX = scale
         badge.scaleY = scale
         badge.translationX = nudgePx
         badge.rotation = rotationDeg
-        (badge as? EngineNode)?.node?.transformed =
-          scale != 1f || nudgePx != 0f || rotationDeg != 0f
       }
-      leftTrayView?.let { if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE }
-      rightTrayView?.let { if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE }
+      leftTrayView?.let {
+        (it as? EngineNode)?.node?.swipeOverridesVisibility = true
+        if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE
+      }
+      rightTrayView?.let {
+        (it as? EngineNode)?.node?.swipeOverridesVisibility = true
+        if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE
+      }
       return
     }
 
@@ -248,12 +276,20 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
     leftTrayView?.let { tray ->
       val a = if (offsetPx > 0.5f) SwipeRowCoreJni.trayAlpha(offsetPx, leftWidthPx) else 0f
       val want = if (a > 0.01f) View.VISIBLE else View.INVISIBLE
+      (tray as? EngineNode)?.node?.let {
+        it.swipeOverridesVisibility = true
+        it.swipeOverridesAlpha = true
+      }
       if (tray.visibility != want) tray.visibility = want
       if (tray.alpha != a) tray.alpha = a
     }
     rightTrayView?.let { tray ->
       val a = if (offsetPx < -0.5f) SwipeRowCoreJni.trayAlpha(-offsetPx, rightWidthPx) else 0f
       val want = if (a > 0.01f) View.VISIBLE else View.INVISIBLE
+      (tray as? EngineNode)?.node?.let {
+        it.swipeOverridesVisibility = true
+        it.swipeOverridesAlpha = true
+      }
       if (tray.visibility != want) tray.visibility = want
       if (tray.alpha != a) tray.alpha = a
     }

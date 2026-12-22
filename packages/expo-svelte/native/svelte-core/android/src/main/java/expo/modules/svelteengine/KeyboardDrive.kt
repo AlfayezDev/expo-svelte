@@ -60,6 +60,15 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     watched = null
   }
 
+  /** Drops any pending or active keyboard-follower registrations when a view is deleted. */
+  fun viewDeleted(tag: Int) {
+    early.remove(tag)
+    stickies.remove(tag)
+    lifts.remove(tag)
+    awares.remove(tag)
+    reports.forget(tag)
+  }
+
   /**
    * The commands of `SvelteEngine.keyboardDrive(tag, name, args)`; lengths in dp. JavaScript registers a view when its component has been mounted, which is before the
    * commit that creates the view has reached the main thread: a command for a tag with no view waits, the last of each name, for [viewCreated].

@@ -42,7 +42,7 @@ object GestureRules {
    */
   fun viewId(tag: Int): Int {
     if (tag <= 0) return NO_ID
-    if ((tag and 0xE0000000.toInt()) == 0x40000000) return (tag and 0x1FFFF) + 1
+    if ((tag and 0xE0000000.toInt()) == 0x40000000) return ((tag ushr 1) and 0xFFFF) + 1
     return tag
   }
 

@@ -127,7 +127,8 @@ inline int32_t evalGesturePanDrivePacked(
         startTxVal, effDx, s.driveTxMode, s.txScale, s.txMin, s.txMax, s.rubberLinearEndDp, s.rubberFactor);
     outFloats[0] = v;
     bits |= kGesturePanBitTx;
-    armInput = v;
+    const float mag = std::fabs(v);
+    if (mag > armInput) armInput = mag;
   }
   if (s.driveTyId > 0) {
     const float effDy = (s.driveTyMode == gesture::kDriveAddStart) ? (dyDp - startDyDp) : dyDp;
@@ -135,7 +136,8 @@ inline int32_t evalGesturePanDrivePacked(
         startTyVal, effDy, s.driveTyMode, s.tyScale, s.tyMin, s.tyMax, s.rubberLinearEndDp, s.rubberFactor);
     outFloats[1] = v;
     bits |= kGesturePanBitTy;
-    armInput = v;
+    const float mag = std::fabs(v);
+    if (mag > armInput) armInput = mag;
   }
   if (s.armThreshold > 0.f) {
     const int32_t nextArmed = gesture::updateArmHysteresis(armInput, prevArmed, s.armThreshold, s.disarmThreshold);

@@ -643,6 +643,7 @@ function emitBorderRadius(sink: PropSink, edge: number, val: unknown): boolean {
 }
 
 function emitEdgeColor(sink: PropSink, edge: number, val: unknown, currentColorArgb: number): boolean {
+  if (val === undefined || val === null) return false;
   sink.emitSet(StylePropId.BorderColorEdge);
   sink.putInt(edge);
   sink.putInt(val === "currentColor" ? currentColorArgb : typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
@@ -1057,6 +1058,23 @@ const scratchPropSink: PropSink = {
   putFloat(v) { scratchSinkWriter!.putFloat(v); },
 };
 
+function isDefinedStyleVal(v: unknown): boolean {
+  return v !== undefined && v !== null;
+}
+
+/** True if `style` references CSS `currentColor` on any visual prop so theme/color inheritance triggers a refresh. */
+export function styleUsesCurrentColor(style: StyleObject): boolean {
+  for (const key in style) {
+    if (!Object.hasOwn(style, key)) continue;
+    const v = style[key];
+    if (v === "currentColor") return true;
+    if (typeof v === "string" && (key === "boxShadow" || key === "backgroundImage" || key === "filter") && v.includes("currentColor")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function encodeStyleDiff(
   w: CommandWriter,
   tag: number,
@@ -1066,6 +1084,7 @@ export function encodeStyleDiff(
   nextAtomId: number | null,
   pool?: DirectStyleAtomPool,
   currentColorArgb = 0xff000000 | 0,
+  currentColorChanged = false,
 ): void {
   const atomApplied = nextAtomId !== null && nextAtomId !== prevAtomId;
   const atomKeys = atomApplied && pool ? pool.getAtom(nextAtomId!)?.propKeys : undefined;
@@ -1073,29 +1092,35 @@ export function encodeStyleDiff(
     w.applyAtom(tag, nextAtomId!);
   }
 
-  // Unset keys removed since previous commit (distinct from setting 0).
+  // Unset keys removed OR explicitly transitioned to `undefined`/`null` on single-object fast-path styles.
   // Coupled pairs (`opacity`/`visibility` -> Opacity, `zIndex`/`elevation` -> Elevation) share one
-  // wire prop ID: if a removed key's sibling remains in `nextStyle` (or the applied atom), skip
-  // unsetting and force-re-emit the surviving sibling so it isn't clobbered.
+  // wire prop ID: if a removed key's sibling still holds a defined value in `nextStyle` (or the applied atom),
+  // skip unsetting and force-re-emit the surviving sibling so it isn't clobbered.
   let forceEmitOpacity = false;
   let forceEmitElevation = false;
   if (prevStyle) {
     for (const key in prevStyle) {
       if (!Object.hasOwn(prevStyle, key)) continue;
-      if (!Object.hasOwn(nextStyle, key) && !atomKeys?.has(key)) {
-        if (key === "visibility" && (Object.hasOwn(nextStyle, "opacity") || atomKeys?.has("opacity"))) {
+      if (!isDefinedStyleVal(prevStyle[key])) continue;
+      const hasNext = Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key]);
+      if (!hasNext && !atomKeys?.has(key)) {
+        const hasNextOpacity = (Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || Boolean(atomKeys?.has("opacity"));
+        const hasNextVisibility = (Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || Boolean(atomKeys?.has("visibility"));
+        const hasNextZIndex = (Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || Boolean(atomKeys?.has("zIndex"));
+        const hasNextElevation = (Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || Boolean(atomKeys?.has("elevation"));
+        if (key === "visibility" && hasNextOpacity) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "opacity" && (Object.hasOwn(nextStyle, "visibility") || atomKeys?.has("visibility"))) {
+        if (key === "opacity" && hasNextVisibility) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "zIndex" && (Object.hasOwn(nextStyle, "elevation") || atomKeys?.has("elevation"))) {
+        if (key === "zIndex" && hasNextElevation) {
           forceEmitElevation = true;
           continue;
         }
-        if (key === "elevation" && (Object.hasOwn(nextStyle, "zIndex") || atomKeys?.has("zIndex"))) {
+        if (key === "elevation" && hasNextZIndex) {
           forceEmitElevation = true;
           continue;
         }
@@ -1111,9 +1136,13 @@ export function encodeStyleDiff(
     for (const key in nextStyle) {
       if (!Object.hasOwn(nextStyle, key)) continue;
       const nextVal = nextStyle[key];
+      if (!isDefinedStyleVal(nextVal)) continue;
       const forceSibling =
         (forceEmitOpacity && (key === "opacity" || key === "visibility")) ||
-        (forceEmitElevation && (key === "zIndex" || key === "elevation"));
+        (forceEmitElevation && (key === "zIndex" || key === "elevation")) ||
+        (currentColorChanged &&
+          (nextVal === "currentColor" ||
+            (typeof nextVal === "string" && (key === "boxShadow" || key === "backgroundImage" || key === "filter") && nextVal.includes("currentColor"))));
       // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
       if (!forceSibling && atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
         continue;

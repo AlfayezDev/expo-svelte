@@ -85,6 +85,9 @@ export interface NodeRecord {
   prevA11yState: number;
   prevA11yMode: number;
   prevAuxMask: number;
+  prevClearMask: number;
+  prevCurrentColor: number;
+  usesCurrentColorStyle: boolean;
   prevChildTags: number[];
   prevChildRecords: NodeRecord[];
   lastBaseInherited: TextInheritedStyle | null;

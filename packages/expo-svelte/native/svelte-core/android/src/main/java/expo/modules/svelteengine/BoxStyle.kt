@@ -225,7 +225,6 @@ internal object BoxStyle {
   fun setEngineBorderColor(box: BoxDrawable, st: NodeState, color: Int) {
     st.borderColor = color
     st.engineColors.fill(color)
-    st.style?.let { StyleRules.setBorderColor(it, color) }
     box.setBorderColor(color)
   }
 
@@ -259,7 +258,6 @@ internal object BoxStyle {
   fun setBorderColor(view: View, st: NodeState, color: Int) {
     st.borderColor = color
     st.boxColors.fill(color)
-    st.style?.let { StyleRules.setBorderColor(it, color) }
     writeColors(view, st.boxRtl, st.boxColors)
   }
 

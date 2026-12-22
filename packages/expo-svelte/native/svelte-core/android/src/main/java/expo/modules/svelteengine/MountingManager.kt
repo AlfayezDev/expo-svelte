@@ -518,7 +518,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               root.forgetPress(view)
               motion.viewDeleted(tag)
               gestureHost.viewDeleted(tag)
-              (view as? EngineNode)?.node?.reanimated = null
+              keyboard.viewDeleted(tag)
+              (view as? EngineNode)?.node?.let { st ->
+                st.reanimated?.restore(view, st)
+                st.reanimated = null
+              }
               viewsDeleted++
               // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
               if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
@@ -610,9 +614,17 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val v = getView(tag)
             if (v is EngineText && kind == KIND_TEXT) {
               v.spec = Props.textSpecFrom(p)
+              v.node.reanimated?.let { rs ->
+                val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+                if (tm != 0) rs.applyMask(v, v.node, tm)
+              }
               markDirty(v)
             } else if (v is EngineInput && kind == KIND_INPUT) {
               v.applyState(p.views)
+              v.node.reanimated?.let { rs ->
+                val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+                if (tm != 0) rs.applyMask(v, v.node, tm)
+              }
             }
             update++
           }
@@ -823,6 +835,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       is EngineSwipeRow -> view.apply(p.views)
       is EngineBlur -> view.apply(p.views)
     }
+    if (view is EngineText || view is EngineInput) {
+      node.reanimated?.let { rs ->
+        val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+        if (tm != 0) rs.applyMask(view, node, tm)
+      }
+    }
     if (p.views.touched || node.listItemIndex != -1 || node.listRole != 0 || node.listItemKey != null || node.swipeRole != 0) {
       val prevIdx = node.listItemIndex
       val prevRole = node.listRole
@@ -887,7 +905,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       // The `hd` flag hides the band as well as Yoga's `display: none`.
       view.displayNone = vis == View.GONE
       view.updateVisibility()
-    } else if (view.visibility != vis) view.visibility = vis
+    } else if (!node.swipeOverridesVisibility && view.visibility != vis) view.visibility = vis
     if (view is EngineText && (padChanged || view.builtWidth != (node.w - pl - pr).toInt() || view.heightMatters && view.builtHeight != (node.h - pt - pb).toInt())) markDirty(view)
     if (view is EngineInput) view.syncPadding()
     // A view of a detached subtree (a screen attached at the end of the batch, see flushScreens) is measured and laid

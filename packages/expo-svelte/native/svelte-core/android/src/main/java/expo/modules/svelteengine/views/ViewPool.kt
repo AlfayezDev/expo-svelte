@@ -128,6 +128,12 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
       view.scaleY = 1f
       view.rotation = 0f
     }
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+      view.resetPivot()
+    } else {
+      view.pivotX = 0f
+      view.pivotY = 0f
+    }
     if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
     if (view.elevation != 0f) view.elevation = 0f
     if (view is EngineView && view.offscreenAlpha) view.offscreenAlpha = false

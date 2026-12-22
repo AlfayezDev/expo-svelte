@@ -61,6 +61,7 @@ import {
   DirectStyleAtomPool,
   encodeStyleDiff,
   flattenStyle,
+  styleUsesCurrentColor,
   type StyleObject,
 } from "./style-atoms.ts";
 import {
@@ -1249,6 +1250,9 @@ export class DirectHost {
         prevA11yState: 0,
         prevA11yMode: 0,
         prevAuxMask: 0,
+        prevClearMask: 0,
+        prevCurrentColor: 0,
+        usesCurrentColorStyle: false,
         prevChildTags: [],
         prevChildRecords: [],
         lastBaseInherited: null,
@@ -1528,15 +1532,18 @@ export class DirectHost {
 
     // Emit style & view-kind props when dirty or newly created.
     const propsWereDirty = rec.propsDirty;
+    const currentColorChanged = rec.committedOnCore && rec.usesCurrentColorStyle && rec.prevCurrentColor !== nextInherited.color;
     if (
       propsWereDirty ||
       !rec.committedOnCore ||
+      currentColorChanged ||
       (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon))
     ) {
       const skipSingleLineEcho =
         rec.kind === Kind.Input &&
         rec.committedOnCore &&
         !inheritedChanged &&
+        !currentColorChanged &&
         attrs.multiline !== true &&
         rec.inputLastText !== undefined &&
         attrs.value === rec.inputLastText &&
@@ -1544,9 +1551,21 @@ export class DirectHost {
         sameStyleShallow(rec.prevStyle, style) &&
         sameShallowExceptKey(rec.prevInputAttrs, attrs, "value");
       if (!skipSingleLineEcho) {
-        encodeStyleDiff(this.writer, rec.tag, rec.prevStyle, style, rec.atomId, atomId, this.atomPool, nextInherited.color);
+        encodeStyleDiff(
+          this.writer,
+          rec.tag,
+          rec.prevStyle,
+          style,
+          rec.atomId,
+          atomId,
+          this.atomPool,
+          nextInherited.color,
+          currentColorChanged,
+        );
         rec.atomId = atomId;
         rec.prevStyle = style;
+        rec.prevCurrentColor = nextInherited.color;
+        rec.usesCurrentColorStyle = styleUsesCurrentColor(style);
         encodeCommonAndKindProps(this.writer, this.ctx, rec, attrs, style, nextInherited, navSpec);
         if (rec.kind === Kind.Input) {
           rec.prevInputAttrs = { ...attrs };

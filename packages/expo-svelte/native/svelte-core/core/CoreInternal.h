@@ -347,7 +347,7 @@ inline void encodeTextRecords(
     out.putInt(ts.includeFontPadding ? 1 : 0);
     out.putInt(ts.hyphenation);
     out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
-    out.putFloat(ts.minimumFontSizePx);
+    out.putFloat(std::isnan(ts.minimumFontSizePx) ? ts.minimumFontSizePx : sanitizeFloat(ts.minimumFontSizePx * scale));
     out.putInt(ts.textAlignVertical);
     out.putInt(paraRtl);
   }

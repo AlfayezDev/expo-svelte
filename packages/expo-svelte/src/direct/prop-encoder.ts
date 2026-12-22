@@ -48,9 +48,16 @@ export function encodeCommonAndKindProps(
   const tag = rec.tag;
 
   // Common accessibility & testID props (`data-testid` forwarded via `mergeHostProps`).
+  // Every optional prop tracks a clear bit in `rec.prevClearMask` so `set -> undefined/false/[]` cleanly resets C++ state.
+  let clearMask = rec.prevClearMask;
+
   if (typeof attrs.testID === "string") {
+    clearMask |= 1 << 0;
     w.beginSetProp(tag, StylePropId.TestId);
     w.putInt(w.addString(attrs.testID));
+  } else if ((clearMask & (1 << 0)) !== 0) {
+    clearMask &= ~(1 << 0);
+    w.unsetProp(tag, StylePropId.TestId);
   }
   const altLabel = rec.kind === Kind.Image && typeof attrs.alt === "string" && attrs.alt.length > 0 ? attrs.alt : undefined;
   const a11yLabel =
@@ -60,25 +67,46 @@ export function encodeCommonAndKindProps(
         ? attrs.accessibilityLabel
         : altLabel;
   if (a11yLabel !== undefined) {
+    clearMask |= 1 << 1;
     w.beginSetProp(tag, StylePropId.AccessibilityLabel);
     w.putInt(w.addString(a11yLabel));
+  } else if ((clearMask & (1 << 1)) !== 0) {
+    clearMask &= ~(1 << 1);
+    w.unsetProp(tag, StylePropId.AccessibilityLabel);
   }
+  // Tri-state wire encoding: 1 = explicit true, 2 = explicit false (disables VoiceOver on iOS leaf views), unset = 0.
   const isAccessible = typeof attrs.accessible === "boolean" ? attrs.accessible : altLabel !== undefined ? true : undefined;
   if (isAccessible !== undefined) {
+    clearMask |= 1 << 2;
     w.beginSetProp(tag, StylePropId.Accessible);
-    w.putInt(isAccessible ? 1 : 0);
+    w.putInt(isAccessible ? 1 : 2);
+  } else if ((clearMask & (1 << 2)) !== 0) {
+    clearMask &= ~(1 << 2);
+    w.unsetProp(tag, StylePropId.Accessible);
   }
   if (typeof attrs.accessibilityRole === "string") {
+    clearMask |= 1 << 3;
     w.beginSetProp(tag, StylePropId.AccessibilityRole);
     w.putInt(w.addString(attrs.accessibilityRole));
+  } else if ((clearMask & (1 << 3)) !== 0) {
+    clearMask &= ~(1 << 3);
+    w.unsetProp(tag, StylePropId.AccessibilityRole);
   }
   if (typeof attrs.role === "string" && Object.hasOwn(ARIA_ROLES_MAP, attrs.role)) {
+    clearMask |= 1 << 4;
     w.beginSetProp(tag, StylePropId.A11yRole);
     w.putInt(ARIA_ROLES_MAP[attrs.role]!);
+  } else if ((clearMask & (1 << 4)) !== 0) {
+    clearMask &= ~(1 << 4);
+    w.unsetProp(tag, StylePropId.A11yRole);
   }
   if (typeof attrs.accessibilityHint === "string") {
+    clearMask |= 1 << 5;
     w.beginSetProp(tag, StylePropId.A11yHint);
     w.putInt(w.addString(attrs.accessibilityHint));
+  } else if ((clearMask & (1 << 5)) !== 0) {
+    clearMask &= ~(1 << 5);
+    w.unsetProp(tag, StylePropId.A11yHint);
   }
   const rawVal = attrs.accessibilityValue && typeof attrs.accessibilityValue === "object"
     ? (attrs.accessibilityValue as { min?: unknown; max?: unknown; now?: unknown; text?: unknown })
@@ -93,12 +121,16 @@ export function encodeCommonAndKindProps(
     (ariaNow !== undefined && Number.isFinite(ariaNow) ? 4 : 0) |
     (ariaValText !== undefined ? 8 : 0);
   if (valMask !== 0) {
+    clearMask |= 1 << 6;
     w.beginSetProp(tag, StylePropId.A11yValue);
     w.putInt(valMask);
     if (valMask & 1) w.putInt(Math.round(ariaMin!));
     if (valMask & 2) w.putInt(Math.round(ariaMax!));
     if (valMask & 4) w.putInt(Math.round(ariaNow!));
     if (valMask & 8) w.putInt(w.addString(ariaValText!));
+  } else if ((clearMask & (1 << 6)) !== 0) {
+    clearMask &= ~(1 << 6);
+    w.unsetProp(tag, StylePropId.A11yValue);
   }
   if (Array.isArray(attrs.accessibilityActions) && attrs.accessibilityActions.length > 0) {
     const actions: Array<{ name: string; label?: string }> = [];
@@ -110,13 +142,20 @@ export function encodeCommonAndKindProps(
       }
     }
     if (actions.length > 0) {
+      clearMask |= 1 << 7;
       w.beginSetProp(tag, StylePropId.A11yActions);
       w.putInt(actions.length);
       for (const a of actions) {
         w.putInt(w.addString(a.name));
         w.putInt(a.label !== undefined ? w.addString(a.label) : -1);
       }
+    } else if ((clearMask & (1 << 7)) !== 0) {
+      clearMask &= ~(1 << 7);
+      w.unsetProp(tag, StylePropId.A11yActions);
     }
+  } else if ((clearMask & (1 << 7)) !== 0) {
+    clearMask &= ~(1 << 7);
+    w.unsetProp(tag, StylePropId.A11yActions);
   }
   const rawState = attrs.accessibilityState && typeof attrs.accessibilityState === "object"
     ? (attrs.accessibilityState as Record<string, unknown>)
@@ -184,6 +223,7 @@ export function encodeCommonAndKindProps(
 
   // Navigation binary record (replaces URI string `nativeID` encoding).
   if (navSpec) {
+    rec.prevClearMask = clearMask;
     writeNavRecordCommand(w, tag, navSpec);
     return;
   }
@@ -243,14 +283,22 @@ export function encodeCommonAndKindProps(
       w.beginSetProp(tag, StylePropId.ScrollEnabled);
       w.putInt(attrs.scrollEnabled === false ? 0 : 1);
       if (typeof attrs.scrollEventThrottle === "number" && Number.isFinite(attrs.scrollEventThrottle)) {
+        clearMask |= 1 << 8;
         w.beginSetProp(tag, StylePropId.ScrollThrottle);
         w.putFloat(attrs.scrollEventThrottle);
+      } else if ((clearMask & (1 << 8)) !== 0) {
+        clearMask &= ~(1 << 8);
+        w.unsetProp(tag, StylePropId.ScrollThrottle);
       }
       if (attrs.contentOffset && typeof attrs.contentOffset === "object") {
         const co = attrs.contentOffset as { x?: number; y?: number };
+        clearMask |= 1 << 9;
         w.beginSetProp(tag, StylePropId.ScrollContentOffset);
         w.putFloat(typeof co.x === "number" ? co.x : 0);
         w.putFloat(typeof co.y === "number" ? co.y : 0);
+      } else if ((clearMask & (1 << 9)) !== 0) {
+        clearMask &= ~(1 << 9);
+        w.unsetProp(tag, StylePropId.ScrollContentOffset);
       }
       if (
         attrs.pagingEnabled === true ||
@@ -260,6 +308,7 @@ export function encodeCommonAndKindProps(
         attrs.snapToStart === false ||
         attrs.snapToEnd === false
       ) {
+        clearMask |= 1 << 10;
         w.beginSetProp(tag, StylePropId.ScrollSnap);
         w.putInt(attrs.pagingEnabled === true ? 1 : 0);
         w.putFloat(typeof attrs.snapToInterval === "number" ? attrs.snapToInterval : 0);
@@ -267,6 +316,9 @@ export function encodeCommonAndKindProps(
         w.putInt(attrs.disableIntervalMomentum === true ? 1 : 0);
         w.putInt(attrs.snapToStart === false ? 0 : 1);
         w.putInt(attrs.snapToEnd === false ? 0 : 1);
+      } else if ((clearMask & (1 << 10)) !== 0) {
+        clearMask &= ~(1 << 10);
+        w.unsetProp(tag, StylePropId.ScrollSnap);
       }
       if (Array.isArray(attrs.snapToOffsets) && attrs.snapToOffsets.length > 0) {
         const offs: number[] = [];
@@ -275,10 +327,17 @@ export function encodeCommonAndKindProps(
           if (typeof v === "number" && Number.isFinite(v)) offs.push(v);
         }
         if (offs.length > 0) {
+          clearMask |= 1 << 11;
           w.beginSetProp(tag, StylePropId.ScrollSnapOffsets);
           w.putInt(offs.length);
           for (const v of offs) w.putFloat(v);
+        } else if ((clearMask & (1 << 11)) !== 0) {
+          clearMask &= ~(1 << 11);
+          w.unsetProp(tag, StylePropId.ScrollSnapOffsets);
         }
+      } else if ((clearMask & (1 << 11)) !== 0) {
+        clearMask &= ~(1 << 11);
+        w.unsetProp(tag, StylePropId.ScrollSnapOffsets);
       }
       if (attrs.decelerationRate !== undefined) {
         const decel =
@@ -289,16 +348,28 @@ export function encodeCommonAndKindProps(
               : typeof attrs.decelerationRate === "number"
                 ? attrs.decelerationRate
                 : 0.998;
+        clearMask |= 1 << 12;
         w.beginSetProp(tag, StylePropId.ScrollDeceleration);
         w.putFloat(decel);
+      } else if ((clearMask & (1 << 12)) !== 0) {
+        clearMask &= ~(1 << 12);
+        w.unsetProp(tag, StylePropId.ScrollDeceleration);
       }
       if (typeof attrs.keyboardDismissMode === "string" && Object.hasOwn(KEYBOARD_DISMISS_CODE, attrs.keyboardDismissMode)) {
+        clearMask |= 1 << 13;
         w.beginSetProp(tag, StylePropId.ScrollKeyboardDismiss);
         w.putInt(KEYBOARD_DISMISS_CODE[attrs.keyboardDismissMode]!);
+      } else if ((clearMask & (1 << 13)) !== 0) {
+        clearMask &= ~(1 << 13);
+        w.unsetProp(tag, StylePropId.ScrollKeyboardDismiss);
       }
       if (typeof attrs.overScrollMode === "string" && Object.hasOwn(OVERSCROLL_CODE, attrs.overScrollMode)) {
+        clearMask |= 1 << 14;
         w.beginSetProp(tag, StylePropId.ScrollOverScroll);
         w.putInt(OVERSCROLL_CODE[attrs.overScrollMode]!);
+      } else if ((clearMask & (1 << 14)) !== 0) {
+        clearMask &= ~(1 << 14);
+        w.unsetProp(tag, StylePropId.ScrollOverScroll);
       }
       break;
     }
@@ -346,10 +417,18 @@ export function encodeCommonAndKindProps(
       w.putInt(typeof attrs.maxLength === "number" ? attrs.maxLength | 0 : -1);
       w.putInt(style.includeFontPadding !== false ? 1 : 0);
 
+      const hasAutoCorrect = typeof attrs.autoCorrect === "boolean";
+      const autoCorrectCode = hasAutoCorrect
+        ? (attrs.autoCorrect ? 1 : 2)
+        : (clearMask & (1 << 18)) !== 0
+          ? 0 // AUTO_CORRECT_CLEARED: explicitly clear prior false/true back to platform default
+          : -1;
+      if (hasAutoCorrect) clearMask |= 1 << 18;
+      else clearMask &= ~(1 << 18);
       w.beginSetProp(tag, StylePropId.InputKeyboard);
       w.putInt(typeof attrs.keyboardType === "string" ? (KEYBOARD_TYPE_CODE[attrs.keyboardType] ?? 0) : 0);
       w.putInt(typeof attrs.autoCapitalize === "string" ? (AUTO_CAPITALIZE_CODE[attrs.autoCapitalize] ?? 3) : 3);
-      w.putInt(attrs.autoCorrect === true ? 1 : attrs.autoCorrect === false ? 2 : -1);
+      w.putInt(autoCorrectCode);
 
       w.beginSetProp(tag, StylePropId.InputReturnKey);
       w.putInt(typeof attrs.returnKeyType === "string" ? (RETURN_KEY_CODE[attrs.returnKeyType] ?? 0) : 0);
@@ -363,25 +442,37 @@ export function encodeCommonAndKindProps(
       const hasSelC = typeof attrs.selectionColor === "string" || typeof attrs.selectionColor === "number";
       const hasCurC = typeof attrs.cursorColor === "string" || typeof attrs.cursorColor === "number";
       if (hasSelC || hasCurC) {
+        clearMask |= 1 << 15;
         w.beginSetProp(tag, StylePropId.InputColors);
         w.putInt(hasSelC ? 1 : 0);
         w.putInt(hasSelC ? parseColorArgb(attrs.selectionColor as string | number) : 0);
         w.putInt(hasCurC ? 1 : 0);
         w.putInt(hasCurC ? parseColorArgb(attrs.cursorColor as string | number) : 0);
+      } else if ((clearMask & (1 << 15)) !== 0) {
+        clearMask &= ~(1 << 15);
+        w.unsetProp(tag, StylePropId.InputColors);
       }
       w.beginSetProp(tag, StylePropId.InputFocusFlags);
       w.putInt(attrs.autoFocus === true ? 1 : 0);
       w.putInt(attrs.selectTextOnFocus === true ? 1 : 0);
       w.putInt(attrs.caretHidden === true ? 1 : 0);
 
-      if (attrs.selection && typeof attrs.selection === "object") {
-        const sel = attrs.selection as { start?: number; end?: number };
-        if (typeof sel.start === "number") {
-          w.beginSetProp(tag, StylePropId.InputSelection);
-          w.putInt(1);
-          w.putInt(sel.start | 0);
-          w.putInt(typeof sel.end === "number" ? sel.end | 0 : sel.start | 0);
-        }
+      const sel = attrs.selection && typeof attrs.selection === "object"
+        ? (attrs.selection as { start?: unknown; end?: unknown })
+        : null;
+      if (sel && typeof sel.start === "number") {
+        clearMask |= 1 << 16;
+        w.beginSetProp(tag, StylePropId.InputSelection);
+        w.putInt(1);
+        w.putInt(sel.start | 0);
+        w.putInt(typeof sel.end === "number" ? sel.end | 0 : sel.start | 0);
+      } else if ((clearMask & (1 << 16)) !== 0) {
+        clearMask &= ~(1 << 16);
+        // SELECTION_CLEARED (0): clears controlled selection on both Android & iOS so caret never snaps back.
+        w.beginSetProp(tag, StylePropId.InputSelection);
+        w.putInt(0);
+        w.putInt(-1);
+        w.putInt(-1);
       }
       const autoComplete =
         typeof attrs.autoComplete === "string"
@@ -390,12 +481,20 @@ export function encodeCommonAndKindProps(
             ? attrs.textContentType
             : "";
       const importantAf = typeof attrs.importantForAutofill === "string" ? (IMPORTANT_FOR_AUTOFILL_CODE[attrs.importantForAutofill] ?? 0) : 0;
-      const softInput = attrs.showSoftInputOnFocus === true ? 1 : attrs.showSoftInputOnFocus === false ? 2 : -1;
+      const hasSoftInput = typeof attrs.showSoftInputOnFocus === "boolean";
+      const hadSoftInput = (clearMask & (1 << 26)) !== 0;
+      const softInput = hasSoftInput ? (attrs.showSoftInputOnFocus ? 1 : 2) : hadSoftInput ? 0 : -1;
+      if (hasSoftInput) clearMask |= 1 << 26;
+      else clearMask &= ~(1 << 26);
       if (autoComplete.length > 0 || importantAf !== 0 || softInput !== -1) {
+        clearMask |= 1 << 17;
         w.beginSetProp(tag, StylePropId.InputAutofill);
         w.putInt(autoComplete.length > 0 ? w.addString(autoComplete) : -1);
         w.putInt(importantAf);
         w.putInt(softInput);
+      } else if ((clearMask & (1 << 17)) !== 0) {
+        clearMask &= ~(1 << 17);
+        w.unsetProp(tag, StylePropId.InputAutofill);
       }
       const hasContentSize =
         typeof attrs.onContentSizeChange === "function" ||
@@ -429,9 +528,13 @@ export function encodeCommonAndKindProps(
             ? 2
             : 0;
       if (alignV !== 0 || writingDir !== 0) {
+        clearMask |= 1 << 19;
         w.beginSetProp(tag, StylePropId.InputAlignment);
         w.putInt(alignV);
         w.putInt(writingDir);
+      } else if ((clearMask & (1 << 19)) !== 0) {
+        clearMask &= ~(1 << 19);
+        w.unsetProp(tag, StylePropId.InputAlignment);
       }
       break;
     }
@@ -442,25 +545,41 @@ export function encodeCommonAndKindProps(
       w.putInt(attrs.disabled === true ? 0 : 1);
       const thumb = attrs.thumbColor ?? attrs.thumbTintColor;
       if (typeof thumb === "string" || typeof thumb === "number") {
+        clearMask |= 1 << 20;
         w.beginSetProp(tag, StylePropId.SwitchThumb);
         w.putInt(1);
         w.putInt(parseColorArgb(thumb));
+      } else if ((clearMask & (1 << 20)) !== 0) {
+        clearMask &= ~(1 << 20);
+        w.unsetProp(tag, StylePropId.SwitchThumb);
       }
       const track = attrs.trackColor && typeof attrs.trackColor === "object" ? (attrs.trackColor as { false?: unknown; true?: unknown }) : null;
       if (track && (typeof track.false === "string" || typeof track.false === "number")) {
+        clearMask |= 1 << 21;
         w.beginSetProp(tag, StylePropId.SwitchTrackFalse);
         w.putInt(1);
         w.putInt(parseColorArgb(track.false));
+      } else if ((clearMask & (1 << 21)) !== 0) {
+        clearMask &= ~(1 << 21);
+        w.unsetProp(tag, StylePropId.SwitchTrackFalse);
       }
       if (track && (typeof track.true === "string" || typeof track.true === "number")) {
+        clearMask |= 1 << 22;
         w.beginSetProp(tag, StylePropId.SwitchTrackTrue);
         w.putInt(1);
         w.putInt(parseColorArgb(track.true));
+      } else if ((clearMask & (1 << 22)) !== 0) {
+        clearMask &= ~(1 << 22);
+        w.unsetProp(tag, StylePropId.SwitchTrackTrue);
       }
       if (typeof attrs.trackTintColor === "string" || typeof attrs.trackTintColor === "number") {
+        clearMask |= 1 << 23;
         w.beginSetProp(tag, StylePropId.SwitchTrackTint);
         w.putInt(1);
         w.putInt(parseColorArgb(attrs.trackTintColor));
+      } else if ((clearMask & (1 << 23)) !== 0) {
+        clearMask &= ~(1 << 23);
+        w.unsetProp(tag, StylePropId.SwitchTrackTint);
       }
       break;
     }
@@ -470,9 +589,13 @@ export function encodeCommonAndKindProps(
       w.beginSetProp(tag, StylePropId.SpinnerAnimating);
       w.putInt(attrs.animating === false ? 0 : 1);
       if (typeof attrs.color === "string" || typeof attrs.color === "number") {
+        clearMask |= 1 << 24;
         w.beginSetProp(tag, StylePropId.SpinnerColor);
         w.putInt(1);
         w.putInt(parseColorArgb(attrs.color));
+      } else if ((clearMask & (1 << 24)) !== 0) {
+        clearMask &= ~(1 << 24);
+        w.unsetProp(tag, StylePropId.SpinnerColor);
       }
       break;
     }
@@ -499,8 +622,12 @@ export function encodeCommonAndKindProps(
         typeof attrs.resizeMode === "string" ? attrs.resizeMode :
         typeof style.resizeMode === "string" ? style.resizeMode : undefined;
       if (rm !== undefined && Object.hasOwn(RESIZE_MODE_CODE, rm)) {
+        clearMask |= 1 << 25;
         w.beginSetProp(tag, StylePropId.ImageResizeMode);
         w.putInt(RESIZE_MODE_CODE[rm]!);
+      } else if ((clearMask & (1 << 25)) !== 0) {
+        clearMask &= ~(1 << 25);
+        w.unsetProp(tag, StylePropId.ImageResizeMode);
       }
       const isRasterIcon = rec.node.getProp("nativeRasterIcon") === true;
       const rawTint =
@@ -672,5 +799,6 @@ export function encodeCommonAndKindProps(
     default:
       break;
   }
+  rec.prevClearMask = clearMask;
 }
 

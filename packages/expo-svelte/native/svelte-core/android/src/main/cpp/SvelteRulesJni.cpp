@@ -152,10 +152,10 @@ jint motionApplyBatch(
         static_cast<int32_t>(outScrollInts->size() / jni_pack::kMotionScrollLinkStrideInts),
         static_cast<int32_t>(outScrollFloats->size()));
   }
-  const int32_t linkCount = std::min<int32_t>(fx.addedScrollCount, std::min<int32_t>(linkCap, 32));
+  const int32_t linkCount = std::min<int32_t>(fx.addedScrollCount, std::min<int32_t>(linkCap, motion::kMaxScrollLinks));
   if (linkCount > 0) {
-    jint linkInts[32 * jni_pack::kMotionScrollLinkStrideInts];
-    jfloat linkFloats[32];
+    jint linkInts[motion::kMaxScrollLinks * jni_pack::kMotionScrollLinkStrideInts];
+    jfloat linkFloats[motion::kMaxScrollLinks];
     for (int32_t i = 0; i < linkCount; ++i) {
       const auto &lnk = fx.addedScrollLinks[i];
       linkInts[i * jni_pack::kMotionScrollLinkStrideInts + 0] = lnk.scrollTag;
@@ -336,7 +336,13 @@ jint motionDrainFinishes(
       outFloats->setRegion(0, static_cast<size_t>(copyN), h->finishFloats.data());
     }
   }
-  h->graph.clearFinishes();
+  if (copyN >= n) {
+    h->graph.clearFinishes();
+  } else if (copyN > 0) {
+    const int32_t rem = n - copyN;
+    for (int32_t i = 0; i < rem; ++i) h->graph.finishes[i] = h->graph.finishes[copyN + i];
+    h->graph.finishCount = rem;
+  }
   return copyN;
 }
 

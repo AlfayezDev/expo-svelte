@@ -147,6 +147,8 @@ constexpr int32_t kCmdSetNodeOwner = 15;
 constexpr int32_t kCmdKeyframeTrack = 16;
 constexpr int32_t kCmdCancelTrack = 17;
 constexpr int32_t kCmdArmFlip = 18;
+constexpr int32_t kCmdUnbindKeyboard = 19;
+constexpr int32_t kCmdUnbindPropRestore = 20;
 
 inline bool isColorProp(int32_t propCode) noexcept {
   return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
@@ -491,7 +493,7 @@ struct FinishEvent {
 struct ScrollLink {
   int32_t scrollTag = 0;
   int32_t valueId = 0;
-  int32_t axis = 1;       // 0 = x, 1 = y
+  int32_t axis = 0;       // 0 = y, 1 = x (matches TS `motion.ts`, Android `MotionGraph.kt`, iOS `DirectMotionAndGestureHost.swift`)
   bool clamp = false;
   float maxDp = 0.f;
 };
@@ -506,15 +508,16 @@ struct BatchEffects {
   int32_t unboundTagCount = 0;
   int32_t unboundTags[64]{};
   int32_t addedScrollCount = 0;
-  ScrollLink addedScrollLinks[32]{};
+  ScrollLink addedScrollLinks[kMaxScrollLinks]{};
   int32_t removedScrollValueCount = 0;
-  int32_t removedScrollValues[32]{};
+  int32_t removedScrollValues[kMaxScrollLinks]{};
   bool keyboardLinksChanged = false;
 };
 
 class GraphState {
  public:
   Node nodes[kMaxNodes]{};
+  bool scrollBound[kMaxNodes]{};
   PropBinding bindings[kMaxBindings]{};
   FinishEvent finishes[kMaxNodes]{};
   int32_t dirtyTags[kMaxBindings]{};
@@ -773,10 +776,20 @@ class GraphState {
     Node &n = nodes[id];
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
+    scrollBound[id] = false;
     for (int32_t i = 0; i < bindingCount; ++i) {
       if (bindings[i].active && bindings[i].valueId == id) bindings[i].active = false;
     }
     compactBindings();
+    // Drop any queued finishes/threshold crossings for this node so a recycled ID never fires a stale callback.
+    int32_t fw = 0;
+    for (int32_t i = 0; i < finishCount; ++i) {
+      if (finishes[i].id != id) {
+        if (fw != i) finishes[fw] = finishes[i];
+        ++fw;
+      }
+    }
+    finishCount = fw;
     int32_t kw = 0;
     for (int32_t i = 0; i < keyboardLinkCount; ++i) {
       if (keyboardLinks[i].heightId != id && keyboardLinks[i].progressId != id) {
@@ -784,6 +797,39 @@ class GraphState {
       }
     }
     keyboardLinkCount = kw;
+  }
+
+  int32_t unbindPropReturningTag(int32_t bindingId) noexcept {
+    int32_t tag = 0;
+    bool changed = false;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].bindingId == bindingId) {
+        tag = bindings[i].targetTag;
+        bindings[i].active = false;
+        changed = true;
+      }
+    }
+    if (changed) compactBindings();
+    return tag;
+  }
+
+  bool markTagSurvivingBindingsDirty(int32_t targetTag) noexcept {
+    if (targetTag <= 0) return false;
+    bool hasSurviving = false;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      const auto &b = bindings[i];
+      if (b.active && b.targetTag == targetTag && validId(b.valueId)) {
+        nodes[b.valueId].dirty = true;
+        hasSurviving = true;
+      }
+    }
+    for (int32_t i = 0; i < trackCount; ++i) {
+      if (tracks[i].active && tracks[i].targetTag == targetTag) {
+        tracks[i].dirty = true;
+        hasSurviving = true;
+      }
+    }
+    return hasSurviving;
   }
 
   bool setNodeOwner(int32_t id, int32_t ownerTag) noexcept {
@@ -1197,8 +1243,11 @@ class GraphState {
         case kCmdReleaseNode: {
           if (ii + 1u > iLen) return fx;
           const int32_t id = ints[ii++];
+          const bool wasScrollBound = validId(id) && scrollBound[id];
           releaseNode(id);
-          if (fx.removedScrollValueCount < 32) fx.removedScrollValues[fx.removedScrollValueCount++] = id;
+          if (wasScrollBound && fx.removedScrollValueCount < kMaxScrollLinks) {
+            fx.removedScrollValues[fx.removedScrollValueCount++] = id;
+          }
           break;
         }
         case kCmdDerive: {
@@ -1244,11 +1293,28 @@ class GraphState {
           unbindProp(ints[ii++]);
           break;
         }
+        case kCmdUnbindPropRestore: {
+          if (ii + 1u > iLen) return fx;
+          const int32_t tag = unbindPropReturningTag(ints[ii++]);
+          if (tag > 0) {
+            bool seen = false;
+            for (int32_t u = 0; u < fx.unboundTagCount; ++u) {
+              if (fx.unboundTags[u] == tag) { seen = true; break; }
+            }
+            if (!seen && fx.unboundTagCount < 64) fx.unboundTags[fx.unboundTagCount++] = tag;
+            if (markTagSurvivingBindingsDirty(tag)) fx.needsEval = true;
+          }
+          break;
+        }
         case kCmdUnbindTag: {
           if (ii + 1u > iLen) return fx;
           const int32_t tag = ints[ii++];
           unbindTag(tag);
-          if (fx.unboundTagCount < 64) fx.unboundTags[fx.unboundTagCount++] = tag;
+          bool seen = false;
+          for (int32_t u = 0; u < fx.unboundTagCount; ++u) {
+            if (fx.unboundTags[u] == tag) { seen = true; break; }
+          }
+          if (!seen && fx.unboundTagCount < 64) fx.unboundTags[fx.unboundTagCount++] = tag;
           break;
         }
         case kCmdBindScroll: {
@@ -1259,7 +1325,8 @@ class GraphState {
           lnk.axis = ints[ii++];
           lnk.clamp = ints[ii++] != 0;
           lnk.maxDp = floats[fi++];
-          if (fx.addedScrollCount < 32) fx.addedScrollLinks[fx.addedScrollCount++] = lnk;
+          if (validId(lnk.valueId)) scrollBound[lnk.valueId] = true;
+          if (fx.addedScrollCount < kMaxScrollLinks) fx.addedScrollLinks[fx.addedScrollCount++] = lnk;
           fx.needsEval = true;
           break;
         }
@@ -1280,6 +1347,22 @@ class GraphState {
             if (pId > 0) setValue(pId, lastKbProgress);
             fx.keyboardLinksChanged = true;
             fx.needsEval = true;
+          }
+          break;
+        }
+        case kCmdUnbindKeyboard: {
+          if (ii + 2u > iLen) return fx;
+          const int32_t hId = ints[ii++];
+          const int32_t pId = ints[ii++];
+          int32_t kw = 0;
+          for (int32_t i = 0; i < keyboardLinkCount; ++i) {
+            if (!(keyboardLinks[i].heightId == hId && keyboardLinks[i].progressId == pId)) {
+              keyboardLinks[kw++] = keyboardLinks[i];
+            }
+          }
+          if (kw != keyboardLinkCount) {
+            keyboardLinkCount = kw;
+            fx.keyboardLinksChanged = true;
           }
           break;
         }
@@ -1559,7 +1642,10 @@ class GraphState {
   }
 
   void clear() noexcept {
-    for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].reset();
+    for (int32_t id = 1; id < kMaxNodes; ++id) {
+      nodes[id].reset();
+      scrollBound[id] = false;
+    }
     for (int32_t i = 0; i < bindingCount; ++i) bindings[i].active = false;
     for (int32_t i = 0; i < trackCount; ++i) tracks[i].active = false;
     for (int32_t i = 0; i < flipArmCount; ++i) flipArms[i].active = false;

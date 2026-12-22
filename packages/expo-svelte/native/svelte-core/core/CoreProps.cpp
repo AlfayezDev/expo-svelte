@@ -343,7 +343,8 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropAccessible: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.setAccessible(v != 0);
+      // Tri-state: 1 = explicit true, 2 = explicit false (disables VoiceOver on iOS leaf views), 0 = unset.
+      p.setAccessibleMode(v == 1 ? 1u : v == 2 ? 2u : 0u);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -1299,6 +1300,146 @@ CoreStatus DirectEngineCore::unsetSingleProp(
       if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).snapToOffsets.clear();
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    case kPropTestId:
+      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).testId.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropAccessibilityLabel:
+      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).accessibilityLabel.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropAccessible:
+      p.setAccessibleMode(0u);
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropAccessibilityRole:
+      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).accessibilityRole.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropA11yRole:
+      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.roleOrdinal = -1;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropA11yHint:
+      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.hint.clear();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollThrottle:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).eventThrottle = 0.f;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollContentOffset:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) {
+        auto &sc = scrollPool_.at(p.kindSlab);
+        sc.contentOffsetX = 0.f;
+        sc.contentOffsetY = 0.f;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollSnap:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) {
+        auto &sc = scrollPool_.at(p.kindSlab);
+        sc.pagingEnabled = false;
+        sc.snapToInterval = 0.f;
+        sc.snapToAlignment = 0;
+        sc.disableIntervalMomentum = false;
+        sc.snapToStart = true;
+        sc.snapToEnd = true;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollDeceleration:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).decelerationRate = 0.998f;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollKeyboardDismiss:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).keyboardDismissMode = 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropScrollOverScroll:
+      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).overScrollMode = 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropInputColors:
+      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
+        auto &in = inputPool_.at(p.kindSlab);
+        in.hasSelectionColor = false;
+        in.selectionColor = 0;
+        in.hasCursorColor = false;
+        in.cursorColor = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropInputSelection:
+      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
+        auto &in = inputPool_.at(p.kindSlab);
+        in.selectionCode = 0;
+        in.selectionStart = -1;
+        in.selectionEnd = -1;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropInputAutofill:
+      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
+        auto &in = inputPool_.at(p.kindSlab);
+        in.autoComplete.clear();
+        in.importantForAutofill = 0;
+        in.showSoftInputOnFocus = -1;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropInputAlignment:
+      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
+        auto &in = inputPool_.at(p.kindSlab);
+        in.textAlignVertical = 0;
+        in.writingDirection = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropSwitchThumb:
+      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
+        auto &sw = switchPool_.at(p.kindSlab);
+        sw.hasThumb = false;
+        sw.thumbColor = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropSwitchTrackFalse:
+      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
+        auto &sw = switchPool_.at(p.kindSlab);
+        sw.hasTrackFalse = false;
+        sw.trackFalse = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropSwitchTrackTrue:
+      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
+        auto &sw = switchPool_.at(p.kindSlab);
+        sw.hasTrackTrue = false;
+        sw.trackTrue = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropSwitchTrackTint:
+      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
+        auto &sw = switchPool_.at(p.kindSlab);
+        sw.hasTrackTint = false;
+        sw.trackTint = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropSpinnerColor:
+      if (arena_.kindOf(slot) == kProgress && p.kindSlab != kNoSlab) {
+        auto &sp = spinnerPool_.at(p.kindSlab);
+        sp.hasColor = false;
+        sp.color = 0;
+      }
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropImageResizeMode:
+      if (arena_.kindOf(slot) == kImage && p.kindSlab != kNoSlab) imagePool_.at(p.kindSlab).resizeMode = 0;
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
     default:
       return CoreStatus::InvalidOpcode;
   }
@@ -1784,9 +1925,9 @@ void DirectEngineCore::encodePropsForSlot(
     out.putFloat(sanitizeFloat(p.hitSlopR * scale));
     out.putFloat(sanitizeFloat(p.hitSlopB * scale));
   }
-  if (p.accessible()) {
+  if (p.accessibleMode() != 0u) {
     r.begin(kRecAccessible);
-    out.putInt(1);
+    out.putInt(static_cast<int32_t>(p.accessibleMode()));
   }
   if (p.viewFlags != 0) {
     r.begin(kRecViewFlags);

@@ -33,10 +33,10 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   private val scratchFloats = FloatArray(16)
   private val scratchInts = IntArray(8)
   private val batchMeta = IntArray(5)
-  private val batchScrollInts = IntArray(32 * 4)
-  private val batchScrollFloats = FloatArray(32)
-  private val batchRemovedScrollVals = IntArray(32)
-  private val batchUnboundTags = IntArray(32)
+  private val batchScrollInts = IntArray(64 * 4)
+  private val batchScrollFloats = FloatArray(64)
+  private val batchRemovedScrollVals = IntArray(64)
+  private val batchUnboundTags = IntArray(64)
   private val restoredTagsBuf = IntArray(256)
   private val dirtyWriteInts = IntArray(MAX_DIRTY_WRITES * 3)
   private val dirtyWriteFloats = FloatArray(MAX_DIRTY_WRITES)
@@ -328,22 +328,22 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     val invD = 1f / d
 
     var mask = 0
-    var txDp = node.reanimated?.txDp ?: (node.baseTx * invD)
-    var tyDp = node.reanimated?.tyDp ?: (node.baseTy * invD)
-    var sx = node.reanimated?.sx ?: node.baseSx
-    var sy = node.reanimated?.sy ?: node.baseSy
-    var rotDeg = node.reanimated?.rotDeg ?: node.baseRot
-    var opacity = node.reanimated?.opacity ?: node.baseOpacity
+    var txDp = 0f
+    var tyDp = 0f
+    var sx = 1f
+    var sy = 1f
+    var rotDeg = 0f
+    var opacity = 1f
     var bg = 0
     var borderCol = 0
     var textCol = 0
-    var pointer = node.reanimated?.pointer ?: node.basePointer
+    var pointer = 0
     var radiusDp = -1f
-    var zIndex = node.baseZIndex
-    var originX = node.reanimated?.originX ?: 50f
-    var originY = node.reanimated?.originY ?: 50f
-    var originXUnit = node.reanimated?.originXUnit ?: 2
-    var originYUnit = node.reanimated?.originYUnit ?: 2
+    var zIndex = 0f
+    var originX = 0f
+    var originY = 0f
+    var originXUnit = 0
+    var originYUnit = 0
 
     var layoutMask = 0
     var nextL = 0
@@ -362,27 +362,27 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
         }
         MotionGraphCoreJni.PROP_TX -> {
           txDp = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_TX
         }
         MotionGraphCoreJni.PROP_TY -> {
           tyDp = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_TY
         }
         MotionGraphCoreJni.PROP_SX -> {
           sx = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_SX
         }
         MotionGraphCoreJni.PROP_SY -> {
           sy = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_SY
         }
         MotionGraphCoreJni.PROP_SCALE -> {
           sx = fVal; sy = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_SX or DirectReanimatedState.MASK_SY
         }
         MotionGraphCoreJni.PROP_ROT -> {
           rotDeg = fVal
-          mask = mask or DirectReanimatedState.MASK_TRANSFORM
+          mask = mask or DirectReanimatedState.MASK_ROT
         }
         MotionGraphCoreJni.PROP_BG_COLOR -> {
           bg = colorArgb
@@ -403,12 +403,12 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
         MotionGraphCoreJni.PROP_ORIGIN_X -> {
           originX = fVal
           originXUnit = 1 // dp
-          mask = mask or DirectReanimatedState.MASK_ORIGIN
+          mask = mask or DirectReanimatedState.MASK_ORIGIN_X
         }
         MotionGraphCoreJni.PROP_ORIGIN_Y -> {
           originY = fVal
           originYUnit = 1 // dp
-          mask = mask or DirectReanimatedState.MASK_ORIGIN
+          mask = mask or DirectReanimatedState.MASK_ORIGIN_Y
         }
         MotionGraphCoreJni.PROP_WIDTH -> {
           nextW = max(0, (fVal * d).roundToInt())
@@ -442,10 +442,25 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       rs.mergeLayout(layoutMask, nextL, nextT, nextW, nextH)
       val layoutChanged = rs.syncEffectiveLayout(node)
       if (node.hasFrame && (layoutChanged || view.left != node.l || view.top != node.t || view.right != node.r || view.bottom != node.b)) {
+        val parent = view.parent
         val effW = max(0, node.w)
         val effH = max(0, node.h)
-        view.measure(MeasureSpec.makeMeasureSpec(effW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(effH, MeasureSpec.EXACTLY))
-        view.layout(node.l, node.t, node.r, node.b)
+        when {
+          parent is EngineScroll || parent is EngineHScroll -> {
+            expo.modules.svelteengine.views.Frames.layoutContent(parent as android.view.ViewGroup)
+          }
+          parent is EngineList -> {
+            val curL = if (rs.mask and DirectReanimatedState.MASK_LEFT != 0) node.l else view.left
+            val curT = if (rs.mask and DirectReanimatedState.MASK_TOP != 0) node.t else view.top
+            view.measure(MeasureSpec.makeMeasureSpec(effW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(effH, MeasureSpec.EXACTLY))
+            view.layout(curL, curT, curL + effW, curT + effH)
+          }
+          else -> {
+            view.measure(MeasureSpec.makeMeasureSpec(effW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(effH, MeasureSpec.EXACTLY))
+            view.layout(node.l, node.t, node.r, node.b)
+          }
+        }
+        if (view is expo.modules.svelteengine.views.EngineText) view.rebuild()
         if (node.transformed) Props.applyPivot(view, node)
         view.invalidateOutline()
         view.invalidate()
@@ -489,17 +504,20 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   private fun flushFinishes() {
     val h = handle
     if (h == 0L) return
-    val count = MotionGraphCoreJni.drainFinishes(h, finishInts, finishFloats)
-    if (count <= 0) return
     val cb = onFinish
-    for (i in 0 until count) {
-      val base = i * 3
-      cb?.invoke(finishInts[base], finishInts[base + 1], finishInts[base + 2] != 0, finishFloats[i])
+    while (true) {
+      val count = MotionGraphCoreJni.drainFinishes(h, finishInts, finishFloats)
+      if (count <= 0) break
+      for (i in 0 until count) {
+        val base = i * 3
+        cb?.invoke(finishInts[base], finishInts[base + 1], finishInts[base + 2] != 0, finishFloats[i])
+      }
+      if (count < MAX_FINISHES) break
     }
   }
 
   companion object {
-    private const val MAX_DIRTY_WRITES = 2048
-    private const val MAX_FINISHES = 128
+    private const val MAX_DIRTY_WRITES = 2560
+    private const val MAX_FINISHES = 512
   }
 }

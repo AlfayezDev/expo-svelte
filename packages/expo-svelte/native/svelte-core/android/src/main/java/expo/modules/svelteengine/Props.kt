@@ -336,13 +336,17 @@ object Props {
     st.baseBorderColor = p.borderColor
     st.baseOpacity = p.opacity
     // A screen's translation and alpha belong to its stack transitions (EngineStack).
-    if (view !is EngineScreen && view.alpha != p.opacity) view.alpha = p.opacity
+    if (view !is EngineScreen && !st.swipeOverridesAlpha && view.alpha != p.opacity) view.alpha = p.opacity
 
     // transform, about the origin (the centre unless `transformOrigin` says otherwise)
     if (st.style != null || p.style.touched) st.rememberStyle(p.style)
+    st.baseOriginXUnit = p.style.originXUnit
+    st.baseOriginX = p.style.originX
+    st.baseOriginYUnit = p.style.originYUnit
+    st.baseOriginY = p.style.originY
     val t = p.transform
     st.baseTx = t[0]; st.baseTy = t[1]; st.baseSx = t[2]; st.baseSy = t[3]; st.baseRot = t[4]
-    if (view !is EngineScreen) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
+    if (view !is EngineScreen && !st.swipeOverridesTransform) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
 
     // overflow and outline clip
     st.overflow = p.overflow
@@ -433,15 +437,35 @@ object Props {
       st.drawable = d
       view.background = d
       applyRadii(d, st.radii)
+      st.drawableRadius = if (st.radii[0] == st.radii[1] && st.radii[1] == st.radii[2] && st.radii[2] == st.radii[3]) st.radii[0] else Float.NaN
     }
     d.setColor(color)
+    st.drawableBg = color
   }
 
   internal fun writeBorderColor(view: View, st: NodeState, color: Int) {
-    if (st.borderColor == color) return
+    val hasPerSide = st.style?.hasSides == true && st.style?.sideMask != 0
+    if (st.borderColor == color && !hasPerSide) return
     st.engineBox?.let { return BoxStyle.setEngineBorderColor(it, st, color) }
     if (st.boxStyle) return BoxStyle.setBorderColor(view, st, color)
     st.borderColor = color
+  }
+
+  internal fun restoreBorderColor(view: View, st: NodeState) {
+    val s = st.style
+    if (s != null && s.hasSides && s.sideMask != 0) {
+      val resolved = IntArray(4) { k -> if (s.sideMask and (1 shl k) != 0) s.sideColors[k] else st.baseBorderColor }
+      st.engineBox?.let { box ->
+        st.borderColor = st.baseBorderColor
+        resolved.copyInto(st.engineColors)
+        val density = view.resources.displayMetrics.density
+        val widthsDp = FloatArray(4) { st.border[it] / density }
+        val radiiDp = FloatArray(4) { st.radii[it] / density }
+        box.set(st.bg, resolved, widthsDp, radiiDp, st.engineStyle)
+        return
+      }
+    }
+    writeBorderColor(view, st, st.baseBorderColor)
   }
 
   internal fun writeBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
@@ -460,8 +484,24 @@ object Props {
     st.engineBox?.let { return BoxStyle.setEngineRadii(view, it, st, tl, tr, br, bl) }
     if (st.boxStyle) return BoxStyle.setRadii(view, st, tl, tr, br, bl)
     r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
-    st.drawable?.let { applyRadii(it, r) }
-    if (st.outlineClip) view.invalidateOutline()
+    st.drawable?.let {
+      applyRadii(it, r)
+      st.drawableRadius = if (tl == tr && tr == br && br == bl) tl else Float.NaN
+    }
+    val maxR = max(max(tl, tr), max(br, bl))
+    if (st.overflow == 1 && maxR > 0f) {
+      if (!st.outlineClip) {
+        st.outlineClip = true
+        view.outlineProvider = RoundedOutline(st)
+        view.clipToOutline = true
+      } else {
+        view.invalidateOutline()
+      }
+    } else if (st.outlineClip) {
+      st.outlineClip = false
+      view.clipToOutline = false
+      view.outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
   }
 
   private fun applyRadii(d: GradientDrawable, r: FloatArray) {
