@@ -14,14 +14,14 @@ import {
   patchCopyPropsForHermes,
   resolveNativeOptions,
   withViteSafeErrorCapture
-} from "./chunk-RVKBU56R.js";
+} from "./chunk-ZOKVLZLU.js";
 import "./chunk-IR7J4VIG.js";
 import "./chunk-6U5WSGPB.js";
 import "./chunk-W4VUWICT.js";
 import {
   platformExtensions
-} from "./chunk-5GEV7X3B.js";
-import "./chunk-KCVZCZC2.js";
+} from "./chunk-WVZIFN6F.js";
+import "./chunk-4RVLKXQK.js";
 import "./chunk-XBOQCQFC.js";
 import "./chunk-CDVQJPTZ.js";
 import "./chunk-N4LYWA6A.js";

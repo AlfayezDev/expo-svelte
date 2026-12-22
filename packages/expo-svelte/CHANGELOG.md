@@ -4,6 +4,21 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.24 - 2026-12-22
+
+### Added
+
+- **Direct Svelte Engine across Android and iOS (100% Fabric-free core).** Replaced the legacy React Native Fabric/vendored C++ runtime with a platform-neutral C++20 `DirectEngineCore` (generational `NodeArena`, typed binary command/mutation wire, zero-JSON `DirectEventRing`, standalone Yoga pool, and unified C++20 `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, and `SwipeRowCore`) backed by pure Android Views (`MountingManager`, `EngineList`, `EngineSwipeRow`, `EngineBlur`) and pure iOS UIKit/CoreText (`DirectMountingManager`, `IosHostMeasurer`, 21 direct UIKit views).
+- **Native UI-thread primitives (`List`, `SwipeRow`, `Motion`, `Gesture`, `Gradient`, `Blur`) and air-gapped TypeScript `DirectHost`.** Added O(dirty) reconciliation, two-tier CSS style atoms, `NavSpec` IR, virtual inline text hit-testing, prepared text handoff, and zero-JSON native motion/gesture/list/swipe bindings without Reanimated, Worklets, or RNGH.
+
+### Changed
+
+- **Evicted legacy Fabric/vendor runtime & extracted `@expo-svelte/foreign` (private WIP).** Removed ~407k lines of legacy Fabric/vendored code from core `expo-svelte` (Android `libsvelteengine.so` down to ~388 KiB with zero `libreactnative.so` `NEEDED` entries and zero `YG*` exports; iOS `SvelteCore.podspec` links zero Fabric/Folly/Reanimated/RNGH pods).
+
+### Fixed
+
+- **JS reload safety, iOS/Android wire parity, and live iOS Simulator hardening.** Added `DirectEngineCore::resetAll()` for clean JS reloads, split iOS `OP_UPDATE_STATE` from `OP_UPDATE_PROPS`, fixed iOS `DirectMotionHost` `pointerEvents` & all 19 motion properties, `DirectListView` streaming `totalCount`/`isAtEnd`/`edgeClamp`/`contentExtent` sync and reconcile-before-`onScroll` order, `DirectTextView` content-inset drawing/hit-testing, `DirectView` per-side border colors (`Record 141`), `DirectSwipeRowView` claim/child visual init, `DirectRootView` scroll/swipe/pan touch cancellation, CoreAnimation `.continuous` pill `cornerRadius` clamping, `IosHostMeasurer` `expo-font` PostScript lookup & deterministic first-strong Arabic BiDi direction, and Dynamic Type `fontScale` invalidation with prepared-text regeneration for persistent chrome.
+
 ## 0.4.0-rc.23 - 2026-12-18
 
 ### Fixed

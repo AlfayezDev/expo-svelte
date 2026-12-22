@@ -23,13 +23,13 @@ import {
   realOr,
   rewriteResolvedFile,
   splitCompoundExt
-} from "./chunk-5GEV7X3B.js";
+} from "./chunk-WVZIFN6F.js";
 import {
   findRootLayoutFile,
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-KCVZCZC2.js";
+} from "./chunk-4RVLKXQK.js";
 import {
   buildClasses
 } from "./chunk-XBOQCQFC.js";
@@ -530,7 +530,8 @@ function resolveNativeOptions(options) {
   const pushOn = "unknown" in read ? void 0 : pushPlatformsOf(read.options);
   const pushOff = pushOn !== void 0 && (options.platform === "ios" ? !pushOn.ios : !pushOn.android);
   const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
-  const stubbedPackages = options.stubbedPackages ?? [];
+  const userStubbed = options.stubbedPackages ?? [];
+  const stubbedPackages = !hasDeclaredDependency(root, "react-native-worklets") && !userStubbed.includes("react-native-worklets") ? [...userStubbed, "react-native-worklets"] : userStubbed;
   return {
     root,
     platform: options.platform,

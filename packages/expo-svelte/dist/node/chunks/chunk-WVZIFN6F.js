@@ -20,7 +20,10 @@ var RENDERER_STUBS = {
   "react-native/Libraries/ReactNative/AppRegistry.js": "./runtime/app-registry.ts",
   "react-native/Libraries/ReactNative/AppRegistryImpl.js": "./runtime/app-registry.ts",
   "react-native/Libraries/Image/NativeImageLoaderAndroid.js": "./runtime/image-loader-stub.ts",
-  "react-native/src/private/specs_DEPRECATED/modules/NativeImageLoaderAndroid.js": "./runtime/image-loader-stub.ts"
+  "react-native/src/private/specs_DEPRECATED/modules/NativeImageLoaderAndroid.js": "./runtime/image-loader-stub.ts",
+  "react-native-nitro-modules/src/worklets/installWorkletsSupport.ts": "./runtime/nitro-worklets-stub.ts",
+  "react-native-nitro-modules/lib/module/worklets/installWorkletsSupport.js": "./runtime/nitro-worklets-stub.ts",
+  "react-native-nitro-modules/lib/commonjs/worklets/installWorkletsSupport.js": "./runtime/nitro-worklets-stub.ts"
 };
 var LEAN_IMPORTS = {};
 var isInPackage = (moduleName, name) => moduleName === name || moduleName.startsWith(`${name}/`);
