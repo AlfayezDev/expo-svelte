@@ -446,7 +446,13 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
   // Auto-shim `expo-crypto` onto C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
   const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
 
-  const stubbedPackages = options.stubbedPackages ?? [];
+  const userStubbed = options.stubbedPackages ?? [];
+  // `expo-modules-core` and `hermes-intl` wrap optional `require("react-native-worklets")` calls in try/catch.
+  // Unless the app explicitly declares `react-native-worklets`, stub it so Rolldown drops the unused Worklets modules.
+  const stubbedPackages =
+    !hasDeclaredDependency(root, "react-native-worklets") && !userStubbed.includes("react-native-worklets")
+      ? [...userStubbed, "react-native-worklets"]
+      : userStubbed;
 
   return {
     root,

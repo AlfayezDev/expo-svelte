@@ -89,6 +89,42 @@ function rgbaToArgbInt(channels: readonly number[]): number {
   return ((a << 24) | (r << 16) | (g << 8) | b) | 0;
 }
 
+function packTransformFrames(
+  frames: number,
+  ops: readonly { name: string }[],
+  transform: readonly (readonly number[])[],
+): number[] {
+  const transforms = new Array<number>(frames * 5);
+  for (let f = 0; f < frames; f++) {
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    let rot = 0;
+    const frameVals = transform[f]!;
+    for (let k = 0; k < ops.length; k++) {
+      const op = ops[k]!;
+      const v = frameVals[k]!;
+      switch (op.name) {
+        case "translateX": tx += v; break;
+        case "translateY": ty += v; break;
+        case "scale": sx *= v; sy *= v; break;
+        case "scaleX": sx *= v; break;
+        case "scaleY": sy *= v; break;
+        case "rotate":
+        case "rotateZ": rot += v; break;
+      }
+    }
+    const base = f * 5;
+    transforms[base] = tx;
+    transforms[base + 1] = ty;
+    transforms[base + 2] = sx;
+    transforms[base + 3] = sy;
+    transforms[base + 4] = rot;
+  }
+  return transforms;
+}
+
 /**
  * Checks whether `spec` can run natively on `EngineAnimator` without Reanimated, and packs its
  * keyframe tracks into flat numeric arrays. Returns `null` for layout animations, unsupported keys,
@@ -141,33 +177,87 @@ export function packEngineSpec(spec: Spec): PackedTracks | null {
       if (op.unit !== "" && op.unit !== "deg") return null;
     }
     trackMask |= TRACK_TRANSFORM;
-    transforms = new Array<number>(spec.frames * 5);
-    for (let f = 0; f < spec.frames; f++) {
-      let tx = 0;
-      let ty = 0;
-      let sx = 1;
-      let sy = 1;
-      let rot = 0;
-      const frameVals = spec.transform[f]!;
-      for (let k = 0; k < spec.ops.length; k++) {
-        const op = spec.ops[k]!;
-        const v = frameVals[k]!;
-        switch (op.name) {
-          case "translateX": tx += v; break;
-          case "translateY": ty += v; break;
-          case "scale": sx *= v; sy *= v; break;
-          case "scaleX": sx *= v; break;
-          case "scaleY": sy *= v; break;
-          case "rotate":
-          case "rotateZ": rot += v; break;
-        }
+    transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
+  }
+
+  if (trackMask === 0) return null;
+  return { trackMask, frames: spec.frames, opacities, transforms, bgs, radii, borderColors };
+}
+
+/**
+ * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`, which pairs
+ * `opacity` with `height`/padding/margin): extracts supported paint tracks and approximates a
+ * vertical `height` track with a top-anchored `scaleY` + `translateY` transform on the UI thread.
+ */
+function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
+  if (spec.frames <= 0 || spec.frames > MAX_KEYFRAMES) return null;
+
+  let trackMask = 0;
+  let opacities: number[] | null = null;
+  let radii: number[] | null = null;
+  let bgs: number[] | null = null;
+  let borderColors: number[] | null = null;
+  let transforms: number[] | null = null;
+  let heightTrack: readonly number[] | null = null;
+
+  for (let i = 0; i < spec.scalars.length; i++) {
+    const s = spec.scalars[i]!;
+    if (s.unit !== "") continue;
+    if (s.key === "opacity") {
+      trackMask |= TRACK_OPACITY;
+      opacities = [...s.values];
+    } else if (s.key === "borderRadius") {
+      trackMask |= TRACK_RADIUS;
+      radii = [...s.values];
+    } else if (s.key === "height") {
+      heightTrack = s.values;
+    }
+  }
+
+  for (let i = 0; i < spec.colours.length; i++) {
+    const c = spec.colours[i]!;
+    const packed = c.values.map(rgbaToArgbInt);
+    if (c.key === "backgroundColor") {
+      trackMask |= TRACK_BG;
+      bgs = packed;
+    } else if (c.key === "borderColor") {
+      trackMask |= TRACK_BORDER_COLOR;
+      borderColors = packed;
+    }
+  }
+
+  if (spec.ops !== null && spec.transform !== null) {
+    let supported = true;
+    for (let i = 0; i < spec.ops.length; i++) {
+      const op = spec.ops[i]!;
+      if (!SUPPORTED_TRANSFORM_OPS.has(op.name) || (op.unit !== "" && op.unit !== "deg")) {
+        supported = false;
+        break;
       }
-      const base = f * 5;
-      transforms[base] = tx;
-      transforms[base + 1] = ty;
-      transforms[base + 2] = sx;
-      transforms[base + 3] = sy;
-      transforms[base + 4] = rot;
+    }
+    if (supported) {
+      trackMask |= TRACK_TRANSFORM;
+      transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
+    }
+  } else if (heightTrack !== null) {
+    let maxH = 0;
+    for (let i = 0; i < heightTrack.length; i++) {
+      if (heightTrack[i]! > maxH) maxH = heightTrack[i]!;
+    }
+    if (maxH > 0) {
+      trackMask |= TRACK_TRANSFORM;
+      transforms = new Array<number>(spec.frames * 5);
+      for (let f = 0; f < spec.frames; f++) {
+        const h = Math.max(0, heightTrack[f] ?? 0);
+        const sy = Math.max(0.01, h / maxH);
+        const ty = -(maxH - h) / 2;
+        const base = f * 5;
+        transforms[base] = 0;
+        transforms[base + 1] = ty;
+        transforms[base + 2] = 1;
+        transforms[base + 3] = sy;
+        transforms[base + 4] = 0;
+      }
     }
   }
 
@@ -295,7 +385,7 @@ export function tryEngineAnimate(
     if (spec.total <= 0) return new InstantAnimation();
     return new EnginePlayback(null, node, tag, 0, spec, false);
   }
-  const packed = packEngineSpec(spec);
+  const packed = packEngineSpec(spec) ?? packEngineSpecPaintSubset(spec);
   if (!packed || tag <= 0) return null;
 
   const fill = spec.forwards && spec.backwards ? FILL_BOTH

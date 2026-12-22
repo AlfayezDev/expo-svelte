@@ -1656,6 +1656,31 @@ export class DirectHost {
       }
       rec.propsDirty = false;
     }
+    const allowBareText = isHtmlElement || isFragmentSurfaceRoot || node.name === "native-text";
+    const isHtmlBlock = rec.kind === Kind.View && allowBareText && !isFragmentSurfaceRoot && !isFlexContainer(style);
+    if (
+      !isFragmentSurfaceRoot &&
+      (node.hostState == null ||
+        propsWereDirty ||
+        !rec.committedOnCore ||
+        (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon)))
+    ) {
+      const builtStyle =
+        rec.kind === Kind.Text
+          ? {
+              ...style,
+              color: argbToCssHex(nextInherited.color),
+              fontSize: nextInherited.fontSizeDp,
+              fontWeight: String(nextInherited.fontWeight),
+            }
+          : style;
+      node.hostState = {
+        tag: rec.tag,
+        viewName: kindToHostViewName(rec.kind),
+        flex: isHtmlElement && rec.kind === Kind.View ? !isHtmlBlock : undefined,
+        props: { ...attrs, style: builtStyle },
+      };
+    }
 
     // Handle ref callback or `{ current }` ref object (`earlyRef` invariant — reuse early handle without duplicate calls).
     const rawRef = attrs.ref ?? null;
@@ -1752,8 +1777,6 @@ export class DirectHost {
     // AND wrap contiguous bare text nodes into implicit `Kind.Text` runs (`buildRun` invariant!).
     const oldChildren = rec.prevChildRecords;
     const nextChildRecords: NodeRecord[] = [];
-    const allowBareText = isHtmlElement || isFragmentSurfaceRoot || node.name === "native-text";
-    const isHtmlBlock = rec.kind === Kind.View && allowBareText && !isFragmentSurfaceRoot && !isFlexContainer(style);
     const childTags = this.reconcileContainerChildren(
       surf,
       rec,
@@ -2321,6 +2344,19 @@ export class DirectHost {
     }
     this.virtualSpanNodeByTag.set(spanTag, ch);
     this.virtualSpanOwner.set(ch, owner);
+    ch.hostState = {
+      tag: spanTag,
+      viewName: "RCTVirtualText",
+      props: {
+        ...attrs,
+        style: {
+          ...spanStyle,
+          color: argbToCssHex(spanInherited.color),
+          fontSize: spanInherited.fontSizeDp,
+          fontWeight: String(spanInherited.fontWeight),
+        },
+      },
+    };
     if (!owner.inlineSpanTags) owner.inlineSpanTags = [spanTag];
     else owner.inlineSpanTags.push(spanTag);
     if (!owner.inlineSpanNodes) owner.inlineSpanNodes = [ch];
@@ -3369,6 +3405,36 @@ function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean {
 }
 
 const HEADING_FONT_SCALE: Readonly<Record<string, number>> = { h1: 2, h2: 1.5, h3: 1.17, h4: 1, h5: 0.83, h6: 0.67 };
+
+function argbToCssHex(argb: number): string {
+  const u = argb >>> 0;
+  const a = (u >>> 24) & 0xff;
+  const r = (u >>> 16) & 0xff;
+  const g = (u >>> 8) & 0xff;
+  const b = u & 0xff;
+  if (a === 0xff) {
+    return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+  }
+  if (u === 0) return "transparent";
+  return `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(4))})`;
+}
+
+function kindToHostViewName(kind: KindValue): string {
+  switch (kind) {
+    case Kind.Text: return "RCTText";
+    case Kind.Scroll: return "RCTScrollView";
+    case Kind.Input: return "AndroidTextInput";
+    case Kind.Switch: return "AndroidSwitch";
+    case Kind.Progress: return "AndroidProgressBar";
+    case Kind.Image: return "RCTImageView";
+    case Kind.Modal: return "ModalHostView";
+    case Kind.List: return "SvelteList";
+    case Kind.SwipeRow: return "SvelteSwipeRow";
+    case Kind.Blur: return "SvelteBlur";
+    case Kind.Foreign: return "SvelteForeign";
+    default: return "RCTView";
+  }
+}
 
 /** Mirrors `src/fabric/host.ts:baseStyle` for HTML elements lowered with `nativeBase="..."` (zero `react-native` import). */
 function resolveNativeBaseStyle(token: string, density: number): StyleObject | null {

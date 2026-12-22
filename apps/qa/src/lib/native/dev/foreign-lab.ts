@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { count, foreignEvents, foreignHandles, foreignLab } from "./foreign.svelte.ts";
-import type { Camera } from "expo-svelte/foreign";
+import type { Camera } from "@expo-svelte/foreign";
 import type { Kind } from "./ForeignSet.svelte";
 
 /**

@@ -1,10 +1,14 @@
 <script lang="ts">
-  import { AnimatedView, KeyboardAwareScrollView, KeyboardChatScrollView, KeyboardStickyView, Modal, Pressable, Screen, Text, TextInput, View, createKeyboardMotion, insets } from "expo-svelte";
+  import { onDestroy } from "svelte";
+  import {
+    KeyboardAwareScrollView, KeyboardChatScrollView, KeyboardStickyView, Modal, Pressable, Screen, Text, TextInput, View,
+    createMotionValue, insets, motionBind, motionBindKeyboard, type MotionTargetLike,
+  } from "expo-svelte";
   import { theme, text } from "#lib/theme.svelte.ts";
 
   // A chat thread and its composer. The composer is a KeyboardStickyView: it rides the keyboard's animation frame by frame, as a translation of the keyboard's height less
   // the inset it already stands above (`opened`). The thread is a KeyboardChatScrollView: while the keyboard moves its content lifts with it, with `keyboardLiftBehavior`
-  // saying when (try each: scroll up the thread and open the keyboard). The bar is `createKeyboardMotion()`'s progress shared value, read by a worklet on the UI thread.
+  // saying when (try each: scroll up the thread and open the keyboard). The bar is bound via `motionBindKeyboard` on the native UI thread.
   const behaviors = ["always", "whenAtEnd", "never"] as const;
   let behavior = $state<(typeof behaviors)[number]>("whenAtEnd");
   let atEnd = $state(true);
@@ -13,7 +17,11 @@
   let form = $state(false);
   let messages = $state(Array.from({ length: 24 }, (_, index) => ({ id: index, mine: index % 3 === 2, text: index % 3 === 2 ? `Message ${index + 1}, from you.` : `Message ${index + 1}, a longer one from somebody else that wraps over two lines.` })));
   let thread: { scrollToEnd(options?: { animated?: boolean }): void } | null = null;
-  const motion = createKeyboardMotion();
+  let barRef = $state<MotionTargetLike | null>(null);
+  const progress = createMotionValue(0);
+  const stopKeyboard = motionBindKeyboard({ progress });
+  $effect(() => { const h = barRef ? motionBind(barRef, { scaleX: progress }) : null; return () => h?.dispose(); });
+  onDestroy(() => { stopKeyboard(); progress.dispose(); });
 
   function send() {
     if (draft.trim() === "") return;
@@ -52,12 +60,9 @@
       {/each}
     </KeyboardChatScrollView>
     <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }} style={{ backgroundColor: theme.colors.surface, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-      <AnimatedView
+      <View
+        ref={(handle) => { barRef = handle as MotionTargetLike | null; }}
         style={{ height: 4, backgroundColor: theme.colors.accent }}
-        animatedStyle={() => {
-          "worklet";
-          return { transform: [{ scaleX: motion.progress.value }] };
-        }}
       />
       <Text style={[text.body, { paddingHorizontal: 16, paddingTop: 8, fontSize: 13 }]} accessibilityLabel="Keyboard state">Keyboard {insets.keyboardState}, end of the thread {atEnd ? "in view" : "out of view"}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12, paddingBottom: 12 + insets.bottom }}>

@@ -15,11 +15,12 @@ const smokeOnlyPackages = [...new Set(modules.filter((entry) => !entry.shared &&
 const smokeOnlyBundlePackages = [...new Set(modules.filter((entry) => !entry.shared).flatMap((entry) => entry.packages))];
 
 /**
- * The patched engine packages the library carries itself (`packages/expo-svelte/vendor/`, VENDORING.md): gesture handler, Worklets and Reanimated.
- * The six unpatched core native dependencies (`react-native-mmkv`, `react-native-nitro-modules`, `react-native-svg`, `react-native-quick-crypto`, `react-native-quick-base64`, `hermes-intl`)
+ * Direct Engine carries zero vendored native packages (`packages/expo-svelte/vendor/` was evicted).
+ * The core native dependencies (`react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`)
  * are direct dependencies of `expo-svelte` and autolink transitively on Android and iOS.
  */
-const libraryVendoredPackages = ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"];
-const libraryDependencyPackages = ["react-native-mmkv", "react-native-nitro-modules", "react-native-svg", "react-native-quick-crypto", "react-native-quick-base64"];
+/** @type {string[]} */
+const libraryVendoredPackages = [];
+const libraryDependencyPackages = ["react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"];
 
 module.exports = { modules, smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages };

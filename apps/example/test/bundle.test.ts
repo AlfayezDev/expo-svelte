@@ -74,23 +74,17 @@ for (const platform of ["android", "ios"] as const) {
       // A standard URL: the router builds every location as a `SvelteURL`, which React Native's own `URL` cannot construct, so the library's
       // polyfills load Expo's WinterCG runtime (since SDK 58 Metro resolves `expo/src/winter` to the package's `build/`, its `exports` having no `expo-source` condition here). Without it the app started blank (9 Nov 2026, the first run of this app on an emulator).
       expect(modules.some((module) => /node_modules\/expo\/(?:src|build)\/winter\/runtime\.native\.(?:ts|js)$/.test(module))).toBe(true);
-      // The animation, gestures and svg libraries (gesture handler, Worklets, Reanimated, svg) are the library's copies too: its own imports, a library's and the app's all reach `vendor/`, and no original is bundled beside them (a package
-      // manager installs one of gesture handler, Reanimated and Worklets for Expo Router's peers: Metro never reaches it, and the Worklets plugin that Babel runs is the copy's, `tests/compiler/worklets-plugin.test.ts`).
-      // `crypto` and `localStorage` are react-native-quick-crypto and react-native-mmkv, with the Nitro runtime they share, and the `Intl` constructors Hermes lacks are hermes-intl: required when first used,
-      // so Metro bundles them. Their import of `react-native` is the library's lite shim (`LITE_ORIGINS`): the index that lists every component of React Native (and the 238 modules it brings) is not in
-      // the bundle. They, quick-crypto's base64 module and the Nitro runtime are the library's own copies (`vendor/`, VENDORING.md), whoever imports them, and the app has no original of any: not even
-      // `react-native-quick-base64`, which a package manager installs for the Buffer package's dependency on it.
-      // The patched engine libraries (gesture handler, Worklets, Reanimated) are vendored copies (`vendor/`); no original in `node_modules/` is bundled beside them.
+      // Direct Engine renders natively without Reanimated, Worklets, Gesture Handler, or any vendored copies under `packages/expo-svelte/vendor/`.
       for (const name of ["react-native-gesture-handler", "react-native-worklets", "react-native-reanimated"]) {
-        expect([name, modules.some((module) => module.includes(`packages/expo-svelte/vendor/${name}/`))]).toEqual([name, true]);
+        expect([name, modules.filter((module) => module.includes(`packages/expo-svelte/vendor/${name}/`))]).toEqual([name, []]);
         expect([name, modules.filter((module) => module.includes(`node_modules/${name}/`))]).toEqual([name, []]);
       }
-      // Core native dependencies (hermes-intl, MMKV, Nitro, SVG) and optional quick-crypto (installed by this app) resolve from `node_modules/` (unvendored).
+      // Core native dependencies (hermes-intl, MMKV, Nitro, quick-crypto, quick-base64) and optional `@expo-svelte/foreign/svg` (`react-native-svg`) resolve from `node_modules/`.
       for (const name of ["react-native-quick-crypto", "react-native-quick-base64", "hermes-intl", "react-native-mmkv", "react-native-nitro-modules", "react-native-svg"]) {
         expect([name, modules.some((module) => module.includes(`node_modules/${name}/`))]).toEqual([name, true]);
         expect([name, modules.filter((module) => module.includes(`packages/expo-svelte/vendor/${name}/`))]).toEqual([name, []]);
       }
-      // The native view libraries are the library's own copies, turned on in `libraries` of app.config.ts, and this app installs none of them. The components mount their native views by name and import
+      // The native view libraries are turned on in `libraries` of app.config.ts, and this app installs none of them. The components mount their native views by name and import
       // none of their JavaScript, so no copy is in the bundle either; `createVideoPlayer` requires expo-video by name, and the app did not turn that one on (no screen uses it), so the name is the
       // stub that says how to turn it on, a few lines, and not the package.
       const views = ["expo-image", "expo-blur", "expo-linear-gradient", "expo-conic-gradient", "expo-video", "react-native-video", "lottie-react-native", "rive-react-native", "@react-native-community/datetimepicker", "react-native-pdf", "react-native-blob-util", "react-native-webview", "react-native-maps", "react-native-view-shot", "react-native-fast-shadow", "react-native-animateable-text"];
@@ -98,8 +92,6 @@ for (const platform of ["android", "ios"] as const) {
       // `expo-video` is stubbed as a Vite virtual module (`\0expo-svelte:stub:expo-video`) so no package source enters the bundle.
       expect(text).toContain("expo-video");
       expect(text).toContain("app.json");
-      // The worklets of the copies and of the app went through the Worklets Babel plugin: the babel preset adds the copy's (the transformer makes `react-native-worklets/plugin` resolve to it), and the app has no package of that name to add.
-      expect(text.match(/__workletHash/g)?.length ?? 0).toBeGreaterThan(50);
       expect(modules.some((module) => /node_modules\/react-native\/index\.js$/.test(module))).toBe(false);
     }, 300_000);
   });

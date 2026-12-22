@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, setContext, tick, untrack } from "svelte";
+  import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import Platform from "react-native/Libraries/Utilities/Platform";
   import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
   import { File, Paths } from "expo-file-system";
@@ -7,7 +7,7 @@
   import { randomUUID } from "expo-crypto";
   import { SvelteMap, SvelteSet, SvelteDate, SvelteURL } from "svelte/reactivity";
   import { writable, derived } from "svelte/store";
-  import { Text, View, Pressable, useRouter, AnimatedView, createSharedValue, withTiming, withSpring, withRepeat, withSequence, cancelAnimation, ReduceMotion, runOnUISync } from "expo-svelte";
+  import { Text, View, Pressable, useRouter, createMotionValue, motionBind, type MotionTargetLike } from "expo-svelte";
   import { nativeLabEnabled, theme } from "#lib/native/state.svelte.ts";
   import { labContext, RuneCounter, runeCounter, screenLab, type RowHandle } from "#lib/native/dev/model.svelte.ts";
   import Binding from "#lib/native/dev/Binding.svelte";
@@ -177,8 +177,8 @@
     else if (initialState === "error") trip = true;
   });
 
-  const position = createSharedValue(0);
-  const finishedAt = createSharedValue(0);
+  const position = createMotionValue(0);
+  let finishedAt = 0;
   let animationTarget = $state(false);
   let animationLoop = $state(false);
   let animationKind = $state<"timing" | "spring">("timing");
@@ -186,27 +186,33 @@
   let animatedTaps = $state(0);
   let animationMounted = false;
   let animationReady: (() => void) | undefined;
+  let animSquare = $state<MotionTargetLike | null>(null);
   $effect(() => { if (panel !== "animation") animationMounted = false; });
-  const animatedStyle = () => {
-    "worklet";
-    return { transform: [{ translateX: position.value * 180 }, { rotate: `${position.value * 180}deg` }], opacity: 0.45 + position.value * 0.55 };
-  };
+  $effect(() => {
+    if (!animSquare) return;
+    const binding = motionBind(animSquare, {
+      translateX: [position, [0, 1], [0, 180]],
+      rotate: [position, [0, 1], [0, 180]],
+      opacity: [position, [0, 1], [0.45, 1]],
+    });
+    return () => binding.dispose();
+  });
   $effect(() => {
     const target = animationTarget ? 1 : 0;
-    position.value = animationLoop
-      ? withRepeat(withSequence(withTiming(1, { duration: 700 }), withTiming(0, { duration: 700 })), -1)
-      : animationKind === "spring" ? withSpring(target) : withTiming(target, { duration: 700 });
-    return () => cancelAnimation(position);
+    let active = true;
+    const loop = () => {
+      if (!active) return;
+      position.sequence(
+        [{ kind: "timing", toValue: 1, duration: 700 }, { kind: "timing", toValue: 0, duration: 700 }],
+        (ok) => { if (ok && active) loop(); },
+      );
+    };
+    if (animationLoop) loop();
+    else if (animationKind === "spring") position.spring(target);
+    else position.timing(target, { duration: 700 });
+    return () => { active = false; position.cancel(); };
   });
-  function finished(finished?: boolean) { "worklet"; if (finished) finishedAt.value = Date.now(); }
-  function startProbe() {
-    "worklet";
-    cancelAnimation(position);
-    position.value = 0;
-    finishedAt.value = 0;
-    position.value = withTiming(1, { duration: 400, reduceMotion: ReduceMotion.Never }, finished);
-    return Date.now();
-  }
+  onDestroy(() => { position.dispose(); });
   function check(name: string, condition: boolean, detail = "") { checks.push({ name, passed: condition, detail }); }
   async function settle() { await tick(); await Promise.resolve(); await tick(); }
   async function verifyAnimation() {
@@ -216,14 +222,18 @@
       const timeout = setTimeout(() => { animationReady = undefined; reject(new Error("Animated view did not lay out")); }, 5000);
       animationReady = () => { clearTimeout(timeout); animationReady = undefined; resolve(); };
     });
-    const start = runOnUISync(startProbe);
+    position.cancel();
+    position.set(0);
+    finishedAt = 0;
+    const start = Date.now();
+    position.timing(1, { duration: 400, onFinish(ok) { if (ok) finishedAt = Date.now(); } });
     let checksum = 0;
     while (Date.now() - start < 1000) checksum = Math.imul(checksum + 1, 1664525);
     const end = Date.now();
-    const completion = finishedAt.value;
+    const completion = finishedAt;
     const detail = `UI completion ${completion ? completion - start : "missing"} ms; JS busy ${end - start} ms; checksum ${checksum}`;
     animationReport = detail;
-    check("Reanimated UI runtime continues while JS is busy", completion > start && completion < end - 100, detail);
+    check("Native UI motion continues while JS is busy", completion > start && completion < end - 100, detail);
   }
 
   async function runChecks() {
@@ -416,9 +426,9 @@
   {:else}
     <Text style={textStyle}>Transforms and opacity run through Reanimated. Normal controls respect the system’s reduced-motion setting.</Text>
     <View style={{ height: 100, padding: 16, borderRadius: 16, backgroundColor: theme.surface }}>
-      <AnimatedView {animatedStyle} testID="qa-mask-square" onLayout={() => { animationMounted = true; animationReady?.(); }} accessibilityLabel="Reanimated test square" style={{ width: 52, height: 52, borderRadius: 12, backgroundColor: "#3685ff" }}>
+      <View ref={(handle) => { animSquare = handle as MotionTargetLike | null; }} testID="qa-mask-square" onLayout={() => { animationMounted = true; animationReady?.(); }} accessibilityLabel="Motion test square" style={{ width: 52, height: 52, borderRadius: 12, backgroundColor: "#3685ff" }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Animated touch target" onPress={() => { animatedTaps++; }} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Text style={{ color: "white" }}>Tap</Text></Pressable>
-      </AnimatedView>
+      </View>
     </View>
     <Text style={textStyle}>Animated taps: {animatedTaps}</Text>
     <Button label="Animate timing" onPress={() => { animationLoop = false; animationKind = "timing"; animationTarget = !animationTarget; }} disabled={running} />

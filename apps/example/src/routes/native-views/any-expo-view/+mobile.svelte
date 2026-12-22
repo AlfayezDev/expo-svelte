@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { Text } from "expo-svelte";
-  import { defineExpoView, type ExpoViewHandle } from "expo-svelte/foreign";
+  import { defineExpoView, type ExpoViewHandle } from "@expo-svelte/foreign";
   import type { CameraNativeProps, CameraViewRef } from "expo-camera";
   import CameraManager from "expo-camera/build/ExpoCameraManager";
   import resolveAssetSource from "react-native/Libraries/Image/resolveAssetSource";

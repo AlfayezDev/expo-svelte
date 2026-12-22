@@ -14,11 +14,10 @@ import { parseSmokeBody, parseSmokeCompletion, parseSmokeResults } from "../pars
 import { moduleResults, parseSmokeResultsFile } from "../commands/ios-smoke.ts";
 import { ascii, decodeBase64, encodeBase64, hex, looksRandom } from "../../src/lib/native/dev/smoke-bytes.ts";
 import { smokeModules } from "../../src/lib/native/dev/smoke-rules.ts";
-import { alwaysLinkedPackages } from "../../../../packages/expo-svelte/src/vendored.ts";
 import { formatSmokeLine as format, formatSmokeSummary as summarize, oneLine, type SmokePath } from "../../src/lib/native/dev/smoke-log.ts";
 
 /** The packages only the smoke app links or bundles: the CommonJS file app.config.ts and react-native.config.js read. */
-const { smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyPackages: string[]; smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[] };
+const { smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyPackages: string[]; smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[]; libraryDependencyPackages: string[] };
 /** The local Expo modules for the QA lab only (`qaOnlyModules` in app.config.ts), and the ones of them each platform links: the touch injector and the view bench are Android's, SvelteQA is iOS's. */
 const qaOnlyModules = ["svelte-qa-android", "svelte-qa-ios", "view-bench"];
 const qaOnlyLinked = { android: ["svelte-qa-android", "view-bench"], ios: ["svelte-qa-ios"] };
@@ -306,11 +305,10 @@ describe("the pinned list, the module table and the checks agree", () => {
 		expect(used["@react-native-firebase/app"]).toBe("^24.0.0");
 		expect(used["@sentry/react-native"]).toBe("~8.28.0");
 		expect(used["@intercom/intercom-react-native"]).toBe("10.7.0");
-		// The packages the library carries itself (packages/expo-svelte/VENDORING.md) are not stand-ins here any more: the smoke app takes the vendored copy, so no variant lists them, and the table has the modules without a package
-		// (the nitro, mmkv, quick-crypto and quick-base64 ones; the animation, gesture and svg packages have no module of the smoke test). The list is the library's own: its always-linked packages (the optional libraries are the app's to turn on), except hermes-intl, which has no module in the smoke test.
-		expect([...libraryVendoredPackages].toSorted()).toEqual(alwaysLinkedPackages.map((vendored) => vendored.name).toSorted());
-		for (const name of libraryVendoredPackages) {
-			expect([name, name in used, name in libraryPackageJson.peerDependencies, table.modules.some((entry) => entry.packages.includes(name))]).toEqual([name, false, false, false]);
+		// Direct Engine carries zero vendored packages; core native dependencies (`mmkv`, `nitro`, `quick-crypto`, `quick-base64`) are direct dependencies of `expo-svelte`.
+		expect(libraryVendoredPackages).toEqual([]);
+		for (const name of libraryDependencyPackages) {
+			expect([name, name in used, name in libraryPackageJson.dependencies, name in libraryPackageJson.peerDependencies, table.modules.some((entry) => entry.packages.includes(name))]).toEqual([name, false, true, false, false]);
 		}
 		expect(table.modules.filter((entry) => ["mmkv", "quick-crypto", "quick-base64", "nitro", "live-direction"].includes(entry.id)).map((entry) => [entry.id, entry.packages, entry.shared])).toEqual([["mmkv", [], true], ["quick-crypto", [], true], ["quick-base64", [], true], ["nitro", [], true], ["live-direction", [], true]]);
 		expect(used["react-native-get-random-values"]).toBe("~2.0.0");
@@ -407,9 +405,8 @@ describe("three apps: the product and the QA app link the product's native modul
 			// What the product (and so the QA app) keeps: Expo's own modules, the shared packages, and the library's native modules (one package, `expo-svelte`: the engine on Android, the screens pod on iOS) the app ships.
 			const kept = ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-splash-screen", "expo-system-ui", "expo-svelte", "react-native-live-direction"];
 			for (const name of kept) expect([name, qa.expo.includes(name)]).toEqual([name, true]);
-			for (const name of ["react-native-reanimated", "react-native-webview", "react-native-maps"]) expect([name, qa.rn.includes(name)]).toEqual([name, true]);
-			// Both the 3 vendored engine packages and the unvendored native dependencies (MMKV, Nitro, SVG, quick-crypto, quick-base64) are autolinked across every variant.
-			const alwaysPresent = [...libraryVendoredPackages, "react-native-mmkv", "react-native-nitro-modules", "react-native-svg", "react-native-quick-crypto", "react-native-quick-base64"];
+			// The core native dependencies of `expo-svelte` (`mmkv`, `nitro`, `quick-crypto`, `quick-base64`) plus `@expo-svelte/foreign`'s `react-native-svg` are autolinked across every variant.
+			const alwaysPresent = [...libraryDependencyPackages, "react-native-svg"];
 			for (const name of alwaysPresent) expect([name, qa.rn.includes(name), product.rn.includes(name), smoke.rn.includes(name)]).toEqual([name, true, true, true]);
 		}, 60_000); // runs both real autolinkers three times: seconds on a busy machine
 	}

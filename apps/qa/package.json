@@ -40,6 +40,7 @@
 		"vite": "catalog:"
 	},
 	"dependencies": {
+		"@expo-svelte/foreign": "workspace:*",
 		"@hmscore/react-native-hms-location": "^6.16.0-301",
 		"@intercom/intercom-react-native": "10.7.0",
 		"expo-svelte": "workspace:*",

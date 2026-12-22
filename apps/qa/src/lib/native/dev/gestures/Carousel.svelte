@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { ScrollView, Text, View, AnimatedView, createSharedValue, runOnJS, withSpring, Gesture } from "expo-svelte";
+  import { onDestroy } from "svelte";
+  import {
+    ScrollView, Text, View, attachPanGesture, createMotionValue, motionBind, type MotionTargetLike,
+  } from "expo-svelte";
   import { theme } from "../../state.svelte.ts";
   import type { Probe, Session } from "../gestures-lab.ts";
 
@@ -9,29 +12,48 @@
    */
   let { session, probe }: { session: Session; probe: Probe } = $props();
   const pages = ["#3685ff", "#22a06b", "#d9534f"];
-  const x = createSharedValue(0);
-  const base = createSharedValue(0);
-  const width = createSharedValue(0);
+  const x = createMotionValue(0);
+  let base = 0;
+  let width = 0;
+  let pagerRef = $state<MotionTargetLike | null>(null);
+  let stripRef = $state<MotionTargetLike | null>(null);
+  // svelte-ignore state_referenced_locally
+  const pagerProbe = probe("pager");
 
-  function count(event: "begin" | "start" | "finalize", ok: boolean) { session.count("pager", event, ok); }
-  function ended(ok: boolean, page: number) {
-    session.count("pager", "end", ok);
-    session.mark("page", page);
-  }
-
-  const pan = Gesture.Pan().activeOffsetX([-10, 10]).failOffsetY([-10, 10])
-    .onBegin(() => { runOnJS(count)("begin", true); })
-    .onStart(() => { runOnJS(count)("start", true); })
-    .onUpdate((event) => { x.value = base.value + event.translationX; })
-    .onEnd((event, success) => {
-      let next = Math.round(-base.value / width.value);
-      if (success && event.translationX < -width.value / 4) next = Math.min(2, next + 1);
-      else if (success && event.translationX > width.value / 4) next = Math.max(0, next - 1);
-      base.value = -next * width.value;
-      x.value = withSpring(base.value);
-      runOnJS(ended)(success, next);
-    })
-    .onFinalize((_event, success) => { runOnJS(count)("finalize", success); });
+  $effect(() => {
+    if (!stripRef) return;
+    const binding = motionBind(stripRef, { translateX: x });
+    return () => binding.dispose();
+  });
+  $effect(() => {
+    if (!pagerRef) return;
+    const pan = attachPanGesture(pagerRef, {
+      activeOffsetX: [-10, 10],
+      failOffsetY: [-10, 10],
+      driveX: { value: x, mode: "addStart" },
+      onActive() {
+        session.count("pager", "begin", true);
+        session.count("pager", "start", true);
+      },
+      onEnd(event) {
+        let next = width > 0 ? Math.round(-base / width) : 0;
+        if (event.translationX < -width / 4) next = Math.min(2, next + 1);
+        else if (event.translationX > width / 4) next = Math.max(0, next - 1);
+        base = -next * width;
+        x.spring(base);
+        session.count("pager", "end", true);
+        session.mark("page", next);
+        session.count("pager", "finalize", true);
+      },
+      onCancel() {
+        x.spring(base);
+        session.count("pager", "end", false);
+        session.count("pager", "finalize", false);
+      },
+    });
+    return () => pan.dispose();
+  });
+  onDestroy(() => { x.dispose(); });
   // svelte-ignore state_referenced_locally
   session.mark("page", 0);
   // svelte-ignore state_referenced_locally
@@ -41,14 +63,14 @@
 <ScrollView {...probe("scroll")} scrollEventThrottle={16} onScroll={(event) => { session.mark("scrollY", event.nativeEvent.contentOffset.y); }}
   style={{ height: 560 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
   <Text style={{ color: theme.foreground, fontSize: 15 }}>Swipe the pager sideways; drag up to scroll the page</Text>
-  <View {...probe("pager")} gesture={pan} onLayout={(event) => { width.value = event.nativeEvent.layout.width; }} style={{ height: 160, borderRadius: 12, overflow: "hidden" }}>
-    <AnimatedView collapsable={false} style={{ flexDirection: "row", width: "300%", height: 160 }} animatedStyle={() => { "worklet"; return { transform: [{ translateX: x.value }] }; }}>
+  <View {...pagerProbe} ref={(handle) => { pagerProbe.ref(handle); pagerRef = handle as MotionTargetLike | null; }} onLayout={(event) => { width = event.nativeEvent.layout.width; }} style={{ height: 160, borderRadius: 12, overflow: "hidden" }}>
+    <View collapsable={false} ref={(handle) => { stripRef = handle as MotionTargetLike | null; }} style={{ flexDirection: "row", width: "300%", height: 160 }}>
       {#each pages as color, index (color)}
         <View style={{ width: "33.3333%", height: 160, backgroundColor: color, alignItems: "center", justifyContent: "center" }}>
           <Text style={{ color: "white", fontSize: 22, fontWeight: "600" }}>Page {index + 1}</Text>
         </View>
       {/each}
-    </AnimatedView>
+    </View>
   </View>
   {#each Array.from({ length: 24 }, (_, index) => index + 1) as row (row)}
     <View style={{ height: 48, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, justifyContent: "center", paddingHorizontal: 14 }}>

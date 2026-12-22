@@ -283,9 +283,9 @@ describe("what the release bundle may hold", () => {
 		const source = join(resolve(platformDir, "../.."), "packages/expo-svelte/src");
 		const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
 		const { files, packages } = importClosure(join(source, "components/BlurView.svelte"), read);
-		// the wrapper's own files: the container `View`, the class and props helpers, the foreign-view naming (and what that reads)
+		// the wrapper's own files: the native `<native-blur>` component and the shared props helper (zero Fabric foreign bridge, zero expo-blur)
 		const own = files.map((file) => file.slice(source.length + 1));
-		for (const file of ["components/BlurView.svelte", "components/View.svelte", "fabric/foreign.ts", "native-props.ts"]) expect([file, own.includes(file)]).toEqual([file, true]);
+		for (const file of ["components/BlurView.svelte", "native-props.ts"]) expect([file, own.includes(file)]).toEqual([file, true]);
 		expect(files.filter((file) => expoBlurReaches.some((pattern) => pattern.test(file)))).toEqual([]);
 		expect(packages.filter((name) => expoBlurReaches.some((pattern) => pattern.test(name)))).toEqual([]);
 	});

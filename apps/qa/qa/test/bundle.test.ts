@@ -178,9 +178,13 @@ describe("the JavaScript bundles", () => {
 			expect(text.includes("smoke-checks")).toBe(variant === "");
 		}, 120_000);
 	}
-	test("every app bundles the vendored engine packages from vendor/ and core native dependencies from node_modules/, with no stub", () => {
+	test("every app bundles core native dependencies from node_modules/ with no vendored or evicted UI packages", () => {
 		for (const variant of ["", "production", "smoke"]) {
 			const { modules, text } = bundled(variant);
+			for (const library of ["react-native-reanimated", "react-native-worklets", "react-native-gesture-handler"]) {
+				expect([variant, library, modules.filter((module) => module.includes(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, []]);
+				expect([variant, library, modules.filter((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, []]);
+			}
 			for (const library of libraryVendoredPackages) {
 				expect([variant, library, modules.some((module) => module.startsWith(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, true]);
 				expect([variant, library, modules.filter((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, []]);
@@ -219,8 +223,8 @@ const tableModule = /^apps\/qa\/\.expo-svelte\/routes\.[^/]+\.ts$/;
 const classTable = /^apps\/qa\/\.expo-svelte\/classes\.[^/]+\.ts$/;
 /** What the product has in the class table's place: the library's own empty table (an app with no `css` option). */
 const emptyClassTable = "packages/expo-svelte/src/css/empty-table.ts";
-/** What only the lab may bring along: its assets, the workspace package (the foreign view wrappers) and the libraries. */
-const labDependency = /^(?:apps\/qa\/assets\/native\/lab\/|packages\/expo-svelte\/|node_modules\/)|\/node_modules\//;
+/** What only the lab may bring along: its assets, the workspace packages (including optional `@expo-svelte/foreign` wrappers) and the libraries. */
+const labDependency = /^(?:apps\/qa\/assets\/native\/lab\/|packages\/expo-svelte(?:-foreign)?\/|node_modules\/)|\/node_modules\//;
 
 describe("the development lab", () => {
 	test("the product has no /__dev route and no module of the lab; what shared code still imports from it is a stub", () => {
@@ -256,13 +260,11 @@ describe("the development lab", () => {
 		// No module of the app outside the lab is only in the QA app, and the product has none of the lab's own modules.
 		expect(lab.filter((module) => !labModule.test(module) && !labDependency.test(module))).toEqual([]);
 		expect(lab.filter((module) => labModule.test(module)).length).toBe([...qa].filter((module) => labModule.test(module)).length);
-		// The libraries only the lab imports are out of the product with it.
-		for (const library of ["expo-video/", "expo-keep-awake/"]) {
+		// The libraries only the lab imports (including optional `@expo-svelte/foreign/svg` -> `react-native-svg`) are out of the product with it.
+		for (const library of ["expo-keep-awake/", "react-native-svg/"]) {
 			expect([library, [...qa].some((module) => module.includes(library))]).toEqual([library, true]);
 			expect([library, [...product].some((module) => module.includes(library))]).toEqual([library, false]);
 		}
-		// react-native-svg is not one of them: it is a required peer, and the main entry exports its components, so every app has its extraction code.
-		expect(["react-native-svg/", [...product].some((module) => module.includes("react-native-svg/"))]).toEqual(["react-native-svg/", true]);
 		expect(lab.length).toBeGreaterThan(100);
 	}, 120_000);
 	test("a route table synced for another variant changes nothing: each variant bundles its own", () => {

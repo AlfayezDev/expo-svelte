@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { requireOptionalNativeModule } from "expo-modules-core";
-  import { Text, View, createSharedValue } from "expo-svelte";
+  import { Text, View } from "expo-svelte";
   import { theme } from "../../state.svelte.ts";
   import ChurnItem from "./ChurnItem.svelte";
   import { CHURN_ROUNDS, type Session } from "../gestures-lab.ts";
@@ -12,7 +12,6 @@
    * (`fabricStats().gestures`: records, native handlers, UI-thread registrations) and the engine's live views must be back to what they were.
    */
   let { session }: { session: Session } = $props();
-  createSharedValue(0); // loads Reanimated before the first gesture is made
 
   /** The gesture host's counts (`fabricStats().gestures` of `expo-svelte/app`, which the host publishes on `globalThis.__svelteFabric`; importing the module would pull the renderer into the app's type check). */
   const hostStats = () => (globalThis as { __svelteFabric?: { stats(): { gestures: { records: number; handlers: number; eventHandlers: number } | null } } }).__svelteFabric?.stats().gestures ?? null;

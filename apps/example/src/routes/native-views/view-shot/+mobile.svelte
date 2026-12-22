@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Image, Text, View } from "expo-svelte";
-  import { ViewShot } from "expo-svelte/foreign";
+  import { ViewShot } from "@expo-svelte/foreign";
   import Button from "#lib/components/Button.svelte";
   import Page from "#lib/components/Page.svelte";
   import Section from "#lib/components/Section.svelte";

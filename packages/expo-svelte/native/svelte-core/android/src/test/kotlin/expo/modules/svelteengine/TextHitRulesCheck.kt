@@ -328,28 +328,23 @@ private fun text(main: String, name: String): String {
  * Tripwires, not behaviour: what a host cannot run (the view, the root, the JNI and Fabric glue) is read for the calls into the checked code, so that a change which
  * stops using it fails here instead of passing every check above. A refactor that keeps the behaviour may have to change them.
  */
-private fun tripwires(main: String) {
-  val encoder = text(main, "PropsEncoder.cpp")
+private fun tripwires(main: String, coreDir: String) {
+  val encoder = text(coreDir, "DirectEngineCore.cpp")
   val props = text(main, "Props.kt")
   val engineText = text(main, "EngineText.kt")
   val root = text(main, "EngineRoot.kt")
-  val delegate = text(main, "MountingDelegate.cpp")
   val image = text(main, "EngineImage.kt")
   val spinner = text(main, "EngineSpinner.kt")
   val clicks = "override fun onTouchEvent(event: MotionEvent): Boolean = isClickable"
 
-  expect("the encoder writes the record through the wire header", encoder.contains("fragmentwire::encodeTarget(target, fragment.parentShadowView.tag, ta.role, ta.accessibilityRole)"), true)
+  expect("DirectEngineCore writes the fragment target record through CoreA11yWire", encoder.contains("a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : slotTag, f.isLink)"), true)
   expect("the decoder reads it through the wire decoder", props.contains("FragmentWire.TARGET ->") && props.contains("FragmentWire.tag(ops, i)") && props.contains("FragmentWire.isLink(ops, i)"), true)
   expect("the view asks the rules, with its padding and offset", engineText.contains("TextHitRules.tagForTouch(LayoutLines(l), x, y, node.padL, node.padT, verticalOffset, r, own)"), true)
   expect("the view builds the runs and the links with the rules", engineText.contains("TextHitRules.runs(") && engineText.contains("TextHitRules.linkRanges(r, string.length)"), true)
   expect("the view makes the link spans once", engineText.contains("linked = out") && engineText.split("linked = null").size == 3, true)
   expect("the root asks for a touch that starts and for one that joins", root.contains("val tag = tagAt(target, ev.x, ev.y)") && root.contains("tagAt(target, ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))"), true)
-  expect("and asks native whether the node has an emitter", root.contains("TextHitRules.resolve(") && root.contains("native?.hasEmitter(it)"), true)
+  expect("and checks whether the nested tag is a Direct Engine tag", root.contains("TextHitRules.resolve(") && root.contains("DirectHandle.isDirectTag(it)"), true)
   expect("the position JavaScript gets stays the paragraph's", root.contains("HitTest.toLocal(this, views[i], lastX[i], lastY[i], local)"), true)
-  expect("nested Text emitters are kept on create, update and delete", Regex("""if \(isNestedText\(newView\)\) setEmitter""").containsMatchIn(delegate) &&
-    Regex("""isNestedText\(newView\) && oldView\.eventEmitter != newView\.eventEmitter""").containsMatchIn(delegate) &&
-    Regex("""isNestedText\(oldView\)\) eraseEmitter""").containsMatchIn(delegate), true)
-  expect("and nothing else of a nested Text reaches Kotlin", Regex("""isNestedText\(\w+\)""").findAll(delegate).count(), 3)
   // A clickable view the engine hands every touch to must not perform the click on the lift (a second press, on the node, after the touch's own).
   expect("a text does not perform the click of a touch", engineText.contains(clicks), true)
   expect("nor does an image", image.contains(clicks), true)
@@ -359,6 +354,8 @@ private fun tripwires(main: String) {
 fun main(args: Array<String>) {
   rules()
   runs()
-  tripwires(args.getOrNull(0) ?: error("usage: TextHitRulesCheck <svelte-core android main directory>"))
+  val mainDir = args.getOrNull(0) ?: error("usage: TextHitRulesCheck <svelte-core android main directory> [core directory]")
+  val coreDir = args.getOrNull(1) ?: File(mainDir).parentFile.parentFile.parentFile.resolve("core").path
+  tripwires(mainDir, coreDir)
   System.err.println("TextHitRulesCheck: $checks checks")
 }

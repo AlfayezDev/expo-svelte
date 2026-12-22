@@ -3,13 +3,10 @@ import { builtOf, type HtmlNode } from "./html-checks.ts";
 import { expectations, times, transitionCheckNames, type Settled, type Verdict } from "./transition-checks.ts";
 
 /**
- * The transition checks of the native checks lab (`/__dev`, "Run all checks", after the HTML checks): the elements of `TransitionsScreen.svelte` are shown, hidden, shuffled and opened, and what the host and
- * Reanimated did to them is read on the device (`transition-checks.ts` says which reads). Nothing here plays an animation or works out a frame: the screen's own `in:`, `out:`, `transition:` and `animate:` run
- * through the host's animation layer, and each check reads its state: `getAnimations()` and the progress it reports, the animation state the host keeps on the node, the props it built the view with, and
- * the committed tree's box of the view from `nativeFabricUIManager`, with and without the transform that Reanimated's last values put over it.
- *
- * The progress signal of the last check is the one the host itself uses: `Playback.currentTime` of an animation is the value of its shared value, which the UI runtime moves and a read from JavaScript asks
- * the UI runtime for. The lab's own check of the runtime (`verifyAnimation`, `+mobile.svelte`) is the same measure with a shared value of its own; this one is the shared value of a real transition.
+ * The transition checks of the native checks lab (`/__dev`, "Run all checks", after the HTML checks): the elements of `TransitionsScreen.svelte` are shown, hidden, shuffled and opened, and what the Direct Engine
+ * host and `EngineAnimator` did to them is read on the device (`transition-checks.ts` says which reads). Nothing here plays an animation or works out a frame: the screen's own `in:`, `out:`, `transition:` and
+ * `animate:` run through Direct Engine's native animation layer (`EngineAnimator`), and each check reads its state: `getAnimations()` and the progress it reports, the props the host built the view with, and
+ * the committed tree's box of the view from `__svelteDirectEngine.getBoundingClientRect(tag, includeTransform)`, with and without the committed native transform.
  */
 
 /** What `TransitionsScreen.svelte` hands out. */
@@ -33,7 +30,8 @@ type AnimatedNode = {
   getAnimations(): readonly Animation[];
   getBoundingClientRect(): { x: number; y: number; width: number; height: number };
 };
-type Binding = { getBoundingClientRect?(node: unknown, includeTransform: boolean): Box | undefined };
+type DirectRect = { x: number; y: number; width: number; height: number };
+type DirectBinding = { getBoundingClientRect?(tag: number, includeTransform?: boolean): DirectRect | null };
 
 const itemNames = [1, 2, 3, 4].map((id) => `item-${id}`);
 const settle = async () => { await tick(); await Promise.resolve(); await tick(); };
@@ -55,12 +53,14 @@ function block(ms: number): void {
   void checksum;
 }
 
-const binding = (): Binding | undefined => (globalThis as { nativeFabricUIManager?: Binding }).nativeFabricUIManager;
-/** The committed tree's box of the node's view, with or without the committed transform (React Native's synchronous layout read, the one the host's own `getBoundingClientRect` is made from). */
+const directBinding = (): DirectBinding | undefined => (globalThis as { __svelteDirectEngine?: DirectBinding }).__svelteDirectEngine;
+/** The committed tree's box of the node's view, with or without the committed transform (Direct Engine's synchronous layout read). */
 function committed(node: AnimatedNode, includeTransform: boolean): Box | null {
-  const handle = (node.hostState as { node?: unknown } | null | undefined)?.node;
-  const read = binding()?.getBoundingClientRect;
-  return handle && read ? read.call(binding(), handle, includeTransform) ?? null : null;
+  const tag = (node.hostState as { tag?: number } | null | undefined)?.tag;
+  const read = directBinding()?.getBoundingClientRect;
+  if (typeof tag !== "number" || !read) return null;
+  const rect = read.call(directBinding(), tag, includeTransform);
+  return rect ? [rect.x, rect.y, rect.width, rect.height] : null;
 }
 /** How far the committed box with the committed transform is from the one without it, in px: zero when the node's committed transform is identity. */
 function moved(node: AnimatedNode): number | null {
@@ -75,23 +75,26 @@ function drawnOff(node: AnimatedNode): number {
   const box = node.getBoundingClientRect();
   return laid ? Math.max(Math.abs(box.x - (laid[0] as number)), Math.abs(box.y - (laid[1] as number))) : 0;
 }
-/** The progress of the node's running animations in ms (the shared value, read from the UI runtime), the furthest one; null when none runs. */
+/** The progress of the node's running animations in ms (driven by the native UI clock), the furthest one; null when none runs. */
 function progress(node: AnimatedNode): number | null {
   const running = node.getAnimations().filter((animation) => animation.playState === "running" && animation.currentTime !== null);
   return running.length === 0 ? null : Math.max(...running.map((animation) => animation.currentTime as number));
 }
 const animationState = (node: AnimatedNode) => node.dom?.animation ?? null;
-const restoring = (node: AnimatedNode): boolean => (animationState(node)?.restore ?? null) !== null;
+/** True if a restore is pending or an animation entry remained attached after the node left the tree. */
+const restoring = (node: AnimatedNode): boolean =>
+  (animationState(node)?.restore ?? null) !== null || (node.parent === null && node.getAnimations().length > 0);
 
 function settledOf(node: AnimatedNode): Settled {
   const built = builtOf(node as unknown as HtmlNode);
   const state = animationState(node);
+  const activeCount = node.getAnimations().length;
   return {
-    animations: node.getAnimations().length,
-    drawing: state?.entries?.length ?? 0,
+    animations: activeCount,
+    drawing: state?.entries?.length ?? activeCount,
     restoring: restoring(node),
-    // The host marks a view that an animation draws (`collapsable: false`, and the worklet's updater): both go when the animations are over.
-    animated: built?.props.collapsable === false || (state?.updater ?? null) !== null,
+    // In Direct Engine, an active animation handle staying attached after the transition ended means cleanup never ran.
+    animated: built?.props.collapsable === false || (state?.updater ?? null) !== null || activeCount > 0,
     opacity: built?.style.opacity,
     transform: built?.style.transform,
     moved: moved(node),
@@ -119,7 +122,7 @@ export async function runTransitionChecks(probe: TransitionProbeHandle | undefin
   const fader = await mounted("fader");
   if (fader) {
     await until(() => count("fader introend") > introEnds, times.fade + 3000);
-    // The animation is cancelled when Svelte hears it end, and the host writes the node's own values back, takes its worklet away and lets Reanimated's last values of it go, over a few frames.
+    // The animation is cancelled when Svelte hears it end, restoring base tracks on native `EngineAnimator`.
     await until(() => fader.getAnimations().length === 0 && !restoring(fader), 1500);
     await sleep(150);
   }
@@ -153,7 +156,7 @@ export async function runTransitionChecks(probe: TransitionProbeHandle | undefin
   const got = [...places].sort((a, b) => a.y - b.y).map((place) => place.id);
   outcomes.set(flip, expectations.flip(played, places.map(({ id, item }) => ({ id, animations: item.getAnimations().length, moved: moved(item) })), expected, got));
 
-  // The panel opens with `transition:slide` and is closed again half way: the same transition goes back from where it is, the node leaves, and nothing is left to be written back to it.
+  // The panel opens with `transition:slide` and is closed again half way: the same transition goes back from where it is, the node leaves, and nothing is left attached to it.
   probe.setOpen(true);
   await settle();
   const panel = await mounted("panel");
@@ -169,7 +172,7 @@ export async function runTransitionChecks(probe: TransitionProbeHandle | undefin
     outcomes.set(reversed, expectations.reversed(midway, count("panel outroend") - panelEnds, removed, restoring(panel)));
   } else outcomes.set(reversed, { passed: false, detail: "the panel did not mount" });
 
-  // The panel opens again, and the JavaScript thread is blocked for 300 ms while its animation runs: the progress is the UI runtime's, so it moves by as much as the time that passed.
+  // The panel opens again, and the JavaScript thread is blocked for 300 ms while its animation runs: progress runs on the UI clock, so it moves by as much as the time that passed.
   probe.setOpen(true);
   await settle();
   const sliding = await mounted("panel");

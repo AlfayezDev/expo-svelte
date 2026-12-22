@@ -18,6 +18,7 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"dependencies": {
+		"@expo-svelte/foreign": "workspace:*",
 		"expo-svelte": "workspace:*",
 		"@sveltejs/kit": "3.5.2",
 		"expo": "~59.0.1",

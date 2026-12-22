@@ -1,19 +1,25 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { View, createSharedValue, Gesture } from "expo-svelte";
+  import {
+    View, attachLongPressGesture, attachPanGesture, attachTapGesture, createMotionValue, type MotionTargetLike,
+  } from "expo-svelte";
 
-  /** The view `gestures-churn` mounts and unmounts: three gestures in a Simultaneous, all on the UI thread or all on the JavaScript thread (`js`). */
+  /** The view `gestures-churn` mounts and unmounts: three native Direct Engine gestures attached and disposed together. */
   let { js, mounted, unmounted }: { js: boolean; mounted: () => void; unmounted: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const onJs = js;
-  const hits = createSharedValue(0);
+  const hits = createMotionValue(0);
+  let targetRef = $state<MotionTargetLike | null>(null);
 
-  const pan = onJs ? Gesture.Pan().runOnJS(true).onUpdate(() => { /* counted nowhere: the lab checks what is left behind */ }) : Gesture.Pan().onUpdate(() => { hits.value += 1; });
-  const tap = onJs ? Gesture.Tap().runOnJS(true).onEnd(() => { /* as above */ }) : Gesture.Tap().onEnd(() => { hits.value += 1; });
-  const longPress = onJs ? Gesture.LongPress().runOnJS(true).onStart(() => { /* as above */ }) : Gesture.LongPress().onStart(() => { hits.value += 1; });
-  const all = Gesture.Simultaneous(pan, tap, longPress);
+  $effect(() => {
+    if (!targetRef) return;
+    const pan = attachPanGesture(targetRef, { driveX: onJs ? undefined : { value: hits } });
+    const tap = attachTapGesture(targetRef, { onEnd() { hits.set(hits.value + 1); } });
+    const lp = attachLongPressGesture(targetRef, { onActive() { hits.set(hits.value + 1); } });
+    return () => { pan.dispose(); tap.dispose(); lp.dispose(); };
+  });
   onMount(() => { mounted(); });
-  onDestroy(() => { unmounted(); });
+  onDestroy(() => { hits.dispose(); unmounted(); });
 </script>
 
-<View gesture={all} collapsable={false} style={{ width: 60, height: 60, borderRadius: 8, backgroundColor: onJs ? "#d9534f" : "#3685ff" }} />
+<View ref={(handle) => { targetRef = handle as MotionTargetLike | null; }} collapsable={false} style={{ width: 60, height: 60, borderRadius: 8, backgroundColor: onJs ? "#d9534f" : "#3685ff" }} />

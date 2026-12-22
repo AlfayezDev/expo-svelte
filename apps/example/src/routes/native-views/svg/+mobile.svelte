@@ -1,19 +1,26 @@
 <script lang="ts">
-  import { View, createSharedValue, withRepeat, withTiming, Circle, Defs, Path, Rect, Stop, Svg, SvgLinearGradient, SvgXml, SvgText } from "expo-svelte";
+  import { onDestroy } from "svelte";
+  import { Tween } from "svelte/motion";
+  import { View } from "expo-svelte";
+  import { Circle, Defs, Path, Rect, Stop, Svg, SvgLinearGradient, SvgXml, SvgText } from "@expo-svelte/foreign/svg";
   import Page from "#lib/components/Page.svelte";
   import Section from "#lib/components/Section.svelte";
   import { scroller, useDemo } from "#lib/demo.ts";
   import { theme } from "#lib/theme.svelte.ts";
 
-  // The main entry has react-native-svg as Svelte components: the same elements and props (`Svg`, `Rect`, `Circle`, `Path`, the
-  // gradients, ...). `animatedProps` on any element is a worklet that writes native props on the UI thread, here the circle's radius from a
-  // shared value. `SvgXml` draws a whole SVG document from a string. The SVG `Text` is `SvgText`, the primitive keeps the name.
-  const radius = createSharedValue(6); // first: it loads Reanimated, so the worklet below captures the real functions
-  radius.value = withRepeat(withTiming(14, { duration: 900 }), -1, true);
-  const pulse = () => { "worklet"; return { r: radius.value }; };
+  // `@expo-svelte/foreign/svg` wraps react-native-svg's elements as Svelte components (`Svg`, `Rect`, `Circle`, `Path`,
+  // gradients, ...). `SvgXml` draws a whole SVG document from a string. The SVG `Text` is `SvgText`, the primitive keeps the name.
+  const radius = new Tween(6, { duration: 900 });
+  let grown = true;
+  void radius.set(14);
+  const pulseTimer = setInterval(() => {
+    grown = !grown;
+    void radius.set(grown ? 14 : 6);
+  }, 900);
+  onDestroy(() => clearInterval(pulseTimer));
   const check = `<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" fill="none" stroke="#30a46c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-  // `?demo`: the circle pulses by itself on the UI thread; the script holds on it, then scrolls down to the path and the XML drawing and back.
+  // `?demo`: the circle pulses continuously; the script holds on it, then scrolls down to the path and the XML drawing and back.
   let { url }: { url: URL } = $props();
   const view = scroller();
   useDemo(() => url, [
@@ -22,7 +29,7 @@
   ], { settle: 2500 });
 </script>
 
-<Page title="SVG" scrollRef={view.ref} intro="Svg draws vector graphics with react-native-svg's elements. Shapes, paths, gradients and text are components, and a circle can be animated on the UI thread without JavaScript.">
+<Page title="SVG" scrollRef={view.ref} intro="Svg draws vector graphics with react-native-svg's elements. Shapes, paths, gradients and text are components, and a circle can be animated smoothly.">
   <Section title="Shapes, gradient and text">
     <View style={{ alignItems: "center" }}>
       <Svg width={200} height={100} viewBox="0 0 200 100" accessibilityLabel="A gradient card with a pulsing dot">
@@ -33,7 +40,7 @@
           </SvgLinearGradient>
         </Defs>
         <Rect width="200" height="100" rx="16" fill="url(#card)" />
-        <Circle cx="40" cy="50" r="6" fill="#ffffff" animatedProps={pulse} />
+        <Circle cx="40" cy="50" r={radius.current} fill="#ffffff" />
         <SvgText x="110" y="57" fill="#ffffff" fontSize="22" fontWeight="bold" textAnchor="middle">SVG</SvgText>
       </Svg>
     </View>

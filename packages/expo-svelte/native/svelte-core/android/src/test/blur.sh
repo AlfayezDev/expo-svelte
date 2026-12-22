@@ -18,4 +18,4 @@ elif blur="$(cd "$here" && node -p "require('path').dirname(require.resolve('exp
 fi
 
 kotlinc -nowarn "$main/BlurRules.kt" "$here/kotlin/expo/modules/svelteblur/BlurRulesCheck.kt" -include-runtime -d "$work/blur-check.jar"
-java -cp "$work/blur-check.jar" expo.modules.svelteblur.BlurRulesCheckKt "$main/SvelteBlurModule.kt" "$main/SvelteBlurView.kt" "$main/Backdrop.kt" "$main/SoftCopies.kt" ${tints:+"$tints"}
+java -cp "$work/blur-check.jar" expo.modules.svelteblur.BlurRulesCheckKt "$here/../main/java/expo/modules/svelteengine/views/EngineBlur.kt" "$main/Backdrop.kt" "$main/SoftCopies.kt" ${tints:+"$tints"}

@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
+  import { fade } from "svelte/transition";
   import Dimensions from "react-native/Libraries/Utilities/Dimensions";
   import Platform from "react-native/Libraries/Utilities/Platform";
   import { requireOptionalNativeModule } from "expo-modules-core";
   import { File, Paths } from "expo-file-system";
   import StressTile from "./StressTile.svelte";
   import { estimatePeriod, startFrameMonitor, stopFrameMonitor, summarizeFrames } from "./frames.ts";
-  import { AnimatedView, createSharedValue } from "expo-svelte";
-  import { FadeIn, FadeOut } from "react-native-reanimated";
+  import { createMotionValue } from "expo-svelte";
   import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Switch, Text, TextInput, View } from "expo-svelte/core";
   import LeanText from "./lean/LeanText.svelte";
   import LeanView from "./lean/LeanView.svelte";
@@ -51,7 +51,8 @@
     return () => clearInterval(timer);
   });
   let tileVariant = $state<"default" | "css">("default");
-  const completions = createSharedValue(0);
+  const completions = createMotionValue(0);
+  onDestroy(() => { completions.dispose(); });
   const tileMounted = () => {};
   const tileRemoved = () => {};
   async function animationRound(variant: "default" | "css") {
@@ -147,7 +148,7 @@
   </Modal>
   <View style={{ flexDirection: "row", gap: 8, alignItems: "center", minHeight: 44 }}>
     <Text style={{ fontSize: 13, color: "#191b1e" }} testID="spike-fade-count">fade toggles: {fadeToggles}</Text>
-    {#if fadeBox}<AnimatedView entering={FadeIn.duration(600)} exiting={FadeOut.duration(600)} style={{ width: 40, height: 40, borderRadius: 8, backgroundColor: "#ff6347" }} accessibilityLabel="fade box" />{/if}
+    {#if fadeBox}<native-view transition:fade={{ duration: 600 }} nativeProps={{ style: { width: 40, height: 40, borderRadius: 8, backgroundColor: "#ff6347" }, accessibilityLabel: "fade box" }}></native-view>{/if}
   </View>
   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
     {#each tiles as id (id)}<StressTile {id} animated={true} variant={tileVariant} {completions} mounted={tileMounted} removed={tileRemoved} />{/each}

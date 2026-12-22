@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BlurView, Text, View } from "expo-svelte";
-  import { ExpoImage } from "expo-svelte/foreign";
+  import { ExpoImage } from "@expo-svelte/foreign";
   import Button from "#lib/components/Button.svelte";
   import Page from "#lib/components/Page.svelte";
   import Section from "#lib/components/Section.svelte";

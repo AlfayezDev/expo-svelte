@@ -1,6 +1,7 @@
 <script lang="ts" module>
-  import type { SharedValue, SvgHandle, SvgRootHandle } from "expo-svelte";
-  import type { LottieHandle, PdfHandle, RiveHandle, VideoHandle } from "expo-svelte/foreign";
+  import type { MotionValue } from "expo-svelte";
+  import type { LottieHandle, PdfHandle, RiveHandle, VideoHandle } from "@expo-svelte/foreign";
+  import type { SvgHandle, SvgRootHandle } from "@expo-svelte/foreign/svg";
   /** A host handle (`ref` of a view): its tag names the native view, `measureInWindow` gives the layout the engine measured. */
   export type Host = { readonly tag: number; measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void };
   export type LibraryKind = "image" | "blur" | "svelteblur" | "gradient" | "video" | "datetime" | "lottie" | "pdf" | "capture" | "rive" | "conic" | "shadow" | "text" | "svg";
@@ -15,12 +16,12 @@
     viewShot: { capture(): Promise<string> } | null;
     /** The image of the capture section's view, as the URI `captureRef` answers. */
     capture(): Promise<string>;
-    /** The number the animated text shows on the UI thread; null until the text section is mounted. */
-    count: SharedValue<number> | null;
+    /** The number the animated text shows; null until the text section is mounted. */
+    count: MotionValue | null;
     /** The first static icon's `Path` and the gradient card's `Svg`: `getTotalLength`, `getBBox`, `toDataURL`, ...; null until the SVG section is mounted. */
     svg: { path: SvgHandle | null; root: SvgRootHandle | null; heart: SvgRootHandle | null; ringSvg: SvgRootHandle | null; button: SvgRootHandle | null; own: SvgRootHandle | null };
-    /** The progress (0 to 1) the animated ring and dot of the SVG section follow on the UI thread; null until the section is mounted. */
-    ring: SharedValue<number> | null;
+    /** The progress (0 to 1) the animated ring and dot of the SVG section follow; null until the section is mounted. */
+    ring: MotionValue | null;
     pickDate(): Promise<Date | null>;
     /** The host handle of each section's view (the container for the libraries whose native view sits behind children), by kind, while it is mounted. */
     hosts: Partial<Record<LibraryKind, Host>>;
@@ -39,14 +40,12 @@
 </script>
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import {
-    Circle, Defs, Image, Path, Pressable, ReduceMotion, Rect, Stop, Svg, SvgLinearGradient, SvgText, SvgXml, Text, View,
-    createSharedValue, withRepeat, withTiming,
-  } from "expo-svelte";
+  import { Image, Pressable, Text, View, createMotionValue } from "expo-svelte";
   import {
     AnimateableText, BlurTargetView, BlurView, ConicGradient, DateTimePicker, ExpoBlurView, ExpoImage, LinearGradient, LottieView, Pdf, Rive, ShadowedView, Video, ViewShot,
     captureRef, openDatePicker, shadowStyle,
-  } from "expo-svelte/foreign";
+  } from "@expo-svelte/foreign";
+  import { Circle, Defs, Path, Rect, Stop, Svg, SvgLinearGradient, SvgText, SvgXml } from "@expo-svelte/foreign/svg";
   import Platform from "react-native/Libraries/Utilities/Platform";
   import labImage from "../../../../assets/native/lab/lab-image.png";
   import { theme } from "../state.svelte.ts";
@@ -115,33 +114,39 @@
       throw error;
     }
   }
-  // The text section's number: a shared value that runs 0 to 100 on the UI thread, which the animated text shows without JavaScript.
+  // The text section's number: a motion value that runs 0 to 100 on the native motion graph.
   // svelte-ignore state_referenced_locally
-  const count = kinds.includes("text") ? createSharedValue(0) : null;
-  const countText = () => {
-    "worklet";
-    return { text: `count ${Math.round(count ? count.value : 0)}` };
-  };
-  // The SVG section's ring: a shared value that runs 0 to 1 and back on the UI thread; the ring's dash offset and the dot's radius follow it without JavaScript
-  // (`animatedProps`: the native props `strokeDashoffset` and `r`).
+  const count = kinds.includes("text") ? createMotionValue(0) : null;
+  let countDisplay = $state(0);
+  // The SVG section's ring: a motion value that runs 0 to 1 and back.
   // svelte-ignore state_referenced_locally
-  const progress = kinds.includes("svg") ? createSharedValue(0) : null;
+  const progress = kinds.includes("svg") ? createMotionValue(0) : null;
+  let progressVal = $state(0);
   const circumference = 2 * Math.PI * 14;
-  const ringProps = () => {
-    "worklet";
-    return { strokeDashoffset: circumference * (1 - (progress ? progress.value : 0)) };
-  };
-  const dotProps = () => {
-    "worklet";
-    return { r: 3 + 3 * (progress ? progress.value : 0) };
-  };
+  let alive = true;
   const svgHandles: LibraryHandles["svg"] = { path: null, root: null, heart: null, ringSvg: null, button: null, own: null };
   onMount(() => {
-    if (count) count.value = withRepeat(withTiming(100, { duration: 5000, reduceMotion: ReduceMotion.Never }), -1);
-    if (progress) progress.value = withRepeat(withTiming(1, { duration: 1800, reduceMotion: ReduceMotion.Never }), -1, true);
+    const startMs = Date.now();
+    const timer = count || progress
+      ? setInterval(() => {
+          const elapsed = Date.now() - startMs;
+          if (count) {
+            const next = ((elapsed % 5000) / 5000) * 100;
+            count.set(next);
+            countDisplay = Math.round(next);
+          }
+          if (progress) {
+            const phase = (elapsed % 3600) / 1800;
+            const next = phase <= 1 ? phase : 2 - phase;
+            progress.set(next);
+            progressVal = next;
+          }
+        }, 50)
+      : undefined;
+    return () => { if (timer !== undefined) clearInterval(timer); };
   });
   libraryHandles.set(own, { get video() { return video; }, get lottie() { return lottie; }, get pdf() { return pdf; }, get rive() { return rive; }, get viewShot() { return viewShot; }, get count() { return count; }, get svg() { return svgHandles; }, get ring() { return progress; }, hosts, boxes, extras, shown: () => (count ? Math.round(count.value) : null), capture, pickDate });
-  onDestroy(() => { libraryHandles.delete(own); });
+  onDestroy(() => { alive = false; void alive; count?.dispose(); progress?.dispose(); libraryHandles.delete(own); });
 
   const stripes = ["#e5484d", "#f5d90a", "#30a46c", "#0091ff", "#8e4ec6"];
   /** The stripes behind the built-in blur: the first one's colour is a lab prop (the blur must show a change of what is behind it). */
@@ -278,8 +283,8 @@
               </Pressable>
               <Svg width={34} height={34} viewBox="0 0 36 36" accessibilityLabel="Progress ring" ref={(handle) => { svgHandles.ringSvg = handle; }}>
                 <Circle cx={18} cy={18} r={14} fill="none" stroke={theme.border} strokeWidth={4} />
-                <Circle cx={18} cy={18} r={14} fill="none" stroke="#0091ff" strokeWidth={4} strokeLinecap="round" strokeDasharray={[circumference]} strokeDashoffset={circumference} transform="rotate(-90 18 18)" animatedProps={ringProps} />
-                <Circle cx={18} cy={18} r={3} fill="#0091ff" animatedProps={dotProps} />
+                <Circle cx={18} cy={18} r={14} fill="none" stroke="#0091ff" strokeWidth={4} strokeLinecap="round" strokeDasharray={[circumference]} strokeDashoffset={circumference * (1 - progressVal)} transform="rotate(-90 18 18)" />
+                <Circle cx={18} cy={18} r={3 + 3 * progressVal} fill="#0091ff" />
               </Svg>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-around" }}>
@@ -289,7 +294,7 @@
         {:else}
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             {#if libraryLab.textStatic === null}
-              <AnimateableText text="count 0" animatedProps={countText} accessibilityLabel="Animated count" ref={keep(hosts, kind)} style={{ color: theme.foreground, fontSize: 28, fontWeight: "600" }} />
+              <AnimateableText text={`count ${countDisplay}`} accessibilityLabel="Animated count" ref={keep(hosts, kind)} style={{ color: theme.foreground, fontSize: 28, fontWeight: "600" }} />
             {:else}
               <AnimateableText text={libraryLab.textStatic} accessibilityLabel="Static text" ref={keep(hosts, kind)} style={{ color: theme.foreground, fontSize: 28, fontWeight: "600" }} />
             {/if}

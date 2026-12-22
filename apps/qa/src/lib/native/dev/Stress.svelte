@@ -3,7 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import type { ScrollViewInstance as NativeScrollView, TextInputInstance as NativeTextInput } from "react-native";
   import type {} from "expo-svelte/elements";
-  import { List, Modal, ScrollView, Tabs, Text, TextInput, View, useRouter, type TabHandle, type TabItem, createSharedValue, runOnUIAsync, type SharedValue } from "expo-svelte";
+  import { List, Modal, ScrollView, Tabs, Text, TextInput, View, useRouter, type TabHandle, type TabItem, createMotionValue, type MotionValue } from "expo-svelte";
   import { requireOptionalNativeModule } from "expo-modules-core";
   import Dimensions from "react-native/Libraries/Utilities/Dimensions";
   import Platform from "react-native/Libraries/Utilities/Platform";
@@ -56,17 +56,18 @@
   let input: NativeTextInput | null = null;
   let created = 0;
   let destroyed = 0;
-  const handles = new SvelteMap<number, SharedValue<number>>();
-  const completions = createSharedValue(0);
+  const handles = new SvelteMap<number, MotionValue>();
+  const completions = createMotionValue(0);
   let controller: AbortController | undefined;
   let live = true;
   onDestroy(() => {
     live = false;
     controller?.abort();
+    completions.dispose();
     void stopFrameMonitor().catch((error: unknown) => console.error("[Svelte frame monitor]", error));
   });
 
-  function mounted(id: number, value: SharedValue<number> | null) { if (value) handles.set(id, value); created++; }
+  function mounted(id: number, value: MotionValue | null) { if (value) handles.set(id, value); created++; }
   function removed(id: number) { handles.delete(id); destroyed++; }
   function pause(milliseconds: number, signal?: AbortSignal) {
     return new Promise<void>((resolve) => {
@@ -76,9 +77,8 @@
       if (signal?.aborted) finish();
     });
   }
-  function sample(values: SharedValue<number>[]) {
-    // Queue the snapshot after Reanimated's asynchronous cancellation jobs.
-    return runOnUIAsync(() => { "worklet"; return values.map((value) => value.value); });
+  function sample(values: MotionValue[]) {
+    return Promise.resolve(values.map((value) => value.value));
   }
   async function settle() { await tick(); await Promise.resolve(); await tick(); }
   function heapBytes(): number {
@@ -126,17 +126,10 @@
     const ui = collected !== null ? await uiHeap(true) : uiBefore;
     console.info("[Svelte soak]", JSON.stringify({ phase, cycle, t: Date.now() - since, collected, heap: hermesHeap(), engine: await engineStats(), ui, uiBefore }));
   }
-  /** The worklet (UI) runtime is a second Hermes heap with its own garbage; `collect` runs a full collection there first, like `collectGarbage` does for this runtime. */
-  function uiHeap(collect: boolean): Promise<Record<string, number> | null> {
-    return runOnUIAsync(() => {
-      "worklet";
-      const scope = globalThis as { gc?: () => void; HermesInternal?: { getInstrumentedStats?: () => Record<string, number> } };
-      let collected = 0;
-      if (collect && typeof scope.gc === "function") { scope.gc(); collected = 1; }
-      const stats = scope.HermesInternal?.getInstrumentedStats?.();
-      if (!stats) return { collected, allocated: -1, heapSize: -1, malloc: -1, va: -1, gcs: -1 };
-      return { collected, allocated: stats.js_allocatedBytes ?? -1, heapSize: stats.js_heapSize ?? -1, malloc: stats.js_mallocSizeEstimate ?? -1, va: stats.js_vaSize ?? -1, gcs: stats.js_numGCs ?? -1 };
-    });
+  /** Direct Engine runs native animations in Kotlin/Swift with no second JS heap; report null for worklet heap. */
+  function uiHeap(_collect: boolean): Promise<Record<string, number> | null> {
+    void _collect;
+    return Promise.resolve(null);
   }
   /** `run=foreign-libraries,only:image.blur`: the libraries `foreign-libraries` checks (the fourteen when absent). */
   let foreignOnly: LibraryKind[] | undefined;
@@ -226,7 +219,7 @@
     let nextId = 48;
     let rounds = 0;
     let changesAfterDestroy = 0;
-    let retired: SharedValue<number>[] = [];
+    let retired: MotionValue[] = [];
     let frozen: number[] = [];
     animatedTiles = animated;
     view = "tiles";

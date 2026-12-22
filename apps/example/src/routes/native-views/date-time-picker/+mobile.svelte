@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Text } from "expo-svelte";
-  import { DateTimePicker, openDatePicker } from "expo-svelte/foreign";
+  import { DateTimePicker, openDatePicker } from "@expo-svelte/foreign";
   import Platform from "react-native/Libraries/Utilities/Platform";
   import Button from "#lib/components/Button.svelte";
   import Page from "#lib/components/Page.svelte";

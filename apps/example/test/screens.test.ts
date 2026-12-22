@@ -9,11 +9,14 @@ import { compile, compileModule, type CompileOptions } from "svelte/compiler";
 import { coreFeatures } from "../src/lib/features/core.ts";
 import { demos } from "../src/lib/features/demos.ts";
 
+type FakeNode = { tag: number; name: string; props: Record<string, unknown>; children: FakeNode[]; sealed: boolean };
+type DirectTestHost = { roots: Record<number, FakeNode[]>; install(): { restore(): void }; reset(): void };
+
 /**
- * Every screen of the core tour mounted on the library's fake Fabric binding (the one its own tests use, `packages/expo-svelte/tests`): the
- * app's real root layout, the generated route table and the real pages, compiled by the Svelte compiler with the custom renderer, with React
- * Native's modules stubbed. It cannot say how a screen looks, but it does catch a screen that throws when it mounts, a log of an error, and a
- * list that mounts every row. A device is still where the look and the touch are checked.
+ * Every screen of the core tour mounted on the library's in-memory Direct Engine host (`packages/expo-svelte/tests/support/direct-host.ts`):
+ * the app's real root layout, the generated route table and the real pages, compiled by the Svelte compiler with the custom renderer, with
+ * platform modules stubbed. It cannot say how a screen looks, but it does catch a screen that throws when it mounts, a log of an error, and
+ * a list that mounts every row. A device is still where the look and the touch are checked.
  *
  * The same harness plays the demo scripts (`src/lib/demo.ts`): a screen opened with `?demo` runs its script on a fake clock, so ten seconds of
  * pauses take a few milliseconds, and the test says whether the script got to its end without an error. The screens whose views come from a
@@ -21,13 +24,11 @@ import { demos } from "../src/lib/features/demos.ts";
  */
 const app = join(import.meta.dirname, "..");
 const library = dirname(createRequire(import.meta.url).resolve("expo-svelte/package.json"));
-const libraryTests = join(library, "tests");
 
 /**
- * The routes of the demo manifest this harness does not mount, and the native library each one needs. A foreign view (`expo-svelte/foreign`
- * and `/svg`) is drawn from the library's own view configs and native module, and the gestures screen attaches handlers to react-native-gesture-handler's
- * turbo module; the fake binding has none of them. Their scripts are checked on a device (the videos are recorded there); the bundle test compiles
- * the screens, and `demo.test.ts` runs the helper they all use.
+ * The routes of the demo manifest this harness does not mount, and the native library each one needs. A foreign view (`@expo-svelte/foreign`
+ * and `/svg`) requires the optional foreign adapter and native library modules; the bundle test compiles those screens, and `demo.test.ts`
+ * runs the helper they all use.
  */
 const needsNativeLibrary: Record<string, string> = {
   "/native-views/image": "expo-image",
@@ -46,36 +47,16 @@ const needsNativeLibrary: Record<string, string> = {
   "/native-views/web-view": "react-native-webview",
   "/native-views/map": "react-native-maps",
   "/native-views/any-expo-view": "expo-camera and expo-image, by name",
-  "/gestures": "react-native-gesture-handler",
+  "/gestures": "native gesture arena",
 };
 /** The screens with a script that run here. */
 const scripted = [...new Set(demos.map((demo) => demo.route))].sort();
 const playable = scripted.filter((route) => !(route in needsNativeLibrary));
 
-type FakeNode = { tag: number; name: string; props: Record<string, unknown>; children: FakeNode[]; sealed: boolean };
-const roots: Record<number, FakeNode[]> = {};
-const fake = {
-  createNode: (tag: number, name: string, _root: number, props: Record<string, unknown>) => ({ tag, name, props: { ...props }, children: [], sealed: false }),
-  cloneNodeWithNewChildren: (node: FakeNode) => ({ ...node, children: [], sealed: false }),
-  cloneNodeWithNewProps: (node: FakeNode, props: Record<string, unknown>) => ({ ...node, props: { ...node.props, ...props }, children: [...node.children], sealed: false }),
-  cloneNodeWithNewChildrenAndProps: (node: FakeNode, props: Record<string, unknown>) => ({ ...node, props: { ...node.props, ...props }, children: [], sealed: false }),
-  appendChild(parent: FakeNode, child: FakeNode) {
-    if (parent.sealed) throw new Error(`appendChild on sealed ${parent.name}`);
-    parent.children.push(child);
-  },
-  createChildSet: (root: number) => ({ root, children: [] as FakeNode[] }),
-  appendChildToSet: (set: { children: FakeNode[] }, child: FakeNode) => { set.children.push(child); },
-  completeRoot(root: number, set: { children: FakeNode[] }) {
-    const seal = (node: FakeNode) => { node.sealed = true; node.children.forEach(seal); };
-    set.children.forEach(seal);
-    roots[root] = set.children;
-  },
-  measure: (_node: FakeNode, callback: (...args: number[]) => void) => callback(1, 2, 3, 4, 5, 6),
-  measureInWindow: (_node: FakeNode, callback: (...args: number[]) => void) => callback(5, 6, 3, 4),
-  dispatchCommand: () => {},
-  registerEventHandler: () => {},
-};
-(globalThis as { nativeFabricUIManager?: unknown }).nativeFabricUIManager = fake;
+const { createDirectTestHost } = (await import(join(library, "tests/support/direct-host.ts"))) as { createDirectTestHost(): DirectTestHost };
+const directHost = createDirectTestHost();
+const roots = () => directHost.roots;
+directHost.install();
 // React Native's global object is also `window`, and it has `requestAnimationFrame` (Svelte's `Spring` and `Tween` run on it); the runtime of this test has neither. React Native has no `matchMedia`, which Svelte's `svelte/motion` and `MediaQuery` call: the library's polyfills install it, and the bundle below imports them first.
 (globalThis as { window?: unknown }).window ??= globalThis;
 // React Native has no `localStorage` either: on the device the library's polyfills put MMKV behind it (the Web APIs screen counts its visits there). Bun has none, so a map stands in.
@@ -99,11 +80,10 @@ globalThis.fetch = Object.assign((input: string | URL | Request, init?: RequestI
 
 /** What the screens import from React Native and Expo, as the smallest modules that do the job; the rest of `react-native` is an empty module. */
 const stubs: Record<string, string> = {
-  "react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload": "export const create = (props) => ({ ...props }); export const diff = (prev, next) => { const out = {}; let changed = false; for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) { if (prev[k] !== next[k]) { out[k] = k in next ? next[k] : null; changed = true; } } return changed ? out : null; };",
-  "react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry": "export const register = (name) => name; export const get = (name) => ({ uiViewClassName: name, validAttributes: {}, bubblingEventTypes: {}, directEventTypes: {} });",
   "react-native/Libraries/Utilities/Platform": "export default { get OS() { return globalThis.__exampleOS ?? 'android'; }, Version: 34 };",
   "react-native/Libraries/Utilities/Appearance": "export const getColorScheme = () => 'light'; export const addChangeListener = () => ({ remove() {} });",
   "react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };",
+  "react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, getFontScale: () => 1, roundToNearestPixel: (v) => Math.round(v * 2) / 2 };",
   "react-native/Libraries/Utilities/BackHandler": "export default { addEventListener: () => ({ remove() {} }) };",
   // A link that arrives while the app is open (`play`'s `from`) goes to the newest router: the screens of earlier tests are still mounted.
   "react-native/Libraries/Linking/Linking": "const handlers = (globalThis.__linkHandlers ??= []); export default { addEventListener: (type, handler) => { handlers.push(handler); return { remove() { handlers.splice(handlers.indexOf(handler), 1); } }; }, getInitialURL: () => Promise.resolve(null) };",
@@ -111,12 +91,12 @@ const stubs: Record<string, string> = {
   "react-native/Libraries/Image/resolveAssetSource": "export default (source) => source && typeof source === 'object' && 'uri' in source ? { scale: 1, ...source } : null;",
   "react-native/Libraries/Components/Keyboard/Keyboard": "export default { isVisible: () => false, dismiss() {} };",
   "react-native/Libraries/EventEmitter/RCTDeviceEventEmitter": "export default { addListener: () => ({ remove() {} }) };",
-  "react-native/Libraries/NativeComponent/ViewConfig": "export const createViewConfig = (partial) => partial;",
+  "react-native/Libraries/ReactNative/I18nManager": "export default { getConstants: () => ({ isRTL: false }), isRTL: false };",
   // `$app/env` reads the app's version from the config embedded in the build; `svelte/motion` (`window.matchMedia`) asks the system whether it should reduce motion.
   "expo-constants": "export default { expoConfig: { version: '1.0.0' } };",
   "react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo": "export default { isReduceMotionEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove() {} }) };",
-  // The engine module for the insets, and a clipboard in memory for `navigator.clipboard` (the Web APIs screen copies a UUID).
-  "expo-modules-core": "export const EventEmitter = class {}; const clipboard = { content: {}, async read() { return { ...this.content }; }, async write(text, html) { this.content = html == null ? { 'text/plain': text } : { 'text/plain': text, 'text/html': html }; } }; export const requireOptionalNativeModule = (name) => name === 'SvelteEngine' ? { install: () => false, getInsets: () => globalThis.__navigationInsets, addListener: () => ({ remove() {} }) } : name === 'SvelteClipboard' ? clipboard : null;",
+  // The engine module for the Direct Engine and insets, and a clipboard in memory for `navigator.clipboard` (the Web APIs screen copies a UUID).
+  "expo-modules-core": "export const EventEmitter = class {}; const clipboard = { content: {}, async read() { return { ...this.content }; }, async write(text, html) { this.content = html == null ? { 'text/plain': text } : { 'text/plain': text, 'text/html': html }; } }; export const requireOptionalNativeModule = (name) => (name === 'SvelteEngine' || name === 'SvelteDirect') ? globalThis.__svelteDirectTestEngine : name === 'SvelteClipboard' ? clipboard : null;",
   "react-native": "export const AppRegistry = { registerRunnable() {} };",
 };
 
@@ -148,22 +128,11 @@ let directory: string;
 /** The files the screens' bundle holds (esbuild's metafile: paths from the working directory, so `../../packages/expo-svelte/src/...`). */
 let inputs: string[] = [];
 
-let vendoredAliases: Record<string, string>;
-
 beforeAll(async () => {
-  // The library loads Reanimated when a screen first animates, and its bundle always names it: the library's own stand-ins for it.
-  const { reanimatedStubs } = (await import(join(libraryTests, "support/reanimated-stubs.ts"))) as { reanimatedStubs: Record<string, string> };
-  Object.assign(stubs, reanimatedStubs);
-  // The main entry exports the SVG components: the library's host modules for them import react-native-svg's extraction code, which these bundles stub.
-  const { svgLibraryStubs } = (await import(join(libraryTests, "support/svg-library-stubs.ts"))) as { svgLibraryStubs: Record<string, string> };
-  ({ vendoredAliases } = (await import(join(libraryTests, "support/paths.ts"))) as { vendoredAliases: Record<string, string> });
-  Object.assign(stubs, svgLibraryStubs);
-  // The library's stand-in knows `withTiming` only; the animation and gestures screens also spring and repeat, which the stand-in treats like a timing: the animation is recorded, not played.
-  stubs["react-native-reanimated"] += "\nexport const withSpring = (to, config, callback) => withTiming(to, config, callback); export const withRepeat = (animation) => animation;";
   directory = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "example-screens-"));
   // A project whose `src` holds the app's real layout, home and lib, and the route folders of the core tour and of the demo screens that
   // can run here: the route table `expo-svelte sync` writes then requires exactly the pages this test mounts. The native-view and remote
-  // screens need their libraries' native views, which the fake binding does not have; the bundle test (`bundle.test.ts`) compiles them.
+  // screens need their libraries' native views, which the in-memory host does not have; the bundle test (`bundle.test.ts`) compiles them.
   await mkdir(join(directory, "src/routes"), { recursive: true });
   // The app's `imports` (`#lib/*`), so the copied pages resolve what they import as they do in the app.
   const manifest = JSON.parse(await readFile(join(app, "package.json"), "utf8")) as { imports?: unknown };
@@ -186,25 +155,21 @@ beforeAll(async () => {
   <Root shell={Shell} {tree} {initial} />`);
   const bundle = await build({
     stdin: {
-      contents: `import ${JSON.stringify(join(library, "src/polyfills.ts"))}; import Fixture from "./Fixture.svelte"; import { startSurface } from ${JSON.stringify(join(library, "src/fabric/host.ts"))}; import { tick } from "svelte"; export { Fixture, startSurface, tick };`,
+      contents: `import ${JSON.stringify(join(library, "src/polyfills.ts"))}; import Fixture from "./Fixture.svelte"; import { startSurface } from ${JSON.stringify(join(library, "src/runtime/host.ts"))}; import { tick } from "svelte"; export { Fixture, startSurface, tick };`,
       resolveDir: join(directory, "fixture"),
     },
     bundle: true, format: "esm", platform: "neutral", conditions: ["browser"], write: false, metafile: true, nodePaths: [join(app, "node_modules"), join(app, "../../node_modules")],
-    // What Metro does for every importer: the names of the packages the library carries (and every path below them) are its copies in vendor/.
-    alias: vendoredAliases,
     loader: { ".png": "dataurl" },
     plugins: [svelteCompiler, {
-      name: "fabric-fixture",
+      name: "direct-fixture",
       setup(builder) {
-        // The packages the library carries are `#vendor/<name>` to its own sources and the name to the rest: the stand-ins are written for the names. Gesture handler is the one that is real.
-        builder.onResolve({ filter: /^(react-native|expo-modules-core|expo-constants|#vendor\/)/ }, (args) => (args.path.startsWith("react-native-gesture-handler") ? undefined : { path: args.path, namespace: "stub" }));
-        builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: stubs[args.path] ?? stubs[args.path.replace(/^#vendor\//, "")] ?? "export {};", loader: "js" }));
-        builder.onResolve({ filter: /\/view-configs\.ts$/ }, () => ({ path: join(libraryTests, "support/view-configs-stub.ts") }));
+        builder.onResolve({ filter: /^(react-native|expo-modules-core|expo-constants)/ }, (args) => ({ path: args.path, namespace: "stub" }));
+        builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: stubs[args.path] ?? "export {};", loader: "js" }));
         builder.onResolve({ filter: /^expo-svelte\/renderer$/ }, () => ({ path: join(library, "src/renderer.ts") }));
         builder.onResolve({ filter: /^expo-svelte\/routes$/ }, () => ({ path: join(directory, ".expo-svelte/routes.test.ts") }));
         builder.onResolve({ filter: /^esm-env$/ }, () => ({ path: join(library, "src/environment.ts") }));
         // The polyfills' Expo runtime, Hermes' Intl and the libraries behind `crypto` and `localStorage` are not what a screen test is about.
-        builder.onResolve({ filter: /^(?:expo\/src\/winter|hermes-intl|react-native-quick-crypto|#vendor\/(?:react-native-mmkv|react-native-quick-crypto|hermes-intl))$/ }, (args) => ({ path: args.path, namespace: "stub" }));
+        builder.onResolve({ filter: /^(?:expo\/src\/winter|hermes-intl|react-native-quick-crypto|react-native-mmkv|react-native-live-direction(?:\/.*)?)$/ }, (args) => ({ path: args.path, namespace: "stub" }));
         // SvelteKit's `$app/*`, as Metro answers them; anything else the function leaves to esbuild.
         builder.onResolve({ filter: /^\$app\// }, (args) => {
           const path = kitResolution(args.path);
@@ -221,9 +186,9 @@ beforeAll(async () => {
 afterAll(() => rm(directory, { recursive: true, force: true }));
 
 const find = (nodes: FakeNode[], name: string): FakeNode[] => nodes.flatMap((node) => [...(node.name === name ? [node] : []), ...find(node.children, name)]);
-const texts = (surface: number): string[] => find(roots[surface] ?? [], "RCTRawText").map((node) => String(node.props.text));
+const texts = (surface: number): string[] => find(roots()[surface] ?? [], "RCTRawText").map((node) => String(node.props.text));
 /** The title of every header on the surface: the screen's `<Screen title>`, which the engine reads from the header's `nativeID` (`svelte:header;t=…`). */
-const titles = (surface: number): string[] => [...JSON.stringify(roots[surface] ?? []).matchAll(/svelte:header;[^"]*?\bt=([^;"]*)/g)].map((match) => decodeURIComponent(match[1] ?? ""));
+const titles = (surface: number): string[] => [...JSON.stringify(roots()[surface] ?? []).matchAll(/svelte:header;[^"]*?\bt=([^;"]*)/g)].map((match) => decodeURIComponent(match[1] ?? ""));
 const turns = async () => { for (let turn = 0; turn < 8; turn++) { await mounted.tick(); await Promise.resolve(); await Promise.resolve(); } };
 
 let nextSurface = 100;
@@ -324,10 +289,10 @@ describe("every screen of the core tour mounts", () => {
     // The text of an li (h3 and p), of a button, of the form's label and of a paragraph with links in it.
     for (const line of ["Amal Haddad", "jon@example.com", "Add contact", "Send updates", "stack screen"]) expect([line, lines.includes(line)]).toEqual([line, true]);
     // `<input>` is a text input and a switch, `<dialog>` a modal that is not shown, `<img>` an image.
-    expect(find(roots[surface] ?? [], "AndroidTextInput").length).toBe(2);
-    expect(find(roots[surface] ?? [], "AndroidSwitch").length).toBe(1);
-    expect(find(roots[surface] ?? [], "RCTImageView").length).toBe(2);
-    expect(find(roots[surface] ?? [], "RCTModalHostView").map((node) => node.props.visible)).toEqual([false]);
+    expect(find(roots()[surface] ?? [], "AndroidTextInput").length).toBe(2);
+    expect(find(roots()[surface] ?? [], "AndroidSwitch").length).toBe(1);
+    expect(find(roots()[surface] ?? [], "RCTImageView").length).toBe(2);
+    expect(find(roots()[surface] ?? [], "ModalHostView").map((node) => node.props.visible)).toEqual([false]);
   });
 
   test("a route parameter reaches the page: item 7 of the stack", async () => {
@@ -389,7 +354,7 @@ describe("every demo script plays to its end", () => {
     expect(lines).toContain("url.searchParams.get(\"filter\") is all");
     // `page` is the screen on top, which is item 7 now, while this screen keeps reading its own `url`.
     expect(lines).toContain("/navigation/stack/[id]");
-    expect(JSON.stringify(find(roots[surface] ?? [], "AndroidTextInput").map((node) => node.props))).toContain("Groceries");
+    expect(JSON.stringify(find(roots()[surface] ?? [], "AndroidTextInput").map((node) => node.props))).toContain("Groceries");
     expect(titles(surface)).toEqual(["SvelteKit modules", "Item 7"]);
   });
 

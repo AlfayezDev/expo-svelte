@@ -66,7 +66,6 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		expect(product).not.toContain("expo.modules.svelteqa.SvelteQaPixelsModule");
 		expect(product).toContain("expo.modules.svelteengine.SvelteEngineModule");
 		expect(product).toContain("expo.modules.svelteupdates.SvelteUpdatesModule");
-		expect(product).toContain("expo.modules.svelteblur.SvelteBlurModule");
 		expect(product).toContain("expo.modules.sveltecore.SvelteFetchModule");
 	});
 
@@ -105,6 +104,7 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 			const sweep = resolved("apple", configuredExclude(variant)).modules.find((module) => module.packageName === library) as { appDelegateSubscribers?: string[]; swiftModuleNames?: string[] } | undefined;
 			// and push's, which is a stub that forwards nothing in a build without push (SVELTE_PUSH, the config plugin's capabilities.push); Expo 59 qualifies subscribers with the Swift module name.
 			expect(sweep?.appDelegateSubscribers).toEqual([
+				"SvelteCore::SvelteDirectAppDelegateSubscriber",
 				"SvelteCore::SvelteCaptureSubscriber",
 				"SvelteCore::SveltePushAppDelegateSubscriber",
 				"SvelteCore::SvelteStartupChromeSubscriber",
@@ -132,9 +132,9 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 	// (`LabSwitches.allowed`), and each of those functions starts with the check. The functions are found by scanning the module, so a new one cannot be missed: every
 	// function either starts with `requireLab(<its own name>)` or is one of the product's, named here.
 	const productFunctions = [
-		"install", "enableGestures", "reanimatedLoaded", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "registerForeign", "captureView", "measure",
+		"install", "enableGestures", "reanimatedLoaded", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
 		// counters and microbenchmarks: they read and write no content of the app's
-		"benchAnimated", "foreignStats", "collectJava", "stats",
+		"foreignStats", "collectJava", "stats",
 		// a hint with no content: a commit attached many animated nodes, the engine puts its threads on the big cores for a moment (and does nothing outside the foreground)
 		"animatedBatch",
 		// two hints with no content: the commits JavaScript makes next belong together (a layout read and the first frames of an animation), so the engine applies them in one message

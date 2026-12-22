@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Text } from "expo-svelte";
-  import { LottieView, type LottieHandle } from "expo-svelte/foreign";
+  import { LottieView, type LottieHandle } from "@expo-svelte/foreign";
   import Button from "#lib/components/Button.svelte";
   import Page from "#lib/components/Page.svelte";
   import Section from "#lib/components/Section.svelte";

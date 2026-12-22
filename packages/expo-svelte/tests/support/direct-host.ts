@@ -19,11 +19,10 @@ import {
   ValueUnit,
   isDirectTag,
   type CoreStatusValue,
-  type DirectDrainedEvent,
-  type DirectRect,
-  type GlobalDirectEngineJsi,
   type KindValue,
-} from "../../src/direct/index.ts";
+} from "../../src/direct/wire-constants.ts";
+import type { DirectRect } from "../../src/direct/host-context.ts";
+import type { DirectDrainedEvent, GlobalDirectEngineJsi } from "../../src/direct/jsi-transport.ts";
 import { encodeNavSpecToNativeId, type NavSpec, type OptColor } from "../../src/nav-spec.ts";
 import { snapshotGlobals } from "./globals.ts";
 

@@ -210,20 +210,16 @@ fun main(args: Array<String>) {
   expect("API 31 can", BlurRules.canBlur(31, hardwareAccelerated = true), true)
   expect("a software canvas cannot", BlurRules.canBlur(34, hardwareAccelerated = false), false)
 
-  // The sources: the module's view and props are what the component sends, and the view leaves itself out of its backdrop.
-  val module = File(args[0]).readText()
-  expect("the module is SvelteBlur", Regex("""Name\("SvelteBlur"\)""").containsMatchIn(module), true)
-  expect("it has one view, SvelteBlurView", Regex("""\bView\(\w+::class\)""").findAll(module).count(), 1)
-  expect("the view is named SvelteBlurView", Regex("""View\(SvelteBlurView::class\)\s*\{\s*Name\("SvelteBlurView"\)""").containsMatchIn(module), true)
-  expect("its props are intensity and tint", Regex("""\bProp\("(\w+)"\)""").findAll(module).map { it.groupValues[1] }.toList(), listOf("intensity", "tint"))
-
-  val view = File(args[1]).readText()
+  // The sources: Direct Engine `EngineBlur` implements `BlurHost`, consumes `blurIntensity`/`blurTint`, and leaves itself out of its backdrop.
+  val view = File(args[0]).readText()
+  expect("EngineBlur extends EngineView and implements BlurHost", view.contains("class EngineBlur(context: Context) : EngineView(context), BlurHost"), true)
+  expect("EngineBlur applies blurIntensity and blurTint from ViewProps", view.contains("v.blurIntensity") && view.contains("v.blurTint"), true)
   val draw = Regex("""override fun dispatchDraw\(canvas: Canvas\) \{([\s\S]*?)\n  \}""").find(view)?.groupValues?.get(1) ?: ""
   expect("the view returns before it draws anything while the backdrop is drawn", draw.trimStart().startsWith("if (snapshotting) {"), true)
   expect("and stops the canvas there", draw.contains("(canvas as? BackdropCanvas)?.stop()") && draw.indexOf("stop()") < draw.indexOf("super.dispatchDraw"), true)
   expect("the pre-draw listener is added once attached and removed when detached", view.contains("addOnPreDrawListener(preDraw)") && view.contains("removeOnPreDrawListener(preDraw)"), true)
 
-  val backdrop = File(args[2]).readText()
+  val backdrop = File(args[1]).readText()
   expect("a layer on the view or an ancestor stops the drawing (a software draw would build the layer's cache on a canvas of its own)", Regex("""\{ view\.rootView === view \}, \{ layered\(\) \}""").containsMatchIn(backdrop) && Regex("""if \(\w+\.layerType != View\.LAYER_TYPE_NONE\) return true""").findAll(backdrop).count() == 2, true)
   expect("every reason the pre-draw does nothing for is one of the rules' (the gate is BlurRules.idleReason, and its answer returns before anything is drawn)", Regex("""val reason = BlurRules\.idleReason\([\s\S]*?\)\s*if \(reason != null\) \{[\s\S]*?return\s*\}""").containsMatchIn(backdrop), true)
   expect("a view that waits for a layer asks for a frame, once: the request is the view's own invalidate, made when the rule says so and marked, and the picture that follows is recorded whatever it equals", Regex("""if \(BlurRules\.asksForFrame\(reason, asked\)\) \{\s*asked = true\s*stale = true\s*view\.invalidate\(\)\s*\}""").containsMatchIn(backdrop) && Regex("""BlurRules\.shouldRecord\(last != null && last\.sameAs\(bitmap\), stale, lost\)""").containsMatchIn(backdrop) && Regex("""stale = false\s*current = next\s*record\(shape, bitmap\)""").containsMatchIn(backdrop), true)
@@ -235,15 +231,15 @@ fun main(args: Array<String>) {
   expect("what the view does is in the log: a state change is a line, and the first picture says what it holds", backdrop.contains("private fun note(state: Int)") && backdrop.contains("private fun logReady(") && backdrop.contains("points opaque"), true)
   expect("the canvas takes a hardware bitmap through its software copy, in every drawBitmap", Regex("""override fun drawBitmap\(""").findAll(backdrop).count() == 4 && Regex("""isHardware\(bitmap\)""").findAll(backdrop).count() >= 5, true)
   expect("and skips what it cannot take instead of throwing", backdrop.contains("override fun drawRenderNode") && backdrop.contains("catch (_: RuntimeException)"), true)
-  val copies = File(args[3]).readText()
+  val copies = File(args[2]).readText()
   expect("a copy is made once per bitmap and kept weakly", copies.contains("WeakHashMap<Bitmap, Copy>") && copies.contains("known.generation == source.generationId") && copies.contains("Bitmap.Config.ARGB_8888, false"), true)
   expect("and within a budget", copies.contains("BlurRules.COPY_BUDGET_BYTES"), true)
   expect("the flag is set around the window's drawing and cleared in a finally", Regex("""(?:view|host)\.snapshotting = true[\s\S]*?try \{\s*root\.draw\(canvas\)[\s\S]*?finally \{\s*(?:view|host)\.snapshotting = false""").containsMatchIn(backdrop), true)
   expect("no bitmap is made per frame: only fit makes them, and only through the capacity rule", Regex("""createBitmap""").findAll(backdrop).count() == 1 && backdrop.indexOf("createBitmap") > backdrop.indexOf("private fun fit") && backdrop.contains("BlurRules.capacity(shape.pictureWidth, capacityWidth)"), true)
 
-  if (args.size > 4 && File(args[4]).exists()) {
+  if (args.size > 3 && File(args[3]).exists()) {
     // Every tint expo-blur knows is a name this view takes, with the same light or dark meaning where the name says it.
-    val names = Regex("""\w+\("(\w+)"\)""").findAll(File(args[4]).readText()).map { it.groupValues[1] }.toList()
+    val names = Regex("""\w+\("(\w+)"\)""").findAll(File(args[3]).readText()).map { it.groupValues[1] }.toList()
     expect("expo-blur's tints are read", names.size >= 20, true)
     for (name in names) {
       val expected = when {

@@ -1,6 +1,4 @@
-import { runOnUIAsync } from "expo-svelte";
-
-/** UI-runtime frame intervals, bucketed by whole milliseconds up to 200 ms. */
+/** Frame intervals, bucketed by whole milliseconds up to 200 ms. */
 export type FrameStats = {
   started: number; stopped: number; firstFrame: number; lastFrame: number;
   count: number; max: number; histogram: number[];
@@ -12,7 +10,6 @@ export type FrameSummary = {
 type Store = FrameStats & { active: boolean; last: number; request: number };
 
 function store(): Store {
-  "worklet";
   const scope = globalThis as unknown as { __svelteFrameMonitor?: Store };
   if (!scope.__svelteFrameMonitor) {
     scope.__svelteFrameMonitor = { active: false, last: 0, request: 0, started: 0, stopped: 0, firstFrame: 0, lastFrame: 0, count: 0, max: 0, histogram: [] };
@@ -20,13 +17,13 @@ function store(): Store {
   return scope.__svelteFrameMonitor;
 }
 function record(timestamp: number, isFrame: boolean) {
-  "worklet";
   const state = store();
   const delta = timestamp - state.last;
   if (delta > 0) {
     state.count++;
     if (delta > state.max) state.max = delta;
-    state.histogram[Math.min(200, Math.ceil(delta))]++;
+    const bucket = Math.min(200, Math.ceil(delta));
+    state.histogram[bucket] = (state.histogram[bucket] ?? 0) + 1;
   }
   if (isFrame) {
     if (!state.firstFrame) state.firstFrame = timestamp;
@@ -35,14 +32,12 @@ function record(timestamp: number, isFrame: boolean) {
   state.last = timestamp;
 }
 function frame() {
-  "worklet";
   const state = store();
   if (!state.active) return;
   record(Date.now(), true);
   state.request = requestAnimationFrame(frame);
 }
 function start(started: number) {
-  "worklet";
   const state = store();
   cancelAnimationFrame(state.request);
   state.active = true;
@@ -57,7 +52,6 @@ function start(started: number) {
   state.request = requestAnimationFrame(frame);
 }
 function stop(): FrameStats {
-  "worklet";
   const state = store();
   const wasActive = state.active;
   state.active = false;
@@ -67,9 +61,9 @@ function stop(): FrameStats {
   return { started: state.started, stopped: state.stopped, firstFrame: state.firstFrame, lastFrame: state.lastFrame, count: state.count, max: state.max, histogram: state.histogram.slice() };
 }
 
-/** Samples every UI-runtime frame from now until `stopFrameMonitor`. The accumulator lives on the UI runtime; nothing crosses threads per frame. */
-export const startFrameMonitor = (): Promise<void> => runOnUIAsync(start, Date.now());
-export const stopFrameMonitor = (): Promise<FrameStats> => runOnUIAsync(stop);
+/** Samples every animation frame from now until `stopFrameMonitor`. */
+export const startFrameMonitor = (): Promise<void> => Promise.resolve(start(Date.now()));
+export const stopFrameMonitor = (): Promise<FrameStats> => Promise.resolve(stop());
 
 function quantile(histogram: number[], count: number, q: number): number {
   let accumulated = 0;

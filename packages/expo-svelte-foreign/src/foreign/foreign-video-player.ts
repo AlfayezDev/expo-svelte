@@ -18,6 +18,7 @@ export interface VideoPlayer {
   muted: boolean;
   volume: number;
   playbackRate: number;
+  readonly status: string;
   readonly playing: boolean;
   [key: string]: unknown;
 }

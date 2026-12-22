@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,24 +9,27 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { build, transform } from "esbuild";
 import { compile, compileModule } from "svelte/compiler";
 import { transitionCheckNames } from "../../src/lib/native/dev/transition-checks.ts";
-import { platformDir, expoSvelteCli } from "../lib/paths.ts";
+import { expoSvelteCli, platformDir } from "../lib/paths.ts";
 
 /**
- * The transition checks of the native checks lab run on the host against the real pieces: the QA app's class table, the HTML lowering, Svelte's own transitions, the renderer, the Fabric host
- * (`fabric/host.ts`), the host's animation layer (`fabric/transitions.ts`, `fabric/animation.ts`) and the lab's runner (`transition-lab.ts`) on the lab's own screen (`TransitionsScreen.svelte`). What is a stand-in
- * is the platform: React Native's modules, a fake Fabric binding (a layout of the committed tree, with Reanimated's registry over the props of every commit, as its commit hook does) and Reanimated, in a
- * form that is not the package's recorder (`tests/support/reanimated-stubs.ts`, which the test moves by hand) but a UI thread of its own: a shared value animated `withTiming` is a function of a clock, the mappers
- * run each frame, the animation's callback is called when its time is up, and the JavaScript thread's timers run only when the test lets the clock go on, so a JavaScript thread that is busy (the lab's
- * own busy-wait on the clock) stands still while the UI side goes on. Time is virtual: a 300 ms block costs a few hundred reads of the clock.
+ * The transition checks of the native checks lab run on the host against the real Direct Engine pieces:
+ * the QA app's class table, the HTML lowering, Svelte's own transitions, the renderer, the Direct Engine
+ * runtime (`runtime/host.ts` -> `direct/host.ts`), the native UI-thread animation bridge
+ * (`runtime/engine-animator.ts`, `runtime/keyframes.ts`) and the lab's runner (`transition-lab.ts`) on the
+ * lab's own screen (`TransitionsScreen.svelte`).
  *
- * What this holds is that each check reads the thing its name says: it passes on the real animation layer and fails on the layer with that one thing broken, by a change to the library's source as the
- * bundle reads it.
+ * The platform stand-in is `DirectTestHost` with a virtual UI-thread Choreographer/CADisplayLink driver:
+ * `engineAnimate` registers keyframe tracks on the UI clock (`ui.now`), each 16 ms UI frame samples active
+ * transforms onto committed native views and emits `animFinish` when `delay + duration` elapses, and
+ * `engineCancelAnim` restores base transforms (mirroring `EngineAnimator.kt`). JavaScript timers run only
+ * when the test steps the clock, so a busy-waiting JS thread (`block(300)`) stands still while the UI clock
+ * advances. Each check passes on the real animation layer and fails on the targeted source mutation.
  */
 const library = resolve(platformDir, "../../packages/expo-svelte");
 const made: string[] = [];
 afterAll(() => { for (const directory of made) rmSync(directory, { recursive: true, force: true }); });
 
-/** The QA app's class table, built in a project of its own with the repository's Tailwind linked in (as `html-probe.test.ts` does). */
+/** The QA app's class table, built in a project of its own with the repository's Tailwind linked in. */
 function builtTable(): unknown {
 	const root = mkdtempSync(join(tmpdir(), "native-qa-transitions-"));
 	made.push(root);
@@ -34,7 +37,9 @@ function builtTable(): unknown {
 	mkdirSync(join(root, "node_modules"), { recursive: true });
 	symlinkSync(dirname(createRequire(import.meta.url).resolve("tailwindcss/package.json")), join(root, "node_modules/tailwindcss"));
 	copyFileSync(join(platformDir, "src/global.css"), join(root, "src/global.css"));
-	for (const file of ["TransitionsScreen.svelte", "transition-checks.ts", "transition-lab.ts"]) copyFileSync(join(platformDir, "src/lib/native/dev", file), join(root, "src/lib", file));
+	for (const file of ["TransitionsScreen.svelte", "transition-checks.ts", "transition-lab.ts"]) {
+		copyFileSync(join(platformDir, "src/lib/native/dev", file), join(root, "src/lib", file));
+	}
 	const built = spawnSync(process.execPath, [expoSvelteCli, "css", "src/global.css", "--variant", "qa", "--json"], { cwd: root, encoding: "utf8" });
 	if (built.status !== 0) throw new Error(`expo-svelte css failed: ${built.stderr.slice(0, 400)}`);
 	return JSON.parse(readFileSync(JSON.parse(built.stdout).file, "utf8").replace(/^[\s\S]*?export default /, "").replace(/\s+as typeof Table;\s*$/, "").replace(/,(\s*[}\]])/g, "$1"));
@@ -47,159 +52,132 @@ type Probe = { node(name: string): unknown; seen(): readonly string[]; items(): 
 type Bundle = {
 	Screen: unknown;
 	startSurface(root: number, component: unknown, props: object): Probe;
+	stopSurface(root: number): void;
 	runTransitionChecks(probe: Probe | undefined, report: (name: string, passed: boolean, detail?: string) => void): Promise<void>;
 	tick(): Promise<void>;
 };
 
-// ---- the fake Fabric binding: a layout of the committed tree, and Reanimated's registry over each commit ----
+// ---- Direct Engine UI-thread animation driver over DirectTestHost ----
 
-type FakeNode = { tag: number; name: string; props: Record<string, unknown>; children: FakeNode[]; sealed: boolean; target?: unknown; family: object; shown?: Record<string, unknown> };
-type Registry = { registry?: Map<number, Record<string, unknown>>; marked?: FakeNode[] };
+type FakeNode = { tag: number; children: FakeNode[] };
+type DirectRect = { x: number; y: number; width: number; height: number };
+type NativeAnimTransform = { tx: number; ty: number; sx: number; sy: number };
+type NativeAnim = {
+	id: number;
+	tag: number;
+	startedAt: number;
+	delay: number;
+	duration: number;
+	fill: number;
+	frames: number;
+	transforms: number[] | null;
+};
+type Ui = {
+	now: number;
+	active: Map<number, NativeAnim>;
+	transforms: Map<number, NativeAnimTransform>;
+	emitFinish?: (id: number, finished: boolean) => void;
+};
+
 const ROW = 50;
-const surfaces: Record<number, FakeNode[]> = {};
-const registryOf = () => (globalThis as { __anim?: Registry }).__anim;
-const find = (nodes: FakeNode[], accept: (node: FakeNode) => boolean): FakeNode[] => nodes.flatMap((node) => [...(accept(node) ? [node] : []), ...find(node.children, accept)]);
-/** The layout of the committed tree: a node is as wide as 100 and as high as 50 and sits at its index among its siblings times 50. */
-function locate(target: FakeNode): { rect: number[]; path: FakeNode[] } | undefined {
-	const search = (nodes: FakeNode[], path: FakeNode[]): { rect: number[]; path: FakeNode[] } | undefined => {
-		let index = 0;
-		for (const node of nodes) {
-			if (node === target) return { rect: [0, index * ROW, 100, ROW], path: [...path, node] };
-			index++;
-			const found = search(node.children, [...path, node]);
+const FILL_FORWARDS = 1;
+const FILL_BOTH = 3;
+
+function locateTag(roots: Record<number, FakeNode[]>, targetTag: number): { rect: DirectRect; path: FakeNode[] } | undefined {
+	const search = (nodes: FakeNode[], path: FakeNode[]): { rect: DirectRect; path: FakeNode[] } | undefined => {
+		for (let index = 0; index < nodes.length; index++) {
+			const node = nodes[index]!;
+			const nextPath = [...path, node];
+			if (node.tag === targetTag) return { rect: { x: 0, y: index * ROW, width: 100, height: ROW }, path: nextPath };
+			const found = search(node.children, nextPath);
 			if (found) return found;
 		}
 		return undefined;
 	};
-	for (const nodes of Object.values(surfaces)) { const found = search(nodes, []); if (found) return found; }
+	for (const nodes of Object.values(roots)) {
+		const found = search(nodes, []);
+		if (found) return found;
+	}
 	return undefined;
 }
-/** The box of the last node of [path] with the transforms the commit carries (the props, with Reanimated's registry over them) applied from the node up, about the centre of each one's layout box. */
-function transformed(path: FakeNode[], rect: number[]): number[] {
-	let [x, y, width, height] = rect as [number, number, number, number];
-	for (let at = path.length - 1; at >= 0; at--) {
-		const node = path[at] as FakeNode;
-		const own = locate(node)?.rect as [number, number, number, number];
-		const centre = { x: own[0] + own[2] / 2, y: own[1] + own[3] / 2 };
-		let sx = 1; let sy = 1; let tx = 0; let ty = 0;
-		for (const entry of ((node.shown ?? node.props).transform as Record<string, number>[] | null | undefined) ?? []) {
-			sx *= entry.scale ?? entry.scaleX ?? 1; sy *= entry.scale ?? entry.scaleY ?? 1; tx += entry.translateX ?? 0; ty += entry.translateY ?? 0;
-		}
-		x = centre.x + sx * (x - centre.x) + tx; y = centre.y + sy * (y - centre.y) + ty; width *= sx; height *= sy;
+
+function sampleNativeTransform(anim: NativeAnim, atMs: number): NativeAnimTransform | null {
+	if (!anim.transforms || anim.frames <= 0) return null;
+	const elapsed = atMs - anim.startedAt;
+	let local: number;
+	if (elapsed < anim.delay) local = 0;
+	else if (anim.duration <= 0 || elapsed >= anim.delay + anim.duration) local = 1;
+	else local = (elapsed - anim.delay) / anim.duration;
+	const last = anim.frames - 1;
+	let idx = 0;
+	let frac = 0;
+	if (last > 0) {
+		const pos = local * last;
+		idx = Math.floor(pos);
+		if (idx >= last) { idx = last - 1; frac = 1; } else frac = pos - idx;
 	}
-	return [x, y, width, height];
+	const next = last > 0 ? idx + 1 : idx;
+	const a = idx * 5;
+	const b = next * 5;
+	const lerp = (k: number) => (anim.transforms![a + k] ?? 0) + ((anim.transforms![b + k] ?? 0) - (anim.transforms![a + k] ?? 0)) * frac;
+	return { tx: lerp(0), ty: lerp(1), sx: lerp(2), sy: lerp(3) };
 }
-const fake = {
-	createNode(tag: number, name: string, _root: number, props: Record<string, unknown>, target: unknown): FakeNode { return { tag, name, props: { ...props }, children: [], sealed: false, target, family: {} }; },
-	cloneNodeWithNewChildren(node: FakeNode): FakeNode { return { ...node, children: [], sealed: false }; },
-	cloneNodeWithNewProps(node: FakeNode, props: Record<string, unknown>): FakeNode { return { ...node, props: { ...node.props, ...props }, children: [...node.children], sealed: false }; },
-	cloneNodeWithNewChildrenAndProps(node: FakeNode, props: Record<string, unknown>): FakeNode { return { ...node, props: { ...node.props, ...props }, children: [], sealed: false }; },
-	appendChild(parent: FakeNode, child: FakeNode) { if (parent.sealed) throw new Error(`appendChild on sealed ${parent.name}`); parent.children.push(child); },
-	createChildSet(root: number) { return { root, children: [] as FakeNode[] }; },
-	appendChildToSet(set: { children: FakeNode[] }, child: FakeNode) { set.children.push(child); },
-	completeRoot(root: number, set: { children: FakeNode[] }) {
-		const anim = registryOf();
-		// The commit hook: what Reanimated's registry holds for a tag is put over the props of every commit of it. Then the mount: a shadow node that was marked removable and is in no tree lets the registry of its tag go.
-		const seal = (node: FakeNode) => { node.sealed = true; node.shown = { ...node.props, ...anim?.registry?.get(node.tag) }; node.children.forEach(seal); };
-		set.children.forEach(seal);
-		surfaces[root] = set.children;
-		const marked = anim?.marked ?? [];
-		if (anim) anim.marked = [];
-		for (const wrapper of marked) {
-			const mounted = Object.values(surfaces).some((nodes) => find(nodes, (node) => node.family === wrapper.family).length > 0);
-			if (!mounted) anim?.registry?.delete(wrapper.tag);
-		}
-	},
-	/** React Native's synchronous layout read of the committed tree: the box of the node, with the committed transform of the chain when [includeTransform]. */
-	getBoundingClientRect(node: FakeNode, includeTransform: boolean): number[] | undefined {
-		const found = locate(node);
-		return found ? (includeTransform ? transformed(found.path, found.rect) : found.rect) : undefined;
-	},
-	measure() {},
-	measureInWindow() {},
-	dispatchCommand() {},
-	registerEventHandler() {},
-};
 
-// ---- Reanimated, with a UI thread of its own ----
+function applyNativeTransforms(roots: Record<number, FakeNode[]>, path: FakeNode[], rect: DirectRect, transforms: Map<number, NativeAnimTransform>): DirectRect {
+	let { x, y, width, height } = rect;
+	for (let i = path.length - 1; i >= 0; i--) {
+		const node = path[i]!;
+		const t = transforms.get(node.tag);
+		if (!t) continue;
+		const own = locateTag(roots, node.tag)?.rect;
+		if (!own) continue;
+		const cx = own.x + own.width / 2;
+		const cy = own.y + own.height / 2;
+		x = cx + t.sx * (x - cx) + t.tx;
+		y = cy + t.sy * (y - cy) + t.ty;
+		width *= t.sx;
+		height *= t.sy;
+	}
+	return { x, y, width, height };
+}
 
-type Timing = { m: { _value: number; timing: Timing | null }; from: number; to: number; start: number; config: { duration: number }; callback?: (finished: boolean) => void };
-type Ui = { now: number; active: Set<Timing> };
-
-/**
- * `react-native-reanimated` for the bundle: the package's recorder (`tests/support/reanimated-stubs.ts`: mappers, the props registry, view descriptors) with `makeMutable` and `withTiming` made a UI thread's.
- * A shared value that is animated is read as a function of the clock (`globalThis.__ui.now`) from any thread, as Reanimated's is; the test's frame ends the animations whose time is up (the callback) and runs
- * the mappers. A write of a number takes the animation off, as a write does.
- */
-const reanimated = `
-	const A = (globalThis.__anim ??= { descriptors: [], mappers: [], updates: [], css: [], removable: [] });
-	const U = globalThis.__ui;
-	export const makeMutable = (initial) => {
-		const m = { _value: initial, timing: null, _isReanimatedSharedValue: true,
-			get value() { const t = this.timing; if (!t) return this._value; const p = Math.min(1, Math.max(0, (U.now - t.start) / t.config.duration)); return t.from + (t.to - t.from) * p; },
-			set value(next) {
-				if (this.timing) { U.active.delete(this.timing); this.timing = null; }
-				if (next && next.__timing) { const t = { m: this, from: this.value, to: next.to, start: U.now, config: next.config, callback: next.callback }; this.timing = t; U.active.add(t); }
-				else this._value = next;
-			} };
-		return m;
-	};
-	export const Easing = { linear: function linear(t) { return t; } };
-	export const withTiming = (to, config, callback) => ({ __timing: true, to, config, callback });
-	export const cancelAnimation = (m) => { const t = m.timing; if (!t) return; m._value = m.value; U.active.delete(t); m.timing = null; t.callback?.(false); };
-	export const setGestureState = () => {};
-	export const isSharedValue = (v) => v?._isReanimatedSharedValue === true;
-	export const startMapper = (worklet, inputs) => { const id = A.mappers.length + 1; A.mappers.push({ id, worklet, inputs, stopped: false }); return id; };
-	export const stopMapper = (id) => { A.mappers.find((m) => m.id === id).stopped = true; };`;
-
-// The platform's modules as the package's own harness stubs them for the host (`tests/support/html-harness.ts`).
-const platform = (recorder: Record<string, string>): Record<string, string> => ({
-	...recorder,
-	"react-native-reanimated": reanimated,
-	"react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload": "export const create = (props) => ({ ...props }); export const diff = (prev, next) => { const out = {}; let changed = false; for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) { if (prev[k] !== next[k]) { out[k] = k in next ? next[k] : null; changed = true; } } return changed ? out : null; };",
-	"react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry": "export const register = (name) => name; export const get = (name) => ({ uiViewClassName: name, validAttributes: {}, bubblingEventTypes: { topChange: { phasedRegistrationNames: { bubbled: 'onChange', captured: 'onChangeCapture' } } }, directEventTypes: { topLayout: { registrationName: 'onLayout' }, topScroll: { registrationName: 'onScroll' } } });",
+const platformStubs: Record<string, string> = {
 	"react-native/Libraries/Utilities/Platform": "export default { OS: 'android', Version: 34 };",
 	"react-native/Libraries/Utilities/BackHandler": "export default { addEventListener: () => ({ remove() {} }) };",
 	"react-native/Libraries/Linking/Linking": "export default { addEventListener: () => ({ remove() {} }), getInitialURL: () => Promise.resolve(null), openURL: () => Promise.resolve() };",
 	"react-native/Libraries/Image/resolveAssetSource": "export default (source) => source && typeof source === 'object' && 'uri' in source ? { scale: 1, ...source } : null;",
 	"react-native/Libraries/Components/Keyboard/Keyboard": "export default { isVisible: () => false, dismiss() {} };",
-	"react-native/Libraries/NativeComponent/ViewConfig": "export const createViewConfig = (partial) => partial;",
-	"react-native/Libraries/Components/View/ViewNativeComponent": "export {};",
-	"react-native/Libraries/Text/TextNativeComponent": "export {};",
-	"react-native/Libraries/Components/ScrollView/ScrollViewNativeComponent": "export {};",
-	"expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
-	"react-native": "export const AppRegistry = { registerRunnable() {} };",
 	"react-native/Libraries/Utilities/Appearance": "export const getColorScheme = () => 'light'; export const addChangeListener = () => ({ remove() {} });",
-	"react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
-	"react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800 }), addEventListener: () => ({ remove() {} }) };",
+	"react-native/Libraries/Utilities/PixelRatio": "export default { get: () => 2, getFontScale: () => 1, roundToNearestPixel: (value) => Math.round(value * 2) / 2 };",
+	"react-native/Libraries/Utilities/Dimensions": "export default { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: () => ({ remove() {} }) };",
+	"react-native/Libraries/ReactNative/I18nManager": "export default { isRTL: false, getConstants: () => ({ isRTL: false }) };",
+	"react-native": "export const AppRegistry = { registerRunnable() {} };",
+	"expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => (name === 'SvelteEngine' || name === 'SvelteDirect') ? (globalThis.__svelteDirectTestEngine ?? null) : null;",
 	"expo-svelte": "export const Text = null; export const View = null;",
-});
+};
 
-type Harness = { host: { warnings: string[] } };
 async function load(table: unknown, mutations: readonly Mutation[]): Promise<Bundle> {
-	const [{ componentOptions, lowersHtml }, { lowerPrimitives }, harness, { reanimatedStubs }, { vendoredAliases }] = await Promise.all([
+	const [{ componentOptions, lowersHtml }, { lowerPrimitives }] = await Promise.all([
 		import(pathToFileURL(join(library, "src/compile-options.ts")).href) as Promise<{ componentOptions(path: string): Record<string, unknown>; lowersHtml(path: string): boolean }>,
 		import(pathToFileURL(join(library, "src/lower.ts")).href) as Promise<{ lowerPrimitives(source: string, options: { filename: string; html: boolean; warn: (message: string) => void }): string }>,
-		import(pathToFileURL(join(library, "tests/support/html-harness.ts")).href) as Promise<Harness>,
-		import(pathToFileURL(join(library, "tests/support/reanimated-stubs.ts")).href) as Promise<{ reanimatedStubs: Record<string, string> }>,
-		import(pathToFileURL(join(library, "tests/support/paths.ts")).href) as Promise<{ vendoredAliases: Record<string, string> }>,
 	]);
-	const stubs = platform(reanimatedStubs);
 	const components = ["TextInput", "Switch", "Modal"];
-	harness.host.warnings = [];
 	const bundled = await build({
 		stdin: {
 			contents: `import Screen from ${JSON.stringify(join(platformDir, "src/lib/native/dev/TransitionsScreen.svelte"))};
 				import ${JSON.stringify(join(library, "src/css/load-table.ts"))};
-				import { startSurface } from ${JSON.stringify(join(library, "src/fabric/host.ts"))};
+				import { startSurface, stopSurface } from ${JSON.stringify(join(library, "src/runtime/host.ts"))};
 				import { runTransitionChecks } from ${JSON.stringify(join(platformDir, "src/lib/native/dev/transition-lab.ts"))};
 				import { tick } from 'svelte';
-				export { Screen, startSurface, runTransitionChecks, tick };`,
+				export { Screen, startSurface, stopSurface, runTransitionChecks, tick };`,
 			resolveDir: platformDir,
 		},
-		bundle: true, format: "esm", platform: "neutral", conditions: ["browser"], write: false, define: { __DEV__: "false" },
-		// What Metro does for every importer: the names of the packages the library carries (and every path below them) are its copies in vendor/.
-		alias: vendoredAliases,
+		bundle: true,
+		format: "esm",
+		platform: "neutral",
+		conditions: ["browser"],
+		write: false,
+		define: { __DEV__: "false" },
 		plugins: [{
 			name: "transition-probe",
 			setup(builder) {
@@ -213,27 +191,26 @@ async function load(table: unknown, mutations: readonly Mutation[]): Promise<Bun
 					}
 					return { contents, loader: "ts" };
 				});
-				// The packages the library carries are imported as `#vendor/<name>` by its own sources, and by name by the rest: the stand-ins are written for the names. Gesture handler is the one that is real.
-				builder.onResolve({ filter: /^(react-native|expo-modules-core|expo-constants$|expo-svelte$|#vendor\/)/ }, (args) => (args.path.startsWith("react-native-gesture-handler") ? undefined : { path: args.path, namespace: "stub" }));
-				builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: stubs[args.path] ?? stubs[args.path.replace(/^#vendor\//, "")] ?? "export {};", loader: "js" }));
-				builder.onResolve({ filter: /\/view-configs\.ts$/ }, () => ({ path: join(library, "tests/support/view-configs-stub.ts") }));
+				builder.onResolve({ filter: /^(react-native(?:\/.*)?|expo-modules-core|expo-constants$|expo-svelte$)$/ }, (args) => ({ path: args.path, namespace: "stub" }));
+				builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents: platformStubs[args.path] ?? "export {};", loader: "js" }));
 				builder.onResolve({ filter: /^expo-svelte\/classes-table$/ }, (args) => ({ path: args.path, namespace: "classes-table" }));
 				builder.onLoad({ filter: /.*/, namespace: "classes-table" }, () => ({ contents: `export default ${JSON.stringify(table)};`, loader: "js" }));
 				builder.onResolve({ filter: /^expo-svelte\/renderer$/ }, () => ({ path: join(library, "src/renderer.ts") }));
 				builder.onResolve({ filter: /^expo-svelte\/router$/ }, () => ({ path: join(library, "src/router.svelte.ts") }));
+				builder.onResolve({ filter: /^expo-svelte\/platform$/ }, () => ({ path: join(library, "src/platform.ts") }));
 				builder.onResolve({ filter: /^expo-svelte\/core$/ }, () => ({ path: "core", namespace: "package" }));
 				builder.onLoad({ filter: /.*/, namespace: "package" }, () => ({
 					contents: components.map((name) => `export { default as ${name} } from ${JSON.stringify(join(library, `src/components/${name}.svelte`))};`).join("\n"),
-					loader: "js", resolveDir: library,
+					loader: "js",
+					resolveDir: library,
 				}));
 				builder.onResolve({ filter: /^esm-env$/ }, () => ({ path: join(library, "src/environment.ts") }));
 				builder.onLoad({ filter: /\.svelte\.ts$/ }, async ({ path }) => {
 					const { code } = await transform(await readFile(path, "utf8"), { loader: "ts" });
 					return { contents: compileModule(code, { filename: path }).js.code, loader: "js" };
 				});
-				// The way Metro's transformer does it, for the files it lowers HTML in (the lab's screen is the app's own).
 				builder.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
-					contents: compile(lowerPrimitives(await readFile(path, "utf8"), { filename: path, html: lowersHtml(path), warn: (message) => harness.host.warnings.push(message) }), componentOptions(path)).js.code,
+					contents: compile(lowerPrimitives(await readFile(path, "utf8"), { filename: path, html: lowersHtml(path), warn: () => {} }), componentOptions(path)).js.code,
 					loader: "js",
 				}));
 			},
@@ -243,42 +220,47 @@ async function load(table: unknown, mutations: readonly Mutation[]): Promise<Bun
 	made.push(directory);
 	const file = join(directory, "bundle.mjs");
 	writeFileSync(file, bundled.outputFiles[0]?.contents ?? "");
-	// The bundled host reads `nativeFabricUIManager` when it is evaluated: the fake goes in right before.
-	(globalThis as { nativeFabricUIManager?: unknown }).nativeFabricUIManager = fake;
 	return (await import(pathToFileURL(file).href)) as Bundle;
 }
 
 // ---- the virtual clock: JavaScript's timers and clock, and the UI thread's frame ----
 
-/** Every macrotask turn lets all the microtasks that are queued, and the ones those queue, run. */
 const turn = () => new Promise<void>((done) => { setImmediate(done); });
 
-/**
- * Takes over the timers and the clock for one run. A read of `Date.now()` or `performance.now()` moves the clock a little (a JavaScript thread that waits on the clock must see it go on), `step` moves it by a
- * frame: the timers that are due run (the JavaScript thread), then the UI thread's frame (the animations whose time is up call back, the mappers write), and the microtasks that came of them run.
- */
 function virtualTime(ui: Ui) {
-	const original = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, now: Date.now, performanceNow: performance.now };
+	const original = {
+		setTimeout: globalThis.setTimeout,
+		clearTimeout: globalThis.clearTimeout,
+		setInterval: globalThis.setInterval,
+		clearInterval: globalThis.clearInterval,
+		now: Date.now,
+		performanceNow: performance.now,
+	};
 	let next = 1;
 	let timers: { id: number; at: number; run: () => void; every: number | null }[] = [];
 	const epoch = 1_700_000_000_000;
 	const read = () => { ui.now += 0.25; return ui.now; };
-	const add = (run: () => void, ms: number | undefined, every: boolean) => { const id = next++; timers.push({ id, at: ui.now + Math.max(0, Number(ms ?? 0)), run, every: every ? Math.max(1, Number(ms ?? 0)) : null }); return id; };
+	const add = (run: () => void, ms: number | undefined, every: boolean) => {
+		const id = next++;
+		timers.push({ id, at: ui.now + Math.max(0, Number(ms ?? 0)), run, every: every ? Math.max(1, Number(ms ?? 0)) : null });
+		return id;
+	};
 	globalThis.setTimeout = ((run: () => void, ms?: number) => add(run, ms, false)) as unknown as typeof setTimeout;
 	globalThis.setInterval = ((run: () => void, ms?: number) => add(run, ms, true)) as unknown as typeof setInterval;
 	globalThis.clearTimeout = globalThis.clearInterval = ((id: number) => { timers = timers.filter((timer) => timer.id !== id); }) as typeof clearTimeout;
 	Date.now = () => epoch + read();
 	performance.now = () => read();
 	const uiFrame = () => {
-		for (const timing of [...ui.active]) {
-			if (ui.now < timing.start + timing.config.duration) continue;
-			ui.active.delete(timing);
-			timing.m._value = timing.to;
-			timing.m.timing = null;
-			timing.callback?.(true);
+		for (const anim of [...ui.active.values()]) {
+			const sampled = sampleNativeTransform(anim, ui.now);
+			if (sampled) ui.transforms.set(anim.tag, sampled);
+			if (ui.now < anim.startedAt + anim.delay + anim.duration) continue;
+			ui.active.delete(anim.id);
+			if (anim.fill !== FILL_FORWARDS && anim.fill !== FILL_BOTH) {
+				ui.transforms.delete(anim.tag);
+			}
+			ui.emitFinish?.(anim.id, true);
 		}
-		const anim = (globalThis as { __anim?: { mappers: { stopped: boolean; worklet: () => void }[] } }).__anim;
-		for (const mapper of (anim?.mappers ?? []).filter((entry) => !entry.stopped)) mapper.worklet();
 	};
 	return {
 		async step(ms = 16) {
@@ -297,7 +279,12 @@ function virtualTime(ui: Ui) {
 			await turn();
 		},
 		restore() {
-			Object.assign(globalThis, { setTimeout: original.setTimeout, clearTimeout: original.clearTimeout, setInterval: original.setInterval, clearInterval: original.clearInterval });
+			Object.assign(globalThis, {
+				setTimeout: original.setTimeout,
+				clearTimeout: original.clearTimeout,
+				setInterval: original.setInterval,
+				clearInterval: original.clearInterval,
+			});
 			Date.now = original.now;
 			performance.now = original.performanceNow;
 		},
@@ -305,15 +292,73 @@ function virtualTime(ui: Ui) {
 }
 
 let surface = 7_000;
-/** Mounts the screen, lets the host draw it, runs the checks as the lab does (the JavaScript thread's timers and the UI thread's frames driven in 16 ms steps) and answers what each reported, by name. */
+/** Mounts the screen on DirectTestHost, runs the checks with a virtual UI-thread Choreographer clock, and returns each report. */
 async function ran(table: unknown, mutations: readonly Mutation[] = []) {
-	delete (globalThis as { __anim?: unknown }).__anim;
-	const ui: Ui = { now: 0, active: new Set() };
-	(globalThis as { __ui?: Ui }).__ui = ui;
+	const { createDirectTestHost } = await import(pathToFileURL(join(library, "tests/support/direct-host.ts")).href) as {
+		createDirectTestHost(): {
+			jsi: { getBoundingClientRect(tag: number, includeTransform?: boolean): DirectRect | null };
+			engineModule: Record<string, unknown>;
+			roots: Record<number, FakeNode[]>;
+			install(): { restore(): void };
+		};
+	};
+	const ui: Ui = { now: 0, active: new Map(), transforms: new Map() };
+	const host = createDirectTestHost();
+
+	// Provide sibling-index layout boxes (`y = index * 50`) and apply active native UI-thread transforms when `includeTransform` is true.
+	host.jsi.getBoundingClientRect = (tag: number, includeTransform = false): DirectRect | null => {
+		const found = locateTag(host.roots, tag);
+		if (!found) return null;
+		return includeTransform ? applyNativeTransforms(host.roots, found.path, found.rect, ui.transforms) : found.rect;
+	};
+
+	// Wire native UI-thread `engineAnimate` / `engineCancelAnim` / `animFinish` on `SvelteEngine`.
+	const baseAddListener = host.engineModule.addListener as (event: string, fn: (payload: unknown) => void) => { remove(): void };
+	const animFinishListeners = new Set<(payload: { id: number; finished: boolean }) => void>();
+	ui.emitFinish = (id: number, finished: boolean) => {
+		for (const fn of [...animFinishListeners]) fn({ id, finished });
+	};
+	host.engineModule.addListener = (event: string, fn: (payload: unknown) => void) => {
+		if (event === "animFinish") {
+			animFinishListeners.add(fn as (payload: { id: number; finished: boolean }) => void);
+			return { remove: () => { animFinishListeners.delete(fn as (payload: { id: number; finished: boolean }) => void); } };
+		}
+		return baseAddListener(event, fn);
+	};
+	host.engineModule.engineAnimate = (
+		id: number,
+		tag: number,
+		timing: [number, number],
+		meta: [number, number, number, number],
+		tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
+	) => {
+		const anim: NativeAnim = {
+			id,
+			tag,
+			startedAt: ui.now,
+			delay: timing[0] ?? 0,
+			duration: timing[1] ?? 0,
+			fill: meta[0] ?? 0,
+			frames: meta[3] ?? 0,
+			transforms: tracks[1] ?? null,
+		};
+		ui.active.set(id, anim);
+		const initial = sampleNativeTransform(anim, ui.now);
+		if (initial) ui.transforms.set(tag, initial);
+		return true;
+	};
+	host.engineModule.engineCancelAnim = (id: number, tag: number) => {
+		ui.active.delete(id);
+		ui.transforms.delete(tag);
+		return true;
+	};
+
+	const installed = host.install();
 	const bundle = await load(table, mutations);
 	const clock = virtualTime(ui);
+	const root = surface++;
 	try {
-		const probe = bundle.startSurface(surface++, bundle.Screen, {});
+		const probe = bundle.startSurface(root, bundle.Screen, {});
 		for (let step = 0; step < 4; step++) await clock.step();
 		const reports: { name: string; passed: boolean; detail: string }[] = [];
 		let finished = false;
@@ -323,14 +368,17 @@ async function ran(table: unknown, mutations: readonly Mutation[] = []) {
 		await running;
 		return { reports, steps, ms: ui.now };
 	} finally {
+		bundle.stopSurface(root);
 		clock.restore();
+		installed.restore();
 	}
 }
+
 const failed = (reports: { name: string; passed: boolean }[]) => reports.filter((report) => !report.passed).map((report) => report.name);
 const [intro, outro, flip, reversed, busy] = transitionCheckNames;
-const transitions = /fabric\/transitions\.ts$/;
+const engineAnimator = /runtime\/engine-animator\.ts$/;
 
-describe("the transition checks on the host: the real table, lowering, Svelte's transitions, renderer, Fabric host and animation layer, with the platform stubbed", () => {
+describe("the transition checks on the host: the real table, lowering, Svelte's transitions, renderer, Direct Engine host and EngineAnimator, with the platform stubbed", () => {
 	test("the real animation layer passes every check, in the order the lab reports them, in a few seconds of the UI thread's time", async () => {
 		const { reports, ms } = await ran(builtTable());
 		expect(reports.map((report) => report.name)).toEqual([...transitionCheckNames]);
@@ -338,55 +386,84 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 		expect(ms).toBeLessThan(15_000);
 	}, 120_000);
 
-	test("an animation that stays on its element after it is over (the worklet and the view's mark are never taken off) fails the intro check", async () => {
-		const reports = await ran(builtTable(), [{ file: transitions, from: "if (state.entries.length === 0 && state.restore === null) return;", to: "" }]);
+	test("an animation that stays attached to its element after it is over (cancel never detaches it) fails the intro check", async () => {
+		const reports = await ran(builtTable(), [{
+			file: engineAnimator,
+			from: "    if (this.playState === \"idle\") return;\n    this.playState = \"idle\";\n    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    activeById.delete(this.id);\n    this.detach();",
+			to: "    if (this.playState === \"idle\") return;\n    const wasFinished = this.playState === \"finished\";\n    this.playState = \"idle\";\n    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    activeById.delete(this.id);\n    if (!wasFinished || this.spec.keys.includes('transform') || this.spec.keys.includes('height') || this.node.parent === null) this.detach();",
+		}]);
 		expect(failed(reports.reports)).toEqual([intro]);
 		expect(reports.reports.find((report) => report.name === intro)?.detail).toContain("animatedStyle true");
 	}, 120_000);
 
 	test("an outro that ends at once, and not after its duration (the node leaves before half of it), fails the outro check", async () => {
-		const reports = await ran(builtTable(), [{ file: transitions, from: "progress.value = withTiming(1, { duration: spec.total, easing: Easing.linear }", to: 'progress.value = withTiming(1, { duration: spec.keys.includes("transform") && spec.keys.includes("opacity") ? 1 : spec.total, easing: Easing.linear }' }]);
+		const reports = await ran(builtTable(), [{
+			file: engineAnimator,
+			from: "[spec.delay, spec.duration],",
+			to: '[spec.delay, spec.keys.includes("transform") && spec.keys.includes("opacity") ? 1 : spec.duration],',
+		}]);
 		expect(failed(reports.reports)).toEqual([outro]);
 		expect(reports.reports.find((report) => report.name === outro)?.detail).toContain("attached at half false");
 	}, 120_000);
 
-	test("an item that, when its flip ends, is put back at the first frame (Reanimated's last values of it are the animation's start, not the node's own) fails the flip check", async () => {
-		const reports = await ran(builtTable(), [{
-			file: transitions,
-			from: "state.restore = { ...state.restore, ...restoreValues(playback.spec, own) };",
-			to: "{ const first: Values = {}; sampleSpec(playback.spec, 0, first); state.restore = { ...state.restore, ...first }; }",
-		}]);
+	test("an item that, when its flip ends, leaves its first-frame transform on the native view instead of restoring base props fails the flip check", async () => {
+		const reports = await ran(builtTable(), [
+			{
+				file: engineAnimator,
+				from: "const frameVals = transform[f]!;",
+				to: "const frameVals = f === frames - 1 ? transform[0]! : transform[f]!;",
+			},
+			{
+				file: engineAnimator,
+				from: "if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
+				to: "if (this.nativeBacked && this.tag > 0 && !this.spec.keys.includes('transform')) this.engine?.engineCancelAnim?.(this.id, this.tag);",
+			},
+		]);
 		expect(failed(reports.reports)).toEqual([flip]);
 		expect(reports.reports.find((report) => report.name === flip)?.detail).toMatch(/moved (?!0\b)/);
 	}, 120_000);
 
-	test("values to write back that are never given up once the node has left the tree (the acknowledgement skips a node with no parent) stay on the node that left, and fail the reversal check", async () => {
+	test("cleanup that skips a node once it has left the tree (`node.parent === null`) leaves the animation attached and fails the reversal check", async () => {
 		const reports = await ran(builtTable(), [{
-			file: transitions,
-			from: "stopMapper(id);\n      if (state.generation !== generation || state.restore === null) return;",
-			to: "stopMapper(id);\n      if (state.generation !== generation || state.restore === null || node.parent === null) return;",
+			file: engineAnimator,
+			from: "    activeById.delete(this.id);\n    this.detach();\n    if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
+			to: "    activeById.delete(this.id);\n    if (this.node.parent !== null) this.detach();\n    if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
 		}]);
 		expect(failed(reports.reports)).toEqual([reversed]);
 		expect(reports.reports.find((report) => report.name === reversed)?.detail).toContain("restore pending true");
 	}, 120_000);
 
-	test("progress that the JavaScript thread moves (a timer, not the UI runtime's shared value) stands still while JS is blocked and fails the check of the UI thread", async () => {
+	test("progress that the JavaScript thread moves (a timer, not the UI clock) stands still while JS is blocked and fails the check of the UI thread", async () => {
 		const reports = await ran(builtTable(), [{
-			file: transitions,
-			from: `progress.value = withTiming(1, { duration: spec.total, easing: Easing.linear }, (finished) => {
-        "worklet";
-        if (finished) scheduleOnRN(done);
-      });`,
-			to: `const startedAt = Date.now();
-      const tick = setInterval(() => { const at = Math.min(1, (Date.now() - startedAt) / spec.total); progress.value = at; if (at >= 1) { clearInterval(tick); done(); } }, 16);`,
+			file: engineAnimator,
+			from: `  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly startedAt = now();`,
+			to: `  private timer: ReturnType<typeof setTimeout> | null = null;
+  private jsElapsed = 0;
+  private jsTick: ReturnType<typeof setInterval> | null = null;
+  private readonly startedAt = now();`,
+		}, {
+			file: engineAnimator,
+			from: "    if (!spec.empty) st.entries.push(this);",
+			to: "    if (!spec.empty) st.entries.push(this);\n    this.jsTick = setInterval(() => { this.jsElapsed = Math.max(0, now() - this.startedAt); }, 16);",
+		}, {
+			file: engineAnimator,
+			from: "    return Math.min(Math.max(0, now() - this.startedAt), this.spec.total);",
+			to: "    return Math.min(this.jsElapsed, this.spec.total);",
+		}, {
+			file: engineAnimator,
+			from: "    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    activeById.delete(this.id);\n    if (!this.spec.forwards) this.detach();",
+			to: "    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    if (this.jsTick !== null) { clearInterval(this.jsTick); this.jsTick = null; }\n    activeById.delete(this.id);\n    if (!this.spec.forwards) this.detach();",
+		}, {
+			file: engineAnimator,
+			from: "    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    activeById.delete(this.id);\n    this.detach();",
+			to: "    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }\n    if (this.jsTick !== null) { clearInterval(this.jsTick); this.jsTick = null; }\n    activeById.delete(this.id);\n    this.detach();",
 		}]);
 		expect(failed(reports.reports)).toEqual([busy]);
 		expect(reports.reports.find((report) => report.name === busy)?.detail).toMatch(/progress [\d.]+ -> [\d.]+ ms/);
 	}, 120_000);
 
 	test("a screen that is not mounted is five failures, not a count that fell", async () => {
-		const ui: Ui = { now: 0, active: new Set() };
-		(globalThis as { __ui?: Ui }).__ui = ui;
 		const bundle = await load(builtTable(), []);
 		const reports: { name: string; passed: boolean; detail: string }[] = [];
 		await bundle.runTransitionChecks(undefined, (name, passed, detail = "") => { reports.push({ name, passed, detail }); });

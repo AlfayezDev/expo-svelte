@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { MapHandle, WebViewHandle } from "expo-svelte/foreign";
+  import type { MapHandle, WebViewHandle } from "@expo-svelte/foreign";
   export type Kind = "web" | "map" | "video";
   export type Rect = { x: number; y: number; width: number; height: number };
   type Measurable = { measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void };
@@ -14,7 +14,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { Pressable, Text, View } from "expo-svelte";
-  import { createVideoPlayer, MapView, Marker, VideoView, WebView } from "expo-svelte/foreign";
+  import { createVideoPlayer, MapView, Marker, VideoView, WebView } from "@expo-svelte/foreign";
   import { theme } from "../state.svelte.ts";
   import { foreignHandles, labPage, labVideo, record } from "./foreign.svelte.ts";
 
@@ -45,7 +45,7 @@
   if (player) { player.loop = true; player.muted = true; player.play(); }
   // svelte-ignore state_referenced_locally
   const own = source;
-  onDestroy(() => { foreignHandles.delete(own); player?.release(); });
+  onDestroy(() => { foreignHandles.delete(own); player?.release?.(); });
 
   const rectOf = (host: Measurable | null) => new Promise<Rect | null>((resolve) => {
     if (!host) { resolve(null); return; }
