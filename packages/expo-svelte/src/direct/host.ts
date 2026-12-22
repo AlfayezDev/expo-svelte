@@ -294,16 +294,9 @@ export class DirectHost {
   /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */
   setDirection(rtl: boolean): void {
     for (const surf of this.surfaces.values()) {
-      if (surf.config.rtl === rtl) continue;
+      if (surf.config.rtl === rtl && !surf.configDirty) continue;
       this.setSurfaceConfig(surf.surfaceId, { rtl });
-      for (const rec of surf.nodes) {
-        rec.propsDirty = true;
-        if (rec.kind === Kind.Text) rec.textDirty = true;
-        this.markAncestorsSubtreeDirty(rec.node);
-      }
-      surf.dirty = true;
     }
-    this.scheduleFlush();
   }
 
   /** Reactive dark-mode ink refresh (`F_INK_RUNS`): marks all default-ink nodes dirty across all surfaces. */
@@ -337,6 +330,7 @@ export class DirectHost {
       rootNode,
       config: { ...config },
       dirty: true,
+      configDirty: false,
       createdOnCore: false,
       firstCommitSent: false,
       nodes: new Set(),
@@ -351,8 +345,29 @@ export class DirectHost {
   setSurfaceConfig(surfaceId: number, patch: Partial<DirectSurfaceConfig>): void {
     const surf = this.surfaces.get(surfaceId);
     if (!surf) return;
-    surf.config = { ...surf.config, ...patch };
+    const prev = surf.config;
+    const next: DirectSurfaceConfig = { ...prev, ...patch };
+    const rtlChanged = next.rtl !== prev.rtl;
+    const changed =
+      rtlChanged ||
+      next.widthDp !== prev.widthDp ||
+      next.heightDp !== prev.heightDp ||
+      next.density !== prev.density ||
+      next.fontScale !== prev.fontScale;
+    if (!changed) {
+      if (surf.configDirty) this.scheduleFlush();
+      return;
+    }
+    surf.config = next;
     surf.dirty = true;
+    surf.configDirty = true;
+    if (rtlChanged) {
+      for (const rec of surf.nodes) {
+        rec.propsDirty = true;
+        if (rec.kind === Kind.Text) rec.textDirty = true;
+        this.markAncestorsSubtreeDirty(rec.node);
+      }
+    }
     this.writer.reset();
     this.writer.setSurfaceConfig(
       surfaceId,
@@ -858,7 +873,7 @@ export class DirectHost {
         this.teardownSubtree(surf, cand);
       }
 
-      if (this.writer.length === 0 && surf.createdOnCore && pendingRemoval.length === 0) {
+      if (this.writer.length === 0 && surf.createdOnCore && pendingRemoval.length === 0 && !surf.configDirty) {
         return;
       }
 
@@ -876,6 +891,7 @@ export class DirectHost {
       return;
     }
     surf.createdOnCore = true;
+    surf.configDirty = false;
 
     // Mark newly created nodes & implicit sub-nodes live.
     for (let i = 0; i < newlyCreated.length; i++) {

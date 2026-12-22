@@ -137,7 +137,8 @@ public final class DirectRootView: UIView {
     guard w > 0 && h > 0 else { return }
     let scale = window?.screen.scale ?? traitCollection.displayScale
     let safeScale: CGFloat = scale > 0 ? scale : 2.0
-    let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+    let catTrait = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
+    let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: catTrait).pointSize
     let fontScale = max(0.5, min(4.0, bodyPt / 17.0))
     let rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
 

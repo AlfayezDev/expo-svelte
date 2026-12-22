@@ -126,6 +126,7 @@ export interface SurfaceRecord {
     readonly rootNode: NativeNode;
     config: DirectSurfaceConfig;
     dirty: boolean;
+    configDirty: boolean;
     createdOnCore: boolean;
     firstCommitSent: boolean;
     nodes: Set<NodeRecord>;

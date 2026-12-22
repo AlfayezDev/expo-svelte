@@ -192,6 +192,7 @@ public final class SvelteDirectModule: Module {
       queue: .main
     ) { _ in
       pushCategory()
+      DirectMountingManager.shared.rootView.emitSurfaceConfigIfNeeded(force: true)
     }
   }
 }

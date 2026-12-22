@@ -14,6 +14,7 @@ import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactMarker
 import com.facebook.react.bridge.ReactMarkerConstants
+import com.facebook.react.modules.i18nmanager.I18nUtil
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.DirectReanimatedState
@@ -226,7 +227,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           val dm = reactContext.resources.displayMetrics
           val d = if (dm.density > 0f) dm.density else 1f
           val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
-          val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
+          val rtl = I18nUtil.instance.isRTL(reactContext)
           val wDp = root.width / d
           val hDp = root.height / d
           native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)

@@ -1707,4 +1707,65 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			resetGestureJsStateForTest();
 		}
 	});
+
+	test('setSurfaceConfig (fontScale / Dynamic Type & RTL) always commits on flush even with zero dirty JS nodes', () => {
+		const batches: number[][] = [];
+		let flushQueue: Array<() => void> = [];
+		const ctx = createHostContext({
+			scheduler: {
+				scheduleMicrotask: (fn) => {
+					flushQueue.push(fn);
+				},
+				setTimeout: () => 0,
+				clearTimeout: () => {},
+			},
+			transport: {
+				submitBatch: (slice) => {
+					batches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+					return { status: CoreStatus.Ok };
+				},
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 390, height: 844 }),
+			},
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		const row = el('native-view', {});
+		const label = el('native-text', {});
+		const textLeaf = new NativeNode('text');
+		textLeaf.text = 'Hello';
+		appendChild(label, textLeaf);
+		appendChild(row, label);
+		appendChild(root, row);
+		host.startSurface(71, root, { widthDp: 390, heightDp: 844, density: 3, fontScale: 1, rtl: false });
+
+		const drainScheduled = () => {
+			while (flushQueue.length > 0) {
+				const pending = flushQueue;
+				flushQueue = [];
+				for (const fn of pending) fn();
+			}
+		};
+		drainScheduled();
+		batches.length = 0;
+
+		// 1. Dynamic Type / fontScale update with NO JS node mutations MUST emit SetSurfaceConfig + Commit on scheduled flush!
+		host.setSurfaceConfig(71, { fontScale: 1.55 });
+		expect(batches.length).toBe(1);
+		expect(batches[0]![0]).toBe(CmdOp.SetSurfaceConfig);
+		drainScheduled();
+		expect(batches.length).toBe(2);
+		expect(batches[1]).toContain(CmdOp.Commit);
+
+		// 2. Native surfaceConfig RTL change marks nodes dirty + commits; subsequent duplicate setDirection(true) is idempotent.
+		batches.length = 0;
+		host.setSurfaceConfig(71, { rtl: true });
+		host.setDirection(true);
+		drainScheduled();
+		const rtlOps = batches.flat();
+		expect(batches.filter((b) => b[0] === CmdOp.SetSurfaceConfig).length).toBe(1);
+		expect(rtlOps).toContain(CmdOp.Commit);
+		expect(rtlOps).toContain(CmdOp.SetTextFragments);
+
+		host.stopSurface(71);
+	});
 });

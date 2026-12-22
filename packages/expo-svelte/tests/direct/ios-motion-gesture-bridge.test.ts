@@ -339,5 +339,20 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     expect(imageView).toContain("v.headers == currentHeaders");
     expect(imageView).toContain("DirectStyleApplier.hitTestNonContainer(");
     expect(directView).toContain("!root.hasActiveObservedTouches");
+
+    // 18. Live Dynamic Type (iOS) & Runtime RTL SurfaceConfig (Android):
+    //     - iOS SvelteDirectModule flushes surfaceConfig on UIContentSizeCategory.didChangeNotification
+    //       and DirectRootView reads UIApplication.shared.preferredContentSizeCategory (never stale traitCollection).
+    //     - Android MountingManager & EngineRoot read I18nUtil.instance.isRTL(...) so LiveDirection RTL flips
+    //       are never clobbered back to LTR on configuration/size changes.
+    const iosDirectMod = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/SvelteDirectModule.swift"), "utf8");
+    const androidRoot = readFileSync(
+      resolve(pkgRoot, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/views/EngineRoot.kt"),
+      "utf8",
+    );
+    expect(iosDirectMod).toContain("DirectMountingManager.shared.rootView.emitSurfaceConfigIfNeeded(force: true)");
+    expect(directView).toContain("UIApplication.shared.preferredContentSizeCategory");
+    expect(androidMount).toContain("I18nUtil.instance.isRTL(reactContext)");
+    expect(androidRoot).toContain("I18nUtil.instance.isRTL(context)");
   });
 });
