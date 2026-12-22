@@ -280,6 +280,8 @@ class SpecStore {
     specCount = 0;
   }
 
+  int32_t liveGestureCount() const noexcept { return specCount; }
+
   /** Decodes `__svelteDirectEngine.gestureBatch(ints, floats)` identically on Android & iOS. */
   bool applyBatch(const int32_t *ints, uint32_t iLen, const float *floats, uint32_t fLen) noexcept {
     if (!ints || iLen == 0u) return false;

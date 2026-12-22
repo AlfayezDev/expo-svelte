@@ -99,6 +99,7 @@ constexpr int32_t kCmdBindScroll = 11;
 constexpr int32_t kCmdBindKeyboard = 12;
 constexpr int32_t kCmdSequenceStep = 13;
 constexpr int32_t kCmdDecay = 14;
+constexpr int32_t kCmdSetNodeOwner = 15;
 
 inline bool isColorProp(int32_t propCode) noexcept {
   return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
@@ -240,6 +241,7 @@ struct SeqStep {
 
 struct Node {
   int32_t kind = kKindFree;
+  int32_t ownerTag = 0;
   float value = 0.f;
   bool dirty = false;
 
@@ -278,6 +280,7 @@ struct Node {
 
   void reset() noexcept {
     kind = kKindFree;
+    ownerTag = 0;
     value = 0.f;
     dirty = false;
     animKind = kAnimNone;
@@ -597,6 +600,39 @@ class GraphState {
     keyboardLinkCount = kw;
   }
 
+  bool setNodeOwner(int32_t id, int32_t ownerTag) noexcept {
+    if (!validId(id) || nodes[id].kind == kKindFree) return false;
+    nodes[id].ownerTag = ownerTag;
+    return true;
+  }
+
+  // Owner-cascading slot teardown: releases every motion node owned by `ownerTag` and unbinds all
+  // prop bindings targeting `ownerTag` in one pass.
+  int32_t releaseOwnedByTag(int32_t ownerTag) noexcept {
+    if (ownerTag == 0) return 0;
+    int32_t removed = 0;
+    for (int32_t id = 1; id < kMaxNodes; ++id) {
+      if (nodes[id].kind != kKindFree && nodes[id].ownerTag == ownerTag) {
+        releaseNode(id);
+        ++removed;
+      }
+    }
+    const int32_t prevBindings = bindingCount;
+    unbindTag(ownerTag);
+    removed += (prevBindings - bindingCount);
+    return removed;
+  }
+
+  int32_t liveNodeCount() const noexcept {
+    int32_t count = 0;
+    for (int32_t id = 1; id < kMaxNodes; ++id) {
+      if (nodes[id].kind != kKindFree) ++count;
+    }
+    return count;
+  }
+
+  int32_t liveBindingCount() const noexcept { return bindingCount; }
+
   bool bindProp(
       int32_t bindingId,
       int32_t targetTag,
@@ -828,6 +864,13 @@ class GraphState {
             fx.keyboardLinksChanged = true;
             fx.needsEval = true;
           }
+          break;
+        }
+        case kCmdSetNodeOwner: {
+          if (ii + 2u > iLen) return fx;
+          const int32_t id = ints[ii++];
+          const int32_t ownerTag = ints[ii++];
+          setNodeOwner(id, ownerTag);
           break;
         }
         default:

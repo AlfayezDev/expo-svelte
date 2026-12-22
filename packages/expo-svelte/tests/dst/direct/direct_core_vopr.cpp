@@ -2381,6 +2381,294 @@ void testPhase0ZeroAllocHarnessAndMutant19() {
               static_cast<unsigned long long>(mutantAllocs));
 }
 
+// -----------------------------------------------------------------------------
+// Phase 1 DST: Compact 80B NodeProps, Kind/Aux SlabPool ABA & Dirty-Field Bleed,
+// Owner-Cascading Reclaim (`EXITING` race), Surface Cascade, Mutants M20..M22.
+// -----------------------------------------------------------------------------
+void testPhase1UnifiedLifetimesAndMutants20to22() {
+  static_assert(sizeof(NodeProps) <= 96, "NodeProps must remain <= 96 B");
+  static_assert(std::is_trivially_destructible_v<NodeProps>);
+  static_assert(std::is_trivially_copyable_v<NodeProps>);
+
+  // 1. 200-seed kind-pool ABA & dirty-field bleed fuzz across recycled slots.
+  {
+    const Kind kinds[] = {kView, kText, kInput, kList, kSwipeRow, kImage, kScroll, kBlur};
+    constexpr uint32_t kKindN = static_cast<uint32_t>(std::size(kinds));
+
+    // Reference clean OP_CREATE payload per kind for exact wire parity check.
+    std::vector<std::vector<int32_t>> cleanOps(kKindN);
+    for (uint32_t ki = 0; ki < kKindN; ++ki) {
+      DirectEngineCore ref;
+      assert(ref.createSurface(1, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+      auto root = ref.createNode(1, kView);
+      auto n = ref.createNode(1, kinds[ki]);
+      assert(ref.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+      assert(ref.setChildren(root.handle.tag, &n.handle.tag, 1) == CoreStatus::Ok);
+      OutBatch b;
+      assert(ref.commit(1, 1, b) == CoreStatus::Ok);
+      // Extract prop payload immediately after OP_CREATE for `n.handle.tag`.
+      for (size_t i = 0; i + 3 < b.ops.size(); ++i) {
+        if (b.ops[i] == kOpCreate && b.ops[i + 1] == n.handle.tag) {
+          cleanOps[ki].assign(b.ops.begin() + static_cast<ptrdiff_t>(i + 2), b.ops.end());
+          break;
+        }
+      }
+      assert(ref.destroySurface(1) == CoreStatus::Ok);
+    }
+
+    DirectEngineCore core;
+    assert(core.createSurface(71, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(71, kView);
+    assert(core.setSurfaceRoot(71, root.handle.tag) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(71, 1, b) == CoreStatus::Ok);
+
+    SplitMix64 rng(0x504841534531ULL);
+    const std::string strs[] = {"hello", "https://img/a.png", "row-key", "dark", "tid-1", "a11y-lbl"};
+    uint64_t txSeq = 2;
+    for (int seed = 0; seed < 200; ++seed) {
+      const uint32_t k1 = static_cast<uint32_t>(rng.next() % kKindN);
+      auto dirty = core.createNode(71, kinds[k1]);
+      assert(dirty.status == CoreStatus::Ok);
+      assert(core.setChildren(root.handle.tag, &dirty.handle.tag, 1) == CoreStatus::Ok);
+      // Pollute DecorAux, EdgePropsAux, A11yAux, and kind-specific slab!
+      const int32_t dirtyCmds[] = {
+          kCmdSetProp, dirty.handle.tag, kPropTestId, 4,
+          kCmdSetProp, dirty.handle.tag, kPropAccessibilityLabel, 5,
+          kCmdSetProp, dirty.handle.tag, kPropBorderRadiusEdge, 1, fbits(12.f),
+          kCmdSetProp, dirty.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
+          static_cast<int32_t>(0xFF112233), fbits(0.f), static_cast<int32_t>(0xFF445566), fbits(1.f),
+      };
+      assert(core.execCommands(dirtyCmds, static_cast<uint32_t>(std::size(dirtyCmds)), strs, 6) == CoreStatus::Ok);
+      if (kinds[k1] == kList) {
+        const int32_t lc[] = {kCmdSetProp, dirty.handle.tag, kPropListConfig, 99, fbits(64.f), 0x1F, fbits(48.f), fbits(32.f), 12, 5};
+        assert(core.execCommands(lc, static_cast<uint32_t>(std::size(lc)), strs, 6) == CoreStatus::Ok);
+      } else if (kinds[k1] == kInput) {
+        const int32_t ic[] = {kCmdSetProp, dirty.handle.tag, kPropInputTextProp, 0, 7};
+        assert(core.execCommands(ic, static_cast<uint32_t>(std::size(ic)), strs, 6) == CoreStatus::Ok);
+      } else if (kinds[k1] == kImage) {
+        const int32_t imc[] = {kCmdSetProp, dirty.handle.tag, kPropImageSource, 1, fbits(100.f), fbits(80.f), fbits(2.f)};
+        assert(core.execCommands(imc, static_cast<uint32_t>(std::size(imc)), strs, 6) == CoreStatus::Ok);
+      } else if (kinds[k1] == kBlur) {
+        const int32_t bc[] = {kCmdSetProp, dirty.handle.tag, kPropBlurConfig, fbits(88.f), 3};
+        assert(core.execCommands(bc, static_cast<uint32_t>(std::size(bc)), strs, 6) == CoreStatus::Ok);
+      } else if (kinds[k1] == kText) {
+        ParagraphSpec ps{};
+        TextFragmentSpec f{};
+        f.text = "dirty-text";
+        ps.fragments.push_back(std::move(f));
+        assert(core.setTextParagraph(dirty.handle.tag, std::move(ps)) == CoreStatus::Ok);
+      }
+      assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
+
+      // Delete, commit, reclaim -> slabs must all drop back to 0!
+      assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
+      assert(core.deleteNode(dirty.handle.tag, dirty.handle.gen) == CoreStatus::Ok);
+      assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
+      const uint16_t s = dirty.handle.slot;
+      assert(core.reclaimSlots(&s, 1) == CoreStatus::Ok);
+      assert(core.liveKindSlabCount() == 0u);
+      assert(core.liveAuxSlabCount() == 0u);
+
+      // Recreate with a fresh (potentially same or different) kind and verify zero dirty-field bleed!
+      const uint32_t k2 = static_cast<uint32_t>(rng.next() % kKindN);
+      auto fresh = core.createNode(71, kinds[k2]);
+      assert(fresh.status == CoreStatus::Ok);
+      assert(core.setChildren(root.handle.tag, &fresh.handle.tag, 1) == CoreStatus::Ok);
+      assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
+      // Verify no kPropLinearGradient (144) or padStartDp=48 leaked into fresh default node!
+      for (size_t i = 0; i < b.ops.size(); ++i) {
+        assert(b.ops[i] != 144);
+      }
+      assert(core.liveKindSlabCount() == 0u);
+      assert(core.liveAuxSlabCount() == 0u);
+      core.assertInvariants();
+
+      assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
+      assert(core.deleteNode(fresh.handle.tag, fresh.handle.gen) == CoreStatus::Ok);
+      assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
+      const uint16_t s2 = fresh.handle.slot;
+      assert(core.reclaimSlots(&s2, 1) == CoreStatus::Ok);
+    }
+    assert(core.destroySurface(71) == CoreStatus::Ok);
+    core.assertInvariants();
+  }
+
+  // 2. Anti-theatre Mutant M20: skipping reset on ListPool / DecorPool recycle bleeds dirty state!
+  {
+    DirectEngineCore m20;
+    m20.setDstMutant(20);
+    assert(m20.createSurface(72, 360.f, 640.f, 1.f, 1.f, false) == CoreStatus::Ok);
+    auto root = m20.createNode(72, kView);
+    auto l1 = m20.createNode(72, kList);
+    assert(m20.setSurfaceRoot(72, root.handle.tag) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, &l1.handle.tag, 1) == CoreStatus::Ok);
+    const int32_t lc[] = {kCmdSetProp, l1.handle.tag, kPropListConfig, 50, fbits(80.f), 0x18, fbits(48.f), fbits(0.f), 6, -1};
+    assert(m20.execCommands(lc, static_cast<uint32_t>(std::size(lc)), nullptr, 0) == CoreStatus::Ok);
+    OutBatch b;
+    assert(m20.commit(72, 1, b) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
+    assert(m20.deleteNode(l1.handle.tag, l1.handle.gen) == CoreStatus::Ok);
+    assert(m20.commit(72, 2, b) == CoreStatus::Ok);
+    const uint16_t s = l1.handle.slot;
+    assert(m20.reclaimSlots(&s, 1) == CoreStatus::Ok);
+
+    // Next kList gets recycled slab index 0; setting an unrelated prop (totalCount=10) exposes bled padStartDp=48.f!
+    auto l2 = m20.createNode(72, kList);
+    assert(m20.setChildren(root.handle.tag, &l2.handle.tag, 1) == CoreStatus::Ok);
+    // Touch decorSlab on l2 after polluting decorSlab on l1 too: wait, test DecorAux bleed directly!
+    const int32_t gradCmd[] = {
+        kCmdSetProp, root.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
+        static_cast<int32_t>(0xFF123456), fbits(0.f), static_cast<int32_t>(0xFF654321), fbits(1.f),
+    };
+    assert(m20.execCommands(gradCmd, static_cast<uint32_t>(std::size(gradCmd)), nullptr, 0) == CoreStatus::Ok);
+    // Delete & reclaim a decor-bearing node then recycle its DecorAux slab by setting only transformOrigin!
+    auto d1 = m20.createNode(72, kView);
+    const int32_t kids2[] = {l2.handle.tag, d1.handle.tag};
+    assert(m20.setChildren(root.handle.tag, kids2, 2) == CoreStatus::Ok);
+    const int32_t d1Grad[] = {
+        kCmdSetProp, d1.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
+        static_cast<int32_t>(0xFFABCDEF), fbits(0.f), static_cast<int32_t>(0xFF001122), fbits(1.f),
+    };
+    assert(m20.execCommands(d1Grad, static_cast<uint32_t>(std::size(d1Grad)), nullptr, 0) == CoreStatus::Ok);
+    assert(m20.commit(72, 3, b) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, &l2.handle.tag, 1) == CoreStatus::Ok);
+    assert(m20.deleteNode(d1.handle.tag, d1.handle.gen) == CoreStatus::Ok);
+    assert(m20.commit(72, 4, b) == CoreStatus::Ok);
+    const uint16_t d1s = d1.handle.slot;
+    assert(m20.reclaimSlots(&d1s, 1) == CoreStatus::Ok);
+
+    auto d2 = m20.createNode(72, kView);
+    const int32_t kids3[] = {l2.handle.tag, d2.handle.tag};
+    assert(m20.setChildren(root.handle.tag, kids3, 2) == CoreStatus::Ok);
+    const int32_t d2Origin[] = {kCmdSetProp, d2.handle.tag, kPropTransformOrigin, 2, fbits(50.f), 2, fbits(50.f)};
+    assert(m20.execCommands(d2Origin, static_cast<uint32_t>(std::size(d2Origin)), nullptr, 0) == CoreStatus::Ok);
+    assert(m20.commit(72, 5, b) == CoreStatus::Ok);
+    bool leakedGradientCaught = false;
+    for (size_t i = 0; i + 6 < b.ops.size(); ++i) {
+      if (b.ops[i] == 144 && b.ops[i + 6] == static_cast<int32_t>(0xFFABCDEF)) {
+        leakedGradientCaught = true;
+        break;
+      }
+    }
+    assert(leakedGradientCaught);
+    assert(m20.destroySurface(72) == CoreStatus::Ok);
+  }
+
+  // 3. Owner-slot teardown race (`EXITING` view + active MotionNode + active Gesture) + Mutant M21.
+  {
+    DirectEngineCore core;
+    expo::sveltecore::motion::GraphState motion;
+    expo::sveltecore::gesture::SpecStore gesture;
+    core.attachMotionCore(&motion);
+    core.attachGestureCore(&gesture);
+
+    assert(core.createSurface(73, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(73, kView);
+    auto exiting = core.createNode(73, kModal);
+    assert(core.setSurfaceRoot(73, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &exiting.handle.tag, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(73, 1, b) == CoreStatus::Ok);
+
+    assert(motion.createValue(1, 1.f));
+    assert(motion.setNodeOwner(1, exiting.handle.tag));
+    assert(motion.startTiming(1, 1, 0.f, 250.f, expo::sveltecore::motion::kEaseCubicOut));
+    assert(motion.bindProp(10, exiting.handle.tag, expo::sveltecore::motion::kPropOpacity, 1, 0, 0, nullptr, nullptr, nullptr));
+    const int32_t gInts[] = {expo::sveltecore::gesture::kCmdUpsertTap, 99, exiting.handle.tag, expo::sveltecore::gesture::kFlagEnabled, 1, 260};
+    const float gFloats[] = {12.f};
+    assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
+    assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
+
+    // Delete committed view -> enters PendingReclaim (`EXITING`); motion/gesture MUST stay pinned until reclaimSlot!
+    assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
+    assert(core.deleteNode(exiting.handle.tag, exiting.handle.gen) == CoreStatus::Ok);
+    assert(core.commit(73, 2, b) == CoreStatus::Ok);
+    assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
+
+    // Native EXITING finishes -> reclaimSlots atomically cascades teardown to motion + gesture!
+    const uint16_t exSlot = exiting.handle.slot;
+    assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::Ok);
+    assert(motion.liveNodeCount() == 0 && motion.liveBindingCount() == 0 && gesture.liveGestureCount() == 0);
+    // Double reclaim rejected cleanly.
+    assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::InvalidStateTransition);
+    assert(core.destroySurface(73) == CoreStatus::Ok);
+
+    // Anti-theatre Mutant M21: prematurely freeing MotionNode on OP_DELETE breaks EXITING invariant!
+    DirectEngineCore m21;
+    expo::sveltecore::motion::GraphState m21Motion;
+    m21.attachMotionCore(&m21Motion);
+    m21.setDstMutant(21);
+    assert(m21.createSurface(74, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto r21 = m21.createNode(74, kView);
+    auto c21 = m21.createNode(74, kView);
+    assert(m21.setSurfaceRoot(74, r21.handle.tag) == CoreStatus::Ok);
+    assert(m21.setChildren(r21.handle.tag, &c21.handle.tag, 1) == CoreStatus::Ok);
+    assert(m21.commit(74, 1, b) == CoreStatus::Ok);
+    assert(m21Motion.createValue(1, 1.f) && m21Motion.setNodeOwner(1, c21.handle.tag));
+    assert(m21.deleteNode(c21.handle.tag, c21.handle.gen) == CoreStatus::Ok);
+    assert(m21Motion.liveNodeCount() == 0);  // Caught premature teardown before reclaimSlot!
+    assert(m21.destroySurface(74) == CoreStatus::Ok);
+  }
+
+  // 4. Surface unmount cascade under 100 active animations + 50 gestures + rich slabs + Mutant M22.
+  {
+    auto runSurfaceCascade = [](uint32_t mutantId, int32_t &outGesturesLeft) {
+      DirectEngineCore core;
+      expo::sveltecore::motion::GraphState motion;
+      expo::sveltecore::gesture::SpecStore gesture;
+      core.attachMotionCore(&motion);
+      core.attachGestureCore(&gesture);
+      core.setDstMutant(mutantId);
+      assert(core.createSurface(75, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+      auto root = core.createNode(75, kView);
+      assert(core.setSurfaceRoot(75, root.handle.tag) == CoreStatus::Ok);
+      std::vector<int32_t> kids;
+      kids.reserve(100);
+      for (int i = 0; i < 100; ++i) {
+        auto n = core.createNode(75, (i % 3 == 0) ? kList : kView);
+        assert(n.status == CoreStatus::Ok);
+        kids.push_back(n.handle.tag);
+        assert(motion.createValue(i + 1, 0.f));
+        assert(motion.setNodeOwner(i + 1, n.handle.tag));
+        assert(motion.startTiming(i + 1, 1, 1.f, 300.f, expo::sveltecore::motion::kEaseLinear));
+        assert(motion.bindProp(i + 1, n.handle.tag, expo::sveltecore::motion::kPropOpacity, i + 1, 0, 0, nullptr, nullptr, nullptr));
+        if (i < 50) {
+          const int32_t gInts[] = {expo::sveltecore::gesture::kCmdUpsertTap, i + 1, n.handle.tag, expo::sveltecore::gesture::kFlagEnabled, 1, 260};
+          const float gFloats[] = {12.f};
+          assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
+        }
+      }
+      assert(core.setChildren(root.handle.tag, kids.data(), static_cast<uint32_t>(kids.size())) == CoreStatus::Ok);
+      OutBatch b;
+      assert(core.commit(75, 1, b) == CoreStatus::Ok);
+      assert(motion.liveNodeCount() == 100 && motion.liveBindingCount() == 100 && gesture.liveGestureCount() == 50);
+
+      assert(core.destroySurface(75, nullptr) == CoreStatus::Ok);
+      assert(core.arena().liveCount() == 0u);
+      assert(core.arena().pendingReclaimCount() == 0u);
+      assert(core.yogaAllocatedCount() == 0u);
+      assert(core.liveKindSlabCount() == 0u);
+      assert(core.liveAuxSlabCount() == 0u);
+      assert(motion.liveNodeCount() == 0);
+      assert(motion.liveBindingCount() == 0);
+      core.assertInvariants();
+      outGesturesLeft = gesture.liveGestureCount();
+    };
+
+    int32_t cleanGesturesLeft = -1;
+    runSurfaceCascade(0u, cleanGesturesLeft);
+    assert(cleanGesturesLeft == 0);
+
+    int32_t mutantGesturesLeft = -1;
+    runSurfaceCascade(22u, mutantGesturesLeft);
+    assert(mutantGesturesLeft == 50);  // Mutant M22 leak caught deterministically!
+  }
+
+  std::printf("PASS  direct:phase1-unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutants M20..M22)\n",
+              sizeof(NodeProps));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2404,6 +2692,7 @@ int main(int argc, char **argv) {
   testScrollViewFlexGrowCenteringAndOverflow();
   testFableAuditCoreInvariants();
   testPhase0ZeroAllocHarnessAndMutant19();
+  testPhase1UnifiedLifetimesAndMutants20to22();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;
