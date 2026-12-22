@@ -352,6 +352,7 @@ inline facebook::jsi::Object buildDirectPayloadJsi(
       obj.setProperty(rt, "seq", ev.i0);
       obj.setProperty(rt, "finished", ev.i1 != 0);
       obj.setProperty(rt, "value", static_cast<double>(ev.f[0]));
+      obj.setProperty(rt, "finishedAtMs", ev.timestampMs);
       return obj;
     }
 

@@ -577,6 +577,11 @@ bool isDirectTag(int32_t tag) noexcept {
   return expo::sveltecore::isDirectTag(tag);
 }
 
+bool isVirtualSpanTag(int32_t tag) noexcept {
+  const uint32_t u = static_cast<uint32_t>(tag);
+  return (u & 0xE0000000u) == 0x60000000u && (u & 1u) == 0u && u != 0x60000000u;
+}
+
 void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept {
   directCoreSingleton().updateScrollOffset(tag, xDp, yDp);
 }
@@ -698,6 +703,9 @@ void dispatchDirectMotionFinish(int32_t motionId, int32_t seq, bool finished, fl
   rec.i0 = seq;
   rec.i1 = finished ? 1 : 0;
   rec.f[0] = value;
+  rec.timestampMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
   pushDirectEvent(rec);
 }
 

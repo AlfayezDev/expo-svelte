@@ -577,6 +577,9 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
   rec.i0 = seq;
   rec.i1 = finished ? 1 : 0;
   rec.f[0] = value;
+  rec.timestampMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
   expo::sveltecore::ios::pushDirectEvent(rec);
 }
 

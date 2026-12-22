@@ -502,8 +502,10 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private fun tagAt(target: View, x: Float, y: Float): Int {
     if (target !is EngineText) return tagOf(target)
     HitTest.toLocal(this, target, x, y, local)
-    // Direct Engine nodes dispatch touches through `DirectEventRing` without a Fabric `EventEmitter`.
-    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) { DirectHandle.isDirectTag(it) }
+    // Direct Engine nodes and nested virtual text spans (`0x60000002..0x7FFFFFFC`) dispatch touches through `DirectEventRing`.
+    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) {
+      DirectHandle.isDirectTag(it) || DirectHandle.isVirtualSpanTag(it)
+    }
   }
 
   private fun track(ev: MotionEvent, index: Int, target: View, tag: Int) {

@@ -84,8 +84,8 @@ async function prebuildReason(channel: string | null): Promise<string | null> {
 	return (await staleReason(join(androidDir, "app/build.gradle"), await prebuildInputs())) ?? channelPrebuildReason(await generatedChannel(), channel);
 }
 
-/** Our own native code: the engine, and Reanimated with the engine's write sink. The rest of the native libraries are React Native's and Hermes's, symbolized from their own packages. */
-const symbolLibraries = ["libsvelteengine.so", "libreanimated.so"];
+/** Our own native code: the Direct Svelte Engine library. The rest of the native libraries are React Native's and Hermes's, symbolized from their own packages. */
+const symbolLibraries = ["libsvelteengine.so"];
 
 /**
  * What `soak/symbolicate.ts` needs to read a release crash, kept next to the APK: the composed source map of the Hermes

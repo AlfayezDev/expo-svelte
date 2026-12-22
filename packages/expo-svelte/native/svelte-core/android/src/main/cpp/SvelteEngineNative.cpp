@@ -40,7 +40,7 @@ void SvelteEngineNative::installDirect(jlong jsContextPtr) {
 }
 
 void SvelteEngineNative::dispatchClick(jint tag) {
-  if (!isDirectTag(tag)) return;
+  if (!isDirectTag(tag) && !isVirtualSpanTag(tag)) return;
   expo::sveltecore::DirectEventRecord rec{};
   rec.kind = expo::sveltecore::DirectEventKind::Click;
   rec.tag = tag;

@@ -8,6 +8,7 @@
  */
 
 import { bootSummary, mark, runBootTasks } from "../boot-marks.ts";
+import { onFirstCommit as confirmUpdatesLaunch } from "../updates/launch.ts";
 import { getDirectEngineJsi, type DirectHostHandle, type ForeignSlotAdapter } from "../direct/index.ts";
 import type { Adoption } from "../hmr-state.ts";
 import { droppedReasons, freshNavigation } from "../navigation-restore.ts";
@@ -267,8 +268,9 @@ function ensureDirectRuntime(): DirectRuntimeController {
     onFirstCommit: () => {
       if (!firstCommitted) {
         firstCommitted = true;
-        mark("first_commit");
+        mark("first commit");
         console.info(`[Svelte boot] ${bootSummary()}`);
+        confirmUpdatesLaunch();
         setTimeout(runBootTasks, 0);
       }
     },

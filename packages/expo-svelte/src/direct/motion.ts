@@ -111,7 +111,7 @@ export interface MotionTimingOptions {
   readonly duration?: number;
   readonly easing?: MotionEasing;
   readonly delay?: number;
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export interface MotionSpringOptions {
@@ -122,14 +122,14 @@ export interface MotionSpringOptions {
   readonly overshootClamping?: boolean;
   readonly restDisplacementThreshold?: number;
   readonly restSpeedThreshold?: number;
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export interface MotionDecayOptions {
   readonly velocity: number;
   readonly deceleration?: number;
   readonly clamp?: readonly [number, number];
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export type MotionSequenceStep =
@@ -156,7 +156,7 @@ export interface MotionValue extends MotionNode {
   timing(toValue: number, options?: MotionTimingOptions): void;
   spring(toValue: number, options?: MotionSpringOptions): void;
   decay(options: MotionDecayOptions): void;
-  sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number) => void): void;
+  sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void): void;
   cancel(): void;
 }
 
@@ -202,7 +202,7 @@ let flushScheduled = false;
 
 interface FinishEntry {
   readonly seq: number;
-  readonly cb: (finished: boolean, value: number) => void;
+  readonly cb: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 const activeValues = new Map<number, { syncValue(v: number): void; syncFromFinish(seq: number, v: number): void }>();
@@ -280,7 +280,13 @@ export function syncMotionValueMirror(id: number, value: number): void {
 }
 
 /** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
-export function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean {
+export function dispatchMotionFinishEvent(
+  id: number,
+  seq: number,
+  finished: boolean,
+  value: number,
+  finishedAtMs?: number,
+): boolean {
   if (seq === MOTION_THRESHOLD_FINISH_SEQ) {
     const cb = thresholdCallbacks.get(id);
     if (!cb) return false;
@@ -296,7 +302,7 @@ export function dispatchMotionFinishEvent(id: number, seq: number, finished: boo
   const entry = finishCallbacks.get(id);
   if (!entry || entry.seq !== seq) return false;
   finishCallbacks.delete(id);
-  entry.cb(finished, value);
+  entry.cb(finished, value, finishedAtMs);
   return true;
 }
 
@@ -488,7 +494,7 @@ export function createMotionValue(initial: number): MotionValue {
       pendingFloats.push(vel, decel, cMin, cMax);
       scheduleFlush();
     },
-    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number) => void) {
+    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void) {
       if (disposed || steps.length === 0) return;
       if (id <= 0 || !hasNativeMotion()) {
         const last = steps[steps.length - 1]!;

@@ -287,6 +287,20 @@ private fun scenarios() {
     expect("the next release applies the rest", events, listOf("a", "b"))
   }
 
+  // Fail-safe releaseAll: multiple unmatched holds (e.g. settled transitions) must never deadlock the queue.
+  looper {
+    repeat(6) { order.hold() }
+    expect("nested hold depth recorded", order.currentHoldDepth(), 6)
+    fromAnotherThread { order.submit("held-1") }
+    fromAnotherThread { order.submit("held-2") }
+    settle()
+    expect("nothing applied while held", events, emptyList<String>())
+    order.releaseAll()
+    expect("releaseAll resets hold depth to 0", order.currentHoldDepth(), 0)
+    settle()
+    expect("releaseAll drains all queued transactions", events, listOf("held-1", "held-2"))
+  }
+
   // A release with nothing held and nothing queued does nothing, and a transaction after a release is a message as usual.
   looper {
     order.release()
@@ -346,6 +360,7 @@ private fun source(path: String) {
   expect("onTransaction posts nothing itself", onTransaction.contains("handler.post"), false)
   expect("the queue is the engine's order class", text.contains("TransactionOrder<Transaction>("), true)
   expect("holdMounts holds the queue and ends the hold by itself", Regex("""fun holdMounts\(\)\s*\{[^}]*transactions\.hold\(\)[^}]*postDelayed\(releaseHeld""").containsMatchIn(text), true)
+  expect("releaseHeld fail-safe drains all unmatched holds via releaseAll", text.contains("releaseHeld = Runnable { transactions.releaseAll() }"), true)
   expect("releaseMounts releases it", Regex("""fun releaseMounts\(\)\s*\{[^}]*transactions\.release\(\)""").containsMatchIn(text), true)
   expect("the queue is the one caller of the batch's apply", Regex("""\bapply\(it\.surfaceId""").findAll(text).count(), 1)
   expect("MountingManager queues Command in TransactionOrder", text.contains("Transaction.Command") && text.contains("fun submitCommand("), true)

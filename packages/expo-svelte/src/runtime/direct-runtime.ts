@@ -622,7 +622,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       const seq = typeof payload.seq === "number" ? payload.seq : 0;
       const finished = payload.finished === true;
       const value = typeof payload.value === "number" ? payload.value : 0;
-      return dispatchMotionFinishEvent(id, seq, finished, value);
+      const finishedAtMs =
+        typeof payload.finishedAtMs === "number" && payload.finishedAtMs > 0 ? payload.finishedAtMs : undefined;
+      return dispatchMotionFinishEvent(id, seq, finished, value, finishedAtMs);
     }
     if (name === "gestureEvent" || name === "gestureUpdate") {
       return dispatchNativeGestureEvent(payload);
@@ -677,6 +679,18 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     host.setDirection(ev.direction === "rtl");
   });
 
+  let transitionHoldActive = false;
+  const acquireTransitionHold = () => {
+    if (transitionHoldActive) return;
+    transitionHoldActive = true;
+    host.holdMounts();
+    queueMicrotask(() => {
+      if (!transitionHoldActive) return;
+      transitionHoldActive = false;
+      engineMod?.releaseMounts?.();
+    });
+  };
+
   const animationDriver: AnimationDriver = {
     animate: (node, keyframes, animOptions) => {
       if (getMotionBackend() !== null) {
@@ -685,7 +699,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         if (tag !== null) {
           const nativeAnim = tryEngineAnimate(node, tag, keyframes, animOptions);
           if (nativeAnim !== null) {
-            queueMicrotask(() => engineMod?.releaseMounts?.());
+            if (!transitionHoldActive) {
+              queueMicrotask(() => engineMod?.releaseMounts?.());
+            }
             return nativeAnim;
           }
         }
@@ -711,7 +727,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     installedSinks = true;
     setInvalidationSink((node, reason) => host.onInvalidate(node, reason));
     setHostStateReader((node) => host.readHostState(node));
-    setTransitionSink(() => host.holdMounts());
+    setTransitionSink(acquireTransitionHold);
     setUnlinkSink((node) => host.onUnlink(node));
     setAnimationDriver(animationDriver);
     setRefSink((node) => untrack(() => host.deliverEarlyRef(node)));

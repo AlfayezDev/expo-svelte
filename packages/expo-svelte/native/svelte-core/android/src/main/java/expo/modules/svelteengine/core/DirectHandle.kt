@@ -71,5 +71,11 @@ object DirectHandle {
       (tag and 1) == 0 &&
       ((tag ushr GEN_LOW_SHIFT) and GEN_LOW_MASK) != 0
 
+  /** Virtual inline text-span tags (`[0x60000002..0x7FFFFFFC]`, even) used for nested `<Text>` / `<a>` touch & a11y click targets. */
+  fun isVirtualSpanTag(tag: Int): Boolean =
+    (tag and DIRECT_TAG_PREFIX_MASK) == 0x60000000 &&
+      (tag and 1) == 0 &&
+      tag != 0x60000000
+
   fun slotOf(tag: Int): Int = (tag ushr SLOT_SHIFT) and SLOT_MASK
 }

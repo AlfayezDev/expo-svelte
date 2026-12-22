@@ -287,7 +287,19 @@ public final class DirectTextView: UIView, DirectNodeView {
         }
         let truncWidth = Double(contentW)
         let finalLine = CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? line
-        ctx.textPosition = origin
+        // Recompute the flush x-origin for `finalLine`: the character-truncated line is often
+        // wider than the original word-wrapped `line`, so reusing `origins[i].x` shifts RTL and
+        // right/center-aligned lines past the right edge and hard-clips leading RTL glyphs.
+        let pStyle = tokenAttrs[.paragraphStyle] as? NSParagraphStyle
+        let flushFactor: CGFloat
+        switch pStyle?.alignment ?? .natural {
+        case .right: flushFactor = 1.0
+        case .center: flushFactor = 0.5
+        case .left: flushFactor = 0.0
+        default: flushFactor = (pStyle?.baseWritingDirection == .rightToLeft) ? 1.0 : 0.0
+        }
+        let penOffset = CGFloat(CTLineGetPenOffsetForFlush(finalLine, flushFactor, truncWidth))
+        ctx.textPosition = CGPoint(x: max(0, penOffset), y: origin.y)
         CTLineDraw(finalLine, ctx)
       } else {
         ctx.textPosition = origin

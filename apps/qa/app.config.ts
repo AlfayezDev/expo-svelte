@@ -100,43 +100,9 @@ export default {
       autolinkingExclude,
       ...(remote ? { remote } : {}),
       androidFeatureFlags: { disableViewPreallocationAndroid: true, enablePreparedTextLayout: true },
-      // The optional native view libraries the library carries (packages/expo-svelte/vendor/): the foreign lab exercises every one of them, so the QA app turns them all on (the app's package.json lists none).
-      // The Maps SDK throws when the manifest has no key. Production builds take theirs from the environment (an EAS secret); the QA variant falls back to a placeholder, which mounts the map and loads no tiles.
-      libraries: {
-        "expo-image": true,
-        "expo-blur": true,
-        "expo-linear-gradient": true,
-        "expo-conic-gradient": true,
-        "expo-video": true,
-        "react-native-video": true,
-        "lottie-react-native": true,
-        "rive-react-native": true,
-        "@react-native-community/datetimepicker": true,
-        "react-native-pdf": true,
-        "react-native-webview": true,
-        "react-native-maps": { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY ?? (production ? undefined : "svelte-qa-placeholder-key") },
-        "react-native-view-shot": true,
-        "react-native-fast-shadow": true,
-        "react-native-animateable-text": true,
-      },
-      // Foreign views (SPEC.md, "Foreign views"): the packages' view managers are created when a component is first mounted,
-      // not when the host starts. `packages/expo-svelte/tests/upstream/foreign-view-configs.test.ts` checks the names against the packages' sources.
+      // Foreign views (SPEC.md, "Foreign views"): keep react-native-svg's 29 Android view managers off app start.
       androidOnDemandViewManagers: {
-        "com.rnmaps.maps.MapsPackage": ["RNMapsMapView", "RNMapsMarker", "RNMapsCallout", "RNMapsGooglePolygon", "RNMapsPolyline", "RNMapsCircle", "RNMapsOverlay", "RNMapsUrlTile", "RNMapsWMSTile"],
-        "com.reactnativecommunity.webview.RNCWebViewPackage": ["RNCWebView"],
-        // react-native-video builds its `VideoManager` module with createNativeModules: the wrapper for such packages keeps it.
-        "com.brentvatne.react.ReactVideoPackage": ["RCTVideo"],
-        "com.airbnb.android.react.lottie.LottiePackage": ["LottieAnimationView"],
-        // Four more legacy packages (view managers made with `createViewManagers`; Rive's modules stay with it): the PDF view, Rive, the Android shadow and the animateable text.
-        "org.wonday.pdf.RNPDFPackage": ["RNPDFPdfView"],
-        "com.rivereactnative.RiveReactNativePackage": ["RiveReactNativeView"],
-        "com.reactnativefastshadow.FastShadowPackage": ["FastShadowView"],
-        "com.reactnativereanimatedtext.ReanimatedTextPackage": ["JBAnimatedText"],
-        // react-native-svg: a `BaseReactPackage` (its TurboModules, `RNSVGRenderableModule` and `RNSVGSvgViewModule`, stay with it) that announces all 29 view managers at start unless wrapped.
         "com.horcrux.svg.SvgPackage": ["RNSVGSvgViewAndroid", "RNSVGGroup", "RNSVGPath", "RNSVGText", "RNSVGTSpan", "RNSVGTextPath", "RNSVGImage", "RNSVGCircle", "RNSVGEllipse", "RNSVGLine", "RNSVGRect", "RNSVGClipPath", "RNSVGDefs", "RNSVGUse", "RNSVGSymbol", "RNSVGPattern", "RNSVGMask", "RNSVGForeignObject", "RNSVGMarker", "RNSVGLinearGradient", "RNSVGRadialGradient", "RNSVGFilter", "RNSVGFeBlend", "RNSVGFeColorMatrix", "RNSVGFeComposite", "RNSVGFeFlood", "RNSVGFeGaussianBlur", "RNSVGFeMerge", "RNSVGFeOffset"],
-        // Gestures (SPEC.md, "Gestures"): the package's module (RNGestureHandlerModule) is served as before; its three view managers (the root view, the button
-        // and, since 3.x, the detector) are for React Native's own mounting, which the engine does not use.
-        "com.swmansion.gesturehandler.RNGestureHandlerPackage": ["RNGestureHandlerRootView", "RNGestureHandlerButton", "RNGestureHandlerDetector"],
       },
     }],
     "expo-secure-store",

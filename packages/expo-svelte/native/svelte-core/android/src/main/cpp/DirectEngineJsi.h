@@ -28,6 +28,9 @@ void detachDirectEngineMountingManager(
 // True when `tag` lies in `NodeArena`'s disjoint Direct Engine handle space (`[0x40020000..0x5FFFFFFE]`).
 bool isDirectTag(int32_t tag) noexcept;
 
+// True when `tag` is a virtual inline text-span touch/click target (`[0x60000002..0x7FFFFFFC]`, even).
+bool isVirtualSpanTag(int32_t tag) noexcept;
+
 // Leaf-locked scroll offset update (lock level 0: safe from Android Main thread, zero `DirectEngineCore` lock).
 void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept;
 

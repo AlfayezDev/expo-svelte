@@ -278,5 +278,35 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     // 13. IosHostMeasurer resolves first-strong BiDi paragraph writing direction when baseWritingDirection is auto (-1).
     expect(measurer).toContain("NSWritingDirection resolveParagraphWritingDirection(");
     expect(measurer).toContain("pStyle.baseWritingDirection = resolveParagraphWritingDirection(spec, effectiveRtl);");
+
+    // 14. DirectTextView recomputes flush x-origin via CTLineGetPenOffsetForFlush for truncated lines (fixes RTL right-edge clip).
+    expect(textView).toContain("CTLineGetPenOffsetForFlush(finalLine, flushFactor, truncWidth)");
+
+    // 15. Android MountingManager emits CONTENT_APPEARED on first Direct mount so expo-splash-screen auto-hides cleanly.
+    const androidMount = readFileSync(
+      resolve(pkgRoot, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/MountingManager.kt"),
+      "utf8",
+    );
+    expect(androidMount).toContain("ReactMarker.logMarker(ReactMarkerConstants.CONTENT_APPEARED)");
+
+    // 16. MotionFinish JSI payload forwards UI-thread wall-clock finishedAtMs to JS onFinish callbacks.
+    const jsiPayloads = readFileSync(resolve(pkgRoot, "native/svelte-core/core/DirectJsiPayloads.h"), "utf8");
+    expect(jsiPayloads).toContain('obj.setProperty(rt, "finishedAtMs", ev.timestampMs);');
+    const seen: Array<{ finished: boolean; value: number; finishedAtMs?: number }> = [];
+    registerMotionBackend({
+      motionBatch: () => true,
+      getBoundingClientRect: () => null,
+    });
+    const mv = createMotionValue(0);
+    mv.timing(1, {
+      duration: 400,
+      onFinish(finished, value, finishedAtMs) {
+        seen.push({ finished, value, finishedAtMs });
+      },
+    });
+    flushMotion();
+    expect(dispatchMotionFinishEvent(mv.id, 1, true, 1, 1734876543210)).toBe(true);
+    expect(seen).toEqual([{ finished: true, value: 1, finishedAtMs: 1734876543210 }]);
+    mv.dispose();
   });
 });

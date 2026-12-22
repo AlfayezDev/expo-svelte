@@ -12,6 +12,8 @@ import android.view.View
 import android.view.ViewGroup
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactMarker
+import com.facebook.react.bridge.ReactMarkerConstants
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.EngineBlur
@@ -406,11 +408,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   fun releaseMounts() {
-    handler.removeCallbacks(releaseHeld)
     transactions.release()
+    if (transactions.currentHoldDepth() == 0) {
+      handler.removeCallbacks(releaseHeld)
+    }
   }
 
-  private val releaseHeld = Runnable { transactions.release() }
+  private val releaseHeld = Runnable { transactions.releaseAll() }
 
   /**
    * Called from C++ on the thread that committed: the JS thread, or the main thread for a commit the platform made (a size, a rotation). Nothing in Kotlin calls it,
@@ -458,6 +462,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!firstMountApplied) {
       firstMountApplied = true
       root.dismissStartupChrome()
+      // Pure Direct Engine mounts zero Fabric shadow nodes, so React Native never logs
+      // CONTENT_APPEARED. Emit it once on the first native mount (matching iOS
+      // RCTContentDidAppearNotification) so expo-splash-screen auto-hides cleanly while
+      // still honoring SplashScreen.preventAutoHideAsync().
+      ReactMarker.logMarker(ReactMarkerConstants.CONTENT_APPEARED)
     }
     if (StartupChrome.isOverlayShowing()) StartupChrome.dismissActivityOverlay()
     if (pool.hasHeld || heldDirectViews.isNotEmpty()) {

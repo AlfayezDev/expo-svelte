@@ -7,7 +7,7 @@
   import { randomUUID } from "expo-crypto";
   import { SvelteMap, SvelteSet, SvelteDate, SvelteURL } from "svelte/reactivity";
   import { writable, derived } from "svelte/store";
-  import { Text, View, Pressable, useRouter, createMotionValue, motionBind, type MotionTargetLike } from "expo-svelte";
+  import { Text, View, Pressable, useRouter, createMotionValue, flushMotion, motionBind, type MotionTargetLike } from "expo-svelte";
   import { nativeLabEnabled, theme } from "#lib/native/state.svelte.ts";
   import { labContext, RuneCounter, runeCounter, screenLab, type RowHandle } from "#lib/native/dev/model.svelte.ts";
   import Binding from "#lib/native/dev/Binding.svelte";
@@ -224,14 +224,31 @@
     });
     position.cancel();
     position.set(0);
+    flushMotion();
     finishedAt = 0;
     const start = Date.now();
-    position.timing(1, { duration: 400, onFinish(ok) { if (ok) finishedAt = Date.now(); } });
+    position.timing(1, {
+      duration: 400,
+      onFinish(ok, _value, atMs) {
+        if (ok) finishedAt = typeof atMs === "number" && atMs > 0 ? atMs : Date.now();
+      },
+    });
+    // Push the timing command to the UI thread before blocking JS so the native MotionGraph
+    // runs the 400 ms animation on Choreographer / CADisplayLink while the JS thread is frozen.
+    flushMotion();
     let checksum = 0;
     while (Date.now() - start < 1000) checksum = Math.imul(checksum + 1, 1664525);
     const end = Date.now();
+    // Drain the already-stamped MotionFinish event from DirectEventRing now that JS is free.
+    if (!finishedAt) {
+      await new Promise<void>((resolve) => {
+        const deadline = Date.now() + 500;
+        const poll = () => (finishedAt || Date.now() >= deadline ? resolve() : setTimeout(poll, 16));
+        setTimeout(poll, 0);
+      });
+    }
     const completion = finishedAt;
-    const detail = `UI completion ${completion ? completion - start : "missing"} ms; JS busy ${end - start} ms; checksum ${checksum}`;
+    const detail = `UI completion ${completion ? Math.round(completion - start) : "missing"} ms; JS busy ${end - start} ms; checksum ${checksum}`;
     animationReport = detail;
     check("Native UI motion continues while JS is busy", completion > start && completion < end - 100, detail);
   }

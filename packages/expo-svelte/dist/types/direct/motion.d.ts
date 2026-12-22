@@ -97,7 +97,7 @@ export interface MotionTimingOptions {
     readonly duration?: number;
     readonly easing?: MotionEasing;
     readonly delay?: number;
-    readonly onFinish?: (finished: boolean, value: number) => void;
+    readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 export interface MotionSpringOptions {
     readonly stiffness?: number;
@@ -107,13 +107,13 @@ export interface MotionSpringOptions {
     readonly overshootClamping?: boolean;
     readonly restDisplacementThreshold?: number;
     readonly restSpeedThreshold?: number;
-    readonly onFinish?: (finished: boolean, value: number) => void;
+    readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 export interface MotionDecayOptions {
     readonly velocity: number;
     readonly deceleration?: number;
     readonly clamp?: readonly [number, number];
-    readonly onFinish?: (finished: boolean, value: number) => void;
+    readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 export type MotionSequenceStep = {
     readonly kind: "timing";
@@ -141,7 +141,7 @@ export interface MotionValue extends MotionNode {
     timing(toValue: number, options?: MotionTimingOptions): void;
     spring(toValue: number, options?: MotionSpringOptions): void;
     decay(options: MotionDecayOptions): void;
-    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number) => void): void;
+    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void): void;
     cancel(): void;
 }
 export type MotionDerived = MotionNode;
@@ -171,7 +171,7 @@ export declare function resetMotionJsStateForTest(): void;
 /** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
 export declare function syncMotionValueMirror(id: number, value: number): void;
 /** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
-export declare function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean;
+export declare function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number, finishedAtMs?: number): boolean;
 /** Resolves a Svelte ref (`bind:this`), `<List>`, or raw numeric tag to a native view tag (`-1` if unmounted). */
 export declare function resolveMotionTag(ref: MotionTargetRef): number;
 /**

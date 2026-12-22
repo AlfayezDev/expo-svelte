@@ -59,7 +59,7 @@ void SvelteEngineNative::dispatchTouch(
   }
 
   for (int32_t target : eventTargets) {
-    if (!isDirectTag(target)) continue;
+    if (!isDirectTag(target) && !isVirtualSpanTag(target)) continue;
     expo::sveltecore::DirectEventRecord rec{};
     rec.tag = target;
     switch (type) {
