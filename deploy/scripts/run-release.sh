@@ -50,6 +50,21 @@ TAG="latest"
 case "$VERSION" in *-*) TAG="next" ;; esac
 echo "[release] Publishing expo-svelte@${VERSION} to npm (tag=${TAG})..."
 npm --userconfig "$NPMRC_TMP" publish "$TGZ" --tag "$TAG" --access public
-npm view "expo-svelte@${VERSION}" version dist.shasum
+
+echo "[release] Verifying expo-svelte@${VERSION} is visible on npm registry..."
+PUBLISHED=""
+for attempt in $(seq 1 18); do
+  PUBLISHED="$(npm view "expo-svelte@${VERSION}" version dist.shasum 2>/dev/null || true)"
+  if [[ -n "$PUBLISHED" ]]; then
+    printf '%s\n' "$PUBLISHED"
+    break
+  fi
+  echo "[release] Registry still indexing expo-svelte@${VERSION} (attempt ${attempt}/18); retrying in 10s..."
+  sleep 10
+done
+if [[ -z "$PUBLISHED" ]]; then
+  echo "[release] Timed out waiting for expo-svelte@${VERSION} to appear on npm registry" >&2
+  exit 1
+fi
 
 echo "[release] Release complete for expo-svelte@${VERSION}."

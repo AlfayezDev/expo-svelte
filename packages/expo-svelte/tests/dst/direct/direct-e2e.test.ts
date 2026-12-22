@@ -4,7 +4,7 @@
  *   - Pure-JVM Kotlin `MountingManagerCore` + `TransactionOrder` + `SimViewBackend` (`direct-e2e-kotlin.jar`)
  */
 
-import { describe, test, expect, afterAll } from 'bun:test';
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { resolve } from 'node:path';
 import * as readline from 'node:readline';
@@ -113,6 +113,10 @@ class LineWorker {
 				res(exitCode);
 			});
 		});
+	}
+
+	isClosed(): boolean {
+		return this.closed;
 	}
 
 	stderr(): string {
@@ -906,18 +910,33 @@ async function runSingleSeedEpisode(
 
 describe('Direct Svelte Engine Single-Seed E2E DST (C++20 ASan+UBSan+LSan <-> Wire <-> Kotlin JVM)', () => {
 	let cppBin = '';
+	let ktJar = '';
 	let cppWorker: LineWorker | null = null;
 	let ktWorker: LineWorker | null = null;
 	let harness: E2eHarness | null = null;
 
-	function getHarness(): E2eHarness {
-		if (harness) return harness;
+	function ensureBuilt(): void {
+		if (cppBin && ktJar) return;
 		const out = execFileSync('bash', [BUILD_SCRIPT], { encoding: 'utf8' }).trim();
 		const lastLine = out.split('\n').pop()!;
 		const [bin, jar] = lastLine.split('|');
 		cppBin = bin!;
+		ktJar = jar!;
+	}
+
+	beforeAll(() => {
+		ensureBuilt();
+	}, 120_000);
+
+	function getHarness(): E2eHarness {
+		if (harness && cppWorker && ktWorker && !cppWorker.isClosed() && !ktWorker.isClosed()) {
+			return harness;
+		}
+		ensureBuilt();
+		if (cppWorker && !cppWorker.isClosed()) void cppWorker.quit();
+		if (ktWorker && !ktWorker.isClosed()) void ktWorker.quit();
 		cppWorker = new LineWorker(cppBin, [], { ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1' });
-		ktWorker = new LineWorker('java', ['-cp', jar!, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
+		ktWorker = new LineWorker('java', ['-cp', ktJar, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
 		harness = new E2eHarness(cppWorker, ktWorker);
 		return harness;
 	}
@@ -943,7 +962,7 @@ describe('Direct Svelte Engine Single-Seed E2E DST (C++20 ASan+UBSan+LSan <-> Wi
 		for (const [k, count] of Object.entries(cov)) {
 			if (count <= 0) throw new Error(`CoverageLedger bucket "${k}" was never exercised!`);
 		}
-	}, 120_000);
+	}, 240_000);
 
 	test('SC5: 2x bit-exact IEEE-754 reproducibility across C++20 and Kotlin digests', async () => {
 		const h = getHarness();

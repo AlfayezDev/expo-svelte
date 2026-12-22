@@ -19,6 +19,7 @@ pnpm --dir apps/example lint
 pnpm --dir apps/example typecheck
 
 echo "=== [2/5] Library tests, dist freshness, and showcase tests ==="
+bash packages/expo-svelte/tests/dst/direct/build-e2e-workers.sh > /dev/null
 (cd packages/expo-svelte && bun test --timeout 60000)
 
 dist_hash() {

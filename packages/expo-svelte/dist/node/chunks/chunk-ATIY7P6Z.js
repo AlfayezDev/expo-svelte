@@ -272,7 +272,8 @@ var USER_AGENT_STYLES = new Set("b strong em i cite dfn var u ins s del code kbd
 // src/lower-html.ts
 var PACKAGE = "expo-svelte";
 var CORE = `${PACKAGE}/core`;
-var FOREIGN = `${PACKAGE}/foreign`;
+var FOREIGN = "@expo-svelte/foreign";
+var FOREIGN_SVG = `${FOREIGN}/svg`;
 var ROUTER = `${PACKAGE}/router`;
 var SOURCE_HELPER = "__expoSvelteSource";
 var INPUT_EVENT_HELPER = "__expoSvelteInputEvent";
@@ -342,7 +343,7 @@ var SVG_EXPORTS = {
 var SVG_IGNORED = /* @__PURE__ */ new Set(["title", "desc", "metadata"]);
 var table = "tables have no native equivalent: lay the rows out with flex `div`s (`flex flex-row`)";
 var select = "there is no native select: show the choices as a list of `button`s, in a `Modal` if they should cover the screen";
-var web = "use `WebView` from `expo-svelte/foreign`";
+var web = "use `WebView` from `@expo-svelte/foreign`";
 var textLike = "use a `span` (or `p`)";
 var blockLike = "use a `div`";
 var HINTS = {
@@ -356,8 +357,8 @@ var HINTS = {
   caption: table,
   colgroup: table,
   col: table,
-  canvas: "there is no canvas: draw with the SVG components of `expo-svelte` (react-native-svg)",
-  video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `expo-svelte/foreign`",
+  canvas: "there is no canvas: draw with the SVG components of `@expo-svelte/foreign/svg` (react-native-svg)",
+  video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `@expo-svelte/foreign`",
   audio: "there is no audio element: play sound with a native module such as expo-audio",
   iframe: web,
   embed: web,
@@ -369,7 +370,7 @@ var HINTS = {
   progress: "use `ActivityIndicator`, or a `div` whose width follows the value",
   meter: "use a `div` whose width follows the value",
   picture: "use an `img`",
-  source: "use `img`, or `Video` from `expo-svelte/foreign`",
+  source: "use `img`, or `Video` from `@expo-svelte/foreign`",
   details: blockLike,
   summary: blockLike,
   menu: "use a `ul`",
@@ -386,13 +387,13 @@ var HINTS = {
   output: textLike,
   map: "image maps have no native equivalent",
   area: "image maps have no native equivalent",
-  track: "use `Video` from `expo-svelte/foreign`",
+  track: "use `Video` from `@expo-svelte/foreign`",
   template: "there is no template element: use a snippet (`{#snippet}`)",
   noscript: "there is no noscript on a device",
   link: "there is nothing to link on a device",
   meta: "there is nothing to describe on a device",
   base: "there is no base URL on a device",
-  param: "use `WebView` from `expo-svelte/foreign`"
+  param: "use `WebView` from `@expo-svelte/foreign`"
 };
 var DEFAULT_HINT = "use a `div` (View) or a `span` (Text), or a component of `expo-svelte`";
 var HTML_NAMES = /* @__PURE__ */ new Set([...Object.keys(ELEMENTS), ...Object.keys(HINTS)]);
@@ -407,14 +408,14 @@ var UNSUPPORTED_TYPES = {
   button: "use a `button`",
   image: "use a `button` around an `img`",
   file: "there is no file input: pick files with a native module such as expo-document-picker",
-  range: "there is no slider here: build one with gestures (`Gesture` from `expo-svelte`)",
+  range: "there is no slider here: build one with gestures (`attachPanGesture` from `expo-svelte`)",
   color: "there is no color picker",
   hidden: "keep the value in a variable",
-  date: "use `DateTimePicker` from `expo-svelte/foreign`",
-  time: "use `DateTimePicker` from `expo-svelte/foreign`",
-  "datetime-local": "use `DateTimePicker` from `expo-svelte/foreign`",
-  month: "use `DateTimePicker` from `expo-svelte/foreign`",
-  week: "use `DateTimePicker` from `expo-svelte/foreign`"
+  date: "use `DateTimePicker` from `@expo-svelte/foreign`",
+  time: "use `DateTimePicker` from `@expo-svelte/foreign`",
+  "datetime-local": "use `DateTimePicker` from `@expo-svelte/foreign`",
+  month: "use `DateTimePicker` from `@expo-svelte/foreign`",
+  week: "use `DateTimePicker` from `@expo-svelte/foreign`"
 };
 var TRANSITION_EVENTS = ["introstart", "introend", "outrostart", "outroend"];
 var INPUT_EVENTS = ["input", "change", "focus", "blur", "keydown", "keyup"];
@@ -1081,7 +1082,7 @@ function lowerHtml(ast, content, filename, warn = () => {
 ${problems.map((problem) => `  ${problem}`).join("\n")}`);
   if (components.size) out.imports.push(`import { ${[...components].sort().map((component) => `${component} as ${COMPONENTS[component]}`).join(", ")} } from "${CORE}";`);
   if (foreignComponents.size) out.imports.push(`import { ${[...foreignComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${FOREIGN}";`);
-  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${PACKAGE}";`);
+  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${FOREIGN_SVG}";`);
   if (link) {
     out.imports.push(`import { useLink as __expoSvelteUseLink } from "${ROUTER}";`);
     out.setup.push(`const ${LINK} = __expoSvelteUseLink();`);

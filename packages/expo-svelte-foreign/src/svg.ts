@@ -11,7 +11,7 @@ import SvgElement from "./components/svg/SvgElement.svelte";
 
 registerRasterIconSvgFallback({ Svg, SvgElement });
 
-export { Svg };
+export { Svg, SvgElement };
 export { default as G } from "./components/svg/G.svelte";
 export { default as Path } from "./components/svg/Path.svelte";
 export { default as Rect } from "./components/svg/Rect.svelte";

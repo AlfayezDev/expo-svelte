@@ -181,7 +181,7 @@ export type LowerOptions = {
   prefixCss?: string;
   /** Emit `borderCurve: "continuous"` on non-zero `border-radius` declarations inside scoped `<style>` blocks. */
   continuousCorners?: boolean;
-  /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `expo-svelte/foreign`). */
+  /** Backing view for lowered HTML `<img>` elements: `"native"` (`<native-image>`, default) or `"expo-image"` (`<ExpoImage>` from `@expo-svelte/foreign`). */
   htmlImage?: "native" | "expo-image";
 };
 

@@ -72,16 +72,14 @@ const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: str
   ["BUG-KT-15", "updates", "UpdateStore.kt: select() treats uninitialized buildTime=0L as binary upgrade and wipes rollBackToEmbedded"],
 ];
 
+// Legacy Fabric-only BUG-CPP-01..06 targeted deleted headers (`ForeignSplit.h`, `AnimatedBridge.h`,
+// `PropsEncoderNavRecords.h`, `ExpoSvelteID.cpp`) evicted in Phase 4A; Direct Engine equivalents live in
+// `tests/dst/direct/`. The remaining 3 regressions stay pinned directly against `core/NavBinaryWire.h`
+// and `core/rules/SvelteScreensCore.h` under ASan+UBSan.
 const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
-  ["BUG-CPP-01", "foreign", "ForeignSplit.h: reparenting foreign root under foreign parent misclassifies as Owner::Root"],
-  ["BUG-CPP-02", "foreign", "ForeignSplit.h: 2-node parent cycle triggers unbounded recursion stack overflow in Ownership::resolve()"],
-  ["BUG-CPP-03", "animated", "AnimatedBridge.h: rejecting typed View 0 after non-typed View 1 reorders View 1 ahead of View 0"],
-  ["BUG-CPP-04", "animated", "AnimatedBridge.h: duplicate rejected ordinal triggers ASan heap-buffer-overflow on restInts"],
-  ["BUG-CPP-05", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: duplicate nav-ID key precedence divergence (Android vs iOS)"],
-  ["BUG-CPP-06", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: uppercase hex color accepted on Android, rejected on iOS"],
-  ["BUG-CPP-07", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: empty dt= detent list divergence (Android vs iOS)"],
-  ["BUG-CPP-08", "nav-diff", "PropsEncoderNavRecords.h & ExpoSvelteID.cpp: negative di=-3 sheetInitialDetent accepted unclamped"],
-  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns NaN on NaN fraction (std::clamp precondition UB)"],
+  ["BUG-CPP-07", "nav-binary", "NavBinaryWire.h: empty detentCount falls back to default (0.5, 1.0) detents"],
+  ["BUG-CPP-08", "nav-binary", "NavBinaryWire.h: negative initialDetent=-3 clamps to 0"],
+  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns finite height on NaN content (std::clamp UB guard)"],
 ];
 
 describe("Layer 1 (TypeScript) — 29 graduated real production bug regression capsules", () => {
@@ -110,7 +108,7 @@ describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 graduated real native Andro
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 9 graduated real native Android/iOS bug regressions", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — Direct Engine C++ core bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });

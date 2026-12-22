@@ -21,7 +21,8 @@ import { ELEMENTS, INLINE, USER_AGENT_STYLES, hostTagOf, type Kind } from "./htm
 
 const PACKAGE = "expo-svelte";
 const CORE = `${PACKAGE}/core`;
-const FOREIGN = `${PACKAGE}/foreign`;
+const FOREIGN = "@expo-svelte/foreign";
+const FOREIGN_SVG = `${FOREIGN}/svg`;
 const ROUTER = `${PACKAGE}/router`;
 
 // The renderer's helpers the generated code calls (`renderer.ts`), by the names `lower.ts` imports them under.
@@ -105,27 +106,27 @@ export type HtmlLowering = {
 
 const table = "tables have no native equivalent: lay the rows out with flex `div`s (`flex flex-row`)";
 const select = "there is no native select: show the choices as a list of `button`s, in a `Modal` if they should cover the screen";
-const web = "use `WebView` from `expo-svelte/foreign`";
+const web = "use `WebView` from `@expo-svelte/foreign`";
 const textLike = "use a `span` (or `p`)";
 const blockLike = "use a `div`";
 /** What to use instead of an HTML element that has no native one. */
 const HINTS: Record<string, string> = {
   table, thead: table, tbody: table, tfoot: table, tr: table, td: table, th: table, caption: table, colgroup: table, col: table,
-  canvas: "there is no canvas: draw with the SVG components of `expo-svelte` (react-native-svg)",
-  video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `expo-svelte/foreign`",
+  canvas: "there is no canvas: draw with the SVG components of `@expo-svelte/foreign/svg` (react-native-svg)",
+  video: "use `Video` (react-native-video) or `VideoView` (expo-video) from `@expo-svelte/foreign`",
   audio: "there is no audio element: play sound with a native module such as expo-audio",
   iframe: web, embed: web, object: web,
   select, option: select, optgroup: select, datalist: select,
   progress: "use `ActivityIndicator`, or a `div` whose width follows the value",
   meter: "use a `div` whose width follows the value",
   picture: "use an `img`",
-  source: "use `img`, or `Video` from `expo-svelte/foreign`",
+  source: "use `img`, or `Video` from `@expo-svelte/foreign`",
   details: blockLike, summary: blockLike, menu: "use a `ul`", legend: textLike, address: blockLike, hgroup: blockLike, search: blockLike,
   bdi: textLike, bdo: textLike, rp: textLike, rt: textLike, ruby: textLike, wbr: textLike, output: textLike,
   map: "image maps have no native equivalent", area: "image maps have no native equivalent",
-  track: "use `Video` from `expo-svelte/foreign`",
+  track: "use `Video` from `@expo-svelte/foreign`",
   template: "there is no template element: use a snippet (`{#snippet}`)", noscript: "there is no noscript on a device",
-  link: "there is nothing to link on a device", meta: "there is nothing to describe on a device", base: "there is no base URL on a device", param: "use `WebView` from `expo-svelte/foreign`",
+  link: "there is nothing to link on a device", meta: "there is nothing to describe on a device", base: "there is no base URL on a device", param: "use `WebView` from `@expo-svelte/foreign`",
 };
 const DEFAULT_HINT = "use a `div` (View) or a `span` (Text), or a component of `expo-svelte`";
 const HTML_NAMES = new Set([...Object.keys(ELEMENTS), ...Object.keys(HINTS)]);
@@ -142,10 +143,10 @@ const UNSUPPORTED_TYPES: Record<string, string> = {
   radio: "there is no native radio: use a `button` per choice and keep the chosen one in state",
   submit: "use a `button`", reset: "use a `button`", button: "use a `button`", image: "use a `button` around an `img`",
   file: "there is no file input: pick files with a native module such as expo-document-picker",
-  range: "there is no slider here: build one with gestures (`Gesture` from `expo-svelte`)",
+  range: "there is no slider here: build one with gestures (`attachPanGesture` from `expo-svelte`)",
   color: "there is no color picker", hidden: "keep the value in a variable",
-  date: "use `DateTimePicker` from `expo-svelte/foreign`", time: "use `DateTimePicker` from `expo-svelte/foreign`",
-  "datetime-local": "use `DateTimePicker` from `expo-svelte/foreign`", month: "use `DateTimePicker` from `expo-svelte/foreign`", week: "use `DateTimePicker` from `expo-svelte/foreign`",
+  date: "use `DateTimePicker` from `@expo-svelte/foreign`", time: "use `DateTimePicker` from `@expo-svelte/foreign`",
+  "datetime-local": "use `DateTimePicker` from `@expo-svelte/foreign`", month: "use `DateTimePicker` from `@expo-svelte/foreign`", week: "use `DateTimePicker` from `@expo-svelte/foreign`",
 };
 
 /** The events Svelte's transitions send the element they play on (`element.dispatchEvent`: `NativeNode.dispatchEvent` calls the listeners), so `onintroend={...}` runs on a device. */
@@ -691,7 +692,7 @@ export function lowerHtml(
     if (close > node.start) out.edits.push({ start: close + 2, end: close + 2 + node.name.length, text: alias });
   };
 
-  /** Lowers `<img>` onto `ExpoImage` from `expo-svelte/foreign` when `htmlImage: "expo-image"` is enabled. */
+  /** Lowers `<img>` onto `ExpoImage` from `@expo-svelte/foreign` when `htmlImage: "expo-image"` is enabled. */
   const lowerExpoImage = (node: Node): void => {
     foreignComponents.add("ExpoImage");
     const generated: string[] = [];
@@ -976,7 +977,7 @@ export function lowerHtml(
   if (problems.length) throw new Error(problems.length === 1 ? (problems[0] as string) : `${problems.length} HTML elements or attributes have no native equivalent:\n${problems.map((problem) => `  ${problem}`).join("\n")}`);
   if (components.size) out.imports.push(`import { ${[...components].sort().map((component) => `${component} as ${COMPONENTS[component]}`).join(", ")} } from "${CORE}";`);
   if (foreignComponents.size) out.imports.push(`import { ${[...foreignComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${FOREIGN}";`);
-  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${PACKAGE}";`);
+  if (svgComponents.size) out.imports.push(`import { ${[...svgComponents].sort().map((component) => `${component} as ExpoSvelte${component}`).join(", ")} } from "${FOREIGN_SVG}";`);
   if (link) {
     out.imports.push(`import { useLink as __expoSvelteUseLink } from "${ROUTER}";`);
     out.setup.push(`const ${LINK} = __expoSvelteUseLink();`);

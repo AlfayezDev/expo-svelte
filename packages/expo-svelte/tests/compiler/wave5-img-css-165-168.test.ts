@@ -73,7 +73,7 @@ describe("#165: HTML <img> lowering, object-fit, image source resolver, and Expo
     <img src={url} alt="Avatar" width="40" height={40} class="rounded-full object-cover" onload={onDone} onerror={onDone} />
     <img src="/logo.png" alt="Logo" onclick={onDone} />`;
     const lowered = lowerPrimitives(source, { filename: "Avatar.svelte", html: true, htmlImage: "expo-image", warn: () => {} });
-    expect(lowered).toContain('import { ExpoImage as ExpoSvelteExpoImage } from "expo-svelte/foreign";');
+    expect(lowered).toContain('import { ExpoImage as ExpoSvelteExpoImage } from "@expo-svelte/foreign";');
     expect(lowered).toContain("<ExpoSvelteExpoImage");
     expect(lowered).toContain('alt="Avatar"');
     expect(lowered).toContain("width={40}");
