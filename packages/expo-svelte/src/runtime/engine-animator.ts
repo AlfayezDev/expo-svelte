@@ -1,57 +1,49 @@
 /**
- * Native UI-thread animator bridge (`EngineAnimator.kt`).
+ * Thin Svelte Web-Animations & single-commit native FLIP facade over C++20 `MotionGraphCore`.
  *
- * Plays paint-only Svelte transitions (`fade`, `fly`, `scale`, color/radius keyframes) and
- * `animate:flip` on Android's Choreographer without loading Reanimated or cloning Fabric shadow nodes.
- * Imports nothing from `#vendor/react-native-reanimated` or `#vendor/react-native-worklets`.
+ * Plays paint-only Svelte transitions (`fade`, `fly`, `scale`, `slide`, color/radius keyframes)
+ * and `armNativeFlip` / `animate:flip` on Android's `Choreographer` and iOS's 120Hz `CADisplayLink`
+ * via zero-JSON `motionBatch` + `DirectEventRing` `MotionFinish`.
  */
+import {
+  MOTION_EASE_CUBIC_IN_OUT,
+  MOTION_EASE_CUBIC_OUT,
+  MOTION_EASE_LINEAR,
+  MOTION_EASE_QUAD_OUT,
+  MOTION_FILL_BACKWARDS,
+  MOTION_FILL_BOTH,
+  MOTION_FILL_FORWARDS,
+  MOTION_FILL_NONE,
+  MOTION_MAX_NODES,
+  MOTION_TRACK_BG,
+  MOTION_TRACK_BORDER_COLOR,
+  MOTION_TRACK_OPACITY,
+  MOTION_TRACK_RADIUS,
+  MOTION_TRACK_TRANSFORM,
+  getMotionBackend,
+  motionArmFlip,
+  motionCancelKeyframeTrack,
+  motionStartKeyframeTrack,
+  registerMotionTrackFinishHandler,
+} from "../direct/index.ts";
 import { InstantAnimation, type AnimationOptions, type Keyframe, type NativeAnimation, type NativeNode } from "../renderer.ts";
 import { entriesToOps, type TransformOp } from "./dom-style.ts";
-import { hasTransform, parseKeyframes, sampleSpec, type Spec } from "./keyframes.ts";
 import type { HostHandle } from "./host.ts";
+import { hasTransform, parseKeyframes, sampleSpec, type Spec } from "./keyframes.ts";
 
 export type EngineAnimEasing = "linear" | "cubicOut" | "cubicInOut" | "quadOut";
 
 const EASING_IDS: Readonly<Record<EngineAnimEasing, number>> = {
-  linear: 0,
-  cubicOut: 1,
-  cubicInOut: 2,
-  quadOut: 3,
+  linear: MOTION_EASE_LINEAR,
+  cubicOut: MOTION_EASE_CUBIC_OUT,
+  cubicInOut: MOTION_EASE_CUBIC_IN_OUT,
+  quadOut: MOTION_EASE_QUAD_OUT,
 };
-
-const TRACK_OPACITY = 1 << 0;
-const TRACK_TRANSFORM = 1 << 1;
-const TRACK_BG = 1 << 2;
-const TRACK_RADIUS = 1 << 3;
-const TRACK_BORDER_COLOR = 1 << 4;
-
-const FILL_NONE = 0;
-const FILL_FORWARDS = 1;
-const FILL_BACKWARDS = 2;
-const FILL_BOTH = 3;
 
 const MAX_KEYFRAMES = 128;
 const SUPPORTED_TRANSFORM_OPS = new Set(["translateX", "translateY", "scale", "scaleX", "scaleY", "rotate", "rotateZ"]);
 
-export type EngineAnimatorHost = {
-  /**
-   * Starts a native UI-thread animation packed into 5 positional arguments (Expo Modules DSL max arity is 8):
-   * `timing = [delayMs, durationMs]`, `meta = [fill, easing, trackMask, frames]`,
-   * `tracks = [opacities, transforms, bgs, radii, borderColors]`.
-   */
-  engineAnimate?: (
-    id: number,
-    tag: number,
-    timing: [number, number],
-    meta: [number, number, number, number],
-    tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
-  ) => boolean;
-  engineCancelAnim?: (id: number, tag: number) => boolean;
-  engineArmFlip?: (tag: number, durationMs: number, easing: number) => boolean;
-  addListener?: (event: string, listener: (payload: { id: number; finished: boolean }) => void) => { remove(): void };
-};
-
-type PackedTracks = {
+export type PackedTracks = {
   trackMask: number;
   frames: number;
   opacities: number[] | null;
@@ -68,9 +60,9 @@ type EngineAnimState = {
 
 const nodeStates = new WeakMap<NativeNode, EngineAnimState>();
 const activeById = new Map<number, EnginePlayback>();
-let nextAnimId = 1;
-let listenerHost: EngineAnimatorHost | null = null;
-let finishSub: { remove(): void } | null = null;
+// Track IDs live strictly >= MOTION_MAX_NODES (512) so `DirectEventRing` `MotionFinish` routes them cleanly.
+let nextTrackId = MOTION_MAX_NODES * 2;
+let finishHandlerWired = false;
 
 function stateFor(node: NativeNode): EngineAnimState {
   let st = nodeStates.get(node);
@@ -79,6 +71,17 @@ function stateFor(node: NativeNode): EngineAnimState {
     nodeStates.set(node, st);
   }
   return st;
+}
+
+function ensureTrackFinishHandler(): void {
+  if (finishHandlerWired) return;
+  finishHandlerWired = true;
+  registerMotionTrackFinishHandler((id, finished) => {
+    const pb = activeById.get(id);
+    if (!pb) return;
+    if (finished) pb.finish();
+    else pb.cancelFromNative();
+  });
 }
 
 function rgbaToArgbInt(channels: readonly number[]): number {
@@ -126,9 +129,9 @@ function packTransformFrames(
 }
 
 /**
- * Checks whether `spec` can run natively on `EngineAnimator` without Reanimated, and packs its
- * keyframe tracks into flat numeric arrays. Returns `null` for layout animations, unsupported keys,
- * non-uniform transform op lists, percentage translates, or custom `transformOrigin`.
+ * Checks whether `spec` can run natively on `MotionGraphCore` (`KeyframeTrack`) and packs its
+ * keyframe tracks into flat numeric arrays. Rejects layout keys, unsupported ops, `%` translates,
+ * or custom `transformOrigin`.
  */
 export function packEngineSpec(spec: Spec): PackedTracks | null {
   if (spec.discrete.length > 0 || spec.transforms !== null) return null;
@@ -146,10 +149,10 @@ export function packEngineSpec(spec: Spec): PackedTracks | null {
     const s = spec.scalars[i]!;
     if (s.unit !== "") return null;
     if (s.key === "opacity") {
-      trackMask |= TRACK_OPACITY;
+      trackMask |= MOTION_TRACK_OPACITY;
       opacities = [...s.values];
     } else if (s.key === "borderRadius") {
-      trackMask |= TRACK_RADIUS;
+      trackMask |= MOTION_TRACK_RADIUS;
       radii = [...s.values];
     } else {
       return null;
@@ -160,10 +163,10 @@ export function packEngineSpec(spec: Spec): PackedTracks | null {
     const c = spec.colours[i]!;
     const packed = c.values.map(rgbaToArgbInt);
     if (c.key === "backgroundColor") {
-      trackMask |= TRACK_BG;
+      trackMask |= MOTION_TRACK_BG;
       bgs = packed;
     } else if (c.key === "borderColor") {
-      trackMask |= TRACK_BORDER_COLOR;
+      trackMask |= MOTION_TRACK_BORDER_COLOR;
       borderColors = packed;
     } else {
       return null;
@@ -176,7 +179,7 @@ export function packEngineSpec(spec: Spec): PackedTracks | null {
       if (!SUPPORTED_TRANSFORM_OPS.has(op.name)) return null;
       if (op.unit !== "" && op.unit !== "deg") return null;
     }
-    trackMask |= TRACK_TRANSFORM;
+    trackMask |= MOTION_TRACK_TRANSFORM;
     transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
   }
 
@@ -185,9 +188,8 @@ export function packEngineSpec(spec: Spec): PackedTracks | null {
 }
 
 /**
- * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`, which pairs
- * `opacity` with `height`/padding/margin): extracts supported paint tracks and approximates a
- * vertical `height` track with a top-anchored `scaleY` + `translateY` transform on the UI thread.
+ * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`): extracts
+ * supported paint tracks and approximates a vertical `height` track with top-anchored `scaleY`+`translateY`.
  */
 function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
   if (spec.frames <= 0 || spec.frames > MAX_KEYFRAMES) return null;
@@ -204,10 +206,10 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
     const s = spec.scalars[i]!;
     if (s.unit !== "") continue;
     if (s.key === "opacity") {
-      trackMask |= TRACK_OPACITY;
+      trackMask |= MOTION_TRACK_OPACITY;
       opacities = [...s.values];
     } else if (s.key === "borderRadius") {
-      trackMask |= TRACK_RADIUS;
+      trackMask |= MOTION_TRACK_RADIUS;
       radii = [...s.values];
     } else if (s.key === "height") {
       heightTrack = s.values;
@@ -218,10 +220,10 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
     const c = spec.colours[i]!;
     const packed = c.values.map(rgbaToArgbInt);
     if (c.key === "backgroundColor") {
-      trackMask |= TRACK_BG;
+      trackMask |= MOTION_TRACK_BG;
       bgs = packed;
     } else if (c.key === "borderColor") {
-      trackMask |= TRACK_BORDER_COLOR;
+      trackMask |= MOTION_TRACK_BORDER_COLOR;
       borderColors = packed;
     }
   }
@@ -236,7 +238,7 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
       }
     }
     if (supported) {
-      trackMask |= TRACK_TRANSFORM;
+      trackMask |= MOTION_TRACK_TRANSFORM;
       transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
     }
   } else if (heightTrack !== null) {
@@ -245,7 +247,7 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
       if (heightTrack[i]! > maxH) maxH = heightTrack[i]!;
     }
     if (maxH > 0) {
-      trackMask |= TRACK_TRANSFORM;
+      trackMask |= MOTION_TRACK_TRANSFORM;
       transforms = new Array<number>(spec.frames * 5);
       for (let f = 0; f < spec.frames; f++) {
         const h = Math.max(0, heightTrack[f] ?? 0);
@@ -265,21 +267,6 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
   return { trackMask, frames: spec.frames, opacities, transforms, bgs, radii, borderColors };
 }
 
-function ensureFinishListener(engine: EngineAnimatorHost): void {
-  if (listenerHost === engine && finishSub !== null) return;
-  finishSub?.remove();
-  finishSub = null;
-  listenerHost = engine;
-  if (!engine.addListener) return;
-  finishSub = engine.addListener("animFinish", (event) => {
-    if (!event || typeof event.id !== "number") return;
-    const pb = activeById.get(event.id);
-    if (!pb) return;
-    if (event.finished) pb.finish();
-    else pb.cancelFromNative();
-  });
-}
-
 const now = () => performance.now();
 
 class EnginePlayback implements NativeAnimation {
@@ -290,7 +277,6 @@ class EnginePlayback implements NativeAnimation {
   private readonly startedAt = now();
 
   constructor(
-    private readonly engine: EngineAnimatorHost | null,
     private readonly node: NativeNode,
     private readonly tag: number,
     readonly id: number,
@@ -302,7 +288,6 @@ class EnginePlayback implements NativeAnimation {
     if (!spec.empty) st.entries.push(this);
     if (nativeBacked) {
       activeById.set(id, this);
-      // Safety timer slightly past duration in case surface unmounts before native animFinish arrives.
       if (spec.total > 0) this.timer = setTimeout(() => this.finish(), Math.ceil(spec.total) + 64);
       else queueMicrotask(() => this.finish());
     } else if (spec.total > 0) {
@@ -339,10 +324,9 @@ class EnginePlayback implements NativeAnimation {
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     activeById.delete(this.id);
     this.detach();
-    if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);
+    if (this.nativeBacked && this.tag > 0) motionCancelKeyframeTrack(this.id, this.tag);
   }
 
-  /** Native reported `finished: false` (interrupted/cancelled): disarm safety timer and detach without firing `onfinish`. */
   cancelFromNative(): void {
     if (this.playState === "idle") return;
     this.playState = "idle";
@@ -368,41 +352,43 @@ function warnOnce(key: string, message: string): void {
 }
 
 /**
- * Attempts to run `element.animate(keyframes, options)` natively on `EngineAnimator`.
- * Returns a `NativeAnimation` if handled natively (including empty/timer-only transitions),
- * or `null` if the spec requires Reanimated fallback (e.g. layout-animating `slide` or custom 3D).
+ * Runs `element.animate(keyframes, options)` natively on C++20 `MotionGraphCore` (`KeyframeTrack`)
+ * across both Android (`Choreographer`) and iOS (`CADisplayLink`).
  */
 export function tryEngineAnimate(
-  engine: EngineAnimatorHost,
   node: NativeNode,
   tag: number,
   keyframes: readonly Keyframe[],
   options: AnimationOptions = {},
 ): NativeAnimation | null {
-  if (!engine.engineAnimate) return null;
+  if (getMotionBackend() === null) return null;
   const spec = parseKeyframes(keyframes, options, warnOnce);
   if (spec.empty) {
     if (spec.total <= 0) return new InstantAnimation();
-    return new EnginePlayback(null, node, tag, 0, spec, false);
+    return new EnginePlayback(node, tag, 0, spec, false);
   }
   const packed = packEngineSpec(spec) ?? packEngineSpecPaintSubset(spec);
   if (!packed || tag <= 0) return null;
 
-  const fill = spec.forwards && spec.backwards ? FILL_BOTH
-    : spec.forwards ? FILL_FORWARDS
-    : spec.backwards ? FILL_BACKWARDS
-    : FILL_NONE;
-  const id = nextAnimId++;
-  ensureFinishListener(engine);
-  const ok = engine.engineAnimate(
+  const fill = spec.forwards && spec.backwards ? MOTION_FILL_BOTH
+    : spec.forwards ? MOTION_FILL_FORWARDS
+    : spec.backwards ? MOTION_FILL_BACKWARDS
+    : MOTION_FILL_NONE;
+  const id = nextTrackId++;
+  ensureTrackFinishHandler();
+  const ok = motionStartKeyframeTrack(
     id,
     tag,
-    [spec.delay, spec.duration],
-    [fill, EASING_IDS.linear, packed.trackMask, packed.frames], // keyframes already carry Svelte's sampled easing curve
-    [packed.opacities, packed.transforms, packed.bgs, packed.radii, packed.borderColors],
+    spec.delay,
+    spec.duration,
+    fill,
+    MOTION_EASE_LINEAR, // keyframes already carry Svelte's sampled easing curve
+    packed.trackMask,
+    packed.frames,
+    packed,
   );
   if (!ok) return null;
-  return new EnginePlayback(engine, node, tag, id, spec, true);
+  return new EnginePlayback(node, tag, id, spec, true);
 }
 
 /** Active native engine animations on `node`, for `element.getAnimations()`. */
@@ -411,10 +397,7 @@ export function engineGetAnimations(node: NativeNode): NativeAnimation[] {
   return st ? [...st.animations] : [];
 }
 
-/**
- * Current transform drawn by `EngineAnimator` on `node` (sampled deterministically at `performance.now()`),
- * so `layoutOf(node)` / `getBoundingClientRect()` sees exact mid-flight coordinates without loading Reanimated.
- */
+/** Current transform drawn by `MotionGraphCore` tracks on `node` for synchronous `getBoundingClientRect()`. */
 export function engineDrawnTransform(node: NativeNode): { ops: TransformOp[] | null; origin: unknown } | null {
   const st = nodeStates.get(node);
   if (!st || st.entries.length === 0) return null;
@@ -427,15 +410,9 @@ export function engineDrawnTransform(node: NativeNode): { ops: TransformOp[] | n
   return { ops: Array.isArray(drawn.transform) ? entriesToOps(drawn.transform as Record<string, number | string>[]) : null, origin: drawn.transformOrigin };
 }
 
-let defaultEngineHost: EngineAnimatorHost | null = null;
-/** Registers the installed `SvelteEngine` native module so `armNativeFlip` avoids redundant lookups. */
-export function setEngineAnimatorHost(host: EngineAnimatorHost | null): void {
-  defaultEngineHost = host;
-}
-
 /**
- * Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on a host view handle.
- * When armed, any subsequent layout move/resize animates purely on the native UI thread with zero JS reads.
+ * Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on Android + iOS
+ * inside `MotionGraphCore`. Subsequent layout moves/resizes animate purely on the native UI thread.
  */
 export function armNativeFlip(
   target: HostHandle | number | null | undefined,
@@ -444,15 +421,13 @@ export function armNativeFlip(
 ): boolean {
   const tag = typeof target === "number" ? target : (target?.tag ?? -1);
   if (tag <= 0) return false;
-  if (!defaultEngineHost?.engineArmFlip) return false;
-  return defaultEngineHost.engineArmFlip(tag, durationMs, EASING_IDS[easing] ?? EASING_IDS.cubicOut);
+  return motionArmFlip(tag, durationMs, EASING_IDS[easing] ?? MOTION_EASE_CUBIC_OUT);
 }
 
-/** Test-only hook to clear cached listener state between isolated suites. */
+/** Test-only hook to clear active playback state between isolated suites. */
 export function resetEngineAnimatorForTest(): void {
-  finishSub?.remove();
-  finishSub = null;
-  listenerHost = null;
-  defaultEngineHost = null;
+  finishHandlerWired = false;
+  registerMotionTrackFinishHandler(null);
   activeById.clear();
+  nextTrackId = MOTION_MAX_NODES * 2;
 }

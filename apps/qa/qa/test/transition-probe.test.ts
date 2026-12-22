@@ -296,9 +296,13 @@ let surface = 7_000;
 async function ran(table: unknown, mutations: readonly Mutation[] = []) {
 	const { createDirectTestHost } = await import(pathToFileURL(join(library, "tests/support/direct-host.ts")).href) as {
 		createDirectTestHost(): {
-			jsi: { getBoundingClientRect(tag: number, includeTransform?: boolean): DirectRect | null };
+			jsi: {
+				getBoundingClientRect(tag: number, includeTransform?: boolean): DirectRect | null;
+				motionBatch(ints: Int32Array, floats: Float32Array): boolean;
+			};
 			engineModule: Record<string, unknown>;
 			roots: Record<number, FakeNode[]>;
+			emit(target: unknown, type: string, event?: Record<string, unknown>): void;
 			install(): { restore(): void };
 		};
 	};
@@ -312,44 +316,53 @@ async function ran(table: unknown, mutations: readonly Mutation[] = []) {
 		return includeTransform ? applyNativeTransforms(host.roots, found.path, found.rect, ui.transforms) : found.rect;
 	};
 
-	// Wire native UI-thread `engineAnimate` / `engineCancelAnim` / `animFinish` on `SvelteEngine`.
-	const baseAddListener = host.engineModule.addListener as (event: string, fn: (payload: unknown) => void) => { remove(): void };
-	const animFinishListeners = new Set<(payload: { id: number; finished: boolean }) => void>();
+	// Wire unified C++20 `MotionGraphCore` (`motionBatch` KEYFRAME_TRACK=16 / CANCEL_TRACK=17 + DirectEventRing `motionFinish`).
+	const CMD_KEYFRAME_TRACK = 16;
+	const CMD_CANCEL_TRACK = 17;
+	const TRACK_OPACITY = 1 << 0;
+	const TRACK_TRANSFORM = 1 << 1;
+	const TRACK_BG = 1 << 2;
+	const TRACK_RADIUS = 1 << 3;
+	const TRACK_BORDER_COLOR = 1 << 4;
 	ui.emitFinish = (id: number, finished: boolean) => {
-		for (const fn of [...animFinishListeners]) fn({ id, finished });
+		host.emit(id, "motionFinish", { id, seq: 1, finished, value: finished ? 1 : 0 });
 	};
-	host.engineModule.addListener = (event: string, fn: (payload: unknown) => void) => {
-		if (event === "animFinish") {
-			animFinishListeners.add(fn as (payload: { id: number; finished: boolean }) => void);
-			return { remove: () => { animFinishListeners.delete(fn as (payload: { id: number; finished: boolean }) => void); } };
+	host.jsi.motionBatch = (ints: Int32Array, floats: Float32Array) => {
+		let ii = 0;
+		let fi = 0;
+		while (ii < ints.length) {
+			const cmd = ints[ii++]!;
+			if (cmd === CMD_KEYFRAME_TRACK) {
+				const id = ints[ii++]!;
+				const tag = ints[ii++]!;
+				const fill = ints[ii++]!;
+				ii++; // easing
+				const mask = ints[ii++]!;
+				const frames = ints[ii++]!;
+				const delay = ints[ii++]!;
+				if ((mask & TRACK_BG) !== 0) ii += frames;
+				if ((mask & TRACK_BORDER_COLOR) !== 0) ii += frames;
+				const duration = floats[fi++] ?? 0;
+				if ((mask & TRACK_OPACITY) !== 0) fi += frames;
+				let transforms: number[] | null = null;
+				if ((mask & TRACK_TRANSFORM) !== 0) {
+					transforms = Array.from(floats.subarray(fi, fi + frames * 5));
+					fi += frames * 5;
+				}
+				if ((mask & TRACK_RADIUS) !== 0) fi += frames;
+				const anim: NativeAnim = { id, tag, startedAt: ui.now, delay, duration, fill, frames, transforms };
+				ui.active.set(id, anim);
+				const initial = sampleNativeTransform(anim, ui.now);
+				if (initial) ui.transforms.set(tag, initial);
+			} else if (cmd === CMD_CANCEL_TRACK) {
+				const id = ints[ii++]!;
+				const tag = ints[ii++]!;
+				ui.active.delete(id);
+				ui.transforms.delete(tag);
+			} else {
+				break;
+			}
 		}
-		return baseAddListener(event, fn);
-	};
-	host.engineModule.engineAnimate = (
-		id: number,
-		tag: number,
-		timing: [number, number],
-		meta: [number, number, number, number],
-		tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
-	) => {
-		const anim: NativeAnim = {
-			id,
-			tag,
-			startedAt: ui.now,
-			delay: timing[0] ?? 0,
-			duration: timing[1] ?? 0,
-			fill: meta[0] ?? 0,
-			frames: meta[3] ?? 0,
-			transforms: tracks[1] ?? null,
-		};
-		ui.active.set(id, anim);
-		const initial = sampleNativeTransform(anim, ui.now);
-		if (initial) ui.transforms.set(tag, initial);
-		return true;
-	};
-	host.engineModule.engineCancelAnim = (id: number, tag: number) => {
-		ui.active.delete(id);
-		ui.transforms.delete(tag);
 		return true;
 	};
 
@@ -399,8 +412,8 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 	test("an outro that ends at once, and not after its duration (the node leaves before half of it), fails the outro check", async () => {
 		const reports = await ran(builtTable(), [{
 			file: engineAnimator,
-			from: "[spec.delay, spec.duration],",
-			to: '[spec.delay, spec.keys.includes("transform") && spec.keys.includes("opacity") ? 1 : spec.duration],',
+			from: "    spec.delay,\n    spec.duration,",
+			to: '    spec.delay,\n    spec.keys.includes("transform") && spec.keys.includes("opacity") ? 1 : spec.duration,',
 		}]);
 		expect(failed(reports.reports)).toEqual([outro]);
 		expect(reports.reports.find((report) => report.name === outro)?.detail).toContain("attached at half false");
@@ -415,8 +428,8 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 			},
 			{
 				file: engineAnimator,
-				from: "if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
-				to: "if (this.nativeBacked && this.tag > 0 && !this.spec.keys.includes('transform')) this.engine?.engineCancelAnim?.(this.id, this.tag);",
+				from: "if (this.nativeBacked && this.tag > 0) motionCancelKeyframeTrack(this.id, this.tag);",
+				to: "if (this.nativeBacked && this.tag > 0 && !this.spec.keys.includes('transform')) motionCancelKeyframeTrack(this.id, this.tag);",
 			},
 		]);
 		expect(failed(reports.reports)).toEqual([flip]);
@@ -426,8 +439,8 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 	test("cleanup that skips a node once it has left the tree (`node.parent === null`) leaves the animation attached and fails the reversal check", async () => {
 		const reports = await ran(builtTable(), [{
 			file: engineAnimator,
-			from: "    activeById.delete(this.id);\n    this.detach();\n    if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
-			to: "    activeById.delete(this.id);\n    if (this.node.parent !== null) this.detach();\n    if (this.nativeBacked && this.tag > 0) this.engine?.engineCancelAnim?.(this.id, this.tag);",
+			from: "    activeById.delete(this.id);\n    this.detach();\n    if (this.nativeBacked && this.tag > 0) motionCancelKeyframeTrack(this.id, this.tag);",
+			to: "    activeById.delete(this.id);\n    if (this.node.parent !== null) this.detach();\n    if (this.nativeBacked && this.tag > 0) motionCancelKeyframeTrack(this.id, this.tag);",
 		}]);
 		expect(failed(reports.reports)).toEqual([reversed]);
 		expect(reports.reports.find((report) => report.name === reversed)?.detail).toContain("restore pending true");

@@ -85,6 +85,8 @@ export declare class DirectHost {
     private atomPoolUploaded;
     private atomPoolDirty;
     constructor(ctx: DirectHostContext);
+    /** Lazily constructs the QA/inspection `hostState` snapshot only when explicitly read (0 allocs on hot paths). */
+    readHostState(node: NativeNode): unknown;
     /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
     syncAtomPool(): void;
     /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */

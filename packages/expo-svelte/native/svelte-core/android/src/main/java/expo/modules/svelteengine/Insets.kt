@@ -49,7 +49,6 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
   }
 
   fun install() {
-    drive.navigationBar = { ViewCompat.getRootWindowInsets(root)?.let { (it.getInsets(WindowInsetsCompat.Type.systemBars()).bottom - gapBottom()).coerceAtLeast(0) } ?: 0 }
     ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
       if (!animating) { publish(); session.idle(imeOverlap()) }
       insets

@@ -29,13 +29,11 @@ import kotlin.math.roundToInt
  * - Lays out mounted children edge-to-edge around the anchor using their exact Yoga heights.
  * - Preserves `anchorKey` and `anchorOffsetPx` across top prepends (0px jump).
  * - Clamps flings at mounted edges while preserving momentum to resume once JS commits `[reqStart, reqEnd]`.
- * - Integrates with `ScrollDrive`, `KeyboardDrive`, and `DirectEngineCore::getBoundingClientRect`.
+ * - Integrates with `MotionGraph`, `KeyboardDrive`, and `DirectEngineCore::getBoundingClientRect`.
  */
 class EngineList(context: Context) : EngineView(context), EngineScrollable, NativeViewGestureHandlerHook {
   var native: SvelteEngineNative? = null
 
-  /** Synchronous UI-thread scroll listener for `ScrollDrive` bindings (`scrollX`, `scrollY` px). */
-  var driveListener: ((Int, Int) -> Unit)? = null
   /** Synchronous UI-thread scroll listener for `MotionGraph` bindings (`scrollX`, `scrollY` px). */
   var motionScrollListener: ((Int, Int) -> Unit)? = null
 
@@ -320,12 +318,10 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     currentContentExtentPx = res.contentExtentPx
     currentIsAtEnd = res.isAtEnd
 
-    // Synchronous UI-thread scroll listeners (ScrollDrive + MotionGraph + KeyboardDrive)
+    // Synchronous UI-thread scroll listeners (MotionGraph + KeyboardDrive)
     if (horizontal) {
-      driveListener?.invoke(currentScrollOffsetPx, 0)
       motionScrollListener?.invoke(currentScrollOffsetPx, 0)
     } else {
-      driveListener?.invoke(0, currentScrollOffsetPx)
       motionScrollListener?.invoke(0, currentScrollOffsetPx)
     }
     endWatcher?.invoke()

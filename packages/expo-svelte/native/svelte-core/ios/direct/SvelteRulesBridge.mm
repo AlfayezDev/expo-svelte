@@ -216,11 +216,15 @@
 }
 
 - (int32_t)activeAnimCount {
-  return _graph.activeAnimCount;
+  return _graph.totalActiveWorkCount();
 }
 
 - (BOOL)hasKeyboardLinks {
   return _graph.keyboardLinkCount > 0 ? YES : NO;
+}
+
+- (BOOL)hasFlipArms {
+  return _graph.flipArmCount > 0 ? YES : NO;
 }
 
 - (void)applyBatchInts:(const int32_t *)ints
@@ -290,8 +294,36 @@
   _graph.unbindTag(tag);
 }
 
+- (void)releaseOwnedByTag:(int32_t)tag {
+  (void)_graph.releaseOwnedByTag(tag);
+}
+
 - (void)clear {
   _graph.clear();
+}
+
+- (BOOL)onLayoutChangedForTag:(int32_t)tag
+                         oldL:(float)oldL
+                         oldT:(float)oldT
+                         oldW:(float)oldW
+                         oldH:(float)oldH
+                         newL:(float)newL
+                         newT:(float)newT
+                         newW:(float)newW
+                         newH:(float)newH
+                        curTx:(float)curTx
+                        curTy:(float)curTy
+                        curSx:(float)curSx
+                        curSy:(float)curSy {
+  return _graph.onLayoutChanged(tag, oldL, oldT, oldW, oldH, newL, newT, newW, newH, curTx, curTy, curSx, curSy, 1.0f) ? YES : NO;
+}
+
+- (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block {
+  const int32_t n = _graph.collectRestoredTags();
+  if (block == nil) return;
+  for (int32_t i = 0; i < n; ++i) {
+    block(_graph.restoredTags[i]);
+  }
 }
 
 - (void)drainDirtyTargetsUsingBlock:(void (^)(int32_t tag, const SvelteMotionPropWrite *writes, int32_t count))block {
@@ -316,6 +348,27 @@
         w.floatValue = _graph.evaluateBindingFloat(b);
       }
       _scratchWrites.push_back(w);
+    }
+    expo::sveltecore::motion::TrackSample ts{};
+    _graph.evaluateTagTracks(tag, ts);
+    if ((ts.writtenMask & expo::sveltecore::motion::kTrackOpacity) != 0) {
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropOpacity, NO, ts.opacity, 0});
+    }
+    if ((ts.writtenMask & expo::sveltecore::motion::kTrackTransform) != 0) {
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTx, NO, ts.txDp, 0});
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTy, NO, ts.tyDp, 0});
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSx, NO, ts.sx, 0});
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSy, NO, ts.sy, 0});
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropRot, NO, ts.rotDeg, 0});
+    }
+    if ((ts.writtenMask & expo::sveltecore::motion::kTrackBg) != 0) {
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBgColor, YES, 0.f, ts.bg});
+    }
+    if ((ts.writtenMask & expo::sveltecore::motion::kTrackRadius) != 0) {
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderRadius, NO, ts.radiusDp, 0});
+    }
+    if ((ts.writtenMask & expo::sveltecore::motion::kTrackBorderColor) != 0) {
+      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderColor, YES, 0.f, ts.borderColor});
     }
     if (!_scratchWrites.empty()) {
       block(tag, _scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));

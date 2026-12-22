@@ -1,32 +1,9 @@
-/**
- * Native UI-thread animator bridge (`EngineAnimator.kt`).
- *
- * Plays paint-only Svelte transitions (`fade`, `fly`, `scale`, color/radius keyframes) and
- * `animate:flip` on Android's Choreographer without loading Reanimated or cloning Fabric shadow nodes.
- * Imports nothing from `#vendor/react-native-reanimated` or `#vendor/react-native-worklets`.
- */
 import { type AnimationOptions, type Keyframe, type NativeAnimation, type NativeNode } from "../renderer.js";
 import { type TransformOp } from "./dom-style.js";
-import { type Spec } from "./keyframes.js";
 import type { HostHandle } from "./host.js";
+import { type Spec } from "./keyframes.js";
 export type EngineAnimEasing = "linear" | "cubicOut" | "cubicInOut" | "quadOut";
-export type EngineAnimatorHost = {
-    /**
-     * Starts a native UI-thread animation packed into 5 positional arguments (Expo Modules DSL max arity is 8):
-     * `timing = [delayMs, durationMs]`, `meta = [fill, easing, trackMask, frames]`,
-     * `tracks = [opacities, transforms, bgs, radii, borderColors]`.
-     */
-    engineAnimate?: (id: number, tag: number, timing: [number, number], meta: [number, number, number, number], tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null]) => boolean;
-    engineCancelAnim?: (id: number, tag: number) => boolean;
-    engineArmFlip?: (tag: number, durationMs: number, easing: number) => boolean;
-    addListener?: (event: string, listener: (payload: {
-        id: number;
-        finished: boolean;
-    }) => void) => {
-        remove(): void;
-    };
-};
-type PackedTracks = {
+export type PackedTracks = {
     trackMask: number;
     frames: number;
     opacities: number[] | null;
@@ -36,34 +13,27 @@ type PackedTracks = {
     borderColors: number[] | null;
 };
 /**
- * Checks whether `spec` can run natively on `EngineAnimator` without Reanimated, and packs its
- * keyframe tracks into flat numeric arrays. Returns `null` for layout animations, unsupported keys,
- * non-uniform transform op lists, percentage translates, or custom `transformOrigin`.
+ * Checks whether `spec` can run natively on `MotionGraphCore` (`KeyframeTrack`) and packs its
+ * keyframe tracks into flat numeric arrays. Rejects layout keys, unsupported ops, `%` translates,
+ * or custom `transformOrigin`.
  */
 export declare function packEngineSpec(spec: Spec): PackedTracks | null;
 /**
- * Attempts to run `element.animate(keyframes, options)` natively on `EngineAnimator`.
- * Returns a `NativeAnimation` if handled natively (including empty/timer-only transitions),
- * or `null` if the spec requires Reanimated fallback (e.g. layout-animating `slide` or custom 3D).
+ * Runs `element.animate(keyframes, options)` natively on C++20 `MotionGraphCore` (`KeyframeTrack`)
+ * across both Android (`Choreographer`) and iOS (`CADisplayLink`).
  */
-export declare function tryEngineAnimate(engine: EngineAnimatorHost, node: NativeNode, tag: number, keyframes: readonly Keyframe[], options?: AnimationOptions): NativeAnimation | null;
+export declare function tryEngineAnimate(node: NativeNode, tag: number, keyframes: readonly Keyframe[], options?: AnimationOptions): NativeAnimation | null;
 /** Active native engine animations on `node`, for `element.getAnimations()`. */
 export declare function engineGetAnimations(node: NativeNode): NativeAnimation[];
-/**
- * Current transform drawn by `EngineAnimator` on `node` (sampled deterministically at `performance.now()`),
- * so `layoutOf(node)` / `getBoundingClientRect()` sees exact mid-flight coordinates without loading Reanimated.
- */
+/** Current transform drawn by `MotionGraphCore` tracks on `node` for synchronous `getBoundingClientRect()`. */
 export declare function engineDrawnTransform(node: NativeNode): {
     ops: TransformOp[] | null;
     origin: unknown;
 } | null;
-/** Registers the installed `SvelteEngine` native module so `armNativeFlip` avoids redundant lookups. */
-export declare function setEngineAnimatorHost(host: EngineAnimatorHost | null): void;
 /**
- * Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on a host view handle.
- * When armed, any subsequent layout move/resize animates purely on the native UI thread with zero JS reads.
+ * Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on Android + iOS
+ * inside `MotionGraphCore`. Subsequent layout moves/resizes animate purely on the native UI thread.
  */
 export declare function armNativeFlip(target: HostHandle | number | null | undefined, durationMs?: number, easing?: EngineAnimEasing): boolean;
-/** Test-only hook to clear cached listener state between isolated suites. */
+/** Test-only hook to clear active playback state between isolated suites. */
 export declare function resetEngineAnimatorForTest(): void;
-export {};

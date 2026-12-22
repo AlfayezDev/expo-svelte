@@ -13,11 +13,9 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.typedarray.Int32Array
 import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineRoot
 import expo.modules.svelteengine.views.ImageLoader
-import java.nio.ByteOrder
 
 class SvelteEngineModule : Module() {
   private var native: SvelteEngineNative? = null
@@ -29,7 +27,7 @@ class SvelteEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SvelteEngine")
 
-    Events("insets", "endVisible", "scrollThreshold", "animFinish", "directWake")
+    Events("insets", "endVisible", "directWake")
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
@@ -92,12 +90,6 @@ class SvelteEngineModule : Module() {
       mountingManager = manager
       native = engine
       manager.keyboard.endVisible = { tag, visible -> sendEvent("endVisible", mapOf("tag" to tag, "visible" to visible)) }
-      manager.scrollDrive.onThreshold = { scrollTag, targetTag, id, above ->
-        sendEvent("scrollThreshold", mapOf("scrollTag" to scrollTag, "targetTag" to targetTag, "id" to id, "above" to above))
-      }
-      manager.animator.onFinish = { id, finished ->
-        sendEvent("animFinish", mapOf("id" to id, "finished" to finished))
-      }
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
@@ -187,10 +179,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // The next subscription to Reanimated's keyboard events is `createKeyboardMotion`'s: it is given the engine's frames as they are (kind, px) and not what `useAnimatedKeyboard`
-    // is given. Synchronous: the subscription that follows, on the same thread, finds it.
-    Function("keyboardMotionNext") { mountingManager?.keyboard?.rawNext() }
-
     // Commands for engine tags. Queued in strict causal TransactionOrder behind preceding mounting batches
     // (and drained atomically in one UI-thread Looper message when bracketed by `holdMounts`/`releaseMounts`).
     Function("dispatchCommand") { tag: Int, name: String, args: List<Any?> ->
@@ -205,40 +193,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Batched paint-only visual updates (`AnimatedWire` int32 layout, dp & ARGB ints): skips Fabric shadow-tree cloning
-    // and Yoga while queueing in strict causal order inside MountingManager's TransactionOrder.
-    Function("flushVisualBatch") { ints: Int32Array, count: Int ->
-      val manager = mountingManager ?: return@Function false
-      val n = count.coerceIn(0, minOf(ints.length, AnimatedWire.BUFFER_INTS))
-      if (n == 0) return@Function true
-      val copy = IntArray(n)
-      ints.toDirectBuffer().order(ByteOrder.nativeOrder()).asIntBuffer().get(copy)
-      manager.submitVisualBatch(copy)
-      true
-    }
-
-    // Registers or clears frame-0 UI-thread `active:`/`focus:` visual deltas (`[recordCount, id, payload...]` per state)
-    // on an engine view so touch-down and input focus paint immediately on the main thread even while JS is busy.
-    Function("setInteractiveState") { tag: Int, active: Int32Array?, focus: Int32Array?, focusActive: Int32Array?, disabled: Boolean ->
-      val manager = mountingManager ?: return@Function false
-      fun copyDelta(arr: Int32Array?): IntArray? {
-        if (arr == null || arr.length == 0) return null
-        val n = arr.length.coerceAtMost(AnimatedWire.BUFFER_INTS)
-        val out = IntArray(n)
-        arr.toDirectBuffer().order(ByteOrder.nativeOrder()).asIntBuffer().get(out)
-        return out
-      }
-      manager.submitInteractiveState(tag, copyDelta(active), copyDelta(focus), copyDelta(focusActive), disabled)
-      true
-    }
-
-    // Declarative UI-thread scroll-driven bindings (`ScrollDrive`): runs synchronously on every scroll frame with zero JS wakeups.
-    Function("scrollDrive") { scrollTag: Int, targetTag: Int, op: String, args: List<Any?> ->
-      val manager = mountingManager ?: return@Function false
-      onMain { manager.scrollDrive.command(scrollTag, targetTag, op, args) }
-      true
-    }
-
     // Native `<List>` viewport-hold bounds queued in causal TransactionOrder behind the Fabric mount that creates the rows.
     Function("setViewportHold") { scrollTag: Int, minDp: Double, maxDp: Double, generation: Int, timeoutMs: Int ->
       val manager = mountingManager ?: return@Function false
@@ -249,59 +203,6 @@ class SvelteEngineModule : Module() {
     Function("clearViewportHold") { scrollTag: Int ->
       val manager = mountingManager ?: return@Function false
       manager.submitViewportHold(scrollTag, -1f, -1f, 0, 0, clear = true)
-      true
-    }
-
-    // Starts a UI-thread paint-only animation on `EngineAnimator` in causal transaction order (zero Reanimated startup, zero Fabric clone).
-    // Packed into 5 positional arguments (Expo Modules DSL max arity is 8):
-    //   timing = [delayMs, durationMs], meta = [fill, easing, trackMask, frames],
-    //   tracks = [opacities, transforms, bgs, radii, borderColors].
-    Function("engineAnimate") { id: Int, tag: Int, timing: List<Double>, meta: List<Int>, tracks: List<Any?> ->
-      val manager = mountingManager ?: return@Function false
-      if (timing.size < 2 || meta.size < 4) return@Function false
-      fun floatListAt(index: Int): FloatArray? {
-        val raw = tracks.getOrNull(index) as? List<*> ?: return null
-        val out = FloatArray(raw.size)
-        for (i in raw.indices) out[i] = (raw[i] as? Number)?.toFloat() ?: return null
-        return out
-      }
-      fun intListAt(index: Int): IntArray? {
-        val raw = tracks.getOrNull(index) as? List<*> ?: return null
-        val out = IntArray(raw.size)
-        for (i in raw.indices) out[i] = (raw[i] as? Number)?.toInt() ?: return null
-        return out
-      }
-      val spec = AnimTrackSpec(
-        id = id,
-        tag = tag,
-        delayMs = timing[0].toFloat(),
-        durationMs = timing[1].toFloat(),
-        fill = meta[0],
-        easing = meta[1],
-        trackMask = meta[2],
-        frames = meta[3],
-        opacities = floatListAt(0),
-        transforms = floatListAt(1),
-        bgs = intListAt(2),
-        radii = floatListAt(3),
-        borderColors = intListAt(4),
-      )
-      if (!AnimRules.validSpec(spec)) return@Function false
-      manager.submitAnimStart(spec)
-      true
-    }
-
-    // Cancels an active `EngineAnimator` animation and immediately restores its base tracks on the UI thread.
-    Function("engineCancelAnim") { id: Int, tag: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.submitAnimCancel(id, tag)
-      true
-    }
-
-    // Arms (durationMs > 0) or disarms (durationMs <= 0) single-commit native FLIP on layout changes for [tag].
-    Function("engineArmFlip") { tag: Int, durationMs: Double, easing: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.submitArmFlip(tag, durationMs.toFloat(), easing)
       true
     }
 

@@ -78,8 +78,41 @@ public final class DirectMotionHost: NSObject {
     graph.value(forNodeId: id)
   }
 
+  public var hasFlipArms: Bool {
+    graph.hasFlipArms
+  }
+
+  public func onLayoutChanged(
+    tag: Int32,
+    view: DirectNodeView,
+    oldX: CGFloat,
+    oldY: CGFloat,
+    oldW: CGFloat,
+    oldH: CGFloat,
+    newX: CGFloat,
+    newY: CGFloat,
+    newW: CGFloat,
+    newH: CGFloat
+  ) {
+    guard graph.hasFlipArms, oldW > 0, oldH > 0 else { return }
+    let st = view.directState
+    let curTx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
+    let curTy = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
+    let curSx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
+    let curSy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
+    if graph.onLayoutChanged(
+      forTag: tag,
+      oldL: Float(oldX), oldT: Float(oldY), oldW: Float(oldW), oldH: Float(oldH),
+      newL: Float(newX), newT: Float(newY), newW: Float(newW), newH: Float(newH),
+      curTx: curTx, curTy: curTy, curSx: curSx, curSy: curSy
+    ) {
+      applyDirtyTargets()
+      ensureRunning()
+    }
+  }
+
   public func onViewDeleted(tag: Int32) {
-    graph.unbindTag(tag)
+    graph.releaseOwned(byTag: tag)
     scrollLinks.removeValue(forKey: tag)
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
   }
@@ -130,6 +163,9 @@ public final class DirectMotionHost: NSObject {
   }
 
   private func applyDirtyTargets() {
+    graph.drainRestoredTags { [weak self] tag in
+      self?.restoreViewOverrides(tag: tag)
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -316,6 +352,7 @@ public final class DirectMotionHost: NSObject {
     if any {
       graph.evaluateGraph()
       applyDirtyTargets()
+      flushFinishes()
     }
   }
 
@@ -396,6 +433,39 @@ public final class DirectGestureHost {
           floatCount: Int32(floats.count)
         )
       }
+    }
+  }
+
+  public var hasFlipArms: Bool {
+    graph.hasFlipArms
+  }
+
+  public func onLayoutChanged(
+    tag: Int32,
+    view: DirectNodeView,
+    oldX: CGFloat,
+    oldY: CGFloat,
+    oldW: CGFloat,
+    oldH: CGFloat,
+    newX: CGFloat,
+    newY: CGFloat,
+    newW: CGFloat,
+    newH: CGFloat
+  ) {
+    guard graph.hasFlipArms, oldW > 0, oldH > 0 else { return }
+    let st = view.directState
+    let curTx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
+    let curTy = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
+    let curSx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
+    let curSy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
+    if graph.onLayoutChanged(
+      forTag: tag,
+      oldL: Float(oldX), oldT: Float(oldY), oldW: Float(oldW), oldH: Float(oldH),
+      newL: Float(newX), newT: Float(newY), newW: Float(newW), newH: Float(newH),
+      curTx: curTx, curTy: curTy, curSx: curSx, curSy: curSy
+    ) {
+      applyDirtyTargets()
+      ensureRunning()
     }
   }
 

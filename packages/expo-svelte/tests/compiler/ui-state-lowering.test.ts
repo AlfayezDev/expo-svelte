@@ -143,43 +143,22 @@ describe("interpolation and premultiplied ARGB equivalence", () => {
 });
 
 describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanimated", () => {
-  test("lowered component binds ScrollDrive, KeyboardDrive, VisualBatch & EngineAnimator natively and cleans up on unmount", async () => {
-    const scrollCmds: Array<{ scrollTag: number; targetTag: number; op: string; args: unknown[] }> = [];
+  test("lowered component binds MotionGraphCore (scroll, uiState, timing) and KeyboardDrive natively and cleans up on unmount", async () => {
     const kbCmds: Array<{ tag: number; name: string; args: unknown[] }> = [];
-    const visualFlushes: Int32Array[] = [];
-    const animStarts: Array<{ id: number; tag: number; durationMs: number; trackMask: number; frames: number; opacities: number[] | null; radii: number[] | null }> = [];
+    const scrollLinks: Array<{ scrollTag: number; valueId: number }> = [];
+    const propBinds: Array<{ bid: number; targetTag: number; propCode: number; isColor: boolean }> = [];
+    const propUnbinds: number[] = [];
+    const setValues: Array<{ id: number; value: number }> = [];
+    const timings: Array<{ id: number; toVal: number; durationMs: number; easing: number }> = [];
 
     const fakeEngine = {
       install: () => true,
       holdMounts: () => {},
       releaseMounts: () => {},
-      setInteractiveState: () => true,
-      flushVisualBatch: (buf: Int32Array, count: number) => {
-        visualFlushes.push(buf.slice(0, count));
-        return true;
-      },
-      scrollDrive: (scrollTag: number, targetTag: number, op: string, args: unknown[]) => {
-        scrollCmds.push({ scrollTag, targetTag, op, args });
-        return true;
-      },
       keyboardDrive: (tag: number, name: string, args: unknown[]) => {
         kbCmds.push({ tag, name, args });
         return true;
       },
-      engineAnimate: (
-        id: number,
-        tag: number,
-        timing: [number, number],
-        meta: [number, number, number, number],
-        tracks: [number[] | null, number[] | null, number[] | null, number[] | null, number[] | null],
-      ) => {
-        const [, durationMs] = timing;
-        const [, , trackMask, frames] = meta;
-        const [opacities, , , radii] = tracks;
-        animStarts.push({ id, tag, durationMs, trackMask, frames, opacities, radii });
-        return true;
-      },
-      engineCancelAnim: () => true,
       addListener: () => ({ remove() {} }),
     };
 
@@ -254,6 +233,56 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
     });
 
     const host = createHost();
+    host.jsi.motionBatch = (ints: Int32Array, floats: Float32Array) => {
+      let ii = 0;
+      let fi = 0;
+      while (ii < ints.length) {
+        const cmd = ints[ii++]!;
+        switch (cmd) {
+          case 1: ii += 1; fi += 1; break;
+          case 2: setValues.push({ id: ints[ii++]!, value: floats[fi++]! }); break;
+          case 3: {
+            const id = ints[ii++]!;
+            ii++; // seq
+            const easing = ints[ii++]!;
+            ii++; // delay
+            const toVal = floats[fi++]!;
+            const durationMs = floats[fi++]!;
+            fi += 4;
+            timings.push({ id, toVal, durationMs, easing });
+            break;
+          }
+          case 4: ii += 3; fi += 7; break;
+          case 5: case 6: case 10: ii += 1; break;
+          case 7: { ii += 4; const sc = ints[ii++]!; ii++; fi += 2 + sc * 2; break; }
+          case 8: {
+            const bid = ints[ii++]!;
+            const targetTag = ints[ii++]!;
+            const propCode = ints[ii++]!;
+            ii++; // valueId
+            const sc = ints[ii++]!;
+            ii++; // extrap
+            const isColor = propCode === 8 || propCode === 9 || propCode === 19;
+            if (sc > 0) { if (isColor) { fi += sc; ii += sc; } else { fi += sc * 2; } }
+            propBinds.push({ bid, targetTag, propCode, isColor });
+            break;
+          }
+          case 9: propUnbinds.push(ints[ii++]!); break;
+          case 11: {
+            const scrollTag = ints[ii++]!;
+            const valueId = ints[ii++]!;
+            ii += 2; fi += 1;
+            scrollLinks.push({ scrollTag, valueId });
+            break;
+          }
+          case 12: case 15: ii += 2; break;
+          case 13: ii += 5; fi += 7; break;
+          case 14: ii += 2; fi += 4; break;
+          default: return true;
+        }
+      }
+      return true;
+    };
     const installed = host.install({ __phase5FakeEngine: fakeEngine });
     try {
       const mod = await evaluate<{
@@ -289,35 +318,45 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
       expect(header.style.opacity).toBe(1);
 
       // header appears before scroller in markup; retry microtask resolves the binding after mount.
-      const headerScrollOps = scrollCmds.filter((c) => c.scrollTag === scroller.tag && c.targetTag === header.tag);
-      expect(headerScrollOps.filter((c) => c.op === "interpolate")).toHaveLength(4);
-      expect(headerScrollOps.filter((c) => c.op === "color")).toHaveLength(1);
+      await Promise.resolve();
+      expect(scrollLinks.some((s) => s.scrollTag === scroller.tag)).toBe(true);
+      const headerBinds = propBinds.filter((b) => b.targetTag === header.tag);
+      expect(headerBinds.filter((b) => !b.isColor)).toHaveLength(4);
+      expect(headerBinds.filter((b) => b.isColor)).toHaveLength(1);
+      const badgeBinds = propBinds.filter((b) => b.targetTag === badge.tag);
+      expect(badgeBinds).toHaveLength(2);
 
       expect(kbCmds.some((c) => c.tag === bar.tag && c.name === "follow" && c.args[1] === 12)).toBe(true);
 
       const commitsBeforeAlpha = host.commits.length;
-      visualFlushes.length = 0;
+      setValues.length = 0;
       app.setAlpha(0.8);
+      await Promise.resolve();
       expect(host.commits.length).toBe(commitsBeforeAlpha);
-      expect(visualFlushes.length).toBeGreaterThanOrEqual(2);
+      expect(setValues.some((s) => Math.abs(s.value - 0.8) < 1e-4)).toBe(true);
 
-      animStarts.length = 0;
+      timings.length = 0;
       app.animateAlpha(1);
+      await Promise.resolve();
       expect(host.commits.length).toBe(commitsBeforeAlpha);
-      expect(animStarts.filter((a) => a.tag === badge.tag)).toHaveLength(2);
-      expect(animStarts[0]!.durationMs).toBe(240);
-      expect(animStarts[0]!.frames).toBe(16);
+      expect(timings).toHaveLength(1);
+      expect(timings[0]!.toVal).toBeCloseTo(1, 5);
+      expect(timings[0]!.durationMs).toBe(240);
+      expect(timings[0]!.easing).toBe(1); // cubicOut
       expect(mod.fabricStats().animationLoaded).toBe(false);
 
+      const unbindsBefore = propUnbinds.length;
       app.setShow(false);
       mod.flushSync();
       await mod.tick();
-      expect(scrollCmds.filter((c) => c.op === "unbind" && c.targetTag === header.tag)).toHaveLength(5);
+      await Promise.resolve();
+      expect(propUnbinds.length - unbindsBefore).toBeGreaterThanOrEqual(7);
       expect(kbCmds.some((c) => c.tag === bar.tag && c.name === "release")).toBe(true);
 
-      visualFlushes.length = 0;
+      setValues.length = 0;
       app.setAlpha(0.2);
-      expect(visualFlushes.length).toBe(0);
+      await Promise.resolve();
+      expect(setValues.length).toBe(0);
 
       mod.stopSurface(21);
     } finally {

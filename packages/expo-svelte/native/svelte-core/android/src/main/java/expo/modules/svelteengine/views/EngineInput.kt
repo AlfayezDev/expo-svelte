@@ -30,7 +30,6 @@ import expo.modules.svelteappearance.isNight
 import com.facebook.react.uimanager.PixelUtil
 import expo.modules.svelteengine.InputAutofill
 import expo.modules.svelteengine.InputRules
-import expo.modules.svelteengine.InteractiveVisual
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.ViewEvents
 import expo.modules.svelteengine.ViewProps
@@ -188,7 +187,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       }
     })
     setOnFocusChangeListener { _, hasFocus ->
-      if (node.interactive != null) InteractiveVisual.setFocused(this, node, hasFocus)
       if (hasFocus) {
         ViewEvents.input(node.tag, ViewEvents.INPUT_FOCUS, null, 0, 0, 0)
       } else {
@@ -383,7 +381,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     scalable = v.allowFontScaling; maxScale = v.maxFontScale
     val color = if (v.hasColor) v.color else 0xFF000000.toInt()
     setTextColor(color)
-    if (node.interactive != null) InteractiveVisual.onBaseTextColor(this, node, color)
     applyTextMetrics()
     applyTypeface(v.family, v.weight, v.italic)
   }

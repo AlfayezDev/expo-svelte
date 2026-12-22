@@ -24,9 +24,18 @@ constexpr int32_t kMaxSeqSteps = 4;
 constexpr int32_t kMaxEvalPasses = 8;
 constexpr int32_t kMaxScrollLinks = 64;
 constexpr int32_t kMaxKeyboardLinks = 32;
+constexpr int32_t kMaxTracks = 128;
+constexpr int32_t kMaxTrackFrames = 128;
+constexpr int32_t kMaxFlipArms = 256;
+constexpr int32_t kTrackFloatPoolCap = 16384;
+constexpr int32_t kTrackColorPoolCap = 4096;
+constexpr int32_t kTransformStride = 5;
+constexpr int32_t kThresholdFinishSeq = 0x3FFFFFFF;
 
 static_assert((kMaxNodes & (kMaxNodes - 1)) == 0, "kMaxNodes must be power of two");
 static_assert((kMaxBindings & (kMaxBindings - 1)) == 0, "kMaxBindings must be power of two");
+static_assert((kMaxTracks & (kMaxTracks - 1)) == 0, "kMaxTracks must be power of two");
+static_assert((kMaxFlipArms & (kMaxFlipArms - 1)) == 0, "kMaxFlipArms must be power of two");
 
 // Node kinds
 constexpr int32_t kKindFree = 0;
@@ -46,9 +55,25 @@ constexpr int32_t kEaseCubicInOut = 2;
 constexpr int32_t kEaseQuadOut = 3;
 constexpr int32_t kEaseBezier = 4;
 
-// Extrapolation modes
+// Extrapolation modes (single-side 0/1/2, or dual-side packed `0x100 | (left & 3) | ((right & 3) << 2)`)
 constexpr int32_t kExtrapClamp = 0;
 constexpr int32_t kExtrapExtend = 1;
+constexpr int32_t kExtrapIdentity = 2;
+constexpr int32_t kExtrapDualFlag = 0x100;
+
+constexpr int32_t packExtrap(int32_t left, int32_t right) noexcept {
+  return kExtrapDualFlag | (left & 3) | ((right & 3) << 2);
+}
+
+inline void decodeExtrap(int32_t packed, int32_t &left, int32_t &right) noexcept {
+  if ((packed & kExtrapDualFlag) != 0) {
+    left = packed & 3;
+    right = (packed >> 2) & 3;
+  } else {
+    left = packed;
+    right = packed;
+  }
+}
 
 // Derived DAG ops
 constexpr int32_t kOpInterp = 1;
@@ -62,6 +87,25 @@ constexpr int32_t kOpClamp = 8;
 constexpr int32_t kOpAffine = 9;
 constexpr int32_t kOpStep = 10;
 constexpr int32_t kOpAbs = 11;
+constexpr int32_t kOpScrollSticky = 12;
+constexpr int32_t kOpScrollHide = 13;
+constexpr int32_t kOpScrollThreshold = 14;
+
+// Keyframe track bitmasks & fill modes (unifies `AnimRules` / Svelte transitions + native FLIP)
+constexpr int32_t kTrackOpacity = 1 << 0;
+constexpr int32_t kTrackTransform = 1 << 1;
+constexpr int32_t kTrackBg = 1 << 2;
+constexpr int32_t kTrackRadius = 1 << 3;
+constexpr int32_t kTrackBorderColor = 1 << 4;
+constexpr int32_t kTrackAll = kTrackOpacity | kTrackTransform | kTrackBg | kTrackRadius | kTrackBorderColor;
+
+constexpr int32_t kFillNone = 0;
+constexpr int32_t kFillForwards = 1;
+constexpr int32_t kFillBackwards = 2;
+constexpr int32_t kFillBoth = 3;
+
+inline constexpr bool fillHasForwards(int32_t fill) noexcept { return fill == kFillForwards || fill == kFillBoth; }
+inline constexpr bool fillHasBackwards(int32_t fill) noexcept { return fill == kFillBackwards || fill == kFillBoth; }
 
 // Target view property codes (matches TS `src/direct/motion.ts`)
 constexpr int32_t kPropOpacity = 1;
@@ -100,6 +144,9 @@ constexpr int32_t kCmdBindKeyboard = 12;
 constexpr int32_t kCmdSequenceStep = 13;
 constexpr int32_t kCmdDecay = 14;
 constexpr int32_t kCmdSetNodeOwner = 15;
+constexpr int32_t kCmdKeyframeTrack = 16;
+constexpr int32_t kCmdCancelTrack = 17;
+constexpr int32_t kCmdArmFlip = 18;
 
 inline bool isColorProp(int32_t propCode) noexcept {
   return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
@@ -159,17 +206,26 @@ inline float interpolateFloat(
     const float *outputs,
     int32_t count,
     int32_t extrap) noexcept {
-  if (count <= 0) return x;
-  if (count == 1) return outputs[0];
+  if (count <= 0 || std::isnan(x)) return count <= 0 ? x : 0.f;
+  int32_t extrapLeft = kExtrapClamp;
+  int32_t extrapRight = kExtrapClamp;
+  decodeExtrap(extrap, extrapLeft, extrapRight);
+  if (count == 1) {
+    if (x < inputs[0] && extrapLeft == kExtrapIdentity) return x;
+    if (x > inputs[0] && extrapRight == kExtrapIdentity) return x;
+    return outputs[0];
+  }
   if (x <= inputs[0]) {
-    if (extrap == kExtrapClamp) return outputs[0];
+    if (x == inputs[0] || extrapLeft == kExtrapClamp) return outputs[0];
+    if (extrapLeft == kExtrapIdentity) return x;
     const float span = inputs[1] - inputs[0];
     if (std::fabs(span) < 1e-6f) return outputs[0];
     return outputs[0] + ((x - inputs[0]) / span) * (outputs[1] - outputs[0]);
   }
   const int32_t last = count - 1;
   if (x >= inputs[last]) {
-    if (extrap == kExtrapClamp) return outputs[last];
+    if (x == inputs[last] || extrapRight == kExtrapClamp) return outputs[last];
+    if (extrapRight == kExtrapIdentity) return x;
     const float span = inputs[last] - inputs[last - 1];
     if (std::fabs(span) < 1e-6f) return outputs[last];
     return outputs[last - 1] + ((x - inputs[last - 1]) / span) * (outputs[last] - outputs[last - 1]);
@@ -186,23 +242,123 @@ inline float interpolateFloat(
   return outputs[last];
 }
 
+// Premultiplied-alpha ARGB color blend matching CSS / Web Animations (`ScrollRules.blendArgb`).
 inline int32_t blendArgb(int32_t c0, int32_t c1, float tRaw) noexcept {
   const float t = clampf(tRaw, 0.f, 1.f);
+  if (t <= 0.f) return c0;
+  if (t >= 1.f) return c1;
   const uint32_t u0 = static_cast<uint32_t>(c0);
   const uint32_t u1 = static_cast<uint32_t>(c1);
-  const int32_t a0 = static_cast<int32_t>((u0 >> 24) & 0xFFu);
-  const int32_t r0 = static_cast<int32_t>((u0 >> 16) & 0xFFu);
-  const int32_t g0 = static_cast<int32_t>((u0 >> 8) & 0xFFu);
-  const int32_t b0 = static_cast<int32_t>(u0 & 0xFFu);
-  const int32_t a1 = static_cast<int32_t>((u1 >> 24) & 0xFFu);
-  const int32_t r1 = static_cast<int32_t>((u1 >> 16) & 0xFFu);
-  const int32_t g1 = static_cast<int32_t>((u1 >> 8) & 0xFFu);
-  const int32_t b1 = static_cast<int32_t>(u1 & 0xFFu);
-  const auto ch = [t](int32_t v0, int32_t v1) noexcept -> uint32_t {
-    const int32_t v = static_cast<int32_t>(static_cast<float>(v0) + static_cast<float>(v1 - v0) * t + 0.5f);
-    return static_cast<uint32_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+  const float a0 = static_cast<float>((u0 >> 24) & 0xFFu) / 255.f;
+  const float a1 = static_cast<float>((u1 >> 24) & 0xFFu) / 255.f;
+  const float a = a0 + (a1 - a0) * t;
+  if (a <= 1e-6f) return 0;
+  const float r0 = static_cast<float>((u0 >> 16) & 0xFFu) * a0;
+  const float g0 = static_cast<float>((u0 >> 8) & 0xFFu) * a0;
+  const float b0 = static_cast<float>(u0 & 0xFFu) * a0;
+  const float r1 = static_cast<float>((u1 >> 16) & 0xFFu) * a1;
+  const float g1 = static_cast<float>((u1 >> 8) & 0xFFu) * a1;
+  const float b1 = static_cast<float>(u1 & 0xFFu) * a1;
+  auto toByte = [](float v) noexcept -> uint32_t {
+    const int32_t i = static_cast<int32_t>(std::floor(v + 0.5f));
+    return static_cast<uint32_t>(i < 0 ? 0 : (i > 255 ? 255 : i));
   };
-  return static_cast<int32_t>((ch(a0, a1) << 24) | (ch(r0, r1) << 16) | (ch(g0, g1) << 8) | ch(b0, b1));
+  const uint32_t ai = toByte(a * 255.f);
+  const uint32_t ri = toByte((r0 + (r1 - r0) * t) / a);
+  const uint32_t gi = toByte((g0 + (g1 - g0) * t) / a);
+  const uint32_t bi = toByte((b0 + (b1 - b0) * t) / a);
+  return static_cast<int32_t>((ai << 24) | (ri << 16) | (gi << 8) | bi);
+}
+
+inline float evalScrollSticky(float scrollDp, float startDp, float endDp) noexcept {
+  if (std::isnan(scrollDp) || std::isnan(startDp) || scrollDp <= startDp) return 0.f;
+  if (std::isnan(endDp) || endDp <= startDp) return scrollDp - startDp;
+  return std::min(scrollDp - startDp, endDp - startDp);
+}
+
+struct TrackSample {
+  int32_t writtenMask = 0;
+  float opacity = 1.f;
+  float txDp = 0.f;
+  float tyDp = 0.f;
+  float sx = 1.f;
+  float sy = 1.f;
+  float rotDeg = 0.f;
+  int32_t bg = 0;
+  float radiusDp = 0.f;
+  int32_t borderColor = 0;
+};
+
+struct KeyframeTrack {
+  bool active = false;
+  bool finished = false;
+  bool dirty = false;
+  int32_t trackId = 0;
+  int32_t targetTag = 0;
+  int32_t fill = kFillNone;
+  int32_t easing = kEaseLinear;
+  int32_t trackMask = 0;
+  int32_t frames = 0;
+  float delayMs = 0.f;
+  float durationMs = 0.f;
+  float elapsedMs = 0.f;
+  // Flat offsets into `GraphState::trackFloats` / `GraphState::trackColors` (`-1` when absent).
+  int32_t opacityOff = -1;
+  int32_t transformOff = -1;
+  int32_t radiusOff = -1;
+  int32_t bgOff = -1;
+  int32_t borderColorOff = -1;
+  int32_t floatStart = 0;
+  int32_t floatLen = 0;
+  int32_t colorStart = 0;
+  int32_t colorLen = 0;
+};
+
+struct FlipArm {
+  bool active = false;
+  int32_t tag = 0;
+  float durationMs = 240.f;
+  int32_t easing = kEaseCubicOut;
+  int32_t activeTrackId = 0;
+};
+
+inline bool computeFlipStart(
+    float oldL,
+    float oldT,
+    float oldW,
+    float oldH,
+    float newL,
+    float newT,
+    float newW,
+    float newH,
+    float curTxPx,
+    float curTyPx,
+    float curSx,
+    float curSy,
+    float scale,
+    float out5[kTransformStride]) noexcept {
+  if (newW <= 0.f || newH <= 0.f || oldW <= 0.f || oldH <= 0.f) return false;
+  const float invScale = scale > 0.f ? (1.f / scale) : 1.f;
+  const float prevVisualCx = oldL + oldW * 0.5f + curTxPx;
+  const float prevVisualCy = oldT + oldH * 0.5f + curTyPx;
+  const float prevVisualW = oldW * curSx;
+  const float prevVisualH = oldH * curSy;
+  const float newCx = newL + newW * 0.5f;
+  const float newCy = newT + newH * 0.5f;
+  const float dxPx = prevVisualCx - newCx;
+  const float dyPx = prevVisualCy - newCy;
+  const float sx = clampf(prevVisualW / newW, 0.05f, 20.f);
+  const float sy = clampf(prevVisualH / newH, 0.05f, 20.f);
+  if (std::fabs(dxPx) < 0.5f && std::fabs(dyPx) < 0.5f &&
+      std::fabs(sx - 1.f) < 0.005f && std::fabs(sy - 1.f) < 0.005f) {
+    return false;
+  }
+  out5[0] = dxPx * invScale;
+  out5[1] = dyPx * invScale;
+  out5[2] = sx;
+  out5[3] = sy;
+  out5[4] = 0.f;
+  return true;
 }
 
 inline int32_t interpolateColor(
@@ -278,6 +434,14 @@ struct Node {
   float inputs[kMaxStops]{};
   float outputs[kMaxStops]{};
 
+  // Stateful scroll operator memory (`kOpScrollHide` & `kOpScrollThreshold`).
+  bool scrollOpInit = false;
+  bool threshAbove = false;
+  int32_t hideDir = 0;
+  float hideLastScroll = 0.f;
+  float hideOffset = 0.f;
+  float hidePendingReverse = 0.f;
+
   void reset() noexcept {
     kind = kKindFree;
     ownerTag = 0;
@@ -295,6 +459,12 @@ struct Node {
     p1 = 0.f;
     stopCount = 0;
     extrap = kExtrapClamp;
+    scrollOpInit = false;
+    threshAbove = false;
+    hideDir = 0;
+    hideLastScroll = 0.f;
+    hideOffset = 0.f;
+    hidePendingReverse = 0.f;
   }
 };
 
@@ -348,15 +518,31 @@ class GraphState {
   PropBinding bindings[kMaxBindings]{};
   FinishEvent finishes[kMaxNodes]{};
   int32_t dirtyTags[kMaxBindings]{};
+  int32_t restoredTags[kMaxTracks]{};
   KeyboardLink keyboardLinks[kMaxKeyboardLinks]{};
+  KeyframeTrack tracks[kMaxTracks]{};
+  FlipArm flipArms[kMaxFlipArms]{};
+  float trackFloats[kTrackFloatPoolCap]{};
+  int32_t trackColors[kTrackColorPoolCap]{};
 
   int32_t activeAnimCount = 0;
+  int32_t activeTrackCount = 0;
+  int32_t trackCount = 0;
+  int32_t trackFloatUsed = 0;
+  int32_t trackColorUsed = 0;
+  int32_t flipArmCount = 0;
+  int32_t nextInternalFlipId = -1;
   int32_t bindingCount = 0;
   int32_t finishCount = 0;
   int32_t dirtyTagCount = 0;
+  int32_t restoredTagCount = 0;
   int32_t keyboardLinkCount = 0;
+  uint32_t dstMutant = 0;
 
+  void setDstMutant(uint32_t mutantId) noexcept { dstMutant = mutantId; }
   void clearFinishes() noexcept { finishCount = 0; }
+  bool hasActiveWork() const noexcept { return activeAnimCount > 0 || activeTrackCount > 0; }
+  int32_t totalActiveWorkCount() const noexcept { return activeAnimCount + activeTrackCount; }
 
   static constexpr bool validId(int32_t id) noexcept { return id >= 1 && id < kMaxNodes; }
 
@@ -693,6 +879,237 @@ class GraphState {
       }
     }
     if (changed) compactBindings();
+    for (int32_t i = trackCount - 1; i >= 0; --i) {
+      if (tracks[i].targetTag == targetTag) {
+        const int32_t tid = tracks[i].trackId;
+        const bool wasRunning = !tracks[i].finished;
+        removeTrackAt(i);
+        if (wasRunning && tid > 0) pushFinish(tid, 1, false, 0.f);
+      }
+    }
+    int32_t fw = 0;
+    for (int32_t i = 0; i < flipArmCount; ++i) {
+      if (flipArms[i].active && flipArms[i].tag != targetTag) {
+        if (fw != i) flipArms[fw] = flipArms[i];
+        ++fw;
+      }
+    }
+    flipArmCount = fw;
+  }
+
+  bool startKeyframeTrack(
+      int32_t trackId,
+      int32_t targetTag,
+      float delayMs,
+      float durationMs,
+      int32_t fill,
+      int32_t easing,
+      int32_t trackMask,
+      int32_t frames,
+      const float *opacities,
+      const float *transforms,
+      const float *radii,
+      const int32_t *bgs,
+      const int32_t *borderColors) noexcept {
+    if (targetTag <= 0 || frames <= 0 || frames > kMaxTrackFrames) return false;
+    const int32_t mask = trackMask & kTrackAll;
+    if (mask == 0 || !std::isfinite(delayMs) || delayMs < 0.f || !std::isfinite(durationMs) || durationMs < 0.f) {
+      return false;
+    }
+    // Replace any existing track with the same trackId cleanly (restoring dropped tracks on narrower mask: BUG-KT-03).
+    int32_t replacedOldMask = 0;
+    for (int32_t i = trackCount - 1; i >= 0; --i) {
+      if (tracks[i].trackId == trackId) {
+        replacedOldMask |= tracks[i].trackMask;
+        removeTrackAt(i);
+      }
+    }
+    if ((replacedOldMask & ~mask) != 0) {
+      markRestoredTag(targetTag);
+      markRemainingTracksDirty(targetTag);
+    }
+    if (trackCount >= kMaxTracks) return false;
+    int32_t needFloats = 0;
+    int32_t needColors = 0;
+    if ((mask & kTrackOpacity) != 0) { if (!opacities) return false; needFloats += frames; }
+    if ((mask & kTrackTransform) != 0) { if (!transforms) return false; needFloats += frames * kTransformStride; }
+    if ((mask & kTrackRadius) != 0) { if (!radii) return false; needFloats += frames; }
+    if ((mask & kTrackBg) != 0) { if (!bgs) return false; needColors += frames; }
+    if ((mask & kTrackBorderColor) != 0) { if (!borderColors) return false; needColors += frames; }
+    if (trackFloatUsed + needFloats > kTrackFloatPoolCap || trackColorUsed + needColors > kTrackColorPoolCap) {
+      return false;
+    }
+
+    KeyframeTrack &t = tracks[trackCount++];
+    t = KeyframeTrack{};
+    t.active = true;
+    t.finished = false;
+    t.dirty = true;
+    t.trackId = trackId;
+    t.targetTag = targetTag;
+    t.fill = fill;
+    t.easing = easing;
+    t.trackMask = mask;
+    t.frames = frames;
+    t.delayMs = delayMs;
+    t.durationMs = durationMs;
+    t.elapsedMs = 0.f;
+    t.floatStart = trackFloatUsed;
+    t.floatLen = needFloats;
+    t.colorStart = trackColorUsed;
+    t.colorLen = needColors;
+
+    int32_t fCur = trackFloatUsed;
+    int32_t cCur = trackColorUsed;
+    if ((mask & kTrackOpacity) != 0) {
+      t.opacityOff = fCur;
+      std::memcpy(trackFloats + fCur, opacities, static_cast<size_t>(frames) * sizeof(float));
+      fCur += frames;
+    }
+    if ((mask & kTrackTransform) != 0) {
+      t.transformOff = fCur;
+      std::memcpy(trackFloats + fCur, transforms, static_cast<size_t>(frames * kTransformStride) * sizeof(float));
+      fCur += frames * kTransformStride;
+    }
+    if ((mask & kTrackRadius) != 0) {
+      t.radiusOff = fCur;
+      std::memcpy(trackFloats + fCur, radii, static_cast<size_t>(frames) * sizeof(float));
+      fCur += frames;
+    }
+    if ((mask & kTrackBg) != 0) {
+      t.bgOff = cCur;
+      std::memcpy(trackColors + cCur, bgs, static_cast<size_t>(frames) * sizeof(int32_t));
+      cCur += frames;
+    }
+    if ((mask & kTrackBorderColor) != 0) {
+      t.borderColorOff = cCur;
+      std::memcpy(trackColors + cCur, borderColors, static_cast<size_t>(frames) * sizeof(int32_t));
+      cCur += frames;
+    }
+    trackFloatUsed = fCur;
+    trackColorUsed = cCur;
+
+    if (delayMs <= 0.f && durationMs <= 0.f) {
+      if (fillHasForwards(fill)) {
+        t.finished = true;
+        t.dirty = true;
+      } else {
+        removeTrackAt(trackCount - 1);
+        markRestoredTag(targetTag);
+      }
+      if (trackId > 0) pushFinish(trackId, 1, true, 1.f);
+    } else {
+      ++activeTrackCount;
+    }
+    return true;
+  }
+
+  bool cancelKeyframeTrack(int32_t trackId, int32_t targetTag = 0) noexcept {
+    bool removedAny = false;
+    for (int32_t i = trackCount - 1; i >= 0; --i) {
+      if (tracks[i].trackId == trackId && (targetTag <= 0 || tracks[i].targetTag == targetTag)) {
+        const int32_t tag = tracks[i].targetTag;
+        const bool wasRunning = !tracks[i].finished;
+        removeTrackAt(i);
+        removedAny = true;
+        if (wasRunning && trackId > 0) pushFinish(trackId, 1, false, 0.f);
+        // Mutant M23: omit restoring base props when cancelling a FILL_FORWARDS / active track!
+        if (dstMutant != 23) {
+          markRestoredTag(tag);
+          markRemainingTracksDirty(tag);
+        }
+      }
+    }
+    return removedAny;
+  }
+
+  bool armFlip(int32_t tag, float durationMs, int32_t easing) noexcept {
+    if (tag <= 0) return false;
+    if (!std::isfinite(durationMs) || durationMs <= 0.f) {
+      int32_t fw = 0;
+      for (int32_t i = 0; i < flipArmCount; ++i) {
+        if (flipArms[i].active && flipArms[i].tag != tag) {
+          if (fw != i) flipArms[fw] = flipArms[i];
+          ++fw;
+        }
+      }
+      flipArmCount = fw;
+      return true;
+    }
+    for (int32_t i = 0; i < flipArmCount; ++i) {
+      if (flipArms[i].active && flipArms[i].tag == tag) {
+        flipArms[i].durationMs = durationMs;
+        flipArms[i].easing = easing;
+        return true;
+      }
+    }
+    if (flipArmCount >= kMaxFlipArms) return false;
+    FlipArm &arm = flipArms[flipArmCount++];
+    arm.active = true;
+    arm.tag = tag;
+    arm.durationMs = durationMs;
+    arm.easing = easing;
+    arm.activeTrackId = 0;
+    return true;
+  }
+
+  bool onLayoutChanged(
+      int32_t tag,
+      float oldL,
+      float oldT,
+      float oldW,
+      float oldH,
+      float newL,
+      float newT,
+      float newW,
+      float newH,
+      float curTxPx,
+      float curTyPx,
+      float curSx,
+      float curSy,
+      float scale) noexcept {
+    FlipArm *arm = nullptr;
+    for (int32_t i = 0; i < flipArmCount; ++i) {
+      if (flipArms[i].active && flipArms[i].tag == tag) {
+        arm = &flipArms[i];
+        break;
+      }
+    }
+    if (!arm) return false;
+    float start5[kTransformStride]{};
+    if (!computeFlipStart(oldL, oldT, oldW, oldH, newL, newT, newW, newH, curTxPx, curTyPx, curSx, curSy, scale, start5)) {
+      return false;
+    }
+    if (arm->activeTrackId != 0) {
+      cancelKeyframeTrack(arm->activeTrackId, tag);
+      arm->activeTrackId = 0;
+    }
+    const int32_t flipId = nextInternalFlipId--;
+    if (nextInternalFlipId > -1) nextInternalFlipId = -1;
+    const float frames10[10] = {
+        start5[0], start5[1], start5[2], start5[3], start5[4],
+        0.f, 0.f, 1.f, 1.f, 0.f,
+    };
+    const bool ok = startKeyframeTrack(
+        flipId, tag, 0.f, std::max(1.f, arm->durationMs), kFillNone, arm->easing,
+        kTrackTransform, 2, nullptr, frames10, nullptr, nullptr, nullptr);
+    if (ok) arm->activeTrackId = flipId;
+    return ok;
+  }
+
+  void evaluateTagTracks(int32_t targetTag, TrackSample &out) const noexcept {
+    out = TrackSample{};
+    for (int32_t i = 0; i < trackCount; ++i) {
+      const KeyframeTrack &t = tracks[i];
+      if (!t.active || t.targetTag != targetTag) continue;
+      sampleTrackInto(t, out);
+    }
+  }
+
+  int32_t collectRestoredTags() noexcept {
+    const int32_t n = restoredTagCount;
+    restoredTagCount = 0;
+    return n;
   }
 
   /** Zero-allocation binary batch decoder shared verbatim across Android & iOS. */
@@ -873,6 +1290,68 @@ class GraphState {
           setNodeOwner(id, ownerTag);
           break;
         }
+        case kCmdKeyframeTrack: {
+          if (ii + 7u > iLen || !floats || fi + 1u > fLen) return fx;
+          const int32_t tid = ints[ii++];
+          const int32_t targetTag = ints[ii++];
+          const int32_t fill = ints[ii++];
+          const int32_t easing = ints[ii++];
+          const int32_t mask = ints[ii++];
+          const int32_t frames = ints[ii++];
+          const float delayMs = static_cast<float>(ints[ii++]);
+          const float durationMs = floats[fi++];
+          if (frames <= 0 || frames > kMaxTrackFrames) return fx;
+          const float *opPtr = nullptr;
+          const float *txPtr = nullptr;
+          const float *radPtr = nullptr;
+          const int32_t *bgPtr = nullptr;
+          const int32_t *bcPtr = nullptr;
+          if ((mask & kTrackOpacity) != 0) {
+            if (fi + static_cast<uint32_t>(frames) > fLen) return fx;
+            opPtr = floats + fi;
+            fi += static_cast<uint32_t>(frames);
+          }
+          if ((mask & kTrackTransform) != 0) {
+            const uint32_t need = static_cast<uint32_t>(frames * kTransformStride);
+            if (fi + need > fLen) return fx;
+            txPtr = floats + fi;
+            fi += need;
+          }
+          if ((mask & kTrackRadius) != 0) {
+            if (fi + static_cast<uint32_t>(frames) > fLen) return fx;
+            radPtr = floats + fi;
+            fi += static_cast<uint32_t>(frames);
+          }
+          if ((mask & kTrackBg) != 0) {
+            if (ii + static_cast<uint32_t>(frames) > iLen) return fx;
+            bgPtr = ints + ii;
+            ii += static_cast<uint32_t>(frames);
+          }
+          if ((mask & kTrackBorderColor) != 0) {
+            if (ii + static_cast<uint32_t>(frames) > iLen) return fx;
+            bcPtr = ints + ii;
+            ii += static_cast<uint32_t>(frames);
+          }
+          if (startKeyframeTrack(tid, targetTag, delayMs, durationMs, fill, easing, mask, frames, opPtr, txPtr, radPtr, bgPtr, bcPtr)) {
+            fx.needsEval = true;
+          }
+          break;
+        }
+        case kCmdCancelTrack: {
+          if (ii + 2u > iLen) return fx;
+          const int32_t tid = ints[ii++];
+          const int32_t targetTag = ints[ii++];
+          if (cancelKeyframeTrack(tid, targetTag)) fx.needsEval = true;
+          break;
+        }
+        case kCmdArmFlip: {
+          if (ii + 2u > iLen || !floats || fi + 1u > fLen) return fx;
+          const int32_t targetTag = ints[ii++];
+          const int32_t easing = ints[ii++];
+          const float durMs = floats[fi++];
+          armFlip(targetTag, durMs, easing);
+          break;
+        }
         default:
           return fx;
       }
@@ -907,6 +1386,34 @@ class GraphState {
       }
     }
     activeAnimCount = remaining;
+
+    int32_t tracksRemaining = 0;
+    for (int32_t i = trackCount - 1; i >= 0; --i) {
+      KeyframeTrack &t = tracks[i];
+      if (!t.active || t.finished) continue;
+      t.elapsedMs += dtMs;
+      t.dirty = true;
+      anyMoved = true;
+      const float total = t.delayMs + t.durationMs;
+      if (t.elapsedMs >= total) {
+        const int32_t tid = t.trackId;
+        const int32_t tag = t.targetTag;
+        if (fillHasForwards(t.fill)) {
+          t.finished = true;
+          t.elapsedMs = total;
+          if (tid > 0) pushFinish(tid, 1, true, 1.f);
+        } else {
+          removeTrackAt(i);
+          markRestoredTag(tag);
+          markRemainingTracksDirty(tag);
+          if (tid > 0) pushFinish(tid, 1, true, 1.f);
+        }
+      } else {
+        ++tracksRemaining;
+      }
+    }
+    activeTrackCount = tracksRemaining;
+
     evaluateGraph();
     return anyMoved;
   }
@@ -932,6 +1439,79 @@ class GraphState {
           case kOpAffine: nextVal = a * n.p0 + n.p1; break;
           case kOpStep: nextVal = a >= n.p0 ? n.p1 : 0.f; break;
           case kOpAbs: nextVal = std::fabs(a); break;
+          case kOpScrollSticky: nextVal = evalScrollSticky(a, n.p0, n.p1); break;
+          case kOpScrollHide: {
+            const float h = (n.p0 > 0.f && std::isfinite(n.p0)) ? n.p0 : 0.f;
+            const float thresh = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
+            const bool hideUp = n.extrap != 0;
+            if (h == 0.f || std::isnan(a)) {
+              nextVal = 0.f;
+            } else if (!n.scrollOpInit) {
+              n.scrollOpInit = true;
+              n.hideLastScroll = a;
+              n.hideOffset = 0.f;
+              n.hideDir = 0;
+              n.hidePendingReverse = 0.f;
+              nextVal = 0.f;
+            } else if (a <= 0.f) {
+              n.hideLastScroll = a;
+              n.hideOffset = 0.f;
+              n.hideDir = -1;
+              n.hidePendingReverse = 0.f;
+              nextVal = 0.f;
+            } else {
+              const float delta = a - n.hideLastScroll;
+              n.hideLastScroll = a;
+              if (delta != 0.f) {
+                const int32_t stepDir = delta > 0.f ? 1 : -1;
+                if (thresh <= 0.f || n.hideDir == 0 || n.hideDir == stepDir) {
+                  n.hideDir = stepDir;
+                  n.hidePendingReverse = 0.f;
+                  n.hideOffset = clampf(n.hideOffset + delta, 0.f, h);
+                } else {
+                  n.hidePendingReverse += std::fabs(delta);
+                  if (n.hidePendingReverse >= thresh) {
+                    const float overshoot = n.hidePendingReverse - thresh;
+                    n.hideDir = stepDir;
+                    n.hidePendingReverse = 0.f;
+                    n.hideOffset = clampf(n.hideOffset + static_cast<float>(stepDir) * overshoot, 0.f, h);
+                  }
+                }
+              }
+              nextVal = hideUp ? -n.hideOffset : n.hideOffset;
+            }
+            break;
+          }
+          case kOpScrollThreshold: {
+            if (!std::isnan(a) && !std::isnan(n.p0)) {
+              const float hyst = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
+              int32_t crossing = 0;
+              if (!n.scrollOpInit) {
+                n.scrollOpInit = true;
+                n.hideLastScroll = a;
+                n.threshAbove = (a >= n.p0);
+                if (n.threshAbove) crossing = 1;
+              } else if (a != n.hideLastScroll) {
+                n.hideLastScroll = a;
+                if (!n.threshAbove && a >= n.p0) {
+                  n.threshAbove = true;
+                  crossing = 1;
+                } else if (n.threshAbove) {
+                  // Mutant M24: invert hysteresis band (`+ hyst` instead of `- hyst`) so threshold chatters!
+                  const float fallLimit = (dstMutant == 24) ? (n.p0 + hyst) : (n.p0 - hyst);
+                  if (a < fallLimit) {
+                    n.threshAbove = false;
+                    crossing = -1;
+                  }
+                }
+              }
+              if (crossing != 0) {
+                pushFinish(id, kThresholdFinishSeq, crossing > 0, a);
+              }
+            }
+            nextVal = n.threshAbove ? 1.f : 0.f;
+            break;
+          }
           default: break;
         }
         const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
@@ -947,15 +1527,22 @@ class GraphState {
 
   int32_t collectDirtyTags() noexcept {
     dirtyTagCount = 0;
+    auto pushDirty = [&](int32_t tag) noexcept {
+      for (int32_t k = 0; k < dirtyTagCount; ++k) {
+        if (dirtyTags[k] == tag) return;
+      }
+      if (dirtyTagCount < kMaxBindings) dirtyTags[dirtyTagCount++] = tag;
+    };
     for (int32_t i = 0; i < bindingCount; ++i) {
       const PropBinding &b = bindings[i];
       if (!b.active || !nodes[b.valueId].dirty) continue;
-      const int32_t tag = b.targetTag;
-      bool seen = false;
-      for (int32_t k = 0; k < dirtyTagCount; ++k) {
-        if (dirtyTags[k] == tag) { seen = true; break; }
+      pushDirty(b.targetTag);
+    }
+    for (int32_t i = 0; i < trackCount; ++i) {
+      if (tracks[i].active && tracks[i].dirty) {
+        pushDirty(tracks[i].targetTag);
+        tracks[i].dirty = false;
       }
-      if (!seen && dirtyTagCount < kMaxBindings) dirtyTags[dirtyTagCount++] = tag;
     }
     for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].dirty = false;
     return dirtyTagCount;
@@ -974,10 +1561,18 @@ class GraphState {
   void clear() noexcept {
     for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].reset();
     for (int32_t i = 0; i < bindingCount; ++i) bindings[i].active = false;
+    for (int32_t i = 0; i < trackCount; ++i) tracks[i].active = false;
+    for (int32_t i = 0; i < flipArmCount; ++i) flipArms[i].active = false;
     bindingCount = 0;
+    trackCount = 0;
+    trackFloatUsed = 0;
+    trackColorUsed = 0;
+    flipArmCount = 0;
     activeAnimCount = 0;
+    activeTrackCount = 0;
     finishCount = 0;
     dirtyTagCount = 0;
+    restoredTagCount = 0;
     keyboardLinkCount = 0;
   }
 
@@ -998,6 +1593,120 @@ class GraphState {
   }
 
  private:
+  void markRestoredTag(int32_t tag) noexcept {
+    if (tag <= 0) return;
+    for (int32_t i = 0; i < restoredTagCount; ++i) {
+      if (restoredTags[i] == tag) return;
+    }
+    if (restoredTagCount < kMaxTracks) restoredTags[restoredTagCount++] = tag;
+  }
+
+  void markRemainingTracksDirty(int32_t tag) noexcept {
+    for (int32_t i = 0; i < trackCount; ++i) {
+      if (tracks[i].active && tracks[i].targetTag == tag) tracks[i].dirty = true;
+    }
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].targetTag == tag) nodes[bindings[i].valueId].dirty = true;
+    }
+  }
+
+  void removeTrackAt(int32_t idx) noexcept {
+    if (idx < 0 || idx >= trackCount) return;
+    const KeyframeTrack removed = tracks[idx];
+    if (!removed.finished && activeTrackCount > 0) --activeTrackCount;
+    const int32_t fStart = removed.floatStart;
+    const int32_t fLen = removed.floatLen;
+    const int32_t cStart = removed.colorStart;
+    const int32_t cLen = removed.colorLen;
+    if (fLen > 0) {
+      const int32_t tail = trackFloatUsed - (fStart + fLen);
+      if (tail > 0) {
+        std::memmove(trackFloats + fStart, trackFloats + fStart + fLen, static_cast<size_t>(tail) * sizeof(float));
+      }
+      trackFloatUsed -= fLen;
+    }
+    if (cLen > 0) {
+      const int32_t tail = trackColorUsed - (cStart + cLen);
+      if (tail > 0) {
+        std::memmove(trackColors + cStart, trackColors + cStart + cLen, static_cast<size_t>(tail) * sizeof(int32_t));
+      }
+      trackColorUsed -= cLen;
+    }
+    for (int32_t i = idx + 1; i < trackCount; ++i) {
+      KeyframeTrack t = tracks[i];
+      if (fLen > 0 && t.floatStart > fStart) {
+        t.floatStart -= fLen;
+        if (t.opacityOff >= 0) t.opacityOff -= fLen;
+        if (t.transformOff >= 0) t.transformOff -= fLen;
+        if (t.radiusOff >= 0) t.radiusOff -= fLen;
+      }
+      if (cLen > 0 && t.colorStart > cStart) {
+        t.colorStart -= cLen;
+        if (t.bgOff >= 0) t.bgOff -= cLen;
+        if (t.borderColorOff >= 0) t.borderColorOff -= cLen;
+      }
+      tracks[i - 1] = t;
+    }
+    --trackCount;
+    tracks[trackCount].active = false;
+  }
+
+  void sampleTrackInto(const KeyframeTrack &t, TrackSample &out) const noexcept {
+    const float total = t.delayMs + t.durationMs;
+    const bool running = !t.finished && t.elapsedMs < total;
+    float rawLocal = 0.f;
+    if (t.elapsedMs < t.delayMs) {
+      if (!fillHasBackwards(t.fill)) return;
+      rawLocal = 0.f;
+    } else if (!running) {
+      if (!fillHasForwards(t.fill)) return;
+      rawLocal = 1.f;
+    } else {
+      rawLocal = t.durationMs > 0.f ? clampf((t.elapsedMs - t.delayMs) / t.durationMs, 0.f, 1.f) : 1.f;
+    }
+    const float local = ease(rawLocal, t.easing, 0.f, 0.f, 1.f, 1.f);
+    const int32_t last = t.frames - 1;
+    int32_t index = 0;
+    float frac = 0.f;
+    if (last > 0) {
+      const float at = local * static_cast<float>(last);
+      index = static_cast<int32_t>(std::floor(at));
+      if (index >= last) { index = last - 1; frac = 1.f; }
+      else frac = at - static_cast<float>(index);
+    }
+    const int32_t next = last > 0 ? (index + 1) : index;
+    if ((t.trackMask & kTrackOpacity) != 0 && t.opacityOff >= 0) {
+      const float a = trackFloats[t.opacityOff + index];
+      const float b = trackFloats[t.opacityOff + next];
+      out.opacity = clampf(a + (b - a) * frac, 0.f, 1.f);
+      out.writtenMask |= kTrackOpacity;
+    }
+    if ((t.trackMask & kTrackTransform) != 0 && t.transformOff >= 0) {
+      const int32_t i0 = t.transformOff + index * kTransformStride;
+      const int32_t i1 = t.transformOff + next * kTransformStride;
+      out.txDp = trackFloats[i0] + (trackFloats[i1] - trackFloats[i0]) * frac;
+      out.tyDp = trackFloats[i0 + 1] + (trackFloats[i1 + 1] - trackFloats[i0 + 1]) * frac;
+      out.sx = trackFloats[i0 + 2] + (trackFloats[i1 + 2] - trackFloats[i0 + 2]) * frac;
+      out.sy = trackFloats[i0 + 3] + (trackFloats[i1 + 3] - trackFloats[i0 + 3]) * frac;
+      out.rotDeg = trackFloats[i0 + 4] + (trackFloats[i1 + 4] - trackFloats[i0 + 4]) * frac;
+      out.writtenMask |= kTrackTransform;
+    }
+    if ((t.trackMask & kTrackRadius) != 0 && t.radiusOff >= 0) {
+      const float a = trackFloats[t.radiusOff + index];
+      const float b = trackFloats[t.radiusOff + next];
+      out.radiusDp = std::max(0.f, a + (b - a) * frac);
+      out.writtenMask |= kTrackRadius;
+    }
+    if ((t.trackMask & kTrackBg) != 0 && t.bgOff >= 0) {
+      out.bg = blendArgb(trackColors[t.bgOff + index], trackColors[t.bgOff + next], frac);
+      out.writtenMask |= kTrackBg;
+    }
+    if ((t.trackMask & kTrackBorderColor) != 0 && t.borderColorOff >= 0) {
+      out.borderColor = blendArgb(trackColors[t.borderColorOff + index], trackColors[t.borderColorOff + next], frac);
+      out.writtenMask |= kTrackBorderColor;
+    }
+  }
+
   void pushFinish(int32_t id, int32_t seq, bool finished, float value) noexcept {
     if (seq <= 0 || finishCount >= kMaxNodes) return;
     FinishEvent &e = finishes[finishCount++];

@@ -198,6 +198,7 @@ SVELTE_DIRECT_EXPORT
 
 @property(nonatomic, readonly) int32_t activeAnimCount;
 @property(nonatomic, readonly) BOOL hasKeyboardLinks;
+@property(nonatomic, readonly) BOOL hasFlipArms;
 
 - (void)applyBatchInts:(const int32_t *)ints
               intCount:(int32_t)intCount
@@ -211,10 +212,27 @@ SVELTE_DIRECT_EXPORT
 - (float)valueForNodeId:(int32_t)nodeId;
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress;
 - (void)unbindTag:(int32_t)tag;
+- (void)releaseOwnedByTag:(int32_t)tag;
 - (void)clear;
 
-/// Evaluates all dirty target bindings and invokes `visitor` once per dirty target tag with its
-/// full list of active property writes (clearing dirty flags atomically).
+- (BOOL)onLayoutChangedForTag:(int32_t)tag
+                         oldL:(float)oldL
+                         oldT:(float)oldT
+                         oldW:(float)oldW
+                         oldH:(float)oldH
+                         newL:(float)newL
+                         newT:(float)newT
+                         newW:(float)newW
+                         newH:(float)newH
+                        curTx:(float)curTx
+                        curTy:(float)curTy
+                        curSx:(float)curSx
+                        curSy:(float)curSy;
+
+/// Drains tags whose active keyframe tracks finished (`FILL_NONE`) or were cancelled and need base prop restore.
+- (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block;
+
+/// Evaluates all dirty target bindings and keyframe tracks and invokes `visitor` once per dirty target tag.
 - (void)drainDirtyTargetsUsingBlock:(void (^)(int32_t tag, const SvelteMotionPropWrite *writes, int32_t count))block;
 
 /// Drains all completed/cancelled animation finish events since the last drain.

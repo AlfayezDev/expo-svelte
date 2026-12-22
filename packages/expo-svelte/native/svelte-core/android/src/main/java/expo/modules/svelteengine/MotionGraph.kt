@@ -9,48 +9,60 @@ import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineScroll
+import expo.modules.svelteengine.views.NodeState
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Native UI-thread motion graph (`MotionGraph`).
+ * Native UI-thread motion graph (`MotionGraph`) backed by shared C++20 `core/rules/MotionGraphCore.h`
+ * via [MotionGraphCoreJni].
  *
- * Drives springs, timings, cubic beziers, sequences, decays, derived DAG expressions,
- * scroll-bound values, keyboard-bound values, and gesture-bound values on Android's
- * [Choreographer] directly into [DirectReanimatedState] and live view bounds with zero
- * per-frame heap allocations.
+ * Drives springs, timings, cubic beziers, sequences, decays, keyframe tracks (Svelte transitions),
+ * single-commit FLIP, derived DAG expressions, scroll-bound values (sticky/hide/threshold/interp),
+ * keyboard-bound values, and gesture-bound values on Android's [Choreographer] directly into
+ * [DirectReanimatedState] and live view bounds with zero per-frame heap allocations.
  */
 class MotionGraph(private val viewFor: (Int) -> View?) {
-  val state = MotionGraphRules.GraphState()
+  private var handle: Long = MotionGraphCoreJni.create()
   var onFinish: ((id: Int, seq: Int, finished: Boolean, value: Float) -> Unit)? = null
 
   private var running = false
   private var lastFrameNanos = 0L
 
-  // Reusable zero-alloc scratch arrays for DirectReanimatedState merges
+  // Pre-allocated zero-alloc JNI scratch buffers (allocated once per MotionGraph instance)
   private val scratchFloats = FloatArray(16)
   private val scratchInts = IntArray(8)
+  private val batchMeta = IntArray(5)
+  private val batchScrollInts = IntArray(32 * 4)
+  private val batchScrollFloats = FloatArray(32)
+  private val batchRemovedScrollVals = IntArray(32)
+  private val batchUnboundTags = IntArray(32)
+  private val restoredTagsBuf = IntArray(256)
+  private val dirtyWriteInts = IntArray(MAX_DIRTY_WRITES * 3)
+  private val dirtyWriteFloats = FloatArray(MAX_DIRTY_WRITES)
+  private val finishInts = IntArray(MAX_FINISHES * 3)
+  private val finishFloats = FloatArray(MAX_FINISHES)
 
-  // Scroll bindings: scrollTag -> list of (valueId, axis, clampMaxFlag, maxDp)
+  // Scroll bindings: scrollTag -> list of (valueId, axis, clampMax, maxDp)
   private class ScrollLink(val scrollTag: Int, val valueId: Int, val axis: Int, val clampMax: Boolean, val maxDp: Float)
   private val scrollLinks = SparseArray<ArrayList<ScrollLink>>(4)
   private val earlyScrollLinks = ArrayList<ScrollLink>(4)
 
-  // Keyboard bindings: list of (heightId, progressId)
-  private class KeyboardLink(val heightId: Int, val progressId: Int)
-  private val keyboardLinks = ArrayList<KeyboardLink>(4)
   private var lastKbHeightDp = 0f
   private var lastKbProgress = 0f
 
+  val hasFlipArms: Boolean
+    get() = handle != 0L && MotionGraphCoreJni.hasFlipArms(handle)
+
   private val frameCallback = object : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
-      if (!running) return
+      if (!running || handle == 0L) return
       val dtSec = if (lastFrameNanos == 0L) 1f / 60f else ((frameTimeNanos - lastFrameNanos) * 1e-9f).coerceIn(0f, 0.05f)
       lastFrameNanos = frameTimeNanos
-      state.step(dtSec)
+      val remaining = MotionGraphCoreJni.step(handle, dtSec)
       applyDirtyTargets()
       flushFinishes()
-      if (state.activeAnimCount > 0) {
+      if (remaining > 0) {
         Choreographer.getInstance().postFrameCallback(this)
       } else {
         running = false
@@ -60,7 +72,7 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   }
 
   private fun ensureRunning() {
-    if (!running && state.activeAnimCount > 0) {
+    if (!running && handle != 0L && MotionGraphCoreJni.hasActiveWork(handle)) {
       running = true
       lastFrameNanos = 0L
       Choreographer.getInstance().postFrameCallback(frameCallback)
@@ -69,181 +81,86 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
 
   /** Applies a packed typed batch from `__svelteDirectEngine.motionBatch(ints, floats)` on the UI thread. */
   fun applyBatch(ints: IntArray, floats: FloatArray) {
-    var ii = 0
-    var fi = 0
-    val iLen = ints.size
-    val fLen = floats.size
-    var needsEval = false
+    val h = handle
+    if (h == 0L || ints.isEmpty()) return
+    MotionGraphCoreJni.applyBatch(
+      h,
+      ints,
+      floats,
+      lastKbHeightDp,
+      lastKbProgress,
+      batchMeta,
+      batchScrollInts,
+      batchScrollFloats,
+      batchRemovedScrollVals,
+      batchUnboundTags,
+    )
 
-    while (ii < iLen) {
-      val cmd = ints[ii++]
-      when (cmd) {
-        MotionGraphRules.CMD_CREATE_VALUE -> {
-          if (ii + 1 > iLen || fi + 1 > fLen) break
-          val id = ints[ii++]
-          val initVal = floats[fi++]
-          if (state.createValue(id, initVal)) needsEval = true
-        }
-        MotionGraphRules.CMD_SET_VALUE -> {
-          if (ii + 1 > iLen || fi + 1 > fLen) break
-          val id = ints[ii++]
-          val v = floats[fi++]
-          if (state.setValue(id, v)) needsEval = true
-        }
-        MotionGraphRules.CMD_TIMING -> {
-          if (ii + 4 > iLen || fi + 6 > fLen) break
-          val id = ints[ii++]; val seq = ints[ii++]; val easing = ints[ii++]; val delayMs = ints[ii++].toFloat()
-          val toVal = floats[fi++]; val durMs = floats[fi++]
-          val bx1 = floats[fi++]; val by1 = floats[fi++]; val bx2 = floats[fi++]; val by2 = floats[fi++]
-          if (state.startTiming(id, seq, toVal, durMs, easing, delayMs, bx1, by1, bx2, by2)) needsEval = true
-        }
-        MotionGraphRules.CMD_SPRING -> {
-          if (ii + 3 > iLen || fi + 7 > fLen) break
-          val id = ints[ii++]; val seq = ints[ii++]; val clamp = ints[ii++] != 0
-          val toVal = floats[fi++]; val stiff = floats[fi++]; val damp = floats[fi++]; val mass = floats[fi++]
-          val vel = floats[fi++]; val rDisp = floats[fi++]; val rSpeed = floats[fi++]
-          if (state.startSpring(id, seq, toVal, stiff, damp, mass, vel, clamp, rDisp, rSpeed)) needsEval = true
-        }
-        MotionGraphRules.CMD_DECAY -> {
-          if (ii + 2 > iLen || fi + 4 > fLen) break
-          val id = ints[ii++]; val seq = ints[ii++]
-          val vel = floats[fi++]; val decel = floats[fi++]; val cMin = floats[fi++]; val cMax = floats[fi++]
-          if (state.startDecay(id, seq, vel, decel, cMin, cMax)) needsEval = true
-        }
-        MotionGraphRules.CMD_SEQUENCE_STEP -> {
-          if (ii + 5 > iLen || fi + 7 > fLen) break
-          val id = ints[ii++]; val seq = ints[ii++]; val animKind = ints[ii++]
-          val easingOrClamp = ints[ii++]; val delayMs = ints[ii++].toFloat()
-          val toVal = floats[fi++]; val p0 = floats[fi++]; val p1 = floats[fi++]; val p2 = floats[fi++]
-          val p3 = floats[fi++]; val p4 = floats[fi++]; val p5 = floats[fi++]
-          if (animKind == MotionGraphRules.ANIM_TIMING) {
-            state.enqueueSequenceTiming(id, seq, toVal, p0, easingOrClamp, delayMs, p1, p2, p3, p4)
-          } else if (animKind == MotionGraphRules.ANIM_SPRING) {
-            state.enqueueSequenceSpring(id, seq, toVal, p0, p1, p2, easingOrClamp != 0, p3, p4)
-          }
-          needsEval = true
-        }
-        MotionGraphRules.CMD_CANCEL -> {
-          if (ii + 1 > iLen) break
-          state.cancel(ints[ii++])
-        }
-        MotionGraphRules.CMD_RELEASE_NODE -> {
-          if (ii + 1 > iLen) break
-          val id = ints[ii++]
-          state.releaseNode(id)
-          removeScrollLinksForValue(id)
-          keyboardLinks.removeAll { it.heightId == id || it.progressId == id }
-        }
-        MotionGraphRules.CMD_DERIVE -> {
-          if (ii + 6 > iLen || fi + 2 > fLen) break
-          val outId = ints[ii++]; val op = ints[ii++]; val aId = ints[ii++]; val bId = ints[ii++]
-          val sc = ints[ii++].coerceIn(0, MotionGraphRules.MAX_STOPS); val extrap = ints[ii++]
-          val p0 = floats[fi++]; val p1 = floats[fi++]
-          if (fi + sc * 2 > fLen) break
-          var ins: FloatArray? = null
-          var outs: FloatArray? = null
-          if (sc > 0) {
-            ins = FloatArray(sc) { floats[fi + it] }
-            fi += sc
-            outs = FloatArray(sc) { floats[fi + it] }
-            fi += sc
-          }
-          if (state.defineDerived(outId, op, aId, bId, p0, p1, sc, extrap, ins, outs)) needsEval = true
-        }
-        MotionGraphRules.CMD_BIND_PROP -> {
-          if (ii + 6 > iLen) break
-          val bid = ints[ii++]; val targetTag = ints[ii++]; val propCode = ints[ii++]
-          val valueId = ints[ii++]; val sc = ints[ii++].coerceIn(0, MotionGraphRules.MAX_STOPS); val extrap = ints[ii++]
-          val isColor = propCode == MotionGraphRules.PROP_BG_COLOR ||
-            propCode == MotionGraphRules.PROP_BORDER_COLOR ||
-            propCode == MotionGraphRules.PROP_TEXT_COLOR
-          var ins: FloatArray? = null
-          var outs: FloatArray? = null
-          var cols: IntArray? = null
-          if (sc > 0) {
-            if (isColor) {
-              if (fi + sc > fLen || ii + sc > iLen) break
-              ins = FloatArray(sc) { floats[fi + it] }; fi += sc
-              cols = IntArray(sc) { ints[ii + it] }; ii += sc
-            } else {
-              if (fi + sc * 2 > fLen) break
-              ins = FloatArray(sc) { floats[fi + it] }; fi += sc
-              outs = FloatArray(sc) { floats[fi + it] }; fi += sc
-            }
-          }
-          if (state.bindProp(bid, targetTag, propCode, valueId, sc, extrap, ins, outs, cols)) needsEval = true
-        }
-        MotionGraphRules.CMD_UNBIND_PROP -> {
-          if (ii + 1 > iLen) break
-          state.unbindProp(ints[ii++])
-        }
-        MotionGraphRules.CMD_UNBIND_TAG -> {
-          if (ii + 1 > iLen) break
-          val tag = ints[ii++]
-          state.unbindTag(tag)
-          restoreViewOverrides(tag)
-        }
-        MotionGraphRules.CMD_BIND_SCROLL -> {
-          if (ii + 4 > iLen || fi + 1 > fLen) break
-          val scrollTag = ints[ii++]; val valueId = ints[ii++]; val axis = ints[ii++]; val clampFlag = ints[ii++] != 0
-          val maxDp = floats[fi++]
-          attachScrollLink(ScrollLink(scrollTag, valueId, axis, clampFlag, maxDp))
-          needsEval = true
-        }
-        MotionGraphRules.CMD_BIND_KEYBOARD -> {
-          if (ii + 2 > iLen) break
-          val hId = ints[ii++]; val pId = ints[ii++]
-          keyboardLinks.removeAll { it.heightId == hId && it.progressId == pId }
-          if (hId > 0 || pId > 0) {
-            keyboardLinks.add(KeyboardLink(hId, pId))
-            if (hId > 0) state.setValue(hId, lastKbHeightDp)
-            if (pId > 0) state.setValue(pId, lastKbProgress)
-            needsEval = true
-          }
-        }
-        else -> break
-      }
+    val needsEval = batchMeta[0] != 0
+    val remScrollCount = batchMeta[1]
+    val unboundCount = batchMeta[2]
+    val addedScrollCount = batchMeta[3]
+
+    for (i in 0 until remScrollCount) {
+      removeScrollLinksForValue(batchRemovedScrollVals[i])
+    }
+    for (i in 0 until unboundCount) {
+      restoreViewOverrides(batchUnboundTags[i])
+    }
+    for (i in 0 until addedScrollCount) {
+      val base = i * 4
+      attachScrollLink(
+        ScrollLink(
+          scrollTag = batchScrollInts[base],
+          valueId = batchScrollInts[base + 1],
+          axis = batchScrollInts[base + 2],
+          clampMax = batchScrollInts[base + 3] != 0,
+          maxDp = batchScrollFloats[i],
+        ),
+      )
     }
 
     if (needsEval) {
-      state.evaluateGraph()
-      applyDirtyTargets()
+      MotionGraphCoreJni.evaluateGraph(h)
     }
+    applyDirtyTargets()
     flushFinishes()
     ensureRunning()
   }
 
   /** Called synchronously on UI thread by `EngineGestureHost` during drag/pinch frames. */
   fun setFromGesture(id: Int, value: Float) {
-    if (id <= 0) return
-    if (state.setValue(id, value)) {
-      state.evaluateGraph()
+    val h = handle
+    if (h == 0L || id <= 0) return
+    if (MotionGraphCoreJni.setValue(h, id, value)) {
+      MotionGraphCoreJni.evaluateGraph(h)
       applyDirtyTargets()
+      flushFinishes()
     }
   }
 
-  fun readValue(id: Int): Float = if (id in 1 until MotionGraphRules.MAX_NODES) state.nodes[id].value else 0f
+  fun readValue(id: Int): Float {
+    val h = handle
+    return if (h != 0L && id > 0) MotionGraphCoreJni.readValue(h, id) else 0f
+  }
 
   /** Called synchronously on UI thread by `KeyboardDrive` on every IME frame. */
   fun onKeyboardFrame(heightPx: Int, progress: Float, density: Float) {
+    val h = handle
+    if (h == 0L) return
     val invD = if (density > 0f) 1f / density else 1f
     lastKbHeightDp = max(0f, heightPx * invD)
     lastKbProgress = progress.coerceIn(0f, 1f)
-    if (keyboardLinks.isEmpty()) return
-    var dirty = false
-    for (i in 0 until keyboardLinks.size) {
-      val link = keyboardLinks[i]
-      if (link.heightId > 0 && state.setValue(link.heightId, lastKbHeightDp)) dirty = true
-      if (link.progressId > 0 && state.setValue(link.progressId, lastKbProgress)) dirty = true
-    }
-    if (dirty) {
-      state.evaluateGraph()
+    if (MotionGraphCoreJni.onKeyboardFrame(h, lastKbHeightDp, lastKbProgress)) {
       applyDirtyTargets()
+      flushFinishes()
     }
   }
 
   /** Called synchronously on UI thread by `EngineList` / `EngineScroll` on every scroll frame. */
   fun onScrollFrame(scrollTag: Int, scrollXPx: Int, scrollYPx: Int, density: Float) {
+    val h = handle
+    if (h == 0L) return
     val links = scrollLinks.get(scrollTag) ?: return
     val invD = if (density > 0f) 1f / density else 1f
     var dirty = false
@@ -251,11 +168,43 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       val l = links[i]
       val rawDp = (if (l.axis == 1) scrollXPx else scrollYPx) * invD
       val clamped = if (l.clampMax) rawDp.coerceIn(0f, max(0f, l.maxDp)) else rawDp
-      if (state.setValue(l.valueId, clamped)) dirty = true
+      if (MotionGraphCoreJni.setValue(h, l.valueId, clamped)) dirty = true
     }
     if (dirty) {
-      state.evaluateGraph()
+      MotionGraphCoreJni.evaluateGraph(h)
       applyDirtyTargets()
+      flushFinishes()
+    }
+  }
+
+  /** Single-commit native FLIP hook called from `MountingManager.applyLayout` when an attached view changes bounds. */
+  fun onLayoutChanged(view: View, node: NodeState, oldL: Int, oldT: Int, oldW: Int, oldH: Int) {
+    val h = handle
+    if (h == 0L || oldW <= 0 || oldH <= 0) return
+    val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
+    val curTxPx = view.translationX
+    val curTyPx = view.translationY - node.drivenY
+    if (MotionGraphCoreJni.onLayoutChanged(
+        h,
+        node.tag,
+        oldL.toFloat(),
+        oldT.toFloat(),
+        oldW.toFloat(),
+        oldH.toFloat(),
+        node.l.toFloat(),
+        node.t.toFloat(),
+        node.w.toFloat(),
+        node.h.toFloat(),
+        curTxPx,
+        curTyPx,
+        view.scaleX,
+        view.scaleY,
+        d,
+      )
+    ) {
+      applyDirtyTargets()
+      flushFinishes()
+      ensureRunning()
     }
   }
 
@@ -272,15 +221,14 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
         i++
       }
     }
-    // Apply any already-registered bindings targeting `tag` immediately on mount.
-    var hasBinding = false
-    for (i in 0 until state.bindingCount) {
-      if (state.bindings[i].active && state.bindings[i].targetTag == tag) { hasBinding = true; break }
+    val h = handle
+    if (h != 0L && MotionGraphCoreJni.hasTargetBindings(h, tag)) {
+      val count = MotionGraphCoreJni.collectTagWrites(h, tag, dirtyWriteInts, dirtyWriteFloats)
+      if (count > 0) applyWriteSpan(tag, 0, count)
     }
-    if (hasBinding) applyTargetTag(tag)
   }
 
-  /** Cleans up scroll links and target bindings when a view is deleted. */
+  /** Cleans up scroll links, owned motion nodes, target bindings, tracks, and flip arms when a view is deleted. */
   fun viewDeleted(tag: Int) {
     scrollLinks.remove(tag)
     if (earlyScrollLinks.isNotEmpty()) {
@@ -288,7 +236,11 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
         if (earlyScrollLinks[i].scrollTag == tag) earlyScrollLinks.removeAt(i)
       }
     }
-    state.unbindTag(tag)
+    val h = handle
+    if (h != 0L) {
+      MotionGraphCoreJni.viewDeleted(h, tag)
+      flushFinishes()
+    }
   }
 
   fun clear() {
@@ -297,10 +249,18 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       Choreographer.getInstance().removeFrameCallback(frameCallback)
     }
     lastFrameNanos = 0L
-    state.clear()
+    if (handle != 0L) MotionGraphCoreJni.clear(handle)
     scrollLinks.clear()
     earlyScrollLinks.clear()
-    keyboardLinks.clear()
+  }
+
+  fun destroy() {
+    clear()
+    val h = handle
+    if (h != 0L) {
+      handle = 0L
+      MotionGraphCoreJni.destroy(h)
+    }
   }
 
   private fun attachScrollLink(link: ScrollLink) {
@@ -340,13 +300,28 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   }
 
   private fun applyDirtyTargets() {
-    val count = state.collectDirtyTags()
-    for (k in 0 until count) {
-      applyTargetTag(state.dirtyTags[k])
+    val h = handle
+    if (h == 0L) return
+    val restoredCount = MotionGraphCoreJni.drainRestoredTags(h, restoredTagsBuf)
+    for (i in 0 until restoredCount) {
+      restoreViewOverrides(restoredTagsBuf[i])
+    }
+    val writeCount = MotionGraphCoreJni.drainDirtyWrites(h, dirtyWriteInts, dirtyWriteFloats)
+    if (writeCount <= 0) return
+
+    var spanStart = 0
+    while (spanStart < writeCount) {
+      val tag = dirtyWriteInts[spanStart * 3]
+      var spanEnd = spanStart + 1
+      while (spanEnd < writeCount && dirtyWriteInts[spanEnd * 3] == tag) {
+        spanEnd++
+      }
+      applyWriteSpan(tag, spanStart, spanEnd)
+      spanStart = spanEnd
     }
   }
 
-  private fun applyTargetTag(tag: Int) {
+  private fun applyWriteSpan(tag: Int, startIdx: Int, endIdx: Int) {
     val view = viewFor(tag) ?: return
     val node = (view as? EngineNode)?.node ?: return
     val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
@@ -376,89 +351,87 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     var nextW = view.width
     var nextH = view.height
 
-    val bindings = state.bindings
-    val bc = state.bindingCount
-    for (i in 0 until bc) {
-      val b = bindings[i]
-      if (!b.active || b.targetTag != tag) continue
-      when (b.propCode) {
-        MotionGraphRules.PROP_OPACITY -> {
-          opacity = state.evaluateBindingFloat(b).coerceIn(0f, 1f)
+    for (i in startIdx until endIdx) {
+      val propCode = dirtyWriteInts[i * 3 + 1]
+      val colorArgb = dirtyWriteInts[i * 3 + 2]
+      val fVal = dirtyWriteFloats[i]
+      when (propCode) {
+        MotionGraphCoreJni.PROP_OPACITY -> {
+          opacity = fVal.coerceIn(0f, 1f)
           mask = mask or DirectReanimatedState.MASK_OPACITY
         }
-        MotionGraphRules.PROP_TX -> {
-          txDp = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_TX -> {
+          txDp = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_TY -> {
-          tyDp = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_TY -> {
+          tyDp = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_SX -> {
-          sx = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_SX -> {
+          sx = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_SY -> {
-          sy = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_SY -> {
+          sy = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_SCALE -> {
-          val s = state.evaluateBindingFloat(b)
-          sx = s; sy = s
+        MotionGraphCoreJni.PROP_SCALE -> {
+          sx = fVal; sy = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_ROT -> {
-          rotDeg = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_ROT -> {
+          rotDeg = fVal
           mask = mask or DirectReanimatedState.MASK_TRANSFORM
         }
-        MotionGraphRules.PROP_BG_COLOR -> {
-          bg = state.evaluateBindingColor(b)
+        MotionGraphCoreJni.PROP_BG_COLOR -> {
+          bg = colorArgb
           mask = mask or DirectReanimatedState.MASK_BG
         }
-        MotionGraphRules.PROP_BORDER_COLOR -> {
-          borderCol = state.evaluateBindingColor(b)
+        MotionGraphCoreJni.PROP_BORDER_COLOR -> {
+          borderCol = colorArgb
           mask = mask or DirectReanimatedState.MASK_BORDER_COLOR
         }
-        MotionGraphRules.PROP_BORDER_RADIUS -> {
-          radiusDp = max(0f, state.evaluateBindingFloat(b))
+        MotionGraphCoreJni.PROP_BORDER_RADIUS -> {
+          radiusDp = max(0f, fVal)
           mask = mask or DirectReanimatedState.MASK_RADIUS
         }
-        MotionGraphRules.PROP_Z_INDEX -> {
-          zIndex = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_Z_INDEX -> {
+          zIndex = fVal
           mask = mask or DirectReanimatedState.MASK_ZINDEX
         }
-        MotionGraphRules.PROP_ORIGIN_X -> {
-          originX = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_ORIGIN_X -> {
+          originX = fVal
           originXUnit = 1 // dp
           mask = mask or DirectReanimatedState.MASK_ORIGIN
         }
-        MotionGraphRules.PROP_ORIGIN_Y -> {
-          originY = state.evaluateBindingFloat(b)
+        MotionGraphCoreJni.PROP_ORIGIN_Y -> {
+          originY = fVal
           originYUnit = 1 // dp
           mask = mask or DirectReanimatedState.MASK_ORIGIN
         }
-        MotionGraphRules.PROP_WIDTH -> {
-          val w = max(0, (state.evaluateBindingFloat(b) * d).roundToInt())
+        MotionGraphCoreJni.PROP_WIDTH -> {
+          val w = max(0, (fVal * d).roundToInt())
           if (w != nextW) { nextW = w; layoutDirty = true }
         }
-        MotionGraphRules.PROP_HEIGHT -> {
-          val h = max(0, (state.evaluateBindingFloat(b) * d).roundToInt())
+        MotionGraphCoreJni.PROP_HEIGHT -> {
+          val h = max(0, (fVal * d).roundToInt())
           if (h != nextH) { nextH = h; layoutDirty = true }
         }
-        MotionGraphRules.PROP_TOP -> {
-          val t = (state.evaluateBindingFloat(b) * d).roundToInt()
+        MotionGraphCoreJni.PROP_TOP -> {
+          val t = (fVal * d).roundToInt()
           if (t != nextT) { nextT = t; layoutDirty = true }
         }
-        MotionGraphRules.PROP_LEFT -> {
-          val l = (state.evaluateBindingFloat(b) * d).roundToInt()
+        MotionGraphCoreJni.PROP_LEFT -> {
+          val l = (fVal * d).roundToInt()
           if (l != nextL) { nextL = l; layoutDirty = true }
         }
-        MotionGraphRules.PROP_POINTER_EVENTS -> {
-          pointer = state.evaluateBindingFloat(b).roundToInt().coerceIn(0, 3)
+        MotionGraphCoreJni.PROP_POINTER_EVENTS -> {
+          pointer = fVal.roundToInt().coerceIn(0, 3)
           mask = mask or DirectReanimatedState.MASK_POINTER
         }
-        MotionGraphRules.PROP_TEXT_COLOR -> {
-          textCol = state.evaluateBindingColor(b)
+        MotionGraphCoreJni.PROP_TEXT_COLOR -> {
+          textCol = colorArgb
           mask = mask or DirectReanimatedState.MASK_TEXT_COLOR
         }
       }
@@ -508,13 +481,19 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   }
 
   private fun flushFinishes() {
-    val count = state.finishCount
+    val h = handle
+    if (h == 0L) return
+    val count = MotionGraphCoreJni.drainFinishes(h, finishInts, finishFloats)
     if (count <= 0) return
     val cb = onFinish
     for (i in 0 until count) {
-      val f = state.finishes[i]
-      cb?.invoke(f.id, f.seq, f.finished, f.value)
+      val base = i * 3
+      cb?.invoke(finishInts[base], finishInts[base + 1], finishInts[base + 2] != 0, finishFloats[i])
     }
-    state.clearFinishes()
+  }
+
+  companion object {
+    private const val MAX_DIRTY_WRITES = 2048
+    private const val MAX_FINISHES = 128
   }
 }

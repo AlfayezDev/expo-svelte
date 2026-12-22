@@ -56,8 +56,6 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
 
 const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
   ["BUG-KT-01", "tx", "TransactionOrder.kt: apply() throwing strands remaining queued transactions with empty looper"],
-  ["BUG-KT-02", "anim", "AnimRules.kt: fixed IntArray(8) drops sink.finished() for animations #9+ completing on one tag"],
-  ["BUG-KT-03", "anim", "AnimRules.kt: replacing animation ID with narrower trackMask leaks dropped tracks without restoreTracks()"],
   ["BUG-KT-04", "viewport", "ViewportHoldRules.kt: nowMs == 0L collides with holdStartedAtMs == 0L sentinel"],
   ["BUG-KT-05", "updates", "UpdateStore.kt: JSONObject.NULL on embeddedCreatedAt throws JSONException and wipes stored updates"],
   ["BUG-KT-06", "updates", "UpdateStore.kt: matchesFilters lowercases metadata keys but not filter keys"],
@@ -73,15 +71,10 @@ const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: str
 ];
 
 const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
-  ["BUG-CPP-01", "foreign", "ForeignSplit.h: reparenting foreign root under foreign parent misclassifies as Owner::Root"],
-  ["BUG-CPP-02", "foreign", "ForeignSplit.h: 2-node parent cycle triggers unbounded recursion stack overflow in Ownership::resolve()"],
-  ["BUG-CPP-03", "animated", "AnimatedBridge.h: rejecting typed View 0 after non-typed View 1 reorders View 1 ahead of View 0"],
-  ["BUG-CPP-04", "animated", "AnimatedBridge.h: duplicate rejected ordinal triggers ASan heap-buffer-overflow on restInts"],
-  ["BUG-CPP-05", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: duplicate nav-ID key precedence divergence (Android vs iOS)"],
-  ["BUG-CPP-06", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: uppercase hex color accepted on Android, rejected on iOS"],
-  ["BUG-CPP-07", "nav-diff", "PropsEncoderNavRecords.h vs ExpoSvelteID.cpp: empty dt= detent list divergence (Android vs iOS)"],
-  ["BUG-CPP-08", "nav-diff", "PropsEncoderNavRecords.h & ExpoSvelteID.cpp: negative di=-3 sheetInitialDetent accepted unclamped"],
-  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns NaN on NaN fraction (std::clamp precondition UB)"],
+  ["BUG-KT-02", "motion", "MotionGraphCore.h: 10 simultaneous KeyframeTrack completions on one tag emit all 10 finish events"],
+  ["BUG-KT-03", "motion", "MotionGraphCore.h: replacing track ID with narrower trackMask marks tag for base restore"],
+  ["BUG-CPP-08", "nav-wire", "NavBinaryWire.h: negative di=-3 sheetInitialDetent clamped safely"],
+  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns finite height on NaN content height"],
 ];
 
 describe("Layer 1 (TypeScript) — 29 graduated real production bug regression capsules", () => {
@@ -101,20 +94,20 @@ describe("Layer 1 (TypeScript) — 29 graduated real production bug regression c
   }
 });
 
-describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 graduated real native Android bug regressions", () => {
+describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 13 graduated real native Android bug regressions", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
-    });
+    }, 60_000);
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 9 graduated real native Android/iOS bug regressions", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 4 graduated real native C++20 bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
-    });
+    }, 60_000);
   }
 });

@@ -23,6 +23,10 @@ export const MOTION_CMD_BIND_SCROLL = 11;
 export const MOTION_CMD_BIND_KEYBOARD = 12;
 export const MOTION_CMD_SEQUENCE_STEP = 13;
 export const MOTION_CMD_DECAY = 14;
+export const MOTION_CMD_SET_NODE_OWNER = 15;
+export const MOTION_CMD_KEYFRAME_TRACK = 16;
+export const MOTION_CMD_CANCEL_TRACK = 17;
+export const MOTION_CMD_ARM_FLIP = 18;
 
 export const MOTION_ANIM_TIMING = 1;
 export const MOTION_ANIM_SPRING = 2;
@@ -35,6 +39,8 @@ export const MOTION_EASE_BEZIER = 4;
 
 export const MOTION_EXTRAP_CLAMP = 0;
 export const MOTION_EXTRAP_EXTEND = 1;
+export const MOTION_EXTRAP_IDENTITY = 2;
+export const MOTION_EXTRAP_DUAL_FLAG = 0x100;
 
 export const MOTION_OP_INTERP = 1;
 export const MOTION_OP_ADD = 2;
@@ -47,6 +53,22 @@ export const MOTION_OP_CLAMP = 8;
 export const MOTION_OP_AFFINE = 9;
 export const MOTION_OP_STEP = 10;
 export const MOTION_OP_ABS = 11;
+export const MOTION_OP_SCROLL_STICKY = 12;
+export const MOTION_OP_SCROLL_HIDE = 13;
+export const MOTION_OP_SCROLL_THRESHOLD = 14;
+
+export const MOTION_TRACK_OPACITY = 1 << 0;
+export const MOTION_TRACK_TRANSFORM = 1 << 1;
+export const MOTION_TRACK_BG = 1 << 2;
+export const MOTION_TRACK_RADIUS = 1 << 3;
+export const MOTION_TRACK_BORDER_COLOR = 1 << 4;
+
+export const MOTION_FILL_NONE = 0;
+export const MOTION_FILL_FORWARDS = 1;
+export const MOTION_FILL_BACKWARDS = 2;
+export const MOTION_FILL_BOTH = 3;
+
+export const MOTION_THRESHOLD_FINISH_SEQ = 0x3fffffff;
 
 export const MOTION_PROP_CODES = {
   opacity: 1,
@@ -73,7 +95,7 @@ export const MOTION_PROP_CODES = {
 export type MotionPropName = keyof typeof MOTION_PROP_CODES;
 export type MotionColorPropName = "backgroundColor" | "borderColor" | "textColor";
 export type MotionScalarPropName = Exclude<MotionPropName, MotionColorPropName>;
-export type MotionExtrapolate = "clamp" | "extend";
+export type MotionExtrapolate = "clamp" | "extend" | "identity";
 export type MotionEasing = "linear" | "cubicOut" | "cubicInOut" | "quadOut" | readonly [number, number, number, number];
 
 export interface MotionTargetLike {
@@ -148,6 +170,8 @@ export type MotionScalarBindingSpec =
       readonly input?: readonly number[];
       readonly output?: readonly number[];
       readonly extrapolate?: MotionExtrapolate;
+      readonly extrapolateLeft?: MotionExtrapolate;
+      readonly extrapolateRight?: MotionExtrapolate;
     };
 
 export interface MotionColorBindingSpec {
@@ -183,6 +207,12 @@ interface FinishEntry {
 
 const activeValues = new Map<number, { syncValue(v: number): void; syncFromFinish(seq: number, v: number): void }>();
 const finishCallbacks = new Map<number, FinishEntry>();
+const thresholdCallbacks = new Map<number, (above: boolean) => void>();
+let trackFinishHandler: ((id: number, finished: boolean) => void) | null = null;
+
+export function registerMotionTrackFinishHandler(handler: ((id: number, finished: boolean) => void) | null): void {
+  trackFinishHandler = handler;
+}
 
 function allocNodeId(): number {
   if (freeNodeIds.length > 0) return freeNodeIds.pop()!;
@@ -194,6 +224,7 @@ function releaseNodeId(id: number): void {
   if (id > 0 && id < MOTION_MAX_NODES) {
     activeValues.delete(id);
     finishCallbacks.delete(id);
+    thresholdCallbacks.delete(id);
     freeNodeIds.push(id);
   }
 }
@@ -237,6 +268,8 @@ export function resetMotionJsStateForTest(): void {
   nextSeq = 1;
   activeValues.clear();
   finishCallbacks.clear();
+  thresholdCallbacks.clear();
+  trackFinishHandler = null;
 }
 
 /** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
@@ -246,8 +279,19 @@ export function syncMotionValueMirror(id: number, value: number): void {
   }
 }
 
-/** Routes a `motionFinish` event from `DirectEventRing` or iOS `SvelteMotionModule`. */
+/** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
 export function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean {
+  if (seq === MOTION_THRESHOLD_FINISH_SEQ) {
+    const cb = thresholdCallbacks.get(id);
+    if (!cb) return false;
+    cb(finished);
+    return true;
+  }
+  if (id >= MOTION_MAX_NODES) {
+    if (!trackFinishHandler) return false;
+    trackFinishHandler(id, finished);
+    return true;
+  }
   activeValues.get(id)?.syncFromFinish(seq, value);
   const entry = finishCallbacks.get(id);
   if (!entry || entry.seq !== seq) return false;
@@ -319,8 +363,23 @@ function encodeEasing(easing: MotionEasing | undefined): [number, number, number
   return [MOTION_EASE_BEZIER, easing[0], easing[1], easing[2], easing[3]];
 }
 
-function encodeExtrap(extrap: MotionExtrapolate | undefined): number {
-  return extrap === "extend" ? MOTION_EXTRAP_EXTEND : MOTION_EXTRAP_CLAMP;
+function encodeSingleExtrap(extrap: MotionExtrapolate | undefined): number {
+  if (extrap === "extend") return MOTION_EXTRAP_EXTEND;
+  if (extrap === "identity") return MOTION_EXTRAP_IDENTITY;
+  return MOTION_EXTRAP_CLAMP;
+}
+
+function encodeExtrap(
+  extrap: MotionExtrapolate | undefined,
+  left?: MotionExtrapolate,
+  right?: MotionExtrapolate,
+): number {
+  if (left !== undefined || right !== undefined) {
+    const l = encodeSingleExtrap(left ?? extrap);
+    const r = encodeSingleExtrap(right ?? extrap);
+    return l === r ? l : MOTION_EXTRAP_DUAL_FLAG | (l & 3) | ((r & 3) << 2);
+  }
+  return encodeSingleExtrap(extrap);
 }
 
 function hasNativeMotion(): boolean {
@@ -516,13 +575,13 @@ function createDerivedNode(
   p1: number,
   input?: readonly number[],
   output?: readonly number[],
-  extrapolate?: MotionExtrapolate,
+  extrapCode = MOTION_EXTRAP_CLAMP,
 ): MotionDerived {
   const id = hasNativeMotion() ? allocNodeId() : 0;
   let disposed = false;
   if (id > 0) {
     const sc = input && output ? Math.min(input.length, output.length, MOTION_MAX_STOPS) : 0;
-    pendingInts.push(MOTION_CMD_DERIVE, id, op, aId, bId, sc, encodeExtrap(extrapolate));
+    pendingInts.push(MOTION_CMD_DERIVE, id, op, aId, bId, sc, extrapCode);
     pendingFloats.push(p0, p1);
     if (input && output) {
       for (let i = 0; i < sc; i++) pendingFloats.push(input[i]!);
@@ -551,8 +610,19 @@ export function motionInterp(
   input: readonly number[],
   output: readonly number[],
   extrapolate: MotionExtrapolate = "clamp",
+  extrapolateLeft?: MotionExtrapolate,
+  extrapolateRight?: MotionExtrapolate,
 ): MotionDerived {
-  return createDerivedNode(MOTION_OP_INTERP, source.id, 0, 0, 0, input, output, extrapolate);
+  return createDerivedNode(
+    MOTION_OP_INTERP,
+    source.id,
+    0,
+    0,
+    0,
+    input,
+    output,
+    encodeExtrap(extrapolate, extrapolateLeft, extrapolateRight),
+  );
 }
 
 export function motionAffine(source: MotionNode, mul: number, add = 0): MotionDerived {
@@ -593,6 +663,106 @@ export function motionStep(source: MotionNode, threshold: number, highValue = 1)
 
 export function motionAbs(source: MotionNode): MotionDerived {
   return createDerivedNode(MOTION_OP_ABS, source.id, 0, 0, 0);
+}
+
+/** Derived sticky-pin scroll offset matching `ScrollRules.stickyOffset`. */
+export function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived {
+  return createDerivedNode(MOTION_OP_SCROLL_STICKY, source.id, 0, startDp, endDp ?? Number.NaN);
+}
+
+/** Derived hide-on-scroll header/bar offset matching `ScrollRules.stepHide`. */
+export function motionScrollHide(
+  source: MotionNode,
+  heightDp: number,
+  thresholdDp = 8,
+  hideUp = true,
+): MotionDerived {
+  return createDerivedNode(MOTION_OP_SCROLL_HIDE, source.id, 0, heightDp, thresholdDp, undefined, undefined, hideUp ? 1 : 0);
+}
+
+/** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
+export function motionScrollThreshold(
+  source: MotionNode,
+  thresholdDp: number,
+  hysteresisDp: number,
+  onChange: (above: boolean) => void,
+): MotionDerived {
+  const node = createDerivedNode(MOTION_OP_SCROLL_THRESHOLD, source.id, 0, thresholdDp, hysteresisDp);
+  if (node.id > 0) thresholdCallbacks.set(node.id, onChange);
+  return node;
+}
+
+/** Associates a motion node with an owning view tag for automatic teardown on slot reclaim. */
+export function motionSetNodeOwner(node: MotionNode, ownerTag: number): void {
+  if (node.id <= 0 || ownerTag <= 0) return;
+  pendingInts.push(MOTION_CMD_SET_NODE_OWNER, node.id, ownerTag);
+  scheduleFlush();
+}
+
+export interface MotionKeyframeTracks {
+  readonly opacities?: readonly number[] | null;
+  readonly transforms?: readonly number[] | null;
+  readonly radii?: readonly number[] | null;
+  readonly bgs?: readonly number[] | null;
+  readonly borderColors?: readonly number[] | null;
+}
+
+/** Starts a native UI-thread keyframe track animation directly inside `MotionGraphCore` (Android + iOS). */
+export function motionStartKeyframeTrack(
+  trackId: number,
+  targetTag: number,
+  delayMs: number,
+  durationMs: number,
+  fill: number,
+  easingCode: number,
+  trackMask: number,
+  frames: number,
+  tracks: MotionKeyframeTracks,
+): boolean {
+  if (targetTag <= 0 || frames <= 0 || trackMask === 0 || !hasNativeMotion()) return false;
+  pendingInts.push(
+    MOTION_CMD_KEYFRAME_TRACK,
+    trackId,
+    targetTag,
+    fill,
+    easingCode,
+    trackMask,
+    frames,
+    Math.max(0, Math.round(delayMs)),
+  );
+  if ((trackMask & MOTION_TRACK_BG) !== 0 && tracks.bgs) {
+    for (let i = 0; i < frames; i++) pendingInts.push(tracks.bgs[i]! | 0);
+  }
+  if ((trackMask & MOTION_TRACK_BORDER_COLOR) !== 0 && tracks.borderColors) {
+    for (let i = 0; i < frames; i++) pendingInts.push(tracks.borderColors[i]! | 0);
+  }
+  pendingFloats.push(Math.max(0, durationMs));
+  if ((trackMask & MOTION_TRACK_OPACITY) !== 0 && tracks.opacities) {
+    for (let i = 0; i < frames; i++) pendingFloats.push(tracks.opacities[i]!);
+  }
+  if ((trackMask & MOTION_TRACK_TRANSFORM) !== 0 && tracks.transforms) {
+    const n = frames * 5;
+    for (let i = 0; i < n; i++) pendingFloats.push(tracks.transforms[i]!);
+  }
+  if ((trackMask & MOTION_TRACK_RADIUS) !== 0 && tracks.radii) {
+    for (let i = 0; i < frames; i++) pendingFloats.push(tracks.radii[i]!);
+  }
+  return flushMotion();
+}
+
+/** Cancels an active keyframe track and restores base props cleanly on Android + iOS. */
+export function motionCancelKeyframeTrack(trackId: number, targetTag: number): boolean {
+  if (targetTag <= 0 || !hasNativeMotion()) return false;
+  pendingInts.push(MOTION_CMD_CANCEL_TRACK, trackId, targetTag);
+  return flushMotion();
+}
+
+/** Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on Android + iOS. */
+export function motionArmFlip(targetTag: number, durationMs: number, easingCode: number): boolean {
+  if (targetTag <= 0 || !hasNativeMotion()) return false;
+  pendingInts.push(MOTION_CMD_ARM_FLIP, targetTag, easingCode);
+  pendingFloats.push(durationMs);
+  return flushMotion();
 }
 
 export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap): MotionBindHandle {
@@ -640,6 +810,8 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
       let input: readonly number[] | undefined;
       let output: readonly number[] | undefined;
       let extrapolate: MotionExtrapolate | undefined;
+      let extrapolateLeft: MotionExtrapolate | undefined;
+      let extrapolateRight: MotionExtrapolate | undefined;
 
       const scalarSpec = spec as MotionScalarBindingSpec;
       if (Array.isArray(scalarSpec)) {
@@ -654,6 +826,8 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
         input = scalarSpec.input;
         output = scalarSpec.output;
         extrapolate = scalarSpec.extrapolate;
+        extrapolateLeft = scalarSpec.extrapolateLeft;
+        extrapolateRight = scalarSpec.extrapolateRight;
       }
 
       if (sourceId <= 0) {
@@ -661,7 +835,15 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
         continue;
       }
       const sc = input && output ? Math.min(input.length, output.length, MOTION_MAX_STOPS) : 0;
-      pendingInts.push(MOTION_CMD_BIND_PROP, bid, tag, propCode, sourceId, sc, encodeExtrap(extrapolate));
+      pendingInts.push(
+        MOTION_CMD_BIND_PROP,
+        bid,
+        tag,
+        propCode,
+        sourceId,
+        sc,
+        encodeExtrap(extrapolate, extrapolateLeft, extrapolateRight),
+      );
       if (input && output) {
         for (let i = 0; i < sc; i++) pendingFloats.push(input[i]!);
         for (let i = 0; i < sc; i++) pendingFloats.push(output[i]!);

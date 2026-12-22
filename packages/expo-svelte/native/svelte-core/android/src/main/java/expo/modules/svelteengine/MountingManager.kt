@@ -6,7 +6,6 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.os.Trace
 import android.util.Log
 import android.view.View
@@ -73,7 +72,6 @@ import expo.modules.svelteengine.views.Frames
 import expo.modules.svelteengine.views.ViewPool
 import kotlin.math.roundToInt
 
-private const val DELETED_TAGS = 1024
 private const val SWEEP_DELAY_MS = 500L
 /** A hold of the transaction queue that JavaScript does not end (a thread that stopped between the two commits) ends by itself after this long. */
 private const val HOLD_TIMEOUT_MS = 100L
@@ -174,11 +172,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Screens retired (`activityState: !=0 -> 0`) during the batch, flushed after [pendingScreens] so replace/reset pairs outgoing -> incoming. */
   private val pendingExits = ArrayList<EngineScreen>(2)
 
-  /** Tags deleted recently, newest overwrites oldest: an animated write to one of them is an expected late write. */
-  private val deletedTags = IntArray(DELETED_TAGS) { -1 }
-  private val deletedAt = LongArray(DELETED_TAGS)
-  private var deletedNext = 0
-
   val root: EngineRoot = EngineRoot(reactContext)
 
   /** What follows the keyboard, frame by frame (SPEC.md, "Keyboard motion"): `Insets` feeds it. */
@@ -189,13 +182,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     at[1] + root.height
   }
 
-  /** UI-thread scroll-driven visual bindings (`ScrollDrive.kt`): evaluated synchronously on every scroll frame. */
-  val scrollDrive = ScrollDrive(::viewFor)
-
-  /** UI-thread Choreographer animation & single-commit FLIP driver (`EngineAnimator.kt`). */
-  val animator = EngineAnimator(::viewFor)
-
-  /** Native UI-thread motion graph (`MotionGraph.kt`). */
+  /** Native UI-thread motion graph (`MotionGraph.kt`, backed by C++20 `MotionGraphCore.h`). */
   val motion = MotionGraph(::viewFor)
 
   /** Native UI-thread gesture arena (`EngineGestureHost.kt`) integrated into [EngineRoot]. */
@@ -266,9 +253,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       appContext.unregisterComponentCallbacks(componentCallbacks)
     } catch (_: Throwable) {}
     handler.removeCallbacksAndMessages(null)
-    scrollDrive.clear()
-    animator.clear()
-    motion.clear()
+    motion.destroy()
     gestureHost.clear()
     foreign?.uninstall()
     disableGestures()
@@ -334,25 +319,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
   }
 
-  private var loggedUnknownAnimated = 0
-
-  // Counters behind [stats]. The animated ones classify every Reanimated write that found no view (see [applyAnimated]).
+  // Counters behind [stats].
   private var viewsCreated = 0
   private var viewsDeleted = 0
-  private var lateWrites = 0
-  private var staleWrites = 0
-  private var replayedWrites = 0
-  private var expiredWrites = 0
-  private var overflowWrites = 0
-  private var visualBatches = 0
-  private var visualViews = 0
-  private val visualWriter = AnimatedProps.TypedWriter(respectInteractive = true)
 
   /**
-   * Live counts for the soak runner (`SvelteEngine.stats()`, `qa/soak`): engine views mounted under a React tag, views
-   * waiting in the pool, deleted views still attached and held back, and the animated-write classes (`lateWrites`: a
-   * tag deleted a moment ago, expected; `staleWrites`: the same more than [EARLY_ANIMATED_MS] after the delete, an
-   * animation that outlives its node). Main thread only.
+   * Live counts for the soak runner (`SvelteEngine.stats()`, `qa/soak`). Main thread only.
    */
   fun stats(): Map<String, Int> = mapOf(
     "alive" to directCount,
@@ -360,20 +332,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     "held" to pool.heldCount,
     "created" to viewsCreated,
     "deleted" to viewsDeleted,
-    "lateWrites" to lateWrites,
-    "staleWrites" to staleWrites,
-    "replayedWrites" to replayedWrites,
-    "expiredWrites" to expiredWrites,
-    "overflowWrites" to overflowWrites,
-    "visualBatches" to visualBatches,
-    "visualViews" to visualViews,
+    "lateWrites" to 0,
+    "staleWrites" to 0,
+    "replayedWrites" to 0,
+    "expiredWrites" to 0,
+    "overflowWrites" to 0,
+    "visualBatches" to 0,
+    "visualViews" to 0,
     "earlyPending" to 0,
   )
-
-  private fun deletedIndex(tag: Int): Int {
-    for (i in deletedTags.indices) if (deletedTags[i] == tag) return i
-    return -1
-  }
 
   fun attach(native: SvelteEngineNative) {
     this.native = native
@@ -392,11 +359,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** What C++ or JS hands over in strict causal order through [TransactionOrder]. */
   private sealed class Transaction {
     class Mount(val surfaceId: Int, val ops: IntArray, val strings: Array<String>, val objects: Array<Any?>) : Transaction()
-    class VisualBatch(val ints: IntArray) : Transaction()
-    class InteractiveState(val tag: Int, val active: IntArray?, val focus: IntArray?, val focusActive: IntArray?, val disabled: Boolean) : Transaction()
-    class AnimStart(val spec: AnimTrackSpec) : Transaction()
-    class AnimCancel(val id: Int, val tag: Int) : Transaction()
-    class ArmFlip(val tag: Int, val durationMs: Float, val easing: Int) : Transaction()
     class ViewportHold(val tag: Int, val minDp: Float, val maxDp: Float, val generation: Int, val timeoutMs: Int, val clear: Boolean) : Transaction()
     class Command(val tag: Int, val name: String, val args: List<Any?>) : Transaction()
     class MotionBatch(val ints: IntArray, val floats: FloatArray) : Transaction()
@@ -410,11 +372,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     apply = {
       when (it) {
         is Transaction.Mount -> apply(it.surfaceId, it.ops, it.strings, it.objects)
-        is Transaction.VisualBatch -> applyVisualBatch(it.ints)
-        is Transaction.InteractiveState -> applyInteractiveState(it)
-        is Transaction.AnimStart -> animator.start(it.spec)
-        is Transaction.AnimCancel -> animator.cancel(it.id, it.tag)
-        is Transaction.ArmFlip -> animator.armFlip(it.tag, it.durationMs, it.easing)
         is Transaction.ViewportHold -> applyViewportHold(it)
         is Transaction.Command -> Commands.dispatch(this, it.tag, it.name, it.args)
         is Transaction.MotionBatch -> motion.applyBatch(it.ints, it.floats)
@@ -439,21 +396,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     transactions.submit(Transaction.GestureBatch(ints, floats))
   }
 
-  /** Queues an engine-driven animation in causal order behind mounts/layouts. Any thread. */
-  fun submitAnimStart(spec: AnimTrackSpec) {
-    transactions.submit(Transaction.AnimStart(spec))
-  }
-
-  /** Queues an engine-driven animation cancellation in causal order. Any thread. */
-  fun submitAnimCancel(id: Int, tag: Int) {
-    transactions.submit(Transaction.AnimCancel(id, tag))
-  }
-
-  /** Arms or disarms single-commit native FLIP on [tag] in causal order. Any thread. */
-  fun submitArmFlip(tag: Int, durationMs: Float, easing: Int) {
-    transactions.submit(Transaction.ArmFlip(tag, durationMs, easing))
-  }
-
   /** Queues a `<List>` viewport-hold range update in strict causal order behind the Fabric mount that attaches the rows. Any thread. */
   fun submitViewportHold(tag: Int, minDp: Float, maxDp: Float, generation: Int, timeoutMs: Int, clear: Boolean = false) {
     transactions.submit(Transaction.ViewportHold(tag, minDp, maxDp, generation, timeoutMs, clear))
@@ -473,77 +415,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
     if (tx.clear) bridge.clearViewportHold()
     else bridge.setViewportHold(tx.minDp, tx.maxDp, tx.generation, tx.timeoutMs)
-  }
-
-  /**
-   * Queues a paint-only visual batch (`AnimatedWire` format) behind any Fabric transactions already committed,
-   * bypassing Fabric shadow-node cloning and Yoga while preserving causal ordering. Any thread.
-   */
-  fun submitVisualBatch(ints: IntArray) {
-    if (ints.isEmpty()) return
-    transactions.submit(Transaction.VisualBatch(ints))
-  }
-
-  /**
-   * Queues frame-0 UI-thread `active:`/`focus:` visual deltas for [tag] in causal order behind its mount. Any thread.
-   */
-  fun submitInteractiveState(tag: Int, active: IntArray?, focus: IntArray?, focusActive: IntArray?, disabled: Boolean) {
-    transactions.submit(Transaction.InteractiveState(tag, active, focus, focusActive, disabled))
-  }
-
-  private fun applyVisualBatch(ints: IntArray) {
-    if (ints.size < 1) return
-    val views = ints[0]
-    if (views <= 0) return
-    Trace.beginSection("SvelteEngine.visualBatch")
-    try {
-      var at = 1
-      var applied = 0
-      for (v in 0 until views) {
-        if (at + 2 > ints.size) break
-        val tag = ints[at]
-        val records = ints[at + 1]
-        val view = getView(tag)
-        val next = if (view != null && visualWriter.bind(view)) {
-          applied++
-          val res = AnimatedWire.decodeRecords(ints, at + 2, records, visualWriter, ints.size)
-          val st = (view as? EngineNode)?.node
-          if (st != null && st.animatingMask != 0) animator.reapply(view, st)
-          res
-        } else {
-          // View deleted or unmounted: skip its records safely without failing the rest of the batch.
-          skipRecords(ints, at + 2, records)
-        }
-        if (next < 0) {
-          Log.w("SvelteEngine", "visualBatch: malformed wire at view $v tag=$tag")
-          break
-        }
-        at = next
-      }
-      visualBatches++
-      visualViews += applied
-    } finally {
-      visualWriter.release()
-      Trace.endSection()
-    }
-  }
-
-  private fun skipRecords(ints: IntArray, at: Int, count: Int): Int {
-    if (at < 0 || count < 0) return -1
-    var i = at
-    for (r in 0 until count) {
-      if (i >= ints.size) return -1
-      val size = AnimatedWire.recordSize(ints[i++])
-      if (size < 0 || i + size > ints.size) return -1
-      i += size
-    }
-    return i
-  }
-
-  private fun applyInteractiveState(tx: Transaction.InteractiveState) {
-    val view = getView(tx.tag) ?: return
-    val st = (view as? EngineNode)?.node ?: return
-    InteractiveVisual.configure(view, st, tx.active, tx.focus, tx.focusActive, tx.disabled)
   }
 
   /**
@@ -657,16 +528,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               // to prevent a zombie root from blocking touches after Activity relaunch.
               if (view.parent === root) root.removeView(view)
               root.forgetPress(view)
-              scrollDrive.viewDeleted(tag)
-              animator.viewDeleted(tag)
               motion.viewDeleted(tag)
               gestureHost.viewDeleted(tag)
-              (view as? EngineNode)?.node?.interactive = null
               (view as? EngineNode)?.node?.reanimated = null
               viewsDeleted++
-              deletedTags[deletedNext] = tag
-              deletedAt[deletedNext] = SystemClock.uptimeMillis()
-              deletedNext = (deletedNext + 1) % DELETED_TAGS
               // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
               if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
               if (view is EngineList) dirtyLists.remove(view)
@@ -784,7 +649,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       screensNs = System.nanoTime() - t2
       // A view the keyboard follows may be in a modal now that the batch has put it in its place (a view is created and registered before it is inserted).
       if (insert > 0) keyboard.placed()
-      expireEarlyAnimated()
     } catch (t: Throwable) {
       Log.e("SvelteEngine", "MountingManager.apply failed at opIndex=$i surface=$surfaceId", t)
     } finally {
@@ -921,7 +785,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     putView(tag, view)
     applyProps(view, kind, p, true)
     keyboard.viewCreated(tag)
-    scrollDrive.viewCreated(tag)
     motion.viewCreated(tag)
     if (view is ForeignSlotView) foreign?.created(tag, view)
   }
@@ -929,7 +792,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private fun applyProps(view: View, kind: Int, p: PropSet, create: Boolean) {
     val node = (view as EngineNode).node
     Props.applyCommon(view, node, p, create)
-    if (!create && node.animatingMask != 0) animator.reapply(view, node)
     when (view) {
       is EngineText -> if (create || p.textSeen) {
         val spec = Props.textSpecFrom(p)
@@ -1038,7 +900,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     else if (parent is EngineView || parent is EngineRoot) Frames.place(view)
     else parent?.requestLayout()
     // Single-commit native FLIP: if armed and this attached view moved or resized, start the inverse transform now.
-    if (hadFrame) animator.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
+    if (hadFrame && motion.hasFlipArms) motion.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
     // A toolbar item puts its snippet icon where the icon would be, not at Yoga's frame.
     if (parent is EngineToolbarItem) parent.placeSnippet()
   }

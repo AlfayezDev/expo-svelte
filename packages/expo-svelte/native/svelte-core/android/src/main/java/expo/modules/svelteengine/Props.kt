@@ -337,7 +337,6 @@ object Props {
     st.baseOpacity = p.opacity
     // A screen's translation and alpha belong to its stack transitions (EngineStack).
     if (view !is EngineScreen && view.alpha != p.opacity) view.alpha = p.opacity
-    if (st.scrollOverlay != null) ScrollDrive.reapplyOpacity(view, st)
 
     // transform, about the origin (the centre unless `transformOrigin` says otherwise)
     if (st.style != null || p.style.touched) st.rememberStyle(p.style)
@@ -402,7 +401,6 @@ object Props {
     }
     A11y.apply(view, st, p)
     if (p.style.filters != null || st.appliedFilters != null) FilterStyle.apply(view, st, p.style.filters)
-    if (st.interactive != null) InteractiveVisual.onBaseCommon(view, st, p)
     st.reanimated?.reapply(view, st)
   }
 
@@ -421,7 +419,54 @@ object Props {
       st.transformed = !identity
       if (!identity) applyPivot(view, st)
     }
-    if (st.scrollOverlay != null) ScrollDrive.reapplyTransform(view, st)
+  }
+
+  internal fun writeBackground(view: View, st: NodeState, color: Int) {
+    if (st.bg == color) return
+    st.engineBox?.let { return BoxStyle.setEngineBackground(it, st, color) }
+    if (st.boxStyle) return BoxStyle.setBackground(view, st, color)
+    st.bg = color
+    var d = st.drawable
+    if (d == null) {
+      if ((color ushr 24) == 0) return
+      d = GradientDrawable()
+      st.drawable = d
+      view.background = d
+      applyRadii(d, st.radii)
+    }
+    d.setColor(color)
+  }
+
+  internal fun writeBorderColor(view: View, st: NodeState, color: Int) {
+    if (st.borderColor == color) return
+    st.engineBox?.let { return BoxStyle.setEngineBorderColor(it, st, color) }
+    if (st.boxStyle) return BoxStyle.setBorderColor(view, st, color)
+    st.borderColor = color
+  }
+
+  internal fun writeBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
+    val w = st.border
+    if (w[0] == l && w[1] == t && w[2] == r && w[3] == b) return
+    st.engineBox?.let { return BoxStyle.setEngineBorderWidths(view, it, st, l, t, r, b) }
+    if (st.boxStyle) return BoxStyle.setBorderWidths(view, st, l, t, r, b)
+    w[0] = l; w[1] = t; w[2] = r; w[3] = b
+  }
+
+  /** Corner radii in px: top-left, top-right, bottom-right, bottom-left. */
+  internal fun writeRadii(view: View, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
+    val r = st.radii
+    if (r[0] == tl && r[1] == tr && r[2] == br && r[3] == bl) return
+    if (BoxStyle.radiiMoveBox(st, tl, tr, br, bl)) return Commands.restyle(view, st, tl, tr, br, bl)
+    st.engineBox?.let { return BoxStyle.setEngineRadii(view, it, st, tl, tr, br, bl) }
+    if (st.boxStyle) return BoxStyle.setRadii(view, st, tl, tr, br, bl)
+    r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
+    st.drawable?.let { applyRadii(it, r) }
+    if (st.outlineClip) view.invalidateOutline()
+  }
+
+  private fun applyRadii(d: GradientDrawable, r: FloatArray) {
+    if (r[0] == r[1] && r[1] == r[2] && r[2] == r[3]) d.cornerRadius = r[0]
+    else d.cornerRadii = floatArrayOf(r[0], r[0], r[1], r[1], r[2], r[2], r[3], r[3])
   }
 
   /** The pivot the transform turns about: the transform origin (record 142) resolved against the view's frame, the centre where the origin gives an axis nothing. */

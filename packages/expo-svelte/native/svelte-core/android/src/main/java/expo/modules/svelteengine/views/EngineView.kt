@@ -12,13 +12,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.facebook.react.uimanager.PointerEvents
 import com.facebook.react.uimanager.ReactPointerEventsView
 import expo.modules.svelteengine.A11y
-import expo.modules.svelteengine.AnimatedProps
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.A11yRecords
 import expo.modules.svelteengine.GestureRules
-import expo.modules.svelteengine.InteractiveVisualState
 import expo.modules.svelteengine.Props
-import expo.modules.svelteengine.ScrollDriveOverlay
 import expo.modules.svelteengine.StyleRecords
 import expo.modules.svelteengine.BoxDrawable
 import expo.modules.svelteengine.ClipRules
@@ -103,17 +100,17 @@ class DirectReanimatedState {
       Props.setTransform(view, st, txDp * density, tyDp * density, sx, sy, rotDeg)
     }
     if (m and MASK_BG != 0) {
-      AnimatedProps.writeBackground(view, st, bg)
+      Props.writeBackground(view, st, bg)
     }
     if (m and MASK_RADIUS != 0) {
       val tl = if (radiiDp[0] >= 0f) radiiDp[0] * density else st.radii[0]
       val tr = if (radiiDp[1] >= 0f) radiiDp[1] * density else st.radii[1]
       val br = if (radiiDp[2] >= 0f) radiiDp[2] * density else st.radii[2]
       val bl = if (radiiDp[3] >= 0f) radiiDp[3] * density else st.radii[3]
-      AnimatedProps.writeRadii(view, st, tl, tr, br, bl)
+      Props.writeRadii(view, st, tl, tr, br, bl)
     }
     if (m and MASK_BORDER_COLOR != 0) {
-      AnimatedProps.writeBorderColor(view, st, borderColor)
+      Props.writeBorderColor(view, st, borderColor)
     }
     if (m and MASK_BORDER_WIDTH != 0) {
       if (!savedBorderWidths) {
@@ -121,7 +118,7 @@ class DirectReanimatedState {
         savedBorderWidths = true
       }
       val bwPx = (borderWidthDp * density).coerceAtLeast(0f)
-      AnimatedProps.writeBorderWidths(view, st, bwPx, bwPx, bwPx, bwPx)
+      Props.writeBorderWidths(view, st, bwPx, bwPx, bwPx, bwPx)
     }
     if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) {
       val effZ = if (mask and MASK_ZINDEX != 0) zIndex else st.baseZIndex
@@ -190,11 +187,11 @@ class DirectReanimatedState {
     if (m and MASK_TRANSFORM != 0 && view !is EngineScreen) {
       Props.setTransform(view, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
     }
-    if (m and MASK_BG != 0) AnimatedProps.writeBackground(view, st, st.baseBg)
-    if (m and MASK_RADIUS != 0) AnimatedProps.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
-    if (m and MASK_BORDER_COLOR != 0) AnimatedProps.writeBorderColor(view, st, st.baseBorderColor)
+    if (m and MASK_BG != 0) Props.writeBackground(view, st, st.baseBg)
+    if (m and MASK_RADIUS != 0) Props.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
+    if (m and MASK_BORDER_COLOR != 0) Props.writeBorderColor(view, st, st.baseBorderColor)
     if (m and MASK_BORDER_WIDTH != 0 && savedBorderWidths) {
-      AnimatedProps.writeBorderWidths(view, st, baseBorderWidths[0], baseBorderWidths[1], baseBorderWidths[2], baseBorderWidths[3])
+      Props.writeBorderWidths(view, st, baseBorderWidths[0], baseBorderWidths[1], baseBorderWidths[2], baseBorderWidths[3])
       savedBorderWidths = false
     }
     if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
@@ -283,12 +280,10 @@ class NodeState {
   var expandedLocal = 0
   var a11yDelegate = false
   var transformed = false
-  /** Frame-0 UI-thread `active:`/`focus:` visual overrides (`InteractiveVisual.kt`); null for non-interactive views. */
-  var interactive: InteractiveVisualState? = null
 
   /** How far the keyboard's followers have moved the view (px, `KeyboardDrive`): added to the translation `Props.setTransform` writes, so a commit does not take it away. */
   var drivenY = 0f
-  /** Committed base visual state (Layer 0) so `ScrollDrive` and `EngineAnimator` compose and restore cleanly without a Fabric commit. */
+  /** Committed base visual state (Layer 0) so `MotionGraph` composes and restores cleanly without a layout commit. */
   var baseOpacity = 1f
   var baseTx = 0f
   var baseTy = 0f
@@ -302,11 +297,7 @@ class NodeState {
   var baseViewFlags = 0
   var baseZIndex = 0f
   var baseElevation = 0f
-  /** Composed scroll-driven overlay (`ScrollDrive.kt`); null for views not bound to any scroll container. */
-  var scrollOverlay: ScrollDriveOverlay? = null
-  /** Bitmask of `AnimRules.TRACK_*` currently driven by `EngineAnimator`. */
-  var animatingMask = 0
-  /** Active UI-thread Direct Reanimated / CSS animation overrides (`DirectReanimatedState`). */
+  /** Active UI-thread `MotionGraph` / transition / FLIP visual overrides (`DirectReanimatedState`). */
   var reanimated: DirectReanimatedState? = null
   var outlineClip = false
   /** Record 15 as applied (Props.applyCommon). */
@@ -401,10 +392,7 @@ class NodeState {
     baseViewFlags = 0
     baseZIndex = 0f
     baseElevation = 0f
-    scrollOverlay = null
-    animatingMask = 0
     reanimated = null
-    interactive = null
     exitingSlot = -1
     bg = 0
     radii.fill(0f)

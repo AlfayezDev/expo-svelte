@@ -30,7 +30,7 @@ public final class SvelteDirectModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SvelteDirect")
 
-    Events("directWake", "animFinish")
+    Events("directWake")
 
     OnCreate { [weak self] in
       DispatchQueue.main.async { [weak self] in

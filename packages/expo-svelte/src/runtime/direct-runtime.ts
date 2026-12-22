@@ -15,6 +15,7 @@ import {
   dispatchMotionFinishEvent,
   dispatchNativeGestureEvent,
   getDirectEngineJsi,
+  getMotionBackend,
   type DirectHostHandle,
   type DirectHostHooks,
   type DirectResolvedAsset,
@@ -41,20 +42,18 @@ import { extractUiStyle, hasUiSignal, type UiStyleEntry } from "../ui-state-core
 import type { UiDriveAttachment } from "../ui-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
 import { parseOrigin, transformRect } from "./dom-style.ts";
-import { engineDrawnTransform, engineGetAnimations, setEngineAnimatorHost, tryEngineAnimate, type EngineAnimatorHost } from "./engine-animator.ts";
+import { engineDrawnTransform, engineGetAnimations, tryEngineAnimate } from "./engine-animator.ts";
 import { navigationTags } from "./navigation.ts";
 import { Pressability, type PressabilityConfig, type ResponderHandlers } from "./pressability.ts";
 import { createResponder } from "./responder.ts";
 
-export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>, "addListener"> {
+export interface DirectEngineModuleLike {
   addListener?(eventName: "directWake", listener: () => void): { remove(): void };
-  addListener?(eventName: "animFinish", listener: (payload: { id: number; finished: boolean }) => void): { remove(): void };
   addListener?(eventName: string, listener: (event: Record<string, unknown>) => void): { remove(): void };
   holdMounts?(): void;
   releaseMounts?(): void;
   dispatchCommand?(tag: number, name: string, args: unknown[]): void;
   setNativeProps?(tag: number, props: Record<string, unknown>): void;
-  engineArmFlip?(tag: number, durationMs: number, easing: number): boolean;
 }
 
 export interface DirectRuntimeOptions {
@@ -257,7 +256,6 @@ function readPressHandler(node: NativeNode, attrs: Readonly<Record<string, unkno
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
 export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntimeController {
   const engineMod = options.engineModule ?? null;
-  if (engineMod?.engineAnimate) setEngineAnimatorHost(engineMod as EngineAnimatorHost);
   const foreignAdapter = options.foreignAdapter ?? null;
 
   // Interactive pseudo-state tracking (`active:`, `focus:`, `focus-within:`, `disabled:`, `aria-*:`, `data-*:`).
@@ -596,13 +594,13 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
 
   const animationDriver: AnimationDriver = {
     animate: (node, keyframes, animOptions) => {
-      if (engineMod?.engineAnimate) {
+      if (getMotionBackend() !== null) {
         if (host.tagOf(node) === null) host.flushAll();
         const tag = host.tagOf(node);
         if (tag !== null) {
-          const nativeAnim = tryEngineAnimate(engineMod as EngineAnimatorHost, node, tag, keyframes, animOptions);
+          const nativeAnim = tryEngineAnimate(node, tag, keyframes, animOptions);
           if (nativeAnim !== null) {
-            queueMicrotask(() => engineMod.releaseMounts?.());
+            queueMicrotask(() => engineMod?.releaseMounts?.());
             return nativeAnim;
           }
         }

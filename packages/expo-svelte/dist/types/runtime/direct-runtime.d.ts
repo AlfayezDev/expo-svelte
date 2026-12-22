@@ -7,15 +7,8 @@
  */
 import { DirectHost, type DirectResolvedAsset, type DirectSurfaceConfig, type ForeignSlotAdapter, type GlobalDirectEngineJsi } from "../direct/index.js";
 import { type Component } from "./deps-svelte.js";
-import { type EngineAnimatorHost } from "./engine-animator.js";
-export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>, "addListener"> {
+export interface DirectEngineModuleLike {
     addListener?(eventName: "directWake", listener: () => void): {
-        remove(): void;
-    };
-    addListener?(eventName: "animFinish", listener: (payload: {
-        id: number;
-        finished: boolean;
-    }) => void): {
         remove(): void;
     };
     addListener?(eventName: string, listener: (event: Record<string, unknown>) => void): {
@@ -25,7 +18,6 @@ export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>
     releaseMounts?(): void;
     dispatchCommand?(tag: number, name: string, args: unknown[]): void;
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
-    engineArmFlip?(tag: number, durationMs: number, easing: number): boolean;
 }
 export interface DirectRuntimeOptions {
     readonly jsi: GlobalDirectEngineJsi;

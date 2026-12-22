@@ -1,15 +1,24 @@
 /**
- * Declarative UI-thread scroll-driven visual motion (`ScrollDrive`).
+ * Declarative UI-thread scroll-driven visual motion (`ScrollDrive`) backed by C++20 `MotionGraphCore`.
  *
- * Registers piecewise-linear interpolations, color blends, sticky pins, hide-on-scroll bars,
- * and hysteresis thresholds once against a scroll view tag (`SvelteEngine.scrollDrive` on Android,
- * `SvelteScrollDrive` on iOS). Every scroll frame updates target views synchronously on the
- * platform UI thread with zero JS wakeups, zero Fabric commits, and zero Reanimated load.
+ * Compiles piecewise-linear interpolations, premultiplied ARGB color blends, sticky pins,
+ * hide-on-scroll bars, and hysteresis thresholds directly onto `MotionGraphCore` (`motionBatch`),
+ * running synchronously at 60/120Hz on both Android and iOS with zero JS wakeups.
  */
-import { requireOptionalNativeModule } from "./runtime/deps-expo.ts";
-import { parseColorArgb } from "./runtime/color-parse.ts";
-import { evalUiInterpolate } from "./ui-state-core.ts";
+import {
+  createMotionValue,
+  getMotionBackend,
+  motionBind,
+  motionBindScroll,
+  motionScrollHide,
+  motionScrollSticky,
+  motionScrollThreshold,
+  resolveMotionTag,
+  type MotionBindHandle,
+  type MotionNode,
+} from "./direct/index.ts";
 import type { HostHandle } from "./runtime/host.ts";
+import { evalUiInterpolate } from "./ui-state-core.ts";
 
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
 export type ScrollAxis = "y" | "x";
@@ -85,7 +94,7 @@ export type ScrollDriveHandle = {
   dispose(): void;
 };
 
-/** Wire ids matching `ScrollRules.kt` and `SvelteScrollDriveRules.swift`. */
+/** Legacy wire id constants preserved for external type/tooling compatibility. */
 export const SCROLL_PROP_IDS: Readonly<Record<ScrollDriveProperty | ScrollDriveColorProperty, number>> = {
   opacity: 0,
   translateX: 1,
@@ -104,46 +113,10 @@ export const SCROLL_EXTRAP_IDS: Readonly<Record<ScrollExtrapolate, number>> = {
   identity: 2,
 };
 
-const MAX_STOPS = 32;
-
-type NativeScrollDriveModule = {
-  scrollDrive?: (scrollTag: number, targetTag: number, op: string, args: unknown[]) => boolean;
-  addListener?: (event: string, listener: (payload: { scrollTag: number; targetTag: number; id: number; above: boolean }) => void) => { remove(): void };
-};
-
-let nextBindingId = 1;
-let thresholdListenerSub: { remove(): void } | null = null;
-const thresholdCallbacks = new Map<number, (above: boolean) => void>();
-
-function resolveDriveModule(): NativeScrollDriveModule | null {
-  return (
-    requireOptionalNativeModule<NativeScrollDriveModule>("SvelteEngine") ??
-    requireOptionalNativeModule<NativeScrollDriveModule>("SvelteDirect")
-  );
-}
-
-function tagOf(ref: ScrollTargetRef): number {
-  if (typeof ref === "number") return ref > 0 ? ref : -1;
-  if (ref && typeof ref.tag === "number") return ref.tag > 0 ? ref.tag : -1;
-  return -1;
-}
-
-function ensureThresholdListener(mod: NativeScrollDriveModule): void {
-  if (thresholdListenerSub !== null || !mod.addListener) return;
-  thresholdListenerSub = mod.addListener("scrollThreshold", (event) => {
-    if (!event || typeof event.id !== "number") return;
-    thresholdCallbacks.get(event.id)?.(event.above === true);
-  });
-}
-
-function argbInt(color: string | number): number {
-  return parseColorArgb(color);
-}
-
-/** Reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence checks. */
+/** Reference evaluator matching `MotionGraphCore::interpolateFloat`. */
 export { evalUiInterpolate as evalScrollInterpolate };
 
-/** Pure JS reference evaluator matching `ScrollRules.stickyOffset`. */
+/** Pure JS reference evaluator matching `MotionGraphCore::evalScrollSticky`. */
 export function evalScrollSticky(scrollDp: number, startDp: number, endDp?: number): number {
   if (Number.isNaN(scrollDp) || Number.isNaN(startDp) || scrollDp <= startDp) return 0;
   if (endDp === undefined || Number.isNaN(endDp) || endDp <= startDp) return scrollDp - startDp;
@@ -192,69 +165,109 @@ export function scrollThreshold(
 }
 
 /**
- * Attaches one or more declarative UI-thread scroll bindings to `scrollRef`.
- * Safe to call during mount before the native views finish committing: the native driver
- * queues early registrations and replays them as soon as both views mount.
+ * Attaches one or more declarative UI-thread scroll bindings to `scrollRef` via `MotionGraphCore`.
+ * Works identically on both Android and iOS with zero JS scroll wakeups.
  */
 export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly ScrollDriveBinding[]): ScrollDriveHandle {
-  const scrollTag = tagOf(scrollRef);
-  const mod = resolveDriveModule();
-  if (scrollTag <= 0 || !mod?.scrollDrive || bindings.length === 0) {
+  const scrollTag = resolveMotionTag(scrollRef);
+  if (scrollTag <= 0 || getMotionBackend() === null || bindings.length === 0) {
     return { native: false, dispose() {} };
   }
-  const registered: Array<{ targetTag: number; id: number; threshold: boolean }> = [];
+
+  const ownedNodes: MotionNode[] = [];
+  const bindHandles: MotionBindHandle[] = [];
+  const scrollCancels: Array<() => void> = [];
+  let sourceY: MotionNode | null = null;
+  let sourceX: MotionNode | null = null;
+
+  const axisSource = (axis: ScrollAxis | undefined): MotionNode => {
+    if (axis === "x") {
+      if (!sourceX) {
+        const mv = createMotionValue(0);
+        ownedNodes.push(mv);
+        scrollCancels.push(motionBindScroll(scrollTag, mv, { axis: "x" }));
+        sourceX = mv;
+      }
+      return sourceX;
+    }
+    if (!sourceY) {
+      const mv = createMotionValue(0);
+      ownedNodes.push(mv);
+      scrollCancels.push(motionBindScroll(scrollTag, mv, { axis: "y" }));
+      sourceY = mv;
+    }
+    return sourceY;
+  };
+
+  let attachedCount = 0;
   for (let i = 0; i < bindings.length; i++) {
     const b = bindings[i]!;
-    const id = nextBindingId++;
-    const axis = b.axis === "x" ? 1 : 0;
     if (b.kind === "threshold") {
-      const targetTag = tagOf(b.target);
-      ensureThresholdListener(mod);
-      thresholdCallbacks.set(id, b.onChange);
-      const ok = mod.scrollDrive(scrollTag, targetTag > 0 ? targetTag : 0, "threshold", [id, axis, b.threshold, b.hysteresis ?? 4]);
-      if (ok) registered.push({ targetTag: targetTag > 0 ? targetTag : 0, id, threshold: true });
-      else thresholdCallbacks.delete(id);
+      const src = axisSource(b.axis);
+      const node = motionScrollThreshold(src, b.threshold, b.hysteresis ?? 4, b.onChange);
+      if (node.id > 0) {
+        ownedNodes.push(node);
+        attachedCount++;
+      }
       continue;
     }
-    const targetTag = tagOf(b.target);
+    const targetTag = resolveMotionTag(b.target);
     if (targetTag <= 0) continue;
-    let ok = false;
+    const src = axisSource(b.axis);
+
     if (b.kind === "interpolate") {
-      const n = Math.min(b.inputRange.length, b.outputRange.length, MAX_STOPS);
-      const left = SCROLL_EXTRAP_IDS[b.extrapolateLeft ?? b.extrapolate ?? "clamp"];
-      const right = SCROLL_EXTRAP_IDS[b.extrapolateRight ?? b.extrapolate ?? "clamp"];
-      ok = mod.scrollDrive(scrollTag, targetTag, "interpolate", [
-        id, axis, SCROLL_PROP_IDS[b.property],
-        b.inputRange.slice(0, n), b.outputRange.slice(0, n),
-        left, right,
-      ]);
+      const handle = motionBind(targetTag, {
+        [b.property]: {
+          source: src,
+          input: b.inputRange,
+          output: b.outputRange,
+          extrapolate: b.extrapolate,
+          extrapolateLeft: b.extrapolateLeft,
+          extrapolateRight: b.extrapolateRight,
+        },
+      });
+      if (handle.native) {
+        bindHandles.push(handle);
+        attachedCount++;
+      }
     } else if (b.kind === "color") {
-      const n = Math.min(b.inputRange.length, b.outputRange.length, MAX_STOPS);
-      const cols: number[] = [];
-      for (let k = 0; k < n; k++) cols.push(argbInt(b.outputRange[k]!));
-      ok = mod.scrollDrive(scrollTag, targetTag, "color", [id, axis, SCROLL_PROP_IDS[b.property], b.inputRange.slice(0, n), cols]);
+      const handle = motionBind(targetTag, {
+        [b.property]: { source: src, input: b.inputRange, colors: b.outputRange },
+      });
+      if (handle.native) {
+        bindHandles.push(handle);
+        attachedCount++;
+      }
     } else if (b.kind === "sticky") {
-      ok = mod.scrollDrive(scrollTag, targetTag, "sticky", [id, axis, b.start, b.end ?? Number.NaN]);
+      const sticky = motionScrollSticky(src, b.start, b.end);
+      ownedNodes.push(sticky);
+      const prop = b.axis === "x" ? "translateX" : "translateY";
+      const handle = motionBind(targetTag, { [prop]: sticky });
+      if (handle.native) {
+        bindHandles.push(handle);
+        attachedCount++;
+      }
     } else if (b.kind === "hide") {
-      ok = mod.scrollDrive(scrollTag, targetTag, "hide", [id, axis, b.height, b.threshold ?? 8, b.hideUp !== false]);
+      const hidden = motionScrollHide(src, b.height, b.threshold ?? 8, b.hideUp !== false);
+      ownedNodes.push(hidden);
+      const prop = b.axis === "x" ? "translateX" : "translateY";
+      const handle = motionBind(targetTag, { [prop]: hidden });
+      if (handle.native) {
+        bindHandles.push(handle);
+        attachedCount++;
+      }
     }
-    if (ok) registered.push({ targetTag, id, threshold: false });
   }
+
   let disposed = false;
   return {
-    native: registered.length > 0,
+    native: attachedCount > 0,
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (let i = 0; i < registered.length; i++) {
-        const r = registered[i]!;
-        if (r.threshold) thresholdCallbacks.delete(r.id);
-        mod.scrollDrive?.(scrollTag, r.targetTag, "unbind", [r.id]);
-      }
-      if (thresholdCallbacks.size === 0 && thresholdListenerSub !== null) {
-        thresholdListenerSub.remove();
-        thresholdListenerSub = null;
-      }
+      for (let i = 0; i < bindHandles.length; i++) bindHandles[i]!.dispose(true);
+      for (let i = 0; i < scrollCancels.length; i++) scrollCancels[i]!();
+      for (let i = ownedNodes.length - 1; i >= 0; i--) ownedNodes[i]!.dispose();
     },
   };
 }

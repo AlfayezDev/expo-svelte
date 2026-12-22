@@ -12,12 +12,15 @@
 
 import { resolve } from "node:path";
 import {
+  MOTION_CMD_KEYFRAME_TRACK,
+  dispatchMotionFinishEvent,
+  resetMotionJsStateForTest,
+} from "../../../src/direct/motion.ts";
+import {
   resetEngineAnimatorForTest,
-  setEngineAnimatorHost,
   tryEngineAnimate,
-  type EngineAnimatorHost,
-  type NativeAnimation,
 } from "../../../src/runtime/engine-animator.ts";
+import type { NativeAnimation } from "../../../src/renderer.ts";
 import { decodeRecords, navigationProps } from "../../../src/runtime/navigation.ts";
 import { Pressability, type PressEvent } from "../../../src/runtime/pressability.ts";
 import { createResponder } from "../../../src/runtime/responder.ts";
@@ -169,27 +172,16 @@ export const fabricHostDomain: DstDomain<FabricHostOp> = {
       pressability: () => undefined,
     });
 
-    // 3. Real `EngineAnimator` wired to fake native host.
+    // 3. Real `EngineAnimator` wired to unified `MotionGraphCore` (`motionBatch`).
+    resetMotionJsStateForTest();
     resetEngineAnimatorForTest();
-    const animFinishListeners = new Set<(e: { id: number; finished: boolean }) => void>();
     let lastAnimId = 0;
-    const animHost: EngineAnimatorHost = {
-      engineAnimate(id) {
-        lastAnimId = id;
-        return true;
-      },
-      engineCancelAnim: () => true,
-      engineArmFlip: () => true,
-      addListener(event, l) {
-        if (event === "animFinish") animFinishListeners.add(l);
-        return {
-          remove() {
-            animFinishListeners.delete(l);
-          },
-        };
-      },
+    fakeFabric.jsi.motionBatch = (ints: Int32Array) => {
+      if (ints.length >= 2 && ints[0] === MOTION_CMD_KEYFRAME_TRACK) {
+        lastAnimId = ints[1]!;
+      }
+      return true;
     };
-    setEngineAnimatorHost(animHost);
 
     const findBox = () => {
       const box = flatten(fakeFabric.roots[ROOT_TAG] ?? []).find((n) => n.props.testID === "box");
@@ -357,7 +349,6 @@ export const fabricHostDomain: DstDomain<FabricHostOp> = {
           case "anim-native-cancel": {
             const node = new NativeNode("element", "native-view");
             const anim: NativeAnimation | null = tryEngineAnimate(
-              animHost,
               node,
               900,
               [{ opacity: 0 }, { opacity: 1 }],
@@ -371,14 +362,14 @@ export const fabricHostDomain: DstDomain<FabricHostOp> = {
             };
             if (!hunt) {
               // Normal native finish.
-              for (const l of [...animFinishListeners]) l({ id: animId, finished: true });
+              dispatchMotionFinishEvent(animId, 1, true, 1);
               clock.advanceBy(250);
               assertEq(onfinishCount, 1, "Normal animation must fire onfinish exactly once");
               ledger.hit("engine-anim-normal-finish");
               break;
             }
             // HUNT BUG-TS-04: native sends `{ id, finished: false }` (cancelled/interrupted) -> safety timer MUST NOT falsely call onfinish!
-            for (const l of [...animFinishListeners]) l({ id: animId, finished: false });
+            dispatchMotionFinishEvent(animId, 1, false, 0);
             clock.advanceBy(250);
             assertEq(
               onfinishCount,
@@ -461,6 +452,7 @@ export const fabricHostDomain: DstDomain<FabricHostOp> = {
       },
 
       dispose() {
+        resetMotionJsStateForTest();
         resetEngineAnimatorForTest();
         hostInstalled.restore();
         console.log = origLog;

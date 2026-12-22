@@ -361,9 +361,17 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         let displayNone = ops[i + 9] != 0
         i += 10
         if let v = view(forTag: tag) {
+          let st = v.directState
+          let oldX = st.x, oldY = st.y, oldW = st.width, oldH = st.height
           DirectStyleApplier.applyLayout(
             to: v, x: x, y: y, width: w, height: h,
             padL: pL, padT: pT, padR: pR, padB: pB, displayNone: displayNone)
+          if motionHost.hasFlipArms {
+            motionHost.onLayoutChanged(
+              tag: tag, view: v,
+              oldX: oldX, oldY: oldY, oldW: oldW, oldH: oldH,
+              newX: x, newY: y, newW: w, newH: h)
+          }
           if let list = v.superview as? DirectListView {
             markDirtyList(list)
           } else if let sv = v.superview as? DirectScrollView {

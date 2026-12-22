@@ -339,10 +339,177 @@ void testSwipeRowCore() {
   std::printf("PASS  rules:swipe-row-core (tray+pull+RTL+spring+2000-step DST)\n");
 }
 
+void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
+  using namespace motion;
+
+  // 1. Premultiplied-alpha ARGB blend (transparent -> red at t=0.5 is 50%-alpha pure red, not muddy grey).
+  const int32_t midRed = blendArgb(0x00000000, static_cast<int32_t>(0xFFFF0000u), 0.5f);
+  assert(((static_cast<uint32_t>(midRed) >> 16) & 0xFFu) == 255u);
+  assert(((static_cast<uint32_t>(midRed) >> 24) & 0xFFu) >= 127u &&
+         ((static_cast<uint32_t>(midRed) >> 24) & 0xFFu) <= 128u);
+
+  // 2. Dual-side extrapolation including identity (`ScrollRules` parity).
+  const float ins2[2] = {0.f, 100.f};
+  const float outs2[2] = {10.f, 20.f};
+  assert(std::fabs(interpolateFloat(-25.f, ins2, outs2, 2, packExtrap(kExtrapIdentity, kExtrapExtend)) - (-25.f)) < 1e-4f);
+  assert(std::fabs(interpolateFloat(200.f, ins2, outs2, 2, packExtrap(kExtrapIdentity, kExtrapExtend)) - 30.f) < 1e-4f);
+
+  // 3. KeyframeTrack wire batch + pool compaction + FILL_FORWARDS cancel restore + Mutant M23.
+  {
+    GraphState g;
+    const int32_t tag = 0x40020042;
+    const int32_t ints[] = {
+        kCmdKeyframeTrack, 1024, tag, kFillForwards, kEaseLinear,
+        kTrackOpacity | kTrackTransform | kTrackBg, 2, 0,
+        0x00000000, static_cast<int32_t>(0xFFFF0000u),
+    };
+    const float floats[] = {
+        200.f,            // durationMs
+        0.f, 1.f,         // opacity[2]
+        0.f, -40.f, 0.9f, 0.9f, 0.f,   // frame 0 transform
+        0.f, 0.f, 1.f, 1.f, 0.f,       // frame 1 transform
+    };
+    const BatchEffects fx = g.applyBatch(ints, static_cast<uint32_t>(std::size(ints)), floats, static_cast<uint32_t>(std::size(floats)));
+    assert(fx.needsEval);
+    assert(g.activeTrackCount == 1 && g.trackCount == 1);
+    assert(g.collectDirtyTags() == 1 && g.dirtyTags[0] == tag);
+
+    // Halfway at 100ms (`step` clamps each tick to <= 50ms for physics stability)
+    assert(g.step(0.05f));
+    assert(g.step(0.05f));
+    TrackSample s{};
+    g.evaluateTagTracks(tag, s);
+    assert((s.writtenMask & (kTrackOpacity | kTrackTransform | kTrackBg)) == (kTrackOpacity | kTrackTransform | kTrackBg));
+    assert(std::fabs(s.opacity - 0.5f) < 1e-3f);
+    assert(std::fabs(s.tyDp - (-20.f)) < 1e-2f);
+    assert(((static_cast<uint32_t>(s.bg) >> 16) & 0xFFu) == 255u);
+
+    // Finish at 200ms: FILL_FORWARDS keeps holding frame 1 until cancelled!
+    assert(g.step(0.05f));
+    assert(g.step(0.05f));
+    assert(g.activeTrackCount == 0 && g.trackCount == 1);
+    assert(g.finishCount == 1 && g.finishes[0].id == 1024 && g.finishes[0].finished);
+    g.clearFinishes();
+
+    // Cancel FILL_FORWARDS track -> MUST schedule tag in restoredTags[] and compact pools back to 0!
+    const int32_t cancelInts[] = {kCmdCancelTrack, 1024, tag};
+    g.applyBatch(cancelInts, 3, nullptr, 0);
+    assert(g.trackCount == 0 && g.trackFloatUsed == 0 && g.trackColorUsed == 0);
+    assert(g.collectRestoredTags() == 1 && g.restoredTags[0] == tag);
+
+    // Anti-theatre Mutant M23: omitting restore on cancel of FILL_FORWARDS track leaves restoredTags empty!
+    GraphState m23;
+    m23.setDstMutant(23);
+    m23.applyBatch(ints, static_cast<uint32_t>(std::size(ints)), floats, static_cast<uint32_t>(std::size(floats)));
+    for (int i = 0; i < 5; ++i) m23.step(0.05f);
+    m23.applyBatch(cancelInts, 3, nullptr, 0);
+    assert(m23.collectRestoredTags() == 0);  // Caught Mutant M23!
+  }
+
+  // 4. Single-commit native FLIP + mid-flight interruption composition + base restore on finish.
+  {
+    GraphState g;
+    const int32_t tag = 0x40020090;
+    const int32_t armInts[] = {kCmdArmFlip, tag, kEaseCubicOut};
+    const float armFloats[] = {240.f};
+    g.applyBatch(armInts, 3, armFloats, 1);
+    assert(g.flipArmCount == 1);
+
+    // Layout moves from y=0 -> y=200px (scale=2 -> dy = -100dp).
+    assert(g.onLayoutChanged(tag, 0.f, 0.f, 100.f, 80.f, 0.f, 200.f, 100.f, 80.f, 0.f, 0.f, 1.f, 1.f, 2.f));
+    assert(g.activeTrackCount == 1);
+    TrackSample s0{};
+    g.evaluateTagTracks(tag, s0);
+    assert((s0.writtenMask & kTrackTransform) != 0);
+    assert(std::fabs(s0.tyDp - (-100.f)) < 1e-3f);
+
+    // Mid-flight step (120ms) then a second layout move -> composes seamlessly without jump!
+    g.step(0.04f); g.step(0.04f); g.step(0.04f);
+    TrackSample mid{};
+    g.evaluateTagTracks(tag, mid);
+    assert(mid.tyDp > -100.f && mid.tyDp < 0.f);
+    assert(g.onLayoutChanged(tag, 0.f, 200.f, 100.f, 80.f, 0.f, 400.f, 100.f, 80.f, 0.f, mid.tyDp * 2.f, 1.f, 1.f, 2.f));
+    assert(g.activeTrackCount == 1);
+
+    // Step to completion -> FLIP uses kFillNone so track removes itself & restores base cleanly!
+    for (int i = 0; i < 30; ++i) g.step(1.f / 60.f);
+    assert(g.activeTrackCount == 0 && g.trackCount == 0 && g.trackFloatUsed == 0);
+    assert(g.collectRestoredTags() == 1 && g.restoredTags[0] == tag);
+  }
+
+  // 5. ScrollSticky, ScrollHide, ScrollThreshold + 10,000-step randomized scroll scrub + Mutant M24.
+  {
+    auto runScrollScrub = [](uint64_t seed) -> uint64_t {
+      SplitMix64 rng(seed);
+      GraphState g;
+      assert(g.createValue(1, 0.f));
+      assert(g.defineDerived(2, kOpScrollSticky, 1, 0, 100.f, 300.f));
+      assert(g.defineDerived(3, kOpScrollHide, 1, 0, 56.f, 8.f, 0, 1));  // hideUp = true
+      assert(g.defineDerived(4, kOpScrollThreshold, 1, 0, 120.f, 16.f));
+      g.evaluateGraph();
+      assert(g.nodes[2].value == 0.f);
+      assert(g.nodes[3].value == 0.f);
+      assert(g.nodes[4].value == 0.f);
+
+      // Verify sticky clamping
+      g.setValue(1, 180.f); g.evaluateGraph();
+      assert(std::fabs(g.nodes[2].value - 80.f) < 1e-4f);
+      assert(g.nodes[4].value == 1.f);  // crossed 120 upward
+      assert(g.finishCount == 1 && g.finishes[0].id == 4 && g.finishes[0].seq == kThresholdFinishSeq && g.finishes[0].finished);
+      g.clearFinishes();
+
+      // Inside hysteresis dead-zone [104, 120): MUST remain above=true with 0 chatter!
+      g.setValue(1, 110.f); g.evaluateGraph();
+      assert(g.nodes[4].value == 1.f && g.finishCount == 0);
+      // Drop below threshold - hyst (104): crosses downward!
+      g.setValue(1, 100.f); g.evaluateGraph();
+      assert(g.nodes[4].value == 0.f && g.finishCount == 1 && !g.finishes[0].finished);
+      g.clearFinishes();
+
+      // 10,000-step randomized scroll scrub verifying bounded invariants & 2x bit-exact digest.
+      float scroll = 0.f;
+      uint64_t acc = 0xcbf29ce484222325ULL;
+      for (int i = 0; i < 10000; ++i) {
+        scroll = std::max(0.f, scroll + (rng.unit() - 0.48f) * 60.f);
+        if (i % 500 == 0) scroll = 0.f;
+        g.setValue(1, scroll);
+        g.evaluateGraph();
+        assert(g.nodes[2].value >= 0.f && g.nodes[2].value <= 200.f);
+        assert(g.nodes[3].value <= 0.f && g.nodes[3].value >= -56.f);
+        assert(g.nodes[4].value == 0.f || g.nodes[4].value == 1.f);
+        if (scroll <= 0.f) assert(g.nodes[3].value == 0.f);
+        g.clearFinishes();
+        uint32_t b2 = 0, b3 = 0;
+        std::memcpy(&b2, &g.nodes[2].value, 4);
+        std::memcpy(&b3, &g.nodes[3].value, 4);
+        acc = (acc ^ ((static_cast<uint64_t>(b2) << 32) | b3)) * 0x100000001b3ULL;
+      }
+      return acc ^ g.stateDigest64();
+    };
+    const uint64_t d1 = runScrollScrub(0x5C801124ULL);
+    const uint64_t d2 = runScrollScrub(0x5C801124ULL);
+    assert(d1 == d2);
+
+    // Anti-theatre Mutant M24: inverted hysteresis band falls immediately at scroll=125 (< 120 + 16)!
+    GraphState m24;
+    m24.setDstMutant(24);
+    assert(m24.createValue(1, 0.f));
+    assert(m24.defineDerived(4, kOpScrollThreshold, 1, 0, 120.f, 16.f));
+    m24.setValue(1, 140.f); m24.evaluateGraph();
+    assert(m24.nodes[4].value == 1.f);
+    m24.clearFinishes();
+    m24.setValue(1, 125.f); m24.evaluateGraph();
+    assert(m24.nodes[4].value == 0.f);  // Caught Mutant M24 chattering above threshold!
+  }
+
+  std::printf("PASS  rules:phase2-tracks-flip-scroll (KeyframeTrack + FLIP + ScrollSticky/Hide/Threshold + 10k scrub + Mutants M23..M24)\n");
+}
+
 }  // namespace
 
 int main() {
   testMotionGraphCore();
+  testPhase2UnifiedMotionTracksFlipAndScrollOps();
   testGestureArenaCore();
   testListAnchorCore();
   testSwipeRowCore();

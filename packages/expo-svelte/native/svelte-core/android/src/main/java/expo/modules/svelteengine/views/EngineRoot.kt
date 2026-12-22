@@ -13,7 +13,6 @@ import expo.modules.svelteengine.ClaimArbiter
 import expo.modules.svelteengine.ClaimOutcome
 import expo.modules.svelteengine.EngineGestureHost
 import expo.modules.svelteengine.GestureRules
-import expo.modules.svelteengine.NativePressTracker
 import expo.modules.svelteengine.StartupChrome
 import expo.modules.svelteengine.StartupChromeRules
 import expo.modules.svelteengine.SvelteEngineNative
@@ -133,8 +132,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private var onEngine = false
   /** Set when a native scroll took the gesture over: JavaScript got its cancel and hears nothing more until the next DOWN. */
   private var cancelled = false
-  /** Frame-0 UI-thread `active:` visual press tracker (zero JS round-trip). */
-  private val pressTracker = NativePressTracker()
 
   // Arbitration with the gesture handlers (see [NativeClaim]); reset at every DOWN.
   /** The views of the touched path that can claim the gesture, outermost first. */
@@ -249,9 +246,8 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     }
   }
 
-  /** Drops any tracked native `active:` press and active touch pointer slots for a view being deleted or pooled. */
+  /** Drops any tracked active touch pointer slots for a view being deleted or pooled. */
   internal fun forgetPress(view: View) {
-    pressTracker.forget(view)
     val tag = tagOf(view)
     for (i in count - 1 downTo 0) {
       if (views[i] === view || (tag != 0 && tags[i] == tag)) remove(i)
@@ -260,7 +256,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
 
   /** Called by a scroll view that took over the gesture: JavaScript gets one cancel for all active touches. */
   fun cancelActiveTouch() {
-    pressTracker.clear()
     if (!onEngine || cancelled) return
     cancelled = true
     if (count > 0) {
@@ -272,9 +267,9 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
     val action = ev.actionMasked
     lastTime = ev.eventTime.toDouble()
-    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { releaseClaimers(); arbiter.end(); pressTracker.clear() }
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { releaseClaimers(); arbiter.end() }
     // Android hands a pointer id out again as soon as it is free: the DOWN pointer is forgotten when it lifts.
-    if (action == MotionEvent.ACTION_POINTER_UP) { arbiter.pointerUp(ev.getPointerId(ev.actionIndex)); pressTracker.onPointerUp(ev) }
+    if (action == MotionEvent.ACTION_POINTER_UP) arbiter.pointerUp(ev.getPointerId(ev.actionIndex))
     if (action == MotionEvent.ACTION_DOWN) {
       count = 0
       cancelled = false
@@ -286,7 +281,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
       arbiter.down(ev.getPointerId(0), ev.x, ev.y)
       collectClaimers(target)
       if (target == null) return false
-      pressTracker.onDown(this, target, ev)
       // A modal layer's own area has no node: the gesture is held, JavaScript hears nothing of it.
       val tag = tagAt(target, ev.x, ev.y)
       if (tag != 0) {
@@ -308,7 +302,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
             }
           }
           MotionEvent.ACTION_MOVE -> {
-            pressTracker.onMove(this, ev, density)
             if (count > 0) send(TYPE_MOVE, -1)
           }
           MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
@@ -337,7 +330,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
       if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) lastDownTarget = null
       if (ngOwned) {
         arbiter.handlerTookOver()
-        pressTracker.clear()
         if (!wasNgActive && ng.isActive) {
           val cancelEv = MotionEvent.obtain(ev).also { it.action = MotionEvent.ACTION_CANCEL }
           try { super.dispatchTouchEvent(cancelEv) } finally { cancelEv.recycle() }

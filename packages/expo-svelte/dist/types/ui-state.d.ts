@@ -6,18 +6,19 @@ export type UiDriveAttachment = {
     dispose(): void;
 };
 /**
- * Attaches extracted UI-thread signal entries onto a native view tag (`targetTag`).
- * Routes scroll signals to `ScrollDrive`, keyboard signals to `KeyboardDrive`, and `uiState` signals
- * to `VisualBatchWriter` + `EngineAnimator`. Returns a handle that unbinds cleanly on dispose.
+ * Attaches extracted UI-thread signal entries onto `targetTag` via `MotionGraphCore`.
+ * Works identically across Android and iOS with zero legacy visual batches.
  */
 export declare function attachUiEntries(targetTag: number, entries: readonly UiStyleEntry[]): UiDriveAttachment;
-/** Imperative helper to attach a `UiStyleSpec` to a `HostHandle` or numeric tag. */
+/** Attaches declarative UI-thread styles onto a mounted view handle or numeric tag. */
 export declare function attachUiDrive(target: UiTargetRef, spec: UiStyleSpec): UiDriveAttachment;
-/**
- * `use:uiDrive={{ opacity: interpolate(sy, [0, 120], [1, 0]) }}`: Svelte action attaching
- * UI-thread visual drivers to a lowered primitive (`<View use:uiDrive={...}>`) or host tag.
- */
-export declare function uiDrive(node: object, value: UiStyleSpec | undefined): {
-    update(next: UiStyleSpec | undefined): void;
+/** Svelte action (`use:uiDrive={{ opacity: interpolate(y, [0, 100], [1, 0]) }}`) for declarative UI-thread motion. */
+export declare function uiDrive(node: {
+    tag?: number;
+    hostState?: {
+        tag?: number;
+    };
+}, spec: UiStyleSpec): {
+    update(next: UiStyleSpec): void;
     destroy(): void;
 };

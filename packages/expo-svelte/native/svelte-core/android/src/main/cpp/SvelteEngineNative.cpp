@@ -7,6 +7,7 @@
 
 #include "DirectEngineJsi.h"
 #include "InputEvents.h"
+#include "SvelteRulesJni.h"
 
 using namespace facebook;
 
@@ -181,6 +182,7 @@ void SvelteEngineNative::registerNatives() {
   });
   registerViewEventNatives();
   registerNavEventNatives();
+  registerRulesJniNatives();
 }
 
 } // namespace expo::svelteengine

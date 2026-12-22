@@ -140,11 +140,9 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		// two hints with no content: the commits JavaScript makes next belong together (a layout read and the first frames of an animation), so the engine applies them in one message
 		"holdMounts", "releaseMounts",
 		// the views that follow the keyboard, registered by tag (`KeyboardDrive`): a registration reads nothing of the app's
-		"keyboardDrive", "keyboardMotionNext",
-		// zero-clone visual batches (`AnimatedWire`) and frame-0 UI-thread `active:`/`focus:` visual deltas
-		"flushVisualBatch", "setInteractiveState",
-		// UI-thread scroll-driven visual bindings (`ScrollDrive`), commit-ordered viewport holds (`ViewportHold`), and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
-		"scrollDrive", "setViewportHold", "clearViewportHold", "engineAnimate", "engineCancelAnim", "engineArmFlip",
+		"keyboardDrive",
+		// commit-ordered viewport holds (`ViewportHold`)
+		"setViewportHold", "clearViewportHold",
 		// native startup chrome manifest persistence/dismissal, app locale, and frame-0 navigation mount boost
 		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "boostMount",
 		// Direct Engine hybrid foreign slot binding/teardown
