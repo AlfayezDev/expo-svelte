@@ -7,6 +7,7 @@
 #include "rules/GestureArenaCore.h"
 #include "rules/ListAnchorCore.h"
 #include "rules/MotionGraphCore.h"
+#include "rules/RulesJniPack.h"
 #include "rules/SwipeRowCore.h"
 
 #include <cassert>
@@ -505,6 +506,119 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
   std::printf("PASS  rules:phase2-tracks-flip-scroll (KeyframeTrack + FLIP + ScrollSticky/Hide/Threshold + 10k scrub + Mutants M23..M24)\n");
 }
 
+void testRulesJniPackAndMutantM25() {
+  using namespace jni_pack;
+
+  // 1. ListAnchorCore packed ABI round-trip + Mutant M25 (swapped reqStart/reqEnd).
+  {
+    list::AnchorState st;
+    st.totalCount = 120;
+    st.estimatedItem = 72.f;
+    st.overscan = 6;
+    list::MountedItem items[12]{};
+    for (int i = 0; i < 12; ++i) {
+      std::string key = "conv-" + std::to_string(20 + i);
+      items[i] = {i, list::kRoleRow, 20 + i, list::hashItemKey(key), 80.f};
+    }
+    st.anchorIndex = 24;
+    st.anchorKeyHash = list::hashItemKey("conv-24");
+    st.anchorOffset = 100.f;
+    const list::LayoutResult res = st.layout(640.f, items, 12, 16.f, 400.f, 2.f);
+    assert(res.placedCount == 12 && res.reqStart < res.reqEnd);
+
+    int32_t sumInts[kListSummaryInts]{};
+    float sumFloats[kListSummaryFloats]{};
+    int32_t placedSlots[16]{};
+    float placedStarts[16]{};
+    const int32_t packed = packListLayoutResult(res, sumInts, sumFloats, placedSlots, placedStarts, 16, 0);
+    assert(packed == res.placedCount);
+    assert(sumInts[0] == res.placedCount);
+    assert(sumInts[1] == res.firstVisibleIndex);
+    assert(sumInts[2] == res.lastVisibleIndex);
+    assert(sumInts[3] == res.reqStart);
+    assert(sumInts[4] == res.reqEnd);
+    assert(sumInts[5] == (res.isAtEnd ? 1 : 0));
+    assert(sumInts[6] == res.edgeClamp);
+    assert(sumFloats[0] == res.scrollOffset);
+    assert(sumFloats[1] == res.contentExtent);
+    assert(sumFloats[2] == res.consumedDelta);
+    for (int i = 0; i < packed; ++i) {
+      assert(placedSlots[i] == res.placed[i].slotIndex);
+      assert(placedStarts[i] == res.placed[i].start);
+    }
+
+    // Anti-theatre Mutant M25: swapped reqStart/reqEnd in packed summary buffer MUST fail parity!
+    int32_t badInts[kListSummaryInts]{};
+    float badFloats[kListSummaryFloats]{};
+    (void)packListLayoutResult(res, badInts, badFloats, placedSlots, placedStarts, 16, 25);
+    assert(badInts[3] != res.reqStart || badInts[4] != res.reqEnd);
+    assert(badInts[3] > badInts[4]);
+  }
+
+  // 2. UTF-8 multi-byte FNV-1a 64-bit key hashing parity (Arabic + emoji + ASCII, never returns 0 for non-empty).
+  {
+    assert(list::hashItemKey("") == 0ULL);
+    const uint64_t hAscii = list::hashItemKey("msg-42");
+    const uint64_t hArabic = list::hashItemKey("\xD9\x85\xD8\xAD\xD8\xA7\xD8\xAF\xD8\xAB\xD8\xA9-1");
+    const uint64_t hEmoji = list::hashItemKey("\xF0\x9F\x92\xAC-99");
+    assert(hAscii != 0ULL && hArabic != 0ULL && hEmoji != 0ULL);
+    assert(hAscii != hArabic && hArabic != hEmoji);
+  }
+
+  // 3. SwipeRowCore packed ABI round-trip.
+  {
+    int32_t relInts[kSwipeReleaseInts]{};
+    const auto rel = swipe::resolveRelease(-120.f, 0.f, 3.f, swipe::kModeTray, 210.f, 210.f, 0, -1, false);
+    const float target = packSwipeRelease(rel, relInts);
+    assert(target == rel.target && relInts[0] == rel.nextLatchedSide && relInts[1] == rel.actionSide);
+
+    float spFloats[kSwipeSpringFloats]{};
+    const auto sp = swipe::stepSpring(120.f, 300.f, 0.f, 1.f / 60.f);
+    const bool settled = packSwipeSpring(sp, spFloats);
+    assert(settled == sp.settled && spFloats[0] == sp.pos && spFloats[1] == sp.vel);
+
+    float bgFloats[kSwipeBadgeFloats]{};
+    const auto bv = swipe::pullBadgeVisual(-60.f, -1, 50.f, 76.f, 1.f, false, 1.12f);
+    packSwipePullBadge(bv, bgFloats);
+    assert(bgFloats[0] == bv.opacity && bgFloats[1] == bv.scale &&
+           bgFloats[2] == bv.nudge && bgFloats[3] == bv.rotationDeg);
+  }
+
+  // 4. GestureArenaCore packed metadata & pan-drive bitmask round-trip.
+  {
+    gesture::SpecStore store;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const int32_t ints[] = {
+        gesture::kCmdUpsertPan, 77, 0x40020020,
+        gesture::kFlagEnabled | gesture::kFlagEmitUpdates, 1,
+        11, gesture::kDriveRubber, 12, gesture::kDriveAddStart, 13,
+    };
+    const float floats[] = {
+        8.f, nan, 10.f, nan, nan, nan, nan, nan, nan, 0.f,
+        1.f, 0.f, 140.f, 1.f, -100.f, 100.f, 44.f, 0.28f, 30.f, 22.f,
+    };
+    assert(store.applyBatch(ints, 10, floats, 20));
+    const auto *s = store.findById(77);
+    assert(s != nullptr);
+    int32_t mInts[kGestureMetaInts]{};
+    float mFloats[kGestureMetaFloats]{};
+    packGestureSpecMeta(*s, mInts, mFloats);
+    assert(mInts[0] == 77 && mInts[1] == 0x40020020 && mInts[2] == gesture::kTypePan);
+    assert(mInts[5] == 11 && mInts[7] == 12 && mInts[9] == 13);
+    assert(mFloats[1] == 30.f && mFloats[2] == 22.f);
+
+    int32_t pdInts[kGesturePanDriveInts]{};
+    float pdFloats[kGesturePanDriveFloats]{};
+    const int32_t bits = evalGesturePanDrivePacked(*s, 0.f, 10.f, 60.f, 45.f, 0.f, 5.f, 0, pdInts, pdFloats);
+    assert((bits & (kGesturePanBitTx | kGesturePanBitTy | kGesturePanBitArmChanged)) ==
+           (kGesturePanBitTx | kGesturePanBitTy | kGesturePanBitArmChanged));
+    assert(pdInts[0] == 11 && pdInts[1] == 12 && pdInts[2] == 1 && pdInts[3] == 13);
+    assert(pdFloats[0] > 0.f && std::fabs(pdFloats[1] - 50.f) < 1e-4f);
+  }
+
+  std::printf("PASS  rules:jni-pack-abi (List + Swipe + Gesture + UTF-8 key hash + Mutant M25 caught)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -513,5 +627,6 @@ int main() {
   testGestureArenaCore();
   testListAnchorCore();
   testSwipeRowCore();
+  testRulesJniPackAndMutantM25();
   return 0;
 }

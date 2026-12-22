@@ -9,7 +9,7 @@ import {
   type MotionValue,
 } from "./motion.ts";
 
-// Wire opcodes and flags must match GestureArenaRules.kt and SvelteGestureRules.swift.
+// Wire opcodes and flags must match C++20 `core/rules/GestureArenaCore.h` (shared by Android & iOS).
 export const GESTURE_PHASE_ACTIVE = 1;
 export const GESTURE_PHASE_UPDATE = 2;
 export const GESTURE_PHASE_END = 3;

@@ -76,9 +76,9 @@ kotlinc -nowarn "$eng/TextHitRules.kt" "$eng/TextTransform.kt" \
   "$here/kotlin/expo/modules/svelteengine/TextHitRulesCheck.kt" -include-runtime -d "$work/text-hit-check.jar"
 java -cp "$work/text-hit-check.jar" expo.modules.svelteengine.TextHitRulesCheckKt "$here/../main" "$core"
 
-# StartupChrome, SheetVelocity, ViewportHold, EngineImage LRU, EngineSwipeRow,
-# EngineList, and EngineGestureHost DST suites.
-# (MotionGraphCore, KeyframeTrack, FLIP, ScrollSticky/Hide/Threshold run in C++20 `tests/dst/direct/run-core-cpp.sh`.)
+# StartupChrome, SheetVelocity, ViewportHold, and EngineImage LRU DST suites.
+# (MotionGraphCore, KeyframeTrack, FLIP, ScrollSticky/Hide/Threshold, SwipeRowCore,
+# ListAnchorCore, GestureArenaCore, and RulesJniPack run in C++20 `tests/dst/direct/run-core-cpp.sh`.)
 kotlinc -nowarn "$eng/StartupChromeRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/StartupChromeRulesCheck.kt" -include-runtime -d "$work/startup-chrome-check.jar"
 java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChromeRulesCheckKt "$eng"
@@ -94,15 +94,3 @@ java -cp "$work/viewport-hold-check.jar" expo.modules.svelteengine.ViewportHoldR
 kotlinc -nowarn "$eng/ImageCacheRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/ImageCacheRulesCheck.kt" -include-runtime -d "$work/image-cache-check.jar"
 java -cp "$work/image-cache-check.jar" expo.modules.svelteengine.ImageCacheRulesCheckKt "$eng"
-
-kotlinc -nowarn "$eng/SwipeRowRules.kt" \
-  "$here/kotlin/expo/modules/svelteengine/SwipeRowRulesCheck.kt" -include-runtime -d "$work/swipe-row-check.jar"
-java -cp "$work/swipe-row-check.jar" expo.modules.svelteengine.SwipeRowRulesCheckKt "$eng"
-
-kotlinc -nowarn "$eng/ListAnchorRules.kt" \
-  "$here/kotlin/expo/modules/svelteengine/ListAnchorRulesCheck.kt" -include-runtime -d "$work/list-anchor-check.jar"
-java -cp "$work/list-anchor-check.jar" expo.modules.svelteengine.ListAnchorRulesCheckKt "$eng"
-
-kotlinc -nowarn "$eng/GestureArenaRules.kt" \
-  "$here/kotlin/expo/modules/svelteengine/GestureArenaRulesCheck.kt" -include-runtime -d "$work/gesture-arena-check.jar"
-java -cp "$work/gesture-arena-check.jar" expo.modules.svelteengine.GestureArenaRulesCheckKt "$eng"

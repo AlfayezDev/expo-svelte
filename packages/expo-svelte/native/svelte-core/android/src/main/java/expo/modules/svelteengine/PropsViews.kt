@@ -96,7 +96,7 @@ class ViewProps {
   // List 87..88
   var listTotalCount = 0
   var listEstimatedItemPx = 96f
-  var listFlags = ListAnchorRules.FLAG_SHOWS_INDICATOR or ListAnchorRules.FLAG_SCROLL_ENABLED
+  var listFlags = ListAnchorCoreJni.FLAG_SHOWS_INDICATOR or ListAnchorCoreJni.FLAG_SCROLL_ENABLED
   var listPadStartPx = 0f
   var listPadEndPx = 0f
   var listOverscan = 6
@@ -107,7 +107,7 @@ class ViewProps {
   var listItemKey: String? = null
 
   // SwipeRow 89..90
-  var swipeMode = SwipeRowRules.MODE_TRAY
+  var swipeMode = SwipeRowCoreJni.MODE_TRAY
   var swipeEnabled = true
   var swipeLeftWidthPx = 0f
   var swipeRightWidthPx = 0f
@@ -158,10 +158,10 @@ class ViewProps {
     hasTint = false; tint = 0; headers = null
     imageCacheKey = null; imageRecyclingKey = null; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
     listTotalCount = 0; listEstimatedItemPx = 96f
-    listFlags = ListAnchorRules.FLAG_SHOWS_INDICATOR or ListAnchorRules.FLAG_SCROLL_ENABLED
+    listFlags = ListAnchorCoreJni.FLAG_SHOWS_INDICATOR or ListAnchorCoreJni.FLAG_SCROLL_ENABLED
     listPadStartPx = 0f; listPadEndPx = 0f; listOverscan = 6; listInitialIndex = -1
     hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = null
-    swipeMode = SwipeRowRules.MODE_TRAY; swipeEnabled = true
+    swipeMode = SwipeRowCoreJni.MODE_TRAY; swipeEnabled = true
     swipeLeftWidthPx = 0f; swipeRightWidthPx = 0f; swipeArmPx = 0f; swipeHysteresisPx = 12f
     swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
     swipeReduceMotion = false; swipeResetKey = null; swipeRole = 0

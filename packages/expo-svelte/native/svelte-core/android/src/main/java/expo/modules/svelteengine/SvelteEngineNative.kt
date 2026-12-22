@@ -64,7 +64,7 @@ class SvelteEngineNative(mountingManager: MountingManager) {
     rtl: Boolean,
   )
 
-  /** Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`). */
+  /** Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowCoreJni.EVENT_*`). */
   external fun dispatchSwipeEvent(tag: Int, eventCode: Int, side: Int)
 
   /** Coalesced Direct `EngineList` requested-window & viewport update. */

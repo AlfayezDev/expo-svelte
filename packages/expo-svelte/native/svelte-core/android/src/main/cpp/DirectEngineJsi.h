@@ -59,7 +59,7 @@ void dispatchDirectScroll(
     float velocityX,
     float velocityY);
 
-// Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`).
+// Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowCore.h`).
 void dispatchDirectSwipeEvent(int32_t tag, int32_t eventCode, int32_t side);
 
 // Coalesced Direct `EngineList` requested-window & viewport metrics update.

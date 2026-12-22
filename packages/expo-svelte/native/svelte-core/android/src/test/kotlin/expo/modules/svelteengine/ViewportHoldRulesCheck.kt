@@ -204,7 +204,8 @@ private fun wiringChecks(dir: String) {
   check("SvelteEngineModule exposes setViewportHold and clearViewportHold", mod.contains("Function(\"setViewportHold\")") && mod.contains("Function(\"clearViewportHold\")"))
   // Zero-JSON Direct Engine event pipeline pins: no folly/json or toJson in DirectEngineJsi, and surfaceConfig routes via JNI.
   val jsiCpp = File("$dir/../../../../cpp/DirectEngineJsi.cpp").readText()
-  check("DirectEngineJsi has zero folly/json.h or folly::toJson on Direct event path", !jsiCpp.contains("folly/json.h") && !jsiCpp.contains("folly::toJson") && jsiCpp.contains("drainEvents"))
+  val jsiHostH = File("$dir/../../../../../../../core/DirectEngineJsiHost.h").readText()
+  check("DirectEngineJsi has zero folly/json.h or folly::toJson on Direct event path", !jsiCpp.contains("folly/json.h") && !jsiCpp.contains("folly::toJson") && !jsiHostH.contains("folly/json.h") && !jsiHostH.contains("folly::toJson") && jsiHostH.contains("drainEvents"))
   check("MountingManager routes surfaceConfig via dispatchSurfaceConfig with zero JSON formatting", !mm.contains("\\\"widthDp\\\"") && mm.contains("dispatchSurfaceConfig(") && mm.contains("fun onDirectWake()"))
   check("SvelteEngineModule wires single coalesced directWake event", mod.contains("\"directWake\"") && mod.contains("manager.onDirectWake"))
 }

@@ -253,8 +253,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       appContext.unregisterComponentCallbacks(componentCallbacks)
     } catch (_: Throwable) {}
     handler.removeCallbacksAndMessages(null)
+    for (slot in 0 until directViews.size) {
+      (directViews[slot] as? EngineList)?.destroy()
+      directViews[slot] = null
+      directTags[slot] = 0
+    }
+    directCount = 0
     motion.destroy()
-    gestureHost.clear()
+    gestureHost.destroy()
     foreign?.uninstall()
     disableGestures()
     pool.clear()
@@ -534,7 +540,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               viewsDeleted++
               // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
               if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
-              if (view is EngineList) dirtyLists.remove(view)
+              if (view is EngineList) {
+                dirtyLists.remove(view)
+                view.destroy()
+              }
               val held = pool.release(view)
               if (DirectHandle.isDirectTag(tag)) {
                 val slot = DirectHandle.slotOf(tag)

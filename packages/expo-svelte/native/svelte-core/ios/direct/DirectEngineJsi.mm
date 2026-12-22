@@ -17,6 +17,7 @@
 #import "IosHostMeasurer.h"
 #import "SvelteDirectBridge.h"
 
+#include "DirectEngineJsiHost.h"
 #include "DirectJsiPayloads.h"
 
 #include <algorithm>
@@ -33,13 +34,6 @@
 namespace expo::sveltecore::ios {
 
 namespace {
-
-namespace jsi = facebook::jsi;
-using expo::sveltecore::jsi_bridge::buildDirectPayloadJsi;
-using expo::sveltecore::jsi_bridge::eventNameForKind;
-using expo::sveltecore::jsi_bridge::readStringArray;
-using expo::sveltecore::jsi_bridge::readWordArray;
-using expo::sveltecore::jsi_bridge::tryBorrowInt32Slice;
 
 struct DirectEngineCallbacks {
   SvelteDirectTransactionHandler onTransaction = nil;
@@ -86,280 +80,90 @@ void emitDirectWake(const std::shared_ptr<DirectEngineState> &st) noexcept {
   }
 }
 
-class IosDirectEngineHostObject final : public jsi::HostObject {
- public:
-  IosDirectEngineHostObject(std::shared_ptr<DirectEngineState> state, uint64_t boundEpoch)
-      : state_(std::move(state)), boundEpoch_(boundEpoch) {}
+struct IosDirectSink {
+  using PreparedToken = NSArray<id> *;
 
-  jsi::Value get(jsi::Runtime &rt, const jsi::PropNameID &name) override {
-    const std::string prop = name.utf8(rt);
+  std::shared_ptr<DirectEngineState> state;
+  uint64_t boundEpoch = 0u;
 
-    if (prop == "loadStyleAtomPool") {
-      return jsi::Function::createFromHostFunction(
-          rt, name, 5,
-          [st = state_, ep = boundEpoch_](
-              jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (st->epoch.load(std::memory_order_acquire) != ep) {
-              return jsi::Value(static_cast<int>(CoreStatus::SurfaceNotFound));
-            }
-            if (count < 5) return jsi::Value(static_cast<int>(CoreStatus::TruncatedCommand));
-            try {
-              std::vector<int32_t> ops;
-              std::vector<uint32_t> offsets, lengths, metas;
-              std::vector<std::string> strings;
-              if (!readWordArray(runtime, args[0], ops) ||
-                  !readWordArray(runtime, args[1], offsets) ||
-                  !readWordArray(runtime, args[2], lengths) ||
-                  !readWordArray(runtime, args[3], metas) ||
-                  !readStringArray(runtime, args[4], strings)) {
-                return jsi::Value(static_cast<int>(CoreStatus::TruncatedCommand));
-              }
-              if (offsets.size() != lengths.size() || offsets.size() != metas.size()) {
-                return jsi::Value(static_cast<int>(CoreStatus::TruncatedCommand));
-              }
-              CoreStatus status;
-              {
-                std::lock_guard<std::mutex> lock(st->coreMutex);
-                status = st->core.atomPool().load(
-                    ops.data(), static_cast<uint32_t>(ops.size()),
-                    offsets.data(), lengths.data(), metas.data(),
-                    static_cast<uint32_t>(offsets.size()),
-                    strings.data(), static_cast<uint32_t>(strings.size()));
-              }
-              return jsi::Value(static_cast<int>(status));
-            } catch (const std::exception &) {
-              return jsi::Value(static_cast<int>(CoreStatus::LayoutException));
-            }
-          });
-    }
+  bool isEpochValid() const noexcept {
+    return state->epoch.load(std::memory_order_acquire) == boundEpoch;
+  }
+  DirectEngineCore &core() noexcept { return state->core; }
+  std::mutex &coreMutex() noexcept { return state->coreMutex; }
+  DirectEventRing &eventRing() noexcept { return state->eventRing; }
+  std::mutex &eventRingMutex() noexcept { return state->eventRingMutex; }
 
-    if (prop == "submitBatch") {
-      return jsi::Function::createFromHostFunction(
-          rt, name, 2,
-          [this](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            auto makeErr = [&](CoreStatus code) {
-              auto obj = jsi::Object(runtime);
-              obj.setProperty(runtime, "status", static_cast<int>(code));
-              return obj;
-            };
-            if (state_->epoch.load(std::memory_order_acquire) != boundEpoch_) {
-              return makeErr(CoreStatus::SurfaceNotFound);
-            }
-            if (count < 2) return makeErr(CoreStatus::TruncatedCommand);
-            try {
-              const int32_t *cmdPtr = nullptr;
-              uint32_t cmdCount = 0u;
-              if (!tryBorrowInt32Slice(runtime, args[0], cmdPtr, cmdCount)) {
-                if (!readWordArray(runtime, args[0], scratchCmds_)) {
-                  return makeErr(CoreStatus::TruncatedCommand);
-                }
-                cmdPtr = scratchCmds_.data();
-                cmdCount = static_cast<uint32_t>(scratchCmds_.size());
-              }
-              if (!readStringArray(runtime, args[1], scratchStrings_)) {
-                return makeErr(CoreStatus::TruncatedCommand);
-              }
-
-              scratchOutBatch_.clear();
-              CoreStatus status;
-              size_t pendingReclaim = 0u;
-              NSArray<id> *prepared = nil;
-              {
-                std::lock_guard<std::mutex> lock(state_->coreMutex);
-                state_->measurer.beginBatch();
-                status = state_->core.execCommands(
-                    cmdPtr, cmdCount,
-                    scratchStrings_.data(), static_cast<uint32_t>(scratchStrings_.size()),
-                    &scratchOutBatch_);
-                pendingReclaim = state_->core.arena().pendingReclaimCount();
-                if (status == CoreStatus::Ok && !scratchOutBatch_.ops.empty()) {
-                  prepared = state_->measurer.takePreparedBatch(scratchOutBatch_.preparedObjects);
-                } else if (state_->measurer.hasPrepared()) {
-                  state_->measurer.clearPreparedBatch();
-                }
-              }
-
-              const auto cbs = snapshotCallbacks(state_);
-              if (status == CoreStatus::Ok && !scratchOutBatch_.ops.empty() && cbs.onTransaction != nil) {
-                @autoreleasepool {
-                  NSMutableArray<NSString *> *nsStrings =
-                      [NSMutableArray arrayWithCapacity:scratchOutBatch_.strings.size()];
-                  for (const auto &s : scratchOutBatch_.strings) {
-                    NSString *ns = [[NSString alloc] initWithBytes:s.data()
-                                                            length:s.size()
-                                                          encoding:NSUTF8StringEncoding];
-                    [nsStrings addObject:(ns ?: @"")];
-                  }
-                  cbs.onTransaction(
-                      scratchOutBatch_.surfaceId,
-                      scratchOutBatch_.ops.data(),
-                      scratchOutBatch_.ops.size(),
-                      nsStrings,
-                      prepared ?: @[]);
-                }
-              }
-
-              // Drain UIKit-confirmed deleted/exited slots only when pending reclaims exist.
-              std::vector<uint16_t> reclaimed;
-              if (pendingReclaim > 0u && cbs.onDrainReclaimed != nil) {
-                std::vector<uint16_t> candidateReclaimed;
-                @autoreleasepool {
-                  NSArray<NSNumber *> *rawSlots = cbs.onDrainReclaimed();
-                  if (rawSlots.count > 0u) {
-                    candidateReclaimed.reserve(rawSlots.count);
-                    for (NSNumber *num in rawSlots) {
-                      const int32_t s = num.intValue;
-                      if (s >= 0 && s < static_cast<int32_t>(kMaxSlots)) {
-                        candidateReclaimed.push_back(static_cast<uint16_t>(s));
-                      }
-                    }
-                  }
-                }
-                if (!candidateReclaimed.empty()) {
-                  std::lock_guard<std::mutex> lock(state_->coreMutex);
-                  state_->core.reclaimSlotsFiltering(
-                      candidateReclaimed.data(),
-                      static_cast<uint32_t>(candidateReclaimed.size()),
-                      reclaimed);
-                }
-              }
-
-              auto result = jsi::Object(runtime);
-              result.setProperty(runtime, "status", static_cast<int>(status));
-              result.setProperty(runtime, "opCount", static_cast<int>(scratchOutBatch_.ops.size()));
-
-              if (!reclaimed.empty()) {
-                auto recArr = jsi::Array(runtime, reclaimed.size());
-                for (size_t i = 0; i < reclaimed.size(); ++i) {
-                  recArr.setValueAtIndex(runtime, i, static_cast<int>(reclaimed[i]));
-                }
-                result.setProperty(runtime, "reclaimedSlots", std::move(recArr));
-              }
-
-              if (!scratchOutBatch_.foreignFrames.empty()) {
-                auto ffArr = jsi::Array(runtime, scratchOutBatch_.foreignFrames.size());
-                for (size_t i = 0; i < scratchOutBatch_.foreignFrames.size(); ++i) {
-                  const auto &ff = scratchOutBatch_.foreignFrames[i];
-                  auto item = jsi::Object(runtime);
-                  item.setProperty(runtime, "slotTag", ff.slotTag);
-                  item.setProperty(runtime, "widthPx", ff.widthPx);
-                  item.setProperty(runtime, "heightPx", ff.heightPx);
-                  item.setProperty(runtime, "widthDp", static_cast<double>(ff.widthDp));
-                  item.setProperty(runtime, "heightDp", static_cast<double>(ff.heightDp));
-                  ffArr.setValueAtIndex(runtime, i, std::move(item));
-                }
-                result.setProperty(runtime, "foreignFrames", std::move(ffArr));
-              }
-
-              return result;
-            } catch (const std::exception &) {
-              std::lock_guard<std::mutex> lock(state_->coreMutex);
-              state_->measurer.clearPreparedBatch();
-              return makeErr(CoreStatus::LayoutException);
-            }
-          });
-    }
-
-    if (prop == "getBoundingClientRect" || prop == "getLayoutFrame") {
-      const bool frameOnly = (prop == "getLayoutFrame");
-      return jsi::Function::createFromHostFunction(
-          rt, name, 2,
-          [st = state_, ep = boundEpoch_, frameOnly](
-              jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (st->epoch.load(std::memory_order_acquire) != ep) return jsi::Value::null();
-            if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
-            try {
-              const int32_t tag = static_cast<int32_t>(args[0].asNumber());
-              LayoutRect r{};
-              bool ok = false;
-              {
-                std::lock_guard<std::mutex> lock(st->coreMutex);
-                if (frameOnly) {
-                  ok = st->core.getLayoutFrame(tag, r);
-                } else {
-                  const bool includeTransform = (count >= 2 && args[1].isBool()) ? args[1].getBool() : true;
-                  ok = st->core.getBoundingClientRect(tag, includeTransform, r);
-                }
-              }
-              if (!ok) return jsi::Value::null();
-              auto obj = jsi::Object(runtime);
-              obj.setProperty(runtime, "x", static_cast<double>(r.x));
-              obj.setProperty(runtime, "y", static_cast<double>(r.y));
-              obj.setProperty(runtime, "width", static_cast<double>(r.width));
-              obj.setProperty(runtime, "height", static_cast<double>(r.height));
-              return obj;
-            } catch (const std::exception &) {
-              return jsi::Value::null();
-            }
-          });
-    }
-
-    if (prop == "drainEvents") {
-      return jsi::Function::createFromHostFunction(
-          rt, name, 0,
-          [this](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-            if (state_->epoch.load(std::memory_order_acquire) != boundEpoch_) {
-              return jsi::Array(runtime, 0);
-            }
-            scratchDrainedEvents_.clear();
-            scratchDrainedStrings_.clear();
-            {
-              std::lock_guard<std::mutex> lock(state_->eventRingMutex);
-              state_->eventRing.drain(scratchDrainedEvents_, scratchDrainedStrings_);
-            }
-            const size_t n = scratchDrainedEvents_.size();
-            auto out = jsi::Array(runtime, n);
-            for (size_t i = 0; i < n; ++i) {
-              const auto &ev = scratchDrainedEvents_[i];
-              auto item = jsi::Object(runtime);
-              item.setProperty(runtime, "tag", ev.tag);
-              item.setProperty(runtime, "name", jsi::String::createFromAscii(runtime, eventNameForKind(ev.kind)));
-              item.setProperty(runtime, "payload", buildDirectPayloadJsi(runtime, ev, scratchDrainedStrings_));
-              out.setValueAtIndex(runtime, i, std::move(item));
-            }
-            return out;
-          });
-    }
-
-    if (prop == "motionBatch" || prop == "gestureBatch") {
-      const bool isMotion = (prop == "motionBatch");
-      return jsi::Function::createFromHostFunction(
-          rt, name, 2,
-          [st = state_, ep = boundEpoch_, isMotion](
-              jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (st->epoch.load(std::memory_order_acquire) != ep) return jsi::Value(false);
-            if (count < 2) return jsi::Value(false);
-            const auto cbs = snapshotCallbacks(st);
-            SvelteDirectBatchHandler handler = isMotion ? cbs.onMotionBatch : cbs.onGestureBatch;
-            if (handler == nil) return jsi::Value(false);
-            try {
-              std::vector<int32_t> ints;
-              std::vector<float> floats;
-              if (!readWordArray<int32_t>(runtime, args[0], ints) ||
-                  !readWordArray<float>(runtime, args[1], floats)) {
-                return jsi::Value(false);
-              }
-              if (ints.empty()) return jsi::Value(true);
-              handler(ints.data(), ints.size(), floats.data(), floats.size());
-              return jsi::Value(true);
-            } catch (const std::exception &) {
-              return jsi::Value(false);
-            }
-          });
-    }
-
-    return jsi::Value::undefined();
+  void beforeExecLocked() noexcept {
+    state->measurer.beginBatch();
   }
 
- private:
-  std::shared_ptr<DirectEngineState> state_;
-  uint64_t boundEpoch_ = 0u;
-  std::vector<int32_t> scratchCmds_;
-  std::vector<std::string> scratchStrings_;
-  OutBatch scratchOutBatch_;
-  std::vector<DirectEventRecord> scratchDrainedEvents_;
-  std::vector<std::string> scratchDrainedStrings_;
+  PreparedToken afterExecLocked(CoreStatus status, const OutBatch &batch) noexcept {
+    if (status == CoreStatus::Ok && !batch.ops.empty()) {
+      return state->measurer.takePreparedBatch(batch.preparedObjects);
+    }
+    if (state->measurer.hasPrepared()) {
+      state->measurer.clearPreparedBatch();
+    }
+    return nil;
+  }
+
+  void deliverBatch(CoreStatus status, const OutBatch &batch, PreparedToken &&prepared) {
+    const auto cbs = snapshotCallbacks(state);
+    if (status == CoreStatus::Ok && !batch.ops.empty() && cbs.onTransaction != nil) {
+      @autoreleasepool {
+        NSMutableArray<NSString *> *nsStrings =
+            [NSMutableArray arrayWithCapacity:batch.strings.size()];
+        for (const auto &s : batch.strings) {
+          NSString *ns = [[NSString alloc] initWithBytes:s.data()
+                                                  length:s.size()
+                                                encoding:NSUTF8StringEncoding];
+          [nsStrings addObject:(ns ?: @"")];
+        }
+        cbs.onTransaction(
+            batch.surfaceId,
+            batch.ops.data(),
+            batch.ops.size(),
+            nsStrings,
+            prepared ?: @[]);
+      }
+    }
+  }
+
+  void onBatchException() noexcept {
+    std::lock_guard<std::mutex> lock(state->coreMutex);
+    state->measurer.clearPreparedBatch();
+  }
+
+  void drainReclaimedSlots(std::vector<uint16_t> &outCandidates) {
+    const auto cbs = snapshotCallbacks(state);
+    if (cbs.onDrainReclaimed == nil) return;
+    @autoreleasepool {
+      NSArray<NSNumber *> *rawSlots = cbs.onDrainReclaimed();
+      if (rawSlots.count > 0u) {
+        outCandidates.reserve(rawSlots.count);
+        for (NSNumber *num in rawSlots) {
+          const int32_t s = num.intValue;
+          if (s >= 0 && s < static_cast<int32_t>(kMaxSlots)) {
+            outCandidates.push_back(static_cast<uint16_t>(s));
+          }
+        }
+      }
+    }
+  }
+
+  bool submitRulesBatch(bool isMotion, const std::vector<int32_t> &ints, const std::vector<float> &floats) {
+    const auto cbs = snapshotCallbacks(state);
+    SvelteDirectBatchHandler handler = isMotion ? cbs.onMotionBatch : cbs.onGestureBatch;
+    if (handler == nil) return false;
+    handler(ints.data(), ints.size(), floats.data(), floats.size());
+    return true;
+  }
+
+  void logError(const char *, const char *) const noexcept {}
 };
+
+using IosDirectEngineHostObject = expo::sveltecore::jsi_bridge::DirectEngineJsiHostObject<IosDirectSink>;
 
 inline double steadyNowMs() noexcept {
   return std::chrono::duration<double, std::milli>(
@@ -418,7 +222,8 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
   }
   try {
     auto *rt = reinterpret_cast<facebook::jsi::Runtime *>(rawRuntime);
-    auto hostObj = std::make_shared<expo::sveltecore::ios::IosDirectEngineHostObject>(st, nextEpoch);
+    auto hostObj = std::make_shared<expo::sveltecore::ios::IosDirectEngineHostObject>(
+        expo::sveltecore::ios::IosDirectSink{st, nextEpoch});
     rt->global().setProperty(
         *rt,
         "__svelteDirectEngine",
@@ -444,10 +249,6 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
   {
     std::lock_guard<std::mutex> lock(st->coreMutex);
     st->core.resetAll();
-    st->measurer.clearPreparedBatch();
-  }
-  {
-    std::lock_guard<std::mutex> lock(st->coreMutex);
     st->measurer.clearPreparedBatch();
   }
 }
