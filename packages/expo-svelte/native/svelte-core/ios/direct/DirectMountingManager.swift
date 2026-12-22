@@ -73,7 +73,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
   // Thread-safe reclaimed slot queue drained on JS thread by `DirectEngineJsi.mm`.
   private let reclaimLock = NSLock()
   private var reclaimedSlots: [Int32] = []
-  private var heldSlots: [Int32: DirectNodeView] = [:]
+  private var heldViews: [DirectNodeView] = []
 
   // Reusable per-op prop decoder scratch (0 allocations on steady-state batches)
   private let scratch = DirectPropSet()
@@ -138,7 +138,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     reclaimLock.unlock()
     return [
       "liveViews": directCount,
-      "heldExiting": heldSlots.count,
+      "heldExiting": heldViews.count,
       "pendingReclaim": pendingReclaim,
     ]
   }
@@ -229,7 +229,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         }
       }
       self.directCount = 0
-      self.heldSlots.removeAll()
+      self.heldViews.removeAll()
       self.dirtyStacks.removeAll()
       self.dirtyTabs.removeAll()
       self.dirtyLists.removeAll()
@@ -654,14 +654,21 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     // Hard Invariant (Mutant #16): hide EXITING view immediately from VoiceOver!
     v.accessibilityElementsHidden = true
 
-    // Hard Invariant (Mutant #13): pin presenting/dismissing modal in `heldSlots` until UIKit dismiss completes!
+    // Hard Invariant (Mutant #13): pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes!
     if let modal = v as? DirectModalView, modal.needsExitPinning {
-      heldSlots[slot] = modal
+      modal.directState.exitingSlot = slot
+      heldViews.append(modal)
       modal.beginDeleteDismissal { [weak self] in
         guard let self else { return }
-        self.heldSlots.removeValue(forKey: slot)
+        if let idx = self.heldViews.firstIndex(where: { $0 === modal }) {
+          self.heldViews.remove(at: idx)
+        }
+        let heldSlot = modal.directState.exitingSlot
+        modal.directState.exitingSlot = -1
         modal.removeFromSuperview()
-        self.enqueueReclaim(slot: slot)
+        if heldSlot >= 0 {
+          self.enqueueReclaim(slot: heldSlot)
+        }
       }
       return
     }

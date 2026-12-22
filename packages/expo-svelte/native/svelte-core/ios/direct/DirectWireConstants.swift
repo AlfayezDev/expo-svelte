@@ -74,6 +74,8 @@ public final class DirectNodeState {
   public var tag: Int32 = 0
   public var kind: DirectKind = .view
   public var exiting: Bool = false
+  /// Non-negative Direct slot index pinned while a modal/screen exit animation completes before slot reclaim.
+  public var exitingSlot: Int32 = -1
 
   // Committed layout in points (`DirectEngineCore(emitPixels=false)`)
   public var x: CGFloat = 0

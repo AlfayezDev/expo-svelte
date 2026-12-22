@@ -132,7 +132,7 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 	// (`LabSwitches.allowed`), and each of those functions starts with the check. The functions are found by scanning the module, so a new one cannot be missed: every
 	// function either starts with `requireLab(<its own name>)` or is one of the product's, named here.
 	const productFunctions = [
-		"install", "enableGestures", "reanimatedLoaded", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
+		"install", "enableGestures", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
 		// counters and microbenchmarks: they read and write no content of the app's
 		"foreignStats", "collectJava", "stats",
 		// a hint with no content: a commit attached many animated nodes, the engine puts its threads on the big cores for a moment (and does nothing outside the foreground)
@@ -147,8 +147,8 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"scrollDrive", "setViewportHold", "clearViewportHold", "engineAnimate", "engineCancelAnim", "engineArmFlip",
 		// native startup chrome manifest persistence/dismissal, app locale, and frame-0 navigation mount boost
 		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "boostMount",
-		// Direct Engine hybrid foreign slot binding/teardown and UI-thread layout animation flags
-		"bindForeignSlot", "prepareForeignUnmount", "setDirectLayoutAnim",
+		// Direct Engine hybrid foreign slot binding/teardown
+		"bindForeignSlot", "prepareForeignUnmount",
 		// Native EngineImage cache & prefetch helpers
 		"prefetchImage", "clearImageMemoryCache", "clearImageDiskCache",
 	];

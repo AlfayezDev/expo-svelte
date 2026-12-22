@@ -28,6 +28,7 @@ import renderer, {
   InstantAnimation,
   NativeNode,
   setAnimationDriver,
+  setHostStateReader,
   setInvalidationSink,
   setRefSink,
   setTransitionSink,
@@ -626,6 +627,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     if (installedSinks) return;
     installedSinks = true;
     setInvalidationSink((node, reason) => host.onInvalidate(node, reason));
+    setHostStateReader((node) => host.readHostState(node));
     setTransitionSink(() => host.holdMounts());
     setUnlinkSink((node) => host.onUnlink(node));
     setAnimationDriver(animationDriver);

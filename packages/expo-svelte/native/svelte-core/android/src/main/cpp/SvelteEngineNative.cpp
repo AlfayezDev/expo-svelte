@@ -38,27 +38,6 @@ void SvelteEngineNative::installDirect(jlong jsContextPtr) {
   installDirectEngineJsi(*rt, mountingManager_);
 }
 
-void SvelteEngineNative::reanimatedLoaded() {
-  attachDirectReanimatedUiRuntime();
-}
-
-void SvelteEngineNative::dispatchDirectLayoutAnim(
-    jint tag,
-    jboolean isEntering,
-    jfloat curX,
-    jfloat curY,
-    jfloat curW,
-    jfloat curH,
-    jfloat targetX,
-    jfloat targetY,
-    jfloat targetW,
-    jfloat targetH,
-    jfloat winW,
-    jfloat winH) {
-  expo::svelteengine::dispatchDirectLayoutAnim(
-      tag, isEntering == JNI_TRUE, curX, curY, curW, curH, targetX, targetY, targetW, targetH, winW, winH);
-}
-
 void SvelteEngineNative::dispatchClick(jint tag) {
   if (!isDirectTag(tag)) return;
   expo::sveltecore::DirectEventRecord rec{};
@@ -189,7 +168,6 @@ void SvelteEngineNative::registerNatives() {
   registerHybrid({
       makeNativeMethod("initHybrid", SvelteEngineNative::initHybrid),
       makeNativeMethod("installDirect", SvelteEngineNative::installDirect),
-      makeNativeMethod("dispatchDirectLayoutAnim", SvelteEngineNative::dispatchDirectLayoutAnim),
       makeNativeMethod("dispatchTouch", SvelteEngineNative::dispatchTouch),
       makeNativeMethod("dispatchScroll", SvelteEngineNative::dispatchScroll),
       makeNativeMethod("dispatchSwipeEvent", SvelteEngineNative::dispatchSwipeEvent),
@@ -199,7 +177,6 @@ void SvelteEngineNative::registerNatives() {
       makeNativeMethod("dispatchGestureEvent", SvelteEngineNative::dispatchGestureEvent),
       makeNativeMethod("dispatchClick", SvelteEngineNative::dispatchClick),
       makeNativeMethod("dispatchSurfaceConfig", SvelteEngineNative::dispatchSurfaceConfig),
-      makeNativeMethod("reanimatedLoaded", SvelteEngineNative::reanimatedLoaded),
       makeNativeMethod("updateScrollState", SvelteEngineNative::updateScrollState),
   });
   registerViewEventNatives();

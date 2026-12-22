@@ -34,7 +34,6 @@ class SvelteEngineModule : Module() {
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
     OnDestroy {
-      setKeyboardSource(null)
       EngineInput.discardSpare()
       Capture.deleteTemporaryFiles()
       lifecycleListener?.let { listener -> lifecycleContext?.removeLifecycleEventListener(listener) }
@@ -99,7 +98,6 @@ class SvelteEngineModule : Module() {
       manager.animator.onFinish = { id, finished ->
         sendEvent("animFinish", mapOf("id" to id, "finished" to finished))
       }
-      setKeyboardSource(manager.keyboard)
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
@@ -134,10 +132,6 @@ class SvelteEngineModule : Module() {
       onMainBlocking(5000) { manager.enableGestures() }
         ?: throw IllegalStateException("SvelteEngine.enableGestures: the main thread did not answer within 5 s")
     }
-
-    // Called once by the Fabric host when it loads Reanimated lazily (SPEC.md, "Animation": delegate order). Its library
-    // is loaded now, so the typed animated path (SPEC.md, "Animated write path") can register with it.
-    Function("reanimatedLoaded") { native?.reanimatedLoaded() }
 
     // A commit attached many animated nodes at once: the engine puts the main thread and the RenderThread on the big cores for the
     // message Worklets takes to register them and the frames that draw them (`MountingManager.animatedBatch`). No effect on when or
@@ -319,13 +313,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Registers or clears Direct Engine entering/layout animation flags (bit 0 = entering, bit 1 = layout).
-    Function("setDirectLayoutAnim") { tag: Int, flags: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.setDirectLayoutAnim(tag, flags)
-      true
-    }
-
     // Releases a Direct foreign view back to its Fabric holder before `completeRoot` removes it.
     Function("prepareForeignUnmount") { slotTag: Int ->
       val foreign = mountingManager?.foreign ?: return@Function false
@@ -465,18 +452,6 @@ class SvelteEngineModule : Module() {
     val debuggable = context != null && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     if (context == null || !LabSwitches.allowed(context.packageName, debuggable))
       throw CodedException("ERR_LAB_ONLY", "SvelteEngine.$hook is a hook of the lab: the QA app (${LabSwitches.QA_PACKAGE}) and debuggable builds only", null)
-  }
-
-  private fun setKeyboardSource(drive: KeyboardDrive?) {
-    try {
-      val hook = Class.forName("com.swmansion.reanimated.SvelteEngineHook")
-      val subscribe: ((Function2<Int, Int, Unit>, Boolean, Boolean) -> Int)? = drive?.let { { listener, _, navigationBarTranslucent -> it.subscribe({ kind, px -> listener(kind, px) }, navigationBarTranslucent) } }
-      val unsubscribe: ((Int) -> Unit)? = drive?.let { { id -> it.unsubscribe(id) } }
-      hook.getMethod("setKeyboardSubscribe", Function3::class.java).invoke(null, subscribe)
-      hook.getMethod("setKeyboardUnsubscribe", Function1::class.java).invoke(null, unsubscribe)
-    } catch (e: ReflectiveOperationException) {
-      android.util.Log.i("SvelteEngine", "Reanimated keyboard source not available: ${e.javaClass.simpleName}")
-    }
   }
 
   private fun onMain(block: () -> Unit) {

@@ -97,20 +97,4 @@ void dispatchDirectGestureEvent(
     float scale,
     float absY);
 
-// Legacy Reanimated hook entrypoints retained as no-ops (Direct Engine uses C++20 MotionGraphCore).
-void attachDirectReanimatedUiRuntime() noexcept;
-void dispatchDirectLayoutAnim(
-    int32_t tag,
-    bool isEntering,
-    float curX,
-    float curY,
-    float curW,
-    float curH,
-    float targetX,
-    float targetY,
-    float targetW,
-    float targetH,
-    float winW,
-    float winH) noexcept;
-
 }  // namespace expo::svelteengine

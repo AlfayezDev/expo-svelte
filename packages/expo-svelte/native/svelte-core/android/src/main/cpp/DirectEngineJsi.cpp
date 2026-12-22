@@ -879,11 +879,6 @@ void installDirectEngineJsi(
   __android_log_print(ANDROID_LOG_INFO, kDirectTag, "DirectEngineCore JSI host object installed (TextLayouts + MountingManager wired)");
 }
 
-void attachDirectReanimatedUiRuntime() noexcept {}
-
-void dispatchDirectLayoutAnim(
-    int32_t, bool, float, float, float, float, float, float, float, float, float, float) noexcept {}
-
 void detachDirectEngineMountingManager(
     facebook::jni::alias_ref<JMountingManager::javaobject> expected) noexcept {
   bool detached = false;

@@ -363,6 +363,8 @@ class NodeState {
   var listItemIndex = -1
   var listItemKey: String? = null
   var swipeRole = 0
+  /** Non-negative Direct slot index held while an exiting screen/modal finishes animating before slot reclaim. */
+  var exitingSlot = -1
 
   val w get() = r - l
   val h get() = b - t
@@ -403,6 +405,7 @@ class NodeState {
     animatingMask = 0
     reanimated = null
     interactive = null
+    exitingSlot = -1
     bg = 0
     radii.fill(0f)
     border.fill(0f)

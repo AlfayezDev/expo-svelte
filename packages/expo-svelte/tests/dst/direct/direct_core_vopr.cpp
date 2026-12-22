@@ -17,11 +17,49 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 #include <thread>
 #include <unordered_set>
 #include <vector>
+
+// Thread-local heap allocation counter (`ScopedAllocGuard`) for proving steady-state zero-alloc
+// hot paths under ASan+UBSan+LSan (allocations still go through std::malloc so ASan checks them).
+namespace {
+thread_local uint64_t gThreadAllocCount = 0;
+thread_local uint64_t gThreadAllocBytes = 0;
+thread_local bool gThreadAllocTrack = false;
+
+struct ScopedAllocGuard {
+  uint64_t startCount;
+  uint64_t startBytes;
+  bool prevTrack;
+  ScopedAllocGuard()
+      : startCount(gThreadAllocCount), startBytes(gThreadAllocBytes), prevTrack(gThreadAllocTrack) {
+    gThreadAllocTrack = true;
+  }
+  ~ScopedAllocGuard() { gThreadAllocTrack = prevTrack; }
+  uint64_t count() const { return gThreadAllocCount - startCount; }
+  uint64_t bytes() const { return gThreadAllocBytes - startBytes; }
+};
+}  // namespace
+
+void *operator new(std::size_t sz) {
+  if (gThreadAllocTrack) {
+    ++gThreadAllocCount;
+    gThreadAllocBytes += sz;
+  }
+  void *p = std::malloc(sz == 0 ? 1 : sz);
+  if (!p) throw std::bad_alloc();
+  return p;
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void *operator new[](std::size_t sz) { return ::operator new(sz); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
 using namespace expo::sveltecore;
 
@@ -2248,6 +2286,101 @@ void testFableAuditCoreInvariants() {
   std::printf("PASS  direct:fable-audit-core (resetAll reload, destroySurface pendingDeletes, reclaimSlotsFiltering, ring string overflow, display/overflow snapshot, fontScale round-trip)\n");
 }
 
+// Phase 0 zero-allocation baseline & anti-theatre Mutant M19:
+// Measures steady-state prop + layout commit allocations on a reused OutBatch and verifies
+// ScopedAllocGuard catches a per-commit vector-copy regression (Mutant M19) deterministically.
+void testPhase0ZeroAllocHarnessAndMutant19() {
+  DirectEngineCore core;
+  assert(core.createSurface(70, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(70, kView);
+  auto box = core.createNode(70, kView);
+  assert(root.status == CoreStatus::Ok && box.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(70, root.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(root.handle.tag, &box.handle.tag, 1) == CoreStatus::Ok);
+
+  OutBatch reusedBatch;
+  reusedBatch.ops.reserve(256);
+  reusedBatch.strings.reserve(16);
+  reusedBatch.preparedObjects.reserve(16);
+
+  // Warmup commits so internal scratch vectors reach steady-state capacity.
+  for (int warm = 0; warm < 4; ++warm) {
+    const int32_t cmds[] = {
+        kCmdSetProp, box.handle.tag, kPropOpacity, fbits(0.5f + 0.1f * warm),
+        kCmdSetProp, box.handle.tag, kPropBackgroundColor, static_cast<int32_t>(0xFF112200u + warm),
+        kCmdSetProp, box.handle.tag, kStyleWidth, kUnitPoint, fbits(100.f + warm),
+    };
+    assert(core.execCommands(cmds, 13, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(70, static_cast<uint64_t>(warm + 1), reusedBatch) == CoreStatus::Ok);
+  }
+
+  // Steady-state 1,000 paint-prop commits on reused OutBatch MUST allocate strictly 0 bytes in DirectEngineCore.
+  uint64_t steadyPaintAllocs = 0;
+  {
+    ScopedAllocGuard guard;
+    for (int iter = 0; iter < 1000; ++iter) {
+      const float alpha = 0.25f + static_cast<float>(iter % 50) * 0.01f;
+      const int32_t bg = static_cast<int32_t>(0xFF102000u + (iter & 0xFF));
+      const int32_t cmds[] = {
+          kCmdSetProp, box.handle.tag, kPropOpacity, fbits(alpha),
+          kCmdSetProp, box.handle.tag, kPropBackgroundColor, bg,
+      };
+      assert(core.execCommands(cmds, 8, nullptr, 0) == CoreStatus::Ok);
+      assert(core.commit(70, static_cast<uint64_t>(iter + 10), reusedBatch) == CoreStatus::Ok);
+    }
+    steadyPaintAllocs = guard.count();
+  }
+  assert(steadyPaintAllocs == 0u);
+
+  // Measure steady-state recycled create/delete/reclaim allocations (Phase 1 target: drop measureCtx/string allocs -> 0).
+  uint64_t steadyChurnAllocs = 0;
+  {
+    // Warm up 1 recycled slot first so NodeArena & ygNodePool are populated.
+    auto tmp = core.createNode(70, kView);
+    assert(tmp.status == CoreStatus::Ok);
+    const int32_t kids2[2] = {box.handle.tag, tmp.handle.tag};
+    assert(core.setChildren(root.handle.tag, kids2, 2) == CoreStatus::Ok);
+    assert(core.commit(70, 2000, reusedBatch) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &box.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.deleteNode(tmp.handle.tag, tmp.handle.gen) == CoreStatus::Ok);
+    assert(core.commit(70, 2001, reusedBatch) == CoreStatus::Ok);
+    const uint16_t s = tmp.handle.slot;
+    assert(core.reclaimSlots(&s, 1) == CoreStatus::Ok);
+
+    ScopedAllocGuard guard;
+    for (int iter = 0; iter < 50; ++iter) {
+      auto n = core.createNode(70, kView);
+      assert(n.status == CoreStatus::Ok);
+      const int32_t kidsIter[2] = {box.handle.tag, n.handle.tag};
+      assert(core.setChildren(root.handle.tag, kidsIter, 2) == CoreStatus::Ok);
+      assert(core.commit(70, static_cast<uint64_t>(2100 + iter * 2), reusedBatch) == CoreStatus::Ok);
+      assert(core.setChildren(root.handle.tag, &box.handle.tag, 1) == CoreStatus::Ok);
+      assert(core.deleteNode(n.handle.tag, n.handle.gen) == CoreStatus::Ok);
+      assert(core.commit(70, static_cast<uint64_t>(2101 + iter * 2), reusedBatch) == CoreStatus::Ok);
+      const uint16_t slot = n.handle.slot;
+      assert(core.reclaimSlots(&slot, 1) == CoreStatus::Ok);
+    }
+    steadyChurnAllocs = guard.count();
+  }
+
+  // Anti-theatre Mutant M19: simulating a per-commit `std::vector<int32_t>` copy must trip ScopedAllocGuard.
+  uint64_t mutantAllocs = 0;
+  {
+    ScopedAllocGuard guard;
+    std::vector<int32_t> leakedCopy(reusedBatch.ops.begin(), reusedBatch.ops.end());
+    volatile size_t sink = leakedCopy.size();
+    (void)sink;
+    mutantAllocs = guard.count();
+  }
+  assert(mutantAllocs > 0u);
+
+  assert(core.destroySurface(70) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0u);
+  std::printf("PASS  direct:zero-alloc-steady-state (1000 paint commits = 0 allocs, 50 create/del churn = %llu allocs, Mutant M19 caught: %llu allocs)\n",
+              static_cast<unsigned long long>(steadyChurnAllocs),
+              static_cast<unsigned long long>(mutantAllocs));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2270,6 +2403,7 @@ int main(int argc, char **argv) {
   testPhase0ACoreHardening();
   testScrollViewFlexGrowCenteringAndOverflow();
   testFableAuditCoreInvariants();
+  testPhase0ZeroAllocHarnessAndMutant19();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

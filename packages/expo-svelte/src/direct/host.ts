@@ -7,7 +7,7 @@
 
 import { navLayoutStyle, normalizeNavSpec } from "../nav-spec.ts";
 import { mergeHostProps, peekMergedHostProps } from "../native-props.ts";
-import { resolveSourceObject, type Invalidation, type NativeNode } from "../renderer.ts";
+import { resolveSourceObject, setHostStateReader, type Invalidation, type NativeNode } from "../renderer.ts";
 import {
   detectFirstStrongDir,
   normalizeHtmlDir,
@@ -149,6 +149,9 @@ interface NodeRecord {
   // Last observed layout rects for `ResizeObserver` and `onLayout`.
   lastRect: DirectRect | null;
   lastLayoutRect: DirectRect | null;
+  // Last merged attrs & HTML flex flag for zero-alloc lazy `NativeNode.hostState` inspection.
+  lastAttrs: Readonly<Record<string, unknown>> | null;
+  isHtmlFlex: boolean | undefined;
 }
 
 interface SurfaceRecord {
@@ -214,6 +217,12 @@ const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
 };
 
 const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
+const EMPTY_STYLE: StyleObject = Object.freeze({});
+const FRAGMENT_ROOT_STYLE: StyleObject = Object.freeze({ flex: 1, width: "100%", height: "100%" });
+const SCROLL_DEFAULT_VERT_STYLE: StyleObject = Object.freeze({ flexGrow: 1, flexShrink: 1 });
+const SCROLL_DEFAULT_HORIZ_STYLE: StyleObject = Object.freeze({ flexGrow: 1, flexShrink: 1, flexDirection: "row" });
+const PROGRESS_DEFAULT_SM_STYLE: StyleObject = Object.freeze({ width: 20, height: 20 });
+const PROGRESS_DEFAULT_LG_STYLE: StyleObject = Object.freeze({ width: 36, height: 36 });
 const EMPTY_CLAMP: { clampLines?: number; clampMode?: string } = Object.freeze({});
 
 // Wire enum codes matching `TextLayouts.kt`, `PropsEncoderViews.cpp`, and `EngineImage.kt` bit-for-bit.
@@ -345,6 +354,30 @@ export class DirectHost {
 
   constructor(ctx: DirectHostContext) {
     this.ctx = ctx;
+    setHostStateReader((node) => this.readHostState(node));
+  }
+
+  /** Lazily constructs the QA/inspection `hostState` snapshot only when explicitly read (0 allocs on hot paths). */
+  readHostState(node: NativeNode): unknown {
+    const rec = this.nodeMap.get(node);
+    if (!rec || rec.lastAttrs === null) return null;
+    const style = rec.prevStyle ?? EMPTY_STYLE;
+    const inh = rec.lastDerivedInherited;
+    const builtStyle =
+      rec.kind === Kind.Text && inh !== null
+        ? {
+            ...style,
+            color: argbToCssHex(inh.color),
+            fontSize: inh.fontSizeDp,
+            fontWeight: String(inh.fontWeight),
+          }
+        : style;
+    return {
+      tag: rec.tag,
+      viewName: kindToHostViewName(rec.kind),
+      flex: rec.isHtmlFlex,
+      props: { ...rec.lastAttrs, style: builtStyle },
+    };
   }
 
   /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
@@ -1396,6 +1429,8 @@ export class DirectHost {
         handle: null,
         lastRect: null,
         lastLayoutRect: null,
+        lastAttrs: null,
+        isHtmlFlex: undefined,
       };
       this.nodeMap.set(node, rec);
       this.recordByTag.set(rec.tag, rec);
@@ -1483,27 +1518,48 @@ export class DirectHost {
       }
     }
     const atomStyle = atomId !== null ? this.atomPool.decodeAtom(atomId) : undefined;
-    let style: StyleObject;
-    if (isFragmentSurfaceRoot) {
-      style = { flex: 1, width: "100%", height: "100%" };
-    } else if (
+    const noExtraStyleSources =
       parentGrid === undefined &&
       navBox === null &&
       atomStyle === undefined &&
       !node.dom?.inline &&
       topPointerEvents === undefined &&
-      htmlContainerDir === undefined &&
+      htmlContainerDir === undefined;
+    let style: StyleObject;
+    if (isFragmentSurfaceRoot) {
+      style = FRAGMENT_ROOT_STYLE;
+    } else if (
+      noExtraStyleSources &&
+      (attrs.style === null || attrs.style === undefined) &&
+      !(rec.kind === Kind.Image && (attrs.width !== undefined || attrs.height !== undefined))
+    ) {
+      // Zero-allocation fast path for unstyled elements using module-level frozen default styles.
+      if (rec.kind === Kind.Scroll) {
+        style = attrs.horizontal === true ? SCROLL_DEFAULT_HORIZ_STYLE : SCROLL_DEFAULT_VERT_STYLE;
+      } else if (rec.kind === Kind.List) {
+        style = SCROLL_DEFAULT_VERT_STYLE;
+      } else if (rec.kind === Kind.Progress) {
+        style = attrs.size === "large" ? PROGRESS_DEFAULT_LG_STYLE : PROGRESS_DEFAULT_SM_STYLE;
+      } else {
+        style = EMPTY_STYLE;
+      }
+    } else if (
+      noExtraStyleSources &&
       attrs.style !== null &&
       attrs.style !== undefined &&
       typeof attrs.style === "object" &&
       !Array.isArray(attrs.style) &&
-      rec.kind !== Kind.Progress &&
-      rec.kind !== Kind.Input &&
-      rec.kind !== Kind.Scroll &&
-      rec.kind !== Kind.List &&
+      !(rec.kind === Kind.Progress && ((attrs.style as StyleObject).width === undefined || (attrs.style as StyleObject).height === undefined)) &&
+      !(rec.kind === Kind.Input && attrs.multiline !== true && (attrs.style as StyleObject).lineHeight !== undefined) &&
+      !(
+        (rec.kind === Kind.Scroll || rec.kind === Kind.List) &&
+        (((attrs.style as StyleObject).flex === undefined &&
+          ((attrs.style as StyleObject).flexGrow === undefined || (attrs.style as StyleObject).flexShrink === undefined)) ||
+          (rec.kind === Kind.Scroll && attrs.horizontal === true && (attrs.style as StyleObject).flexDirection === undefined))
+      ) &&
       !(rec.kind === Kind.Image && (attrs.width !== undefined || attrs.height !== undefined))
     ) {
-      // Zero-allocation fast path for plain single style objects (avoids 4-tuple array + shallow clone on every row!).
+      // Zero-allocation fast path for plain single style objects (including Scroll/List/Input/Progress when defaults are satisfied).
       style = attrs.style as StyleObject;
     } else {
       const domInline = node.dom?.inline ? parseDomInlineStyle(node.dom.inline) : null;
@@ -1658,28 +1714,10 @@ export class DirectHost {
     }
     const allowBareText = isHtmlElement || isFragmentSurfaceRoot || node.name === "native-text";
     const isHtmlBlock = rec.kind === Kind.View && allowBareText && !isFragmentSurfaceRoot && !isFlexContainer(style);
-    if (
-      !isFragmentSurfaceRoot &&
-      (node.hostState == null ||
-        propsWereDirty ||
-        !rec.committedOnCore ||
-        (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon)))
-    ) {
-      const builtStyle =
-        rec.kind === Kind.Text
-          ? {
-              ...style,
-              color: argbToCssHex(nextInherited.color),
-              fontSize: nextInherited.fontSizeDp,
-              fontWeight: String(nextInherited.fontWeight),
-            }
-          : style;
-      node.hostState = {
-        tag: rec.tag,
-        viewName: kindToHostViewName(rec.kind),
-        flex: isHtmlElement && rec.kind === Kind.View ? !isHtmlBlock : undefined,
-        props: { ...attrs, style: builtStyle },
-      };
+    if (!isFragmentSurfaceRoot) {
+      if (!rec.committedOnCore) node.hostState = null;
+      rec.lastAttrs = attrs;
+      rec.isHtmlFlex = isHtmlElement && rec.kind === Kind.View ? !isHtmlBlock : undefined;
     }
 
     // Handle ref callback or `{ current }` ref object (`earlyRef` invariant — reuse early handle without duplicate calls).
