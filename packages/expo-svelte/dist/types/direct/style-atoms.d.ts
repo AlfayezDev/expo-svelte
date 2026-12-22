@@ -51,4 +51,6 @@ export declare class DirectStyleAtomPool {
     /** Exports the binary upload payload for `DirectEngineTransport.loadStyleAtomPool(...)`. */
     toUploadPayload(): DirectAtomPoolPayload;
 }
-export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool, currentColorArgb?: number): void;
+/** True if `style` references CSS `currentColor` on any visual prop so theme/color inheritance triggers a refresh. */
+export declare function styleUsesCurrentColor(style: StyleObject): boolean;
+export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool, currentColorArgb?: number, currentColorChanged?: boolean): void;

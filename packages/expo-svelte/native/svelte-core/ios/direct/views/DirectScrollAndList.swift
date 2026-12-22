@@ -161,7 +161,8 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
       return
     }
     lastScrollEmitMs = nowMs
-    emitScrollEvent(kind: 0, velocity: panGestureRecognizer.velocity(in: self))
+    let vPtPerS = panGestureRecognizer.velocity(in: self)
+    emitScrollEvent(kind: 0, velocity: CGPoint(x: vPtPerS.x / 1000.0, y: vPtPerS.y / 1000.0))
   }
 
   public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -202,11 +203,18 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   }
 
   public func scrollViewWillBeginDecelerating(_ scrollView: UIScrollView) {
-    emitScrollEvent(kind: 3, velocity: panGestureRecognizer.velocity(in: self))
+    let vPtPerS = panGestureRecognizer.velocity(in: self)
+    emitScrollEvent(kind: 3, velocity: CGPoint(x: vPtPerS.x / 1000.0, y: vPtPerS.y / 1000.0))
   }
 
   public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
     emitScrollEvent(kind: 4, velocity: .zero)
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 
   internal func emitScrollEvent(kind: Int32, velocity: CGPoint) {
@@ -589,6 +597,27 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     applyVisuals()
   }
 
+  public override func willRemoveSubview(_ subview: UIView) {
+    super.willRemoveSubview(subview)
+    if let node = subview as? DirectNodeView {
+      let st = node.directState
+      if st.swipeOverridesTransform || st.swipeOverridesAlpha {
+        st.swipeOverridesTransform = false
+        st.swipeOverrideTransform = .identity
+        st.swipeOverridesAlpha = false
+        let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+        subview.alpha = CGFloat(max(0, min(1, effOpacity)))
+        DirectStyleApplier.applyEffectiveTransform(to: node)
+      }
+    }
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
+
   public func directDidUpdateLayout() {
     applyVisuals()
   }
@@ -778,12 +807,28 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
       let st = node.directState
       switch st.swipeRole {
       case 0: // content
-        let t = offsetPt == 0 ? .identity : CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
-        st.swipeOverridesTransform = true
-        st.swipeOverrideTransform = t
-        st.hasNonIdentityTransform = !t.isIdentity
-        sub.transform = t
+        if st.swipeOverridesAlpha {
+          st.swipeOverridesAlpha = false
+          let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+          sub.alpha = CGFloat(max(0, min(1, effOpacity)))
+        }
+        if offsetPt != 0 {
+          let t = CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
+          st.swipeOverridesTransform = true
+          st.swipeOverrideTransform = t
+          st.hasNonIdentityTransform = true
+          sub.transform = t
+        } else if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
       case 1: // leftTray
+        if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
         let a: CGFloat = (mode == 0 && offsetPt > 0.5)
           ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(offsetPt, trayWidth: leftWidthPt))
           : 0
@@ -791,6 +836,11 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
         st.swipeOverrideAlpha = a
         sub.alpha = a
       case 2: // rightTray
+        if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
         let a: CGFloat = (mode == 0 && offsetPt < -0.5)
           ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(-offsetPt, trayWidth: rightWidthPt))
           : 0
@@ -815,6 +865,11 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
           sub.alpha = a
           sub.transform = t
         } else {
+          if st.swipeOverridesTransform {
+            st.swipeOverridesTransform = false
+            st.swipeOverrideTransform = .identity
+            DirectStyleApplier.applyEffectiveTransform(to: node)
+          }
           st.swipeOverridesAlpha = true
           st.swipeOverrideAlpha = 0
           sub.alpha = 0

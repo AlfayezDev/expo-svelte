@@ -186,6 +186,9 @@ public final class DirectImageView: UIImageView, DirectNodeView {
   public let directState: DirectNodeState
 
   private var currentUri: String?
+  private var currentHeaders: [String]?
+  private var currentCacheKey: String?
+  private var currentCachePolicy: Int32 = 0
   private var currentRecyclingKey: String?
   private var currentTintArgb: Int32?
   private var currentTransitionMs: Int32 = 0
@@ -229,8 +232,16 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     }
 
     let nextUri = v.imageUri
-    if nextUri == currentUri { return }
+    if nextUri == currentUri &&
+       v.headers == currentHeaders &&
+       v.imageCacheKey == currentCacheKey &&
+       v.imageCachePolicy == currentCachePolicy {
+      return
+    }
     currentUri = nextUri
+    currentHeaders = v.headers
+    currentCacheKey = v.imageCacheKey
+    currentCachePolicy = v.imageCachePolicy
     loadGeneration &+= 1
     let gen = loadGeneration
 
@@ -298,6 +309,9 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     image = nil
     tintColor = nil
     currentUri = nil
+    currentHeaders = nil
+    currentCacheKey = nil
+    currentCachePolicy = 0
     currentRecyclingKey = nil
     currentTintArgb = nil
     currentTransitionMs = 0
@@ -305,6 +319,12 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     clipsToBounds = true
     contentMode = .scaleAspectFill
     isUserInteractionEnabled = false
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 
   private func contentModeFromCode(_ code: Int32) -> UIView.ContentMode {

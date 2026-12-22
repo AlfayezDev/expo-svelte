@@ -63,6 +63,8 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   private var lastContentSize: CGSize = .zero
   private var didAutoFocus = false
   private var selectTextOnFocus = false
+  private var baseTextColor: UIColor = .label
+  private var motionTextColorArgb: Int32? = nil
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .input)
@@ -120,7 +122,8 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       ? min(rawScale, v.maxFontScale)
       : rawScale
     let font = buildInputFont(sizePt: max(1, v.fontSize * effFontScale), weight: v.weight, italic: v.italic, family: v.family)
-    let textColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
+    baseTextColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
+    let textColor = motionTextColorArgb.map(uiColorFromArgb) ?? baseTextColor
     let placeholderColor = v.hasPlaceholderColor ? uiColorFromArgb(v.placeholderColor) : UIColor.placeholderText
     let alignment = nsAlignment(from: v.textAlign)
     let kbType = uiKeyboardType(from: v.keyboard)
@@ -183,6 +186,21 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       DispatchQueue.main.async { [weak self] in
         self?.focus()
       }
+    }
+  }
+
+  /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
+  public func setMotionTextColor(_ argb: Int32?) {
+    if motionTextColorArgb == argb { return }
+    motionTextColorArgb = argb
+    let eff = argb.map(uiColorFromArgb) ?? baseTextColor
+    textField?.textColor = eff
+    textView?.textColor = eff
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
     }
   }
 

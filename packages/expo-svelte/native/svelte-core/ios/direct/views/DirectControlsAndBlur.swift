@@ -45,6 +45,12 @@ public final class DirectSwitchView: UISwitch, DirectNodeView {
     guard !suppressingEvent else { return }
     SvelteDirectBridge.dispatchSwitchChange(forTag: directState.tag, value: isOn)
   }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
 }
 
 /// Direct Engine activity indicator (`Kind::kProgress`).
@@ -74,6 +80,12 @@ public final class DirectSpinnerView: UIActivityIndicatorView, DirectNodeView {
       if !isAnimating { startAnimating() }
     } else {
       if isAnimating { stopAnimating() }
+    }
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
     }
   }
 }
@@ -159,6 +171,12 @@ public final class DirectBlurView: UIView, DirectNodeView {
 
   public func directWillUnmount() {
     driver.detach()
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 }
 

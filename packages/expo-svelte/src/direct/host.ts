@@ -312,7 +312,7 @@ export class DirectHost {
     this.colorScheme = scheme;
     for (const surf of this.surfaces.values()) {
       for (const rec of surf.nodes) {
-        if (rec.usesDefaultInk) {
+        if (rec.usesDefaultInk || rec.usesCurrentColorStyle) {
           rec.propsDirty = true;
           if (rec.kind === Kind.Text) rec.textDirty = true;
           this.markAncestorsSubtreeDirty(rec.node);

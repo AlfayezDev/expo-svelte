@@ -326,6 +326,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         let created = makeView(tag: tag, kind: kind)
         putView(tag: tag, view: created)
         applyAllProps(to: created, kind: kind, props: scratch)
+        motionHost.onViewCreated(tag: tag)
 
       case .delete:
         guard i < n else { return }
@@ -505,11 +506,32 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       view.directState.listItemIndex = props.views.listItemIndex
       view.directState.listItemKey = props.views.listItemKey
       if let list = view.superview as? DirectListView { markDirtyList(list) }
+    } else if view.directState.hasListItem {
+      view.directState.hasListItem = false
+      view.directState.listRole = 0
+      view.directState.listItemIndex = -1
+      view.directState.listItemKey = nil
+      if let list = view.superview as? DirectListView { markDirtyList(list) }
     }
     if props.views.hasSwipeRole {
       let prevRole = view.directState.swipeRole
       view.directState.swipeRole = props.views.swipeRole
       if prevRole != props.views.swipeRole, let swipe = view.superview as? DirectSwipeRowView {
+        swipe.refreshSwipeChildVisuals()
+      }
+    } else if view.directState.swipeRole != 0 {
+      view.directState.swipeRole = 0
+      if view.directState.swipeOverridesAlpha || view.directState.swipeOverridesTransform {
+        view.directState.swipeOverridesAlpha = false
+        view.directState.swipeOverridesTransform = false
+        view.directState.swipeOverrideTransform = .identity
+        let effOpacity = (view.directState.motionMask & (1 << 1)) != 0
+          ? view.directState.motionOpacity
+          : view.directState.opacity
+        view.alpha = CGFloat(max(0, min(1, effOpacity)))
+        DirectStyleApplier.applyEffectiveTransform(to: view)
+      }
+      if let swipe = view.superview as? DirectSwipeRowView {
         swipe.refreshSwipeChildVisuals()
       }
     }

@@ -469,12 +469,40 @@ public enum DirectStyleApplier {
       layer.shadowPath = nil
     }
   }
+
+  /// Shared `pointerEvents` (`none`, `boxNone`, `boxOnly`) hit-test guard for non-`DirectView` nodes.
+  public static func hitTestNonContainer(
+    _ view: DirectNodeView,
+    point: CGPoint,
+    with event: UIEvent?,
+    superHit: () -> UIView?
+  ) -> UIView? {
+    guard !view.isHidden, view.alpha >= 0.01 else { return nil }
+    let pe = view.directState.effectivePointerEvents
+    if pe == .none { return nil }
+    if pe == .boxOnly {
+      return view.point(inside: point, with: event) ? view : nil
+    }
+    let hit = superHit()
+    if pe == .boxNone && hit === view { return nil }
+    return hit
+  }
 }
 
 /// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`).
 /// Enforces Mutant #16 invariants: leaf-only `isAccessibilityElement` (unless `accessible == 1`),
 /// `accessibilityElementsHidden = true` on `EXITING` views, and full ARIA role/state/value/actions.
 public enum DirectA11yApplier {
+  /// `facebook::react::Role` ordinals carried by Record 26 (matches `A11yRules.ARIA_ROLES` 1:1).
+  private static let ariaRoles: [String] = [
+    "alert", "alertdialog", "application", "article", "banner", "button", "cell", "checkbox", "columnheader", "combobox", "complementary",
+    "contentinfo", "definition", "dialog", "directory", "document", "feed", "figure", "form", "grid", "group", "heading", "img", "link",
+    "list", "listitem", "log", "main", "marquee", "math", "menu", "menubar", "menuitem", "meter", "navigation", "none", "note", "option",
+    "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup", "rowheader", "scrollbar", "searchbox", "separator",
+    "slider", "spinbutton", "status", "summary", "switch", "tab", "table", "tablist", "tabpanel", "term", "timer", "toolbar", "tooltip",
+    "tree", "treegrid", "treeitem",
+  ]
+
   public static func apply(to view: DirectNodeView, props p: DirectPropSet) {
     let st = view.directState
     if st.exiting {
@@ -500,14 +528,21 @@ public enum DirectA11yApplier {
       view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && view.directChildContainer.subviews.isEmpty)
     }
 
-    // Traits from string `accessibilityRole` + ARIA role ordinal + clickable bit + state bits
+    // Traits from Record 26 ARIA `role` (takes precedence, matching Android `A11yRules.resolveRole`)
+    // or legacy string `accessibilityRole` + clickable bit + state bits.
     var traits: UIAccessibilityTraits = []
-    if let roleStr = p.role?.lowercased() {
+    let resolvedRole: String? = {
+      let ord = Int(p.a11y.role)
+      if ord >= 0 && ord < ariaRoles.count { return ariaRoles[ord] }
+      return p.role?.lowercased()
+    }()
+    if let roleStr = resolvedRole {
       switch roleStr {
-      case "button", "togglebutton": traits.insert(.button)
+      case "button", "togglebutton", "checkbox", "radio", "switch", "menuitem", "combobox":
+        traits.insert(.button)
       case "link": traits.insert(.link)
       case "header", "heading": traits.insert(.header)
-      case "image", "imagebutton":
+      case "image", "img", "imagebutton":
         traits.insert(.image)
         if roleStr == "imagebutton" { traits.insert(.button) }
       case "search", "searchbox": traits.insert(.searchField)
@@ -515,7 +550,7 @@ public enum DirectA11yApplier {
       case "tab": traits.insert([.button, .tabBar])
       case "summary": traits.insert(.summaryElement)
       case "text": traits.insert(.staticText)
-      case "none": traits = []
+      case "none", "presentation": traits = []
       default: break
       }
     } else if (p.viewFlags & DirectViewFlags.clickable) != 0 && !isLeafKind {

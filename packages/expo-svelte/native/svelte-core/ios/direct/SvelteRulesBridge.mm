@@ -241,8 +241,8 @@
       _lastKbHeightPt,
       _lastKbProgress);
   if (handler == nil) return;
-  SvelteMotionScrollLink links[32]{};
-  const int32_t linkCnt = std::min<int32_t>(fx.addedScrollCount, 32);
+  SvelteMotionScrollLink links[expo::sveltecore::motion::kMaxScrollLinks]{};
+  const int32_t linkCnt = std::min<int32_t>(fx.addedScrollCount, expo::sveltecore::motion::kMaxScrollLinks);
   for (int32_t i = 0; i < linkCnt; ++i) {
     links[i].scrollTag = fx.addedScrollLinks[i].scrollTag;
     links[i].valueId = fx.addedScrollLinks[i].valueId;
@@ -318,6 +318,66 @@
   return _graph.onLayoutChanged(tag, oldL, oldT, oldW, oldH, newL, newT, newW, newH, curTx, curTy, curSx, curSy, 1.0f) ? YES : NO;
 }
 
+- (void)fillWritesForTag:(int32_t)tag {
+  _scratchWrites.clear();
+  for (int32_t bi = 0; bi < _graph.bindingCount; ++bi) {
+    const auto &b = _graph.bindings[bi];
+    if (!b.active || b.targetTag != tag) continue;
+    SvelteMotionPropWrite w{};
+    w.targetTag = tag;
+    w.propCode = b.propCode;
+    w.isColor = expo::sveltecore::motion::isColorProp(b.propCode) ? YES : NO;
+    if (w.isColor) {
+      w.colorArgb = _graph.evaluateBindingColor(b);
+    } else {
+      w.floatValue = _graph.evaluateBindingFloat(b);
+    }
+    _scratchWrites.push_back(w);
+  }
+  expo::sveltecore::motion::TrackSample ts{};
+  _graph.evaluateTagTracks(tag, ts);
+  if ((ts.writtenMask & expo::sveltecore::motion::kTrackOpacity) != 0) {
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropOpacity, NO, ts.opacity, 0});
+  }
+  if ((ts.writtenMask & expo::sveltecore::motion::kTrackTransform) != 0) {
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTx, NO, ts.txDp, 0});
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTy, NO, ts.tyDp, 0});
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSx, NO, ts.sx, 0});
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSy, NO, ts.sy, 0});
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropRot, NO, ts.rotDeg, 0});
+  }
+  if ((ts.writtenMask & expo::sveltecore::motion::kTrackBg) != 0) {
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBgColor, YES, 0.f, ts.bg});
+  }
+  if ((ts.writtenMask & expo::sveltecore::motion::kTrackRadius) != 0) {
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderRadius, NO, ts.radiusDp, 0});
+  }
+  if ((ts.writtenMask & expo::sveltecore::motion::kTrackBorderColor) != 0) {
+    _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderColor, YES, 0.f, ts.borderColor});
+  }
+}
+
+- (BOOL)hasTargetBindingsForTag:(int32_t)tag {
+  for (int32_t bi = 0; bi < _graph.bindingCount; ++bi) {
+    const auto &b = _graph.bindings[bi];
+    if (b.active && b.targetTag == tag) return YES;
+  }
+  for (int32_t ti = 0; ti < _graph.trackCount; ++ti) {
+    const auto &t = _graph.tracks[ti];
+    if (t.active && t.targetTag == tag) return YES;
+  }
+  return NO;
+}
+
+- (void)collectWritesForTag:(int32_t)tag
+                 usingBlock:(void (^)(const SvelteMotionPropWrite *writes, int32_t count))block {
+  if (block == nil) return;
+  [self fillWritesForTag:tag];
+  if (!_scratchWrites.empty()) {
+    block(_scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));
+  }
+}
+
 - (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block {
   const int32_t n = _graph.collectRestoredTags();
   if (block == nil) return;
@@ -334,42 +394,7 @@
   const int32_t nTags = _graph.collectDirtyTags();
   for (int32_t ti = 0; ti < nTags; ++ti) {
     const int32_t tag = _graph.dirtyTags[ti];
-    _scratchWrites.clear();
-    for (int32_t bi = 0; bi < _graph.bindingCount; ++bi) {
-      const auto &b = _graph.bindings[bi];
-      if (!b.active || b.targetTag != tag) continue;
-      SvelteMotionPropWrite w{};
-      w.targetTag = tag;
-      w.propCode = b.propCode;
-      w.isColor = expo::sveltecore::motion::isColorProp(b.propCode) ? YES : NO;
-      if (w.isColor) {
-        w.colorArgb = _graph.evaluateBindingColor(b);
-      } else {
-        w.floatValue = _graph.evaluateBindingFloat(b);
-      }
-      _scratchWrites.push_back(w);
-    }
-    expo::sveltecore::motion::TrackSample ts{};
-    _graph.evaluateTagTracks(tag, ts);
-    if ((ts.writtenMask & expo::sveltecore::motion::kTrackOpacity) != 0) {
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropOpacity, NO, ts.opacity, 0});
-    }
-    if ((ts.writtenMask & expo::sveltecore::motion::kTrackTransform) != 0) {
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTx, NO, ts.txDp, 0});
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropTy, NO, ts.tyDp, 0});
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSx, NO, ts.sx, 0});
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropSy, NO, ts.sy, 0});
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropRot, NO, ts.rotDeg, 0});
-    }
-    if ((ts.writtenMask & expo::sveltecore::motion::kTrackBg) != 0) {
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBgColor, YES, 0.f, ts.bg});
-    }
-    if ((ts.writtenMask & expo::sveltecore::motion::kTrackRadius) != 0) {
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderRadius, NO, ts.radiusDp, 0});
-    }
-    if ((ts.writtenMask & expo::sveltecore::motion::kTrackBorderColor) != 0) {
-      _scratchWrites.push_back({tag, expo::sveltecore::motion::kPropBorderColor, YES, 0.f, ts.borderColor});
-    }
+    [self fillWritesForTag:tag];
     if (!_scratchWrites.empty()) {
       block(tag, _scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));
     }

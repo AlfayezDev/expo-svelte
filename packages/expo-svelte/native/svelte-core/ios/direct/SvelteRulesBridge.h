@@ -229,6 +229,13 @@ SVELTE_DIRECT_EXPORT
                         curSx:(float)curSx
                         curSy:(float)curSy;
 
+/// Returns YES if `tag` currently has any active property binding or keyframe track.
+- (BOOL)hasTargetBindingsForTag:(int32_t)tag;
+
+/// Evaluates all current bindings and keyframe tracks for `tag` (used to replay pre-created animations on `onViewCreated`).
+- (void)collectWritesForTag:(int32_t)tag
+                 usingBlock:(void (^)(const SvelteMotionPropWrite *writes, int32_t count))block;
+
 /// Drains tags whose active keyframe tracks finished (`FILL_NONE`) or were cancelled and need base prop restore.
 - (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block;
 

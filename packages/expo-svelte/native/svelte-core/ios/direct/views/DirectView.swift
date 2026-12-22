@@ -34,7 +34,7 @@ private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestur
     super.touchesEnded(touches, with: event)
     guard let root = rootView, let hostView = view else { return }
     root.handleObservedTouchesEnded(touches, in: hostView)
-    if state == .possible { state = .failed }
+    if state == .possible && !root.hasActiveObservedTouches { state = .failed }
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -166,6 +166,10 @@ public final class DirectRootView: UIView {
   }
 
   // MARK: - Multi-Touch Dispatch to DirectEventRing (Observed Across Root, ScrollViews & Modals)
+
+  fileprivate var hasActiveObservedTouches: Bool {
+    !activeTouches.isEmpty
+  }
 
   fileprivate func handleObservedTouchesBegan(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {

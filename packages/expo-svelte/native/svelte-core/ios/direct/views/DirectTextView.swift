@@ -147,6 +147,12 @@ public final class DirectTextView: UIView, DirectNodeView {
     setNeedsDisplay()
   }
 
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
+
   public func prepareForDirectPoolReuse() {
     prepared = nil
     fallbackAttributed = nil

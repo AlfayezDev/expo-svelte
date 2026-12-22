@@ -60,8 +60,8 @@ public final class DirectMotionHost: NSObject {
     if keyboardChanged { ensureKeyboardObservers() }
     if needsEval {
       graph.evaluateGraph()
-      applyDirtyTargets()
     }
+    applyDirtyTargets()
     flushFinishes()
     ensureRunning()
   }
@@ -71,6 +71,7 @@ public final class DirectMotionHost: NSObject {
     guard graph.setValue(value, forNodeId: id) else { return false }
     graph.evaluateGraph()
     applyDirtyTargets()
+    flushFinishes()
     return true
   }
 
@@ -78,7 +79,25 @@ public final class DirectMotionHost: NSObject {
     graph.value(forNodeId: id)
   }
 
+  public func onViewCreated(tag: Int32) {
+    if let links = scrollLinks[tag], !links.isEmpty, let sv = lookupView(tag) as? DirectScrollView {
+      sv.onScrollDidChange = { [weak self] ox, oy in
+        self?.handleScrollChange(scrollTag: tag, ox: ox, oy: oy)
+      }
+      handleScrollChange(scrollTag: tag, ox: sv.bounds.origin.x, oy: sv.bounds.origin.y)
+    }
+    if graph.hasTargetBindings(forTag: tag), let view = lookupView(tag) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
+      graph.collectWrites(forTag: tag) { [weak self] writesPtr, count in
+        self?.applyWrites(tag: tag, view: view, writesPtr: writesPtr, count: count)
+      }
+    }
+  }
+
   public func onViewDeleted(tag: Int32) {
+    restoreViewOverrides(tag: tag)
     graph.releaseOwned(byTag: tag)
     scrollLinks.removeValue(forKey: tag)
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
@@ -139,112 +158,125 @@ public final class DirectMotionHost: NSObject {
 
     graph.drainDirtyTargets { [weak self] tag, writesPtr, count in
       guard let self, let view = self.lookupView(tag) else { return }
-      let st = view.directState
-      var touchedTransform = false
-      var touchedBox = false
-      var touchedLayout = false
+      self.applyWrites(tag: tag, view: view, writesPtr: writesPtr, count: count)
+    }
+  }
 
-      for i in 0..<Int(count) {
-        let w = writesPtr[i]
-        switch w.propCode {
-        case 1: // opacity
-          st.motionMask |= (1 << 1)
-          st.motionOpacity = w.floatValue
+  private func applyWrites(
+    tag: Int32,
+    view: DirectNodeView,
+    writesPtr: UnsafePointer<SvelteMotionPropWrite>,
+    count: Int32
+  ) {
+    let st = view.directState
+    var touchedTransform = false
+    var touchedBox = false
+    var touchedLayout = false
+
+    for i in 0..<Int(count) {
+      let w = writesPtr[i]
+      switch w.propCode {
+      case 1: // opacity
+        st.motionMask |= (1 << 1)
+        st.motionOpacity = w.floatValue
+        if !st.swipeOverridesAlpha {
           view.alpha = CGFloat(max(0, min(1, w.floatValue)))
-        case 2: // tx
-          st.motionMask |= (1 << 2)
-          st.motionTx = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 3: // ty
-          st.motionMask |= (1 << 3)
-          st.motionTy = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 4: // sx
-          st.motionMask |= (1 << 4)
-          st.motionSx = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 5: // sy
-          st.motionMask |= (1 << 5)
-          st.motionSy = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 6: // uniform scale
-          st.motionMask |= (1 << 4) | (1 << 5)
-          st.motionSx = CGFloat(w.floatValue)
-          st.motionSy = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 7: // rotDeg
-          st.motionMask |= (1 << 7)
-          st.motionRotDeg = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 8: // bgColor
-          st.motionHasBg = true
-          st.motionBgArgb = w.colorArgb
-          touchedBox = true
-        case 9: // borderColor
-          st.motionHasBorderColor = true
-          st.motionBorderColorArgb = w.colorArgb
-          touchedBox = true
-        case 10: // borderRadius
-          st.motionHasRadius = true
-          st.motionRadius = CGFloat(max(0, w.floatValue))
-          touchedBox = true
-        case 11: // zIndex
-          st.motionHasZIndex = true
-          st.motionZIndex = CGFloat(w.floatValue)
-          view.layer.zPosition = st.motionZIndex
-        case 12: // width
-          st.motionHasWidth = true
-          st.motionWidth = CGFloat(max(0, w.floatValue))
-          touchedLayout = true
-        case 13: // height
-          st.motionHasHeight = true
-          st.motionHeight = CGFloat(max(0, w.floatValue))
-          touchedLayout = true
-        case 14: // top
-          st.motionHasTop = true
-          st.motionTop = CGFloat(w.floatValue)
-          touchedLayout = true
-        case 15: // originX (pt)
-          st.motionHasOriginX = true
-          st.motionOriginX = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 16: // originY (pt)
-          st.motionHasOriginY = true
-          st.motionOriginY = CGFloat(w.floatValue)
-          touchedTransform = true
-        case 17: // left
-          st.motionHasLeft = true
-          st.motionLeft = CGFloat(w.floatValue)
-          touchedLayout = true
-        case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only — matches MotionGraph.kt & DirectPointerEvents!)
-          let code = max(0, min(3, Int32(w.floatValue.rounded())))
-          st.motionHasPointerEvents = true
-          st.motionPointerEvents = DirectPointerEvents(rawValue: code) ?? .auto
-        case 19: // textColor
-          st.motionHasTextColor = true
-          st.motionTextColorArgb = w.colorArgb
-          if let tv = view as? DirectTextView {
-            tv.setMotionTextColor(w.colorArgb)
-          }
-        default:
-          break
         }
+      case 2: // tx
+        st.motionMask |= (1 << 2)
+        st.motionTx = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 3: // ty
+        st.motionMask |= (1 << 3)
+        st.motionTy = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 4: // sx
+        st.motionMask |= (1 << 4)
+        st.motionSx = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 5: // sy
+        st.motionMask |= (1 << 5)
+        st.motionSy = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 6: // uniform scale
+        st.motionMask |= (1 << 4) | (1 << 5)
+        st.motionSx = CGFloat(w.floatValue)
+        st.motionSy = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 7: // rotDeg
+        st.motionMask |= (1 << 7)
+        st.motionRotDeg = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 8: // bgColor
+        st.motionHasBg = true
+        st.motionBgArgb = w.colorArgb
+        touchedBox = true
+      case 9: // borderColor
+        st.motionHasBorderColor = true
+        st.motionBorderColorArgb = w.colorArgb
+        touchedBox = true
+      case 10: // borderRadius
+        st.motionHasRadius = true
+        st.motionRadius = CGFloat(max(0, w.floatValue))
+        touchedBox = true
+      case 11: // zIndex
+        st.motionHasZIndex = true
+        st.motionZIndex = CGFloat(w.floatValue)
+        view.layer.zPosition = st.motionZIndex
+      case 12: // width
+        st.motionHasWidth = true
+        st.motionWidth = CGFloat(max(0, w.floatValue))
+        touchedLayout = true
+      case 13: // height
+        st.motionHasHeight = true
+        st.motionHeight = CGFloat(max(0, w.floatValue))
+        touchedLayout = true
+      case 14: // top
+        st.motionHasTop = true
+        st.motionTop = CGFloat(w.floatValue)
+        touchedLayout = true
+      case 15: // originX (pt)
+        st.motionHasOriginX = true
+        st.motionOriginX = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 16: // originY (pt)
+        st.motionHasOriginY = true
+        st.motionOriginY = CGFloat(w.floatValue)
+        touchedTransform = true
+      case 17: // left
+        st.motionHasLeft = true
+        st.motionLeft = CGFloat(w.floatValue)
+        touchedLayout = true
+      case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only — matches MotionGraph.kt & DirectPointerEvents!)
+        let code = max(0, min(3, Int32(w.floatValue.rounded())))
+        st.motionHasPointerEvents = true
+        st.motionPointerEvents = DirectPointerEvents(rawValue: code) ?? .auto
+      case 19: // textColor
+        st.motionHasTextColor = true
+        st.motionTextColorArgb = w.colorArgb
+        if let tv = view as? DirectTextView {
+          tv.setMotionTextColor(w.colorArgb)
+        } else if let iv = view as? DirectInputView {
+          iv.setMotionTextColor(w.colorArgb)
+        }
+      default:
+        break
       }
+    }
 
-      if touchedLayout {
-        DirectStyleApplier.applyEffectiveLayout(to: view)
-      }
-      if touchedTransform {
-        DirectStyleApplier.applyEffectiveTransform(to: view)
-        let tx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
-        let ty = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
-        let sx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
-        let sy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
-        SvelteDirectBridge.setAnimatedTransformForTag(tag, txPt: tx, tyPt: ty, scaleX: sx, scaleY: sy)
-      }
-      if touchedBox {
-        DirectStyleApplier.applyBoxVisuals(to: view)
-      }
+    if touchedLayout {
+      DirectStyleApplier.applyEffectiveLayout(to: view)
+    }
+    if touchedTransform {
+      DirectStyleApplier.applyEffectiveTransform(to: view)
+      let tx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
+      let ty = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
+      let sx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
+      let sy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
+      SvelteDirectBridge.setAnimatedTransformForTag(tag, txPt: tx, tyPt: ty, scaleX: sx, scaleY: sy)
+    }
+    if touchedBox {
+      DirectStyleApplier.applyBoxVisuals(to: view)
     }
   }
 
@@ -269,15 +301,21 @@ public final class DirectMotionHost: NSObject {
     st.motionHasTextColor = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    view.alpha = CGFloat(max(0, min(1, st.opacity)))
+    if !st.swipeOverridesAlpha {
+      view.alpha = CGFloat(max(0, min(1, st.opacity)))
+    }
     view.layer.zPosition = st.zIndex
     if hadLayout {
       DirectStyleApplier.applyEffectiveLayout(to: view)
     }
     DirectStyleApplier.applyEffectiveTransform(to: view)
     DirectStyleApplier.applyBoxVisuals(to: view)
-    if hadTextColor, let tv = view as? DirectTextView {
-      tv.setMotionTextColor(nil)
+    if hadTextColor {
+      if let tv = view as? DirectTextView {
+        tv.setMotionTextColor(nil)
+      } else if let iv = view as? DirectInputView {
+        iv.setMotionTextColor(nil)
+      }
     }
     CATransaction.commit()
   }
@@ -298,6 +336,7 @@ public final class DirectMotionHost: NSObject {
       sv.onScrollDidChange = { [weak self] ox, oy in
         self?.handleScrollChange(scrollTag: link.scrollTag, ox: ox, oy: oy)
       }
+      handleScrollChange(scrollTag: link.scrollTag, ox: sv.bounds.origin.x, oy: sv.bounds.origin.y)
     }
   }
 
@@ -346,6 +385,7 @@ public final class DirectMotionHost: NSObject {
     let progress: Float = heightPt > 1 ? 1.0 : 0.0
     graph.updateKeyboardHeight(heightPt, progress: progress)
     applyDirtyTargets()
+    flushFinishes()
   }
 
   public var hasFlipArms: Bool {
@@ -395,8 +435,10 @@ public final class DirectGestureHost {
   private struct ActivePan {
     let spec: SvelteGestureSpecSnapshot
     let startWinPt: CGPoint
-    let startTxVal: Float
-    let startTyVal: Float
+    var startTxVal: Float
+    var startTyVal: Float
+    var startDxPt: Float
+    var startDyPt: Float
     var lastWinPt: CGPoint
     var lastTs: CFTimeInterval
     var velX: Float
@@ -413,9 +455,33 @@ public final class DirectGestureHost {
     var failed: Bool
   }
 
+  private struct ActiveLongPress {
+    let spec: SvelteGestureSpecSnapshot
+    let downWinPt: CGPoint
+    var lastWinPt: CGPoint
+    var active: Bool
+    var failed: Bool
+  }
+
+  private struct ActivePinch {
+    let spec: SvelteGestureSpecSnapshot
+    var startSpanPt: CGFloat
+    var startScale: Float
+    var lastScale: Float
+    var lastFocalWinPt: CGPoint
+    var active: Bool
+    var failed: Bool
+  }
+
+  private var trackedTouches: [UITouch] = []
   private var activePans: [ActivePan] = []
   private var activeTaps: [ActiveTap] = []
+  private var activeLongPresses: [ActiveLongPress] = []
+  private var activePinches: [ActivePinch] = []
+  private var pendingLongPressWork: DispatchWorkItem?
+  private var pendingLongPressGestureId: Int32 = 0
   private var lastTapUp: [Int32: (ms: Int64, pt: CGPoint)] = [:]
+  private let longPressHaptic = UIImpactFeedbackGenerator(style: .medium)
 
   public init(motion: DirectMotionHost, lookupView: @escaping (Int32) -> DirectNodeView?) {
     self.motion = motion
@@ -440,70 +506,232 @@ public final class DirectGestureHost {
     _ = arena.detachTag(tag)
     activePans.removeAll { $0.spec.tag == tag }
     activeTaps.removeAll { $0.spec.tag == tag }
+    if activeLongPresses.contains(where: { $0.spec.tag == tag && $0.spec.gestureId == pendingLongPressGestureId }) {
+      cancelPendingLongPress()
+    }
+    activeLongPresses.removeAll { $0.spec.tag == tag }
+    activePinches.removeAll { $0.spec.tag == tag }
   }
 
   public var hasActivePan: Bool {
-    activePans.contains { $0.active && !$0.failed }
+    activePans.contains { $0.active && !$0.failed } ||
+    activeLongPresses.contains { $0.active && !$0.failed } ||
+    activePinches.contains { $0.active && !$0.failed }
   }
 
   public func clear() {
+    cancelPendingLongPress()
     arena.clear()
+    trackedTouches.removeAll()
     activePans.removeAll()
     activeTaps.removeAll()
+    activeLongPresses.removeAll()
+    activePinches.removeAll()
     lastTapUp.removeAll()
   }
 
-  public func handleTouchesBegan(_ touches: Set<UITouch>, in root: UIView) {
-    guard let touch = touches.first else { return }
-    let winPt = touch.location(in: nil)
-    let nowMs = Int64(CACurrentMediaTime() * 1000.0)
-    var cur: UIView? = root.hitTest(touch.location(in: root), with: nil)
-    var seenTags = Set<Int32>()
+  private func cancelPendingLongPress() {
+    pendingLongPressWork?.cancel()
+    pendingLongPressWork = nil
+    pendingLongPressGestureId = 0
+  }
 
-    while let view = cur {
-      if let node = view as? DirectNodeView {
-        let tag = node.directState.tag
-        if seenTags.insert(tag).inserted {
-          let localPt = touch.location(in: node)
-          let scrollAtTop = (node as? UIScrollView).map { $0.contentOffset.y <= 0.5 } ?? true
-          arena.forEachSpec(forTag: tag) { [weak self] spec in
-            guard let self else { return }
-            if spec.type == 1 { // Pan
-              if self.arena.canBeginPan(
-                forGestureId: spec.gestureId,
-                pointerCount: Int32(touches.count),
-                localXPt: Float(localPt.x),
-                viewWidthPt: Float(node.bounds.width),
-                scrollAtTop: scrollAtTop
-              ) {
-                self.activePans.append(ActivePan(
-                  spec: spec,
-                  startWinPt: winPt,
-                  startTxVal: spec.driveTxId > 0 ? self.motion.value(forNodeId: spec.driveTxId) : 0,
-                  startTyVal: spec.driveTyId > 0 ? self.motion.value(forNodeId: spec.driveTyId) : 0,
-                  lastWinPt: winPt,
-                  lastTs: touch.timestamp,
-                  velX: 0,
-                  velY: 0,
-                  active: false,
-                  failed: false,
-                  armed: 0
-                ))
+  private func scheduleLongPressIfPresent() {
+    cancelPendingLongPress()
+    guard let first = activeLongPresses.first(where: { !$0.failed && !$0.active }) else { return }
+    let gid = first.spec.gestureId
+    let delaySec = Double(max(50, first.spec.durationMs)) / 1000.0
+    pendingLongPressGestureId = gid
+    let work = DispatchWorkItem { [weak self] in
+      self?.fireLongPress(gestureId: gid)
+    }
+    pendingLongPressWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delaySec, execute: work)
+  }
+
+  private func fireLongPress(gestureId: Int32) {
+    guard pendingLongPressGestureId == gestureId else { return }
+    pendingLongPressWork = nil
+    pendingLongPressGestureId = 0
+    guard !hasActivePan else { return }
+    guard let idx = activeLongPresses.firstIndex(where: { $0.spec.gestureId == gestureId && !$0.failed && !$0.active }) else {
+      return
+    }
+    activeLongPresses[idx].active = true
+    let lp = activeLongPresses[idx]
+    for i in activePans.indices { activePans[i].failed = true }
+    for i in activeTaps.indices { activeTaps[i].failed = true }
+    longPressHaptic.impactOccurred()
+    emitGesture(
+      spec: lp.spec, phase: 1, stateFlags: 0,
+      tx: 0, ty: 0, vx: 0, vy: 0, winPt: lp.lastWinPt)
+  }
+
+  public func handleTouchesBegan(_ touches: Set<UITouch>, in root: UIView) {
+    let wasEmpty = trackedTouches.isEmpty
+    for t in touches {
+      if !trackedTouches.contains(where: { $0 === t }) {
+        trackedTouches.append(t)
+      }
+    }
+    guard let primary = trackedTouches.first else { return }
+
+    if wasEmpty {
+      cancelPendingLongPress()
+      activePans.removeAll()
+      activeTaps.removeAll()
+      activeLongPresses.removeAll()
+      activePinches.removeAll()
+
+      let winPt = primary.location(in: nil)
+      let nowMs = Int64(CACurrentMediaTime() * 1000.0)
+      var cur: UIView? = root.hitTest(primary.location(in: root), with: nil)
+      var seenTags = Set<Int32>()
+
+      while let view = cur {
+        if let node = view as? DirectNodeView {
+          let tag = node.directState.tag
+          if seenTags.insert(tag).inserted {
+            let localPt = primary.location(in: node)
+            let scrollAtTop = (node as? UIScrollView).map { $0.contentOffset.y <= 0.5 } ?? true
+            arena.forEachSpec(forTag: tag) { [weak self] spec in
+              guard let self else { return }
+              let isEnabled = (spec.flags & (1 << 0)) != 0
+              guard isEnabled else { return }
+              if spec.type == 1 { // Pan
+                if self.arena.canBeginPan(
+                  forGestureId: spec.gestureId,
+                  pointerCount: Int32(self.trackedTouches.count),
+                  localXPt: Float(localPt.x),
+                  viewWidthPt: Float(node.bounds.width),
+                  scrollAtTop: scrollAtTop
+                ) {
+                  self.activePans.append(ActivePan(
+                    spec: spec,
+                    startWinPt: winPt,
+                    startTxVal: spec.driveTxId > 0 ? self.motion.value(forNodeId: spec.driveTxId) : 0,
+                    startTyVal: spec.driveTyId > 0 ? self.motion.value(forNodeId: spec.driveTyId) : 0,
+                    startDxPt: 0,
+                    startDyPt: 0,
+                    lastWinPt: winPt,
+                    lastTs: primary.timestamp,
+                    velX: 0,
+                    velY: 0,
+                    active: false,
+                    failed: false,
+                    armed: 0
+                  ))
+                }
+              } else if spec.type == 2 { // Tap
+                self.activeTaps.append(ActiveTap(spec: spec, downWinPt: winPt, downMs: nowMs, failed: false))
+              } else if spec.type == 3 { // LongPress
+                self.activeLongPresses.append(ActiveLongPress(
+                  spec: spec, downWinPt: winPt, lastWinPt: winPt, active: false, failed: false))
+              } else if spec.type == 4 { // Pinch
+                self.activePinches.append(ActivePinch(
+                  spec: spec, startSpanPt: 0, startScale: 1, lastScale: 1,
+                  lastFocalWinPt: winPt, active: false, failed: false))
               }
-            } else if spec.type == 2 { // Tap
-              self.activeTaps.append(ActiveTap(spec: spec, downWinPt: winPt, downMs: nowMs, failed: false))
             }
           }
         }
+        cur = view.superview
       }
-      cur = view.superview
+      if trackedTouches.count == 1 {
+        scheduleLongPressIfPresent()
+      }
+    }
+
+    // Two-finger Pinch activation (either simultaneous 2-finger down or 2nd finger landing)
+    if trackedTouches.count >= 2 {
+      cancelPendingLongPress()
+      for i in activeLongPresses.indices where !activeLongPresses[i].active {
+        activeLongPresses[i].failed = true
+      }
+      if !activePinches.contains(where: { $0.active && !$0.failed }) {
+        let p0 = trackedTouches[0].location(in: nil)
+        let p1 = trackedTouches[1].location(in: nil)
+        let span = hypot(p0.x - p1.x, p0.y - p1.y)
+        if span > 1.0, let idx = activePinches.firstIndex(where: { !$0.failed }) {
+          let spec = activePinches[idx].spec
+          let scRaw = spec.pinchScaleId > 0 ? motion.value(forNodeId: spec.pinchScaleId) : 1.0
+          let startScale: Float = scRaw > 0.01 ? scRaw : 1.0
+          let focalWin = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+          activePinches[idx].active = true
+          activePinches[idx].startSpanPt = span
+          activePinches[idx].startScale = startScale
+          activePinches[idx].lastScale = startScale
+          activePinches[idx].lastFocalWinPt = focalWin
+          for pi in activePans.indices where !activePans[pi].active { activePans[pi].failed = true }
+          emitGesture(
+            spec: spec, phase: 1, stateFlags: 0,
+            tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: startScale)
+          return
+        }
+      }
+      // Fail single-pointer waiting pans when a 2nd finger lands.
+      for i in activePans.indices where !activePans[i].active && activePans[i].spec.maxPointers == 1 {
+        activePans[i].failed = true
+      }
     }
   }
 
   public func handleTouchesMoved(_ touches: Set<UITouch>, in root: UIView) {
-    guard let touch = touches.first else { return }
+    // Active Pinch takes priority over single-finger pans/long-press.
+    if let pIdx = activePinches.firstIndex(where: { $0.active && !$0.failed }) {
+      guard trackedTouches.count >= 2 else { return }
+      let p0 = trackedTouches[0].location(in: nil)
+      let p1 = trackedTouches[1].location(in: nil)
+      let span = hypot(p0.x - p1.x, p0.y - p1.y)
+      let spec = activePinches[pIdx].spec
+      let nextScale = SvelteGestureArenaBridge.clampPinchStartScale(
+        activePinches[pIdx].startScale,
+        spanRatio: Float(span / max(1.0, activePinches[pIdx].startSpanPt)),
+        minScale: spec.pinchMinScale,
+        maxScale: spec.pinchMaxScale
+      )
+      let focalWin = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+      activePinches[pIdx].lastScale = nextScale
+      activePinches[pIdx].lastFocalWinPt = focalWin
+
+      var localFocal = focalWin
+      if let view = lookupView(spec.tag) {
+        localFocal = view.convert(focalWin, from: nil)
+      }
+      if spec.pinchScaleId > 0 { _ = motion.setValue(nextScale, forNodeId: spec.pinchScaleId) }
+      if spec.pinchFocalXId > 0 { _ = motion.setValue(Float(localFocal.x), forNodeId: spec.pinchFocalXId) }
+      if spec.pinchFocalYId > 0 { _ = motion.setValue(Float(localFocal.y), forNodeId: spec.pinchFocalYId) }
+      if (spec.flags & (1 << 2)) != 0 {
+        emitGesture(
+          spec: spec, phase: 2, stateFlags: 0,
+          tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: nextScale)
+      }
+      return
+    }
+
+    guard let touch = trackedTouches.first ?? touches.first else { return }
     let winPt = touch.location(in: nil)
     let ts = touch.timestamp
+
+    // Update or fail pending/active LongPress.
+    for i in activeLongPresses.indices {
+      if activeLongPresses[i].failed { continue }
+      activeLongPresses[i].lastWinPt = winPt
+      let dx = Float(winPt.x - activeLongPresses[i].downWinPt.x)
+      let dy = Float(winPt.y - activeLongPresses[i].downWinPt.y)
+      if activeLongPresses[i].active {
+        let spec = activeLongPresses[i].spec
+        if (spec.flags & (1 << 2)) != 0 {
+          emitGesture(spec: spec, phase: 2, stateFlags: 0, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+        }
+        return
+      } else if hypot(dx, dy) > activeLongPresses[i].spec.maxDistDp {
+        activeLongPresses[i].failed = true
+        if pendingLongPressGestureId == activeLongPresses[i].spec.gestureId {
+          cancelPendingLongPress()
+        }
+      }
+    }
 
     for i in activePans.indices {
       if activePans[i].failed { continue }
@@ -523,7 +751,13 @@ public final class DirectGestureHost {
           continue
         }
         if decision == 1 {
+          cancelPendingLongPress()
+          for li in activeLongPresses.indices { activeLongPresses[li].failed = true }
           activePans[i].active = true
+          activePans[i].startDxPt = dx
+          activePans[i].startDyPt = dy
+          activePans[i].startTxVal = spec.driveTxId > 0 ? motion.value(forNodeId: spec.driveTxId) : 0
+          activePans[i].startTyVal = spec.driveTyId > 0 ? motion.value(forNodeId: spec.driveTyId) : 0
           emitGesture(spec: spec, phase: 1, stateFlags: 0, tx: dx, ty: dy, vx: activePans[i].velX, vy: activePans[i].velY, winPt: winPt)
         }
       }
@@ -545,25 +779,62 @@ public final class DirectGestureHost {
   }
 
   private func finishTouches(_ touches: Set<UITouch>, cancelled: Bool) {
-    guard let touch = touches.first else {
+    let refTouch = touches.first ?? trackedTouches.first
+    for t in touches {
+      trackedTouches.removeAll { $0 === t }
+    }
+
+    // End active Pinch as soon as fewer than 2 fingers remain (or on cancel).
+    if let pIdx = activePinches.firstIndex(where: { $0.active && !$0.failed }),
+       (cancelled || trackedTouches.count < 2) {
+      let pinch = activePinches[pIdx]
+      emitGesture(
+        spec: pinch.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
+        tx: 0, ty: 0, vx: 0, vy: 0, winPt: pinch.lastFocalWinPt, scale: pinch.lastScale)
+      activePinches[pIdx].active = false
+      activePinches[pIdx].failed = true
+      if !cancelled && !trackedTouches.isEmpty {
+        return
+      }
+    }
+
+    if !cancelled && !trackedTouches.isEmpty {
+      return
+    }
+
+    cancelPendingLongPress()
+    guard let touch = refTouch else {
       activePans.removeAll()
       activeTaps.removeAll()
+      activeLongPresses.removeAll()
+      activePinches.removeAll()
+      trackedTouches.removeAll()
       return
     }
     let winPt = touch.location(in: nil)
     let nowMs = Int64(CACurrentMediaTime() * 1000.0)
 
+    var hadActiveContinuous = false
+    for lp in activeLongPresses where lp.active && !lp.failed {
+      hadActiveContinuous = true
+      let dx = Float(winPt.x - lp.downWinPt.x)
+      let dy = Float(winPt.y - lp.downWinPt.y)
+      emitGesture(
+        spec: lp.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
+        tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+    }
+
     for pan in activePans where pan.active && !pan.failed {
+      hadActiveContinuous = true
       let dx = Float(winPt.x - pan.startWinPt.x)
       let dy = Float(winPt.y - pan.startWinPt.y)
       emitGesture(
         spec: pan.spec, phase: cancelled ? 4 : 3, stateFlags: pan.armed,
         tx: dx, ty: dy, vx: pan.velX, vy: pan.velY, winPt: winPt)
     }
-    activePans.removeAll()
 
-    if !cancelled {
-      for tap in activeTaps where !tap.failed {
+    if !cancelled && !hadActiveContinuous {
+      for tap in activeTaps where !tap.failed && (tap.spec.flags & (1 << 0)) != 0 {
         let dx = Float(winPt.x - tap.downWinPt.x)
         let dy = Float(winPt.y - tap.downWinPt.y)
         let elapsed = nowMs - tap.downMs
@@ -571,37 +842,46 @@ public final class DirectGestureHost {
           dx, dy: dy, elapsedMs: elapsed, maxDistPt: tap.spec.maxDistDp, maxDurationMs: tap.spec.durationMs
         ) {
           if tap.spec.numberOfTaps <= 1 {
-            emitGesture(spec: tap.spec, phase: 3, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+            emitGesture(spec: tap.spec, phase: 3, stateFlags: 1, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+            break
           } else if let prev = lastTapUp[tap.spec.gestureId],
                     SvelteGestureArenaBridge.isValidDoubleTapFirstUpMs(
                       prev.ms, secondDownMs: tap.downMs,
                       dxPt: Float(tap.downWinPt.x - prev.pt.x), dyPt: Float(tap.downWinPt.y - prev.pt.y)
                     ) {
             lastTapUp.removeValue(forKey: tap.spec.gestureId)
-            emitGesture(spec: tap.spec, phase: 3, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+            emitGesture(spec: tap.spec, phase: 3, stateFlags: 2, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+            break
           } else {
             lastTapUp[tap.spec.gestureId] = (ms: nowMs, pt: winPt)
           }
         }
       }
     }
+
+    activePans.removeAll()
     activeTaps.removeAll()
+    activeLongPresses.removeAll()
+    activePinches.removeAll()
+    trackedTouches.removeAll()
   }
 
   private func drivePanMotion(pan: inout ActivePan, dx: Float, dy: Float) {
     let spec = pan.spec
     var driveMetric: Float = 0
     if spec.driveTxId > 0 {
+      let effDx = spec.driveTxMode == 1 ? (dx - pan.startDxPt) : dx
       let mapped = SvelteGestureArenaBridge.mapPanDriveStart(
-        pan.startTxVal, deltaPt: dx, mode: spec.driveTxMode,
+        pan.startTxVal, deltaPt: effDx, mode: spec.driveTxMode,
         scale: spec.txScale, minVal: spec.txMin, maxVal: spec.txMax,
         rubberLinearEnd: spec.rubberLinearEndDp, rubberFactor: spec.rubberFactor)
       _ = motion.setValue(mapped, forNodeId: spec.driveTxId)
       driveMetric = abs(mapped)
     }
     if spec.driveTyId > 0 {
+      let effDy = spec.driveTyMode == 1 ? (dy - pan.startDyPt) : dy
       let mapped = SvelteGestureArenaBridge.mapPanDriveStart(
-        pan.startTyVal, deltaPt: dy, mode: spec.driveTyMode,
+        pan.startTyVal, deltaPt: effDy, mode: spec.driveTyMode,
         scale: spec.tyScale, minVal: spec.tyMin, maxVal: spec.tyMax,
         rubberLinearEnd: spec.rubberLinearEndDp, rubberFactor: spec.rubberFactor)
       _ = motion.setValue(mapped, forNodeId: spec.driveTyId)
@@ -627,7 +907,8 @@ public final class DirectGestureHost {
     ty: Float,
     vx: Float,
     vy: Float,
-    winPt: CGPoint
+    winPt: CGPoint,
+    scale: Float = 1.0
   ) {
     var localPt = winPt
     if let view = lookupView(spec.tag) {
@@ -644,7 +925,7 @@ public final class DirectGestureHost {
       vy: vy,
       localX: Float(localPt.x),
       localY: Float(localPt.y),
-      scale: 1.0,
+      scale: scale,
       absY: Float(winPt.y)
     )
   }
