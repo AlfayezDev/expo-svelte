@@ -43,6 +43,10 @@ class DirectReanimatedState {
   var textColor = 0
   var fontSizeDp = 0f
   var borderWidthDp = 0f
+  var leftPx = 0
+  var topPx = 0
+  var widthPx = 0
+  var heightPx = 0
   private var savedOrigin = false
   private var baseOriginXUnit = 0
   private var baseOriginX = 0f
@@ -76,6 +80,28 @@ class DirectReanimatedState {
     if (addMask and MASK_TEXT_COLOR != 0) textColor = ints[4]
     if (addMask and MASK_FONT_SIZE != 0) fontSizeDp = floats[14]
     if (addMask and MASK_BORDER_WIDTH != 0) borderWidthDp = floats[15]
+  }
+
+  fun mergeLayout(addMask: Int, l: Int, t: Int, w: Int, h: Int) {
+    mask = mask or (addMask and MASK_LAYOUT)
+    if (addMask and MASK_LEFT != 0) leftPx = l
+    if (addMask and MASK_TOP != 0) topPx = t
+    if (addMask and MASK_WIDTH != 0) widthPx = w
+    if (addMask and MASK_HEIGHT != 0) heightPx = h
+  }
+
+  /** Recomputes effective `st.l/t/r/b` from committed Yoga `baseL/T/R/B` + active layout overrides. */
+  fun syncEffectiveLayout(st: NodeState): Boolean {
+    val m = mask
+    val nl = if (m and MASK_LEFT != 0) leftPx else st.baseL
+    val nt = if (m and MASK_TOP != 0) topPx else st.baseT
+    val nw = if (m and MASK_WIDTH != 0) widthPx else (st.baseR - st.baseL)
+    val nh = if (m and MASK_HEIGHT != 0) heightPx else (st.baseB - st.baseT)
+    val nr = nl + nw
+    val nb = nt + nh
+    val changed = nl != st.l || nt != st.t || nr != st.r || nb != st.b
+    st.l = nl; st.t = nt; st.r = nr; st.b = nb
+    return changed
   }
 
   fun applyMask(view: View, st: NodeState, m: Int) {
@@ -230,6 +256,14 @@ class DirectReanimatedState {
         }
       }
     }
+    if (m and MASK_LAYOUT != 0) {
+      st.l = st.baseL; st.t = st.baseT; st.r = st.baseR; st.b = st.baseB
+      if (st.hasFrame && view.isAttachedToWindow) {
+        Frames.place(view)
+        view.invalidateOutline()
+        view.invalidate()
+      }
+    }
   }
 
   companion object {
@@ -246,6 +280,11 @@ class DirectReanimatedState {
     const val MASK_TEXT_COLOR = 1 shl 10
     const val MASK_FONT_SIZE = 1 shl 11
     const val MASK_BORDER_WIDTH = 1 shl 12
+    const val MASK_LEFT = 1 shl 13
+    const val MASK_TOP = 1 shl 14
+    const val MASK_WIDTH = 1 shl 15
+    const val MASK_HEIGHT = 1 shl 16
+    const val MASK_LAYOUT = MASK_LEFT or MASK_TOP or MASK_WIDTH or MASK_HEIGHT
   }
 }
 
@@ -256,6 +295,11 @@ class NodeState {
   var t = 0
   var r = 0
   var b = 0
+  /** Committed Yoga base frame (px) so `MotionGraph` layout overrides survive concurrent commits and restore cleanly. */
+  var baseL = 0
+  var baseT = 0
+  var baseR = 0
+  var baseB = 0
   var hasFrame = false
   var padL = 0f
   var padT = 0f
@@ -368,6 +412,7 @@ class NodeState {
   fun reset() {
     tag = 0
     l = 0; t = 0; r = 0; b = 0
+    baseL = 0; baseT = 0; baseR = 0; baseB = 0
     hasFrame = false
     padL = 0f; padT = 0f; padR = 0f; padB = 0f
     pointer = 0

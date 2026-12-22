@@ -15,6 +15,7 @@ import {
   WIRE_CORE_STATUS,
   WIRE_HANDLE_CONSTANTS,
   WIRE_KINDS,
+  WIRE_MOTION_PROPS,
   WIRE_MOUNT_OPS,
   WIRE_SLOT_STATES,
   WIRE_STYLE_PROPS,
@@ -32,10 +33,14 @@ export interface WireMismatch {
 
 export const WIRE_TARGET_PATHS = {
   ts: "src/direct/wire-constants.ts",
+  tsMotion: "src/direct/motion.ts",
   cppWire: "native/svelte-core/core/WireConstants.h",
   cppCore: "native/svelte-core/core/DirectEngineCore.h",
+  cppMotion: "native/svelte-core/core/rules/MotionGraphCore.h",
   kt: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/core/DirectHandle.kt",
+  ktMotion: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/MotionGraphCoreJni.kt",
   swift: "native/svelte-core/ios/direct/DirectWireConstants.swift",
+  swiftMotion: "native/svelte-core/ios/direct/DirectMotionAndGestureHost.swift",
 } as const;
 
 function parseNumericLiteral(raw: string): number | null {
@@ -161,6 +166,19 @@ function parseSwiftEnumMap(src: string, enumName: string): Map<string, number> {
   return out;
 }
 
+function parseSwiftMotionPropSwitch(src: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const block = extractBlock(src, /switch\s+w\.propCode\s*\{/);
+  if (!block) return out;
+  for (const line of block.split("\n")) {
+    const m = line.trim().match(/^case\s+(\d+)\s*:\s*\/\/\s*([A-Za-z0-9_]+)/);
+    if (!m) continue;
+    const v = Number.parseInt(m[1]!, 10);
+    if (Number.isFinite(v)) out.set(m[2]!, v);
+  }
+  return out;
+}
+
 function checkEntries(
   mismatches: WireMismatch[],
   file: string,
@@ -207,10 +225,14 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   const mismatches: WireMismatch[] = [];
 
   const tsSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ts), "utf8");
+  const tsMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.tsMotion), "utf8");
   const cppWireSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppWire), "utf8");
   const cppCoreSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppCore), "utf8");
+  const cppMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppMotion), "utf8");
   const ktSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.kt), "utf8");
+  const ktMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ktMotion), "utf8");
   const swiftSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swift), "utf8");
+  const swiftMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swiftMotion), "utf8");
 
   // 1. TypeScript `src/direct/wire-constants.ts`
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "Kind", parseTsObjectMap(tsSrc, "Kind"), WIRE_KINDS, "name");
@@ -283,6 +305,12 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   const swiftHandle = parseSwiftEnumMap(swiftSrc, "DirectHandle");
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "minTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MIN);
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "maxTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MAX);
+
+  // 6. MotionGraph property codes across TS / C++20 / Kotlin / Swift
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MOTION_PROP_CODES", parseTsObjectMap(tsMotionSrc, "MOTION_PROP_CODES"), WIRE_MOTION_PROPS, "name");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionProps", parseCppConstexprs(cppMotionSrc), WIRE_MOTION_PROPS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktMotion, "MotionProps", parseKtConsts(ktMotionSrc), WIRE_MOTION_PROPS, "ktName");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.swiftMotion, "MotionProps", parseSwiftMotionPropSwitch(swiftMotionSrc), WIRE_MOTION_PROPS, "swiftName");
 
   return mismatches;
 }
@@ -401,7 +429,8 @@ function main(): void {
     WIRE_STYLE_PROPS.length * 2 +
     WIRE_VALUE_UNITS.length * 2 +
     WIRE_SLOT_STATES.length * 3 +
-    WIRE_CORE_STATUS.length * 2;
+    WIRE_CORE_STATUS.length * 2 +
+    WIRE_MOTION_PROPS.length * 4;
   console.log(`PASS wire-codegen-parity (${totalChecked}+ constants verified across TS, C++20, Kotlin, Swift)`);
 }
 

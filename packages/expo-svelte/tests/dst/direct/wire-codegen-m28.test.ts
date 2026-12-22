@@ -32,6 +32,10 @@ describe("Single-source wire codegen & 4-language parity gate (Mutant M28)", () 
       { label: "Kotlin DirectHandle KIND_BLUR drift", rel: WIRE_TARGET_PATHS.kt, from: "const val KIND_BLUR = 22", to: "const val KIND_BLUR = 23" },
       { label: "Swift DirectKind.blur drift", rel: WIRE_TARGET_PATHS.swift, from: "case blur = 22", to: "case blur = 23" },
       { label: "Swift DirectHandle.maxTag drift", rel: WIRE_TARGET_PATHS.swift, from: "0x5FFF_FFFE", to: "0x5FFF_FFFC" },
+      { label: "Kotlin MotionGraphCoreJni PROP_WIDTH drift", rel: WIRE_TARGET_PATHS.ktMotion, from: "const val PROP_WIDTH = 12", to: "const val PROP_WIDTH = 14" },
+      { label: "TS MOTION_PROP_CODES width drift", rel: WIRE_TARGET_PATHS.tsMotion, from: "width: 12,", to: "width: 14," },
+      { label: "C++ MotionGraphCore kPropWidth drift", rel: WIRE_TARGET_PATHS.cppMotion, from: "kPropWidth = 12;", to: "kPropWidth = 14;" },
+      { label: "Swift DirectMotionAndGestureHost width case drift", rel: WIRE_TARGET_PATHS.swiftMotion, from: "case 12: // width", to: "case 14: // width" },
     ];
 
     for (const mut of mutations) {

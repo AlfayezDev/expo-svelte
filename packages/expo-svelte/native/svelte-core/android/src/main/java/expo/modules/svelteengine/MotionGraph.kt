@@ -345,11 +345,11 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     var originXUnit = node.reanimated?.originXUnit ?: 2
     var originYUnit = node.reanimated?.originYUnit ?: 2
 
-    var layoutDirty = false
-    var nextL = view.left
-    var nextT = view.top
-    var nextW = view.width
-    var nextH = view.height
+    var layoutMask = 0
+    var nextL = 0
+    var nextT = 0
+    var nextW = 0
+    var nextH = 0
 
     for (i in startIdx until endIdx) {
       val propCode = dirtyWriteInts[i * 3 + 1]
@@ -411,20 +411,20 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
           mask = mask or DirectReanimatedState.MASK_ORIGIN
         }
         MotionGraphCoreJni.PROP_WIDTH -> {
-          val w = max(0, (fVal * d).roundToInt())
-          if (w != nextW) { nextW = w; layoutDirty = true }
+          nextW = max(0, (fVal * d).roundToInt())
+          layoutMask = layoutMask or DirectReanimatedState.MASK_WIDTH
         }
         MotionGraphCoreJni.PROP_HEIGHT -> {
-          val h = max(0, (fVal * d).roundToInt())
-          if (h != nextH) { nextH = h; layoutDirty = true }
+          nextH = max(0, (fVal * d).roundToInt())
+          layoutMask = layoutMask or DirectReanimatedState.MASK_HEIGHT
         }
         MotionGraphCoreJni.PROP_TOP -> {
-          val t = (fVal * d).roundToInt()
-          if (t != nextT) { nextT = t; layoutDirty = true }
+          nextT = (fVal * d).roundToInt()
+          layoutMask = layoutMask or DirectReanimatedState.MASK_TOP
         }
         MotionGraphCoreJni.PROP_LEFT -> {
-          val l = (fVal * d).roundToInt()
-          if (l != nextL) { nextL = l; layoutDirty = true }
+          nextL = (fVal * d).roundToInt()
+          layoutMask = layoutMask or DirectReanimatedState.MASK_LEFT
         }
         MotionGraphCoreJni.PROP_POINTER_EVENTS -> {
           pointer = fVal.roundToInt().coerceIn(0, 3)
@@ -437,13 +437,19 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       }
     }
 
-    if (layoutDirty) {
-      node.l = nextL; node.t = nextT; node.r = nextL + nextW; node.b = nextT + nextH; node.hasFrame = true
-      view.measure(MeasureSpec.makeMeasureSpec(nextW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(nextH, MeasureSpec.EXACTLY))
-      view.layout(nextL, nextT, nextL + nextW, nextT + nextH)
-      if (node.transformed) Props.applyPivot(view, node)
-      view.invalidateOutline()
-      view.invalidate()
+    if (layoutMask != 0) {
+      val rs = node.reanimated ?: DirectReanimatedState().also { node.reanimated = it }
+      rs.mergeLayout(layoutMask, nextL, nextT, nextW, nextH)
+      val layoutChanged = rs.syncEffectiveLayout(node)
+      if (node.hasFrame && (layoutChanged || view.left != node.l || view.top != node.t || view.right != node.r || view.bottom != node.b)) {
+        val effW = max(0, node.w)
+        val effH = max(0, node.h)
+        view.measure(MeasureSpec.makeMeasureSpec(effW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(effH, MeasureSpec.EXACTLY))
+        view.layout(node.l, node.t, node.r, node.b)
+        if (node.transformed) Props.applyPivot(view, node)
+        view.invalidateOutline()
+        view.invalidate()
+      }
     }
 
     if (mask != 0) {

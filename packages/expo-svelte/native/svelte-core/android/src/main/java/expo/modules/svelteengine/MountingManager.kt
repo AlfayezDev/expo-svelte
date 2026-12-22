@@ -16,6 +16,7 @@ import com.facebook.react.bridge.ReactMarker
 import com.facebook.react.bridge.ReactMarkerConstants
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
+import expo.modules.svelteengine.views.DirectReanimatedState
 import expo.modules.svelteengine.views.EngineBlur
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineHeader
@@ -856,8 +857,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     val oldL = node.l; val oldT = node.t; val oldW = node.w; val oldH = node.h
     val x = Float.fromBits(ops[at]); val y = Float.fromBits(ops[at + 1])
     val w = Float.fromBits(ops[at + 2]); val h = Float.fromBits(ops[at + 3])
-    node.l = x.roundToInt(); node.t = y.roundToInt()
-    node.r = (x + w).roundToInt(); node.b = (y + h).roundToInt()
+    val bx = x.roundToInt(); val by = y.roundToInt()
+    val br = (x + w).roundToInt(); val bb = (y + h).roundToInt()
+    node.baseL = bx; node.baseT = by; node.baseR = br; node.baseB = bb
+    val rs = node.reanimated
+    if (rs != null && rs.mask and DirectReanimatedState.MASK_LAYOUT != 0) {
+      rs.syncEffectiveLayout(node)
+    } else {
+      node.l = bx; node.t = by; node.r = br; node.b = bb
+    }
     node.hasFrame = true
     val pl = Float.fromBits(ops[at + 4]); val pt = Float.fromBits(ops[at + 5])
     val pr = Float.fromBits(ops[at + 6]); val pb = Float.fromBits(ops[at + 7])

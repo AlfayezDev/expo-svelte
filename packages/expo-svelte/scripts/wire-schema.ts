@@ -203,6 +203,28 @@ export const WIRE_CORE_STATUS: readonly WireEntry[] = [
   { name: "LayoutException", value: 11, cppName: "LayoutException" },
 ];
 
+export const WIRE_MOTION_PROPS: readonly WireEntry[] = [
+  { name: "opacity", value: 1, cppName: "kPropOpacity", ktName: "PROP_OPACITY", swiftName: "opacity" },
+  { name: "translateX", value: 2, cppName: "kPropTx", ktName: "PROP_TX", swiftName: "tx" },
+  { name: "translateY", value: 3, cppName: "kPropTy", ktName: "PROP_TY", swiftName: "ty" },
+  { name: "scaleX", value: 4, cppName: "kPropSx", ktName: "PROP_SX", swiftName: "sx" },
+  { name: "scaleY", value: 5, cppName: "kPropSy", ktName: "PROP_SY", swiftName: "sy" },
+  { name: "scale", value: 6, cppName: "kPropScale", ktName: "PROP_SCALE", swiftName: "uniform" },
+  { name: "rotate", value: 7, cppName: "kPropRot", ktName: "PROP_ROT", swiftName: "rotDeg" },
+  { name: "backgroundColor", value: 8, cppName: "kPropBgColor", ktName: "PROP_BG_COLOR", swiftName: "bgColor" },
+  { name: "borderColor", value: 9, cppName: "kPropBorderColor", ktName: "PROP_BORDER_COLOR", swiftName: "borderColor" },
+  { name: "borderRadius", value: 10, cppName: "kPropBorderRadius", ktName: "PROP_BORDER_RADIUS", swiftName: "borderRadius" },
+  { name: "zIndex", value: 11, cppName: "kPropZIndex", ktName: "PROP_Z_INDEX", swiftName: "zIndex" },
+  { name: "width", value: 12, cppName: "kPropWidth", ktName: "PROP_WIDTH", swiftName: "width" },
+  { name: "height", value: 13, cppName: "kPropHeight", ktName: "PROP_HEIGHT", swiftName: "height" },
+  { name: "top", value: 14, cppName: "kPropTop", ktName: "PROP_TOP", swiftName: "top" },
+  { name: "originX", value: 15, cppName: "kPropOriginX", ktName: "PROP_ORIGIN_X", swiftName: "originX" },
+  { name: "originY", value: 16, cppName: "kPropOriginY", ktName: "PROP_ORIGIN_Y", swiftName: "originY" },
+  { name: "left", value: 17, cppName: "kPropLeft", ktName: "PROP_LEFT", swiftName: "left" },
+  { name: "pointerEvents", value: 18, cppName: "kPropPointerEvents", ktName: "PROP_POINTER_EVENTS", swiftName: "pointerEvents" },
+  { name: "textColor", value: 19, cppName: "kPropTextColor", ktName: "PROP_TEXT_COLOR", swiftName: "textColor" },
+];
+
 export const WIRE_HANDLE_CONSTANTS = {
   DIRECT_TAG_PREFIX: 0x40000000,
   DIRECT_TAG_PREFIX_MASK: 0xe0000000,

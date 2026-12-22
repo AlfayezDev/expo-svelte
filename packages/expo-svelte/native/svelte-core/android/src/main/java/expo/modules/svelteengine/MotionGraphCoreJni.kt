@@ -20,11 +20,11 @@ object MotionGraphCoreJni {
   const val PROP_BORDER_COLOR = 9
   const val PROP_BORDER_RADIUS = 10
   const val PROP_Z_INDEX = 11
-  const val PROP_ORIGIN_X = 12
-  const val PROP_ORIGIN_Y = 13
-  const val PROP_WIDTH = 14
-  const val PROP_HEIGHT = 15
-  const val PROP_TOP = 16
+  const val PROP_WIDTH = 12
+  const val PROP_HEIGHT = 13
+  const val PROP_TOP = 14
+  const val PROP_ORIGIN_X = 15
+  const val PROP_ORIGIN_Y = 16
   const val PROP_LEFT = 17
   const val PROP_POINTER_EVENTS = 18
   const val PROP_TEXT_COLOR = 19
