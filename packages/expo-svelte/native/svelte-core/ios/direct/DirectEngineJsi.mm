@@ -202,21 +202,25 @@ class IosDirectEngineHostObject final : public jsi::HostObject {
               // Drain UIKit-confirmed deleted/exited slots only when pending reclaims exist.
               std::vector<uint16_t> reclaimed;
               if (pendingReclaim > 0u && cbs.onDrainReclaimed != nil) {
+                std::vector<uint16_t> candidateReclaimed;
                 @autoreleasepool {
                   NSArray<NSNumber *> *rawSlots = cbs.onDrainReclaimed();
                   if (rawSlots.count > 0u) {
-                    reclaimed.reserve(rawSlots.count);
+                    candidateReclaimed.reserve(rawSlots.count);
                     for (NSNumber *num in rawSlots) {
                       const int32_t s = num.intValue;
                       if (s >= 0 && s < static_cast<int32_t>(kMaxSlots)) {
-                        reclaimed.push_back(static_cast<uint16_t>(s));
+                        candidateReclaimed.push_back(static_cast<uint16_t>(s));
                       }
                     }
                   }
                 }
-                if (!reclaimed.empty()) {
+                if (!candidateReclaimed.empty()) {
                   std::lock_guard<std::mutex> lock(state_->coreMutex);
-                  (void)state_->core.reclaimSlots(reclaimed.data(), static_cast<uint32_t>(reclaimed.size()));
+                  state_->core.reclaimSlotsFiltering(
+                      candidateReclaimed.data(),
+                      static_cast<uint32_t>(candidateReclaimed.size()),
+                      reclaimed);
                 }
               }
 
@@ -406,6 +410,12 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
     std::lock_guard<std::mutex> lock(st->eventRingMutex);
     st->eventRing.clearAll();
   }
+  // Reset process-global core state so a fresh JS runtime reload (slot 0, gen 1) starts cleanly in lockstep.
+  {
+    std::lock_guard<std::mutex> lock(st->coreMutex);
+    st->core.resetAll();
+    st->measurer.clearPreparedBatch();
+  }
   try {
     auto *rt = reinterpret_cast<facebook::jsi::Runtime *>(rawRuntime);
     auto hostObj = std::make_shared<expo::sveltecore::ios::IosDirectEngineHostObject>(st, nextEpoch);
@@ -429,6 +439,12 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
   {
     std::lock_guard<std::mutex> lock(st->eventRingMutex);
     st->eventRing.clearAll();
+  }
+  // Reset process-global core state so a fresh JS runtime reload (slot 0, gen 1) starts cleanly in lockstep.
+  {
+    std::lock_guard<std::mutex> lock(st->coreMutex);
+    st->core.resetAll();
+    st->measurer.clearPreparedBatch();
   }
   {
     std::lock_guard<std::mutex> lock(st->coreMutex);

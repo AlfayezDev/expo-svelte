@@ -39,6 +39,14 @@ public final class SvelteDirectModule: Module {
         }
         DirectMountingManager.shared.onFirstCommit = { _ in
           SvelteStartupChromeOverlay.shared.dismiss()
+          // Pure Direct Engine mounts zero Fabric shadow nodes, so RCTSurface never posts
+          // `RCTContentDidAppearNotification`. Post it once on the first Direct commit so
+          // `ExpoSplashScreen` (and any standard startup observer) auto-hides its loadingView
+          // cleanly while still honoring `SplashScreen.preventAutoHideAsync()`.
+          NotificationCenter.default.post(
+            name: Notification.Name("RCTContentDidAppearNotification"),
+            object: DirectMountingManager.shared.rootView.superview
+          )
         }
         self?.observeContentSizeCategory()
       }
@@ -162,9 +170,9 @@ public final class SvelteDirectModule: Module {
       }
       let policyCode: Int32
       switch cachePolicy {
-      case "none": policyCode = 1
-      case "memory": policyCode = 2
-      case "disk": policyCode = 3
+      case "memory": policyCode = 1
+      case "disk": policyCode = 2
+      case "none": policyCode = 3
       default: policyCode = 0
       }
       DirectImageCache.shared.prefetch(

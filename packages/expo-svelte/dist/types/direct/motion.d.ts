@@ -146,6 +146,8 @@ export interface MotionBindHandle {
 }
 export declare function flushMotion(): boolean;
 export declare function resetMotionJsStateForTest(): void;
+/** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
+export declare function syncMotionValueMirror(id: number, value: number): void;
 /** Routes a `motionFinish` event from `DirectEventRing` or iOS `SvelteMotionModule`. */
 export declare function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean;
 /** Resolves a Svelte ref (`bind:this`), `<List>`, or raw numeric tag to a native view tag (`-1` if unmounted). */

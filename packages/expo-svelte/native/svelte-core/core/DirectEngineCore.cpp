@@ -124,6 +124,14 @@ inline YGDisplay displayFromCode(int32_t code) noexcept {
   }
 }
 
+inline int32_t wireCodeFromDisplay(YGDisplay d) noexcept {
+  switch (d) {
+    case YGDisplayNone: return 1;
+    case YGDisplayContents: return 2;
+    default: return 0;
+  }
+}
+
 inline YGOverflow overflowFromCode(int32_t code) noexcept {
   switch (code) {
     case 1: return YGOverflowHidden;
@@ -702,6 +710,12 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
       aux_[slot].propsDirty = true;
       if (k == kText) aux_[slot].stateDirty = true;
     }
+    if (fontScaleChanged) {
+      // Dynamic Type / fontScale transitions must re-emit prepared text layouts and input props
+      // so persistent mounted chrome never retains stale scaled CoreText/StaticLayout glyphs.
+      if (k == kText) aux_[slot].stateDirty = true;
+      else if (k == kInput) aux_[slot].propsDirty = true;
+    }
     if ((densityChanged || fontScaleChanged) && dstMutant_ != 8) {
       if (ygNodes_[slot] != nullptr && YGNodeHasMeasureFunc(ygNodes_[slot])) {
         YGNodeMarkDirty(ygNodes_[slot]);
@@ -762,14 +776,24 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       (void)r;
     }
   }
-  // Purge any already-pending deletes belonging to this surface so another surface's commit never sees them.
+  // Drain any already-pending deletes belonging to this surface so slots never strand in PendingReclaim
+  // and live views on the surface are cleaned up when `outBatch` is emitted.
   {
     std::vector<PendingDelete> remaining;
     remaining.reserve(pendingDeleteQueue_.size());
     for (const auto &pd : pendingDeleteQueue_) {
       if (pd.surfaceId == surfaceId) {
+        const bool pendingOnWire = aux_[pd.slot].pendingDeleteOnWire;
         aux_[pd.slot].committedChildren.clear();
         aux_[pd.slot].pendingDeleteOnWire = false;
+        if (outBatch && pendingOnWire) {
+          outBatch->putInt(kOpDelete);
+          outBatch->putInt(arena_.tagOf(pd.slot));
+        } else if (arena_.stateOf(pd.slot) == SlotState::PendingReclaim) {
+          const CoreStatus r = arena_.reclaimSlot(pd.slot);
+          assert(r == CoreStatus::Ok);
+          (void)r;
+        }
       } else {
         remaining.push_back(pd);
       }
@@ -781,6 +805,54 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
   surfaceLayoutConfigDirty_[idx] = false;
   if (arena_.liveCount() == 0) drainYgNodePool();
   return CoreStatus::Ok;
+}
+
+void DirectEngineCore::resetAll() noexcept {
+  const uint32_t cap = arena_.capacity();
+  // Pass 1: detach all Yoga children before freeing so no node holds a dangling parent/child ref.
+  for (uint32_t s = 0; s < cap; ++s) {
+    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
+      YGNodeRemoveAllChildren(ygNodes_[s]);
+    }
+    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
+      YGNodeRemoveAllChildren(modalRootYg_[s]);
+    }
+  }
+  // Pass 2: free Yoga nodes and wipe per-slot storage.
+  for (uint32_t s = 0; s < cap; ++s) {
+    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
+      freeYgNode(ygNodes_[s]);
+      ygNodes_[s] = nullptr;
+    }
+    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
+      freeYgNode(modalRootYg_[s]);
+      modalRootYg_[s] = nullptr;
+    }
+    if (s < aux_.size()) {
+      aux_[s] = SlotAux{};
+    }
+    if (s < props_.size()) {
+      props_[s] = NodeProps{};
+    }
+    if (s < animatedLayoutOverrides_.size()) {
+      animatedLayoutOverrides_[s].clear();
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    for (int32_t &t : scrollOffsetTag_) t = 0;
+    for (int32_t &t : animTransformTag_) t = 0;
+    for (int32_t &t : listPlacedTag_) t = 0;
+  }
+  pendingDeleteQueue_.clear();
+  atomPool_.clear();
+  for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
+    surfaceLayoutConfigDirty_[i] = false;
+  }
+  activeModalCount_ = 0;
+  arena_.resetAll();
+  drainYgNodePool();
+  assertInvariants();
 }
 
 AllocResult DirectEngineCore::createNode(int32_t surfaceId, Kind kind) {
@@ -1084,6 +1156,21 @@ CoreStatus DirectEngineCore::reclaimSlots(const uint16_t *slots, uint32_t count)
     if (st != CoreStatus::Ok) return st;
   }
   return CoreStatus::Ok;
+}
+
+uint32_t DirectEngineCore::reclaimSlotsFiltering(
+    const uint16_t *slots,
+    uint32_t count,
+    std::vector<uint16_t> &reclaimedOut) noexcept {
+  reclaimedOut.clear();
+  if (!slots || count == 0u || count > kMaxSlots) return 0u;
+  reclaimedOut.reserve(count);
+  for (uint32_t i = 0u; i < count; ++i) {
+    if (arena_.reclaimSlot(slots[i]) == CoreStatus::Ok) {
+      reclaimedOut.push_back(slots[i]);
+    }
+  }
+  return static_cast<uint32_t>(reclaimedOut.size());
 }
 
 CoreStatus DirectEngineCore::applyPropStream(
@@ -2063,11 +2150,21 @@ CoreStatus DirectEngineCore::unsetSingleProp(
     case kStylePositionType:
       if (yg) YGNodeStyleSetPositionType(yg, YGPositionTypeRelative);
       return CoreStatus::Ok;
-    case kStyleOverflow:
-      p.clipsToBounds = false;
+    case kStyleOverflow: {
+      const Kind kind = arena_.kindOf(slot);
+      if (kind == kScroll) {
+        p.clipsToBounds = true;
+        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowScroll);
+      } else if (kind == kList) {
+        p.clipsToBounds = true;
+        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowHidden);
+      } else {
+        p.clipsToBounds = false;
+        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowVisible);
+      }
       aux_[slot].propsDirty = true;
-      if (yg) YGNodeStyleSetOverflow(yg, YGOverflowVisible);
       return CoreStatus::Ok;
+    }
     case kStyleDirection:
       if (yg) YGNodeStyleSetDirection(yg, YGDirectionInherit);
       return CoreStatus::Ok;
@@ -2972,6 +3069,36 @@ void DirectEngineCore::encodePropsForSlot(
   r.finish();
 }
 
+void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
+  if (!measurer_ || measurer_ == &defaultMeasurer_ || arena_.kindOf(slot) != kText ||
+      !aux_[slot].textSpec || aux_[slot].lastPreparedHandle >= 0) {
+    return;
+  }
+  YGNodeRef yg = ygNodes_[slot];
+  float wDp = std::numeric_limits<float>::quiet_NaN();
+  MeasureMode wMode = MeasureMode::Undefined;
+  if (yg) {
+    const float boxW = YGNodeLayoutGetWidth(yg);
+    if (std::isfinite(boxW) && boxW > 0.f) {
+      const float insetH = YGNodeLayoutGetPadding(yg, YGEdgeLeft) + YGNodeLayoutGetBorder(yg, YGEdgeLeft) +
+          YGNodeLayoutGetPadding(yg, YGEdgeRight) + YGNodeLayoutGetBorder(yg, YGEdgeRight);
+      wDp = std::max(0.f, boxW - insetH);
+      wMode = MeasureMode::AtMost;
+    }
+  }
+  const bool nodeRtl = resolveNodeRtl(slot, activeRtl_);
+  const MeasureResult mr = measurer_->measureText(
+      *aux_[slot].textSpec,
+      wDp,
+      wMode,
+      std::numeric_limits<float>::quiet_NaN(),
+      MeasureMode::Undefined,
+      activeDensity_,
+      activeFontScale_,
+      nodeRtl);
+  aux_[slot].lastPreparedHandle = mr.preparedObjectIndex;
+}
+
 void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const {
   Records r(out);
   const Kind kind = arena_.kindOf(slot);
@@ -3001,6 +3128,17 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   activeDensity_ = surf->density;
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
+
+  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
+  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
+  // an unrelated node's prepared layout index.
+  {
+    uint32_t hops = 0;
+    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+    }
+  }
 
   // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
   const bool configDirty = surfaceLayoutConfigDirty_[idx];
@@ -3100,6 +3238,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       outBatch.putInt(tag);
       outBatch.putInt(kind);
       const bool fuseText = (kind == kText && aux_[slot].textSpec != nullptr);
+      if (fuseText) ensurePreparedTextForSlot(slot);
       encodePropsForSlot(outBatch, slot, wScale, activeRtl_, fuseText, activeFontScale_);
       aux_[slot].createdOnWire = true;
       aux_[slot].propsDirty = false;
@@ -3284,6 +3423,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         encodePropsForSlot(outBatch, rootSlot, wScale, activeRtl_);
       }
       if (kindHasState(kind) && aux_[rootSlot].stateDirty) {
+        if (kind == kText) ensurePreparedTextForSlot(rootSlot);
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(rootTag);
         outBatch.putInt(kind);
@@ -3328,6 +3468,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
 
       if (kindHasState(chKind) && (aux_[ch].stateDirty || (chKind != kText && !aux_[ch].committedLayout.valid))) {
+        if (chKind == kText) ensurePreparedTextForSlot(ch);
         outBatch.putInt(kOpUpdateState);
         outBatch.putInt(chTag);
         outBatch.putInt(chKind);
@@ -3363,6 +3504,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       a.propsDirty = false;
     }
     if (a.stateDirty && kindHasState(kind)) {
+      if (kind == kText) ensurePreparedTextForSlot(slot);
       outBatch.putInt(kOpUpdateState);
       outBatch.putInt(tag);
       outBatch.putInt(kind);
@@ -3451,7 +3593,7 @@ void DirectEngineCore::snapshotYogaBaseOp(
     case kStyleAspectRatio: unpackYgVal(YGNodeStyleGetAspectRatio(yg), outUnit, outVal); break;
     case kStyleDisplay:
       outUnit = kUnitPoint;
-      outVal = static_cast<float>(static_cast<int32_t>(YGNodeStyleGetDisplay(yg)));
+      outVal = static_cast<float>(wireCodeFromDisplay(YGNodeStyleGetDisplay(yg)));
       break;
     default: break;
   }
@@ -3576,6 +3718,17 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
   activeDensity_ = surf->density;
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
+
+  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
+  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
+  // an unrelated node's prepared layout index.
+  {
+    uint32_t hops = 0;
+    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+    }
+  }
 
   // Walk upward to see if `changedSlot` lives inside a detached modal Yoga root.
   uint32_t modalAncestor = kNoSlot;

@@ -62,6 +62,7 @@ export class CommandWriter {
   private buf: Int32Array;
   private len = 0;
   private strings: string[] = [];
+  private stringMap = new Map<string, number>();
 
   constructor(initialCapacity = 1024) {
     this.buf = new Int32Array(Math.max(64, initialCapacity));
@@ -70,10 +71,15 @@ export class CommandWriter {
   reset(): void {
     this.len = 0;
     this.strings.length = 0;
+    this.stringMap.clear();
   }
 
   get length(): number {
     return this.len;
+  }
+
+  get stringCount(): number {
+    return this.strings.length;
   }
 
   private ensure(extra: number): void {
@@ -102,11 +108,15 @@ export class CommandWriter {
 
   addString(s: string | undefined | null): number {
     if (s === undefined || s === null) return -1;
+    const existing = this.stringMap.get(s);
+    if (existing !== undefined) return existing;
     if (this.strings.length >= MAX_STRINGS_PER_BATCH) {
       throw new RangeError(`DirectEngine string batch overflow: >= ${MAX_STRINGS_PER_BATCH}`);
     }
+    const idx = this.strings.length;
     this.strings.push(s);
-    return this.strings.length - 1;
+    this.stringMap.set(s, idx);
+    return idx;
   }
 
   createSurface(surfaceId: number, widthDp: number, heightDp: number, density: number, fontScale: number, rtl: boolean): void {

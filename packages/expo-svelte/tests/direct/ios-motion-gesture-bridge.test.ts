@@ -197,5 +197,85 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     expect(directModSwift).toContain('AsyncFunction("prefetchImage")');
     expect(directModSwift).toContain('AsyncFunction("clearImageMemoryCache")');
     expect(directModSwift).toContain('AsyncFunction("clearImageDiskCache")');
+    expect(directModSwift).toContain('RCTContentDidAppearNotification');
+  });
+
+  test("iOS Direct Engine live-device regression invariants (pointerEvents parity, full MotionGraph props, cornerRadius clamp, ListRange totalCount, SwipeRow claim, custom font lookup, screen reset unmount)", () => {
+    const motionHost = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/DirectMotionAndGestureHost.swift"), "utf8");
+    const styleApplier = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/DirectStyleApplier.swift"), "utf8");
+    const directView = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectView.swift"), "utf8");
+    const scrollList = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectScrollAndList.swift"), "utf8");
+    const navViews = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectNavigationViews.swift"), "utf8");
+    const measurer = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/IosHostMeasurer.mm"), "utf8");
+
+    // 1. DirectMotionHost handles all 19 propCodes and never inverts pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only).
+    for (let code = 1; code <= 19; code++) {
+      expect(motionHost).toContain(`case ${code}:`);
+    }
+    expect(motionHost).not.toContain("w.floatValue >= 0.5 ? .auto : .none");
+    expect(motionHost).toContain("DirectPointerEvents(rawValue:");
+    expect(directView).toContain("directState.effectivePointerEvents");
+
+    // 2. CoreAnimation continuous cornerRadius is clamped to min(w,h)*0.5 so radius.pill (999) never collapses pills/tabs.
+    expect(styleApplier).toContain("public static func clampedCornerRadius(");
+    expect(directView).toContain("DirectStyleApplier.clampedCornerRadius(");
+
+    // 3. DirectListView re-emits listRange whenever totalCount, isAtEnd, or edgeClamp changes (prevents streaming deadlock).
+    expect(scrollList).toContain("anchor.totalCount != lastTotalCount");
+    expect(scrollList).toContain("isAtEndNow != lastAtEnd");
+    expect(scrollList).toContain("summary.edgeClamp != 0");
+    expect(scrollList).toContain("public override func scrollTo(x:");
+    expect(scrollList).toContain("public override func scrollToEnd(animated:");
+
+    // 4. DirectSwipeRowView only claims gesture on explicit kInterceptClaim (1), never stealing vertical scrolls on Wait (0).
+    expect(scrollList).toContain("return decision == 1");
+    expect(scrollList).not.toContain("return decision != 2");
+
+    // 5. IosHostMeasurer resolves expo-font PostScript names via fontWithName: before family descriptor lookup.
+    expect(measurer).toContain("[UIFont fontWithName:famStr size:clampedSize]");
+    expect(measurer).toContain("[UIFont fontNamesForFamilyName:famStr].count > 0");
+
+    // 6. DirectScreenView never reassigns `c.view = UIView()` during unmount (prevents orphaned top screen on stack reset).
+    const navCodeOnly = navViews
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .join("\n");
+    expect(navCodeOnly).not.toContain("c.view = UIView()");
+    expect(navCodeOnly).toContain("c.screenView = nil");
+
+    // 7. DirectTextView respects committed content insets (padL/T/R/B) in draw(_:), reframing, and hitTestFragmentTag.
+    const textView = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectTextView.swift"), "utf8");
+    expect(textView).toContain("private func contentInsets()");
+    expect(textView).toContain("ctx.translateBy(x: insets.left, y: pathBox.height + yOffset)");
+    expect(textView).toContain("let localX = point.x - insets.left");
+
+    // 8. DirectView resolves per-side border colors (Record 141) and renders only active edges instead of 4-sided black boxes.
+    expect(styleApplier).toContain("public static func resolveSideColors(");
+    expect(directView).toContain("private func syncPerSideBorders(");
+    expect(directView).toContain("DirectStyleApplier.resolveSideColors(");
+
+    // 9. DirectSwipeRowView initializes child tray/pullBadge visuals on didAddSubview, layout, role change, and config update.
+    const mountingMgr = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/DirectMountingManager.swift"), "utf8");
+    expect(scrollList).toContain("public override func didAddSubview(_ subview: UIView)");
+    expect(scrollList).toContain("public func refreshSwipeChildVisuals()");
+    expect(mountingMgr).toContain("swipe.refreshSwipeChildVisuals()");
+
+    // 10. DirectRootView cancels Pressable touches on scroll/swipe movement and active GestureHost pans in BOTH move and end.
+    expect(motionHost).toContain("public var hasActivePan: Bool");
+    expect(directView).toContain("private func shouldCancelTouch(_ entry: ActiveTouchEntry, touch: UITouch) -> Bool");
+    expect(directView).toContain("if shouldCancelTouch(entry, touch: t)");
+
+    // 11. Dynamic Type fontScale changes mark kText stateDirty & prepare text even for fixed-size/hidden nodes.
+    const coreCpp = readFileSync(resolve(pkgRoot, "native/svelte-core/core/DirectEngineCore.cpp"), "utf8");
+    expect(coreCpp).toContain("if (fontScaleChanged)");
+    expect(coreCpp).toContain("void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot)");
+
+    // 12. DirectListView reconciles layout before emitting onScroll and re-emits listRange when contentExtent grows.
+    expect(scrollList).toContain("let extentChanged = abs(summary.contentExtent - lastContentExtent) >= 0.5");
+    expect(scrollList).toContain("emitScrollEvent(kind: 0, velocity: .zero)");
+
+    // 13. IosHostMeasurer resolves first-strong BiDi paragraph writing direction when baseWritingDirection is auto (-1).
+    expect(measurer).toContain("NSWritingDirection resolveParagraphWritingDirection(");
+    expect(measurer).toContain("pStyle.baseWritingDirection = resolveParagraphWritingDirection(spec, effectiveRtl);");
   });
 });

@@ -23,6 +23,8 @@ class SvelteEngineModule : Module() {
   private var native: SvelteEngineNative? = null
   private var mountingManager: MountingManager? = null
   private var insets: Insets? = null
+  private var lifecycleListener: LifecycleEventListener? = null
+  private var lifecycleContext: ReactApplicationContext? = null
 
   override fun definition() = ModuleDefinition {
     Name("SvelteEngine")
@@ -31,7 +33,22 @@ class SvelteEngineModule : Module() {
 
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
-    OnDestroy { setKeyboardSource(null); EngineInput.discardSpare(); Capture.deleteTemporaryFiles(); onMain { insets?.uninstall(); mountingManager?.scrollDrive?.clear(); mountingManager?.animator?.clear(); mountingManager?.motion?.clear(); mountingManager?.gestureHost?.clear(); mountingManager?.foreign?.uninstall(); mountingManager?.disableGestures() } }
+    OnDestroy {
+      setKeyboardSource(null)
+      EngineInput.discardSpare()
+      Capture.deleteTemporaryFiles()
+      lifecycleListener?.let { listener -> lifecycleContext?.removeLifecycleEventListener(listener) }
+      lifecycleListener = null
+      lifecycleContext = null
+      val mgr = mountingManager
+      mountingManager = null
+      native = null
+      onMain {
+        insets?.uninstall()
+        insets = null
+        mgr?.destroy()
+      }
+    }
 
     Function("install") { _: Boolean? ->
       if (native != null) return@Function true
@@ -86,14 +103,17 @@ class SvelteEngineModule : Module() {
       attachRoot(reactContext, manager.root)
       // A recreated Activity (a font-scale change, a locale change) gets a new content view: the overlay moves to it. React
       // Native's listener, not an Expo lifecycle hook: the module is registered lazily, after the hooks are collected.
-      reactContext.addLifecycleEventListener(object : LifecycleEventListener {
+      val listener = object : LifecycleEventListener {
         override fun onHostResume() {
           attachRoot(reactContext, manager.root)
           if (manager.hasMountedOnce) StartupChrome.dismissActivityOverlay()
         }
         override fun onHostPause() {}
         override fun onHostDestroy() {}
-      })
+      }
+      lifecycleListener = listener
+      lifecycleContext = reactContext
+      reactContext.addLifecycleEventListener(listener)
       onMain {
         manager.maybeShowStartupChrome()
         val tracker = Insets(manager.root, manager.keyboard) { sendEvent("insets", it) }

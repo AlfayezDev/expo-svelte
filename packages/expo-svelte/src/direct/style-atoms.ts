@@ -1074,10 +1074,31 @@ export function encodeStyleDiff(
   }
 
   // Unset keys removed since previous commit (distinct from setting 0).
+  // Coupled pairs (`opacity`/`visibility` -> Opacity, `zIndex`/`elevation` -> Elevation) share one
+  // wire prop ID: if a removed key's sibling remains in `nextStyle` (or the applied atom), skip
+  // unsetting and force-re-emit the surviving sibling so it isn't clobbered.
+  let forceEmitOpacity = false;
+  let forceEmitElevation = false;
   if (prevStyle) {
     for (const key in prevStyle) {
       if (!Object.hasOwn(prevStyle, key)) continue;
       if (!Object.hasOwn(nextStyle, key) && !atomKeys?.has(key)) {
+        if (key === "visibility" && (Object.hasOwn(nextStyle, "opacity") || atomKeys?.has("opacity"))) {
+          forceEmitOpacity = true;
+          continue;
+        }
+        if (key === "opacity" && (Object.hasOwn(nextStyle, "visibility") || atomKeys?.has("visibility"))) {
+          forceEmitOpacity = true;
+          continue;
+        }
+        if (key === "zIndex" && (Object.hasOwn(nextStyle, "elevation") || atomKeys?.has("elevation"))) {
+          forceEmitElevation = true;
+          continue;
+        }
+        if (key === "elevation" && (Object.hasOwn(nextStyle, "zIndex") || atomKeys?.has("zIndex"))) {
+          forceEmitElevation = true;
+          continue;
+        }
         emitStyleUnset(w, tag, key);
       }
     }
@@ -1090,11 +1111,14 @@ export function encodeStyleDiff(
     for (const key in nextStyle) {
       if (!Object.hasOwn(nextStyle, key)) continue;
       const nextVal = nextStyle[key];
+      const forceSibling =
+        (forceEmitOpacity && (key === "opacity" || key === "visibility")) ||
+        (forceEmitElevation && (key === "zIndex" || key === "elevation"));
       // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
-      if (atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
+      if (!forceSibling && atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
         continue;
       }
-      if (!atomApplied && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
+      if (!forceSibling && !atomApplied && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
         continue;
       }
       if ((key === "zIndex" || key === "elevation") && elevationEmitted) continue;

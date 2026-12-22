@@ -329,7 +329,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         i += 3 // skip index
         removeChild(parentTag: parentTag, childTag: childTag)
 
-      case .updateProps, .updateState:
+      case .updateProps:
         guard i + 3 <= n else { return }
         let tag = ops[i]
         let kind = DirectKind(rawValue: ops[i + 1]) ?? .view
@@ -339,6 +339,18 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         i = scratch.decode(ops: ops, start: i, recordCount: nProps, strings: strings, objects: preparedObjects)
         if let v = view(forTag: tag) {
           applyAllProps(to: v, kind: kind, props: scratch)
+        }
+
+      case .updateState:
+        guard i + 3 <= n else { return }
+        let tag = ops[i]
+        let kind = DirectKind(rawValue: ops[i + 1]) ?? .view
+        let nProps = Int(ops[i + 2])
+        i += 3
+        scratch.reset()
+        i = scratch.decode(ops: ops, start: i, recordCount: nProps, strings: strings, objects: preparedObjects)
+        if let v = view(forTag: tag) {
+          applyStateOnly(to: v, kind: kind, props: scratch)
         }
 
       case .updateLayout:
@@ -418,6 +430,22 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     }
   }
 
+  /// Applies `OP_UPDATE_STATE` strictly to text/input state records without clobbering Layer-0 props or input config.
+  private func applyStateOnly(to view: DirectNodeView, kind: DirectKind, props: DirectPropSet) {
+    switch kind {
+    case .text:
+      if props.textSeen, let tv = view as? DirectTextView {
+        tv.applyText(from: props)
+      }
+    case .input:
+      if let iv = view as? DirectInputView {
+        iv.applyStateText(from: props)
+      }
+    default:
+      break
+    }
+  }
+
   private func applyAllProps(to view: DirectNodeView, kind: DirectKind, props: DirectPropSet) {
     DirectStyleApplier.applyCommon(to: view, props: props)
 
@@ -430,7 +458,11 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       if let list = view.superview as? DirectListView { markDirtyList(list) }
     }
     if props.views.hasSwipeRole {
+      let prevRole = view.directState.swipeRole
       view.directState.swipeRole = props.views.swipeRole
+      if prevRole != props.views.swipeRole, let swipe = view.superview as? DirectSwipeRowView {
+        swipe.refreshSwipeChildVisuals()
+      }
     }
 
     switch kind {

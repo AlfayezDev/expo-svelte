@@ -199,9 +199,10 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     setOnEditorActionListener { _, actionId, _ ->
       if ((actionId and EditorInfo.IME_MASK_ACTION) != 0 || actionId == EditorInfo.IME_NULL) {
         val multi = isMultiline()
-        // submitBehavior: 1 submit, 2 blurAndSubmit, 3 newline (C++ resolves the default)
-        val shouldSubmit = submitBehavior == 1 || submitBehavior == 2
-        val shouldBlur = submitBehavior == 2
+        // submitBehavior: 0 default (blurAndSubmit single-line, newline multiline), 1 submit, 2 blurAndSubmit, 3 newline
+        val effectiveSubmit = if (submitBehavior == 0) (if (multi) 3 else 2) else submitBehavior
+        val shouldSubmit = effectiveSubmit == 1 || effectiveSubmit == 2
+        val shouldBlur = effectiveSubmit == 2
         if (shouldSubmit) ViewEvents.input(node.tag, ViewEvents.INPUT_SUBMIT, text?.toString() ?: "", 0, 0, 0)
         if (shouldBlur) blur()
         if (shouldBlur || shouldSubmit || !multi) true

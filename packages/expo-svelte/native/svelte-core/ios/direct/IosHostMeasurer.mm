@@ -138,15 +138,23 @@ UIFont *buildFont(float sizePt, int32_t weight, bool italic, const std::string &
                  [famStr caseInsensitiveCompare:@"sans-serif"] == NSOrderedSame) {
         base = [UIFont systemFontOfSize:clampedSize weight:uiWeight];
       } else {
-        UIFontDescriptor *desc = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
-          UIFontDescriptorFamilyAttribute : famStr,
-          UIFontDescriptorTraitsAttribute : @{
-            UIFontWeightTrait : @(uiWeight),
-          },
-        }];
-        UIFont *matched = [UIFont fontWithDescriptor:desc size:clampedSize];
-        if (matched != nil) {
-          base = matched;
+        // 1) Try exact PostScript / expo-font registered name first (e.g. "Geist-SemiBold", "ReadexPro-Medium").
+        //    `+[UIFont fontWithDescriptor:size:]` silently substitutes Helvetica Regular for unknown family names,
+        //    so we MUST check `fontWithName:` and verify `fontNamesForFamilyName:` before using a family descriptor.
+        UIFont *named = [UIFont fontWithName:famStr size:clampedSize];
+        if (named != nil) {
+          base = named;
+        } else if ([UIFont fontNamesForFamilyName:famStr].count > 0) {
+          UIFontDescriptor *desc = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+            UIFontDescriptorFamilyAttribute : famStr,
+            UIFontDescriptorTraitsAttribute : @{
+              UIFontWeightTrait : @(uiWeight),
+            },
+          }];
+          UIFont *matched = [UIFont fontWithDescriptor:desc size:clampedSize];
+          if (matched != nil) {
+            base = matched;
+          }
         }
       }
     }
@@ -244,6 +252,53 @@ struct BuiltAttributedResult {
   bool hasNonEmptyText = false;
 };
 
+NSWritingDirection resolveParagraphWritingDirection(const ParagraphSpec &spec, bool fallbackRtl) noexcept {
+  if (spec.baseWritingDirection == 0) return NSWritingDirectionLeftToRight;
+  if (spec.baseWritingDirection == 1) return NSWritingDirectionRightToLeft;
+  // Auto / natural (`-1`): match Android `TextDirectionHeuristics.FIRSTSTRONG_LTR/RTL` by scanning
+  // the first strong Unicode BiDi character so pure-Arabic strings in an LTR UI render trailing
+  // punctuation on the visual left.
+  for (const auto &frag : spec.fragments) {
+    const unsigned char *p = reinterpret_cast<const unsigned char *>(frag.text.data());
+    const size_t len = frag.text.size();
+    size_t i = 0;
+    while (i < len) {
+      uint32_t cp = 0;
+      const unsigned char b0 = p[i];
+      if (b0 < 0x80u) {
+        cp = b0;
+        i += 1;
+      } else if ((b0 & 0xE0u) == 0xC0u && i + 1 < len) {
+        cp = ((b0 & 0x1Fu) << 6) | (p[i + 1] & 0x3Fu);
+        i += 2;
+      } else if ((b0 & 0xF0u) == 0xE0u && i + 2 < len) {
+        cp = ((b0 & 0x0Fu) << 12) | ((p[i + 1] & 0x3Fu) << 6) | (p[i + 2] & 0x3Fu);
+        i += 3;
+      } else if ((b0 & 0xF8u) == 0xF0u && i + 3 < len) {
+        cp = ((b0 & 0x07u) << 18) | ((p[i + 1] & 0x3Fu) << 12) | ((p[i + 2] & 0x3Fu) << 6) | (p[i + 3] & 0x3Fu);
+        i += 4;
+      } else {
+        i += 1;
+        continue;
+      }
+      if ((cp >= 0x0590u && cp <= 0x08FFu) ||
+          (cp >= 0xFB1Du && cp <= 0xFDFFu) ||
+          (cp >= 0xFE70u && cp <= 0xFEFFu)) {
+        return NSWritingDirectionRightToLeft;
+      }
+      if ((cp >= 'A' && cp <= 'Z') ||
+          (cp >= 'a' && cp <= 'z') ||
+          (cp >= 0x00C0u && cp <= 0x02AFu) ||
+          (cp >= 0x0370u && cp <= 0x058Fu) ||
+          (cp >= 0x0900u && cp <= 0x1FFFu) ||
+          (cp >= 0x3040u && cp <= 0xD7AFu)) {
+        return NSWritingDirectionLeftToRight;
+      }
+    }
+  }
+  return fallbackRtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+}
+
 BuiltAttributedResult buildAttributedString(
     const ParagraphSpec &spec,
     float fontScale,
@@ -269,8 +324,7 @@ BuiltAttributedResult buildAttributedString(
 
   NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
   pStyle.alignment = nsAlignmentFromCode(spec.alignment, effectiveRtl);
-  pStyle.baseWritingDirection =
-      effectiveRtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+  pStyle.baseWritingDirection = resolveParagraphWritingDirection(spec, effectiveRtl);
   pStyle.lineBreakMode = NSLineBreakByWordWrapping;
   if (paragraphLineHeightPt > 0.f) {
     pStyle.minimumLineHeight = static_cast<CGFloat>(paragraphLineHeightPt);

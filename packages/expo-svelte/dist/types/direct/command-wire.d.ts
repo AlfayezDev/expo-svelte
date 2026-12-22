@@ -49,9 +49,11 @@ export declare class CommandWriter {
     private buf;
     private len;
     private strings;
+    private stringMap;
     constructor(initialCapacity?: number);
     reset(): void;
     get length(): number;
+    get stringCount(): number;
     private ensure;
     putInt(v: number): void;
     putFloat(v: number): void;

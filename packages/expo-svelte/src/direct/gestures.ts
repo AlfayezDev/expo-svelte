@@ -1,7 +1,13 @@
 /** Native UI-thread gestures batched via `DirectGestureBackend`. */
 
 import { getGestureBackend } from "./jsi-transport.ts";
-import { flushMotion, whenMotionTagReady, type MotionTargetRef, type MotionValue } from "./motion.ts";
+import {
+  flushMotion,
+  syncMotionValueMirror,
+  whenMotionTagReady,
+  type MotionTargetRef,
+  type MotionValue,
+} from "./motion.ts";
 
 // Wire opcodes and flags must match GestureArenaRules.kt and SvelteGestureRules.swift.
 export const GESTURE_PHASE_ACTIVE = 1;
@@ -118,11 +124,42 @@ export interface NativeGestureHandle {
   dispose(): void;
 }
 
+interface PanDriveMirror {
+  readonly drive: PanDriveConfig;
+  readonly rubberLinearEnd: number;
+  readonly rubberFactor: number;
+  startVal: number;
+}
+
 interface GestureCallbacks {
   readonly onActive?: (ev: NativeGestureEvent) => void;
   readonly onUpdate?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
   readonly onCancel?: (ev: NativeGestureEvent) => void;
+  readonly driveX?: PanDriveMirror;
+  readonly driveY?: PanDriveMirror;
+  readonly driveScale?: MotionValue;
+}
+
+function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
+  const scale = m.drive.scale ?? 1;
+  const scaled = delta * scale;
+  let val: number;
+  if (m.drive.mode === "addStart") {
+    val = m.startVal + scaled;
+  } else if (m.drive.mode === "rubber") {
+    const abs = Math.abs(scaled);
+    const sign = scaled < 0 ? -1 : 1;
+    val =
+      abs <= m.rubberLinearEnd
+        ? scaled
+        : sign * (m.rubberLinearEnd + (abs - m.rubberLinearEnd) * m.rubberFactor);
+  } else {
+    val = scaled;
+  }
+  if (typeof m.drive.min === "number" && Number.isFinite(m.drive.min) && val < m.drive.min) val = m.drive.min;
+  if (typeof m.drive.max === "number" && Number.isFinite(m.drive.max) && val > m.drive.max) val = m.drive.max;
+  return val;
 }
 
 let nextGestureId = 1;
@@ -181,15 +218,26 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
   };
   switch (ev.phase) {
     case GESTURE_PHASE_ACTIVE:
+      if (cbs.driveX) cbs.driveX.startVal = cbs.driveX.drive.value.value;
+      if (cbs.driveY) cbs.driveY.startVal = cbs.driveY.drive.value.value;
       cbs.onActive?.(ev);
       return true;
     case GESTURE_PHASE_UPDATE:
+      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
+      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
+      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
       cbs.onUpdate?.(ev);
       return true;
     case GESTURE_PHASE_END:
+      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
+      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
+      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
       cbs.onEnd?.(ev);
       return true;
     case GESTURE_PHASE_CANCEL:
+      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
+      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
+      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
       cbs.onCancel?.(ev);
       return true;
     default:
@@ -278,6 +326,8 @@ export function attachPanGesture(target: MotionTargetRef, config: PanGestureConf
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
       onCancel: config.onCancel,
+      driveX: dx ? { drive: dx, rubberLinearEnd, rubberFactor, startVal: dx.value.value } : undefined,
+      driveY: dy ? { drive: dy, rubberLinearEnd, rubberFactor, startVal: dy.value.value } : undefined,
     },
     (gid, tag, enabled) => {
       let flags = 0;
@@ -366,6 +416,7 @@ export function attachPinchGesture(target: MotionTargetRef, config: PinchGesture
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
       onCancel: config.onCancel,
+      driveScale: config.scaleValue,
     },
     (gid, tag, enabled) => {
       let flags = enabled ? FLAG_ENABLED : 0;

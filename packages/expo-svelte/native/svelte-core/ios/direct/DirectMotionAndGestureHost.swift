@@ -139,6 +139,7 @@ public final class DirectMotionHost: NSObject {
       let st = view.directState
       var touchedTransform = false
       var touchedBox = false
+      var touchedLayout = false
 
       for i in 0..<Int(count) {
         let w = writesPtr[i]
@@ -188,13 +189,48 @@ public final class DirectMotionHost: NSObject {
           st.motionHasZIndex = true
           st.motionZIndex = CGFloat(w.floatValue)
           view.layer.zPosition = st.motionZIndex
-        case 18: // pointerEvents
-          st.pointerEvents = w.floatValue >= 0.5 ? .auto : .none
+        case 12: // width
+          st.motionHasWidth = true
+          st.motionWidth = CGFloat(max(0, w.floatValue))
+          touchedLayout = true
+        case 13: // height
+          st.motionHasHeight = true
+          st.motionHeight = CGFloat(max(0, w.floatValue))
+          touchedLayout = true
+        case 14: // top
+          st.motionHasTop = true
+          st.motionTop = CGFloat(w.floatValue)
+          touchedLayout = true
+        case 15: // originX (pt)
+          st.motionHasOriginX = true
+          st.motionOriginX = CGFloat(w.floatValue)
+          touchedTransform = true
+        case 16: // originY (pt)
+          st.motionHasOriginY = true
+          st.motionOriginY = CGFloat(w.floatValue)
+          touchedTransform = true
+        case 17: // left
+          st.motionHasLeft = true
+          st.motionLeft = CGFloat(w.floatValue)
+          touchedLayout = true
+        case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only — matches MotionGraph.kt & DirectPointerEvents!)
+          let code = max(0, min(3, Int32(w.floatValue.rounded())))
+          st.motionHasPointerEvents = true
+          st.motionPointerEvents = DirectPointerEvents(rawValue: code) ?? .auto
+        case 19: // textColor
+          st.motionHasTextColor = true
+          st.motionTextColorArgb = w.colorArgb
+          if let tv = view as? DirectTextView {
+            tv.setMotionTextColor(w.colorArgb)
+          }
         default:
           break
         }
       }
 
+      if touchedLayout {
+        DirectStyleApplier.applyEffectiveLayout(to: view)
+      }
       if touchedTransform {
         DirectStyleApplier.applyEffectiveTransform(to: view)
         let tx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
@@ -213,17 +249,33 @@ public final class DirectMotionHost: NSObject {
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
     guard let view = lookupView(tag) else { return }
     let st = view.directState
+    let hadLayout = st.motionHasWidth || st.motionHasHeight || st.motionHasLeft || st.motionHasTop
+    let hadTextColor = st.motionHasTextColor
     st.motionMask = 0
     st.motionHasBg = false
     st.motionHasBorderColor = false
     st.motionHasRadius = false
     st.motionHasZIndex = false
+    st.motionHasPointerEvents = false
+    st.motionHasWidth = false
+    st.motionHasHeight = false
+    st.motionHasLeft = false
+    st.motionHasTop = false
+    st.motionHasOriginX = false
+    st.motionHasOriginY = false
+    st.motionHasTextColor = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.alpha = CGFloat(max(0, min(1, st.opacity)))
     view.layer.zPosition = st.zIndex
+    if hadLayout {
+      DirectStyleApplier.applyEffectiveLayout(to: view)
+    }
     DirectStyleApplier.applyEffectiveTransform(to: view)
     DirectStyleApplier.applyBoxVisuals(to: view)
+    if hadTextColor, let tv = view as? DirectTextView {
+      tv.setMotionTextColor(nil)
+    }
     CATransaction.commit()
   }
 
@@ -351,6 +403,10 @@ public final class DirectGestureHost {
     _ = arena.detachTag(tag)
     activePans.removeAll { $0.spec.tag == tag }
     activeTaps.removeAll { $0.spec.tag == tag }
+  }
+
+  public var hasActivePan: Bool {
+    activePans.contains { $0.active && !$0.failed }
   }
 
   public func clear() {

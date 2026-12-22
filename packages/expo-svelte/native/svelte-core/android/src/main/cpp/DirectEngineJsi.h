@@ -20,8 +20,10 @@ void installDirectEngineJsi(
     facebook::jsi::Runtime &rt,
     facebook::jni::global_ref<JMountingManager::javaobject> mountingManager);
 
-// Clears the active `MountingManager` reference and drains pending event rings on teardown.
-void detachDirectEngineMountingManager() noexcept;
+// Clears the active `MountingManager` reference ONLY when it still matches `expected`
+// (prevents GC of a previous instance after JS reload from wiping the newly installed live manager).
+void detachDirectEngineMountingManager(
+    facebook::jni::alias_ref<JMountingManager::javaobject> expected) noexcept;
 
 // True when `tag` lies in `NodeArena`'s disjoint Direct Engine handle space (`[0x40020000..0x5FFFFFFE]`).
 bool isDirectTag(int32_t tag) noexcept;
@@ -95,12 +97,8 @@ void dispatchDirectGestureEvent(
     float scale,
     float absY);
 
-// Attaches Direct Engine UI-thread Reanimated globals (`__svelteDirectUIUpdate`, `__svelteDirectUIClear`)
-// via `dlsym` on `libreanimated.so` (zero compile-time coupling when Reanimated is absent).
+// Legacy Reanimated hook entrypoints retained as no-ops (Direct Engine uses C++20 MotionGraphCore).
 void attachDirectReanimatedUiRuntime() noexcept;
-
-// Dispatches a Direct Engine entering/layout animation synchronously on Reanimated's UI worklet runtime
-// from Android `MountingManager.applyLayout` (UI thread only).
 void dispatchDirectLayoutAnim(
     int32_t tag,
     bool isEntering,

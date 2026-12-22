@@ -56,7 +56,7 @@ SVELTE_DIRECT_EXPORT
 @property(nonatomic) BOOL alignToEnd;
 @property(nonatomic) int32_t pendingJumpIndex;
 @property(nonatomic) float pendingJumpAlign;
-@property(nonatomic, readonly) BOOL pinnedToEnd;
+@property(nonatomic) BOOL pinnedToEnd;
 @property(nonatomic, readonly) float lastScrollOffset;
 
 - (void)updatePadStart:(float)nextPadStart;

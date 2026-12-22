@@ -52,6 +52,7 @@
 - (void)setPendingJumpAlign:(float)v { _state.pendingJumpAlign = v; }
 
 - (BOOL)pinnedToEnd { return _state.pinnedToEnd ? YES : NO; }
+- (void)setPinnedToEnd:(BOOL)v { _state.pinnedToEnd = (v != NO); }
 - (float)lastScrollOffset { return _state.lastScrollOffset; }
 
 - (void)updatePadStart:(float)nextPadStart {

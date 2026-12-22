@@ -77,8 +77,20 @@ public final class DirectRootView: UIView {
   private var lastReportedFontScale: CGFloat = -1
   private var lastReportedRtl: Bool = false
 
+  private struct ActiveTouchEntry {
+    let id: Int32
+    let targetTag: Int32
+    let touch: UITouch
+    let startWinPt: CGPoint
+    weak var scrollView: UIScrollView?
+    let startScrollOffset: CGPoint
+    weak var swipeRow: DirectSwipeRowView?
+    let startSwipeOffset: Float
+    var cancelledByScroll: Bool
+  }
+
   // Multi-touch identifier table mapping active `UITouch` pointers to stable integer IDs.
-  private var activeTouches: [ObjectIdentifier: (id: Int32, targetTag: Int32, touch: UITouch, cancelledByScroll: Bool)] = [:]
+  private var activeTouches: [ObjectIdentifier: ActiveTouchEntry] = [:]
   private var nextTouchId: Int32 = 1
 
   public override init(frame: CGRect) {
@@ -160,18 +172,33 @@ public final class DirectRootView: UIView {
       let key = ObjectIdentifier(t)
       let id = nextTouchId
       nextTouchId = nextTouchId >= 100_000 ? 1 : nextTouchId + 1
-      let hitTarget = resolveDirectTag(for: t, in: hostView)
-      activeTouches[key] = (id: id, targetTag: hitTarget, touch: t, cancelledByScroll: false)
+      let pt = t.location(in: hostView)
+      let hitView = hostView.hitTest(pt, with: nil) ?? t.view
+      let hitTarget = resolveDirectTag(for: t, hitView: hitView)
+      let ancestors = findScrollAndSwipeAncestors(from: hitView)
+      activeTouches[key] = ActiveTouchEntry(
+        id: id,
+        targetTag: hitTarget,
+        touch: t,
+        startWinPt: t.location(in: nil),
+        scrollView: ancestors.scrollView,
+        startScrollOffset: ancestors.scrollView?.contentOffset ?? .zero,
+        swipeRow: ancestors.swipeRow,
+        startSwipeOffset: ancestors.swipeRow?.currentOffsetPt ?? 0,
+        cancelledByScroll: false
+      )
       emitTouchEvent(kind: 0, changed: t, in: hostView)
     }
     gestureHost?.handleTouchesBegan(touches, in: hostView)
   }
 
   fileprivate func handleObservedTouchesMoved(_ touches: Set<UITouch>, in hostView: UIView) {
+    // Evaluate native GestureArena pans first so an activated pan immediately cancels Pressable taps.
+    gestureHost?.handleTouchesMoved(touches, in: hostView)
     for t in touches {
       let key = ObjectIdentifier(t)
       guard var entry = activeTouches[key] else { continue }
-      if !entry.cancelledByScroll && isInsideDraggingScrollView(t.view) {
+      if !entry.cancelledByScroll && shouldCancelTouch(entry, touch: t) {
         entry.cancelledByScroll = true
         activeTouches[key] = entry
         emitTouchEvent(kind: 3, changed: t, in: hostView)
@@ -180,14 +207,19 @@ public final class DirectRootView: UIView {
     if let first = touches.first, activeTouches[ObjectIdentifier(first)]?.cancelledByScroll == false {
       emitTouchEvent(kind: 1, changed: first, in: hostView)
     }
-    gestureHost?.handleTouchesMoved(touches, in: hostView)
   }
 
   fileprivate func handleObservedTouchesEnded(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
       let key = ObjectIdentifier(t)
-      if let entry = activeTouches[key], !entry.cancelledByScroll {
-        emitTouchEvent(kind: 2, changed: t, in: hostView)
+      if var entry = activeTouches[key], !entry.cancelledByScroll {
+        if shouldCancelTouch(entry, touch: t) {
+          entry.cancelledByScroll = true
+          activeTouches[key] = entry
+          emitTouchEvent(kind: 3, changed: t, in: hostView)
+        } else {
+          emitTouchEvent(kind: 2, changed: t, in: hostView)
+        }
       }
       activeTouches.removeValue(forKey: key)
     }
@@ -205,18 +237,65 @@ public final class DirectRootView: UIView {
     gestureHost?.handleTouchesCancelled(touches, in: hostView)
   }
 
+  private func findScrollAndSwipeAncestors(from view: UIView?) -> (scrollView: UIScrollView?, swipeRow: DirectSwipeRowView?) {
+    var scrollView: UIScrollView? = nil
+    var swipeRow: DirectSwipeRowView? = nil
+    var cur = view
+    while let v = cur {
+      if scrollView == nil, let sv = v as? UIScrollView { scrollView = sv }
+      if swipeRow == nil, let sr = v as? DirectSwipeRowView { swipeRow = sr }
+      if scrollView != nil && swipeRow != nil { break }
+      cur = v.superview
+    }
+    return (scrollView, swipeRow)
+  }
+
+  private func shouldCancelTouch(_ entry: ActiveTouchEntry, touch: UITouch) -> Bool {
+    if gestureHost?.hasActivePan == true { return true }
+    if isInsideDraggingScrollView(touch.view) { return true }
+    if let sv = entry.scrollView {
+      let panState = sv.panGestureRecognizer.state
+      if sv.isDragging || sv.isDecelerating || panState == .began || panState == .changed || panState == .ended {
+        return true
+      }
+      let offDx = abs(sv.contentOffset.x - entry.startScrollOffset.x)
+      let offDy = abs(sv.contentOffset.y - entry.startScrollOffset.y)
+      if offDx > 2.0 || offDy > 2.0 { return true }
+      if sv.isScrollEnabled {
+        let winPt = touch.location(in: nil)
+        let dx = abs(winPt.x - entry.startWinPt.x)
+        let dy = abs(winPt.y - entry.startWinPt.y)
+        let canScrollV = sv.contentSize.height > sv.bounds.height + 1.0 || sv.alwaysBounceVertical
+        let canScrollH = sv.contentSize.width > sv.bounds.width + 1.0 || sv.alwaysBounceHorizontal
+        if (canScrollV && dy > 10.0) || (canScrollH && dx > 10.0) {
+          return true
+        }
+      }
+    }
+    if let swipe = entry.swipeRow {
+      if swipe.isDraggingSwipe { return true }
+      if abs(swipe.currentOffsetPt - entry.startSwipeOffset) > 2.0 { return true }
+    }
+    return false
+  }
+
   private func isInsideDraggingScrollView(_ view: UIView?) -> Bool {
     var cur = view
     while let v = cur {
-      if let sv = v as? UIScrollView, sv.isDragging { return true }
+      if let sv = v as? UIScrollView {
+        let panState = sv.panGestureRecognizer.state
+        if sv.isDragging || sv.isDecelerating || panState == .began || panState == .changed || panState == .ended {
+          return true
+        }
+      }
+      if let swipe = v as? DirectSwipeRowView, swipe.isDraggingSwipe { return true }
       cur = v.superview
     }
     return false
   }
 
-  private func resolveDirectTag(for touch: UITouch, in hostView: UIView) -> Int32 {
-    let pt = touch.location(in: hostView)
-    var cur: UIView? = hostView.hitTest(pt, with: nil) ?? touch.view
+  private func resolveDirectTag(for touch: UITouch, hitView: UIView?) -> Int32 {
+    var cur: UIView? = hitView
     while let view = cur {
       if let textView = view as? DirectTextView {
         let local = touch.location(in: textView)
@@ -291,12 +370,14 @@ public final class DirectView: UIView, DirectNodeView {
   private var clipContainer: UIView?
   private var gradientLayer: CAGradientLayer?
   private var borderShapeLayer: CAShapeLayer?
+  private var edgeBorderLayers: [CAShapeLayer?] = []
   private var clipMaskLayer: CAShapeLayer?
 
   private var lastRadii: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
   private var lastUniformRadius = true
   private var lastBorderWidths: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
   private var lastBorderColorArgb: Int32 = 0
+  private var lastHasSides = false
   private var lastBorderStyle: Int32 = 0
   private var lastSideColorMask: Int32 = 0
   private var lastSideColors: (Int32, Int32, Int32, Int32) = (0, 0, 0, 0)
@@ -327,6 +408,7 @@ public final class DirectView: UIView, DirectNodeView {
     uniformRadius: Bool,
     borderWidths: (CGFloat, CGFloat, CGFloat, CGFloat),
     borderColorArgb: Int32,
+    hasSides: Bool,
     borderStyle: Int32,
     sideColorMask: Int32,
     sideColors: (Int32, Int32, Int32, Int32),
@@ -341,6 +423,7 @@ public final class DirectView: UIView, DirectNodeView {
     lastUniformRadius = uniformRadius
     lastBorderWidths = borderWidths
     lastBorderColorArgb = borderColorArgb
+    lastHasSides = hasSides
     lastBorderStyle = borderStyle
     lastSideColorMask = sideColorMask
     lastSideColors = sideColors
@@ -382,7 +465,8 @@ public final class DirectView: UIView, DirectNodeView {
     let b = bounds
     let bgAlpha = (UInt32(bitPattern: lastBgArgb) >> 24) & 0xFF
     let bgColor: UIColor = bgAlpha > 0 ? uiColorFromArgb(lastBgArgb) : .clear
-    let maxR = max(max(lastRadii.0, lastRadii.1), max(lastRadii.2, lastRadii.3))
+    let rawMaxR = max(max(lastRadii.0, lastRadii.1), max(lastRadii.2, lastRadii.3))
+    let maxR = DirectStyleApplier.clampedCornerRadius(rawMaxR, in: b.size)
     let needsDual = (clipContainer != nil)
 
     // Sync inner clip container geometry when dual shadow+clip is active.
@@ -472,25 +556,32 @@ public final class DirectView: UIView, DirectNodeView {
       gradientLayer = nil
     }
 
-    // Borders: fast path uses `CALayer.borderWidth` for uniform solid borders; complex/mixed uses `CAShapeLayer`.
+    // Borders: fast path uses `CALayer.borderWidth` for uniform solid borders; uniform styled/non-uniform-radius uses
+    // one closed `CAShapeLayer`; partial/per-side widths or colors draw ONLY the active sides with their resolved colors.
     let bwL = lastBorderWidths.0, bwT = lastBorderWidths.1, bwR = lastBorderWidths.2, bwB = lastBorderWidths.3
     let maxBw = max(max(bwL, bwT), max(bwR, bwB))
+    let resolvedCols = DirectStyleApplier.resolveSideColors(
+      hasSides: lastHasSides, uniformArgb: lastBorderColorArgb, mask: lastSideColorMask, sideColors: lastSideColors)
+    let cL = resolvedCols.0, cT = resolvedCols.1, cR = resolvedCols.2, cB = resolvedCols.3
     let uniformBw = (bwL == bwT && bwT == bwR && bwR == bwB)
-    let simpleBorder = uniformBw && lastUniformRadius && lastBorderStyle == 0 && lastSideColorMask == 0
+    let uniformColor = (cL == cT && cT == cR && cR == cB)
 
     if maxBw <= 0 {
       surfaceLayer.borderWidth = 0
       surfaceLayer.borderColor = nil
       borderShapeLayer?.removeFromSuperlayer()
       borderShapeLayer = nil
-    } else if simpleBorder {
+      clearEdgeBorderLayers()
+    } else if uniformBw && uniformColor && lastUniformRadius && lastBorderStyle == 0 {
       borderShapeLayer?.removeFromSuperlayer()
       borderShapeLayer = nil
+      clearEdgeBorderLayers()
       surfaceLayer.borderWidth = maxBw
-      surfaceLayer.borderColor = uiColorFromArgb(lastBorderColorArgb).cgColor
-    } else {
+      surfaceLayer.borderColor = uiColorFromArgb(cL).cgColor
+    } else if uniformBw && uniformColor {
       surfaceLayer.borderWidth = 0
       surfaceLayer.borderColor = nil
+      clearEdgeBorderLayers()
       let sl = borderShapeLayer ?? CAShapeLayer()
       if sl.superlayer !== surfaceLayer {
         sl.removeFromSuperlayer()
@@ -498,20 +589,152 @@ public final class DirectView: UIView, DirectNodeView {
       }
       sl.frame = CGRect(origin: .zero, size: b.size)
       sl.fillColor = nil
-      sl.strokeColor = uiColorFromArgb(lastBorderColorArgb).cgColor
+      sl.strokeColor = uiColorFromArgb(cL).cgColor
       sl.lineWidth = maxBw
       let insetRect = CGRect(origin: .zero, size: b.size).insetBy(dx: maxBw * 0.5, dy: maxBw * 0.5)
       sl.path = DirectStyleApplier.roundedPath(in: insetRect, radii: lastRadii).cgPath
-      if lastBorderStyle == 1 {
-        sl.lineDashPattern = [NSNumber(value: Double(maxBw * 3)), NSNumber(value: Double(maxBw * 2))]
-      } else if lastBorderStyle == 2 {
-        sl.lineDashPattern = [NSNumber(value: Double(maxBw)), NSNumber(value: Double(maxBw))]
-      } else {
-        sl.lineDashPattern = nil
-      }
+      sl.lineDashPattern = borderDashPattern(style: lastBorderStyle, lineWidth: maxBw)
       borderShapeLayer = sl
+    } else {
+      surfaceLayer.borderWidth = 0
+      surfaceLayer.borderColor = nil
+      borderShapeLayer?.removeFromSuperlayer()
+      borderShapeLayer = nil
+      syncPerSideBorders(
+        on: surfaceLayer,
+        size: b.size,
+        widths: (bwL, bwT, bwR, bwB),
+        colors: (cL, cT, cR, cB)
+      )
     }
     _ = needsDual
+  }
+
+  private func clearEdgeBorderLayers() {
+    guard !edgeBorderLayers.isEmpty else { return }
+    for idx in 0..<edgeBorderLayers.count {
+      edgeBorderLayers[idx]?.removeFromSuperlayer()
+      edgeBorderLayers[idx] = nil
+    }
+  }
+
+  private func borderDashPattern(style: Int32, lineWidth: CGFloat) -> [NSNumber]? {
+    if style == 1 {
+      return [NSNumber(value: Double(lineWidth * 3)), NSNumber(value: Double(lineWidth * 2))]
+    } else if style == 2 {
+      return [NSNumber(value: Double(lineWidth)), NSNumber(value: Double(lineWidth))]
+    }
+    return nil
+  }
+
+  private func syncPerSideBorders(
+    on surfaceLayer: CALayer,
+    size: CGSize,
+    widths: (CGFloat, CGFloat, CGFloat, CGFloat),
+    colors: (Int32, Int32, Int32, Int32)
+  ) {
+    let w = size.width
+    let h = size.height
+    guard w > 0 && h > 0 else {
+      clearEdgeBorderLayers()
+      return
+    }
+    if edgeBorderLayers.count < 4 {
+      edgeBorderLayers = [nil, nil, nil, nil]
+    }
+    let cap = min(w, h) * 0.5
+    let tl = min(max(0, lastRadii.0), cap)
+    let tr = min(max(0, lastRadii.1), cap)
+    let br = min(max(0, lastRadii.2), cap)
+    let bl = min(max(0, lastRadii.3), cap)
+
+    let bwArr = [widths.0, widths.1, widths.2, widths.3]
+    let colArr = [colors.0, colors.1, colors.2, colors.3]
+    let dashStyle = lastBorderStyle
+
+    for side in 0..<4 {
+      let bw = bwArr[side]
+      let argb = colArr[side]
+      let alpha = (UInt32(bitPattern: argb) >> 24) & 0xFF
+      guard bw > 0 && alpha > 0 else {
+        edgeBorderLayers[side]?.removeFromSuperlayer()
+        edgeBorderLayers[side] = nil
+        continue
+      }
+      let sl = edgeBorderLayers[side] ?? CAShapeLayer()
+      if sl.superlayer !== surfaceLayer {
+        sl.removeFromSuperlayer()
+        surfaceLayer.addSublayer(sl)
+      }
+      sl.frame = CGRect(origin: .zero, size: size)
+      sl.fillColor = nil
+      sl.strokeColor = uiColorFromArgb(argb).cgColor
+      sl.lineWidth = bw
+      sl.lineDashPattern = borderDashPattern(style: dashStyle, lineWidth: bw)
+
+      let half = bw * 0.5
+      let path = UIBezierPath()
+      switch side {
+      case 0: // Left
+        if tl > half {
+          path.addArc(
+            withCenter: CGPoint(x: tl, y: tl), radius: tl - half,
+            startAngle: .pi * 1.25, endAngle: .pi, clockwise: false)
+        } else {
+          path.move(to: CGPoint(x: half, y: 0))
+        }
+        path.addLine(to: CGPoint(x: half, y: bl > half ? h - bl : h))
+        if bl > half {
+          path.addArc(
+            withCenter: CGPoint(x: bl, y: h - bl), radius: bl - half,
+            startAngle: .pi, endAngle: .pi * 0.75, clockwise: false)
+        }
+      case 1: // Top
+        if tl > half {
+          path.addArc(
+            withCenter: CGPoint(x: tl, y: tl), radius: tl - half,
+            startAngle: .pi * 1.25, endAngle: .pi * 1.5, clockwise: true)
+        } else {
+          path.move(to: CGPoint(x: 0, y: half))
+        }
+        path.addLine(to: CGPoint(x: tr > half ? w - tr : w, y: half))
+        if tr > half {
+          path.addArc(
+            withCenter: CGPoint(x: w - tr, y: tr), radius: tr - half,
+            startAngle: .pi * 1.5, endAngle: .pi * 1.75, clockwise: true)
+        }
+      case 2: // Right
+        if tr > half {
+          path.addArc(
+            withCenter: CGPoint(x: w - tr, y: tr), radius: tr - half,
+            startAngle: .pi * 1.75, endAngle: .pi * 2.0, clockwise: true)
+        } else {
+          path.move(to: CGPoint(x: w - half, y: 0))
+        }
+        path.addLine(to: CGPoint(x: w - half, y: br > half ? h - br : h))
+        if br > half {
+          path.addArc(
+            withCenter: CGPoint(x: w - br, y: h - br), radius: br - half,
+            startAngle: 0, endAngle: .pi * 0.25, clockwise: true)
+        }
+      default: // Bottom (3)
+        if br > half {
+          path.addArc(
+            withCenter: CGPoint(x: w - br, y: h - br), radius: br - half,
+            startAngle: .pi * 0.25, endAngle: .pi * 0.5, clockwise: true)
+        } else {
+          path.move(to: CGPoint(x: w, y: h - half))
+        }
+        path.addLine(to: CGPoint(x: bl > half ? bl : 0, y: h - half))
+        if bl > half {
+          path.addArc(
+            withCenter: CGPoint(x: bl, y: h - bl), radius: bl - half,
+            startAngle: .pi * 0.5, endAngle: .pi * 0.75, clockwise: true)
+        }
+      }
+      sl.path = path.cgPath
+      edgeBorderLayers[side] = sl
+    }
   }
 
   // MARK: - Pointer Events, HitSlop & zPosition Hit Testing
@@ -527,7 +750,7 @@ public final class DirectView: UIView, DirectNodeView {
 
   public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     guard !isHidden, alpha >= 0.01 else { return nil }
-    let pe = directState.pointerEvents
+    let pe = directState.effectivePointerEvents
     if pe == .none { return nil }
 
     let insideSelf = self.point(inside: point, with: event)

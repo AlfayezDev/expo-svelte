@@ -19,6 +19,9 @@ import { join, resolve } from 'node:path';
 import * as readline from 'node:readline';
 
 import { NativeNode } from '../../../src/renderer.ts';
+import { CommandWriter } from '../../../src/direct/command-wire.ts';
+import { encodeStyleDiff } from '../../../src/direct/style-atoms.ts';
+import type { DirectCoreTransport } from '../../../src/direct/host-context.ts';
 import {
 	DirectHost,
 	DirectStyleAtomPool,
@@ -1391,5 +1394,122 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(propPayload(tScExp, StylePropId.FlexGrow, 1)).toEqual([f32Bits(0)]);
 		expect(propPayload(tScExp, StylePropId.FlexShrink, 1)).toEqual([f32Bits(0)]);
 		host.stopSurface(56);
+	});
+
+	test('Fable audit TS invariants: string interning, coupled style unset, default submitBehavior, seq-checked motion sync & gesture mirror', () => {
+		// 1. CommandWriter deduplicates repeated strings within a batch.
+		const cw = new CommandWriter(64);
+		const i0 = cw.addString('Inter-Medium');
+		const i1 = cw.addString('Inter-Bold');
+		const i2 = cw.addString('Inter-Medium');
+		expect(i0).toBe(0);
+		expect(i1).toBe(1);
+		expect(i2).toBe(0);
+		expect(cw.stringCount).toBe(2);
+
+		// 2. Coupled style unset: removing zIndex while elevation remains must NOT emit UNSET Elevation.
+		const cwStyle = new CommandWriter(128);
+		encodeStyleDiff(cwStyle, 100, { zIndex: 5, elevation: 4, visibility: 'hidden', opacity: 0.5 }, { elevation: 4, opacity: 0.5 }, null, null, null);
+		const snap = cwStyle.snapshot();
+		const ops = Array.from(snap.cmds.subarray(0, snap.cmdCount));
+		let sawUnsetElevation = false;
+		let sawUnsetOpacity = false;
+		let sawSetElevation = false;
+		let sawSetOpacity = false;
+		for (let i = 0; i + 2 < ops.length; i++) {
+			if (ops[i] === CmdOp.UnsetProp && ops[i + 2] === StylePropId.Elevation) sawUnsetElevation = true;
+			if (ops[i] === CmdOp.UnsetProp && ops[i + 2] === StylePropId.Opacity) sawUnsetOpacity = true;
+			if (ops[i] === CmdOp.SetProp && ops[i + 2] === StylePropId.Elevation) sawSetElevation = true;
+			if (ops[i] === CmdOp.SetProp && ops[i + 2] === StylePropId.Opacity) sawSetOpacity = true;
+		}
+		expect(sawUnsetElevation).toBe(false);
+		expect(sawUnsetOpacity).toBe(false);
+		expect(sawSetElevation).toBe(true);
+		expect(sawSetOpacity).toBe(true);
+
+		// 3. Default submitBehavior resolves to blurAndSubmit (2) on single-line and newline (3) on multiline.
+		const captured: number[][] = [];
+		const transport: DirectCoreTransport = {
+			submitBatch(batch) {
+				captured.push(Array.from(batch.cmds.subarray(0, batch.cmdCount)));
+				return { status: CoreStatus.Ok, opCount: batch.cmdCount };
+			},
+			getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			drainEvents: () => [],
+		};
+		const host = new DirectHost(createHostContext({ transport }));
+		const root = el('native-view', {});
+		const single = el('native-input', {});
+		const multi = el('native-input', { multiline: true });
+		appendChild(root, single);
+		appendChild(root, multi);
+		host.startSurface(57, root, { widthDp: 390, heightDp: 844, density: 3, fontScale: 1, rtl: false });
+		const tSingle = host.tagOf(single)!;
+		const tMulti = host.tagOf(multi)!;
+		const bOps = captured[0]!;
+		const readSubmitCode = (tag: number): number | undefined => {
+			for (let i = 0; i + 4 < bOps.length; i++) {
+				if (bOps[i] === CmdOp.SetProp && bOps[i + 1] === tag && bOps[i + 2] === StylePropId.InputReturnKey) {
+					return bOps[i + 4];
+				}
+			}
+			return undefined;
+		};
+		expect(readSubmitCode(tSingle)).toBe(2);
+		expect(readSubmitCode(tMulti)).toBe(3);
+		host.stopSurface(57);
+
+		// 4. Interrupted motionFinish never overwrites newer .set() value; pan CANCEL syncs JS mirror.
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: CoreStatus.Ok, opCount: 0 }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: () => true,
+				gestureBatch: () => true,
+			};
+			const mv = createMotionValue(0);
+			mv.spring(1, { onFinish: () => {} });
+			// seq 1 is in flight; caller immediately sets mv.value = 0 (bumps activeSeq)
+			mv.set(0);
+			dispatchMotionFinishEvent(mv.id, 1, false, 0.72);
+			expect(mv.value).toBe(0);
+
+			let seenMirrorInCancel = -1;
+			const pan = attachPanGesture(999, {
+				driveY: { value: mv, mode: 'absolute', min: 0, max: 200 },
+				onCancel: () => {
+					seenMirrorInCancel = mv.value;
+				},
+			});
+			dispatchNativeGestureEvent({
+				target: 999,
+				gestureId: pan.gestureId,
+				phase: 1,
+				state: 0,
+				translationX: 0,
+				translationY: 0,
+			});
+			dispatchNativeGestureEvent({
+				target: 999,
+				gestureId: pan.gestureId,
+				phase: 4,
+				state: 0,
+				translationX: 0,
+				translationY: 48,
+			});
+			expect(seenMirrorInCancel).toBe(48);
+			pan.dispose();
+			mv.dispose();
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
 	});
 });

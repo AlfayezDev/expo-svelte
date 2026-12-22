@@ -63,8 +63,9 @@ public final class DirectImageCache {
   ) {
     let baseKey = cacheKey ?? uri
     let memKey = "\(baseKey)#\(targetMaxPixel)" as NSString
-    let allowMem = (cachePolicy != 1 && cachePolicy != 3)
-    let allowDisk = (cachePolicy != 1 && cachePolicy != 2)
+    // Matches TS/Android `ImageCacheRules`: 0=memory-disk, 1=memory, 2=disk, 3=none.
+    let allowMem = (cachePolicy == 0 || cachePolicy == 1)
+    let allowDisk = (cachePolicy == 0 || cachePolicy == 2)
 
     if allowMem, let hit = memoryCache.object(forKey: memKey) {
       completion(hit, nil)

@@ -12,6 +12,39 @@ import UIKit
 ///   (`masksToBounds = false`) + an inner clipped child container (`clipsToBounds = true`).
 public enum DirectStyleApplier {
 
+  /// Clamps a CSS `borderRadius` (including `radius.pill = 999` / Tailwind `rounded-full = 9999`) to
+  /// `min(width, height) * 0.5`. On iOS CoreAnimation, `cornerCurve = .continuous` with a radius larger
+  /// than half the shorter dimension collapses the squircle path to empty (erasing pill backgrounds and
+  /// clipping children under `clipsToBounds = true`).
+  @inline(__always)
+  public static func clampedCornerRadius(_ raw: CGFloat, in size: CGSize) -> CGFloat {
+    let r = max(0, raw)
+    guard r > 0 else { return 0 }
+    let w = max(0, size.width)
+    let h = max(0, size.height)
+    guard w > 0, h > 0 else { return r }
+    return min(r, min(w, h) * 0.5)
+  }
+
+  /// Resolves per-side border colors `(left, top, right, bottom)` matching `CoreStyleWire.h` & Android `StyleRules.sideColors`.
+  @inline(__always)
+  public static func resolveSideColors(
+    hasSides: Bool,
+    uniformArgb: Int32,
+    mask: Int32,
+    sideColors: (Int32, Int32, Int32, Int32)
+  ) -> (Int32, Int32, Int32, Int32) {
+    if !hasSides {
+      return (uniformArgb, uniformArgb, uniformArgb, uniformArgb)
+    }
+    let black = Int32(bitPattern: 0xFF00_0000)
+    let cL = (mask & 1) != 0 ? sideColors.0 : black
+    let cT = (mask & 2) != 0 ? sideColors.1 : black
+    let cR = (mask & 4) != 0 ? sideColors.2 : black
+    let cB = (mask & 8) != 0 ? sideColors.3 : black
+    return (cL, cT, cR, cB)
+  }
+
   /// Applies committed Yoga layout in points using strictly `bounds.size` + `center`.
   public static func applyLayout(
     to view: DirectNodeView,
@@ -36,28 +69,49 @@ public enum DirectStyleApplier {
     st.padB = padB
     st.displayNone = displayNone
 
+    applyEffectiveLayout(to: view)
+  }
+
+  /// Applies effective layout combining committed Yoga geometry with active MotionGraph `width`/`height`/`left`/`top` overrides.
+  public static func applyEffectiveLayout(to view: DirectNodeView) {
+    let st = view.directState
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
-    if view.isHidden != displayNone {
-      view.isHidden = displayNone
+    if view.isHidden != st.displayNone {
+      view.isHidden = st.displayNone
     }
 
     // Hard Invariant (Mutant #12): ALWAYS update `bounds.size` + `center`, NEVER `view.frame`!
     // Preserve `bounds.origin` so `UIScrollView` / `DirectListView` contentOffset is never clobbered.
     let origin = view.bounds.origin
-    let newSize = CGSize(width: max(0, width), height: max(0, height))
-    if view.bounds.size != newSize {
+    let effW = max(0, st.effectiveWidth)
+    let effH = max(0, st.effectiveHeight)
+    let newSize = CGSize(width: effW, height: effH)
+    let sizeChanged = view.bounds.size != newSize
+    if sizeChanged {
       view.bounds = CGRect(origin: origin, size: newSize)
     }
-    let newCenter = CGPoint(x: x + newSize.width * 0.5, y: y + newSize.height * 0.5)
+    let newCenter = CGPoint(x: st.effectiveX + effW * 0.5, y: st.effectiveY + effH * 0.5)
     if view.center != newCenter {
       view.center = newCenter
     }
 
+    // Re-clamp non-DirectView cornerRadius when bounds resize (e.g. 0x0 -> pill bounds).
+    if sizeChanged && !(view is DirectView) {
+      let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+        ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
+        : st.radii
+      let rawMaxR = max(max(radii.0, radii.1), max(radii.2, radii.3))
+      if rawMaxR > 0 {
+        view.layer.cornerRadius = clampedCornerRadius(rawMaxR, in: newSize)
+      }
+    }
+
     // Recompute pivot transform if a non-default `transformOrigin` depends on box size.
-    if st.hasNonIdentityTransform && (st.originXUnit != 0 || st.originYUnit != 0) {
+    if st.hasNonIdentityTransform &&
+      (st.originXUnit != 0 || st.originYUnit != 0 || st.motionHasOriginX || st.motionHasOriginY) {
       applyEffectiveTransform(to: view)
     }
     view.directDidUpdateLayout()
@@ -98,6 +152,7 @@ public enum DirectStyleApplier {
       st.shadows = p.style.shadows
       st.linearGradient = p.style.linearGradient
       st.filters = p.style.filters
+      st.hasSides = p.style.hasSides
       st.borderStyle = p.style.borderStyle
       st.sideColorMask = p.style.sideMask
       st.sideColors = p.style.sideColors
@@ -109,17 +164,24 @@ public enum DirectStyleApplier {
       st.shadows = nil
       st.linearGradient = nil
       st.filters = nil
+      st.hasSides = false
       st.borderStyle = 0
       st.sideColorMask = 0
       st.sideColors = (0, 0, 0, 0)
       st.originXUnit = 0; st.originX = 0; st.originYUnit = 0; st.originY = 0
     }
 
-    // Opacity (respect active MotionGraph override)
-    let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
-    let clampedAlpha = CGFloat(max(0, min(1, effOpacity)))
-    if view.alpha != clampedAlpha {
-      view.alpha = clampedAlpha
+    // Opacity (respect active SwipeRow or MotionGraph override)
+    if st.swipeOverridesAlpha {
+      if view.alpha != st.swipeOverrideAlpha {
+        view.alpha = st.swipeOverrideAlpha
+      }
+    } else {
+      let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+      let clampedAlpha = CGFloat(max(0, min(1, effOpacity)))
+      if view.alpha != clampedAlpha {
+        view.alpha = clampedAlpha
+      }
     }
 
     // zPosition stacking
@@ -147,6 +209,13 @@ public enum DirectStyleApplier {
   /// Computes pivot-aware `CGAffineTransform` combining Layer-0 base + MotionGraph overrides.
   public static func applyEffectiveTransform(to view: DirectNodeView) {
     let st = view.directState
+    if st.swipeOverridesTransform {
+      st.hasNonIdentityTransform = !st.swipeOverrideTransform.isIdentity
+      if view.transform != st.swipeOverrideTransform {
+        view.transform = st.swipeOverrideTransform
+      }
+      return
+    }
     let tx = (st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx
     let ty = (st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty
     let sx = (st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx
@@ -163,19 +232,27 @@ public enum DirectStyleApplier {
       return
     }
 
-    let w = st.width
-    let h = st.height
+    let w = st.effectiveWidth
+    let h = st.effectiveHeight
     let ox: CGFloat
-    switch st.originXUnit {
-    case 1: ox = st.originX - w * 0.5
-    case 2: ox = (st.originX * 0.01 - 0.5) * w
-    default: ox = 0
+    if st.motionHasOriginX {
+      ox = st.motionOriginX - w * 0.5
+    } else {
+      switch st.originXUnit {
+      case 1: ox = st.originX - w * 0.5
+      case 2: ox = (st.originX * 0.01 - 0.5) * w
+      default: ox = 0
+      }
     }
     let oy: CGFloat
-    switch st.originYUnit {
-    case 1: oy = st.originY - h * 0.5
-    case 2: oy = (st.originY * 0.01 - 0.5) * h
-    default: oy = 0
+    if st.motionHasOriginY {
+      oy = st.motionOriginY - h * 0.5
+    } else {
+      switch st.originYUnit {
+      case 1: oy = st.originY - h * 0.5
+      case 2: oy = (st.originY * 0.01 - 0.5) * h
+      default: oy = 0
+      }
     }
 
     let rad = rotDeg * (.pi / 180.0)
@@ -212,6 +289,7 @@ public enum DirectStyleApplier {
     let hasShadow = (st.shadows?.isEmpty == false) || st.elevation > 0.1
     let wantsClip = (st.overflow == 1) // overflow: hidden
 
+    let effHasSides = st.hasSides && !st.motionHasBorderColor
     if let directView = view as? DirectView {
       directView.applyBoxDecorations(
         bgArgb: effBg,
@@ -219,6 +297,7 @@ public enum DirectStyleApplier {
         uniformRadius: uniformRadius,
         borderWidths: st.borderWidths,
         borderColorArgb: effBorderColor,
+        hasSides: effHasSides,
         borderStyle: st.borderStyle,
         sideColorMask: st.sideColorMask,
         sideColors: st.sideColors,
@@ -234,16 +313,20 @@ public enum DirectStyleApplier {
     // Standard non-DirectView nodes (Text, Image, Input, Switch, Scroll, Blur, etc.)
     let bgAlpha = (UInt32(bitPattern: effBg) >> 24) & 0xFF
     view.backgroundColor = bgAlpha > 0 ? uiColorFromArgb(effBg) : .clear
-    view.layer.cornerRadius = maxRadius
+    let clampedR = clampedCornerRadius(maxRadius, in: view.bounds.size)
+    view.layer.cornerRadius = clampedR
     view.layer.cornerCurve = .continuous
 
     let bw = max(max(st.borderWidths.0, st.borderWidths.1), max(st.borderWidths.2, st.borderWidths.3))
+    let resolvedSideCols = resolveSideColors(
+      hasSides: effHasSides, uniformArgb: effBorderColor, mask: st.sideColorMask, sideColors: st.sideColors)
     view.layer.borderWidth = bw
-    view.layer.borderColor = bw > 0 ? uiColorFromArgb(effBorderColor).cgColor : nil
+    view.layer.borderColor = bw > 0 ? uiColorFromArgb(resolvedSideCols.0).cgColor : nil
 
     // Non-DirectView blur nodes keep outer clipsToBounds so blur respects rounded corners.
-    if view is DirectBlurView {
-      view.clipsToBounds = (wantsClip || maxRadius > 0)
+    if let blur = view as? DirectBlurView {
+      blur.clipsToBounds = (wantsClip || clampedR > 0)
+      blur.syncCornerRadius(clampedR)
     } else if hasShadow && !wantsClip {
       applyShadowToLayer(view.layer, shadows: st.shadows, elevation: st.elevation, bounds: view.bounds, radii: radii)
       view.clipsToBounds = false

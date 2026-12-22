@@ -219,6 +219,42 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private fun viewContext(): Context =
     themed ?: ThemedReactContext(reactContext, reactContext, "SvelteEngine", root.surfaceId).also { themed = it }
 
+  private val componentCallbacks = object : ComponentCallbacks2 {
+    override fun onTrimMemory(level: Int) {
+      if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
+      }
+    }
+
+    // Font scale, locale and layout direction all change what a text layout looks like.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+      val changes = seenConfiguration.diff(newConfig)
+      seenConfiguration = Configuration(newConfig)
+      if (lab.inputSpare && changes and SPARE_CONFIGURATION != 0) {
+        // An input built for the font scale, locale, night mode, density or direction that is gone would carry them: it is dropped, and the next one is built now.
+        EngineInput.discardSpare()
+        handler.post { themed?.let { InputWarmup.stock(it, 0L) } }
+      }
+      handler.post {
+        TextLayouts.clearCache()
+        if (lab.directEngine && root.surfaceId > 0 && root.width > 0 && root.height > 0) {
+          val dm = reactContext.resources.displayMetrics
+          val d = if (dm.density > 0f) dm.density else 1f
+          val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
+          val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
+          val wDp = root.width / d
+          val hDp = root.height / d
+          native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
+        }
+      }
+    }
+
+    @Deprecated("Superseded by onTrimMemory")
+    override fun onLowMemory() {
+      handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
+    }
+  }
+
   init {
     TextLayouts.init(reactContext.assets)
     root.onSurfaceSizeChanged = { sid, widthDp, heightDp, density, fontScale, rtl ->
@@ -226,41 +262,24 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         native?.dispatchSurfaceConfig(sid, widthDp, heightDp, density, fontScale, rtl)
       }
     }
-    appContext.registerComponentCallbacks(object : ComponentCallbacks2 {
-      override fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-          handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
-        }
-      }
+    appContext.registerComponentCallbacks(componentCallbacks)
+  }
 
-      // Font scale, locale and layout direction all change what a text layout looks like.
-      override fun onConfigurationChanged(newConfig: Configuration) {
-        val changes = seenConfiguration.diff(newConfig)
-        seenConfiguration = Configuration(newConfig)
-        if (lab.inputSpare && changes and SPARE_CONFIGURATION != 0) {
-          // An input built for the font scale, locale, night mode, density or direction that is gone would carry them: it is dropped, and the next one is built now.
-          EngineInput.discardSpare()
-          handler.post { themed?.let { InputWarmup.stock(it, 0L) } }
-        }
-        handler.post {
-          TextLayouts.clearCache()
-          if (lab.directEngine && root.surfaceId > 0 && root.width > 0 && root.height > 0) {
-            val dm = reactContext.resources.displayMetrics
-            val d = if (dm.density > 0f) dm.density else 1f
-            val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
-            val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            val wDp = root.width / d
-            val hDp = root.height / d
-            native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
-          }
-        }
-      }
-
-      @Deprecated("Superseded by onTrimMemory")
-      override fun onLowMemory() {
-        handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
-      }
-    })
+  /** Tears down main-thread state, unregisters component callbacks, and detaches [root] on module reload/destroy. */
+  fun destroy() {
+    try {
+      appContext.unregisterComponentCallbacks(componentCallbacks)
+    } catch (_: Throwable) {}
+    handler.removeCallbacksAndMessages(null)
+    scrollDrive.clear()
+    animator.clear()
+    motion.clear()
+    gestureHost.clear()
+    foreign?.uninstall()
+    disableGestures()
+    pool.clear()
+    root.removeAllViews()
+    (root.parent as? ViewGroup)?.removeView(root)
   }
 
   /**
@@ -852,6 +871,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       // A view the keyboard follows may be in a modal now that the batch has put it in its place (a view is created and registered before it is inserted).
       if (insert > 0) keyboard.placed()
       expireEarlyAnimated()
+    } catch (t: Throwable) {
+      Log.e("SvelteEngine", "MountingManager.apply failed at opIndex=$i surface=$surfaceId", t)
     } finally {
       dirtyTexts.clear()
       dirtyLists.clear()

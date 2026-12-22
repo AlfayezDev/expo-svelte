@@ -31,6 +31,8 @@ import {
   CoreStatus,
   Kind,
   MAX_ATOMS_IN_POOL,
+  MAX_COMMAND_INTS_PER_BATCH,
+  MAX_STRINGS_PER_BATCH,
   StylePropId,
   type KindValue,
 } from "./wire-constants.ts";
@@ -879,76 +881,91 @@ export class DirectHost {
     if (!surf) return;
     surf.dirty = false;
 
-    this.writer.reset();
-    if (!surf.createdOnCore) {
-      this.writer.createSurface(
-        surfaceId,
-        surf.config.widthDp,
-        surf.config.heightDp,
-        surf.config.density,
-        surf.config.fontScale,
-        surf.config.rtl,
-      );
-    }
-
     const newlyCreated: NodeRecord[] = [];
     const newlyCommittedSpans: NativeNode[] = [];
     const pendingRemoval: NodeRecord[] = [];
-    // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
-    const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
-    const baseInherited: TextInheritedStyle = {
-      color: defaultInk,
-      hasExplicitColor: false,
-      fontSizeDp: 14,
-      // 0 = "not set" (matches PropsEncoder.cpp:485 & Props.kt:59 so unstyled default text keeps hinted paint).
-      fontWeight: 0,
-      italic: false,
-      fontFamily: undefined,
-      letterSpacingDp: 0,
-      lineHeightDp: 0,
-      lineHeightFactor: undefined,
-      letterSpacingEm: undefined,
-      allowFontScaling: true,
-      maxFontSizeMultiplier: 0,
-      textTransform: 0,
-      textFlags: 0,
-      dir: undefined,
-    };
+    let res: ReturnType<DirectHostContext["transport"]["submitBatch"]>;
 
-    const rootRec = this.reconcileElement(surf, surf.rootNode, baseInherited, baseInherited, newlyCreated, newlyCommittedSpans, pendingRemoval);
-    if (!surf.createdOnCore) {
-      if (rootRec) this.writer.setChildren(surfaceId, [rootRec.tag]);
-      else this.writer.setChildren(surfaceId, []);
-    }
-
-    // Upload any newly auto-baked Tier-1 CSS atoms before submitting the command batch referencing them.
-    if (this.atomPoolDirty && this.ctx.transport.loadStyleAtomPool) {
-      this.syncAtomPool();
-    }
-
-    // Recursively tear down subtrees that were unlinked OR absorbed from standalone `Kind.Text` into an inline run.
-    for (let i = 0; i < pendingRemoval.length; i++) {
-      const cand = pendingRemoval[i]!;
-      if (this.nodeMap.get(cand.node) !== cand) continue;
-      if (this.virtualSpanTagByNode.has(cand.node)) {
-        cand.activeRef = null;
-        cand.activeRefRaw = null;
-        this.teardownSubtree(surf, cand);
-        continue;
+    try {
+      this.writer.reset();
+      if (!surf.createdOnCore) {
+        this.writer.createSurface(
+          surfaceId,
+          surf.config.widthDp,
+          surf.config.heightDp,
+          surf.config.density,
+          surf.config.fontScale,
+          surf.config.rtl,
+        );
       }
-      if (this.findSurfaceForNode(cand.node) === surf) continue;
-      this.teardownSubtree(surf, cand);
-    }
 
-    if (this.writer.length === 0 && surf.createdOnCore && pendingRemoval.length === 0) {
-      return;
-    }
+      // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
+      const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
+      const baseInherited: TextInheritedStyle = {
+        color: defaultInk,
+        hasExplicitColor: false,
+        fontSizeDp: 14,
+        // 0 = "not set" (matches PropsEncoder.cpp:485 & Props.kt:59 so unstyled default text keeps hinted paint).
+        fontWeight: 0,
+        italic: false,
+        fontFamily: undefined,
+        letterSpacingDp: 0,
+        lineHeightDp: 0,
+        lineHeightFactor: undefined,
+        letterSpacingEm: undefined,
+        allowFontScaling: true,
+        maxFontSizeMultiplier: 0,
+        textTransform: 0,
+        textFlags: 0,
+        dir: undefined,
+      };
 
-    const seq = this.txSeq++;
-    this.writer.commit(surfaceId, seq);
-    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
-    if (res.status !== CoreStatus.Ok) {
-      const err = new Error(`DirectHost.flushSurface(${surfaceId}) commit failed: CoreStatus=${res.status}`);
+      const rootRec = this.reconcileElement(
+        surf,
+        surf.rootNode,
+        baseInherited,
+        baseInherited,
+        newlyCreated,
+        newlyCommittedSpans,
+        pendingRemoval,
+      );
+      if (!surf.createdOnCore) {
+        if (rootRec) this.writer.setChildren(surfaceId, [rootRec.tag]);
+        else this.writer.setChildren(surfaceId, []);
+      }
+
+      // Upload any newly auto-baked Tier-1 CSS atoms before submitting the command batch referencing them.
+      if (this.atomPoolDirty && this.ctx.transport.loadStyleAtomPool) {
+        this.syncAtomPool();
+      }
+
+      // Recursively tear down subtrees that were unlinked OR absorbed from standalone `Kind.Text` into an inline run.
+      for (let i = 0; i < pendingRemoval.length; i++) {
+        const cand = pendingRemoval[i]!;
+        if (this.nodeMap.get(cand.node) !== cand) continue;
+        if (this.virtualSpanTagByNode.has(cand.node)) {
+          cand.activeRef = null;
+          cand.activeRefRaw = null;
+          this.teardownSubtree(surf, cand);
+          continue;
+        }
+        if (this.findSurfaceForNode(cand.node) === surf) continue;
+        this.teardownSubtree(surf, cand);
+      }
+
+      if (this.writer.length === 0 && surf.createdOnCore && pendingRemoval.length === 0) {
+        return;
+      }
+
+      const seq = this.txSeq++;
+      this.writer.commit(surfaceId, seq);
+      res = this.ctx.transport.submitBatch(this.writer.snapshot());
+      if (res.status !== CoreStatus.Ok) {
+        throw new Error(`DirectHost.flushSurface(${surfaceId}) commit failed: CoreStatus=${res.status}`);
+      }
+    } catch (caught) {
+      this.recoverSurfaceAfterFlushFailure(surf);
+      const err = caught instanceof Error ? caught : new Error(String(caught));
       if (this.ctx.onError) this.ctx.onError(err);
       else throw err;
       return;
@@ -1250,6 +1267,54 @@ export class DirectHost {
     return false;
   }
 
+  /** Flushes an intermediate non-committing command chunk when the batch approaches wire limits. */
+  private flushChunkIfNearLimit(surf: SurfaceRecord): void {
+    const intLimit = (MAX_COMMAND_INTS_PER_BATCH * 3) >> 2;
+    const strLimit = (MAX_STRINGS_PER_BATCH * 3) >> 2;
+    if (this.writer.length < intLimit && this.writer.stringCount < strLimit) return;
+    if (this.atomPoolDirty && this.ctx.transport.loadStyleAtomPool) {
+      this.syncAtomPool();
+    }
+    const chunkRes = this.ctx.transport.submitBatch(this.writer.snapshot());
+    if (chunkRes.status !== CoreStatus.Ok) {
+      throw new Error(`DirectHost.flushSurface(${surf.surfaceId}) chunk failed: CoreStatus=${chunkRes.status}`);
+    }
+    if (chunkRes.reclaimedSlots && chunkRes.reclaimedSlots.length > 0) {
+      this.ctx.allocator.reclaimSlots(chunkRes.reclaimedSlots);
+    }
+    this.writer.reset();
+  }
+
+  /** Resets JS surface bookkeeping & destroys core surface on failed/thrown flush so next flush remounts cleanly. */
+  private recoverSurfaceAfterFlushFailure(surf: SurfaceRecord): void {
+    const surfaceId = surf.surfaceId;
+    for (const rec of Array.from(this.recordByTag.values())) {
+      if (rec.surfaceId !== surfaceId) continue;
+      this.nodeMap.delete(rec.node);
+      this.recordByTag.delete(rec.tag);
+      for (const run of rec.implicitRunTags) {
+        this.implicitParentByTag.delete(run.tag);
+      }
+      if (rec.scrollContent) {
+        this.implicitParentByTag.delete(rec.scrollContent.tag);
+      }
+    }
+    try {
+      this.writer.reset();
+      this.writer.destroySurface(surfaceId);
+      const destroyRes = this.ctx.transport.submitBatch(this.writer.snapshot());
+      if (destroyRes.reclaimedSlots && destroyRes.reclaimedSlots.length > 0) {
+        this.ctx.allocator.reclaimSlots(destroyRes.reclaimedSlots);
+      }
+    } catch {
+      // Best-effort cleanup; core may not have created the surface yet.
+    } finally {
+      this.writer.reset();
+    }
+    surf.createdOnCore = false;
+    surf.dirty = true;
+  }
+
   private reconcileElement(
     surf: SurfaceRecord,
     node: NativeNode,
@@ -1260,6 +1325,7 @@ export class DirectHost {
     pendingRemoval: NodeRecord[],
     parentGrid?: GridContext,
   ): NodeRecord | null {
+    this.flushChunkIfNearLimit(surf);
     const isFragmentSurfaceRoot = node === surf.rootNode && node.kind === "fragment";
     if (node.kind !== "element" && !isFragmentSurfaceRoot) return null;
     let rec = this.nodeMap.get(node);
@@ -2624,7 +2690,12 @@ export class DirectHost {
 
         w.beginSetProp(tag, StylePropId.InputReturnKey);
         w.putInt(typeof attrs.returnKeyType === "string" ? (RETURN_KEY_CODE[attrs.returnKeyType] ?? 0) : 0);
-        w.putInt(typeof attrs.submitBehavior === "string" ? (SUBMIT_BEHAVIOR_CODE[attrs.submitBehavior] ?? 0) : 0);
+        const defaultSubmitBehavior = attrs.multiline === true ? 3 : 2;
+        w.putInt(
+          typeof attrs.submitBehavior === "string"
+            ? (SUBMIT_BEHAVIOR_CODE[attrs.submitBehavior] ?? defaultSubmitBehavior)
+            : defaultSubmitBehavior,
+        );
 
         const hasSelC = typeof attrs.selectionColor === "string" || typeof attrs.selectionColor === "number";
         const hasCurC = typeof attrs.cursorColor === "string" || typeof attrs.cursorColor === "number";

@@ -43,6 +43,10 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     fatalError("DirectScrollView does not support NSCoder")
   }
 
+  public var isScrollDelegateSuppressed: Bool {
+    suppressScrollDelegateDepth > 0
+  }
+
   public func withSuppressedScrollDelegate(_ body: () -> Void) {
     suppressScrollDelegateDepth += 1
     defer { suppressScrollDelegateDepth = max(0, suppressScrollDelegateDepth - 1) }
@@ -224,7 +228,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     emitScrollEvent(kind: 4, velocity: .zero)
   }
 
-  private func emitScrollEvent(kind: Int32, velocity: CGPoint) {
+  internal func emitScrollEvent(kind: Int32, velocity: CGPoint) {
     SvelteDirectBridge.dispatchScroll(
       forTag: directState.tag,
       kind: kind,
@@ -255,10 +259,16 @@ public final class DirectListView: DirectScrollView {
   private var offsetXScratch: [Float] = []
   private var offsetYScratch: [Float] = []
   private var lastScrollPos: CGFloat = 0
+  private var initialConfigApplied = false
+  private var initialIndexApplied = false
   private var lastReqStart: Int32 = -1
   private var lastReqEnd: Int32 = -2
   private var lastFirstVis: Int32 = -1
   private var lastLastVis: Int32 = -1
+  private var lastAtEnd: Bool = false
+  private var lastTotalCount: Int32 = -1
+  private var lastContentExtent: Float = -1
+  private var placedMaskScratch: [Bool] = []
 
   public init(tag: Int32) {
     super.init(tag: tag, kind: .list)
@@ -288,18 +298,51 @@ public final class DirectListView: DirectScrollView {
     keyboardDismissMode = ((flags & (1 << 5)) != 0) ? .onDrag : .none
     bounces = ((flags & (1 << 6)) == 0)
 
+    if !initialConfigApplied {
+      initialConfigApplied = true
+      anchor.pinnedToEnd = anchor.alignToEnd
+    }
     if v.listTotalCount == 0 && prevTotal > 0 {
       anchor.resetForEmpty()
-    } else if v.listInitialIndex >= 0 && !anchor.pinnedToEnd && anchor.lastScrollOffset == 0 {
+    } else if !initialIndexApplied && v.listInitialIndex >= 0 && v.listInitialIndex < anchor.totalCount {
       anchor.pendingJumpIndex = v.listInitialIndex
-      anchor.pendingJumpAlign = 0
+      anchor.pendingJumpAlign = (anchor.alignToEnd && v.listInitialIndex == anchor.totalCount - 1) ? 1.0 : 0.0
+      initialIndexApplied = true
     }
   }
 
   public func scrollToListIndex(_ index: Int32, align: Float) {
-    anchor.pendingJumpIndex = index
-    anchor.pendingJumpAlign = align
+    guard anchor.totalCount > 0 else { return }
+    let clamped = max(0, min(anchor.totalCount - 1, index))
+    let clampedAlign = max(0, min(1, align))
+    anchor.pendingJumpIndex = clamped
+    anchor.pendingJumpAlign = clampedAlign
+    anchor.pinnedToEnd = anchor.alignToEnd && clamped == anchor.totalCount - 1 && clampedAlign >= 0.9
     reconcileListLayout(scrollDelta: 0, velocity: 0, forceEmitRange: true)
+    emitScrollEvent(kind: 0, velocity: .zero)
+  }
+
+  public override func scrollTo(x: CGFloat, y: CGFloat, animated: Bool) {
+    let target = isHorizontal ? x : y
+    if target <= 0 {
+      scrollToListIndex(0, align: 0)
+      return
+    }
+    let cur = isHorizontal ? bounds.origin.x : bounds.origin.y
+    let delta = target - cur
+    let vp = max(1, isHorizontal ? bounds.width : bounds.height)
+    if abs(delta) <= vp * 2 {
+      reconcileListLayout(scrollDelta: Float(delta), velocity: 0, forceEmitRange: false)
+    } else if anchor.totalCount > 0 {
+      let est = max(1, CGFloat(anchor.estimatedItem))
+      let estIdx = max(0, min(anchor.totalCount - 1, Int32(floor(target / est))))
+      scrollToListIndex(estIdx, align: 0)
+    }
+  }
+
+  public override func scrollToEnd(animated: Bool) {
+    guard anchor.totalCount > 0 else { return }
+    scrollToListIndex(anchor.totalCount - 1, align: 1.0)
   }
 
   public override func directDidUpdateLayout() {
@@ -307,7 +350,7 @@ public final class DirectListView: DirectScrollView {
   }
 
   public override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    super.scrollViewDidScroll(scrollView)
+    guard !isScrollDelegateSuppressed else { return }
     let cur = isHorizontal ? bounds.origin.x : bounds.origin.y
     let delta = cur - lastScrollPos
     if abs(delta) >= 0.25 {
@@ -316,6 +359,7 @@ public final class DirectListView: DirectScrollView {
       let axisVel = isHorizontal ? Float(-vel.x) : Float(-vel.y)
       reconcileListLayout(scrollDelta: Float(delta), velocity: axisVel, forceEmitRange: false)
     }
+    super.scrollViewDidScroll(scrollView)
   }
 
   public func reconcileListLayout(scrollDelta: Float, velocity: Float, forceEmitRange: Bool) {
@@ -364,6 +408,7 @@ public final class DirectListView: DirectScrollView {
     let scrollOff = CGFloat(summary.scrollOffset)
     let extent = CGFloat(summary.contentExtent)
     withSuppressedScrollDelegate {
+      lastScrollPos = scrollOff
       let nextSize = isHorizontal
         ? CGSize(width: extent, height: bounds.height)
         : CGSize(width: bounds.width, height: extent)
@@ -373,13 +418,17 @@ public final class DirectListView: DirectScrollView {
       } else {
         if abs(bounds.origin.y - scrollOff) > 0.25 { bounds.origin.y = scrollOff }
       }
-      lastScrollPos = scrollOff
     }
 
     // Place each mounted row strictly via `bounds.size + center` (Mutant #12) and sync live offsets to C++ core.
     offsetTagsScratch.removeAll(keepingCapacity: true)
     offsetXScratch.removeAll(keepingCapacity: true)
     offsetYScratch.removeAll(keepingCapacity: true)
+    if placedMaskScratch.count < itemViewsScratch.count {
+      placedMaskScratch = Array(repeating: false, count: max(64, itemViewsScratch.count))
+    } else {
+      for k in 0..<itemViewsScratch.count { placedMaskScratch[k] = false }
+    }
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -387,11 +436,27 @@ public final class DirectListView: DirectScrollView {
       let p = placedScratch[k]
       let idx = Int(p.slotIndex)
       guard idx >= 0 && idx < itemViewsScratch.count else { continue }
+      placedMaskScratch[idx] = true
       let itemView = itemViewsScratch[idx]
       let st = itemView.directState
       let posInContent = scrollOff + CGFloat(p.start)
       let nextX = isHorizontal ? posInContent : st.x
       let nextY = isHorizontal ? st.y : posInContent
+      st.x = nextX
+      st.y = nextY
+      itemView.center = CGPoint(x: nextX + st.width * 0.5, y: nextY + st.height * 0.5)
+      offsetTagsScratch.append(st.tag)
+      offsetXScratch.append(Float(nextX))
+      offsetYScratch.append(Float(nextY))
+    }
+    // Move unplaced children (e.g. header scrolled past top or recycled hidden slot) cleanly offscreen,
+    // matching Android `EngineList.applyPlacement` so stale frames never overlap live content.
+    let offscreenPos: CGFloat = -100_000
+    for idx in 0..<itemViewsScratch.count where !placedMaskScratch[idx] {
+      let itemView = itemViewsScratch[idx]
+      let st = itemView.directState
+      let nextX = isHorizontal ? offscreenPos : st.x
+      let nextY = isHorizontal ? st.y : offscreenPos
       st.x = nextX
       st.y = nextY
       itemView.center = CGPoint(x: nextX + st.width * 0.5, y: nextY + st.height * 0.5)
@@ -421,18 +486,30 @@ public final class DirectListView: DirectScrollView {
       xPt: Float(bounds.origin.x),
       yPt: Float(bounds.origin.y)
     )
+    onScrollDidChange?(bounds.origin.x, bounds.origin.y)
 
+    // Parity with Android `EngineList.emitRangeIfNeeded`: ALWAYS re-emit when `totalCount`, `isAtEnd`,
+    // or `edgeClamp` changes so rapid streaming updates never deadlock `List.svelte`'s stale-count filter.
+    let isAtEndNow = summary.isAtEnd.boolValue
+    let extentChanged = abs(summary.contentExtent - lastContentExtent) >= 0.5
     let rangeChanged = forceEmitRange ||
       summary.reqStart != lastReqStart ||
       summary.reqEnd != lastReqEnd ||
       summary.firstVisibleIndex != lastFirstVis ||
-      summary.lastVisibleIndex != lastLastVis
+      summary.lastVisibleIndex != lastLastVis ||
+      isAtEndNow != lastAtEnd ||
+      anchor.totalCount != lastTotalCount ||
+      extentChanged ||
+      summary.edgeClamp != 0
 
     if rangeChanged {
       lastReqStart = summary.reqStart
       lastReqEnd = summary.reqEnd
       lastFirstVis = summary.firstVisibleIndex
       lastLastVis = summary.lastVisibleIndex
+      lastAtEnd = isAtEndNow
+      lastTotalCount = anchor.totalCount
+      lastContentExtent = summary.contentExtent
       SvelteDirectBridge.dispatchListRange(
         forTag: directState.tag,
         reqStart: summary.reqStart,
@@ -443,7 +520,7 @@ public final class DirectListView: DirectScrollView {
         contentExtentPt: summary.contentExtent,
         viewportPt: viewport,
         velocityPtPerSec: velocity,
-        isAtEnd: summary.isAtEnd.boolValue,
+        isAtEnd: isAtEndNow,
         totalCount: anchor.totalCount
       )
     }
@@ -521,7 +598,22 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     if v.swipeResetKey != resetKey {
       resetKey = v.swipeResetKey
       snapClosed(animated: false)
+    } else {
+      applyVisuals()
     }
+  }
+
+  public override func didAddSubview(_ subview: UIView) {
+    super.didAddSubview(subview)
+    applyVisuals()
+  }
+
+  public func directDidUpdateLayout() {
+    applyVisuals()
+  }
+
+  public func refreshSwipeChildVisuals() {
+    applyVisuals()
   }
 
   public func snapClosed(animated: Bool) {
@@ -543,6 +635,15 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     stopDisplayLink()
   }
 
+  public var currentOffsetPt: Float {
+    offsetPt
+  }
+
+  public var isDraggingSwipe: Bool {
+    let s = panRecognizer.state
+    return s == .began || s == .changed || s == .ended
+  }
+
   public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === panRecognizer, enabled else { return false }
     let vel = panRecognizer.velocity(in: self)
@@ -553,7 +654,8 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
       dx, dy: dy, touchSlop: 4, failVertical: 14, failOpposite: 16,
       enabled: enabled, mode: mode, leftWidth: leftWidthPt, rightWidth: rightWidthPt,
       latchedSide: latchedSide, pullDir: pullDir)
-    return decision != 2
+    // Only claim on explicit horizontal `kInterceptClaim` (1) so vertical list scrolls are never stolen on `kInterceptWait` (0).
+    return decision == 1
   }
 
   public func gestureRecognizer(
@@ -692,22 +794,50 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
 
     for sub in subviews {
       guard let node = sub as? DirectNodeView else { continue }
-      switch node.directState.swipeRole {
+      let st = node.directState
+      switch st.swipeRole {
       case 0: // content
-        sub.transform = offsetPt == 0 ? .identity : CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
+        let t = offsetPt == 0 ? .identity : CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
+        st.swipeOverridesTransform = true
+        st.swipeOverrideTransform = t
+        st.hasNonIdentityTransform = !t.isIdentity
+        sub.transform = t
       case 1: // leftTray
-        sub.alpha = CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(max(0, offsetPt), trayWidth: leftWidthPt))
+        let a: CGFloat = (mode == 0 && offsetPt > 0.5)
+          ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(offsetPt, trayWidth: leftWidthPt))
+          : 0
+        st.swipeOverridesAlpha = true
+        st.swipeOverrideAlpha = a
+        sub.alpha = a
       case 2: // rightTray
-        sub.alpha = CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(max(0, -offsetPt), trayWidth: rightWidthPt))
+        let a: CGFloat = (mode == 0 && offsetPt < -0.5)
+          ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(-offsetPt, trayWidth: rightWidthPt))
+          : 0
+        st.swipeOverridesAlpha = true
+        st.swipeOverrideAlpha = a
+        sub.alpha = a
       case 3: // pullBadge
-        let vis = SvelteSwipeRowBridge.pullBadgeVisualOffset(
-          offsetPt, pullDir: pullDir, pullArm: pullArmPt, maxPull: maxPullPt,
-          reduceMotion: reduceMotion, armedPopScale: armedPopScale)
-        sub.alpha = CGFloat(vis.opacity)
-        let rad = CGFloat(vis.rotationDeg) * .pi / 180.0
-        sub.transform = CGAffineTransform(translationX: CGFloat(vis.nudge), y: 0)
-          .rotated(by: rad)
-          .scaledBy(x: CGFloat(vis.scale), y: CGFloat(vis.scale))
+        if mode == 1 {
+          let vis = SvelteSwipeRowBridge.pullBadgeVisualOffset(
+            offsetPt, pullDir: pullDir, pullArm: pullArmPt, maxPull: maxPullPt,
+            reduceMotion: reduceMotion, armedPopScale: armedPopScale)
+          let a = CGFloat(vis.opacity)
+          let rad = CGFloat(vis.rotationDeg) * .pi / 180.0
+          let t = CGAffineTransform(translationX: CGFloat(vis.nudge), y: 0)
+            .rotated(by: rad)
+            .scaledBy(x: CGFloat(vis.scale), y: CGFloat(vis.scale))
+          st.swipeOverridesAlpha = true
+          st.swipeOverrideAlpha = a
+          st.swipeOverridesTransform = true
+          st.swipeOverrideTransform = t
+          st.hasNonIdentityTransform = !t.isIdentity
+          sub.alpha = a
+          sub.transform = t
+        } else {
+          st.swipeOverridesAlpha = true
+          st.swipeOverrideAlpha = 0
+          sub.alpha = 0
+        }
       default:
         break
       }

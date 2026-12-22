@@ -155,6 +155,10 @@ export declare class DirectHost {
     /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
     private inheritedClampAbove;
     private hasNonTextElementChild;
+    /** Flushes an intermediate non-committing command chunk when the batch approaches wire limits. */
+    private flushChunkIfNearLimit;
+    /** Resets JS surface bookkeeping & destroys core surface on failed/thrown flush so next flush remounts cleanly. */
+    private recoverSurfaceAfterFlushFailure;
     private reconcileElement;
     private isInlineRunItem;
     private isHiddenInlineItem;

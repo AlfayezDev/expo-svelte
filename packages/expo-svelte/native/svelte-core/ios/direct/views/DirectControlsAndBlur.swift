@@ -124,11 +124,20 @@ public final class DirectBlurView: UIView, DirectNodeView {
     }
   }
 
+  public func syncCornerRadius(_ clampedRadius: CGFloat) {
+    effectView.layer.cornerRadius = clampedRadius
+    effectView.layer.cornerCurve = layer.cornerCurve
+  }
+
   public func directDidUpdateLayout() {
     let size = bounds.size
     effectView.bounds = CGRect(origin: .zero, size: size)
     effectView.center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-    effectView.layer.cornerRadius = layer.cornerRadius
+    let clampedR = DirectStyleApplier.clampedCornerRadius(layer.cornerRadius, in: size)
+    if layer.cornerRadius != clampedR {
+      layer.cornerRadius = clampedR
+    }
+    effectView.layer.cornerRadius = clampedR
     effectView.layer.cornerCurve = layer.cornerCurve
   }
 

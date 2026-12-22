@@ -20,7 +20,7 @@ SvelteEngineNative::SvelteEngineNative(jni::global_ref<JMountingManager::javaobj
     : mountingManager_(std::move(mountingManager)) {}
 
 SvelteEngineNative::~SvelteEngineNative() {
-  detachDirectEngineMountingManager();
+  detachDirectEngineMountingManager(mountingManager_);
 }
 
 jni::local_ref<SvelteEngineNative::jhybriddata> SvelteEngineNative::initHybrid(

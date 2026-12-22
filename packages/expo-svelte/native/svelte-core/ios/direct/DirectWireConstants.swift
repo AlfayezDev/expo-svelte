@@ -92,6 +92,7 @@ public final class DirectNodeState {
   public var radii: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
   public var borderWidths: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
   public var borderColorArgb: Int32 = 0
+  public var hasSides: Bool = false
   public var borderStyle: Int32 = 0
   public var sideColorMask: Int32 = 0
   public var sideColors: (Int32, Int32, Int32, Int32) = (0, 0, 0, 0)
@@ -124,6 +125,47 @@ public final class DirectNodeState {
   public var motionRadius: CGFloat = 0
   public var motionHasZIndex: Bool = false
   public var motionZIndex: CGFloat = 0
+  public var motionHasPointerEvents: Bool = false
+  public var motionPointerEvents: DirectPointerEvents = .auto
+  public var motionHasWidth: Bool = false
+  public var motionWidth: CGFloat = 0
+  public var motionHasHeight: Bool = false
+  public var motionHeight: CGFloat = 0
+  public var motionHasLeft: Bool = false
+  public var motionLeft: CGFloat = 0
+  public var motionHasTop: Bool = false
+  public var motionTop: CGFloat = 0
+  public var motionHasOriginX: Bool = false
+  public var motionOriginX: CGFloat = 0
+  public var motionHasOriginY: Bool = false
+  public var motionOriginY: CGFloat = 0
+  public var motionHasTextColor: Bool = false
+  public var motionTextColorArgb: Int32 = 0
+
+  @inline(__always)
+  public var effectivePointerEvents: DirectPointerEvents {
+    motionHasPointerEvents ? motionPointerEvents : pointerEvents
+  }
+
+  @inline(__always)
+  public var effectiveX: CGFloat {
+    motionHasLeft ? motionLeft : x
+  }
+
+  @inline(__always)
+  public var effectiveY: CGFloat {
+    motionHasTop ? motionTop : y
+  }
+
+  @inline(__always)
+  public var effectiveWidth: CGFloat {
+    motionHasWidth ? motionWidth : width
+  }
+
+  @inline(__always)
+  public var effectiveHeight: CGFloat {
+    motionHasHeight ? motionHeight : height
+  }
 
   // Clip / stacking / hit testing
   public var overflow: Int32 = 0
@@ -144,8 +186,12 @@ public final class DirectNodeState {
   public var listItemIndex: Int32 = -1
   public var listItemKey: String? = nil
 
-  // SwipeRow role metadata (Record 90)
+  // SwipeRow role metadata (Record 90) & UI-thread visual overrides preserved across `applyCommon`
   public var swipeRole: Int32 = 0
+  public var swipeOverridesAlpha: Bool = false
+  public var swipeOverrideAlpha: CGFloat = 1
+  public var swipeOverridesTransform: Bool = false
+  public var swipeOverrideTransform: CGAffineTransform = .identity
 
   public init(tag: Int32, kind: DirectKind) {
     self.tag = tag

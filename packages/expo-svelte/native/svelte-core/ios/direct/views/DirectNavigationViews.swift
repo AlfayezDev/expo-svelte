@@ -115,7 +115,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
 
     var desiredPush: [DirectScreenView] = []
     var desiredModal: DirectScreenView? = nil
-    for s in screens where s.activityState != 0 {
+    for s in screens where s.activityState != 0 && !s.dismissedByNative {
       if s.presentation == 0 {
         desiredPush.append(s)
       } else {
@@ -194,10 +194,18 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     }
 
     // Notify any screens transitioned to `activityState == 0` that are already off-stack.
+    // Defer exit emission until any active UINavigationController transition finishes so JS
+    // teardown never races with UIKit's deferred fromView removal.
     for s in screens where s.activityState == 0 {
       let stillInNav = navController.viewControllers.contains(s.controller)
       if !stillInNav && s !== presentedModal {
-        s.emitExitedOnce()
+        if let coordinator = navController.transitionCoordinator {
+          coordinator.animate(alongsideTransition: nil) { [weak s] _ in
+            s?.emitExitedOnce()
+          }
+        } else {
+          s.emitExitedOnce()
+        }
       }
     }
   }
@@ -215,6 +223,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   }
 
   public func modalWasDismissedByUser(_ screen: DirectScreenView) {
+    screen.dismissedByNative = true
     if presentedModal === screen {
       presentedModal = nil
     }
@@ -258,11 +267,22 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
         if popped.activityState == 0 {
           popped.emitExitedOnce()
         } else {
+          popped.dismissedByNative = true
           SvelteDirectBridge.dispatchNavEvent(forTag: prevTag, kind: 0, intArg: 1, f0: 0, f1: 0, key: nil)
         }
       }
     }
     if let shown = (viewController as? DirectScreenController)?.screenView {
+      // Defensive invariant: evict any orphaned/exiting sibling DirectScreenView left behind in
+      // UIViewControllerWrapperView by a deferred UINavigationController reset transition.
+      if let wrapper = shown.superview {
+        for sub in wrapper.subviews where sub !== shown {
+          if let stale = sub as? DirectScreenView,
+             stale.directState.exiting || !visibleSet.contains(stale.directState.tag) {
+            stale.removeFromSuperview()
+          }
+        }
+      }
       SvelteDirectBridge.dispatchNavEvent(forTag: shown.directState.tag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
       shown.reportBarMetrics()
     }
@@ -330,10 +350,17 @@ public final class DirectScreenController: UIViewController {
 public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentationControllerDelegate, UISheetPresentationControllerDelegate {
   public let directState: DirectNodeState
   public weak var stack: DirectStackView?
-  public lazy var controller: DirectScreenController = DirectScreenController(screenView: self)
-  public private(set) var presentedController: UIViewController!
+  private var _controller: DirectScreenController?
+  public var controller: DirectScreenController {
+    if let existing = _controller { return existing }
+    let created = DirectScreenController(screenView: self)
+    _controller = created
+    return created
+  }
+  public private(set) var presentedController: UIViewController?
 
   public var activityState: Int32 = 2
+  public var dismissedByNative = false
   public var presentation: Int32 = 0 // 0 push, 1 modal, 2 transparentModal, 3 sheet, 4 formSheet
   public var gestureEnabled = true
   public var animation: Int32 = 0
@@ -354,16 +381,56 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .screen)
     super.init(frame: .zero)
-    presentedController = controller
   }
 
   required init?(coder: NSCoder) {
     fatalError("DirectScreenView does not support NSCoder")
   }
 
+  public override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    // Defensive invariant: an exiting/deleted DirectScreenView must never remain attached inside
+    // UIViewControllerWrapperView if a deferred UIKit navigation transition re-inserts it.
+    if directState.exiting && superview != nil {
+      removeFromSuperview()
+    }
+  }
+
+  public func directWillUnmount() {
+    if let pc = presentedController, pc.presentingViewController != nil {
+      pc.dismiss(animated: false, completion: nil)
+    }
+    if let nav = modalNavWrapper {
+      nav.viewControllers = []
+      modalNavWrapper = nil
+    }
+    headerView?.screen = nil
+    headerView = nil
+    toolbarView?.screen = nil
+    toolbarView = nil
+    if let c = _controller {
+      c.screenView = nil
+      c.navigationItem.titleView = nil
+      c.navigationItem.leftBarButtonItems = nil
+      c.navigationItem.rightBarButtonItems = nil
+      c.navigationItem.searchController = nil
+      c.toolbarItems = nil
+      // Do NOT reassign `c.view = UIView()` here: detaching `self` from `c` while a deferred
+      // UINavigationController reset transition is still in flight causes UIKit to drop the dummy
+      // view instead of `self`, leaving `self` orphaned inside UIViewControllerWrapperView on top
+      // of the new screen. Clearing `c.screenView = nil` and `_controller = nil` already breaks
+      // the DirectScreenView <-> DirectScreenController retain cycle completely.
+      _controller = nil
+    }
+    presentedController = nil
+  }
+
   public func applyScreenProps(from props: DirectPropSet) {
     let n = props.nav
     if n.seen {
+      if activityState == 0 && n.activityState != 0 {
+        dismissedByNative = false
+      }
       activityState = n.activityState
       presentation = n.presentation
       gestureEnabled = n.gestureEnabled
@@ -447,7 +514,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   }
 
   public func updateSheetConfiguration() {
-    guard let sheet = presentedController.sheetPresentationController else { return }
+    guard let sheet = presentedController?.sheetPresentationController else { return }
     sheet.delegate = self
     sheet.prefersGrabberVisible = grabber
     if !detents.isEmpty {
@@ -473,15 +540,15 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   }
 
   public func markPresentationModal() {
-    guard !backdropNone else { return }
-    presentedController.view.accessibilityViewIsModal = true
-    presentedController.presentationController?.presentedView?.accessibilityViewIsModal = true
-    presentedController.presentationController?.containerView?.accessibilityViewIsModal = true
+    guard !backdropNone, let pc = presentedController else { return }
+    pc.view.accessibilityViewIsModal = true
+    pc.presentationController?.presentedView?.accessibilityViewIsModal = true
+    pc.presentationController?.containerView?.accessibilityViewIsModal = true
   }
 
   public func dismissPresentation(animated: Bool, completion: @escaping () -> Void) {
-    if presentedController.presentingViewController != nil {
-      presentedController.dismiss(animated: animated, completion: completion)
+    if let pc = presentedController, pc.presentingViewController != nil {
+      pc.dismiss(animated: animated, completion: completion)
     } else {
       completion()
     }

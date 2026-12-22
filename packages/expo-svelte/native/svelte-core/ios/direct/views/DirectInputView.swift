@@ -112,8 +112,14 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     if v.onContentSizeChange >= 0 { emitContentSize = (v.onContentSizeChange == 1) }
     if v.onScroll >= 0 { emitScroll = (v.onScroll == 1) }
 
-    // Font & colors
-    let font = buildInputFont(sizePt: v.fontSize, weight: v.weight, italic: v.italic, family: v.family)
+    // Font & colors (honoring Dynamic Type allowFontScaling + maxFontScale)
+    let rawScale: Float = v.allowFontScaling
+      ? Float(max(0.5, min(4.0, UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17.0)))
+      : 1.0
+    let effFontScale: Float = (v.allowFontScaling && v.maxFontScale.isFinite && v.maxFontScale >= 1.0)
+      ? min(rawScale, v.maxFontScale)
+      : rawScale
+    let font = buildInputFont(sizePt: max(1, v.fontSize * effFontScale), weight: v.weight, italic: v.italic, family: v.family)
     let textColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
     let placeholderColor = v.hasPlaceholderColor ? uiColorFromArgb(v.placeholderColor) : UIColor.placeholderText
     let alignment = nsAlignment(from: v.textAlign)
@@ -180,6 +186,17 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     }
   }
 
+  /// Applies `OP_UPDATE_STATE` (Record 48 text + eventCount) without resetting any input props/styles.
+  public func applyStateText(from props: DirectPropSet) {
+    let v = props.views
+    if let tf = textField {
+      applyEchoProtectedText(to: tf, propText: nil, propCount: -1, stateText: v.stateText, stateCount: v.stateCount)
+    } else if let tv = textView {
+      applyEchoProtectedText(to: tv, propText: nil, propCount: -1, stateText: v.stateText, stateCount: v.stateCount)
+      tv.placeholderLabel.isHidden = !(tv.text?.isEmpty ?? true)
+    }
+  }
+
   // MARK: - Commands (`focus`, `blur`, `setTextAndSelection`)
 
   public func focus() {
@@ -231,7 +248,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       chosenText = propText; chosenCount = propCount
     }
     guard let nextText = chosenText else { return }
-    guard chosenCount >= nativeEventCount || chosenCount == 0 else { return }
+    guard chosenCount >= nativeEventCount else { return }
 
     if let tf = input as? UITextField {
       if tf.text != nextText { tf.text = nextText }
@@ -280,9 +297,13 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
 
   public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
     let txt = textField.text ?? ""
-    SvelteDirectBridge.dispatchInputEvent(
-      forTag: directState.tag, kind: 4, eventCount: nativeEventCount, selStart: 0, selEnd: 0, text: txt)
-    if submitBehavior == 0 || submitBehavior == 1 {
+    // Wire enum matches TS/Android: 0=default (blurAndSubmit for single-line), 1=submit, 2=blurAndSubmit, 3=newline.
+    let effective = submitBehavior == 0 ? 2 : submitBehavior
+    if effective == 1 || effective == 2 {
+      SvelteDirectBridge.dispatchInputEvent(
+        forTag: directState.tag, kind: 4, eventCount: nativeEventCount, selStart: 0, selEnd: 0, text: txt)
+    }
+    if effective == 2 {
       textField.resignFirstResponder()
     }
     return false
@@ -349,7 +370,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     if text == "\n" && (submitBehavior == 1 || submitBehavior == 2) {
       SvelteDirectBridge.dispatchInputEvent(
         forTag: directState.tag, kind: 4, eventCount: nativeEventCount, selStart: 0, selEnd: 0, text: textView.text ?? "")
-      if submitBehavior == 1 { textView.resignFirstResponder() }
+      if submitBehavior == 2 { textView.resignFirstResponder() }
       return false
     }
     if maxLength >= 0 && textView.markedTextRange == nil {
@@ -430,8 +451,18 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       }
     }()
     var base: UIFont
-    if let fam = family, !fam.isEmpty, let custom = UIFont(name: fam, size: sz) {
-      base = custom
+    if let fam = family, !fam.isEmpty {
+      if let custom = UIFont(name: fam, size: sz) {
+        base = custom
+      } else if !UIFont.fontNames(forFamilyName: fam).isEmpty {
+        let desc = UIFontDescriptor(fontAttributes: [
+          .family: fam,
+          .traits: [UIFontDescriptor.TraitKey.weight: w],
+        ])
+        base = UIFont(descriptor: desc, size: sz)
+      } else {
+        base = UIFont.systemFont(ofSize: sz, weight: w)
+      }
     } else {
       base = UIFont.systemFont(ofSize: sz, weight: w)
     }
@@ -446,6 +477,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     case 1: return .center
     case 2: return .right
     case 3: return .justified
+    case 4: return .left
     default: return .natural
     }
   }

@@ -308,6 +308,38 @@ class NodeArena {
     }
   }
 
+  // Full process-lifetime reset for JS runtime reload (P0-1): clears all surfaces, zeroes all
+  // slot generations so a fresh JS HandleAllocator starting at (slot=0, gen=1) stays in lockstep,
+  // and rebuilds the FIFO free ring cleanly.
+  void resetAll() noexcept {
+    for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
+      surfaces_[i] = SurfaceSlot{};
+    }
+    allocatedCount_ = 0;
+    liveCount_ = 0;
+    pendingReclaimCount_ = 0;
+    for (uint32_t s = 0; s < capacity_; ++s) {
+      gen_[s] = 0u;
+      state_[s] = SlotState::Free;
+      kind_[s] = kSkip;
+      auxMask_[s] = kAuxNone;
+      surfaceSlot_[s] = 0xFFu;
+      parent_[s] = kNoSlot;
+      firstChild_[s] = kNoSlot;
+      lastChild_[s] = kNoSlot;
+      prevSibling_[s] = kNoSlot;
+      nextSibling_[s] = kNoSlot;
+      childCount_[s] = 0u;
+      surfacePrev_[s] = kNoSlot;
+      surfaceNext_[s] = kNoSlot;
+      freeRing_[s] = static_cast<uint16_t>(s);
+    }
+    freeHead_ = 0u;
+    freeTail_ = 0u;
+    freeCount_ = capacity_;
+    assertInvariants();
+  }
+
   void assertInvariants() const {
     assert(allocatedCount_ + liveCount_ + pendingReclaimCount_ + freeCount_ == capacity_);
     uint32_t cFree = 0, cAlloc = 0, cLive = 0, cPend = 0;

@@ -486,6 +486,9 @@ class DirectEngineCore {
       float fontScale,
       bool rtl);
   [[nodiscard]] CoreStatus destroySurface(int32_t surfaceId, OutBatch *outBatch = nullptr);
+  // Resets the entire core (all surfaces, arena slots/generations, Yoga nodes, pools, overrides)
+  // for a fresh JS runtime install / HMR / expo-updates reload so JS slot 0 / gen 1 stays in lockstep.
+  void resetAll() noexcept;
 
   // Direct API (used by both command decoder and C++ tests/benchmarks)
   [[nodiscard]] AllocResult createNode(int32_t surfaceId, Kind kind);
@@ -498,6 +501,12 @@ class DirectEngineCore {
   [[nodiscard]] CoreStatus setNavSpec(int32_t tag, nav::NavSpec spec);
   [[nodiscard]] CoreStatus setModalSize(int32_t tag, float widthDp, float heightDp);
   [[nodiscard]] CoreStatus reclaimSlots(const uint16_t *slots, uint32_t count);
+  // Best-effort reclaim for native-confirmed slots: skips any non-PendingReclaim slot instead of
+  // aborting early, and appends ONLY the actually reclaimed slots to `reclaimedOut` so JS stays synced.
+  uint32_t reclaimSlotsFiltering(
+      const uint16_t *slots,
+      uint32_t count,
+      std::vector<uint16_t> &reclaimedOut) noexcept;
 
   // Execute a packed typed command buffer (`CMD_*`) from JS DirectHost.
   [[nodiscard]] CoreStatus execCommands(
@@ -597,6 +606,7 @@ class DirectEngineCore {
   bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
+  void ensurePreparedTextForSlot(uint16_t slot);
   CommittedLayout computeCommittedLayout(uint16_t slot, float scale) const noexcept;
   void encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const;
 

@@ -300,8 +300,9 @@ class DirectEventRing {
 
   int32_t appendString(const std::string &s) {
     if (strings_.size() >= kMaxDirectEventStrings) {
-      strings_.back() = s;
-      return static_cast<int32_t>(strings_.size() - 1u);
+      // Fail closed without clobbering an earlier queued event's string payload.
+      ++droppedCount_;
+      return -1;
     }
     strings_.push_back(s);
     return static_cast<int32_t>(strings_.size() - 1u);

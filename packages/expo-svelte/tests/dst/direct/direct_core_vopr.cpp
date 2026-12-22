@@ -1990,6 +1990,264 @@ void testScrollViewFlexGrowCenteringAndOverflow() {
   std::printf("PASS  direct:scroll-flexgrow-centering (viewport 778pt centers 200pt at y=351pt + overflows to 1548pt)\n");
 }
 
+void testFableAuditCoreInvariants() {
+  // 1. P0-1: Process-global core reset across JS runtime reload (fresh JS allocator restarts at slot 0, gen 1).
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(1, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    const int32_t tag0 = packDirectTag(0, 1);
+    const int32_t tag1 = packDirectTag(1, 1);
+    assert(core.createNodeAt(1, tag0, 1u, kView) == CoreStatus::Ok);
+    assert(core.createNodeAt(1, tag1, 1u, kText) == CoreStatus::Ok);
+    assert(core.setSurfaceRoot(1, tag0) == CoreStatus::Ok);
+    assert(core.setChildren(tag0, &tag1, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(1, 1, b) == CoreStatus::Ok);
+    assert(core.deleteNode(tag1, 1u) == CoreStatus::Ok);
+    assert(core.commit(1, 2, b) == CoreStatus::Ok);
+    assert(core.arena().pendingReclaimCount() == 1u);
+
+    // Without resetAll(), a reloaded JS context attempting surface 1 / (slot 0, gen 1) fails closed.
+    assert(core.createSurface(1, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::InvalidStateTransition);
+
+    // With resetAll(), all surfaces, PendingReclaim slots, Yoga nodes, and generations reset cleanly.
+    core.resetAll();
+    assert(core.yogaAllocatedCount() == 0u);
+    assert(core.arena().pendingReclaimCount() == 0u);
+    assert(core.arena().liveCount() == 0u);
+    assert(core.createSurface(1, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    assert(core.createNodeAt(1, tag0, 1u, kView) == CoreStatus::Ok);
+    assert(core.createNodeAt(1, tag1, 1u, kText) == CoreStatus::Ok);
+    assert(core.setSurfaceRoot(1, tag0) == CoreStatus::Ok);
+    assert(core.setChildren(tag0, &tag1, 1) == CoreStatus::Ok);
+    assert(core.commit(1, 1, b) == CoreStatus::Ok);
+    assert(core.destroySurface(1) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0u);
+  }
+
+  // 2. P2: `destroySurface` drains already-queued pending deletes (emit kOpDelete with outBatch, reclaim without).
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(2, 300.f, 300.f, 1.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(2, kView);
+    auto child = core.createNode(2, kView);
+    assert(core.setSurfaceRoot(2, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &child.handle.tag, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(2, 1, b) == CoreStatus::Ok);
+    assert(core.deleteNode(child.handle.tag, child.handle.gen) == CoreStatus::Ok);
+    OutBatch destroyBatch;
+    assert(core.destroySurface(2, &destroyBatch) == CoreStatus::Ok);
+    bool sawChildDelete = false;
+    for (size_t i = 0; i + 1 < destroyBatch.ops.size(); ++i) {
+      if (destroyBatch.ops[i] == kOpDelete && destroyBatch.ops[i + 1] == child.handle.tag) {
+        sawChildDelete = true;
+        break;
+      }
+    }
+    assert(sawChildDelete);
+
+    // Without outBatch, pending-delete slots must be reclaimed immediately (no stranded PendingReclaim).
+    assert(core.createSurface(3, 300.f, 300.f, 1.f, 1.f, false) == CoreStatus::Ok);
+    auto r3 = core.createNode(3, kView);
+    auto c3 = core.createNode(3, kView);
+    assert(core.setSurfaceRoot(3, r3.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(r3.handle.tag, &c3.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.commit(3, 1, b) == CoreStatus::Ok);
+    assert(core.deleteNode(c3.handle.tag, c3.handle.gen) == CoreStatus::Ok);
+    assert(core.destroySurface(3, nullptr) == CoreStatus::Ok);
+    assert(core.arena().stateOf(c3.handle.slot) == SlotState::Free);
+  }
+
+  // 3. P2: `reclaimSlotsFiltering` continues past non-PendingReclaim slots and returns only reclaimed ones.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(4, 300.f, 300.f, 1.f, 1.f, false) == CoreStatus::Ok);
+    auto n0 = core.createNode(4, kView);
+    auto n1 = core.createNode(4, kView);
+    auto n2 = core.createNode(4, kView);
+    const int32_t kids[2] = {n1.handle.tag, n2.handle.tag};
+    assert(core.setSurfaceRoot(4, n0.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(n0.handle.tag, kids, 2) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(4, 1, b) == CoreStatus::Ok);
+    assert(core.deleteNode(n2.handle.tag, n2.handle.gen) == CoreStatus::Ok);
+    assert(core.commit(4, 2, b) == CoreStatus::Ok);
+    const uint16_t candidates[3] = {n0.handle.slot, n1.handle.slot, n2.handle.slot};
+    std::vector<uint16_t> okSlots;
+    const uint32_t nOk = core.reclaimSlotsFiltering(candidates, 3u, okSlots);
+    assert(nOk == 1u && okSlots.size() == 1u && okSlots[0] == n2.handle.slot);
+    assert(core.arena().stateOf(n2.handle.slot) == SlotState::Free);
+    assert(core.arena().stateOf(n1.handle.slot) == SlotState::Live);
+    assert(core.destroySurface(4) == CoreStatus::Ok);
+  }
+
+  // 4. P2: `DirectEventRing` string-pool overflow must NOT overwrite the previous event's string.
+  {
+    DirectEventRing ring;
+    for (uint32_t i = 0; i < kMaxDirectEventStrings; ++i) {
+      DirectEventRecord ev{};
+      ev.kind = DirectEventKind::InputChange;
+      ev.tag = packDirectTag(static_cast<uint16_t>(i & 63u), 1u);
+      const std::string payload = "msg-" + std::to_string(i);
+      (void)ring.push(ev, &payload);
+    }
+    DirectEventRecord extra{};
+    extra.kind = DirectEventKind::InputChange;
+    extra.tag = packDirectTag(1u, 1u);
+    const std::string overflowStr = "OVERFLOW_PAYLOAD";
+    const uint64_t dropsBefore = ring.droppedCount();
+    (void)ring.push(extra, &overflowStr);
+    assert(ring.droppedCount() > dropsBefore);
+    std::vector<DirectEventRecord> drained;
+    std::vector<std::string> strs;
+    ring.drain(drained, strs);
+    assert(strs.size() == kMaxDirectEventStrings);
+    assert(strs.back() == "msg-" + std::to_string(kMaxDirectEventStrings - 1u));
+    assert(drained.back().strIndex == -1);
+  }
+
+  // 5. P2: Display animated layout snapshot/restore + kScroll overflow unset preserves scroll overflow.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(5, 300.f, 300.f, 1.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(5, kView);
+    auto box = core.createNode(5, kView);
+    auto scroll = core.createNode(5, kScroll);
+    const int32_t kids[2] = {box.handle.tag, scroll.handle.tag};
+    assert(core.setSurfaceRoot(5, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, kids, 2) == CoreStatus::Ok);
+    const int32_t setupCmds[] = {
+        kCmdSetProp, box.handle.tag, kStyleWidth, kUnitPoint, fbits(80.f),
+        kCmdSetProp, box.handle.tag, kStyleHeight, kUnitPoint, fbits(40.f),
+        kCmdSetProp, scroll.handle.tag, kStyleHeight, kUnitPoint, fbits(100.f),
+        kCmdSetProp, scroll.handle.tag, kStyleOverflow, 1,
+    };
+    assert(core.execCommands(setupCmds, static_cast<uint32_t>(sizeof(setupCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(5, 1, b) == CoreStatus::Ok);
+
+    // Animate box to display:none (wire code 1), then clearAnimatedLayout -> must restore to display:flex (80x40)!
+    AnimatedLayoutOp hideOp{kStyleDisplay, 0, kUnitPoint, 1.f};
+    std::vector<int32_t> frames;
+    assert(core.applyAnimatedLayout(box.handle.tag, &hideOp, 1u, frames) == CoreStatus::Ok);
+    LayoutRect rHidden{};
+    assert(core.getLayoutFrame(box.handle.tag, rHidden) && rHidden.width == 0.f && rHidden.height == 0.f);
+    assert(core.clearAnimatedLayout(box.handle.tag, frames) == CoreStatus::Ok);
+    LayoutRect rRestored{};
+    assert(core.getLayoutFrame(box.handle.tag, rRestored));
+    assert(std::abs(rRestored.width - 80.f) < 0.01f && std::abs(rRestored.height - 40.f) < 0.01f);
+
+    // Unset overflow on kScroll -> must retain clipsToBounds=true (overflow=1 on wire), NOT reset to visible!
+    const int32_t unsetOverflow[] = {kCmdUnsetProp, scroll.handle.tag, kStyleOverflow};
+    assert(core.execCommands(unsetOverflow, 3u, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(5, 2, b) == CoreStatus::Ok);
+    bool sawScrollClipTrue = false;
+    for (size_t i = 0; i + 1 < b.ops.size(); ++i) {
+      if (b.ops[i] == kRecOverflow && b.ops[i + 1] == 1) {
+        sawScrollClipTrue = true;
+      }
+    }
+    assert(sawScrollClipTrue);
+    assert(core.destroySurface(5) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0u);
+  }
+
+  // 6. Dynamic Type fontScale round-trip (1.0 -> 1.35 -> 1.0) re-emits OP_UPDATE_STATE + fresh prepared text
+  //    for ALL persistent kText nodes (both flex-measured AND fixed-size/display:none chrome like workspace orb).
+  {
+    struct TrackingPreparedMeasurer final : public HostMeasurer {
+      DeterministicHostMeasurer base{};
+      std::vector<float> preparedScales{};
+      MeasureResult measureText(
+          const ParagraphSpec &spec,
+          float widthDp,
+          MeasureMode widthMode,
+          float heightDp,
+          MeasureMode heightMode,
+          float density,
+          float fontScale,
+          bool rtl) override {
+        MeasureResult mr = base.measureText(spec, widthDp, widthMode, heightDp, heightMode, density, fontScale, rtl);
+        mr.preparedObjectIndex = static_cast<int32_t>(preparedScales.size());
+        preparedScales.push_back(fontScale);
+        return mr;
+      }
+      MeasureResult measureInput(
+          const InputMeasureSpec &spec, float w, MeasureMode wm, float h, MeasureMode hm, float d, float fs) override {
+        return base.measureInput(spec, w, wm, h, hm, d, fs);
+      }
+      MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float density) override {
+        return base.measureIntrinsicView(kind, styleCode, density);
+      }
+      MeasureResult measureForeign(int32_t tag, float w, MeasureMode wm, float h, MeasureMode hm) override {
+        return base.measureForeign(tag, w, wm, h, hm);
+      }
+    };
+
+    TrackingPreparedMeasurer measurer;
+    DirectEngineCore core(&measurer);
+    core.setEmitPixels(false);
+    assert(core.createSurface(6, 402.f, 874.f, 3.f, 1.0f, false) == CoreStatus::Ok);
+    auto root = core.createNode(6, kView);
+    auto autoText = core.createNode(6, kText);
+    auto fixedText = core.createNode(6, kText);
+    const int32_t kids[2] = {autoText.handle.tag, fixedText.handle.tag};
+    assert(core.setSurfaceRoot(6, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, kids, 2) == CoreStatus::Ok);
+
+    {
+      ParagraphSpec psAuto;
+      TextFragmentSpec fa;
+      fa.text = "Inbox";
+      fa.fontSizeDp = 20.f;
+      psAuto.fragments.push_back(fa);
+      assert(core.setTextParagraph(autoText.handle.tag, std::move(psAuto)) == CoreStatus::Ok);
+
+      ParagraphSpec psFixed;
+      TextFragmentSpec ff;
+      ff.text = "R";
+      ff.fontSizeDp = 16.f;
+      psFixed.fragments.push_back(ff);
+      assert(core.setTextParagraph(fixedText.handle.tag, std::move(psFixed)) == CoreStatus::Ok);
+    }
+    const int32_t setup[] = {
+        kCmdSetProp, fixedText.handle.tag, kStyleWidth, kUnitPoint, fbits(32.f),
+        kCmdSetProp, fixedText.handle.tag, kStyleHeight, kUnitPoint, fbits(32.f),
+    };
+    assert(core.execCommands(setup, static_cast<uint32_t>(sizeof(setup) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(6, 1, b) == CoreStatus::Ok);
+
+    auto assertBothUpdatedAtScale = [&](float expectedScale, uint64_t seq) {
+      measurer.preparedScales.clear();
+      assert(core.setSurfaceConfig(6, 402.f, 874.f, 3.f, expectedScale, false) == CoreStatus::Ok);
+      assert(core.commit(6, seq, b) == CoreStatus::Ok);
+      bool sawAutoState = false;
+      bool sawFixedState = false;
+      for (size_t i = 0; i + 2 < b.ops.size(); ++i) {
+        if (b.ops[i] == kOpUpdateState && b.ops[i + 2] == kText) {
+          if (b.ops[i + 1] == autoText.handle.tag) sawAutoState = true;
+          if (b.ops[i + 1] == fixedText.handle.tag) sawFixedState = true;
+        }
+      }
+      assert(sawAutoState && sawFixedState);
+      assert(b.preparedObjects.size() >= 2u);
+      for (int32_t handle : b.preparedObjects) {
+        assert(handle >= 0 && static_cast<size_t>(handle) < measurer.preparedScales.size());
+        assert(std::abs(measurer.preparedScales[static_cast<size_t>(handle)] - expectedScale) < 0.001f);
+      }
+    };
+
+    assertBothUpdatedAtScale(1.35f, 2);
+    assertBothUpdatedAtScale(1.0f, 3);
+    assert(core.destroySurface(6) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0u);
+  }
+
+  std::printf("PASS  direct:fable-audit-core (resetAll reload, destroySurface pendingDeletes, reclaimSlotsFiltering, ring string overflow, display/overflow snapshot, fontScale round-trip)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2011,6 +2269,7 @@ int main(int argc, char **argv) {
   testMotionAndGestureEventRing();
   testPhase0ACoreHardening();
   testScrollViewFlexGrowCenteringAndOverflow();
+  testFableAuditCoreInvariants();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

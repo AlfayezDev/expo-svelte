@@ -11,9 +11,17 @@ public final class DirectTextView: UIView, DirectNodeView {
 
   private var prepared: SveltePreparedText?
   private var fallbackAttributed: NSAttributedString?
+  private var motionTextColorArgb: Int32?
+  private var motionColoredAttr: NSAttributedString?
   private var maxLines: Int32 = 0
   private var ellipsize: Int32 = 0
   private var textAlignVertical: Int32 = 0
+  private var lastAutoA11yLabel: String?
+  private var reframedFrame: CTFrame?
+  private var reframedWidth: CGFloat = -1
+  private var reframedHeight: CGFloat = 0
+  private var reframedTruncated: Bool = false
+  private weak var reframedSource: SveltePreparedText?
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .text)
@@ -33,25 +41,106 @@ public final class DirectTextView: UIView, DirectNodeView {
     maxLines = props.maxLines
     ellipsize = props.ellipsize
     textAlignVertical = props.vAlign
+    reframedFrame = nil
+    reframedSource = nil
+    reframedWidth = -1
+    motionColoredAttr = nil
 
     if let prep = props.prepared {
       prepared = prep
       fallbackAttributed = nil
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true {
-        accessibilityLabel = prep.attributedString.string
+      let textStr = prep.attributedString.string
+      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = textStr
+        lastAutoA11yLabel = textStr
       }
       updateLinkAccessibilityTraits(prep: prep)
     } else if !props.fragments.isEmpty {
       prepared = nil
-      fallbackAttributed = buildFallbackAttributed(from: props)
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true {
-        accessibilityLabel = fallbackAttributed?.string
+      let fb = buildFallbackAttributed(from: props)
+      fallbackAttributed = fb
+      let textStr = fb.string
+      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = textStr
+        lastAutoA11yLabel = textStr
       }
     } else {
       prepared = nil
       fallbackAttributed = nil
+      if accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = nil
+        lastAutoA11yLabel = nil
+      }
     }
     setNeedsDisplay()
+  }
+
+  /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
+  public func setMotionTextColor(_ argb: Int32?) {
+    if motionTextColorArgb == argb { return }
+    motionTextColorArgb = argb
+    motionColoredAttr = nil
+    reframedFrame = nil
+    reframedSource = nil
+    reframedWidth = -1
+    setNeedsDisplay()
+  }
+
+  /// Content insets committed by `DirectEngineCore` (already include padding + border per edge).
+  private func contentInsets() -> (left: CGFloat, top: CGFloat, right: CGFloat, bottom: CGFloat) {
+    let st = directState
+    return (max(0, st.padL), max(0, st.padT), max(0, st.padR), max(0, st.padB))
+  }
+
+  private func resolvePreparedFrame(_ prep: SveltePreparedText, contentWidth: CGFloat) -> (frame: CTFrame, height: CGFloat, truncated: Bool)? {
+    let curW = contentWidth
+    let hasMotionColor = motionTextColorArgb != nil
+    let isUnboundedLeftLtr = !hasMotionColor && prep.alignment == 0 && !prep.rtl &&
+      prep.constraintWidth >= 500_000 && curW > 0 && prep.measuredSize.width <= curW + 0.5
+    let needsReframe = hasMotionColor || (!isUnboundedLeftLtr && curW > 0 && prep.constraintWidth > 0 && abs(prep.constraintWidth - curW) > 0.5)
+    if !needsReframe, let rawFrame = prep.frameRef() {
+      return (rawFrame as! CTFrame, prep.measuredSize.height, prep.truncated)
+    }
+    if reframedSource === prep, let cached = reframedFrame, abs(reframedWidth - curW) <= 0.5 {
+      return (cached, reframedHeight, reframedTruncated)
+    }
+    let fs: CTFramesetter
+    if let colorArgb = motionTextColorArgb {
+      let tinted = NSMutableAttributedString(attributedString: prep.attributedString)
+      tinted.addAttribute(.foregroundColor, value: uiColorFromArgb(colorArgb), range: NSRange(location: 0, length: tinted.length))
+      motionColoredAttr = tinted
+      fs = CTFramesetterCreateWithAttributedString(tinted as CFAttributedString)
+    } else if let rawFs = prep.framesetterRef() {
+      fs = rawFs as! CTFramesetter
+    } else {
+      fs = CTFramesetterCreateWithAttributedString(prep.attributedString as CFAttributedString)
+    }
+    let w = max(1, curW > 0 ? curW : prep.constraintWidth)
+    let path = CGPath(rect: CGRect(x: 0, y: 0, width: w, height: 100_000), transform: nil)
+    let frame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, nil)
+    let lines = CTFrameGetLines(frame) as NSArray
+    let lineCount = lines.count
+    let maxL = Int(prep.maxLines)
+    let kept = (maxL > 0 && lineCount > maxL) ? maxL : lineCount
+    let truncated = (maxL > 0 && lineCount > maxL)
+    var measuredH: CGFloat = 0
+    if kept > 0 {
+      var origins = [CGPoint](repeating: .zero, count: kept)
+      CTFrameGetLineOrigins(frame, CFRangeMake(0, kept), &origins)
+      let firstLine = lines[0] as! CTLine
+      let lastLine = lines[kept - 1] as! CTLine
+      var a0: CGFloat = 0, d0: CGFloat = 0, l0: CGFloat = 0
+      var a1: CGFloat = 0, d1: CGFloat = 0, l1: CGFloat = 0
+      CTLineGetTypographicBounds(firstLine, &a0, &d0, &l0)
+      CTLineGetTypographicBounds(lastLine, &a1, &d1, &l1)
+      measuredH = max(0, (origins[0].y + a0) - (origins[kept - 1].y - d1))
+    }
+    reframedSource = prep
+    reframedFrame = frame
+    reframedWidth = curW
+    reframedHeight = measuredH
+    reframedTruncated = truncated
+    return (frame, measuredH, truncated)
   }
 
   public func directDidUpdateLayout() {
@@ -61,8 +150,11 @@ public final class DirectTextView: UIView, DirectNodeView {
   /// Resolves nested `<Text onclick>` / link virtual fragment tags using `CTLineGetStringIndexForPosition`.
   public func hitTestFragmentTag(at point: CGPoint) -> Int32? {
     guard let prep = prepared, !prep.fragmentRanges.isEmpty else { return nil }
-    guard let ctFrame = prep.frameRef() else { return nil }
-    let frame = ctFrame as! CTFrame
+    let insets = contentInsets()
+    let contentW = max(1, bounds.width - insets.left - insets.right)
+    let contentH = max(0, bounds.height - insets.top - insets.bottom)
+    guard let resolved = resolvePreparedFrame(prep, contentWidth: contentW) else { return nil }
+    let frame = resolved.frame
     let lines = CTFrameGetLines(frame) as NSArray
     let lineCount = lines.count
     guard lineCount > 0 else { return nil }
@@ -72,8 +164,9 @@ public final class DirectTextView: UIView, DirectNodeView {
     CTFrameGetLineOrigins(frame, CFRangeMake(0, kept), &origins)
 
     let pathBox = CTFrameGetPath(frame).boundingBox
-    let yOff = verticalOffset(for: prep.measuredSize.height)
+    let yOff = insets.top + verticalOffset(for: resolved.height, in: contentH)
     let flippedY = pathBox.height - (point.y - yOff)
+    let localX = point.x - insets.left
 
     for i in 0..<kept {
       let line = lines[i] as! CTLine
@@ -81,7 +174,7 @@ public final class DirectTextView: UIView, DirectNodeView {
       CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
       let baseY = origins[i].y
       if flippedY >= baseY - descent - 2 && flippedY <= baseY + ascent + 2 {
-        let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: point.x - origins[i].x, y: 0))
+        let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: localX - origins[i].x, y: 0))
         if idx != kCFNotFound {
           for f in 0..<prep.fragmentRanges.count {
             let range = prep.fragmentRanges[f].rangeValue
@@ -98,30 +191,40 @@ public final class DirectTextView: UIView, DirectNodeView {
 
   public override func draw(_ rect: CGRect) {
     guard let ctx = UIGraphicsGetCurrentContext() else { return }
+    let insets = contentInsets()
+    let contentW = max(1, bounds.width - insets.left - insets.right)
+    let contentBoxH = max(0, bounds.height - insets.top - insets.bottom)
+
     let attr: NSAttributedString
     let ctFrame: CTFrame
     let effectiveMaxLines: Int
     let effectiveEllipsize: Int32
     let isTruncated: Bool
-    let contentH: CGFloat
+    let measuredTextH: CGFloat
 
-    if let prep = prepared, let rawFrame = prep.frameRef() {
-      attr = prep.attributedString
-      ctFrame = rawFrame as! CTFrame
+    if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
+      attr = motionColoredAttr ?? prep.attributedString
+      ctFrame = resolved.frame
       effectiveMaxLines = Int(prep.maxLines)
       effectiveEllipsize = prep.ellipsize
-      isTruncated = prep.truncated
-      contentH = prep.measuredSize.height
+      isTruncated = resolved.truncated
+      measuredTextH = resolved.height
     } else if let fallback = fallbackAttributed, fallback.length > 0 {
-      attr = fallback
-      let fs = CTFramesetterCreateWithAttributedString(fallback as CFAttributedString)
-      let path = CGPath(rect: CGRect(x: 0, y: 0, width: max(1, bounds.width), height: 100_000), transform: nil)
+      if let colorArgb = motionTextColorArgb {
+        let tinted = NSMutableAttributedString(attributedString: fallback)
+        tinted.addAttribute(.foregroundColor, value: uiColorFromArgb(colorArgb), range: NSRange(location: 0, length: tinted.length))
+        attr = tinted
+      } else {
+        attr = fallback
+      }
+      let fs = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
+      let path = CGPath(rect: CGRect(x: 0, y: 0, width: contentW, height: 100_000), transform: nil)
       ctFrame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, nil)
       effectiveMaxLines = Int(maxLines)
       effectiveEllipsize = ellipsize
       let rawLines = CTFrameGetLines(ctFrame) as NSArray
       isTruncated = (effectiveMaxLines > 0 && rawLines.count > effectiveMaxLines)
-      contentH = bounds.height
+      measuredTextH = contentBoxH
     } else {
       return
     }
@@ -134,12 +237,12 @@ public final class DirectTextView: UIView, DirectNodeView {
     var origins = [CGPoint](repeating: .zero, count: drawCount)
     CTFrameGetLineOrigins(ctFrame, CFRangeMake(0, drawCount), &origins)
     let pathBox = CTFrameGetPath(ctFrame).boundingBox
-    let yOffset = verticalOffset(for: contentH)
+    let yOffset = insets.top + verticalOffset(for: measuredTextH, in: contentBoxH)
 
     ctx.saveGState()
     ctx.textMatrix = .identity
-    // Flip UIKit top-down coordinates into CoreText bottom-up space aligned with `yOffset`.
-    ctx.translateBy(x: 0, y: pathBox.height + yOffset)
+    // Flip UIKit top-down coordinates into CoreText bottom-up space aligned with content insets `(insets.left, yOffset)`.
+    ctx.translateBy(x: insets.left, y: pathBox.height + yOffset)
     ctx.scaleBy(x: 1.0, y: -1.0)
 
     for i in 0..<drawCount {
@@ -160,7 +263,7 @@ public final class DirectTextView: UIView, DirectNodeView {
         case 2: mode = .middle
         default: mode = .end
         }
-        let truncWidth = Double(max(1, bounds.width))
+        let truncWidth = Double(contentW)
         let finalLine = CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? line
         ctx.textPosition = origin
         CTLineDraw(finalLine, ctx)
@@ -173,8 +276,8 @@ public final class DirectTextView: UIView, DirectNodeView {
     ctx.restoreGState()
   }
 
-  private func verticalOffset(for measuredHeight: CGFloat) -> CGFloat {
-    let extra = max(0, bounds.height - measuredHeight)
+  private func verticalOffset(for measuredHeight: CGFloat, in contentHeight: CGFloat) -> CGFloat {
+    let extra = max(0, contentHeight - measuredHeight)
     switch textAlignVertical {
     case 1: return extra * 0.5
     case 2: return extra

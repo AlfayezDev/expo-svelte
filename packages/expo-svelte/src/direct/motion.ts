@@ -181,7 +181,7 @@ interface FinishEntry {
   readonly cb: (finished: boolean, value: number) => void;
 }
 
-const activeValues = new Map<number, { syncValue(v: number): void }>();
+const activeValues = new Map<number, { syncValue(v: number): void; syncFromFinish(seq: number, v: number): void }>();
 const finishCallbacks = new Map<number, FinishEntry>();
 
 function allocNodeId(): number {
@@ -239,9 +239,16 @@ export function resetMotionJsStateForTest(): void {
   finishCallbacks.clear();
 }
 
+/** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
+export function syncMotionValueMirror(id: number, value: number): void {
+  if (id > 0 && Number.isFinite(value)) {
+    activeValues.get(id)?.syncValue(value);
+  }
+}
+
 /** Routes a `motionFinish` event from `DirectEventRing` or iOS `SvelteMotionModule`. */
 export function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean {
-  activeValues.get(id)?.syncValue(value);
+  activeValues.get(id)?.syncFromFinish(seq, value);
   const entry = finishCallbacks.get(id);
   if (!entry || entry.seq !== seq) return false;
   finishCallbacks.delete(id);
@@ -324,6 +331,7 @@ export function createMotionValue(initial: number): MotionValue {
   // Avoid allocating process-wide native node IDs or scheduling microtasks on SSR / non-Direct hosts.
   const id = hasNativeMotion() ? allocNodeId() : 0;
   let cur = Number.isFinite(initial) ? initial : 0;
+  let activeSeq = 0;
   let disposed = false;
 
   if (id > 0) {
@@ -333,6 +341,9 @@ export function createMotionValue(initial: number): MotionValue {
     activeValues.set(id, {
       syncValue(v: number) {
         if (Number.isFinite(v)) cur = v;
+      },
+      syncFromFinish(seq: number, v: number) {
+        if (seq === activeSeq && Number.isFinite(v)) cur = v;
       },
     });
   }
@@ -350,6 +361,7 @@ export function createMotionValue(initial: number): MotionValue {
     set(next: number) {
       if (disposed || !Number.isFinite(next)) return;
       cur = next;
+      activeSeq = nextSeq++;
       if (id <= 0) return;
       finishCallbacks.delete(id);
       pendingInts.push(MOTION_CMD_SET_VALUE, id);
@@ -367,6 +379,7 @@ export function createMotionValue(initial: number): MotionValue {
         return;
       }
       const seq = nextSeq++;
+      activeSeq = seq;
       if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
       cur = toValue;
@@ -390,6 +403,7 @@ export function createMotionValue(initial: number): MotionValue {
         return;
       }
       const seq = nextSeq++;
+      activeSeq = seq;
       if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
       cur = toValue;
@@ -408,6 +422,7 @@ export function createMotionValue(initial: number): MotionValue {
         return;
       }
       const seq = nextSeq++;
+      activeSeq = seq;
       if (options.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
       pendingInts.push(MOTION_CMD_DECAY, id, seq);
@@ -467,12 +482,14 @@ export function createMotionValue(initial: number): MotionValue {
         }
       }
       cur = steps[count - 1]!.toValue;
+      activeSeq = lastSeq;
       if (onFinish) finishCallbacks.set(id, { seq: lastSeq, cb: onFinish });
       else finishCallbacks.delete(id);
       scheduleFlush();
     },
     cancel() {
       if (disposed || id <= 0) return;
+      activeSeq = nextSeq++;
       finishCallbacks.delete(id);
       pendingInts.push(MOTION_CMD_CANCEL, id);
       scheduleFlush();
