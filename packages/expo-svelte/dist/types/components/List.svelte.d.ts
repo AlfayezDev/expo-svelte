@@ -8,7 +8,7 @@ declare function $$render<T>(): {
         rowHeight?: number;
         /** Size assumed for a row until it has been measured (default 48), or a per-item estimator. */
         estimatedRowHeight?: number | ((item: T, index: number) => number);
-        /** Precomputed row sizes; rows are not measured when given. */
+        /** Precomputed row sizes applied directly to each row wrapper's axis dimension. */
         rowHeights?: (item: T, index: number) => number;
         /** Stable identity of a row; defaults to its index. */
         keyOf?: (item: T, index: number) => string | number;
@@ -23,22 +23,22 @@ declare function $$render<T>(): {
         overscan?: number;
         /** Rows mounted before the first layout reports the viewport size (default 10). */
         initialNumToRender?: number;
-        /** Row scrolled to when the first layout arrives, below the header; a list with no rows yet scrolls to it when they arrive. */
+        /** Row scrolled to when the first layout arrives; a list with no rows yet jumps to it when they arrive. */
         initialScrollIndex?: number;
         /** Bottom-anchored chat layout: starts pinned to the latest item, clamps short lists to top, and keeps bottom pinned on new items or keyboard rise. */
         alignToEnd?: boolean;
         /** Keep the currently visible row anchored when older rows are prepended at index 0. */
         maintainVisibleContentPosition?: boolean | ScrollViewProps["maintainVisibleContentPosition"];
-        /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. Row component state does not survive index changes. */
+        /** Keep a fixed pool of wrapper nodes and re-target them by index instead of mounting rows. */
         recycle?: boolean;
-        /** Engage native ScrollView viewport-hold to prevent blank frames on fast flings. Defaults to `true` when `recycle` is enabled. */
+        /** Deprecated compatibility flag: native `<native-list>` (`ListAnchorCore.h`) always prevents blank frames via edge clamping. */
         preventBlankFrames?: boolean;
-        /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type, avoiding cross-type subtree teardown. */
+        /** Optional row type classifier for heterogeneous recycled lists: slots only recycle within the same type. */
         itemType?: (item: T, index: number) => string | number;
         onEndReached?: () => void;
         /** Distance from the end that triggers `onEndReached`, as a fraction of the viewport. */
         onEndReachedThreshold?: number;
-        /** Debounced; fires with the rows that crossed the visibility threshold. */
+        /** Fires with the rows that entered or left the visible viewport. */
         onViewableItemsChanged?: (info: {
             viewableItems: {
                 item: T;

@@ -967,6 +967,7 @@ export class DirectHost {
           if (stag !== undefined) {
             this.virtualSpanNodeByTag.delete(stag);
             this.virtualSpanTagByNode.delete(spanNode);
+            this.ctx.hooks?.onNodeUnmounted?.(spanNode, stag);
           }
           this.committedVirtualSpans.delete(spanNode);
           this.purgePendingRefOps(spanNode);
@@ -1004,6 +1005,7 @@ export class DirectHost {
       if (stag !== undefined) {
         this.virtualSpanNodeByTag.delete(stag);
         this.virtualSpanTagByNode.delete(oldSpan);
+        this.ctx.hooks?.onNodeUnmounted?.(oldSpan, stag);
       }
       this.committedVirtualSpans.delete(oldSpan);
       this.purgePendingRefOps(oldSpan);

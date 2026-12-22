@@ -178,10 +178,13 @@ test("window.matchMedia is a function the polyfills install, and the media query
   expect([...graph.keys()].filter((path) => /\/src\/(?:match-media|media-query)\.ts$/.test(path))).toEqual([]);
 });
 
-test("crypto, localStorage and sessionStorage are accessors the polyfills define, and react-native-quick-crypto, react-native-mmkv, hermes-intl and the Nitro runtime are not evaluated at load", () => {
+test("crypto, localStorage, sessionStorage and indexedDB are lazy accessors, and neither their wrappers nor react-native-quick-crypto, react-native-mmkv, hermes-intl and Nitro are evaluated at load", () => {
   const graph = graphOfBundle();
-  // The small modules that define the globals are in the graph; the libraries behind them are required on first use.
-  for (const file of ["src/lazy-global.ts", "src/web-crypto.ts", "src/web-storage.ts", "src/local-storage.ts"]) expect(graph.has(join(root, file)), file).toBe(true);
+  // Only `lazy-global.ts` is evaluated at boot; the polyfill modules and heavy native libraries load on first read.
+  expect(graph.has(join(root, "src/lazy-global.ts")), "src/lazy-global.ts").toBe(true);
+  for (const file of ["src/web-crypto.ts", "src/web-storage.ts", "src/local-storage.ts", "src/indexed-db.ts"]) {
+    expect(graph.has(join(root, file)), `${file} should be lazy, not evaluated at boot`).toBe(false);
+  }
   const reached = [...graph.keys()].filter((path) => /\/(?:node_modules|vendor)\/(?:react-native-(?:quick-crypto|mmkv|nitro-modules|quick-base64)|hermes-intl|@craftzdog\/react-native-buffer)\//.test(path));
   expect(reached.map((path) => `${path} is evaluated at load:\n  ${chain(graph, path)}`)).toEqual([]);
 });

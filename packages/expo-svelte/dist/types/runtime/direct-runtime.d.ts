@@ -34,6 +34,7 @@ export interface DirectRuntimeStats {
     readonly surfaces: number;
     readonly activeSlots: number;
     readonly pendingReclaimSlots: number;
+    readonly liveRuntimeSlots: number;
     readonly atoms: number;
     readonly foreignSlots: number;
     readonly waiting: number;

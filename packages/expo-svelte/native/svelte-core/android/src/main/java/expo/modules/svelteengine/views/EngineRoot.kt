@@ -351,7 +351,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
       } finally { Trace.endSection() }
       GestureTrace.log { "${ev.describe()} -> gesture handlers: ${if (intercept) "a handler owns the gesture" else "no handler active"}" }
       // A handler owns the gesture: the children get nothing more of it (the next DOWN's reset cancels their touch target).
-      if (intercept) { arbiter.handlerTookOver(); pressTracker.clear(); return true }
+      if (intercept) { arbiter.handlerTookOver(); return true }
     }
     // Let Android dispatch continue so scroll views can scroll; the gesture is ours either way.
     gestureRoot?.onNativeDispatchStart()
@@ -362,7 +362,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   /** Synthesizes an `ACTION_CANCEL` into child views when an async gesture (e.g. LongPress timer) activates. */
   fun cancelChildrenTouch(rawX: Float, rawY: Float) {
     arbiter.handlerTookOver()
-    pressTracker.clear()
     val now = SystemClock.uptimeMillis()
     val cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, rawX, rawY, 0)
     try {

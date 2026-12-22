@@ -190,4 +190,5 @@ export declare const MAX_ATOMS_IN_POOL = 65536;
 export declare const MAX_TEXT_FRAGMENTS_PER_NODE = 4096;
 export declare function packDirectTag(slot: number, fullGen: number): number;
 export declare function isDirectTag(tag: number): boolean;
+export declare function slotOf(tag: number): number;
 export declare function floatToBits(v: number): number;

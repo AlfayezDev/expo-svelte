@@ -276,7 +276,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const foreignAdapter = options.foreignAdapter ?? null;
 
   // Unified slot-indexed JS runtime state arena (replaces 7 separate WeakMap/WeakSet/Map side-tables).
+  // Slotless virtual nested `<Text>` spans (`0x60000002+`) fall back to a tiny WeakMap only when pressed.
   const runtimeSlots: Array<RuntimeSlotState | undefined> = [];
+  const virtualPressabilities = new WeakMap<NativeNode, Pressability>();
   let liveRuntimeSlots = 0;
   const pendingUiSlots = new Set<number>();
 
@@ -426,9 +428,15 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       attachPending(true);
     },
 
-    onNodeUnmounted(_rawNode, tag) {
+    onNodeUnmounted(rawNode, tag) {
       if (isDirectTag(tag)) {
         releaseRuntimeSlot(slotOf(tag));
+      } else if (rawNode instanceof NativeNode) {
+        const vp = virtualPressabilities.get(rawNode);
+        if (vp) {
+          vp.reset();
+          virtualPressabilities.delete(rawNode);
+        }
       }
     },
   };
@@ -484,11 +492,12 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     const slot = host.slotOfNode(node);
     const tag = host.tagOf(node);
     let st = slot >= 0 ? getRuntimeSlot(slot) : undefined;
-    let press = st?.pressability ?? null;
+    let press = slot >= 0 ? (st?.pressability ?? null) : (virtualPressabilities.get(node) ?? null);
     if (navigationTags.has(node.name)) {
       if (press) {
         press.reset();
         if (st) st.pressability = null;
+        else virtualPressabilities.delete(node);
       }
       return undefined;
     }
@@ -512,6 +521,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       if (press) {
         press.reset();
         if (st) st.pressability = null;
+        else virtualPressabilities.delete(node);
       }
       return undefined;
     }
@@ -520,6 +530,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       if (slot >= 0 && tag !== null) {
         st = ensureRuntimeSlot(slot, tag, node);
         st.pressability = press;
+      } else {
+        virtualPressabilities.set(node, press);
       }
     }
     const { pressRectOffset, pressRetentionOffset } = attrs as PressabilityConfig & {
@@ -578,6 +590,11 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       if (st?.pressability) {
         st.pressability.reset();
         st.pressability = null;
+      }
+      const vp = virtualPressabilities.get(node);
+      if (vp) {
+        vp.reset();
+        virtualPressabilities.delete(node);
       }
     },
   });
