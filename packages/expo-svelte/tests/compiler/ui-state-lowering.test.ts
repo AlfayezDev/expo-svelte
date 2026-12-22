@@ -267,7 +267,7 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
             propBinds.push({ bid, targetTag, propCode, isColor });
             break;
           }
-          case 9: propUnbinds.push(ints[ii++]!); break;
+          case 9: case 20: propUnbinds.push(ints[ii++]!); break;
           case 11: {
             const scrollTag = ints[ii++]!;
             const valueId = ints[ii++]!;
@@ -275,7 +275,7 @@ describe("mounted lowered uiState, ScrollDrive, and KeyboardDrive without Reanim
             scrollLinks.push({ scrollTag, valueId });
             break;
           }
-          case 12: case 15: ii += 2; break;
+          case 12: case 15: case 19: ii += 2; break;
           case 13: ii += 5; fi += 7; break;
           case 14: ii += 2; fi += 4; break;
           default: return true;

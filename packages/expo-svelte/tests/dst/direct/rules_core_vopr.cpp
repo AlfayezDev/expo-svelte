@@ -619,6 +619,102 @@ void testRulesJniPackAndMutantM25() {
   std::printf("PASS  rules:jni-pack-abi (List + Swipe + Gesture + UTF-8 key hash + Mutant M25 caught)\n");
 }
 
+void testSiblingBugMotionAndGestureInvariants() {
+  using namespace motion;
+  using namespace jni_pack;
+
+  // 1. kCmdUnbindPropRestore unbinds ONLY target bid, emits unboundTags once, and dirties surviving sibling binding.
+  {
+    GraphState g;
+    assert(g.createValue(1, 0.5f));
+    assert(g.createValue(2, 24.f));
+    const int32_t bindInts[] = {
+        kCmdBindProp, 10, 0x40020100, kPropOpacity, 1, 0, 0,
+        kCmdBindProp, 11, 0x40020100, kPropTx, 2, 0, 0,
+    };
+    (void)g.applyBatch(bindInts, 14, nullptr, 0);
+    g.evaluateGraph();
+    (void)g.collectDirtyTags();
+
+    const int32_t unbindInts[] = {kCmdUnbindPropRestore, 10};
+    const BatchEffects fx = g.applyBatch(unbindInts, 2, nullptr, 0);
+    assert(fx.unboundTagCount == 1 && fx.unboundTags[0] == 0x40020100);
+    assert(g.bindingCount == 1 && g.bindings[0].bindingId == 11 && g.bindings[0].active);
+    const int32_t dirtyCount = g.collectDirtyTags();
+    assert(dirtyCount == 1 && g.dirtyTags[0] == 0x40020100);
+  }
+
+  // 2. kCmdUnbindKeyboard removes matching link and sets keyboardLinksChanged.
+  {
+    GraphState g;
+    assert(g.createValue(1, 0.f));
+    assert(g.createValue(2, 0.f));
+    const int32_t bindKb[] = {kCmdBindKeyboard, 1, 2};
+    const BatchEffects fx1 = g.applyBatch(bindKb, 3, nullptr, 0, 280.f, 1.f);
+    assert(fx1.keyboardLinksChanged && g.keyboardLinkCount == 1);
+    const int32_t unbindKb[] = {kCmdUnbindKeyboard, 1, 2};
+    const BatchEffects fx2 = g.applyBatch(unbindKb, 3, nullptr, 0);
+    assert(fx2.keyboardLinksChanged && g.keyboardLinkCount == 0);
+  }
+
+  // 3. Releasing >32 non-scroll nodes followed by releasing a scroll-bound node never overflows removedScrollValues.
+  {
+    GraphState g;
+    for (int32_t id = 1; id <= 45; ++id) assert(g.createValue(id, 0.f));
+    const int32_t scrollBind[] = {kCmdBindScroll, 0x40020200, 45, 0, 0};
+    const float scrollFloat[] = {0.f};
+    (void)g.applyBatch(scrollBind, 5, scrollFloat, 1);
+    assert(g.scrollBound[45]);
+
+    std::vector<int32_t> relBatch;
+    for (int32_t id = 1; id <= 45; ++id) {
+      relBatch.push_back(kCmdReleaseNode);
+      relBatch.push_back(id);
+    }
+    const BatchEffects fx = g.applyBatch(relBatch.data(), static_cast<uint32_t>(relBatch.size()), nullptr, 0);
+    assert(fx.removedScrollValueCount == 1 && fx.removedScrollValues[0] == 45);
+    assert(!g.scrollBound[45]);
+  }
+
+  // 4. releaseNode(id) purges queued finishes for that node so recycled IDs never fire stale finishes.
+  {
+    GraphState g;
+    assert(g.createValue(7, 0.f));
+    const int32_t timingCmd[] = {kCmdTiming, 7, 1, kEaseLinear, 0};
+    const float timingFloats[] = {10.f, 10.f, 0.f, 0.f, 1.f, 1.f};
+    (void)g.applyBatch(timingCmd, 5, timingFloats, 6);
+    (void)g.step(0.05f);
+    assert(g.finishCount == 1 && g.finishes[0].id == 7);
+    g.releaseNode(7);
+    assert(g.finishCount == 0);
+  }
+
+  // 5. RulesJniPack evalGesturePanDrivePacked arms on |vTy| when driveTxId == 0 (matches iOS).
+  {
+    gesture::SpecStore store;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const int32_t ints[] = {
+        gesture::kCmdUpsertPan, 88, 0x40020300,
+        gesture::kFlagEnabled, 1,
+        0, gesture::kDriveAbsolute, 21, gesture::kDriveAbsolute, 22,
+    };
+    const float floats[] = {
+        8.f, nan, nan, nan, 10.f, nan, nan, nan, nan, 0.f,
+        1.f, -100.f, 100.f, 1.f, 0.f, 120.f, 44.f, 0.28f, 35.f, 25.f,
+    };
+    assert(store.applyBatch(ints, 10, floats, 20));
+    const auto *s = store.findById(88);
+    assert(s != nullptr);
+    int32_t pdInts[kGesturePanDriveInts]{};
+    float pdFloats[kGesturePanDriveFloats]{};
+    const int32_t bits = evalGesturePanDrivePacked(*s, 0.f, 0.f, 0.f, 48.f, 0.f, 0.f, 0, pdInts, pdFloats);
+    assert((bits & kGesturePanBitTy) != 0);
+    assert((bits & kGesturePanBitArmChanged) != 0 && pdInts[2] == 1 && pdInts[3] == 22);
+  }
+
+  std::printf("PASS  rules:sibling-invariants (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -628,5 +724,6 @@ int main() {
   testListAnchorCore();
   testSwipeRowCore();
   testRulesJniPackAndMutantM25();
+  testSiblingBugMotionAndGestureInvariants();
   return 0;
 }

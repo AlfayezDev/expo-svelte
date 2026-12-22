@@ -29,7 +29,9 @@ import {
   MOTION_CMD_SET_VALUE,
   MOTION_CMD_SPRING,
   MOTION_CMD_TIMING,
+  MOTION_CMD_UNBIND_KEYBOARD,
   MOTION_CMD_UNBIND_PROP,
+  MOTION_CMD_UNBIND_PROP_RESTORE,
   MOTION_CMD_UNBIND_TAG,
   MOTION_PROP_CODES,
   motionBind,
@@ -156,6 +158,8 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
       kCmdBindKeyboard: MOTION_CMD_BIND_KEYBOARD,
       kCmdSequenceStep: MOTION_CMD_SEQUENCE_STEP,
       kCmdDecay: MOTION_CMD_DECAY,
+      kCmdUnbindKeyboard: MOTION_CMD_UNBIND_KEYBOARD,
+      kCmdUnbindPropRestore: MOTION_CMD_UNBIND_PROP_RESTORE,
     };
     for (const [cppName, code] of Object.entries(expectedMotionCmds)) {
       expect(motionCore).toContain(`constexpr int32_t ${cppName} = ${code};`);
@@ -308,5 +312,32 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     expect(dispatchMotionFinishEvent(mv.id, 1, true, 1, 1734876543210)).toBe(true);
     expect(seen).toEqual([{ finished: true, value: 1, finishedAtMs: 1734876543210 }]);
     mv.dispose();
+
+    // 17. iOS Batch 3 sibling invariants: LongPress + Pinch + FLAG_ENABLED + velPtPerMs + ARIA Record 26 +
+    //     DirectInputView textColor + non-DirectView hitTest + multi-touch observer + onViewCreated replay +
+    //     DirectImageView headers/cacheKey/cachePolicy reload + SwipeRow transform release at offset 0.
+    const inputView = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectInputView.swift"), "utf8");
+    const imageView = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectImageView.swift"), "utf8");
+    const controlsBlur = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/views/DirectControlsAndBlur.swift"), "utf8");
+    expect(motionHost).toContain("private struct ActiveLongPress");
+    expect(motionHost).toContain("private struct ActivePinch");
+    expect(motionHost).toContain("let isEnabled = (spec.flags & (1 << 0)) != 0");
+    expect(motionHost).toContain("public func onViewCreated(tag: Int32)");
+    expect(motionHost).toContain("iv.setMotionTextColor(w.colorArgb)");
+    expect(motionHost).toContain("let effDx = spec.driveTxMode == 1 ? (dx - pan.startDxPt) : dx");
+    expect(mountingMgr).toContain("motionHost.onViewCreated(tag: tag)");
+    expect(mountingMgr).toContain("else if view.directState.hasListItem");
+    expect(scrollList).toContain("vPtPerS.x / 1000.0, y: vPtPerS.y / 1000.0");
+    expect(scrollList).toContain("public override func willRemoveSubview(_ subview: UIView)");
+    expect(scrollList).toContain("else if st.swipeOverridesTransform");
+    expect(styleApplier).toContain("private static let ariaRoles: [String]");
+    expect(styleApplier).toContain("public static func hitTestNonContainer(");
+    expect(inputView).toContain("public func setMotionTextColor(_ argb: Int32?)");
+    expect(inputView).toContain("DirectStyleApplier.hitTestNonContainer(");
+    expect(textView).toContain("DirectStyleApplier.hitTestNonContainer(");
+    expect(controlsBlur).toContain("DirectStyleApplier.hitTestNonContainer(");
+    expect(imageView).toContain("v.headers == currentHeaders");
+    expect(imageView).toContain("DirectStyleApplier.hitTestNonContainer(");
+    expect(directView).toContain("!root.hasActiveObservedTouches");
   });
 });

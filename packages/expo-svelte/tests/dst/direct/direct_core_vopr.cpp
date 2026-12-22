@@ -2779,6 +2779,115 @@ void testTextMeasureCacheAndLookaheadM29() {
   std::printf("PASS  direct:phase5-text-cache-lookahead-m29 (512-slot 2-way LRU + 32/32 off-main lookahead hits + DynamicType/RTL invalidation + Mutant M29 caught)\n");
 }
 
+void testSiblingBugUnsetAndDensityInvariants() {
+  // 1. Tri-state kPropAccessible (1=true -> 2=false -> unset=0) + 22 unsetSingleProp cases + NodeProps size unchanged (80B).
+  {
+    static_assert(sizeof(NodeProps) <= 80u, "Tri-state accessible must not grow NodeProps beyond 80B");
+    DirectEngineCore core;
+    core.setEmitPixels(true);
+    assert(core.createSurface(1, 360.f, 640.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(1, kView);
+    auto view = core.createNode(1, kView);
+    auto scroll = core.createNode(1, kScroll);
+    auto sw = core.createNode(1, kSwitch);
+    auto spin = core.createNode(1, kProgress);
+    auto txt = core.createNode(1, kText);
+    assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+    const int32_t kids[5] = {view.handle.tag, scroll.handle.tag, sw.handle.tag, spin.handle.tag, txt.handle.tag};
+    assert(core.setChildren(root.handle.tag, kids, 5) == CoreStatus::Ok);
+
+    const std::string strs[3] = {"my-id", "My Label", "My Hint"};
+    const int32_t setCmds[] = {
+        kCmdSetProp, view.handle.tag, kPropTestId, 0,
+        kCmdSetProp, view.handle.tag, kPropAccessibilityLabel, 1,
+        kCmdSetProp, view.handle.tag, kPropA11yHint, 2,
+        kCmdSetProp, view.handle.tag, kPropAccessible, 2,  // explicit accessible={false}
+        kCmdSetProp, view.handle.tag, kPropA11yRole, 5,    // ARIA button
+        kCmdSetProp, scroll.handle.tag, kPropScrollThrottle, 16,
+        kCmdSetProp, scroll.handle.tag, kPropScrollDeceleration, fbits(0.99f),
+        kCmdSetProp, scroll.handle.tag, kPropScrollKeyboardDismiss, 1,
+        kCmdSetProp, scroll.handle.tag, kPropScrollOverScroll, 2,
+        kCmdSetProp, sw.handle.tag, kPropSwitchThumb, 1, static_cast<int32_t>(0xFFFF0000u),
+        kCmdSetProp, spin.handle.tag, kPropSpinnerColor, 1, static_cast<int32_t>(0xFF00FF00u),
+        // Text with minimumFontSizeDp = 10.0 on 3x density surface (must emit 30.0px in kRecParagraphExtra!)
+        kCmdSetTextFragments, txt.handle.tag, 0, 1, 0, 1, 1, 0, 1, fbits(10.f), 0, -1, 1,
+        1, fbits(16.f), static_cast<int32_t>(0xFF000000u), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+    };
+    assert(core.execCommands(setCmds, static_cast<uint32_t>(sizeof(setCmds) / sizeof(int32_t)), strs, 3) == CoreStatus::Ok);
+    OutBatch b1;
+    assert(core.commit(1, 1, b1) == CoreStatus::Ok);
+
+    bool sawAccessibleFalse = false;
+    bool sawScaledMinFont30 = false;
+    for (size_t i = 0; i + 5 < b1.ops.size(); ++i) {
+      if (b1.ops[i] == kRecAccessible && b1.ops[i + 1] == 2) sawAccessibleFalse = true;
+      if (b1.ops[i] == kRecParagraphExtra) {
+        float minPx = 0.f;
+        std::memcpy(&minPx, &b1.ops[i + 5], sizeof(float));
+        if (std::fabs(minPx - 30.f) < 0.05f) sawScaledMinFont30 = true;
+      }
+    }
+    assert(sawAccessibleFalse);
+    assert(sawScaledMinFont30);
+
+    // Unset all props via kCmdUnsetProp -> must return Ok and clear records cleanly!
+    const int32_t unsetCmds[] = {
+        kCmdUnsetProp, view.handle.tag, kPropTestId,
+        kCmdUnsetProp, view.handle.tag, kPropAccessibilityLabel,
+        kCmdUnsetProp, view.handle.tag, kPropA11yHint,
+        kCmdUnsetProp, view.handle.tag, kPropAccessible,
+        kCmdUnsetProp, view.handle.tag, kPropA11yRole,
+        kCmdUnsetProp, scroll.handle.tag, kPropScrollThrottle,
+        kCmdUnsetProp, scroll.handle.tag, kPropScrollDeceleration,
+        kCmdUnsetProp, scroll.handle.tag, kPropScrollKeyboardDismiss,
+        kCmdUnsetProp, scroll.handle.tag, kPropScrollOverScroll,
+        kCmdUnsetProp, sw.handle.tag, kPropSwitchThumb,
+        kCmdUnsetProp, spin.handle.tag, kPropSpinnerColor,
+    };
+    assert(core.execCommands(unsetCmds, static_cast<uint32_t>(sizeof(unsetCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+    OutBatch b2;
+    assert(core.commit(1, 2, b2) == CoreStatus::Ok);
+    for (size_t i = 0; i + 1 < b2.ops.size(); ++i) {
+      if (b2.ops[i] == kRecAccessible) assert(b2.ops[i + 1] == 0);
+    }
+
+    assert(core.destroySurface(1) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0);
+  }
+
+  // 2. iOS (`emitPixels=false`) keeps minimumFontSizePx unscaled (`10.0pt` even on `@3x` display).
+  {
+    DirectEngineCore iosCore;
+    iosCore.setEmitPixels(false);
+    assert(iosCore.createSurface(2, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto root = iosCore.createNode(2, kView);
+    auto txt = iosCore.createNode(2, kText);
+    assert(iosCore.setSurfaceRoot(2, root.handle.tag) == CoreStatus::Ok);
+    assert(iosCore.setChildren(root.handle.tag, &txt.handle.tag, 1) == CoreStatus::Ok);
+    const std::string strs[1] = {"Fit me"};
+    const int32_t cmds[] = {
+        kCmdSetTextFragments, txt.handle.tag, 0, 1, 0, 1, 1, 0, 1, fbits(10.f), 0, -1, 1,
+        0, fbits(16.f), static_cast<int32_t>(0xFF000000u), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+    };
+    assert(iosCore.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), strs, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(iosCore.commit(2, 1, b) == CoreStatus::Ok);
+    bool sawMinPt10 = false;
+    for (size_t i = 0; i + 5 < b.ops.size(); ++i) {
+      if (b.ops[i] == kRecParagraphExtra) {
+        float minPt = 0.f;
+        std::memcpy(&minPt, &b.ops[i + 5], sizeof(float));
+        if (std::fabs(minPt - 10.f) < 0.05f) sawMinPt10 = true;
+      }
+    }
+    assert(sawMinPt10);
+    assert(iosCore.destroySurface(2) == CoreStatus::Ok);
+    assert(iosCore.yogaAllocatedCount() == 0);
+  }
+
+  std::printf("PASS  direct:sibling-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2804,6 +2913,7 @@ int main(int argc, char **argv) {
   testPhase0ZeroAllocHarnessAndMutant19();
   testPhase1UnifiedLifetimesAndMutants20to22();
   testTextMeasureCacheAndLookaheadM29();
+  testSiblingBugUnsetAndDensityInvariants();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

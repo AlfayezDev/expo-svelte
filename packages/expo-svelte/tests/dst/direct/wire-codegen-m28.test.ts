@@ -36,6 +36,11 @@ describe("Single-source wire codegen & 4-language parity gate (Mutant M28)", () 
       { label: "TS MOTION_PROP_CODES width drift", rel: WIRE_TARGET_PATHS.tsMotion, from: "width: 12,", to: "width: 14," },
       { label: "C++ MotionGraphCore kPropWidth drift", rel: WIRE_TARGET_PATHS.cppMotion, from: "kPropWidth = 12;", to: "kPropWidth = 14;" },
       { label: "Swift DirectMotionAndGestureHost width case drift", rel: WIRE_TARGET_PATHS.swiftMotion, from: "case 12: // width", to: "case 14: // width" },
+      { label: "TS MOTION_CMD_UNBIND_PROP_RESTORE drift", rel: WIRE_TARGET_PATHS.tsMotion, from: "MOTION_CMD_UNBIND_PROP_RESTORE = 20;", to: "MOTION_CMD_UNBIND_PROP_RESTORE = 21;" },
+      { label: "Kotlin GestureArenaCoreJni FLAG_EDGE_RIGHT drift", rel: WIRE_TARGET_PATHS.ktGesture, from: "const val FLAG_EDGE_RIGHT = 1 shl 4", to: "const val FLAG_EDGE_RIGHT = 1 shl 5" },
+      { label: "Kotlin ListAnchorCoreJni ROLE_FOOTER drift", rel: WIRE_TARGET_PATHS.ktList, from: "const val ROLE_FOOTER = 2", to: "const val ROLE_FOOTER = 9" },
+      { label: "Kotlin SwipeRowCoreJni EVENT_DRAG_END drift", rel: WIRE_TARGET_PATHS.ktSwipe, from: "const val EVENT_DRAG_END = 9", to: "const val EVENT_DRAG_END = 10" },
+      { label: "C++ DirectEventRing MotionFinish drift", rel: WIRE_TARGET_PATHS.cppEventRing, from: "MotionFinish = 41,", to: "MotionFinish = 49," },
     ];
 
     for (const mut of mutations) {

@@ -131,6 +131,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
             break;
           }
           case 9: // UNBIND_PROP
+          case 20: // UNBIND_PROP_RESTORE
             propUnbinds.push(ints[ii++]!); break;
           case 10: // UNBIND_TAG
             ii += 1; break;
@@ -144,6 +145,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
             break;
           }
           case 12: // BIND_KEYBOARD
+          case 19: // UNBIND_KEYBOARD
             ii += 2; break;
           case 13: // SEQUENCE_STEP
             ii += 5; fi += 7; break;

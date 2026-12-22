@@ -1512,4 +1512,199 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			resetGestureJsStateForTest();
 		}
 	});
+
+	test('Sibling-bug regression invariants: single-object undefined unset, 22 prop-encoder clears, tri-state accessible, currentColor refresh, motion cancel/unbind-restore/kb-unbind & gesture mirror parity', () => {
+		// 1. Single-object style={{ prop: undefined }} emits UnsetProp cleanly (not skipped!).
+		const cwStyle = new CommandWriter(128);
+		encodeStyleDiff(
+			cwStyle,
+			200,
+			{ backgroundColor: '#ff0000', opacity: 0.4, visibility: 'hidden', borderRadius: 12 },
+			{ backgroundColor: undefined, opacity: undefined, visibility: undefined, borderRadius: undefined },
+			null,
+			null,
+			null,
+		);
+		const styleSnap = cwStyle.snapshot();
+		const styleOps = Array.from(styleSnap.cmds.subarray(0, styleSnap.cmdCount));
+		const unsetIds = new Set<number>();
+		for (let i = 0; i + 2 < styleOps.length; i++) {
+			if (styleOps[i] === CmdOp.UnsetProp && styleOps[i + 1] === 200) unsetIds.add(styleOps[i + 2]!);
+		}
+		expect(unsetIds.has(StylePropId.BackgroundColor)).toBe(true);
+		expect(unsetIds.has(StylePropId.Opacity)).toBe(true);
+		expect(unsetIds.has(StylePropId.BorderRadiusEdge)).toBe(true);
+
+		// 2. Prop-encoder clear-to-default + tri-state accessible (true=1 -> false=2 -> unset) + currentColor refresh on Kind.View.
+		const batches: number[][] = [];
+		const transport: DirectCoreTransport = {
+			submitBatch(batch) {
+				batches.push(Array.from(batch.cmds.subarray(0, batch.cmdCount)));
+				return { status: CoreStatus.Ok, opCount: batch.cmdCount };
+			},
+			getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			drainEvents: () => [],
+		};
+		const host = new DirectHost(createHostContext({ transport }));
+		const root = el('native-view', { nativeHtml: true, style: { color: '#112233' } });
+		const card = el('native-view', {
+			testID: 'card-1',
+			accessible: true,
+			accessibilityLabel: 'Card',
+			accessibilityHint: 'Opens card',
+			style: { borderColor: 'currentColor', borderWidth: 1 },
+		});
+		const themeCard = el('native-view', {
+			style: { borderColor: 'currentColor', borderWidth: 1 },
+		});
+		const inp = el('native-input', {
+			selection: { start: 1, end: 3 },
+			autoCorrect: false,
+			showSoftInputOnFocus: false,
+		});
+		const outer = el('native-view', {});
+		appendChild(root, card);
+		appendChild(root, inp);
+		appendChild(outer, root);
+		appendChild(outer, themeCard);
+		host.startSurface(61, outer, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const cardTag = host.tagOf(card)!;
+		const themeCardTag = host.tagOf(themeCard)!;
+		const inpTag = host.tagOf(inp)!;
+
+		// Flip accessible: true -> false (must emit SetProp Accessible=2), and clear testID/hint/label/selection/autoCorrect/showSoftInputOnFocus.
+		batches.length = 0;
+		card.setProp('accessible', false);
+		card.setProp('testID', undefined);
+		card.setProp('accessibilityLabel', undefined);
+		card.setProp('accessibilityHint', undefined);
+		inp.setProp('selection', undefined);
+		inp.setProp('autoCorrect', undefined);
+		inp.setProp('showSoftInputOnFocus', undefined);
+		host.onInvalidate(card, 'props');
+		host.onInvalidate(inp, 'props');
+		host.flushSurface(61);
+		const updateOps = batches[0] ?? [];
+		let sawAccessibleFalse = false;
+		let sawUnsetTestId = false;
+		let sawUnsetHint = false;
+		let sawClearedSelection = false;
+		let sawClearedAutoCorrect = false;
+		let sawClearedSoftInput = false;
+		for (let i = 0; i + 3 < updateOps.length; i++) {
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.Accessible && updateOps[i + 3] === 2) {
+				sawAccessibleFalse = true;
+			}
+			if (updateOps[i] === CmdOp.UnsetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.TestId) sawUnsetTestId = true;
+			if (updateOps[i] === CmdOp.UnsetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.A11yHint) sawUnsetHint = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputSelection && updateOps[i + 3] === 0) sawClearedSelection = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputKeyboard && updateOps[i + 5] === 0) sawClearedAutoCorrect = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputAutofill && updateOps[i + 5] === 0) sawClearedSoftInput = true;
+		}
+		expect(sawAccessibleFalse).toBe(true);
+		expect(sawUnsetTestId).toBe(true);
+		expect(sawUnsetHint).toBe(true);
+		expect(sawClearedSelection).toBe(true);
+		expect(sawClearedAutoCorrect).toBe(true);
+		expect(sawClearedSoftInput).toBe(true);
+
+		// Flip HTML ancestor color -> Kind.View child using `currentColor` must re-emit BorderColorEdge with new color!
+		batches.length = 0;
+		root.setProp('style', { color: '#445566' });
+		host.onInvalidate(root, 'props');
+		host.flushSurface(61);
+		const htmlColorOps = batches[0] ?? [];
+		let sawRefreshedBorderColor = false;
+		for (let i = 0; i + 4 < htmlColorOps.length; i++) {
+			if (htmlColorOps[i] === CmdOp.SetProp && htmlColorOps[i + 1] === cardTag && htmlColorOps[i + 2] === StylePropId.BorderColorEdge) {
+				sawRefreshedBorderColor = true;
+			}
+		}
+		expect(sawRefreshedBorderColor).toBe(true);
+
+		// Flip global colorScheme light -> dark -> Kind.View using `currentColor` must also refresh!
+		batches.length = 0;
+		host.setColorScheme('dark');
+		host.flushSurface(61);
+		const schemeOps = batches[0] ?? [];
+		let sawThemeRefreshedBorderColor = false;
+		for (let i = 0; i + 4 < schemeOps.length; i++) {
+			if (schemeOps[i] === CmdOp.SetProp && schemeOps[i + 1] === themeCardTag && schemeOps[i + 2] === StylePropId.BorderColorEdge) {
+				sawThemeRefreshedBorderColor = true;
+			}
+		}
+		expect(sawThemeRefreshedBorderColor).toBe(true);
+		host.stopSurface(61);
+
+		// 3. Motion: cancel() preserves mid-flight finish value via cancelledSeq; dispose(true) emits UNBIND_PROP_RESTORE (20);
+		//    motionBindKeyboard cleanup emits UNBIND_KEYBOARD (19); rubber-band & pinch focal mirrors match C++ core.
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		const motionIntBatches: number[][] = [];
+		try {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: CoreStatus.Ok, opCount: 0 }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: (ints) => {
+					motionIntBatches.push(Array.from(ints));
+					return true;
+				},
+				gestureBatch: () => true,
+			};
+			const mv = createMotionValue(0);
+			mv.timing(100, { duration: 300 });
+			mv.cancel();
+			// Native reports cancelled mid-flight value 42.5 for seq 1 — JS mirror MUST adopt 42.5!
+			dispatchMotionFinishEvent(mv.id, 1, false, 42.5);
+			expect(mv.value).toBe(42.5);
+
+			const bind = motionBind(701, { opacity: mv });
+			const unbindKb = motionBindKeyboard({ height: mv });
+			flushMotion();
+			motionIntBatches.length = 0;
+			bind.dispose(true);
+			unbindKb();
+			flushMotion();
+			const flat = motionIntBatches.flat();
+			expect(flat).toContain(20); // MOTION_CMD_UNBIND_PROP_RESTORE
+			expect(flat).not.toContain(10); // MUST NOT use tag-wide MOTION_CMD_UNBIND_TAG
+			expect(flat).toContain(19); // MOTION_CMD_UNBIND_KEYBOARD
+
+			// Gesture rubber-band mirror matches C++ mapPanDrive (`startVal + linearEnd + (scaled - linearEnd)*factor*0.72`).
+			const rubVal = createMotionValue(10);
+			const panRub = attachPanGesture(702, {
+				driveY: { value: rubVal, mode: 'rubber', scale: 1, min: 0, max: 200, rubberLinearEnd: 40, rubberFactor: 0.28 },
+			});
+			dispatchNativeGestureEvent({ target: 702, gestureId: panRub.gestureId, phase: 1, state: 0, translationX: 0, translationY: 0 });
+			dispatchNativeGestureEvent({ target: 702, gestureId: panRub.gestureId, phase: 3, state: 0, translationX: 0, translationY: 140 });
+			const expectedRub = 10 + 40 * 0.72 + (140 - 40) * 0.28;
+			expect(Math.abs(rubVal.value - expectedRub)).toBeLessThan(1e-4);
+
+			// Pinch focalXValue & focalYValue mirrors update alongside scaleValue.
+			const scVal = createMotionValue(1);
+			const fxVal = createMotionValue(0);
+			const fyVal = createMotionValue(0);
+			const pinch = attachPinchGesture(703, { scaleValue: scVal, focalXValue: fxVal, focalYValue: fyVal, minScale: 1, maxScale: 4 });
+			dispatchNativeGestureEvent({ target: 703, gestureId: pinch.gestureId, phase: 2, state: 0, x: 88, y: 124, scale: 2.25 });
+			expect(scVal.value).toBe(2.25);
+			expect(fxVal.value).toBe(88);
+			expect(fyVal.value).toBe(124);
+
+			panRub.dispose();
+			pinch.dispose();
+			rubVal.dispose();
+			scVal.dispose();
+			fxVal.dispose();
+			fyVal.dispose();
+			mv.dispose();
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
 });

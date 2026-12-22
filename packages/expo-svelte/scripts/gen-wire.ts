@@ -13,12 +13,31 @@ import { resolve } from "node:path";
 import {
   WIRE_CMD_OPS,
   WIRE_CORE_STATUS,
+  WIRE_EVENT_KINDS,
+  WIRE_GESTURE_CMDS,
+  WIRE_GESTURE_DRIVE_MODES,
+  WIRE_GESTURE_FLAGS,
+  WIRE_GESTURE_PHASES,
+  WIRE_GESTURE_TYPES,
   WIRE_HANDLE_CONSTANTS,
   WIRE_KINDS,
+  WIRE_LIST_EDGE_CLAMP,
+  WIRE_LIST_FLAGS,
+  WIRE_LIST_ROLES,
+  WIRE_MOTION_CMDS,
+  WIRE_MOTION_EASE,
+  WIRE_MOTION_EXTRAP,
+  WIRE_MOTION_FILL,
+  WIRE_MOTION_OPS,
   WIRE_MOTION_PROPS,
+  WIRE_MOTION_TRACK_MASK,
   WIRE_MOUNT_OPS,
   WIRE_SLOT_STATES,
   WIRE_STYLE_PROPS,
+  WIRE_SWIPE_EVENTS,
+  WIRE_SWIPE_INTERCEPT,
+  WIRE_SWIPE_MODES,
+  WIRE_SWIPE_ROLES,
   WIRE_VALUE_UNITS,
   type WireEntry,
 } from "./wire-schema.ts";
@@ -34,11 +53,19 @@ export interface WireMismatch {
 export const WIRE_TARGET_PATHS = {
   ts: "src/direct/wire-constants.ts",
   tsMotion: "src/direct/motion.ts",
+  tsGesture: "src/direct/gestures.ts",
   cppWire: "native/svelte-core/core/WireConstants.h",
   cppCore: "native/svelte-core/core/DirectEngineCore.h",
+  cppEventRing: "native/svelte-core/core/DirectEventRing.h",
   cppMotion: "native/svelte-core/core/rules/MotionGraphCore.h",
+  cppGesture: "native/svelte-core/core/rules/GestureArenaCore.h",
+  cppList: "native/svelte-core/core/rules/ListAnchorCore.h",
+  cppSwipe: "native/svelte-core/core/rules/SwipeRowCore.h",
   kt: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/core/DirectHandle.kt",
   ktMotion: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/MotionGraphCoreJni.kt",
+  ktGesture: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/GestureArenaCoreJni.kt",
+  ktList: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/ListAnchorCoreJni.kt",
+  ktSwipe: "native/svelte-core/android/src/main/java/expo/modules/svelteengine/SwipeRowCoreJni.kt",
   swift: "native/svelte-core/ios/direct/DirectWireConstants.swift",
   swiftMotion: "native/svelte-core/ios/direct/DirectMotionAndGestureHost.swift",
 } as const;
@@ -226,11 +253,19 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
 
   const tsSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ts), "utf8");
   const tsMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.tsMotion), "utf8");
+  const tsGestureSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.tsGesture), "utf8");
   const cppWireSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppWire), "utf8");
   const cppCoreSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppCore), "utf8");
+  const cppEventRingSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppEventRing), "utf8");
   const cppMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppMotion), "utf8");
+  const cppGestureSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppGesture), "utf8");
+  const cppListSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppList), "utf8");
+  const cppSwipeSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.cppSwipe), "utf8");
   const ktSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.kt), "utf8");
   const ktMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ktMotion), "utf8");
+  const ktGestureSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ktGesture), "utf8");
+  const ktListSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ktList), "utf8");
+  const ktSwipeSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.ktSwipe), "utf8");
   const swiftSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swift), "utf8");
   const swiftMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swiftMotion), "utf8");
 
@@ -306,11 +341,66 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "minTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MIN);
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "maxTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MAX);
 
-  // 6. MotionGraph property codes across TS / C++20 / Kotlin / Swift
+  // 6. MotionGraph property codes & wire opcodes across TS / C++20 / Kotlin / Swift
+  const tsMotionConsts = parseTsTopConsts(tsMotionSrc);
+  const cppMotionConsts = parseCppConstexprs(cppMotionSrc);
   checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MOTION_PROP_CODES", parseTsObjectMap(tsMotionSrc, "MOTION_PROP_CODES"), WIRE_MOTION_PROPS, "name");
-  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionProps", parseCppConstexprs(cppMotionSrc), WIRE_MOTION_PROPS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionProps", cppMotionConsts, WIRE_MOTION_PROPS, "cppName", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.ktMotion, "MotionProps", parseKtConsts(ktMotionSrc), WIRE_MOTION_PROPS, "ktName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.swiftMotion, "MotionProps", parseSwiftMotionPropSwitch(swiftMotionSrc), WIRE_MOTION_PROPS, "swiftName");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionCmds", tsMotionConsts, WIRE_MOTION_CMDS, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionCmds", cppMotionConsts, WIRE_MOTION_CMDS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionOps", tsMotionConsts, WIRE_MOTION_OPS, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionOps", cppMotionConsts, WIRE_MOTION_OPS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionEase", tsMotionConsts, WIRE_MOTION_EASE, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionEase", cppMotionConsts, WIRE_MOTION_EASE, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionExtrap", tsMotionConsts, WIRE_MOTION_EXTRAP, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionExtrap", cppMotionConsts, WIRE_MOTION_EXTRAP, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionTrackMask", tsMotionConsts, WIRE_MOTION_TRACK_MASK, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionTrackMask", cppMotionConsts, WIRE_MOTION_TRACK_MASK, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionFill", tsMotionConsts, WIRE_MOTION_FILL, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionFill", cppMotionConsts, WIRE_MOTION_FILL, "cppName", false);
+
+  // 7. GestureArena opcodes, types, phases, flags & drive modes across TS / C++20 / Kotlin
+  const tsGestureConsts = parseTsTopConsts(tsGestureSrc);
+  const cppGestureConsts = parseCppConstexprs(cppGestureSrc);
+  const ktGestureConsts = parseKtConsts(ktGestureSrc);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsGesture, "GestureCmds", tsGestureConsts, WIRE_GESTURE_CMDS, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GestureCmds", cppGestureConsts, WIRE_GESTURE_CMDS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GestureTypes", cppGestureConsts, WIRE_GESTURE_TYPES, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktGesture, "GestureTypes", ktGestureConsts, WIRE_GESTURE_TYPES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsGesture, "GesturePhases", tsGestureConsts, WIRE_GESTURE_PHASES, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GesturePhases", cppGestureConsts, WIRE_GESTURE_PHASES, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktGesture, "GesturePhases", ktGestureConsts, WIRE_GESTURE_PHASES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsGesture, "GestureFlags", tsGestureConsts, WIRE_GESTURE_FLAGS, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GestureFlags", cppGestureConsts, WIRE_GESTURE_FLAGS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktGesture, "GestureFlags", ktGestureConsts, WIRE_GESTURE_FLAGS, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.tsGesture, "GestureDriveModes", tsGestureConsts, WIRE_GESTURE_DRIVE_MODES, "name", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GestureDriveModes", cppGestureConsts, WIRE_GESTURE_DRIVE_MODES, "cppName", false);
+
+  // 8. ListAnchorCore & SwipeRowCore parity across C++20 / Kotlin
+  const cppListConsts = parseCppConstexprs(cppListSrc);
+  const ktListConsts = parseKtConsts(ktListSrc);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppList, "ListRoles", cppListConsts, WIRE_LIST_ROLES, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktList, "ListRoles", ktListConsts, WIRE_LIST_ROLES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppList, "ListFlags", cppListConsts, WIRE_LIST_FLAGS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktList, "ListFlags", ktListConsts, WIRE_LIST_FLAGS, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppList, "ListEdgeClamp", cppListConsts, WIRE_LIST_EDGE_CLAMP, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktList, "ListEdgeClamp", ktListConsts, WIRE_LIST_EDGE_CLAMP, "ktName", false);
+
+  const cppSwipeConsts = parseCppConstexprs(cppSwipeSrc);
+  const ktSwipeConsts = parseKtConsts(ktSwipeSrc);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppSwipe, "SwipeModes", cppSwipeConsts, WIRE_SWIPE_MODES, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktSwipe, "SwipeModes", ktSwipeConsts, WIRE_SWIPE_MODES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppSwipe, "SwipeRoles", cppSwipeConsts, WIRE_SWIPE_ROLES, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktSwipe, "SwipeRoles", ktSwipeConsts, WIRE_SWIPE_ROLES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppSwipe, "SwipeIntercept", cppSwipeConsts, WIRE_SWIPE_INTERCEPT, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktSwipe, "SwipeIntercept", ktSwipeConsts, WIRE_SWIPE_INTERCEPT, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppSwipe, "SwipeEvents", cppSwipeConsts, WIRE_SWIPE_EVENTS, "cppName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ktSwipe, "SwipeEvents", ktSwipeConsts, WIRE_SWIPE_EVENTS, "ktName", false);
+
+  // 9. DirectEventKind parity in `DirectEventRing.h`
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppEventRing, "DirectEventKind", parseCppEnumMap(cppEventRingSrc, "DirectEventKind"), WIRE_EVENT_KINDS, "cppName");
 
   return mismatches;
 }
@@ -430,7 +520,13 @@ function main(): void {
     WIRE_VALUE_UNITS.length * 2 +
     WIRE_SLOT_STATES.length * 3 +
     WIRE_CORE_STATUS.length * 2 +
-    WIRE_MOTION_PROPS.length * 4;
+    WIRE_MOTION_PROPS.length * 4 +
+    (WIRE_MOTION_CMDS.length + WIRE_MOTION_OPS.length + WIRE_MOTION_EASE.length + WIRE_MOTION_EXTRAP.length + WIRE_MOTION_TRACK_MASK.length + WIRE_MOTION_FILL.length) * 2 +
+    (WIRE_GESTURE_CMDS.length + WIRE_GESTURE_TYPES.length + WIRE_GESTURE_DRIVE_MODES.length) * 2 +
+    (WIRE_GESTURE_PHASES.length + WIRE_GESTURE_FLAGS.length) * 3 +
+    (WIRE_LIST_ROLES.length + WIRE_LIST_FLAGS.length + WIRE_LIST_EDGE_CLAMP.length) * 2 +
+    (WIRE_SWIPE_MODES.length + WIRE_SWIPE_ROLES.length + WIRE_SWIPE_INTERCEPT.length + WIRE_SWIPE_EVENTS.length) * 2 +
+    WIRE_EVENT_KINDS.length;
   console.log(`PASS wire-codegen-parity (${totalChecked}+ constants verified across TS, C++20, Kotlin, Swift)`);
 }
 
