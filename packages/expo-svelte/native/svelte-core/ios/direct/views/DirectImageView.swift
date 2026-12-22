@@ -293,6 +293,20 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     loadGeneration &+= 1
   }
 
+  public func prepareForDirectPoolReuse() {
+    loadGeneration &+= 1
+    image = nil
+    tintColor = nil
+    currentUri = nil
+    currentRecyclingKey = nil
+    currentTintArgb = nil
+    currentTransitionMs = 0
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    clipsToBounds = true
+    contentMode = .scaleAspectFill
+    isUserInteractionEnabled = false
+  }
+
   private func contentModeFromCode(_ code: Int32) -> UIView.ContentMode {
     switch code {
     case 1: return .scaleAspectFit    // contain

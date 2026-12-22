@@ -16,8 +16,6 @@ public protocol SvelteDirectMountingSink: AnyObject {
   func holdMounts()
   func releaseMounts()
   func dispatchCommand(tag: Int32, name: String, args: [Any])
-  func setViewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32)
-  func clearViewportHold(scrollTag: Int32)
   func measure(tag: Int32) -> [String: Double]?
   func invalidate()
 }
@@ -75,6 +73,17 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
   private var reclaimedSlots: [Int32] = []
   private var heldViews: [DirectNodeView] = []
 
+  // Bounded per-Kind UIKit view recycle pool (`View=64, Text=64, Image=32, Scroll=8`, parity with Android `ViewPool`).
+  private var viewPool: [DirectView] = []
+  private var textPool: [DirectTextView] = []
+  private var imagePool: [DirectImageView] = []
+  private var scrollPool: [DirectScrollView] = []
+  private static let kMaxViewPool = 64
+  private static let kMaxTextPool = 64
+  private static let kMaxImagePool = 32
+  private static let kMaxScrollPool = 8
+  private var memWarningObserver: NSObjectProtocol?
+
   // Reusable per-op prop decoder scratch (0 allocations on steady-state batches)
   private let scratch = DirectPropSet()
 
@@ -98,6 +107,30 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     self.transactionOrder = DirectTransactionOrder { [weak self] item in
       self?.execute(item)
     }
+    self.memWarningObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.clearViewPools()
+    }
+  }
+
+  deinit {
+    if let obs = memWarningObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+  }
+
+  public func clearViewPools() {
+    viewPool.removeAll(keepingCapacity: false)
+    textPool.removeAll(keepingCapacity: false)
+    imagePool.removeAll(keepingCapacity: false)
+    scrollPool.removeAll(keepingCapacity: false)
+  }
+
+  private var totalPooledViews: Int {
+    viewPool.count + textPool.count + imagePool.count + scrollPool.count
   }
 
   public func attach(to container: UIView, surfaceId: Int32 = 1) {
@@ -138,6 +171,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     reclaimLock.unlock()
     return [
       "liveViews": directCount,
+      "pooledViews": totalPooledViews,
       "heldExiting": heldViews.count,
       "pendingReclaim": pendingReclaim,
     ]
@@ -182,17 +216,6 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     transactionOrder.enqueue(.command(tag: tag, name: name, args: args))
   }
 
-  public func setViewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32) {
-    transactionOrder.enqueue(.viewportHold(
-      scrollTag: scrollTag, minPt: minPt, maxPt: maxPt,
-      generation: generation, timeoutMs: timeoutMs, clear: false))
-  }
-
-  public func clearViewportHold(scrollTag: Int32) {
-    transactionOrder.enqueue(.viewportHold(
-      scrollTag: scrollTag, minPt: -1, maxPt: -1, generation: 0, timeoutMs: 0, clear: true))
-  }
-
   public func measure(tag: Int32) -> [String: Double]? {
     let perform: () -> [String: Double]? = { [weak self] in
       guard let self else { return nil }
@@ -234,6 +257,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       self.dirtyTabs.removeAll()
       self.dirtyLists.removeAll()
       self.dirtyScrolls.removeAll()
+      self.clearViewPools()
       self.hasCommittedOnce = false
       self.reclaimLock.lock()
       self.reclaimedSlots.removeAll()
@@ -262,11 +286,6 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       applyTransaction(surfaceId: surfaceId, ops: ops, strings: strings, preparedObjects: preparedObjects)
     case let .command(tag, name, args):
       executeCommand(tag: tag, name: name, args: args)
-    case let .viewportHold(scrollTag, minPt, maxPt, generation, timeoutMs, clear):
-      if let sv = view(forTag: scrollTag) as? DirectScrollView {
-        if clear { sv.clearViewportHold() }
-        else { sv.setViewportHold(minPt: minPt, maxPt: maxPt, generation: generation, timeoutMs: timeoutMs) }
-      }
     case let .motionBatch(ints, floats):
       motionHost.applyBatch(ints: ints, floats: floats)
     case let .gestureBatch(ints, floats):
@@ -415,13 +434,35 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
 
   private func makeView(tag: Int32, kind: DirectKind) -> DirectNodeView {
     switch kind {
-    case .view, .skip, .foreign: return DirectView(tag: tag, kind: kind)
-    case .text: return DirectTextView(tag: tag)
-    case .scroll: return DirectScrollView(tag: tag)
+    case .view:
+      if let reused = viewPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .view)
+        return reused
+      }
+      return DirectView(tag: tag, kind: .view)
+    case .skip, .foreign:
+      return DirectView(tag: tag, kind: kind)
+    case .text:
+      if let reused = textPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .text)
+        return reused
+      }
+      return DirectTextView(tag: tag)
+    case .scroll:
+      if let reused = scrollPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .scroll)
+        return reused
+      }
+      return DirectScrollView(tag: tag)
     case .input: return DirectInputView(tag: tag)
     case .switchControl: return DirectSwitchView(tag: tag)
     case .progress: return DirectSpinnerView(tag: tag)
-    case .image: return DirectImageView(tag: tag)
+    case .image:
+      if let reused = imagePool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .image)
+        return reused
+      }
+      return DirectImageView(tag: tag)
     case .modal: return DirectModalView(tag: tag)
     case .stack: return DirectStackView(tag: tag)
     case .screen: return DirectScreenView(tag: tag)
@@ -683,8 +724,40 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
 
     v.directWillUnmount()
     v.removeFromSuperview()
+    tryPoolView(v)
     if DirectHandle.isDirectTag(tag) {
       enqueueReclaim(slot: slot)
+    }
+  }
+
+  private func tryPoolView(_ v: DirectNodeView) {
+    let kind = v.directState.kind
+    switch kind {
+    case .view:
+      guard let dv = v as? DirectView, viewPool.count < Self.kMaxViewPool else { return }
+      dv.prepareForDirectPoolReuse()
+      dv.directState.resetForPoolReuse(tag: 0, kind: .view)
+      viewPool.append(dv)
+    case .text:
+      guard let tv = v as? DirectTextView, textPool.count < Self.kMaxTextPool else { return }
+      tv.prepareForDirectPoolReuse()
+      tv.directState.resetForPoolReuse(tag: 0, kind: .text)
+      textPool.append(tv)
+    case .image:
+      guard let iv = v as? DirectImageView, imagePool.count < Self.kMaxImagePool else { return }
+      iv.prepareForDirectPoolReuse()
+      iv.directState.resetForPoolReuse(tag: 0, kind: .image)
+      imagePool.append(iv)
+    case .scroll:
+      guard type(of: v) == DirectScrollView.self,
+            let sv = v as? DirectScrollView,
+            !sv.isDragging && !sv.isDecelerating,
+            scrollPool.count < Self.kMaxScrollPool else { return }
+      sv.prepareForDirectPoolReuse()
+      sv.directState.resetForPoolReuse(tag: 0, kind: .scroll)
+      scrollPool.append(sv)
+    default:
+      break
     }
   }
 

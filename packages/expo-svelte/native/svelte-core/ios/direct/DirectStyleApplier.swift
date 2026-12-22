@@ -46,6 +46,38 @@ public enum DirectStyleApplier {
   }
 
   /// Applies committed Yoga layout in points using strictly `bounds.size` + `center`.
+  /// Resets all shared UIView/CALayer/VoiceOver state to clean defaults before returning a view to `DirectViewPool`.
+  public static func resetBaseViewForPoolReuse(_ view: UIView) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    view.transform = .identity
+    view.alpha = 1.0
+    view.isHidden = false
+    view.bounds = .zero
+    view.center = .zero
+    view.backgroundColor = .clear
+    view.clipsToBounds = false
+    view.isUserInteractionEnabled = true
+    view.layer.cornerRadius = 0
+    view.layer.mask = nil
+    view.layer.borderWidth = 0
+    view.layer.borderColor = nil
+    view.layer.zPosition = 0
+    view.layer.allowsGroupOpacity = false
+    view.layer.removeAllAnimations()
+    clearShadow(on: view.layer)
+    view.isAccessibilityElement = false
+    view.accessibilityElementsHidden = false
+    view.accessibilityViewIsModal = false
+    view.accessibilityLabel = nil
+    view.accessibilityHint = nil
+    view.accessibilityValue = nil
+    view.accessibilityIdentifier = nil
+    view.accessibilityTraits = .none
+    view.accessibilityCustomActions = nil
+  }
+
   public static func applyLayout(
     to view: DirectNodeView,
     x: CGFloat,

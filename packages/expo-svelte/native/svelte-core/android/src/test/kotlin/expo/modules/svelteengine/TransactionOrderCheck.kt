@@ -348,6 +348,18 @@ private fun source(path: String) {
   expect("holdMounts holds the queue and ends the hold by itself", Regex("""fun holdMounts\(\)\s*\{[^}]*transactions\.hold\(\)[^}]*postDelayed\(releaseHeld""").containsMatchIn(text), true)
   expect("releaseMounts releases it", Regex("""fun releaseMounts\(\)\s*\{[^}]*transactions\.release\(\)""").containsMatchIn(text), true)
   expect("the queue is the one caller of the batch's apply", Regex("""\bapply\(it\.surfaceId""").findAll(text).count(), 1)
+  expect("MountingManager queues Command in TransactionOrder", text.contains("Transaction.Command") && text.contains("fun submitCommand("), true)
+  expect("MountingManager routes surfaceConfig via dispatchSurfaceConfig with zero JSON formatting", !text.contains("\\\"widthDp\\\"") && text.contains("dispatchSurfaceConfig(") && text.contains("fun onDirectWake()"), true)
+  val dir = File(path).parent
+  val mod = File("$dir/SvelteEngineModule.kt").readText()
+  expect("SvelteEngineModule routes dispatchCommand through TransactionOrder", mod.contains("manager.submitCommand(tag, name, args)"), true)
+  expect("SvelteEngineModule wires single coalesced directWake event", mod.contains("\"directWake\"") && mod.contains("manager.onDirectWake"), true)
+  val scroll = File("$dir/views/EngineScroll.kt").readText().replace(Regex("\\s+"), " ")
+  expect("EngineScroll/HScroll implement full RNGH ScrollViewHook parity", scroll.split("override fun shouldClearChildTouchTargets() = true").size - 1 == 2 && scroll.split("override fun shouldStopNestedScroll() = true").size - 1 == 2, true)
+  expect("EngineScroll/HScroll sync Frames.layoutContent before clamping scroll commands", scroll.split("Frames.layoutContent(this)").size - 1 >= 8, true)
+  val jsiCpp = File("$dir/../../../../cpp/DirectEngineJsi.cpp").readText()
+  val jsiHostH = File("$dir/../../../../../../../core/DirectEngineJsiHost.h").readText()
+  expect("DirectEngineJsi has zero folly/json.h or folly::toJson on Direct event path", !jsiCpp.contains("folly/json.h") && !jsiCpp.contains("folly::toJson") && !jsiHostH.contains("folly/json.h") && !jsiHostH.contains("folly::toJson") && jsiHostH.contains("drainEvents"), true)
 }
 
 fun main(args: Array<String>) {

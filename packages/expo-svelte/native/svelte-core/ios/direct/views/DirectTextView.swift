@@ -147,6 +147,28 @@ public final class DirectTextView: UIView, DirectNodeView {
     setNeedsDisplay()
   }
 
+  public func prepareForDirectPoolReuse() {
+    prepared = nil
+    fallbackAttributed = nil
+    motionTextColorArgb = nil
+    motionColoredAttr = nil
+    maxLines = 0
+    ellipsize = 0
+    textAlignVertical = 0
+    lastAutoA11yLabel = nil
+    reframedFrame = nil
+    reframedWidth = -1
+    reframedHeight = 0
+    reframedTruncated = false
+    reframedSource = nil
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    isOpaque = false
+    contentMode = .redraw
+    isAccessibilityElement = true
+    accessibilityTraits = .staticText
+    setNeedsDisplay()
+  }
+
   /// Resolves nested `<Text onclick>` / link virtual fragment tags using `CTLineGetStringIndexForPosition`.
   public func hitTestFragmentTag(at point: CGPoint) -> Int32? {
     guard let prep = prepared, !prep.fragmentRanges.isEmpty else { return nil }

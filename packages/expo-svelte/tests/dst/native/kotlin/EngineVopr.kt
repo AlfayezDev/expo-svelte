@@ -124,62 +124,6 @@ object EngineVopr {
     return NativeSuiteReport("tx", true, steps, digest)
   }
 
-  fun runViewportHold(rng: SimRng, steps: Int, hunt: Boolean, probe: String): NativeSuiteReport {
-    val state = ViewportHoldState()
-    var nowMs = 100L
-    var gen = 0
-    var pos = 0
-    var clampCount = 0
-
-    for (step in 1..steps) {
-      when (rng.int(0, 4)) {
-        0 -> {
-          gen++
-          val minPx = if (rng.bool(25)) ViewportHoldState.UNBOUNDED_MIN else rng.int(0, 500)
-          val maxPx = if (rng.bool(25)) ViewportHoldState.UNBOUNDED_MAX else rng.int(500, 1500)
-          ViewportHoldRules.updateRange(state, minPx, maxPx, gen)
-        }
-        1 -> {
-          // Stale generation MUST be rejected and never alter bounds.
-          if (gen > 1) {
-            val prevMin = state.minOffsetPx
-            val prevMax = state.maxOffsetPx
-            val accepted = ViewportHoldRules.updateRange(state, 0, 10, gen - 1)
-            checkInv(!accepted, "Stale generation accepted by ViewportHoldRules")
-            checkInv(state.minOffsetPx == prevMin && state.maxOffsetPx == prevMax, "Stale generation mutated bounds")
-          }
-        }
-        2, 3 -> {
-          nowMs += 16L
-          val delta = rng.int(-400, 400)
-          val desired = maxOf(0, pos + delta)
-          val res = ViewportHoldRules.evaluateStep(state, desired, nowMs, pos)
-          // Invariant: NEVER yank scroll opposite to fling direction!
-          if (desired > pos) checkInv(res.offsetPx >= pos, "ViewportHoldRules yanked backwards on downward fling")
-          if (desired < pos) checkInv(res.offsetPx <= pos, "ViewportHoldRules yanked backwards on upward fling")
-          if (res.clamped) clampCount++
-          pos = res.offsetPx
-        }
-        4 -> ViewportHoldRules.clear(state)
-      }
-    }
-
-    if (wantProbe(hunt, probe, "BUG-KT-04")) {
-      val s0 = ViewportHoldState()
-      ViewportHoldRules.updateRange(s0, ViewportHoldState.UNBOUNDED_MIN, 500, 1, 48L)
-      val r0 = ViewportHoldRules.evaluateStep(s0, 700, 0L, 450)
-      checkInv(r0.clamped, "Expected clamp at t=0L")
-      val r48 = ViewportHoldRules.evaluateStep(s0, 700, 48L, r0.offsetPx)
-      checkInv(
-        r48.timedOut,
-        "[BUG-KT-04] ViewportHoldRules failed to time out at t=48ms after initial clamp at nowMs=0L (holdStartedAtMs==0L sentinel collision)",
-      )
-    }
-
-    val digest = Digest().mix(pos).mix(clampCount).mix(state.generation).hex()
-    return NativeSuiteReport("viewport", true, steps, digest)
-  }
-
   fun runWireDecoders(rng: SimRng, steps: Int, hunt: Boolean, probe: String): NativeSuiteReport {
     var decodedOk = 0
 

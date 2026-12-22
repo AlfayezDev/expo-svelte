@@ -16,6 +16,8 @@ import {
   dispatchNativeGestureEvent,
   getDirectEngineJsi,
   getMotionBackend,
+  isDirectTag,
+  slotOf,
   type DirectHostHandle,
   type DirectHostHooks,
   type DirectResolvedAsset,
@@ -72,6 +74,7 @@ export interface DirectRuntimeStats {
   readonly surfaces: number;
   readonly activeSlots: number;
   readonly pendingReclaimSlots: number;
+  readonly liveRuntimeSlots: number;
   readonly atoms: number;
   readonly foreignSlots: number;
   readonly waiting: number;
@@ -253,43 +256,110 @@ function readPressHandler(node: NativeNode, attrs: Readonly<Record<string, unkno
   return undefined;
 }
 
+interface RuntimeSlotState {
+  readonly slot: number;
+  tag: number;
+  node: NativeNode;
+  pressed: boolean;
+  focused: boolean;
+  interactiveFlags: number;
+  focusWithinCount: number;
+  focusedAncestors: readonly NativeNode[] | null;
+  pressability: Pressability | null;
+  uiEntries: readonly UiStyleEntry[] | null;
+  uiHandle: UiDriveAttachment | null;
+}
+
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
 export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntimeController {
   const engineMod = options.engineModule ?? null;
   const foreignAdapter = options.foreignAdapter ?? null;
 
-  // Interactive pseudo-state tracking (`active:`, `focus:`, `focus-within:`, `disabled:`, `aria-*:`, `data-*:`).
-  const pressedNodes = new WeakSet<NativeNode>();
-  const focusedNodes = new WeakSet<NativeNode>();
-  const interactiveFlags = new WeakMap<NativeNode, number>();
-  const focusWithinCounts = new WeakMap<NativeNode, number>();
-  const focusedAncestors = new WeakMap<NativeNode, readonly NativeNode[]>();
+  // Unified slot-indexed JS runtime state arena (replaces 7 separate WeakMap/WeakSet/Map side-tables).
+  const runtimeSlots: Array<RuntimeSlotState | undefined> = [];
+  let liveRuntimeSlots = 0;
+  const pendingUiSlots = new Set<number>();
 
-  // Declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) attachments.
-  const uiDriveRecords = new Map<NativeNode, { tag: number; entries: readonly UiStyleEntry[]; handle: UiDriveAttachment | null }>();
-  const pendingUiDrives = new Set<NativeNode>();
+  const getRuntimeSlot = (slot: number): RuntimeSlotState | undefined =>
+    slot >= 0 && slot < runtimeSlots.length ? runtimeSlots[slot] : undefined;
+
+  const ensureRuntimeSlot = (slot: number, tag: number, node: NativeNode): RuntimeSlotState => {
+    let st = runtimeSlots[slot];
+    if (!st || st.tag !== tag) {
+      if (st) {
+        st.uiHandle?.dispose();
+        st.pressability?.reset();
+      } else {
+        liveRuntimeSlots++;
+      }
+      st = {
+        slot,
+        tag,
+        node,
+        pressed: false,
+        focused: false,
+        interactiveFlags: 0,
+        focusWithinCount: 0,
+        focusedAncestors: null,
+        pressability: null,
+        uiEntries: null,
+        uiHandle: null,
+      };
+      runtimeSlots[slot] = st;
+    }
+    return st;
+  };
+
+  const releaseRuntimeSlot = (slot: number): void => {
+    const st = getRuntimeSlot(slot);
+    if (!st) return;
+    pendingUiSlots.delete(slot);
+    if (st.uiHandle) {
+      st.uiHandle.dispose();
+      st.uiHandle = null;
+    }
+    st.uiEntries = null;
+    if (st.focused) {
+      st.focused = false;
+      applyFocusWithin(st.node, st, false);
+    }
+    if (st.pressability) {
+      st.pressability.reset();
+      st.pressability = null;
+    }
+    st.focusedAncestors = null;
+    runtimeSlots[slot] = undefined;
+    liveRuntimeSlots = Math.max(0, liveRuntimeSlots - 1);
+  };
 
   const hooks: DirectHostHooks = {
     prepareProps(rawNode, tag, kind, attrs) {
       const node = rawNode as NativeNode;
+      const slot = isDirectTag(tag) ? slotOf(tag) : -1;
       let next: Record<string, unknown> = attrs as Record<string, unknown>;
+      let st = slot >= 0 ? getRuntimeSlot(slot) : undefined;
+      if (st && st.tag !== tag) st = undefined;
 
       // Resolve interactive pseudo-state & attribute styles (`disabled:`, `focus:`, `active:`, `focus-within:`, `aria-*:`, `data-*:`).
       if (next.style !== undefined) {
         const isDisabled = isDisabledAttrs(next);
-        if (isDisabled) pressedNodes.delete(node);
+        if (isDisabled && st) st.pressed = false;
         const stateFlags = { mask: 0 };
-        const isFocused = focusedNodes.has(node);
-        const isPressed = pressedNodes.has(node);
-        const isFocusWithin = (focusWithinCounts.get(node) ?? 0) > 0;
+        const isFocused = st?.focused === true;
+        const isPressed = st?.pressed === true;
+        const isFocusWithin = (st?.focusWithinCount ?? 0) > 0;
         const resolvedStyle = resolveInteractiveStyle(next.style, isDisabled, isFocused, isPressed, isFocusWithin, next, node, stateFlags);
-        if (stateFlags.mask !== 0) interactiveFlags.set(node, stateFlags.mask);
-        else interactiveFlags.delete(node);
+        if (stateFlags.mask !== 0 && slot >= 0) {
+          st = ensureRuntimeSlot(slot, tag, node);
+          st.interactiveFlags = stateFlags.mask;
+        } else if (st) {
+          st.interactiveFlags = 0;
+        }
         if (resolvedStyle !== next.style) {
           next = { ...next, style: resolvedStyle };
         }
-      } else {
-        interactiveFlags.delete(node);
+      } else if (st) {
+        st.interactiveFlags = 0;
       }
 
       // Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) and `use:uiDrive` (`nativeUiDrive`) entries.
@@ -302,7 +372,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         (rawProps.nativeProps && typeof rawProps.nativeProps === "object"
           ? (rawProps.nativeProps as Record<string, unknown>).style
           : undefined);
-      if (kind !== Kind.Foreign && (uiDriveRecords.has(node) || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
+      if (kind !== Kind.Foreign && slot >= 0 && (st?.uiEntries !== null && st?.uiEntries !== undefined || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
         const extracted = hasUiSignal(rawUiStyle) ? extractUiStyle(rawUiStyle) : null;
         const driveExtracted = rawUiDrive !== undefined ? extractUiStyle(rawUiDrive) : null;
         const combinedEntries = [
@@ -310,16 +380,14 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
           ...(driveExtracted?.entries ?? []),
         ];
         if (combinedEntries.length > 0) {
-          const prev = uiDriveRecords.get(node);
-          uiDriveRecords.set(node, { tag, entries: combinedEntries, handle: prev?.handle ?? null });
-          pendingUiDrives.add(node);
-        } else {
-          const prev = uiDriveRecords.get(node);
-          if (prev) {
-            prev.handle?.dispose();
-            uiDriveRecords.delete(node);
-            pendingUiDrives.delete(node);
-          }
+          st = ensureRuntimeSlot(slot, tag, node);
+          st.uiEntries = combinedEntries;
+          pendingUiSlots.add(slot);
+        } else if (st && (st.uiEntries !== null || st.uiHandle !== null)) {
+          st.uiHandle?.dispose();
+          st.uiHandle = null;
+          st.uiEntries = null;
+          pendingUiSlots.delete(slot);
         }
       }
 
@@ -328,27 +396,28 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
 
     onPostFlush() {
       const attachPending = (allowRetry: boolean): void => {
-        if (pendingUiDrives.size === 0) return;
-        const retry: NativeNode[] = [];
-        for (const node of [...pendingUiDrives]) {
-          pendingUiDrives.delete(node);
-          const rec = uiDriveRecords.get(node);
-          if (!rec) continue;
-          rec.handle?.dispose();
-          if (!host.isLiveNode(node)) {
-            uiDriveRecords.delete(node);
+        if (pendingUiSlots.size === 0) return;
+        const retry: number[] = [];
+        for (const slot of [...pendingUiSlots]) {
+          pendingUiSlots.delete(slot);
+          const st = getRuntimeSlot(slot);
+          if (!st || !st.uiEntries) continue;
+          st.uiHandle?.dispose();
+          st.uiHandle = null;
+          if (!host.isLiveNode(st.node)) {
+            releaseRuntimeSlot(slot);
             continue;
           }
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy native ui-state binder only when a node actually uses uiStyle signals
           const uiMod = require("../ui-state.ts") as typeof import("../ui-state.ts");
-          const handle = uiMod.attachUiEntries(rec.tag, rec.entries);
-          rec.handle = handle;
-          if (!handle.resolvedAll && allowRetry) retry.push(node);
+          const handle = uiMod.attachUiEntries(st.tag, st.uiEntries);
+          st.uiHandle = handle;
+          if (!handle.resolvedAll && allowRetry) retry.push(slot);
         }
         if (retry.length > 0) {
           queueMicrotask(() => {
-            for (const n of retry) {
-              if (uiDriveRecords.has(n)) pendingUiDrives.add(n);
+            for (const s of retry) {
+              if (getRuntimeSlot(s)?.uiEntries) pendingUiSlots.add(s);
             }
             attachPending(false);
           });
@@ -357,21 +426,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       attachPending(true);
     },
 
-    onNodeUnmounted(rawNode) {
-      const node = rawNode as NativeNode;
-      const uiRec = uiDriveRecords.get(node);
-      if (uiRec) {
-        uiRec.handle?.dispose();
-        uiDriveRecords.delete(node);
-        pendingUiDrives.delete(node);
-      }
-      pressedNodes.delete(node);
-      if (focusedNodes.delete(node)) applyFocusWithin(node, false);
-      interactiveFlags.delete(node);
-      const press = pressabilities.get(node);
-      if (press) {
-        press.reset();
-        pressabilities.delete(node);
+    onNodeUnmounted(_rawNode, tag) {
+      if (isDirectTag(tag)) {
+        releaseRuntimeSlot(slotOf(tag));
       }
     },
   };
@@ -390,41 +447,48 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   // Cache JSI HostFunction once so hot wakes never hit `HostObject::get`.
   const drainEventsFn = options.jsi.drainEvents ? options.jsi.drainEvents.bind(options.jsi) : null;
   const surfaces = new Map<number, MountedDirectSurface>();
-  const pressabilities = new WeakMap<NativeNode, Pressability>();
 
-  const applyFocusWithin = (target: NativeNode, focused: boolean): void => {
+  const slotStateForNode = (node: NativeNode): RuntimeSlotState | undefined => {
+    const s = host.slotOfNode(node);
+    return s >= 0 ? getRuntimeSlot(s) : undefined;
+  };
+
+  const applyFocusWithin = (target: NativeNode, targetSlot: RuntimeSlotState | undefined, focused: boolean): void => {
     if (focused) {
-      if (focusedAncestors.has(target)) return;
+      if (targetSlot?.focusedAncestors) return;
       const list: NativeNode[] = [];
       for (let cur: NativeNode | null = target; cur; cur = cur.parent) {
-        const flags = interactiveFlags.get(cur) ?? 0;
-        if ((flags & DIRECT_STATE_FOCUS_WITHIN) !== 0) {
-          const next = (focusWithinCounts.get(cur) ?? 0) + 1;
-          focusWithinCounts.set(cur, next);
+        const curSt = slotStateForNode(cur);
+        if (curSt && (curSt.interactiveFlags & DIRECT_STATE_FOCUS_WITHIN) !== 0) {
+          curSt.focusWithinCount++;
           list.push(cur);
-          if (next === 1) host.onInvalidate(cur, "props");
+          if (curSt.focusWithinCount === 1) host.onInvalidate(cur, "props");
         }
       }
-      focusedAncestors.set(target, list);
+      if (targetSlot) targetSlot.focusedAncestors = list;
       return;
     }
-    const list = focusedAncestors.get(target);
+    const list = targetSlot?.focusedAncestors;
     if (!list) return;
-    focusedAncestors.delete(target);
+    targetSlot.focusedAncestors = null;
     for (let i = 0; i < list.length; i++) {
       const anc = list[i]!;
-      const next = Math.max(0, (focusWithinCounts.get(anc) ?? 1) - 1);
-      focusWithinCounts.set(anc, next);
-      if (next === 0 && host.isLiveNode(anc)) host.onInvalidate(anc, "props");
+      const ancSt = slotStateForNode(anc);
+      if (!ancSt) continue;
+      ancSt.focusWithinCount = Math.max(0, ancSt.focusWithinCount - 1);
+      if (ancSt.focusWithinCount === 0 && host.isLiveNode(anc)) host.onInvalidate(anc, "props");
     }
   };
 
   const pressabilityFor = (node: NativeNode): ResponderHandlers | undefined => {
-    let press = pressabilities.get(node);
+    const slot = host.slotOfNode(node);
+    const tag = host.tagOf(node);
+    let st = slot >= 0 ? getRuntimeSlot(slot) : undefined;
+    let press = st?.pressability ?? null;
     if (navigationTags.has(node.name)) {
       if (press) {
         press.reset();
-        pressabilities.delete(node);
+        if (st) st.pressability = null;
       }
       return undefined;
     }
@@ -435,7 +499,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     const onPressMove = readPressHandler(node, attrs, "onPressMove");
     const onLongPress = readPressHandler(node, attrs, "onLongPress");
     const onPressChange = readPressHandler(node, attrs, "onPressChange");
-    const hasActiveStyle = ((interactiveFlags.get(node) ?? 0) & DIRECT_STATE_ACTIVE) !== 0;
+    const hasActiveStyle = ((st?.interactiveFlags ?? 0) & DIRECT_STATE_ACTIVE) !== 0;
     const hasAny =
       hasActiveStyle ||
       onPress !== undefined ||
@@ -447,13 +511,16 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     if (!hasAny) {
       if (press) {
         press.reset();
-        pressabilities.delete(node);
+        if (st) st.pressability = null;
       }
       return undefined;
     }
     if (!press) {
       press = new Pressability({}, (cb) => host.measurePressRegion(node, cb));
-      pressabilities.set(node, press);
+      if (slot >= 0 && tag !== null) {
+        st = ensureRuntimeSlot(slot, tag, node);
+        st.pressability = press;
+      }
     }
     const { pressRectOffset, pressRetentionOffset } = attrs as PressabilityConfig & {
       pressRetentionOffset?: PressabilityConfig["pressRectOffset"];
@@ -477,9 +544,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         : (onPressOut as PressabilityConfig["onPressOut"]);
     const wrappedPressChange: PressabilityConfig["onPressChange"] = hasActiveStyle
       ? (pressed) => {
-          const prev = pressedNodes.has(node);
-          if (pressed) pressedNodes.add(node);
-          else pressedNodes.delete(node);
+          const cur = slotStateForNode(node);
+          const prev = cur?.pressed === true;
+          if (cur) cur.pressed = pressed;
           if (prev !== pressed && host.isLiveNode(node)) host.onInvalidate(node, "props");
           onPressChange?.(pressed);
         }
@@ -507,10 +574,10 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     pressability: pressabilityFor,
     mounted: (node) => host.isLiveNode(node),
     abandon: (node) => {
-      const press = pressabilities.get(node);
-      if (press) {
-        press.reset();
-        pressabilities.delete(node);
+      const st = slotStateForNode(node);
+      if (st?.pressability) {
+        st.pressability.reset();
+        st.pressability = null;
       }
     },
   });
@@ -557,12 +624,13 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     }
     if (name === "focus" || name === "blur") {
       const nextFocused = name === "focus";
-      const prevFocused = focusedNodes.has(node);
-      if (nextFocused) focusedNodes.add(node);
-      else focusedNodes.delete(node);
+      const slot = isDirectTag(tag) ? slotOf(tag) : host.slotOfNode(node);
+      const st = slot >= 0 ? (nextFocused ? ensureRuntimeSlot(slot, tag, node) : getRuntimeSlot(slot)) : undefined;
+      const prevFocused = st?.focused === true;
+      if (st) st.focused = nextFocused;
       if (prevFocused !== nextFocused) {
-        applyFocusWithin(node, nextFocused);
-        if (((interactiveFlags.get(node) ?? 0) & DIRECT_STATE_FOCUS) !== 0 && host.isLiveNode(node)) {
+        applyFocusWithin(node, st, nextFocused);
+        if (((st?.interactiveFlags ?? 0) & DIRECT_STATE_FOCUS) !== 0 && host.isLiveNode(node)) {
           host.onInvalidate(node, "props");
         }
       }
@@ -675,6 +743,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         surfaces: surfaces.size,
         activeSlots: ctx.allocator.activeSlots,
         pendingReclaimSlots: ctx.allocator.pendingReclaimSlots,
+        liveRuntimeSlots,
         atoms: host.atomPool.size,
         foreignSlots: foreignAdapter?.activeCount() ?? 0,
         waiting: host.waitingRefOpCount,
@@ -684,9 +753,10 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       wakeSub?.remove();
       dirSub?.remove();
       stopColorScheme();
-      for (const rec of uiDriveRecords.values()) rec.handle?.dispose();
-      uiDriveRecords.clear();
-      pendingUiDrives.clear();
+      for (let s = 0; s < runtimeSlots.length; s++) {
+        if (runtimeSlots[s] !== undefined) releaseRuntimeSlot(s);
+      }
+      pendingUiSlots.clear();
       for (const rootTag of [...surfaces.keys()]) {
         this.stopSurface(rootTag);
       }

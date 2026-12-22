@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { assignRecycleSlots, computeOverscanSplit, type RecycleSlot } from "../../src/list-window.ts";
+import { assignRecycleSlots, type RecycleSlot } from "../../src/list-recycle.ts";
 import { createVsyncBatch } from "../../src/vsync-batch.ts";
 import { baseStubs, bundle, evaluate, src } from "../support/bundle.ts";
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";
@@ -26,25 +26,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-describe("List windowing and multi-type recycling", () => {
-  test("computeOverscanSplit is symmetric when idle and 1.5x directionally biased on flings while preserving budget", () => {
-    expect(computeOverscanSplit(0, 0)).toEqual({ before: 0, after: 0 });
-    expect(computeOverscanSplit(1, 1)).toEqual({ before: 1, after: 1 });
-    expect(computeOverscanSplit(4, 0)).toEqual({ before: 4, after: 4 });
-    expect(computeOverscanSplit(4, 1)).toEqual({ before: 2, after: 6 });
-    expect(computeOverscanSplit(4, -1)).toEqual({ before: 6, after: 2 });
-    for (const reach of [2, 3, 4, 5, 8, 12]) {
-      for (const dir of [-1, 0, 1] as const) {
-        const split = computeOverscanSplit(reach, dir);
-        expect(split.before + split.after).toBe(reach * 2);
-        expect(split.before).toBeGreaterThanOrEqual(1);
-        expect(split.after).toBeGreaterThanOrEqual(1);
-        if (dir === 1) expect(split.after).toBeGreaterThan(split.before);
-        if (dir === -1) expect(split.before).toBeGreaterThan(split.after);
-      }
-    }
-  });
-
+describe("List multi-type recycling", () => {
   test("2,000-step adversarial DST preserves 100% coverage, zero duplicates, strict itemType affinity, and bounded pool", () => {
     const rng = mulberry32(0x4a_2026_01);
     const types = ["header", "text", "media"] as const;

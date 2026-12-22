@@ -17,8 +17,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import com.swmansion.gesturehandler.core.NativeViewGestureHandler.NativeViewGestureHandlerHook
 import expo.modules.svelteengine.SvelteEngineNative
-import expo.modules.svelteengine.ViewportHoldRules
-import expo.modules.svelteengine.ViewportHoldState
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -66,11 +64,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   private var lastScrollDispatch = 0L
   private var lastDispatchedX = Int.MIN_VALUE
   private var lastDispatchedY = Int.MIN_VALUE
-  private var suppressScrollEmit = false
-  private var pendingEdgeWakePx = Int.MIN_VALUE
-  private var heldDuringFling = false
-  private var pendingReseedScroller = false
-  private var pendingReseedVelocity = 0
   private var velocityX = 0f
   private var velocityY = 0f
   private var tracker: VelocityTracker? = null
@@ -84,12 +77,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   private var stateY = Float.NaN
   private var lastStatePush = 0L
 
-  /** Committed `<List>` viewport-hold window; inactive for ordinary ScrollViews. */
-  private val viewportHold = ViewportHoldState()
-
   val isScrollable get() = scrollEnabled
-  val hasActiveHold get() = viewportHold.active
-  val needsHoldFilter get() = viewportHold.active || heldDuringFling
   val snapping get() = paging || snapInterval > 0 || snapOffsets != null
   /** Mirrors PointerEvents.canBeTouchTarget / canChildrenBeTouchTarget for the scroll view's own pointerEvents. */
   val canBeTouchTarget get() = node.pointer == 0 || node.pointer == 3
@@ -298,7 +286,7 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     val n = native ?: return
     if (kind == 0) {
       val now = SystemClock.uptimeMillis()
-      if (!forceScroll && ViewportHoldRules.shouldThrottleScroll(throttleMs, now, lastScrollDispatch)) return
+      if (!forceScroll && throttleMs > 0f && lastScrollDispatch != 0L && now - lastScrollDispatch < throttleMs.toLong()) return
       lastScrollDispatch = now
       lastDispatchedX = view.scrollX
       lastDispatchedY = view.scrollY
@@ -340,143 +328,33 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     n.updateScrollState(node.tag, x, y)
   }
 
-  fun setViewportHold(minDp: Float, maxDp: Float, generation: Int, timeoutMs: Int) {
-    val minPx = ViewportHoldRules.minDpToPx(minDp, density)
-    val maxPx = ViewportHoldRules.maxDpToPx(maxDp, density)
-    ViewportHoldRules.updateRange(viewportHold, minPx, maxPx, generation, timeoutMs.toLong())
-  }
-
-  fun clearViewportHold() {
-    ViewportHoldRules.clear(viewportHold)
-    heldDuringFling = false
-    pendingReseedScroller = false
-    pendingReseedVelocity = 0
-  }
-
   /**
-   * Shifts viewport-hold bounds and throttled scroll bookkeeping by `(dx, dy)` during an atomic
-   * prepend shift while preserving any active `OverScroller` fling velocity so history pagination
-   * coasts smoothly without killing momentum. Returns the signed remaining fling velocity (px/s),
+   * Shifts throttled scroll bookkeeping by `(dx, dy)` during an atomic offset shift while preserving
+   * any active `OverScroller` fling velocity. Returns the signed remaining fling velocity (px/s),
    * or `0` when no fling was running.
    */
   fun beginAtomicOffsetShift(dx: Int, dy: Int): Int {
     val sc = scroller()
     val velocity = if (sc != null && !sc.isFinished) {
-      val v = if (horizontal) {
-        ViewportHoldRules.signedScrollerVelocity(sc.currVelocity, sc.startX, sc.finalX)
+      val mag = abs(sc.currVelocity).roundToInt()
+      val dir = if (horizontal) {
+        if (sc.finalX >= sc.startX) 1 else -1
       } else {
-        ViewportHoldRules.signedScrollerVelocity(sc.currVelocity, sc.startY, sc.finalY)
+        if (sc.finalY >= sc.startY) 1 else -1
       }
       sc.abortAnimation()
-      v
+      mag * dir
     } else {
       0
     }
-    heldDuringFling = false
-    pendingReseedScroller = false
-    pendingReseedVelocity = 0
-    ViewportHoldRules.shiftBounds(viewportHold, if (horizontal) dx else dy)
     if (lastDispatchedX != Int.MIN_VALUE) lastDispatchedX += dx
     if (lastDispatchedY != Int.MIN_VALUE) lastDispatchedY += dy
     return velocity
   }
 
-  /**
-   * Clamps a fling/drag scroll step from [currentPx] aiming for `currentPx + deltaPx` against the
-   * committed list window. When an `OverScroller` fling releases after clamping, bounds the first
-   * post-hold step with [ViewportHoldRules.capPostHoldStep] and schedules an `OverScroller` re-seed
-   * in [finishOverScrollStep] so wall-clock scroller drift can never teleport across blank rows.
-   */
-  fun filterAxisDelta(deltaPx: Int, currentPx: Int, isTouchEvent: Boolean): Int {
-    if (deltaPx == 0) return 0
-    val desiredPx = currentPx + deltaPx
-    if (viewportHold.active) {
-      val res = ViewportHoldRules.evaluateStep(viewportHold, desiredPx, SystemClock.uptimeMillis(), currentPx)
-      if (res.clamped) {
-        if (!isTouchEvent) heldDuringFling = true
-        if (res.shouldWakeJs) pendingEdgeWakePx = desiredPx
-        suppressScrollEmit = true
-        return res.offsetPx - currentPx
-      }
-      if (res.shouldWakeJs) {
-        pendingEdgeWakePx = desiredPx
-        suppressScrollEmit = true
-      }
-    }
-    if (heldDuringFling && !isTouchEvent) {
-      heldDuringFling = false
-      val capped = ViewportHoldRules.capPostHoldStep(deltaPx, viewport())
-      if (capped != deltaPx) {
-        val sc = scroller()
-        pendingReseedVelocity = if (sc != null && !sc.isFinished) {
-          if (horizontal) {
-            ViewportHoldRules.signedScrollerVelocity(sc.currVelocity, sc.startX, sc.finalX)
-          } else {
-            ViewportHoldRules.signedScrollerVelocity(sc.currVelocity, sc.startY, sc.finalY)
-          }
-        } else {
-          0
-        }
-        pendingReseedScroller = true
-        return capped
-      }
-    }
-    return deltaPx
-  }
-
-  fun finishOverScrollStep() {
-    suppressScrollEmit = false
-    if (pendingReseedScroller) {
-      pendingReseedScroller = false
-      val vel = pendingReseedVelocity
-      pendingReseedVelocity = 0
-      val sc = scroller()
-      if (sc != null) {
-        val minFling = ViewConfiguration.get(view.context).scaledMinimumFlingVelocity
-        if (abs(vel) >= minFling) {
-          val maxS = maxScroll()
-          val over = viewport() / 2
-          if (horizontal) {
-            sc.fling(view.scrollX, view.scrollY, vel, 0, 0, maxS, 0, 0, over, 0)
-          } else {
-            sc.fling(view.scrollX, view.scrollY, 0, vel, 0, 0, 0, maxS, 0, over)
-          }
-          view.postInvalidateOnAnimation()
-        } else if (!sc.isFinished) {
-          sc.abortAnimation()
-        }
-      }
-    }
-    val wakePx = pendingEdgeWakePx
-    if (wakePx != Int.MIN_VALUE) {
-      pendingEdgeWakePx = Int.MIN_VALUE
-      emitEdgeWake(wakePx)
-    }
-  }
-
-  private fun emitEdgeWake(desiredPx: Int) {
-    val n = native ?: return
-    val content = view.getChildAt(0) ?: return
-    val xDp = if (horizontal) desiredPx / density else view.scrollX / density
-    val yDp = if (horizontal) view.scrollY / density else desiredPx / density
-    lastScrollDispatch = SystemClock.uptimeMillis()
-    n.dispatchScroll(
-      node.tag,
-      0,
-      xDp,
-      yDp,
-      content.width / density,
-      content.height / density,
-      view.width / density,
-      view.height / density,
-      velocityX,
-      velocityY,
-    )
-  }
-
   fun onScrollChanged() {
     activelyScrolling = true
-    if (!suppressScrollEmit) emit(0)
+    emit(0)
     pushState(false)
     watcher?.invoke()
     motionScrollListener?.invoke(view.scrollX, view.scrollY)
@@ -486,9 +364,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   fun onDispatch(ev: MotionEvent) {
     val action = ev.actionMasked
     if (action == MotionEvent.ACTION_DOWN) {
-      heldDuringFling = false
-      pendingReseedScroller = false
-      pendingReseedVelocity = 0
       tracker?.recycle()
       tracker = VelocityTracker.obtain()
       velocityX = 0f
@@ -548,7 +423,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   fun resetForReuse() {
     watcher = null
     motionScrollListener = null
-    viewportHold.reset()
     cancelPostTouchScrolling()
     tracker?.recycle()
     tracker = null
@@ -559,11 +433,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     lastScrollDispatch = 0L
     lastDispatchedX = Int.MIN_VALUE
     lastDispatchedY = Int.MIN_VALUE
-    suppressScrollEmit = false
-    pendingEdgeWakePx = Int.MIN_VALUE
-    heldDuringFling = false
-    pendingReseedScroller = false
-    pendingReseedVelocity = 0
     stateX = Float.NaN
     stateY = Float.NaN
     lastStatePush = 0L
@@ -617,9 +486,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   }
 
   fun onDetached() {
-    clearViewportHold()
-    suppressScrollEmit = false
-    pendingEdgeWakePx = Int.MIN_VALUE
     cancelPostTouchScrolling()
     tracker?.recycle()
     tracker = null
@@ -764,29 +630,12 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
     return onTouchEvent(event)
   }
 
-  override fun overScrollBy(
-    deltaX: Int, deltaY: Int, scrollX: Int, scrollY: Int,
-    scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
-  ): Boolean {
-    var dy = deltaY
-    val heldStep = bridge.needsHoldFilter && dy != 0
-    if (heldStep) {
-      dy = bridge.filterAxisDelta(dy, scrollY, isTouchEvent)
-    }
-    return try {
-      super.overScrollBy(deltaX, dy, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
-    } finally {
-      if (heldStep) bridge.finishOverScrollStep()
-    }
-  }
-
   override fun fling(velocityY: Int) {
     if (bridge.snapping) bridge.flingAndSnap(velocityY) else super.fling(velocityY)
   }
 
   override fun scrollToPx(x: Int, y: Int, animated: Boolean) {
     Frames.layoutContent(this)
-    bridge.clearViewportHold()
     if (animated) {
       bridge.beginProgrammatic()
       smoothScrollTo(x, y)
@@ -914,29 +763,12 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
     return onTouchEvent(event)
   }
 
-  override fun overScrollBy(
-    deltaX: Int, deltaY: Int, scrollX: Int, scrollY: Int,
-    scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
-  ): Boolean {
-    var dx = deltaX
-    val heldStep = bridge.needsHoldFilter && dx != 0
-    if (heldStep) {
-      dx = bridge.filterAxisDelta(dx, scrollX, isTouchEvent)
-    }
-    return try {
-      super.overScrollBy(dx, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent)
-    } finally {
-      if (heldStep) bridge.finishOverScrollStep()
-    }
-  }
-
   override fun fling(velocityX: Int) {
     if (bridge.snapping) bridge.flingAndSnap(velocityX) else super.fling(velocityX)
   }
 
   override fun scrollToPx(x: Int, y: Int, animated: Boolean) {
     Frames.layoutContent(this)
-    bridge.clearViewportHold()
     if (animated) {
       bridge.beginProgrammatic()
       smoothScrollTo(x, y)

@@ -141,8 +141,6 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"holdMounts", "releaseMounts",
 		// the views that follow the keyboard, registered by tag (`KeyboardDrive`): a registration reads nothing of the app's
 		"keyboardDrive",
-		// commit-ordered viewport holds (`ViewportHold`)
-		"setViewportHold", "clearViewportHold",
 		// native startup chrome manifest persistence/dismissal, app locale, and frame-0 navigation mount boost
 		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "boostMount",
 		// Direct Engine hybrid foreign slot binding/teardown

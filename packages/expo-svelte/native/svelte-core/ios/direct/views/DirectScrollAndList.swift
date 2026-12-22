@@ -7,8 +7,6 @@ import UIKit
 /// - `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly).
 /// - Depth-counted `suppressScrollDelegateDepth` (NEVER a boolean!), preventing nested
 ///   contentSize / prepend adjustments from firing re-entrant `scrollViewDidScroll`.
-/// - ViewportHold clamps via `bounds.origin` (NEVER `setContentOffset(_, animated: false)`, which
-///   cancels UIKit fling deceleration!).
 @objc(SvelteEngineScrollView)
 public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegate {
   public let directState: DirectNodeState
@@ -23,13 +21,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   private var snapOffsets: [CGFloat]? = nil
   private var suppressScrollDelegateDepth = 0
   private var appliedInitialOffset = false
-
-  // ViewportHold state (clamped via `bounds.origin` to preserve fling momentum!)
-  private var holdActive = false
-  private var holdMinPt: CGFloat = -1
-  private var holdMaxPt: CGFloat = -1
-  private var holdGeneration: Int32 = 0
-  private var holdDeadlineSec: CFTimeInterval = 0
 
   public init(tag: Int32, kind: DirectKind = .scroll) {
     self.directState = DirectNodeState(tag: tag, kind: kind)
@@ -86,6 +77,35 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     updateContentSizeFromChildren()
   }
 
+  public func prepareForDirectPoolReuse() {
+    onScrollDidChange = nil
+    for child in subviews { child.removeFromSuperview() }
+    horizontal = false
+    scrollThrottleMs = 0
+    lastScrollEmitMs = 0
+    snapInterval = 0
+    snapAlignment = 0
+    disableIntervalMomentum = false
+    snapOffsets = nil
+    appliedInitialOffset = false
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    isScrollEnabled = true
+    isPagingEnabled = false
+    showsHorizontalScrollIndicator = false
+    showsVerticalScrollIndicator = true
+    bounces = true
+    keyboardDismissMode = .none
+    decelerationRate = .normal
+    contentInsetAdjustmentBehavior = .never
+    delaysContentTouches = false
+    delegate = self
+    withSuppressedScrollDelegate {
+      contentInset = .zero
+      contentSize = .zero
+      bounds.origin = .zero
+    }
+  }
+
   public func updateContentSizeFromChildren() {
     var maxX: CGFloat = bounds.width
     var maxY: CGFloat = bounds.height
@@ -102,24 +122,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
         contentSize = next
       }
     }
-  }
-
-  // MARK: - ViewportHold (bounds.origin clamp preserving fling momentum)
-
-  public func setViewportHold(minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32) {
-    if generation < holdGeneration { return }
-    holdGeneration = generation
-    holdMinPt = CGFloat(minPt)
-    holdMaxPt = CGFloat(maxPt)
-    holdActive = (holdMinPt >= 0 || holdMaxPt >= 0)
-    let timeoutSec = max(0.016, min(0.5, Double(timeoutMs) / 1000.0))
-    holdDeadlineSec = CACurrentMediaTime() + timeoutSec
-  }
-
-  public func clearViewportHold() {
-    holdActive = false
-    holdMinPt = -1
-    holdMaxPt = -1
   }
 
   // MARK: - Imperative Commands
@@ -147,27 +149,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard suppressScrollDelegateDepth == 0 else { return }
-
-    // Apply bounded ViewportHold via `bounds.origin` (never cancels active deceleration!).
-    if holdActive {
-      if CACurrentMediaTime() >= holdDeadlineSec {
-        clearViewportHold()
-      } else {
-        var o = bounds.origin
-        if horizontal {
-          if holdMinPt >= 0 && o.x < holdMinPt { o.x = holdMinPt }
-          if holdMaxPt >= 0 && o.x > holdMaxPt { o.x = holdMaxPt }
-        } else {
-          if holdMinPt >= 0 && o.y < holdMinPt { o.y = holdMinPt }
-          if holdMaxPt >= 0 && o.y > holdMaxPt { o.y = holdMaxPt }
-        }
-        if o != bounds.origin {
-          withSuppressedScrollDelegate {
-            bounds.origin = o
-          }
-        }
-      }
-    }
 
     let ox = bounds.origin.x
     let oy = bounds.origin.y

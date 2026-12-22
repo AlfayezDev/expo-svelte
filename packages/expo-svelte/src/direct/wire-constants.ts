@@ -229,6 +229,10 @@ export function isDirectTag(tag: number): boolean {
   return ((u >>> GEN_LOW_SHIFT) & GEN_LOW_MASK) !== 0;
 }
 
+export function slotOf(tag: number): number {
+  return (tag >>> SLOT_SHIFT) & SLOT_MASK;
+}
+
 // IEEE-754 float32 <-> int32 bit reinterpretation (zero allocations).
 const _f32Buf = new ArrayBuffer(4);
 const _f32 = new Float32Array(_f32Buf);

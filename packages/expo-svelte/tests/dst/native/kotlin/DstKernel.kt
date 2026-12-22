@@ -109,7 +109,6 @@ fun main(args: Array<String>) {
 
   val runners: Map<String, (SimRng, Int, Boolean, String) -> NativeSuiteReport> = linkedMapOf(
     "tx" to { r, n, h, p -> EngineVopr.runTransactionOrder(r, n, h, p) },
-    "viewport" to { r, n, h, p -> EngineVopr.runViewportHold(r, n, h, p) },
     "wire" to { r, n, h, p -> EngineVopr.runWireDecoders(r, n, h, p) },
     "updates" to { r, n, h, p -> UpdatesVopr.runUpdateStore(r, n, h, p) },
     "ws" to { r, n, h, p -> CoreNetVopr.runWebSocket(r, n, h, p) },

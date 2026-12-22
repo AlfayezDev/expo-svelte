@@ -36,7 +36,7 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-09", "src/portal.svelte.ts: toggling onRequestClose re-registers BackHandler ahead of visually topmost portal"],
   ["BUG-TS-10", "src/components/List.svelte: firedFor permanently disables onEndReached after same-length array refresh"],
   ["BUG-TS-11", "src/vsync-batch.ts: re-entrant dispose() inside overflow flush-now crashes with null keyedIndex"],
-  ["BUG-TS-12", "src/list-window.ts: assignRecycleSlots grows mounted slot pool unboundedly across distinct itemTypes"],
+  ["BUG-TS-12", "src/list-recycle.ts: assignRecycleSlots grows mounted slot pool unboundedly across distinct itemTypes"],
   ["BUG-TS-13", "src/push/client.ts: slow native.unregister() racing subscribe() wipes new provider token"],
   ["BUG-TS-14", "src/push/client.ts: concurrent subscribe({ save }) coalesces onto first save and skips second save"],
   ["BUG-TS-15", "src/push/client.ts: notification tap arriving between openLaunchURL() and Router listener is dropped"],
@@ -56,7 +56,6 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
 
 const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
   ["BUG-KT-01", "tx", "TransactionOrder.kt: apply() throwing strands remaining queued transactions with empty looper"],
-  ["BUG-KT-04", "viewport", "ViewportHoldRules.kt: nowMs == 0L collides with holdStartedAtMs == 0L sentinel"],
   ["BUG-KT-05", "updates", "UpdateStore.kt: JSONObject.NULL on embeddedCreatedAt throws JSONException and wipes stored updates"],
   ["BUG-KT-06", "updates", "UpdateStore.kt: matchesFilters lowercases metadata keys but not filter keys"],
   ["BUG-KT-07", "updates", "UpdateStore.kt: commit() overwrites a fatal-blacklisted update ID back to status=ready"],
@@ -94,7 +93,7 @@ describe("Layer 1 (TypeScript) — 29 graduated real production bug regression c
   }
 });
 
-describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 13 graduated real native Android bug regressions", () => {
+describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 12 graduated real native Android bug regressions", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });

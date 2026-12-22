@@ -193,19 +193,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Native `<List>` viewport-hold bounds queued in causal TransactionOrder behind the Fabric mount that creates the rows.
-    Function("setViewportHold") { scrollTag: Int, minDp: Double, maxDp: Double, generation: Int, timeoutMs: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.submitViewportHold(scrollTag, minDp.toFloat(), maxDp.toFloat(), generation, timeoutMs, clear = false)
-      true
-    }
-
-    Function("clearViewportHold") { scrollTag: Int ->
-      val manager = mountingManager ?: return@Function false
-      manager.submitViewportHold(scrollTag, -1f, -1f, 0, 0, clear = true)
-      true
-    }
-
     // Associates a Direct Engine foreign slot tag with its disjoint Fabric foreign island root tag (when `@expo-svelte/foreign` is installed).
     Function("bindForeignSlot") { slotTag: Int, _: Int, foreignRootTag: Int ->
       val foreign = mountingManager?.foreign ?: return@Function false

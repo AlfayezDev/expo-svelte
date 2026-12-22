@@ -431,6 +431,7 @@ enum class SimViolation : uint32_t {
   VoiceOverFocusLeak = 16,
   ImeMarkedTextClobbered = 17,
   ShadowClippedByMasksToBounds = 18,
+  DirtyPoolReuse = 26,
   WireCorruption = 100,
 };
 
@@ -455,6 +456,7 @@ struct SimUIView {
   float boundsH = 0.f;
   float centerX = 0.f;
   float centerY = 0.f;
+  float alpha = 1.f;
   bool hasNonIdentityTransform = false;
 
   // Hierarchy (for Kind::kBlur, `children` live on `contentView`, separate from `outerSubviews` backdrop!)
@@ -523,6 +525,14 @@ class SimUIKitBackend {
           const Kind kind = static_cast<Kind>(ops[i++]);
           const int32_t nProps = ops[i++];
           SimUIView v{};
+          const bool fromPool = tryObtainFromPool(kind, v);
+          if (fromPool) {
+            // Hard Invariant (Mutant #26): pooled view MUST be clean of prior owner's alpha, transform, shadow, clip, or VoiceOver hide!
+            if (v.alpha != 1.f || v.hasNonIdentityTransform || v.hasShadow || v.masksToBounds ||
+                v.accessibilityElementsHidden || v.exiting || !v.children.empty()) {
+              return fail(SimViolation::DirtyPoolReuse, "pooled UIKit view retained dirty state across reuse");
+            }
+          }
           v.tag = tag;
           v.kind = kind;
           if (kind == Kind::kBlur) {
@@ -562,7 +572,9 @@ class SimUIKitBackend {
               if (mutant_ != 16u) {
                 v->accessibilityElementsHidden = true;
               }
+              SimUIView recycled = std::move(*v);
               views_.erase(tag);
+              tryRecycleToPool(std::move(recycled));
               reclaimQueue_.push_back(slotOf(tag));
             }
           }
@@ -962,6 +974,59 @@ class SimUIKitBackend {
     return true;
   }
 
+  public:
+  uint64_t poolHits() const noexcept { return poolHits_; }
+  size_t totalPooled() const noexcept {
+    return viewPool_.size() + textPool_.size() + imagePool_.size() + scrollPool_.size();
+  }
+
+ private:
+  static constexpr size_t kMaxViewPool = 64u;
+  static constexpr size_t kMaxTextPool = 64u;
+  static constexpr size_t kMaxImagePool = 32u;
+  static constexpr size_t kMaxScrollPool = 8u;
+
+  bool tryObtainFromPool(Kind kind, SimUIView &out) {
+    auto pop = [&](std::vector<SimUIView> &pool) -> bool {
+      if (pool.empty()) return false;
+      out = std::move(pool.back());
+      pool.pop_back();
+      ++poolHits_;
+      return true;
+    };
+    switch (kind) {
+      case Kind::kView: return pop(viewPool_);
+      case Kind::kText: return pop(textPool_);
+      case Kind::kImage: return pop(imagePool_);
+      case Kind::kScroll: return pop(scrollPool_);
+      default: return false;
+    }
+  }
+
+  void tryRecycleToPool(SimUIView v) {
+    std::vector<SimUIView> *pool = nullptr;
+    size_t cap = 0u;
+    switch (v.kind) {
+      case Kind::kView: pool = &viewPool_; cap = kMaxViewPool; break;
+      case Kind::kText: pool = &textPool_; cap = kMaxTextPool; break;
+      case Kind::kImage: pool = &imagePool_; cap = kMaxImagePool; break;
+      case Kind::kScroll: pool = &scrollPool_; cap = kMaxScrollPool; break;
+      default: return;
+    }
+    if (pool->size() >= cap) return;
+    // Reset all visual/layer/a11y/child state cleanly (Mutant #26 skips resetting transform/shadow/alpha!).
+    if (mutant_ != 26u) {
+      const Kind k = v.kind;
+      v = SimUIView{};
+      v.kind = k;
+    } else {
+      v.tag = 0;
+      v.parentTag = 0;
+      v.children.clear();
+    }
+    pool->push_back(std::move(v));
+  }
+
   uint32_t mutant_ = 0u;
   bool displayLinkInCommonModes_ = true;
   SimViolation violation_ = SimViolation::None;
@@ -970,6 +1035,11 @@ class SimUIKitBackend {
   std::unordered_map<int32_t, SimUIView> views_;
   std::vector<int32_t> exitingModals_;
   std::vector<uint16_t> reclaimQueue_;
+  std::vector<SimUIView> viewPool_;
+  std::vector<SimUIView> textPool_;
+  std::vector<SimUIView> imagePool_;
+  std::vector<SimUIView> scrollPool_;
+  uint64_t poolHits_ = 0u;
 };
 
 struct CmdBuf {
@@ -1138,6 +1208,32 @@ SimViolation runIosScenario(uint32_t mutantId, uint64_t *outDigest = nullptr) {
   }
   ui.auditVoiceOverTraversal();
   if (ui.violation() != SimViolation::None) return ui.violation();
+
+  // Test DirectViewPool clean reuse after deleting a transformed+shadowed+clipped view (Mutant #26).
+  {
+    CmdBuf cb;
+    cb.setChildren(rootTag, {scrollTag, blurTag, inputTag});
+    cb.deleteNode(shadowBoxTag, shadowBoxGen);
+    cb.flush(sid);
+    if (!exec(cb)) return ui.violation();
+  }
+  {
+    const auto recNow = ui.drainReclaimedSlots();
+    if (!recNow.empty()) {
+      (void)core.reclaimSlots(recNow.data(), static_cast<uint32_t>(recNow.size()));
+    }
+    const int32_t reusedTag = packDirectTag(10u, 1u);
+    CmdBuf cb;
+    cb.createNode(sid, reusedTag, 1u, Kind::kView);
+    cb.setSize(reusedTag, 80.f, 40.f);
+    cb.setChildren(rootTag, {scrollTag, blurTag, inputTag, reusedTag});
+    cb.flush(sid);
+    if (!exec(cb)) return ui.violation();
+    if (mutantId == 0u) {
+      assert(ui.poolHits() >= 1u);
+      assert(ui.totalPooled() <= 64u + 64u + 32u + 8u);
+    }
+  }
 
   // Complete modal dismiss and reclaim cleanly.
   ui.finishModalDismissals();
@@ -1316,6 +1412,7 @@ int main() {
       {16u, SimViolation::VoiceOverFocusLeak, "Mutant #16: VoiceOver focus leak on EXITING / presented modal"},
       {17u, SimViolation::ImeMarkedTextClobbered, "Mutant #17: IME markedTextRange clobbered by JS .text echo"},
       {18u, SimViolation::ShadowClippedByMasksToBounds, "Mutant #18: CALayer masksToBounds clipping shadowPath"},
+      {26u, SimViolation::DirtyPoolReuse, "Mutant #26: DirectViewPool dirty alpha/transform/shadow surviving reuse"},
   };
   for (const auto &m : kMutants) {
     const SimViolation got = runIosScenario(m.id);
@@ -1334,6 +1431,6 @@ int main() {
   std::printf("  [PASS] SimUIKitBackend 500-seed x 200-tick swarm (100,000 ticks, 2x bit-exact digest=0x%016llx)\n",
               static_cast<unsigned long long>(swarm1));
 
-  std::printf("sim_uikit_vopr: ALL CHECKS PASSED (8/8 iOS mutants caught)\n");
+  std::printf("sim_uikit_vopr: ALL CHECKS PASSED (9/9 iOS mutants caught, bounded DirectViewPool verified)\n");
   return 0;
 }

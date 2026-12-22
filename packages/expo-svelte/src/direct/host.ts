@@ -29,10 +29,13 @@ import {
 } from "./style-atoms.ts";
 import {
   CoreStatus,
+  INITIAL_SLOT_CAPACITY,
+  isDirectTag,
   Kind,
   MAX_ATOMS_IN_POOL,
   MAX_COMMAND_INTS_PER_BATCH,
   MAX_STRINGS_PER_BATCH,
+  slotOf,
   StylePropId,
   type KindValue,
 } from "./wire-constants.ts";
@@ -325,8 +328,13 @@ export class DirectHost {
   private readonly earlyRefRaw = new WeakMap<NativeNode, unknown>();
   private readonly earlyRefFn = new WeakMap<NativeNode, (h: DirectHostHandle | null) => void>();
   private readonly pendingRefOps: Array<{ node: NativeNode; fn: () => void }> = [];
-  private readonly recordByTag = new Map<number, NodeRecord>();
-  private readonly implicitParentByTag = new Map<number, NodeRecord>();
+  // Unified O(1) slot-indexed arena mirroring C++20 `NodeArena` (0 Map hash lookups on events/teardown).
+  private slotRecords: Array<NodeRecord | undefined> = new Array(INITIAL_SLOT_CAPACITY);
+  private slotTags = new Int32Array(INITIAL_SLOT_CAPACITY);
+  private slotImplicit = new Uint8Array(INITIAL_SLOT_CAPACITY);
+  private liveSlotRecords = 0;
+  private liveImplicitSlots = 0;
+  private dstMutant = 0;
   private readonly virtualSpanNodeByTag = new Map<number, NativeNode>();
   private readonly virtualSpanTagByNode = new WeakMap<NativeNode, number>();
   private readonly virtualSpanOwner = new WeakMap<NativeNode, NodeRecord>();
@@ -344,6 +352,129 @@ export class DirectHost {
 
   get waitingRefOpCount(): number {
     return this.pendingRefOps.length;
+  }
+
+  /** Fault-injection hook for DST anti-theatre mutants (0 = normal, 27 = skip slot-record clear on release). */
+  setDstMutant(mutantId: number): void {
+    this.dstMutant = mutantId | 0;
+  }
+
+  /** Audits the slot-indexed `SlotRecord[]` arena directly for leak detection (Mutant M27). */
+  auditSlotArena(): { liveRecords: number; liveImplicit: number; nonNullSlots: number } {
+    let nonNullSlots = 0;
+    for (let i = 0; i < this.slotRecords.length; i++) {
+      if (this.slotRecords[i] !== undefined) nonNullSlots++;
+    }
+    return {
+      liveRecords: this.liveSlotRecords,
+      liveImplicit: this.liveImplicitSlots,
+      nonNullSlots,
+    };
+  }
+
+  private ensureSlotCapacity(slot: number): void {
+    if (slot < this.slotTags.length) return;
+    let nextCap = this.slotTags.length;
+    while (nextCap <= slot) nextCap <<= 1;
+    const nextTags = new Int32Array(nextCap);
+    nextTags.set(this.slotTags);
+    this.slotTags = nextTags;
+    const nextImp = new Uint8Array(nextCap);
+    nextImp.set(this.slotImplicit);
+    this.slotImplicit = nextImp;
+    this.slotRecords.length = nextCap;
+  }
+
+  private putSlotRecord(tag: number, rec: NodeRecord, implicit: boolean): void {
+    if (!isDirectTag(tag)) return;
+    const s = slotOf(tag);
+    this.ensureSlotCapacity(s);
+    const had = this.slotTags[s] !== 0;
+    const wasImp = this.slotImplicit[s] !== 0;
+    if (had) {
+      if (wasImp) this.liveImplicitSlots--;
+      else this.liveSlotRecords--;
+    }
+    this.slotTags[s] = tag;
+    this.slotRecords[s] = rec;
+    this.slotImplicit[s] = implicit ? 1 : 0;
+    if (implicit) this.liveImplicitSlots++;
+    else this.liveSlotRecords++;
+  }
+
+  private getPrimaryRecord(tag: number): NodeRecord | undefined {
+    if (!isDirectTag(tag)) return undefined;
+    const s = slotOf(tag);
+    return s < this.slotTags.length && this.slotTags[s] === tag && this.slotImplicit[s] === 0
+      ? this.slotRecords[s]
+      : undefined;
+  }
+
+  private getAnyRecord(tag: number): NodeRecord | undefined {
+    if (!isDirectTag(tag)) return undefined;
+    const s = slotOf(tag);
+    return s < this.slotTags.length && this.slotTags[s] === tag ? this.slotRecords[s] : undefined;
+  }
+
+  private clearSlotRecord(tag: number): void {
+    if (!isDirectTag(tag)) return;
+    const s = slotOf(tag);
+    if (s >= this.slotTags.length || this.slotTags[s] !== tag) return;
+    const wasImp = this.slotImplicit[s] !== 0;
+    if (this.dstMutant === 27) {
+      // Mutant M27: simulate forgetting to clear `slotRecords[s]`, retaining detached `NodeRecord` closures.
+      this.slotTags[s] = 0;
+      return;
+    }
+    this.slotTags[s] = 0;
+    this.slotRecords[s] = undefined;
+    this.slotImplicit[s] = 0;
+    if (wasImp) this.liveImplicitSlots = Math.max(0, this.liveImplicitSlots - 1);
+    else this.liveSlotRecords = Math.max(0, this.liveSlotRecords - 1);
+  }
+
+  /** Single unified teardown path for a `NodeRecord` (shared by `stopSurface` and `teardownSubtree`). */
+  private releaseSlotRecord(rec: NodeRecord, emitDelete: boolean): void {
+    if (rec.activeRef) {
+      const fn = rec.activeRef;
+      rec.activeRef = null;
+      rec.activeRefRaw = null;
+      fn(null);
+    }
+    if (rec.foreignMounted) {
+      this.ctx.foreignAdapter?.unmountSlot(rec.tag);
+      rec.foreignMounted = false;
+    }
+    this.ctx.hooks?.onNodeUnmounted?.(rec.node, rec.tag);
+    for (const run of rec.implicitRunTags) {
+      this.clearSlotRecord(run.tag);
+      if (emitDelete) this.writer.deleteNode(run.tag, run.gen);
+      this.ctx.allocator.release(run.slot, !run.committed);
+    }
+    rec.implicitRunTags.length = 0;
+    if (rec.scrollContent) {
+      this.clearSlotRecord(rec.scrollContent.tag);
+      if (emitDelete) this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
+      this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
+      rec.scrollContent = null;
+    }
+    if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
+      if (this.clampNodeCount > 0) this.clampNodeCount--;
+      rec.clampLines = undefined;
+      rec.clampMode = undefined;
+    }
+    if (emitDelete) this.writer.deleteNode(rec.tag, rec.gen);
+    if (!emitDelete || !this.virtualSpanTagByNode.has(rec.node)) {
+      this.purgePendingRefOps(rec.node);
+    }
+    this.earlyRefRaw.delete(rec.node);
+    this.earlyRefFn.delete(rec.node);
+    this.layoutNodes.delete(rec);
+    this.resizeNodes.delete(rec);
+    this.clearInlineSpans(rec);
+    this.clearSlotRecord(rec.tag);
+    this.nodeMap.delete(rec.node);
+    this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
   }
 
   private txSeq = 1;
@@ -476,39 +607,7 @@ export class DirectHost {
     if (!surf) return;
 
     for (const rec of surf.nodes) {
-      if (rec.activeRef) {
-        const fn = rec.activeRef;
-        rec.activeRef = null;
-        rec.activeRefRaw = null;
-        fn(null);
-      }
-      if (rec.foreignMounted) {
-        this.ctx.foreignAdapter?.unmountSlot(rec.tag);
-        rec.foreignMounted = false;
-      }
-      this.ctx.hooks?.onNodeUnmounted?.(rec.node, rec.tag);
-      for (const run of rec.implicitRunTags) {
-        this.implicitParentByTag.delete(run.tag);
-        this.ctx.allocator.release(run.slot, !run.committed);
-      }
-      rec.implicitRunTags.length = 0;
-      if (rec.scrollContent) {
-        this.implicitParentByTag.delete(rec.scrollContent.tag);
-        this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
-        rec.scrollContent = null;
-      }
-      if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
-        if (this.clampNodeCount > 0) this.clampNodeCount--;
-      }
-      this.purgePendingRefOps(rec.node);
-      this.earlyRefRaw.delete(rec.node);
-      this.earlyRefFn.delete(rec.node);
-      this.layoutNodes.delete(rec);
-      this.resizeNodes.delete(rec);
-      this.clearInlineSpans(rec);
-      this.recordByTag.delete(rec.tag);
-      this.nodeMap.delete(rec.node);
-      this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
+      this.releaseSlotRecord(rec, false);
     }
     surf.nodes.clear();
     this.surfaces.delete(surfaceId);
@@ -662,7 +761,7 @@ export class DirectHost {
     };
   }
 
-  /** Causal `ViewportHold` pass-through (zero microtask hop hacks). */
+  /** Causal mount-hold pass-through (zero microtask hop hacks). */
   holdMounts(): void {
     this.ctx.transport.holdMounts?.();
   }
@@ -670,10 +769,10 @@ export class DirectHost {
   /**
    * Flushes any pending mutations on the surface owning `tag` BEFORE running `fn`, bracketing both
    * in `holdMounts()`/`releaseMounts()` when a flush occurs so `Transaction.Mount` and a following
-   * scroll command or `ViewportHold` update execute atomically in ONE UI-thread Looper message.
+   * scroll command or motion batch execute atomically in ONE UI-thread Looper message.
    */
   commitAtomicWithTag(tag: number, fn: () => void): void {
-    const rec = this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag);
+    const rec = this.getAnyRecord(tag);
     const surf = rec ? this.surfaces.get(rec.surfaceId) : null;
     if (surf && surf.dirty) {
       this.ctx.transport.holdMounts?.();
@@ -699,7 +798,7 @@ export class DirectHost {
 
   /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
   dispatchNativeEvent(tag: number, eventName: string, payload: Record<string, unknown> = {}): boolean {
-    const rec = this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag);
+    const rec = this.getAnyRecord(tag);
     const node = rec?.node ?? this.virtualSpanNodeByTag.get(tag);
     if (!node) return false;
     const stripped = eventName.startsWith("on") && eventName.length > 2 ? eventName.slice(2) : eventName;
@@ -825,9 +924,14 @@ export class DirectHost {
     return this.nodeMap.get(node)?.tag ?? null;
   }
 
+  /** Returns the O(1) Direct slot index for `node`, or `-1` if unmounted. */
+  slotOfNode(node: NativeNode): number {
+    return this.nodeMap.get(node)?.slot ?? -1;
+  }
+
   /** Resolves a live Direct tag (including implicit bare-text runs, scroll content wrappers, & nested text spans) back to its Svelte `NativeNode`. */
   nodeForTag(tag: number): NativeNode | null {
-    return (this.recordByTag.get(tag) ?? this.implicitParentByTag.get(tag))?.node ?? this.virtualSpanNodeByTag.get(tag) ?? null;
+    return this.getAnyRecord(tag)?.node ?? this.virtualSpanNodeByTag.get(tag) ?? null;
   }
 
   /** Returns true while `node` is attached under an active Direct surface root. */
@@ -870,7 +974,7 @@ export class DirectHost {
 
   /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
   setModalSize(tag: number, widthDp: number, heightDp: number): void {
-    const rec = this.recordByTag.get(tag);
+    const rec = this.getPrimaryRecord(tag);
     if (!rec || rec.kind !== Kind.Modal) return;
     const surf = this.surfaces.get(rec.surfaceId);
     if (!surf) return;
@@ -1193,40 +1297,8 @@ export class DirectHost {
       }
     }
     rec.prevChildRecords = [];
-    if (rec.foreignMounted) {
-      this.ctx.foreignAdapter?.unmountSlot(rec.tag);
-      rec.foreignMounted = false;
-    }
-    this.ctx.hooks?.onNodeUnmounted?.(rec.node, rec.tag);
-    for (const run of rec.implicitRunTags) {
-      this.implicitParentByTag.delete(run.tag);
-      this.writer.deleteNode(run.tag, run.gen);
-      this.ctx.allocator.release(run.slot, !run.committed);
-    }
-    rec.implicitRunTags.length = 0;
-    if (rec.scrollContent) {
-      this.implicitParentByTag.delete(rec.scrollContent.tag);
-      this.writer.deleteNode(rec.scrollContent.tag, rec.scrollContent.gen);
-      this.ctx.allocator.release(rec.scrollContent.slot, !rec.scrollContent.committed);
-      rec.scrollContent = null;
-    }
-    if (rec.clampLines !== undefined || rec.clampMode !== undefined) {
-      if (this.clampNodeCount > 0) this.clampNodeCount--;
-      rec.clampLines = undefined;
-      rec.clampMode = undefined;
-    }
-    this.writer.deleteNode(rec.tag, rec.gen);
-    if (!this.virtualSpanTagByNode.has(rec.node)) {
-      this.purgePendingRefOps(rec.node);
-    }
-    this.earlyRefRaw.delete(rec.node);
-    this.earlyRefFn.delete(rec.node);
-    this.layoutNodes.delete(rec);
-    this.resizeNodes.delete(rec);
-    this.recordByTag.delete(rec.tag);
-    this.nodeMap.delete(rec.node);
     surf.nodes.delete(rec);
-    this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
+    this.releaseSlotRecord(rec, true);
   }
 
   private scheduleFlush(): void {
@@ -1321,17 +1393,18 @@ export class DirectHost {
   /** Resets JS surface bookkeeping & destroys core surface on failed/thrown flush so next flush remounts cleanly. */
   private recoverSurfaceAfterFlushFailure(surf: SurfaceRecord): void {
     const surfaceId = surf.surfaceId;
-    for (const rec of Array.from(this.recordByTag.values())) {
+    for (const rec of Array.from(surf.nodes)) {
       if (rec.surfaceId !== surfaceId) continue;
       this.nodeMap.delete(rec.node);
-      this.recordByTag.delete(rec.tag);
+      this.clearSlotRecord(rec.tag);
       for (const run of rec.implicitRunTags) {
-        this.implicitParentByTag.delete(run.tag);
+        this.clearSlotRecord(run.tag);
       }
       if (rec.scrollContent) {
-        this.implicitParentByTag.delete(rec.scrollContent.tag);
+        this.clearSlotRecord(rec.scrollContent.tag);
       }
     }
+    surf.nodes.clear();
     try {
       this.writer.reset();
       this.writer.destroySurface(surfaceId);
@@ -1433,7 +1506,7 @@ export class DirectHost {
         isHtmlFlex: undefined,
       };
       this.nodeMap.set(node, rec);
-      this.recordByTag.set(rec.tag, rec);
+      this.putSlotRecord(rec.tag, rec, false);
       surf.nodes.add(rec);
       if (this.resizeListeners.has(node)) this.resizeNodes.add(rec);
       newlyCreated.push(rec);
@@ -1849,7 +1922,7 @@ export class DirectHost {
         const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.View);
         sc = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false, prevStyle: null, prevChildTags: [] };
         rec.scrollContent = sc;
-        this.implicitParentByTag.set(sc.tag, rec);
+        this.putSlotRecord(sc.tag, rec, true);
         newlyCreated.push(rec);
         this.writer.createNode(surf.surfaceId, sc.tag, sc.gen, Kind.View);
       }
@@ -1996,7 +2069,7 @@ export class DirectHost {
               const h = this.ctx.allocator.allocate(surf.surfaceId, Kind.Text);
               run = { slot: h.slot, gen: h.gen, tag: h.tag, committed: false };
               parentRec.implicitRunTags.push(run);
-              this.implicitParentByTag.set(run.tag, parentRec);
+              this.putSlotRecord(run.tag, parentRec, true);
               newlyCreated.push(parentRec);
               this.writer.createNode(surf.surfaceId, run.tag, run.gen, Kind.Text);
             }
@@ -2100,7 +2173,7 @@ export class DirectHost {
     // Delete any excess implicit text runs that are no longer needed.
     while (parentRec.implicitRunTags.length > runCursor) {
       const extra = parentRec.implicitRunTags.pop()!;
-      this.implicitParentByTag.delete(extra.tag);
+      this.clearSlotRecord(extra.tag);
       this.writer.deleteNode(extra.tag, extra.gen);
       this.ctx.allocator.release(extra.slot, !extra.committed);
     }

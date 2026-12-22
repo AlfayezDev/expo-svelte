@@ -1,7 +1,7 @@
 import Foundation
 import QuartzCore
 
-/// Strict causal FIFO queue ordering mounting transactions, commands, viewport holds, motion batches,
+/// Strict causal FIFO queue ordering mounting transactions, commands, motion batches,
 /// and gesture batches on the UIKit main thread (parity with Android `TransactionOrder`).
 ///
 /// Supports `holdMounts()` / `releaseMounts()` atomic bracketing with a 100 ms fail-safe timeout
@@ -10,7 +10,6 @@ public final class DirectTransactionOrder {
   public enum Item {
     case transaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any])
     case command(tag: Int32, name: String, args: [Any])
-    case viewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32, clear: Bool)
     case motionBatch(ints: [Int32], floats: [Float])
     case gestureBatch(ints: [Int32], floats: [Float])
   }

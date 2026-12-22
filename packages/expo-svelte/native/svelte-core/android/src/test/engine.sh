@@ -76,7 +76,7 @@ kotlinc -nowarn "$eng/TextHitRules.kt" "$eng/TextTransform.kt" \
   "$here/kotlin/expo/modules/svelteengine/TextHitRulesCheck.kt" -include-runtime -d "$work/text-hit-check.jar"
 java -cp "$work/text-hit-check.jar" expo.modules.svelteengine.TextHitRulesCheckKt "$here/../main" "$core"
 
-# StartupChrome, SheetVelocity, ViewportHold, and EngineImage LRU DST suites.
+# StartupChrome, SheetVelocity, and EngineImage LRU DST suites.
 # (MotionGraphCore, KeyframeTrack, FLIP, ScrollSticky/Hide/Threshold, SwipeRowCore,
 # ListAnchorCore, GestureArenaCore, and RulesJniPack run in C++20 `tests/dst/direct/run-core-cpp.sh`.)
 kotlinc -nowarn "$eng/StartupChromeRules.kt" \
@@ -86,10 +86,6 @@ java -cp "$work/startup-chrome-check.jar" expo.modules.svelteengine.StartupChrom
 kotlinc -nowarn "$eng/SheetVelocity.kt" \
   "$here/kotlin/expo/modules/svelteengine/SheetVelocityCheck.kt" -include-runtime -d "$work/sheet-velocity-check.jar"
 java -cp "$work/sheet-velocity-check.jar" expo.modules.svelteengine.SheetVelocityCheckKt "$views/EngineSheet.kt"
-
-kotlinc -nowarn "$eng/ViewportHoldRules.kt" \
-  "$here/kotlin/expo/modules/svelteengine/ViewportHoldRulesCheck.kt" -include-runtime -d "$work/viewport-hold-check.jar"
-java -cp "$work/viewport-hold-check.jar" expo.modules.svelteengine.ViewportHoldRulesCheckKt "$eng"
 
 kotlinc -nowarn "$eng/ImageCacheRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/ImageCacheRulesCheck.kt" -include-runtime -d "$work/image-cache-check.jar"

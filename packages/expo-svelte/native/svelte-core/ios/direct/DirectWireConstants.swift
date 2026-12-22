@@ -199,6 +199,62 @@ public final class DirectNodeState {
     self.tag = tag
     self.kind = kind
   }
+
+  /// Resets every field back to clean defaults for bounded `DirectViewPool` reuse (Mutant #26 invariant).
+  public func resetForPoolReuse(tag: Int32, kind: DirectKind) {
+    self.tag = tag
+    self.kind = kind
+    exiting = false
+    exitingSlot = -1
+    x = 0; y = 0; width = 0; height = 0
+    padL = 0; padT = 0; padR = 0; padB = 0
+    displayNone = false
+    bgArgb = 0
+    opacity = 1
+    radii = (0, 0, 0, 0)
+    borderWidths = (0, 0, 0, 0)
+    borderColorArgb = 0
+    hasSides = false
+    borderStyle = 0
+    sideColorMask = 0
+    sideColors = (0, 0, 0, 0)
+    tx = 0; ty = 0; sx = 1; sy = 1; rotDeg = 0
+    originXUnit = 0; originX = 0; originYUnit = 0; originY = 0
+    hasNonIdentityTransform = false
+    motionMask = 0
+    motionOpacity = 1
+    motionTx = 0; motionTy = 0; motionSx = 1; motionSy = 1; motionRotDeg = 0
+    motionHasBg = false; motionBgArgb = 0
+    motionHasBorderColor = false; motionBorderColorArgb = 0
+    motionHasRadius = false; motionRadius = 0
+    motionHasZIndex = false; motionZIndex = 0
+    motionHasPointerEvents = false; motionPointerEvents = .auto
+    motionHasWidth = false; motionWidth = 0
+    motionHasHeight = false; motionHeight = 0
+    motionHasLeft = false; motionLeft = 0
+    motionHasTop = false; motionTop = 0
+    motionHasOriginX = false; motionOriginX = 0
+    motionHasOriginY = false; motionOriginY = 0
+    motionHasTextColor = false; motionTextColorArgb = 0
+    overflow = 0
+    pointerEvents = .auto
+    hitSlop = nil
+    zIndex = 0
+    elevation = 0
+    viewFlags = 0
+    shadows = nil
+    linearGradient = nil
+    filters = nil
+    hasListItem = false
+    listRole = 0
+    listItemIndex = -1
+    listItemKey = nil
+    swipeRole = 0
+    swipeOverridesAlpha = false
+    swipeOverrideAlpha = 1
+    swipeOverridesTransform = false
+    swipeOverrideTransform = .identity
+  }
 }
 
 /// Protocol conformed to by all 21 Direct Engine UIKit views so `DirectMountingManager`
@@ -213,12 +269,17 @@ public protocol DirectNodeView: UIView {
   func directDidUpdateLayout()
   /// Called when the node enters `EXITING` or is removed from the tree so timers/animators/observers stop cleanly.
   func directWillUnmount()
+  /// Resets all visual, layer, accessibility, and view-specific state before entering `DirectViewPool` (Mutant #26).
+  func prepareForDirectPoolReuse()
 }
 
 public extension DirectNodeView {
   var directChildContainer: UIView { self }
   func directDidUpdateLayout() {}
   func directWillUnmount() {}
+  func prepareForDirectPoolReuse() {
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+  }
 }
 
 /// Helper converting packed ARGB `Int32` (used across `DirectEngineCore`) into `UIColor`.

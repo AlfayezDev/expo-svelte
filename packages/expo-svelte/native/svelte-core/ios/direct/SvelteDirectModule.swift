@@ -129,24 +129,6 @@ public final class SvelteDirectModule: Module {
       return true
     }
 
-    Function("setViewportHold") { (scrollTag: Int, minPt: Double, maxPt: Double, generation: Int, timeoutMs: Int) -> Bool in
-      guard let sink = SvelteDirectSinkRegistry.shared.current() else { return false }
-      sink.setViewportHold(
-        scrollTag: Int32(scrollTag),
-        minPt: Float(minPt),
-        maxPt: Float(maxPt),
-        generation: Int32(generation),
-        timeoutMs: Int32(timeoutMs)
-      )
-      return true
-    }
-
-    Function("clearViewportHold") { (scrollTag: Int) -> Bool in
-      guard let sink = SvelteDirectSinkRegistry.shared.current() else { return false }
-      sink.clearViewportHold(scrollTag: Int32(scrollTag))
-      return true
-    }
-
     Function("measure") { (tag: Int) -> [String: Double]? in
       guard let sink = SvelteDirectSinkRegistry.shared.current() else { return nil }
       return sink.measure(tag: Int32(tag))

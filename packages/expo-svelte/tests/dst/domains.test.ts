@@ -57,8 +57,8 @@ describe("Expo Svelte Layer 1 DST — 7 real production TS domains (full adversa
   }
 });
 
-describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (7 native Android suites)", () => {
-  test("passes all 7 production Kotlin suites in full hunt mode with bit-exact 2x replay determinism", () => {
+describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (6 native Android suites)", () => {
+  test("passes all 6 production Kotlin suites in full hunt mode with bit-exact 2x replay determinism", () => {
     const runA = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: true });
     expect(runA.status, `${runA.stdout}\n${runA.stderr}`).toBe("pass");
     const runB = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: true });
@@ -66,7 +66,7 @@ describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (7 nat
 
     const digestsA = extractDigests(runA.stdout);
     const digestsB = extractDigests(runB.stdout);
-    expect(digestsA.length).toBe(7);
+    expect(digestsA.length).toBe(6);
     expect(digestsA).toEqual(digestsB);
   }, 120_000);
 });

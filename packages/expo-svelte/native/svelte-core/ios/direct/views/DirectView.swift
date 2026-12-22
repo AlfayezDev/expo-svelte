@@ -461,6 +461,41 @@ public final class DirectView: UIView, DirectNodeView {
     syncDecorationsToBounds()
   }
 
+  public func prepareForDirectPoolReuse() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if let inner = clipContainer {
+      for child in inner.subviews { child.removeFromSuperview() }
+      inner.removeFromSuperview()
+      clipContainer = nil
+    }
+    for child in subviews { child.removeFromSuperview() }
+    gradientLayer?.removeFromSuperlayer()
+    gradientLayer = nil
+    borderShapeLayer?.removeFromSuperlayer()
+    borderShapeLayer = nil
+    for sl in edgeBorderLayers { sl?.removeFromSuperlayer() }
+    edgeBorderLayers.removeAll(keepingCapacity: true)
+    clipMaskLayer = nil
+    lastRadii = (0, 0, 0, 0)
+    lastUniformRadius = true
+    lastBorderWidths = (0, 0, 0, 0)
+    lastBorderColorArgb = 0
+    lastHasSides = false
+    lastBorderStyle = 0
+    lastSideColorMask = 0
+    lastSideColors = (0, 0, 0, 0)
+    lastBgArgb = 0
+    lastShadows = nil
+    lastElevation = 0
+    lastGradient = nil
+    lastWantsClip = false
+    lastHasShadow = false
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    isOpaque = false
+  }
+
   private func syncDecorationsToBounds() {
     let b = bounds
     let bgAlpha = (UInt32(bitPattern: lastBgArgb) >> 24) & 0xFF
