@@ -108,7 +108,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
     const float widthPx = std::isfinite(widthDp) ? widthDp * safeDensity : 0.f;
     const float heightPx = std::isfinite(heightDp) ? heightDp * safeDensity : 0.f;
 
-    // Fast scalar JNI path + C++ cache for single-fragment plain text.
+    // Fast scalar JNI path + shared 512-entry 2-way LRU C++20 `TextMeasureCache` for single-fragment plain text.
     if (spec.fragments.size() == 1) {
       const auto &f = spec.fragments[0];
       if (f.text.empty()) return {0.f, 0.f, -1};
@@ -118,32 +118,14 @@ class AndroidHostMeasurer final : public HostMeasurer {
       const float letterPx = f.letterSpacingDp * mult * safeDensity;
       const float linePx = f.lineHeightDp * mult * safeDensity;
 
-      // Invalidate C++ cache if density/fontScale changed globally.
-      if (cachedDensity_ != safeDensity || cachedFontScale_ != fontScale) {
-        for (auto &e : singleCache_) e.valid = false;
-        cachedDensity_ = safeDensity;
-        cachedFontScale_ = fontScale;
-      }
-
-      const uint64_t h = hashSingleKey(
-          f.text, f.fontFamily, sizePx, f.fontWeight, f.italic, letterPx, linePx,
-          f.flags, f.transform, spec.alignment, spec.maxLines, spec.ellipsize,
-          spec.breakStrategy, spec.includeFontPadding, spec.hyphenation,
-          spec.adjustsFontSizeToFit, spec.minimumFontSizePx, spec.textAlignVertical,
-          effectiveRtl, widthPx, static_cast<int32_t>(widthMode), heightPx, static_cast<int32_t>(heightMode));
-      auto &slot = singleCache_[h & (kSingleCacheSize - 1)];
-      if (slot.valid && slot.hash == h &&
-          slot.widthMode == static_cast<int32_t>(widthMode) &&
-          slot.heightMode == static_cast<int32_t>(heightMode) &&
-          slot.widthPx == widthPx && slot.heightPx == heightPx &&
-          slot.sizePx == sizePx && slot.fontWeight == f.fontWeight &&
-          slot.italic == f.italic && slot.rtl == effectiveRtl &&
-          slot.maxLines == spec.maxLines && slot.align == spec.alignment &&
-          slot.ellipsize == spec.ellipsize && slot.includeFontPadding == spec.includeFontPadding &&
-          slot.flags == f.flags && slot.transform == f.transform &&
-          slot.letterPxBits == fbits(letterPx) && slot.linePxBits == fbits(linePx) &&
-          slot.text == f.text && slot.fontFamily == f.fontFamily) {
-        return {slot.outW, slot.outH, -1};
+      const TextMeasureKey key = makeSingleTextMeasureKey(
+          spec, f, sizePx, letterPx, linePx,
+          widthPx, widthMode, heightPx, heightMode,
+          safeDensity, fontScale, effectiveRtl, /*categoryToken=*/0, /*includeColors=*/false);
+      float cachedW = 0.f;
+      float cachedH = 0.f;
+      if (singleCache_.lookup(key, cachedW, cachedH)) {
+        return {cachedW, cachedH, -1};
       }
 
       try {
@@ -214,29 +196,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
         float outW = 0.f;
         float outH = 0.f;
         unpackFloatPair(packed, outW, outH);
-
-        slot.valid = true;
-        slot.hash = h;
-        slot.widthMode = static_cast<int32_t>(widthMode);
-        slot.heightMode = static_cast<int32_t>(heightMode);
-        slot.widthPx = widthPx;
-        slot.heightPx = heightPx;
-        slot.sizePx = sizePx;
-        slot.fontWeight = f.fontWeight;
-        slot.italic = f.italic;
-        slot.rtl = effectiveRtl;
-        slot.maxLines = spec.maxLines;
-        slot.align = spec.alignment;
-        slot.ellipsize = spec.ellipsize;
-        slot.includeFontPadding = spec.includeFontPadding;
-        slot.flags = f.flags;
-        slot.transform = f.transform;
-        slot.letterPxBits = fbits(letterPx);
-        slot.linePxBits = fbits(linePx);
-        slot.text = f.text;
-        slot.fontFamily = f.fontFamily;
-        slot.outW = outW;
-        slot.outH = outH;
+        singleCache_.insert(key, outW, outH, -1);
         return {outW, outH, batchHandle};
       } catch (const std::exception &ex) {
         __android_log_print(ANDROID_LOG_WARN, kDirectTag, "measureDirectSingle JNI fallback: %s", ex.what());
@@ -420,100 +380,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
   }
 
  private:
-  static constexpr size_t kSingleCacheSize = 256;
-  static_assert((kSingleCacheSize & (kSingleCacheSize - 1)) == 0);
-
-  struct SingleCacheEntry {
-    bool valid = false;
-    uint64_t hash = 0;
-    int32_t widthMode = 0;
-    int32_t heightMode = 0;
-    float widthPx = 0.f;
-    float heightPx = 0.f;
-    float sizePx = 0.f;
-    int32_t fontWeight = 0;
-    bool italic = false;
-    bool rtl = false;
-    int32_t maxLines = 0;
-    int32_t align = 0;
-    int32_t ellipsize = 0;
-    bool includeFontPadding = true;
-    int32_t flags = 0;
-    int32_t transform = 0;
-    uint32_t letterPxBits = 0;
-    uint32_t linePxBits = 0;
-    std::string text;
-    std::string fontFamily;
-    float outW = 0.f;
-    float outH = 0.f;
-  };
-
-  static uint64_t fnvMix(uint64_t h, uint64_t v) noexcept {
-    h ^= v;
-    return h * 1099511628211ULL;
-  }
-
-  static uint32_t fbits(float v) noexcept {
-    uint32_t b = 0;
-    std::memcpy(&b, &v, sizeof(float));
-    return b;
-  }
-
-  static uint64_t hashSingleKey(
-      const std::string &text,
-      const std::string &fam,
-      float sizePx,
-      int32_t weight,
-      bool italic,
-      float letterPx,
-      float linePx,
-      int32_t flags,
-      int32_t transform,
-      int32_t align,
-      int32_t maxLines,
-      int32_t ellipsize,
-      int32_t breakStrategy,
-      bool includeFontPadding,
-      int32_t hyphenation,
-      bool fit,
-      float minFontSizePx,
-      int32_t vAlign,
-      bool rtl,
-      float widthPx,
-      int32_t widthMode,
-      float heightPx,
-      int32_t heightMode) noexcept {
-    uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : text) h = fnvMix(h, c);
-    h = fnvMix(h, 0xff);
-    for (unsigned char c : fam) h = fnvMix(h, c);
-    h = fnvMix(h, fbits(sizePx));
-    h = fnvMix(h, static_cast<uint32_t>(weight));
-    h = fnvMix(h, italic ? 1 : 0);
-    h = fnvMix(h, fbits(letterPx));
-    h = fnvMix(h, fbits(linePx));
-    h = fnvMix(h, static_cast<uint32_t>(flags));
-    h = fnvMix(h, static_cast<uint32_t>(transform));
-    h = fnvMix(h, static_cast<uint32_t>(align));
-    h = fnvMix(h, static_cast<uint32_t>(maxLines));
-    h = fnvMix(h, static_cast<uint32_t>(ellipsize));
-    h = fnvMix(h, static_cast<uint32_t>(breakStrategy));
-    h = fnvMix(h, includeFontPadding ? 1 : 0);
-    h = fnvMix(h, static_cast<uint32_t>(hyphenation));
-    h = fnvMix(h, fit ? 1 : 0);
-    h = fnvMix(h, fbits(minFontSizePx));
-    h = fnvMix(h, static_cast<uint32_t>(vAlign));
-    h = fnvMix(h, rtl ? 1 : 0);
-    h = fnvMix(h, fbits(widthPx));
-    h = fnvMix(h, static_cast<uint32_t>(widthMode));
-    h = fnvMix(h, fbits(heightPx));
-    h = fnvMix(h, static_cast<uint32_t>(heightMode));
-    return h;
-  }
-
-  SingleCacheEntry singleCache_[kSingleCacheSize]{};
-  float cachedDensity_ = -1.f;
-  float cachedFontScale_ = -1.f;
+  TextMeasureCache<int32_t> singleCache_{};
   int32_t nextPreparedHandle_ = 0;
   bool hasPrepared_ = false;
   DeterministicHostMeasurer fallback_{};

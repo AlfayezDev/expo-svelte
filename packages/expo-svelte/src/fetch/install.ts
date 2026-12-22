@@ -28,8 +28,24 @@ function activate(): Record<FetchGlobal, unknown> | null {
   return ours;
 }
 
+function rnFallbackGlobal(name: FetchGlobal): unknown {
+  /* eslint-disable @typescript-eslint/no-require-imports -- fallback only when SvelteFetch AND Expo runtime are both absent */
+  switch (name) {
+    case "fetch": return require("react-native/Libraries/Network/fetch").fetch;
+    case "Headers": return require("react-native/Libraries/Network/fetch").Headers;
+    case "Request": return require("react-native/Libraries/Network/fetch").Request;
+    case "Response": return require("react-native/Libraries/Network/fetch").Response;
+    case "Blob": return require("react-native/Libraries/Blob/Blob").default;
+    case "File": return require("react-native/Libraries/Blob/File").default;
+    case "FileReader": return require("react-native/Libraries/Blob/FileReader").default;
+    case "FormData": return require("react-native/Libraries/Network/FormData").default;
+  }
+  /* eslint-enable @typescript-eslint/no-require-imports */
+}
+
 export function resolveGlobal(name: FetchGlobal, previous: PropertyDescriptor | undefined): unknown {
   if (ours === undefined) ours = activate();
   if (ours !== null) return ours[name];
-  return previous?.get ? previous.get.call(globalThis) : previous?.value;
+  if (previous) return previous.get ? previous.get.call(globalThis) : previous.value;
+  return rnFallbackGlobal(name);
 }

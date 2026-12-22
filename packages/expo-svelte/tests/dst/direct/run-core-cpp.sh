@@ -18,6 +18,8 @@ g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror \
   -I"$CORE_DIR" -I"$YOGA_ROOT" \
   "$HERE/direct_core_vopr.cpp" \
   "$CORE_DIR/DirectEngineCore.cpp" \
+  "$CORE_DIR/CoreProps.cpp" \
+  "$CORE_DIR/CoreLayout.cpp" \
   "$YOGA_ARCHIVE" \
   -o "$BIN"
 
@@ -42,6 +44,8 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
   -I"$CORE_DIR" -I"$YOGA_ROOT" \
   "$HERE/sim_uikit_vopr.cpp" \
   "$CORE_DIR/DirectEngineCore.cpp" \
+  "$CORE_DIR/CoreProps.cpp" \
+  "$CORE_DIR/CoreLayout.cpp" \
   "$YOGA_ARCHIVE" \
   -o "$IOS_SIM_BIN"
 ASAN_OPTIONS=detect_leaks=1 "$IOS_SIM_BIN"

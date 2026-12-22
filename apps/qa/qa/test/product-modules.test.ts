@@ -135,8 +135,6 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		"install", "enableGestures", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
 		// counters and microbenchmarks: they read and write no content of the app's
 		"foreignStats", "collectJava", "stats",
-		// a hint with no content: a commit attached many animated nodes, the engine puts its threads on the big cores for a moment (and does nothing outside the foreground)
-		"animatedBatch",
 		// two hints with no content: the commits JavaScript makes next belong together (a layout read and the first frames of an animation), so the engine applies them in one message
 		"holdMounts", "releaseMounts",
 		// the views that follow the keyboard, registered by tag (`KeyboardDrive`): a registration reads nothing of the app's

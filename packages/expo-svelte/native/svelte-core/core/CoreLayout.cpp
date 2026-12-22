@@ -1,0 +1,1076 @@
+#include "CoreInternal.h"
+
+namespace expo::sveltecore {
+using namespace detail;
+
+CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float scale) const noexcept {
+  CommittedLayout lm;
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return lm;
+  lm.valid = true;
+  const float xPx = sanitizeFloat(YGNodeLayoutGetLeft(yg) * scale);
+  const float yPx = sanitizeFloat(YGNodeLayoutGetTop(yg) * scale);
+  const float wPx = sanitizeFloat(YGNodeLayoutGetWidth(yg) * scale);
+  const float hPx = sanitizeFloat(YGNodeLayoutGetHeight(yg) * scale);
+  // contentInsets must include both padding and border per edge to match platform layout semantics.
+  const float padLPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeLeft) + YGNodeLayoutGetBorder(yg, YGEdgeLeft)) * scale);
+  const float padTPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeTop) + YGNodeLayoutGetBorder(yg, YGEdgeTop)) * scale);
+  const float padRPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeRight) + YGNodeLayoutGetBorder(yg, YGEdgeRight)) * scale);
+  const float padBPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeBottom) + YGNodeLayoutGetBorder(yg, YGEdgeBottom)) * scale);
+  lm.xPxBits = canonicalFloatBits(xPx);
+  lm.yPxBits = canonicalFloatBits(yPx);
+  lm.wPxBits = canonicalFloatBits(wPx);
+  lm.hPxBits = canonicalFloatBits(hPx);
+  lm.padLPxBits = canonicalFloatBits(padLPx);
+  lm.padTPxBits = canonicalFloatBits(padTPx);
+  lm.padRPxBits = canonicalFloatBits(padRPx);
+  lm.padBPxBits = canonicalFloatBits(padBPx);
+  lm.displayNone = YGNodeStyleGetDisplay(yg) == YGDisplayNone ? 1 : 0;
+  lm.rtl = YGNodeLayoutGetDirection(yg) == YGDirectionRTL ? 1 : 0;
+  return lm;
+}
+
+void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const {
+  out.putInt(kOpUpdateLayout);
+  out.putInt(tag);
+  out.putInt(lm.xPxBits);
+  out.putInt(lm.yPxBits);
+  out.putInt(lm.wPxBits);
+  out.putInt(lm.hPxBits);
+  out.putInt(lm.padLPxBits);
+  out.putInt(lm.padTPxBits);
+  out.putInt(lm.padRPxBits);
+  out.putInt(lm.padBPxBits);
+  out.putInt(lm.displayNone);
+}
+
+bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (yg) {
+    const YGDirection layoutDir = YGNodeLayoutGetDirection(yg);
+    if (layoutDir == YGDirectionRTL) return true;
+    if (layoutDir == YGDirectionLTR) return false;
+  }
+  uint32_t cur = slot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    YGNodeRef curYg = ygNodes_[static_cast<uint16_t>(cur)];
+    if (curYg) {
+      const YGDirection styleDir = YGNodeStyleGetDirection(curYg);
+      if (styleDir == YGDirectionRTL) return true;
+      if (styleDir == YGDirectionLTR) return false;
+    }
+    cur = arena_.parentOf(static_cast<uint16_t>(cur));
+    ++hops;
+  }
+  return surfaceRtl;
+}
+
+
+CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch) {
+  const int32_t idx = arena_.findSurfaceIndex(surfaceId);
+  if (idx < 0) return CoreStatus::SurfaceNotFound;
+  const auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
+
+  outBatch.clear();
+  outBatch.surfaceId = surfaceId;
+  outBatch.txSeq = txSeq;
+
+  activeDensity_ = surf->density;
+  activeFontScale_ = surf->fontScale;
+  activeRtl_ = surf->rtl;
+
+  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
+  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
+  // an unrelated node's prepared layout index.
+  {
+    uint32_t hops = 0;
+    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+    }
+  }
+
+  // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
+  const bool configDirty = surfaceLayoutConfigDirty_[idx];
+  bool ranLayout = false;
+  try {
+    if (lastPointScaleFactor_ != activeDensity_) {
+      YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
+      lastPointScaleFactor_ = activeDensity_;
+    }
+    const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
+    if (surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr) {
+      YGNodeRef rootYg = ygNodes_[surf->rootSlot];
+      if (configDirty || YGNodeIsDirty(rootYg) || !aux_[surf->rootSlot].committedLayout.valid) {
+        YGNodeCalculateLayout(rootYg, surf->widthDp, surf->heightDp, dir);
+        ranLayout = true;
+      }
+    }
+    // Calculate layout for detached Modal Yoga roots on this surface.
+    if (activeModalCount_ > 0) {
+      uint32_t hops = 0;
+      for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+           s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+        const uint16_t slot = static_cast<uint16_t>(s);
+        if (arena_.kindOf(slot) == kModal && modalRootYg_[slot] != nullptr) {
+          if (configDirty || aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
+            const uint16_t kIdx = props_[slot].kindSlab;
+            const float modalW = kIdx != kNoSlab ? modalPool_.at(kIdx).widthDp : 0.f;
+            const float modalH = kIdx != kNoSlab ? modalPool_.at(kIdx).heightDp : 0.f;
+            const float mw = modalW > 0.f ? modalW : surf->widthDp;
+            const float mh = modalH > 0.f ? modalH : surf->heightDp;
+            YGNodeCalculateLayout(modalRootYg_[slot], mw, mh, dir);
+            aux_[slot].modalLayoutDirty = false;
+            ranLayout = true;
+          }
+        }
+      }
+    }
+    surfaceLayoutConfigDirty_[idx] = false;
+  } catch (const std::exception &) {
+    return CoreStatus::LayoutException;
+  }
+
+  // Collect live slots on this surface using reusable scratch buffers.
+  auto &ordered = scratchOrdered_;
+  ordered.clear();
+  if (surf->rootSlot != kNoSlot) {
+    auto &stack = scratchStack_;
+    stack.clear();
+    stack.push_back({static_cast<uint16_t>(surf->rootSlot), 0});
+    while (!stack.empty()) {
+      const DfsFrame f = stack.back();
+      stack.pop_back();
+      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      ordered.push_back(f.slot);
+      // Push children in reverse using reusable `scratchKids_` so pop visits in exact sibling order.
+      const size_t mark = scratchKids_.size();
+      for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      }
+      for (size_t i = scratchKids_.size(); i > mark; --i) {
+        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+      }
+      scratchKids_.resize(mark);
+    }
+  }
+
+  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation, zero allocations).
+  auto &surfaceDeletes = scratchSurfaceDeletes_;
+  surfaceDeletes.clear();
+  if (!pendingDeleteQueue_.empty()) {
+    scratchRemainingDeletes_.clear();
+    for (const auto &pd : pendingDeleteQueue_) {
+      if (pd.surfaceId == surfaceId) {
+        surfaceDeletes.push_back(pd.slot);
+      } else {
+        scratchRemainingDeletes_.push_back(pd);
+      }
+    }
+    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
+  }
+
+  // Optional mutant #3: deliberately emit DELETE before REMOVE to prove DST catches ordering bugs.
+  auto emitPendingDeletes = [&]() {
+    for (uint16_t slot : surfaceDeletes) {
+      outBatch.putInt(kOpDelete);
+      outBatch.putInt(arena_.tagOf(slot));
+      aux_[slot].pendingDeleteOnWire = false;
+      aux_[slot].committedChildren.clear();
+    }
+  };
+  if (dstMutant_ == 3) emitPendingDeletes();
+
+  // Emit OP_CREATE for newly created slots (fuses kText fragments into OP_CREATE to avoid a second OP_UPDATE_STATE).
+  const float wScale = wireScale();
+  for (uint16_t slot : ordered) {
+    if (!aux_[slot].createdOnWire) {
+      const int32_t tag = arena_.tagOf(slot);
+      const Kind kind = arena_.kindOf(slot);
+      outBatch.putInt(kOpCreate);
+      outBatch.putInt(tag);
+      outBatch.putInt(kind);
+      const bool fuseText = (kind == kText && aux_[slot].textSlab != kNoSlab);
+      if (fuseText) ensurePreparedTextForSlot(slot);
+      encodePropsForSlot(outBatch, slot, wScale, activeRtl_, fuseText, activeFontScale_);
+      aux_[slot].createdOnWire = true;
+      aux_[slot].propsDirty = false;
+      if (fuseText) {
+        aux_[slot].stateDirty = false;
+        aux_[slot].lastPreparedHandle = -1;
+      }
+    }
+  }
+
+  // Emit all OP_REMOVEs before any OP_INSERT or OP_DELETE so views are never double-parented.
+  // Detach committed children of parents being deleted in this commit.
+  for (uint16_t delSlot : surfaceDeletes) {
+    auto &a = aux_[delSlot];
+    if (a.committedChildren.empty()) continue;
+    const int32_t parentTag = arena_.tagOf(delSlot);
+    for (size_t i = a.committedChildren.size(); i > 0; --i) {
+      const uint16_t oldCh = a.committedChildren[i - 1];
+      outBatch.putInt(kOpRemove);
+      outBatch.putInt(parentTag);
+      outBatch.putInt(arena_.tagOf(oldCh));
+      outBatch.putInt(static_cast<int32_t>(i - 1));
+      if (aux_[oldCh].committedParent == delSlot) {
+        aux_[oldCh].committedParent = kNoSlot;
+        aux_[oldCh].insertedOnWire = false;
+      }
+    }
+    a.committedChildren.clear();
+  }
+
+  // Minimal diff on dirty live parents (single-rotation O(1) path for list scroll, general diff otherwise).
+  for (uint16_t slot : ordered) {
+    auto &a = aux_[slot];
+    if (!a.childrenDirty && !a.committedChildren.empty()) {
+      bool anyDeleted = false;
+      for (uint16_t oldCh : a.committedChildren) {
+        if (arena_.stateOf(oldCh) == SlotState::PendingReclaim || arena_.stateOf(oldCh) == SlotState::Free) {
+          anyDeleted = true;
+          break;
+        }
+      }
+      if (!anyDeleted) continue;
+      a.childrenDirty = true;
+    }
+    if (!a.childrenDirty) continue;
+
+    auto &nextChildren = scratchNextChildren_;
+    nextChildren.clear();
+    for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+      nextChildren.push_back(static_cast<uint16_t>(ch));
+    }
+    if (nextChildren == a.committedChildren) {
+      a.childrenDirty = false;
+      continue;
+    }
+
+    const int32_t parentTag = arena_.tagOf(slot);
+    const size_t oldN = a.committedChildren.size();
+    const size_t newN = nextChildren.size();
+
+    // Head-to-tail scroll recycle `[0, 1..N-1] -> [1..N-1, 0]` (emits 1 REMOVE + 1 INSERT).
+    if (oldN >= 2 && oldN == newN && a.committedChildren[0] == nextChildren[newN - 1]) {
+      bool isRot = true;
+      for (size_t k = 0; k + 1 < newN; ++k) {
+        if (a.committedChildren[k + 1] != nextChildren[k]) { isRot = false; break; }
+      }
+      if (isRot) {
+        const uint16_t moved = a.committedChildren[0];
+        outBatch.putInt(kOpRemove);
+        outBatch.putInt(parentTag);
+        outBatch.putInt(arena_.tagOf(moved));
+        outBatch.putInt(0);
+        aux_[moved].committedParent = kNoSlot;
+        aux_[moved].insertedOnWire = false;
+        a.committedChildren.erase(a.committedChildren.begin());
+        continue;
+      }
+    }
+    // Fast path: tail-to-head scroll recycle `[0..N-2, N-1] -> [N-1, 0..N-2]`.
+    if (oldN >= 2 && oldN == newN && a.committedChildren[oldN - 1] == nextChildren[0]) {
+      bool isRot = true;
+      for (size_t k = 1; k < newN; ++k) {
+        if (a.committedChildren[k - 1] != nextChildren[k]) { isRot = false; break; }
+      }
+      if (isRot) {
+        const uint16_t moved = a.committedChildren[oldN - 1];
+        outBatch.putInt(kOpRemove);
+        outBatch.putInt(parentTag);
+        outBatch.putInt(arena_.tagOf(moved));
+        outBatch.putInt(static_cast<int32_t>(oldN - 1));
+        aux_[moved].committedParent = kNoSlot;
+        aux_[moved].insertedOnWire = false;
+        a.committedChildren.pop_back();
+        continue;
+      }
+    }
+
+    // General O(oldN + newN) minimal surviving-children diff: keep surviving children whose
+    // target order is strictly increasing attached on Kotlin to avoid redundant removeView/addView.
+    if (scratchSlotToNextIdx_.size() < aux_.size()) {
+      scratchSlotToNextIdx_.assign(aux_.size(), -1);
+    }
+    for (size_t j = 0; j < newN; ++j) {
+      scratchSlotToNextIdx_[nextChildren[j]] = static_cast<int32_t>(j);
+    }
+    scratchKeepOld_.assign(oldN, 0);
+    int32_t lastTarget = -1;
+    for (size_t i = 0; i < oldN; ++i) {
+      const uint16_t oldCh = a.committedChildren[i];
+      const int32_t target = (oldCh < scratchSlotToNextIdx_.size()) ? scratchSlotToNextIdx_[oldCh] : -1;
+      if (target > lastTarget && aux_[oldCh].committedParent == slot && aux_[oldCh].insertedOnWire) {
+        scratchKeepOld_[i] = 1;
+        lastTarget = target;
+      }
+    }
+    for (size_t j = 0; j < newN; ++j) {
+      scratchSlotToNextIdx_[nextChildren[j]] = -1;
+    }
+    for (size_t i = oldN; i > 0; --i) {
+      if (scratchKeepOld_[i - 1] != 0) continue;
+      const uint16_t oldCh = a.committedChildren[i - 1];
+      outBatch.putInt(kOpRemove);
+      outBatch.putInt(parentTag);
+      outBatch.putInt(arena_.tagOf(oldCh));
+      outBatch.putInt(static_cast<int32_t>(i - 1));
+      if (aux_[oldCh].committedParent == slot) {
+        aux_[oldCh].committedParent = kNoSlot;
+        aux_[oldCh].insertedOnWire = false;
+      }
+    }
+    size_t writePos = 0;
+    for (size_t i = 0; i < oldN; ++i) {
+      if (scratchKeepOld_[i] != 0) {
+        a.committedChildren[writePos++] = a.committedChildren[i];
+      }
+    }
+    a.committedChildren.resize(writePos);
+  }
+
+  // Safety net: detach any child about to be inserted that still has a `committedParent` != `slot`.
+  for (uint16_t slot : ordered) {
+    if (!aux_[slot].childrenDirty) continue;
+    for (uint32_t ch32 = arena_.firstChildOf(slot); ch32 != kNoSlot;
+         ch32 = arena_.nextSiblingOf(static_cast<uint16_t>(ch32))) {
+      const uint16_t ch = static_cast<uint16_t>(ch32);
+      const uint32_t oldP32 = aux_[ch].committedParent;
+      if (oldP32 != kNoSlot && oldP32 != slot && oldP32 < aux_.size()) {
+        const uint16_t oldP = static_cast<uint16_t>(oldP32);
+        auto &oldKids = aux_[oldP].committedChildren;
+        int32_t oldIdx = -1;
+        for (size_t k = 0; k < oldKids.size(); ++k) {
+          if (oldKids[k] == ch) {
+            oldIdx = static_cast<int32_t>(k);
+            oldKids.erase(oldKids.begin() + static_cast<ptrdiff_t>(k));
+            break;
+          }
+        }
+        outBatch.putInt(kOpRemove);
+        outBatch.putInt(arena_.tagOf(oldP));
+        outBatch.putInt(arena_.tagOf(ch));
+        outBatch.putInt(oldIdx >= 0 ? oldIdx : 0);
+        aux_[ch].committedParent = kNoSlot;
+        aux_[ch].insertedOnWire = false;
+      }
+    }
+  }
+
+  // Emit root OP_INSERT and unattached child OP_INSERTs.
+  if (surf->rootSlot != kNoSlot) {
+    const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
+    if (!aux_[rootSlot].insertedOnWire) {
+      const int32_t rootTag = arena_.tagOf(rootSlot);
+      const Kind kind = arena_.kindOf(rootSlot);
+      outBatch.putInt(kOpInsert);
+      outBatch.putInt(surfaceId);
+      outBatch.putInt(rootTag);
+      outBatch.putInt(0);
+      if (aux_[rootSlot].propsDirty) {
+        outBatch.putInt(kOpUpdateProps);
+        outBatch.putInt(rootTag);
+        outBatch.putInt(kind);
+        encodePropsForSlot(outBatch, rootSlot, wScale, activeRtl_);
+      }
+      if (kindHasState(kind) && aux_[rootSlot].stateDirty) {
+        if (kind == kText) ensurePreparedTextForSlot(rootSlot);
+        outBatch.putInt(kOpUpdateState);
+        outBatch.putInt(rootTag);
+        outBatch.putInt(kind);
+        encodeStateForSlot(outBatch, rootSlot, wScale, activeFontScale_, activeRtl_);
+        aux_[rootSlot].lastPreparedHandle = -1;
+      }
+      const CommittedLayout lm = computeCommittedLayout(rootSlot, wScale);
+      encodeLayoutOp(outBatch, rootTag, lm);
+      if (ygNodes_[rootSlot]) YGNodeSetHasNewLayout(ygNodes_[rootSlot], false);
+      aux_[rootSlot].committedLayout = lm;
+      aux_[rootSlot].insertedOnWire = true;
+      aux_[rootSlot].propsDirty = false;
+      aux_[rootSlot].stateDirty = false;
+    }
+  }
+
+  for (uint16_t slot : ordered) {
+    auto &a = aux_[slot];
+    if (!a.childrenDirty) continue;
+    auto &nextChildren = scratchNextChildren_;
+    nextChildren.clear();
+    for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+      nextChildren.push_back(static_cast<uint16_t>(ch));
+    }
+    const int32_t parentTag = arena_.tagOf(slot);
+    for (size_t i = 0; i < nextChildren.size(); ++i) {
+      const uint16_t ch = nextChildren[i];
+      if (aux_[ch].committedParent == slot && aux_[ch].insertedOnWire) continue;
+      const int32_t chTag = arena_.tagOf(ch);
+      const Kind chKind = arena_.kindOf(ch);
+      outBatch.putInt(kOpInsert);
+      outBatch.putInt(parentTag);
+      outBatch.putInt(chTag);
+      outBatch.putInt(static_cast<int32_t>(i));
+
+      if (aux_[ch].propsDirty) {
+        outBatch.putInt(kOpUpdateProps);
+        outBatch.putInt(chTag);
+        outBatch.putInt(chKind);
+        encodePropsForSlot(outBatch, ch, wScale, activeRtl_);
+        aux_[ch].propsDirty = false;
+      }
+
+      if (kindHasState(chKind) && (aux_[ch].stateDirty || (chKind != kText && !aux_[ch].committedLayout.valid))) {
+        if (chKind == kText) ensurePreparedTextForSlot(ch);
+        outBatch.putInt(kOpUpdateState);
+        outBatch.putInt(chTag);
+        outBatch.putInt(chKind);
+        encodeStateForSlot(outBatch, ch, wScale, activeFontScale_, activeRtl_);
+        aux_[ch].stateDirty = false;
+        aux_[ch].lastPreparedHandle = -1;
+      }
+      const CommittedLayout lm = computeCommittedLayout(ch, wScale);
+      encodeLayoutOp(outBatch, chTag, lm);
+      if (ygNodes_[ch]) YGNodeSetHasNewLayout(ygNodes_[ch], false);
+      aux_[ch].committedLayout = lm;
+      aux_[ch].insertedOnWire = true;
+      aux_[ch].committedParent = slot;
+
+      if (chKind == kForeign) {
+        appendForeignFrame(outBatch, chTag, lm, wScale, activeDensity_);
+      }
+    }
+    a.committedChildren.assign(nextChildren.begin(), nextChildren.end());
+    a.childrenDirty = false;
+  }
+
+  // Emit differential OP_UPDATE_PROPS / OP_UPDATE_STATE / OP_UPDATE_LAYOUT for changed nodes.
+  for (uint16_t slot : ordered) {
+    auto &a = aux_[slot];
+    const int32_t tag = arena_.tagOf(slot);
+    const Kind kind = arena_.kindOf(slot);
+    if (a.propsDirty) {
+      outBatch.putInt(kOpUpdateProps);
+      outBatch.putInt(tag);
+      outBatch.putInt(kind);
+      encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+      a.propsDirty = false;
+    }
+    if (a.stateDirty && kindHasState(kind)) {
+      if (kind == kText) ensurePreparedTextForSlot(slot);
+      outBatch.putInt(kOpUpdateState);
+      outBatch.putInt(tag);
+      outBatch.putInt(kind);
+      encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
+      a.stateDirty = false;
+      a.lastPreparedHandle = -1;
+    }
+    if (ranLayout || !a.committedLayout.valid || configDirty) {
+      YGNodeRef yg = ygNodes_[slot];
+      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty) {
+        const CommittedLayout lm = computeCommittedLayout(slot, wScale);
+        if (yg) YGNodeSetHasNewLayout(yg, false);
+        if (lm != a.committedLayout) {
+          const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
+          encodeLayoutOp(outBatch, tag, lm);
+          a.committedLayout = lm;
+          if (sizeChanged && props_[slot].radiusPercentMask != 0) {
+            outBatch.putInt(kOpUpdateProps);
+            outBatch.putInt(tag);
+            outBatch.putInt(kind);
+            encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+          }
+          if (kind == kForeign) {
+            appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
+          }
+        }
+      }
+    }
+  }
+
+  // Emit OP_DELETE strictly after all OP_REMOVEs.
+  if (dstMutant_ != 3) emitPendingDeletes();
+
+  outBatch.putInt(kOpEnd);
+  return CoreStatus::Ok;
+}
+
+template <typename T>
+static inline void unpackYgVal(const T &v, int32_t &unitOut, float &valOut) noexcept {
+  if constexpr (std::is_same_v<T, YGValue>) {
+    if (v.unit == YGUnitPoint) {
+      unitOut = kUnitPoint;
+      valOut = v.value;
+    } else if (v.unit == YGUnitPercent) {
+      unitOut = kUnitPercent;
+      valOut = v.value;
+    } else if (v.unit == YGUnitAuto) {
+      unitOut = kUnitAuto;
+      valOut = 0.f;
+    } else {
+      unitOut = kUnitUndefined;
+      valOut = 0.f;
+    }
+  } else {
+    const float f = static_cast<float>(v);
+    if (std::isnan(f)) {
+      unitOut = kUnitUndefined;
+      valOut = 0.f;
+    } else {
+      unitOut = kUnitPoint;
+      valOut = f;
+    }
+  }
+}
+
+void DirectEngineCore::snapshotYogaBaseOp(
+    YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept {
+  outUnit = kUnitUndefined;
+  outVal = 0.f;
+  if (!yg) return;
+  switch (propId) {
+    case kStyleWidth: unpackYgVal(YGNodeStyleGetWidth(yg), outUnit, outVal); break;
+    case kStyleHeight: unpackYgVal(YGNodeStyleGetHeight(yg), outUnit, outVal); break;
+    case kStyleMinWidth: unpackYgVal(YGNodeStyleGetMinWidth(yg), outUnit, outVal); break;
+    case kStyleMinHeight: unpackYgVal(YGNodeStyleGetMinHeight(yg), outUnit, outVal); break;
+    case kStyleMaxWidth: unpackYgVal(YGNodeStyleGetMaxWidth(yg), outUnit, outVal); break;
+    case kStyleMaxHeight: unpackYgVal(YGNodeStyleGetMaxHeight(yg), outUnit, outVal); break;
+    case kStyleFlexBasis: unpackYgVal(YGNodeStyleGetFlexBasis(yg), outUnit, outVal); break;
+    case kStyleMargin: unpackYgVal(YGNodeStyleGetMargin(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStylePadding: unpackYgVal(YGNodeStyleGetPadding(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStylePosition: unpackYgVal(YGNodeStyleGetPosition(yg, edgeFromCode(edge)), outUnit, outVal); break;
+    case kStyleGap: unpackYgVal(YGNodeStyleGetGap(yg, gutterFromCode(edge)), outUnit, outVal); break;
+    case kStyleFlex: unpackYgVal(YGNodeStyleGetFlex(yg), outUnit, outVal); break;
+    case kStyleFlexGrow: unpackYgVal(YGNodeStyleGetFlexGrow(yg), outUnit, outVal); break;
+    case kStyleFlexShrink: unpackYgVal(YGNodeStyleGetFlexShrink(yg), outUnit, outVal); break;
+    case kStyleAspectRatio: unpackYgVal(YGNodeStyleGetAspectRatio(yg), outUnit, outVal); break;
+    case kStyleDisplay:
+      outUnit = kUnitPoint;
+      outVal = static_cast<float>(wireCodeFromDisplay(YGNodeStyleGetDisplay(yg)));
+      break;
+    default: break;
+  }
+}
+
+void DirectEngineCore::applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept {
+  if (!yg) return;
+  const int32_t u = op.unit;
+  const float v = op.val;
+  switch (op.propId) {
+    case kStyleWidth:
+      if (u == kUnitPoint) YGNodeStyleSetWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetWidthPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetWidthAuto(yg);
+      else YGNodeStyleSetWidth(yg, YGUndefined);
+      break;
+    case kStyleHeight:
+      if (u == kUnitPoint) YGNodeStyleSetHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetHeightPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetHeightAuto(yg);
+      else YGNodeStyleSetHeight(yg, YGUndefined);
+      break;
+    case kStyleMinWidth:
+      if (u == kUnitPoint) YGNodeStyleSetMinWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMinWidthPercent(yg, v);
+      else YGNodeStyleSetMinWidth(yg, YGUndefined);
+      break;
+    case kStyleMinHeight:
+      if (u == kUnitPoint) YGNodeStyleSetMinHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMinHeightPercent(yg, v);
+      else YGNodeStyleSetMinHeight(yg, YGUndefined);
+      break;
+    case kStyleMaxWidth:
+      if (u == kUnitPoint) YGNodeStyleSetMaxWidth(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMaxWidthPercent(yg, v);
+      else YGNodeStyleSetMaxWidth(yg, YGUndefined);
+      break;
+    case kStyleMaxHeight:
+      if (u == kUnitPoint) YGNodeStyleSetMaxHeight(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMaxHeightPercent(yg, v);
+      else YGNodeStyleSetMaxHeight(yg, YGUndefined);
+      break;
+    case kStyleFlexBasis:
+      if (u == kUnitPoint) YGNodeStyleSetFlexBasis(yg, v);
+      else if (u == kUnitPercent) YGNodeStyleSetFlexBasisPercent(yg, v);
+      else if (u == kUnitAuto) YGNodeStyleSetFlexBasisAuto(yg);
+      else YGNodeStyleSetFlexBasis(yg, YGUndefined);
+      break;
+    case kStyleMargin: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetMargin(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, v);
+      else if (u == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
+      else YGNodeStyleSetMargin(yg, e, YGUndefined);
+      break;
+    }
+    case kStylePadding: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetPadding(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, v);
+      else YGNodeStyleSetPadding(yg, e, YGUndefined);
+      break;
+    }
+    case kStylePosition: {
+      const YGEdge e = edgeFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetPosition(yg, e, v);
+      else if (u == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, v);
+      else YGNodeStyleSetPosition(yg, e, YGUndefined);
+      break;
+    }
+    case kStyleGap: {
+      const YGGutter g = gutterFromCode(op.edge);
+      if (u == kUnitPoint) YGNodeStyleSetGap(yg, g, v);
+      else if (u == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, v);
+      else YGNodeStyleSetGap(yg, g, YGUndefined);
+      break;
+    }
+    case kStyleFlex:
+      YGNodeStyleSetFlex(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleFlexGrow:
+      YGNodeStyleSetFlexGrow(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleFlexShrink:
+      YGNodeStyleSetFlexShrink(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleAspectRatio:
+      YGNodeStyleSetAspectRatio(yg, u == kUnitPoint ? v : YGUndefined);
+      break;
+    case kStyleDisplay: {
+      YGNodeStyleSetDisplay(yg, displayFromCode(static_cast<int32_t>(v)));
+      break;
+    }
+    default: break;
+  }
+}
+
+void DirectEngineCore::restoreAnimatedLayoutBase(uint16_t slot) noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg || aux_[slot].overrideSlab == kNoSlab) return;
+  for (const auto &entry : overridePool_.at(aux_[slot].overrideSlab).ops) {
+    AnimatedLayoutOp baseOp{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
+    applyYogaAnimatedOp(yg, baseOp);
+  }
+}
+
+void DirectEngineCore::reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg || aux_[slot].overrideSlab == kNoSlab) return;
+  auto &list = overridePool_.at(aux_[slot].overrideSlab).ops;
+  for (auto &entry : list) {
+    // Capture the freshly committed JS base style before re-imposing the active animated override.
+    snapshotYogaBaseOp(yg, entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal);
+    applyYogaAnimatedOp(yg, entry.op);
+  }
+}
+
+CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(changedSlot));
+  if (!surf || surf->rootSlot == kNoSlot) return CoreStatus::Ok;
+  activeDensity_ = surf->density;
+  activeFontScale_ = surf->fontScale;
+  activeRtl_ = surf->rtl;
+
+  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
+  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
+  // an unrelated node's prepared layout index.
+  {
+    uint32_t hops = 0;
+    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+    }
+  }
+
+  // Walk upward to see if `changedSlot` lives inside a detached modal Yoga root.
+  uint32_t modalAncestor = kNoSlot;
+  uint32_t cur = changedSlot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t s = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(s) == kModal && modalRootYg_[s] != nullptr) {
+      modalAncestor = s;
+      break;
+    }
+    cur = arena_.parentOf(s);
+    ++hops;
+  }
+
+  try {
+    if (lastPointScaleFactor_ != activeDensity_) {
+      YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
+      lastPointScaleFactor_ = activeDensity_;
+    }
+    const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
+    uint16_t walkRoot = static_cast<uint16_t>(surf->rootSlot);
+    if (modalAncestor != kNoSlot) {
+      const uint16_t ms = static_cast<uint16_t>(modalAncestor);
+      const uint16_t kIdx = props_[ms].kindSlab;
+      const float modalW = kIdx != kNoSlab ? modalPool_.at(kIdx).widthDp : 0.f;
+      const float modalH = kIdx != kNoSlab ? modalPool_.at(kIdx).heightDp : 0.f;
+      const float mw = modalW > 0.f ? modalW : surf->widthDp;
+      const float mh = modalH > 0.f ? modalH : surf->heightDp;
+      YGNodeCalculateLayout(modalRootYg_[ms], mw, mh, dir);
+      walkRoot = ms;
+    } else if (ygNodes_[walkRoot] != nullptr) {
+      YGNodeCalculateLayout(ygNodes_[walkRoot], surf->widthDp, surf->heightDp, dir);
+    }
+
+    auto &stack = scratchStack_;
+    stack.clear();
+    stack.push_back({walkRoot, 0});
+    while (!stack.empty()) {
+      const DfsFrame f = stack.back();
+      stack.pop_back();
+      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      const uint16_t s = f.slot;
+      YGNodeRef yg = ygNodes_[s];
+      if (aux_[s].createdOnWire && (!yg || YGNodeGetHasNewLayout(yg))) {
+        const CommittedLayout lm = computeCommittedLayout(s, wireScale());
+        if (yg) YGNodeSetHasNewLayout(yg, false);
+        if (lm != aux_[s].committedLayout) {
+          aux_[s].committedLayout = lm;
+          outLayoutOps.push_back(arena_.tagOf(s));
+          outLayoutOps.push_back(lm.xPxBits);
+          outLayoutOps.push_back(lm.yPxBits);
+          outLayoutOps.push_back(lm.wPxBits);
+          outLayoutOps.push_back(lm.hPxBits);
+          outLayoutOps.push_back(lm.padLPxBits);
+          outLayoutOps.push_back(lm.padTPxBits);
+          outLayoutOps.push_back(lm.padRPxBits);
+          outLayoutOps.push_back(lm.padBPxBits);
+          outLayoutOps.push_back(lm.displayNone);
+        }
+      }
+      const size_t mark = scratchKids_.size();
+      for (uint32_t ch = arena_.firstChildOf(s); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      }
+      for (size_t i = scratchKids_.size(); i > mark; --i) {
+        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+      }
+      scratchKids_.resize(mark);
+    }
+  } catch (const std::exception &) {
+    return CoreStatus::LayoutException;
+  }
+  return CoreStatus::Ok;
+}
+
+CoreStatus DirectEngineCore::applyAnimatedLayout(
+    int32_t tag,
+    const AnimatedLayoutOp *ops,
+    uint32_t count,
+    std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  if (!ops || count == 0) return CoreStatus::Ok;
+  if (count > 64) return CoreStatus::CapacityExceeded;
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return CoreStatus::Ok;
+
+  auto &list = ensureOverrideBucket(slot).ops;
+  for (uint32_t i = 0; i < count; ++i) {
+    const AnimatedLayoutOp &op = ops[i];
+    bool found = false;
+    for (auto &entry : list) {
+      if (entry.op.propId == op.propId && entry.op.edge == op.edge) {
+        entry.op = op;
+        found = true;
+        break;
+      }
+    }
+    if (!found && list.size() < 32) {
+      AnimatedLayoutOverride ov{};
+      ov.op = op;
+      snapshotYogaBaseOp(yg, op.propId, op.edge, ov.baseUnit, ov.baseVal);
+      list.push_back(ov);
+    }
+    applyYogaAnimatedOp(yg, op);
+  }
+  return runAnimatedLayoutPass(slot, outLayoutOps);
+}
+
+CoreStatus DirectEngineCore::clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps) {
+  outLayoutOps.clear();
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::Ok;
+  if (aux_[slot].overrideSlab == kNoSlab) return CoreStatus::Ok;
+  auto &list = overridePool_.at(aux_[slot].overrideSlab).ops;
+  if (list.empty()) {
+    overridePool_.release(aux_[slot].overrideSlab);
+    return CoreStatus::Ok;
+  }
+  YGNodeRef yg = ygNodes_[slot];
+  if (yg) {
+    for (const auto &entry : list) {
+      AnimatedLayoutOp restore{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
+      applyYogaAnimatedOp(yg, restore);
+    }
+  }
+  overridePool_.release(aux_[slot].overrideSlab);
+  return runAnimatedLayoutPass(slot, outLayoutOps);
+}
+
+void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < scrollOffsetTag_.size()) {
+    scrollOffsetTag_[slot] = tag;
+    scrollOffsetX_[slot] = sanitizeFloat(offsetXDp);
+    scrollOffsetY_[slot] = sanitizeFloat(offsetYDp);
+  }
+}
+
+void DirectEngineCore::updateListItemOffsets(
+    const int32_t *tags,
+    const float *xDp,
+    const float *yDp,
+    uint32_t count) noexcept {
+  if (!tags || !xDp || !yDp || count == 0u) return;
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  const size_t cap = listPlacedTag_.size();
+  for (uint32_t i = 0u; i < count; ++i) {
+    const int32_t t = tags[i];
+    if (!isDirectTag(t)) continue;
+    const uint16_t slot = slotOfTag(t);
+    if (slot < cap) {
+      listPlacedTag_[slot] = t;
+      listPlacedXDp_[slot] = sanitizeFloat(xDp[i]);
+      listPlacedYDp_[slot] = sanitizeFloat(yDp[i]);
+    }
+  }
+}
+
+void DirectEngineCore::setAnimatedTransform(int32_t tag, float txDp, float tyDp, float sx, float sy) noexcept {
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < animTransformTag_.size()) {
+    animTransformTag_[slot] = tag;
+    animTxDp_[slot] = sanitizeFloat(txDp);
+    animTyDp_[slot] = sanitizeFloat(tyDp);
+    animSx_[slot] = sanitizeFloat(sx);
+    animSy_[slot] = sanitizeFloat(sy);
+  }
+}
+
+void DirectEngineCore::clearAnimatedTransform(int32_t tag) noexcept {
+  if (!isDirectTag(tag)) return;
+  const uint16_t slot = slotOfTag(tag);
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < animTransformTag_.size() && animTransformTag_[slot] == tag) {
+    animTransformTag_[slot] = 0;
+  }
+}
+
+bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept {
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return false;
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return false;
+  outRect.x = sanitizeFloat(YGNodeLayoutGetLeft(yg));
+  outRect.y = sanitizeFloat(YGNodeLayoutGetTop(yg));
+  outRect.width = sanitizeFloat(YGNodeLayoutGetWidth(yg));
+  outRect.height = sanitizeFloat(YGNodeLayoutGetHeight(yg));
+  return true;
+}
+
+bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform, LayoutRect &outRect) const noexcept {
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return false;
+  YGNodeRef selfYg = ygNodes_[slot];
+  if (!selfYg) return false;
+
+  float x = sanitizeFloat(YGNodeLayoutGetLeft(selfYg));
+  float y = sanitizeFloat(YGNodeLayoutGetTop(selfYg));
+  float w = sanitizeFloat(YGNodeLayoutGetWidth(selfYg));
+  float h = sanitizeFloat(YGNodeLayoutGetHeight(selfYg));
+
+  std::lock_guard<std::mutex> lock(scrollMutex_);
+  if (slot < listPlacedTag_.size() && listPlacedTag_[slot] == tag) {
+    x = listPlacedXDp_[slot];
+    y = listPlacedYDp_[slot];
+  }
+  if (includeTransform) {
+    const bool hasAnim = slot < animTransformTag_.size() && animTransformTag_[slot] == tag;
+    const auto &p = props_[slot];
+    const float tx = hasAnim ? animTxDp_[slot] : p.txDp;
+    const float ty = hasAnim ? animTyDp_[slot] : p.tyDp;
+    const float sx = hasAnim ? animSx_[slot] : p.sx;
+    const float sy = hasAnim ? animSy_[slot] : p.sy;
+    const float cx = x + w * 0.5f;
+    const float cy = y + h * 0.5f;
+    w *= std::abs(sx);
+    h *= std::abs(sy);
+    x = cx - w * 0.5f + tx;
+    y = cy - h * 0.5f + ty;
+  }
+
+  uint32_t cur = arena_.parentOf(slot);
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t ps = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(ps) == kModal) break;  // Modal children live in their own Dialog window coordinate space.
+    if (arena_.kindOf(ps) == kScroll && ps < scrollOffsetTag_.size() &&
+        scrollOffsetTag_[ps] == arena_.tagOf(ps)) {
+      x -= scrollOffsetX_[ps];
+      y -= scrollOffsetY_[ps];
+    }
+    if (includeTransform) {
+      const int32_t pTag = arena_.tagOf(ps);
+      const bool hasAnim = ps < animTransformTag_.size() && animTransformTag_[ps] == pTag;
+      const float pTx = hasAnim ? animTxDp_[ps] : props_[ps].txDp;
+      const float pTy = hasAnim ? animTyDp_[ps] : props_[ps].tyDp;
+      const float pSx = hasAnim ? animSx_[ps] : props_[ps].sx;
+      const float pSy = hasAnim ? animSy_[ps] : props_[ps].sy;
+      if (pSx != 1.f || pSy != 1.f) {
+        const float pw = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetWidth(ygNodes_[ps])) : 0.f;
+        const float ph = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetHeight(ygNodes_[ps])) : 0.f;
+        const float pcx = pw * 0.5f;
+        const float pcy = ph * 0.5f;
+        const float absSx = std::abs(pSx);
+        const float absSy = std::abs(pSy);
+        x = pcx + (x - pcx) * pSx - (pSx < 0.f ? w * absSx : 0.f);
+        y = pcy + (y - pcy) * pSy - (pSy < 0.f ? h * absSy : 0.f);
+        w *= absSx;
+        h *= absSy;
+      }
+      x += pTx;
+      y += pTy;
+    }
+    if (ygNodes_[ps] != nullptr) {
+      const int32_t pTag = arena_.tagOf(ps);
+      if (ps < listPlacedTag_.size() && listPlacedTag_[ps] == pTag) {
+        x += listPlacedXDp_[ps];
+        y += listPlacedYDp_[ps];
+      } else {
+        x += sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[ps]));
+        y += sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[ps]));
+      }
+    }
+    cur = arena_.parentOf(ps);
+    ++hops;
+  }
+
+  outRect = LayoutRect{x, y, w, h};
+  return true;
+}
+
+uint64_t DirectEngineCore::stateDigest64() const noexcept {
+  uint64_t h = 0xcbf29ce484222325ULL;
+  h = fnv1aMix(h, arena_.liveCount());
+  h = fnv1aMix(h, arena_.allocatedCount());
+  h = fnv1aMix(h, arena_.pendingReclaimCount());
+  h = fnv1aMix(h, yogaAllocatedCount_);
+  for (uint32_t s = 0; s < arena_.capacity(); ++s) {
+    const uint16_t slot = static_cast<uint16_t>(s);
+    const SlotState st = arena_.stateOf(slot);
+    if (st == SlotState::Free) continue;
+    h = fnv1aMix(h, (static_cast<uint64_t>(slot) << 32) | arena_.genOf(slot));
+    h = fnv1aMix(h, (static_cast<uint64_t>(st) << 16) | static_cast<uint32_t>(arena_.kindOf(slot)));
+    h = fnv1aMix(h, arena_.parentOf(slot));
+    const auto &lm = aux_[slot].committedLayout;
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.xPxBits)) << 32) | static_cast<uint32_t>(lm.yPxBits));
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.wPxBits)) << 32) | static_cast<uint32_t>(lm.hPxBits));
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padLPxBits)) << 32) | static_cast<uint32_t>(lm.padTPxBits));
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padRPxBits)) << 32) | static_cast<uint32_t>(lm.padBPxBits));
+    h = fnv1aMix(h, (static_cast<uint64_t>(lm.displayNone) << 1) | static_cast<uint64_t>(lm.rtl));
+  }
+  return h;
+}
+
+void DirectEngineCore::assertInvariants() const {
+  arena_.assertInvariants();
+  edgePool_.assertInvariants();
+  decorPool_.assertInvariants();
+  a11yPool_.assertInvariants();
+  textPool_.assertInvariants();
+  navPool_.assertInvariants();
+  overridePool_.assertInvariants();
+  scrollPool_.assertInvariants();
+  inputPool_.assertInvariants();
+  switchPool_.assertInvariants();
+  spinnerPool_.assertInvariants();
+  imagePool_.assertInvariants();
+  modalPool_.assertInvariants();
+  listPool_.assertInvariants();
+  swipePool_.assertInvariants();
+  blurPool_.assertInvariants();
+
+  uint32_t expectedYoga = 0;
+  uint32_t cEdge = 0, cDecor = 0, cA11y = 0, cText = 0, cNav = 0, cOv = 0;
+  uint32_t cScroll = 0, cInput = 0, cSw = 0, cSpin = 0, cImg = 0, cMod = 0, cList = 0, cSwipe = 0, cBlur = 0;
+  for (uint32_t s = 0; s < arena_.capacity(); ++s) {
+    const uint16_t slot = static_cast<uint16_t>(s);
+    const SlotState st = arena_.stateOf(slot);
+    const auto &p = props_[slot];
+    const auto &a = aux_[slot];
+    if (st == SlotState::Allocated || st == SlotState::Live) {
+      assert(ygNodes_[slot] != nullptr);
+      ++expectedYoga;
+      if (arena_.kindOf(slot) == kModal) {
+        assert(modalRootYg_[slot] != nullptr);
+        ++expectedYoga;
+      } else {
+        assert(modalRootYg_[slot] == nullptr);
+      }
+      if (p.edgeSlab != kNoSlab) { assert(edgePool_.isAlive(p.edgeSlab)); ++cEdge; }
+      if (p.decorSlab != kNoSlab) { assert(decorPool_.isAlive(p.decorSlab)); ++cDecor; }
+      if (p.a11ySlab != kNoSlab) { assert(a11yPool_.isAlive(p.a11ySlab)); ++cA11y; }
+      if (a.textSlab != kNoSlab) { assert(textPool_.isAlive(a.textSlab)); ++cText; }
+      if (a.navSlab != kNoSlab) { assert(navPool_.isAlive(a.navSlab)); ++cNav; }
+      if (a.overrideSlab != kNoSlab) { assert(overridePool_.isAlive(a.overrideSlab)); ++cOv; }
+      if (p.kindSlab != kNoSlab) {
+        switch (arena_.kindOf(slot)) {
+          case kScroll: assert(scrollPool_.isAlive(p.kindSlab)); ++cScroll; break;
+          case kInput: assert(inputPool_.isAlive(p.kindSlab)); ++cInput; break;
+          case kSwitch: assert(switchPool_.isAlive(p.kindSlab)); ++cSw; break;
+          case kProgress: assert(spinnerPool_.isAlive(p.kindSlab)); ++cSpin; break;
+          case kImage: assert(imagePool_.isAlive(p.kindSlab)); ++cImg; break;
+          case kModal: assert(modalPool_.isAlive(p.kindSlab)); ++cMod; break;
+          case kList: assert(listPool_.isAlive(p.kindSlab)); ++cList; break;
+          case kSwipeRow: assert(swipePool_.isAlive(p.kindSlab)); ++cSwipe; break;
+          case kBlur: assert(blurPool_.isAlive(p.kindSlab)); ++cBlur; break;
+          default: assert(false && "Live non-kind slot holds kindSlab"); break;
+        }
+      }
+    } else {
+      assert(ygNodes_[slot] == nullptr);
+      assert(modalRootYg_[slot] == nullptr);
+      assert(p.kindSlab == kNoSlab);
+      assert(p.edgeSlab == kNoSlab);
+      assert(p.decorSlab == kNoSlab);
+      assert(p.a11ySlab == kNoSlab);
+      assert(a.textSlab == kNoSlab);
+      assert(a.navSlab == kNoSlab);
+      assert(a.overrideSlab == kNoSlab);
+    }
+  }
+  assert(expectedYoga == yogaAllocatedCount_);
+  assert(cEdge == edgePool_.liveCount());
+  assert(cDecor == decorPool_.liveCount());
+  assert(cA11y == a11yPool_.liveCount());
+  assert(cText == textPool_.liveCount());
+  assert(cNav == navPool_.liveCount());
+  assert(cOv == overridePool_.liveCount());
+  assert(cScroll == scrollPool_.liveCount());
+  assert(cInput == inputPool_.liveCount());
+  assert(cSw == switchPool_.liveCount());
+  assert(cSpin == spinnerPool_.liveCount());
+  assert(cImg == imagePool_.liveCount());
+  assert(cMod == modalPool_.liveCount());
+  assert(cList == listPool_.liveCount());
+  assert(cSwipe == swipePool_.liveCount());
+  assert(cBlur == blurPool_.liveCount());
+  (void)expectedYoga;
+  (void)cEdge; (void)cDecor; (void)cA11y; (void)cText; (void)cNav; (void)cOv;
+  (void)cScroll; (void)cInput; (void)cSw; (void)cSpin; (void)cImg; (void)cMod;
+  (void)cList; (void)cSwipe; (void)cBlur;
+}
+
+}  // namespace expo::sveltecore

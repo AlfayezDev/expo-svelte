@@ -10,10 +10,14 @@
 #include "WireConstants.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace expo::sveltecore {
@@ -267,6 +271,457 @@ class DeterministicHostMeasurer final : public HostMeasurer {
         -1,
     };
   }
+};
+
+// Shared platform-neutral 2-way set-associative / LRU text measurement cache (`256 x 2 = 512` slots).
+// Keyed on text, font, typographic attributes, BiDi/RTL, constraints, density, fontScale, and
+// platform Dynamic Type / categoryToken so Android (`AndroidHostMeasurer`) and iOS (`IosHostMeasurer`)
+// share ONE thread-safe zero-alloc-on-hit cache instead of duplicating FNV-1a tables.
+struct TextMeasureKey {
+  std::string_view text;
+  std::string_view fontFamily;
+  uint32_t sizeBits = 0u;
+  uint32_t letterBits = 0u;
+  uint32_t lineBits = 0u;
+  uint32_t widthBits = 0u;
+  uint32_t heightBits = 0u;
+  uint32_t minFontSizeBits = 0u;
+  uint32_t densityBits = 0u;
+  uint32_t fontScaleBits = 0u;
+  int32_t widthMode = 0;
+  int32_t heightMode = 0;
+  int32_t fontWeight = 0;
+  int32_t flags = 0;
+  int32_t transform = 0;
+  int32_t color = 0;
+  int32_t bgColor = 0;
+  int32_t fontVariant = 0;
+  int32_t alignment = 0;
+  int32_t maxLines = 0;
+  int32_t ellipsize = 0;
+  int32_t breakStrategy = 0;
+  int32_t hyphenation = 0;
+  int32_t textAlignVertical = 0;
+  int32_t categoryToken = 0;
+  bool italic = false;
+  bool rtl = false;
+  bool includeFontPadding = true;
+  bool adjustsFontSizeToFit = false;
+};
+
+namespace detail_text_cache {
+inline uint32_t floatBits(float v) noexcept {
+  if (std::isnan(v)) return 0x7FC00000u;
+  if (v == 0.f) return 0u;
+  uint32_t b = 0u;
+  std::memcpy(&b, &v, sizeof(float));
+  return b;
+}
+
+inline uint64_t fnvMix(uint64_t h, uint64_t v) noexcept {
+  h ^= v;
+  return h * 1099511628211ULL;
+}
+
+inline uint64_t hashKey(const TextMeasureKey &k, uint32_t dstMutant) noexcept {
+  uint64_t h = 14695981039346656037ULL;
+  for (unsigned char c : k.text) h = fnvMix(h, c);
+  h = fnvMix(h, 0xFFu);
+  for (unsigned char c : k.fontFamily) h = fnvMix(h, c);
+  h = fnvMix(h, k.sizeBits);
+  h = fnvMix(h, k.letterBits);
+  h = fnvMix(h, k.lineBits);
+  h = fnvMix(h, k.widthBits);
+  h = fnvMix(h, k.heightBits);
+  h = fnvMix(h, k.minFontSizeBits);
+  h = fnvMix(h, k.densityBits);
+  h = fnvMix(h, static_cast<uint32_t>(k.widthMode));
+  h = fnvMix(h, static_cast<uint32_t>(k.heightMode));
+  h = fnvMix(h, static_cast<uint32_t>(k.fontWeight));
+  h = fnvMix(h, static_cast<uint32_t>(k.flags));
+  h = fnvMix(h, static_cast<uint32_t>(k.transform));
+  h = fnvMix(h, static_cast<uint32_t>(k.color));
+  h = fnvMix(h, static_cast<uint32_t>(k.bgColor));
+  h = fnvMix(h, static_cast<uint32_t>(k.fontVariant));
+  h = fnvMix(h, static_cast<uint32_t>(k.alignment));
+  h = fnvMix(h, static_cast<uint32_t>(k.maxLines));
+  h = fnvMix(h, static_cast<uint32_t>(k.ellipsize));
+  h = fnvMix(h, static_cast<uint32_t>(k.breakStrategy));
+  h = fnvMix(h, static_cast<uint32_t>(k.hyphenation));
+  h = fnvMix(h, static_cast<uint32_t>(k.textAlignVertical));
+  h = fnvMix(h, k.italic ? 1u : 0u);
+  h = fnvMix(h, k.includeFontPadding ? 1u : 0u);
+  h = fnvMix(h, k.adjustsFontSizeToFit ? 1u : 0u);
+  // Mutant M29: omits `fontScale`, `rtl`, and `categoryToken` from cache key!
+  if (dstMutant != 29u) {
+    h = fnvMix(h, k.fontScaleBits);
+    h = fnvMix(h, k.rtl ? 1u : 0u);
+    h = fnvMix(h, static_cast<uint32_t>(k.categoryToken));
+  }
+  return h;
+}
+}  // namespace detail_text_cache
+
+inline TextMeasureKey makeSingleTextMeasureKey(
+    const ParagraphSpec &spec,
+    const TextFragmentSpec &frag,
+    float scaledSize,
+    float scaledLetter,
+    float scaledLine,
+    float widthVal,
+    MeasureMode widthMode,
+    float heightVal,
+    MeasureMode heightMode,
+    float density,
+    float fontScale,
+    bool effectiveRtl,
+    int32_t categoryToken,
+    bool includeColors) noexcept {
+  TextMeasureKey k{};
+  k.text = frag.text;
+  k.fontFamily = frag.fontFamily;
+  k.sizeBits = detail_text_cache::floatBits(scaledSize);
+  k.letterBits = detail_text_cache::floatBits(scaledLetter);
+  k.lineBits = detail_text_cache::floatBits(scaledLine);
+  k.widthBits = detail_text_cache::floatBits(widthVal);
+  k.heightBits = detail_text_cache::floatBits(heightVal);
+  k.minFontSizeBits = detail_text_cache::floatBits(spec.minimumFontSizePx);
+  k.densityBits = detail_text_cache::floatBits(density);
+  k.fontScaleBits = detail_text_cache::floatBits(fontScale);
+  k.widthMode = static_cast<int32_t>(widthMode);
+  k.heightMode = static_cast<int32_t>(heightMode);
+  k.fontWeight = frag.fontWeight;
+  k.flags = frag.flags;
+  k.transform = frag.transform;
+  k.color = includeColors ? frag.color : 0;
+  k.bgColor = includeColors ? frag.backgroundColor : 0;
+  k.fontVariant = includeColors ? frag.fontVariant : 0;
+  k.alignment = spec.alignment;
+  k.maxLines = spec.maxLines;
+  k.ellipsize = spec.ellipsize;
+  k.breakStrategy = spec.breakStrategy;
+  k.hyphenation = spec.hyphenation;
+  k.textAlignVertical = spec.textAlignVertical;
+  k.categoryToken = categoryToken;
+  k.italic = frag.italic;
+  k.rtl = effectiveRtl;
+  k.includeFontPadding = spec.includeFontPadding;
+  k.adjustsFontSizeToFit = spec.adjustsFontSizeToFit;
+  return k;
+}
+
+template <typename PreparedT = int32_t>
+class TextMeasureCache {
+ public:
+  static constexpr size_t kSets = 256u;
+  static constexpr size_t kWays = 2u;
+  static constexpr size_t kCapacity = kSets * kWays;
+  static_assert((kSets & (kSets - 1u)) == 0u, "kSets must be power of two");
+
+  void setDstMutant(uint32_t mutant) noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    dstMutant_ = mutant;
+  }
+
+  void invalidateAll() noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    invalidateAllLocked();
+  }
+
+  bool lookup(
+      const TextMeasureKey &key,
+      float &outW,
+      float &outH,
+      PreparedT *outPrepared = nullptr) noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    maybeInvalidateEnvLocked(key);
+    const uint64_t h = detail_text_cache::hashKey(key, dstMutant_);
+    const size_t setIdx = static_cast<size_t>(h & (kSets - 1u));
+    const size_t base = setIdx * kWays;
+    for (size_t w = 0u; w < kWays; ++w) {
+      const Entry &e = entries_[base + w];
+      if (!e.valid || e.hash != h) continue;
+      if (!matchesKey(e, key, dstMutant_)) continue;
+      lruWay_[setIdx] = static_cast<uint8_t>(1u - w);
+      ++hits_;
+      outW = e.outW;
+      outH = e.outH;
+      if (outPrepared != nullptr) *outPrepared = e.prepared;
+      return true;
+    }
+    ++misses_;
+    return false;
+  }
+
+  void insert(
+      const TextMeasureKey &key,
+      float outW,
+      float outH,
+      PreparedT prepared = PreparedT{}) {
+    std::lock_guard<std::mutex> lock(mu_);
+    maybeInvalidateEnvLocked(key);
+    const uint64_t h = detail_text_cache::hashKey(key, dstMutant_);
+    const size_t setIdx = static_cast<size_t>(h & (kSets - 1u));
+    const size_t base = setIdx * kWays;
+    size_t victim = lruWay_[setIdx] & 1u;
+    for (size_t w = 0u; w < kWays; ++w) {
+      if (!entries_[base + w].valid) {
+        victim = w;
+        break;
+      }
+      if (entries_[base + w].hash == h && matchesKey(entries_[base + w], key, dstMutant_)) {
+        victim = w;
+        break;
+      }
+    }
+    Entry &e = entries_[base + victim];
+    e.valid = true;
+    e.hash = h;
+    e.sizeBits = key.sizeBits;
+    e.letterBits = key.letterBits;
+    e.lineBits = key.lineBits;
+    e.widthBits = key.widthBits;
+    e.heightBits = key.heightBits;
+    e.minFontSizeBits = key.minFontSizeBits;
+    e.densityBits = key.densityBits;
+    e.fontScaleBits = key.fontScaleBits;
+    e.widthMode = key.widthMode;
+    e.heightMode = key.heightMode;
+    e.fontWeight = key.fontWeight;
+    e.flags = key.flags;
+    e.transform = key.transform;
+    e.color = key.color;
+    e.bgColor = key.bgColor;
+    e.fontVariant = key.fontVariant;
+    e.alignment = key.alignment;
+    e.maxLines = key.maxLines;
+    e.ellipsize = key.ellipsize;
+    e.breakStrategy = key.breakStrategy;
+    e.hyphenation = key.hyphenation;
+    e.textAlignVertical = key.textAlignVertical;
+    e.categoryToken = key.categoryToken;
+    e.italic = key.italic;
+    e.rtl = key.rtl;
+    e.includeFontPadding = key.includeFontPadding;
+    e.adjustsFontSizeToFit = key.adjustsFontSizeToFit;
+    e.text.assign(key.text.data(), key.text.size());
+    e.fontFamily.assign(key.fontFamily.data(), key.fontFamily.size());
+    e.outW = outW;
+    e.outH = outH;
+    e.prepared = std::move(prepared);
+    lruWay_[setIdx] = static_cast<uint8_t>(1u - victim);
+  }
+
+  uint64_t hits() const noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    return hits_;
+  }
+  uint64_t misses() const noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    return misses_;
+  }
+
+ private:
+  struct Entry {
+    bool valid = false;
+    uint64_t hash = 0u;
+    uint32_t sizeBits = 0u;
+    uint32_t letterBits = 0u;
+    uint32_t lineBits = 0u;
+    uint32_t widthBits = 0u;
+    uint32_t heightBits = 0u;
+    uint32_t minFontSizeBits = 0u;
+    uint32_t densityBits = 0u;
+    uint32_t fontScaleBits = 0u;
+    int32_t widthMode = 0;
+    int32_t heightMode = 0;
+    int32_t fontWeight = 0;
+    int32_t flags = 0;
+    int32_t transform = 0;
+    int32_t color = 0;
+    int32_t bgColor = 0;
+    int32_t fontVariant = 0;
+    int32_t alignment = 0;
+    int32_t maxLines = 0;
+    int32_t ellipsize = 0;
+    int32_t breakStrategy = 0;
+    int32_t hyphenation = 0;
+    int32_t textAlignVertical = 0;
+    int32_t categoryToken = 0;
+    bool italic = false;
+    bool rtl = false;
+    bool includeFontPadding = true;
+    bool adjustsFontSizeToFit = false;
+    std::string text;
+    std::string fontFamily;
+    float outW = 0.f;
+    float outH = 0.f;
+    PreparedT prepared{};
+  };
+
+  static bool matchesKey(const Entry &e, const TextMeasureKey &k, uint32_t dstMutant) noexcept {
+    if (e.sizeBits != k.sizeBits || e.letterBits != k.letterBits || e.lineBits != k.lineBits ||
+        e.widthBits != k.widthBits || e.heightBits != k.heightBits ||
+        e.minFontSizeBits != k.minFontSizeBits || e.densityBits != k.densityBits ||
+        e.widthMode != k.widthMode || e.heightMode != k.heightMode ||
+        e.fontWeight != k.fontWeight || e.flags != k.flags || e.transform != k.transform ||
+        e.color != k.color || e.bgColor != k.bgColor || e.fontVariant != k.fontVariant ||
+        e.alignment != k.alignment || e.maxLines != k.maxLines || e.ellipsize != k.ellipsize ||
+        e.breakStrategy != k.breakStrategy || e.hyphenation != k.hyphenation ||
+        e.textAlignVertical != k.textAlignVertical || e.italic != k.italic ||
+        e.includeFontPadding != k.includeFontPadding ||
+        e.adjustsFontSizeToFit != k.adjustsFontSizeToFit) {
+      return false;
+    }
+    if (dstMutant != 29u) {
+      if (e.fontScaleBits != k.fontScaleBits || e.rtl != k.rtl || e.categoryToken != k.categoryToken) {
+        return false;
+      }
+    }
+    return e.text == k.text && e.fontFamily == k.fontFamily;
+  }
+
+  void maybeInvalidateEnvLocked(const TextMeasureKey &key) noexcept {
+    if (dstMutant_ == 29u) return;
+    if (!envInit_) {
+      envInit_ = true;
+      envDensityBits_ = key.densityBits;
+      envFontScaleBits_ = key.fontScaleBits;
+      envCategoryToken_ = key.categoryToken;
+      return;
+    }
+    if (envDensityBits_ != key.densityBits || envFontScaleBits_ != key.fontScaleBits ||
+        envCategoryToken_ != key.categoryToken) {
+      invalidateAllLocked();
+      envDensityBits_ = key.densityBits;
+      envFontScaleBits_ = key.fontScaleBits;
+      envCategoryToken_ = key.categoryToken;
+    }
+  }
+
+  void invalidateAllLocked() noexcept {
+    for (auto &e : entries_) {
+      e.valid = false;
+      e.prepared = PreparedT{};
+    }
+    lruWay_.fill(0u);
+  }
+
+  mutable std::mutex mu_;
+  std::array<Entry, kCapacity> entries_{};
+  std::array<uint8_t, kSets> lruWay_{};
+  bool envInit_ = false;
+  uint32_t envDensityBits_ = 0u;
+  uint32_t envFontScaleBits_ = 0u;
+  int32_t envCategoryToken_ = 0;
+  uint32_t dstMutant_ = 0u;
+  uint64_t hits_ = 0u;
+  uint64_t misses_ = 0u;
+};
+
+// Bounded lookahead descriptor for off-main-thread pre-measurement of upcoming `ListAnchorCore` rows.
+struct TextLookaheadItem {
+  const ParagraphSpec *spec = nullptr;
+  float widthDp = 0.f;
+  MeasureMode widthMode = MeasureMode::AtMost;
+  float heightDp = 0.f;
+  MeasureMode heightMode = MeasureMode::Undefined;
+  float density = 1.f;
+  float fontScale = 1.f;
+  bool rtl = false;
+};
+
+// Thread-safe caching decorator over any `HostMeasurer` supporting concurrent lookahead pre-measurement.
+class CachedHostMeasurer final : public HostMeasurer {
+ public:
+  static constexpr size_t kMaxLookaheadItems = 64u;
+
+  explicit CachedHostMeasurer(HostMeasurer &inner) noexcept : inner_(inner) {}
+
+  void setCategoryToken(int32_t token) noexcept { categoryToken_ = token; }
+  void setDstMutant(uint32_t mutant) noexcept {
+    dstMutant_ = mutant;
+    cache_.setDstMutant(mutant);
+  }
+  const TextMeasureCache<int32_t> &cache() const noexcept { return cache_; }
+  void invalidateCache() noexcept { cache_.invalidateAll(); }
+
+  // Pre-measures up to `kMaxLookaheadItems` upcoming rows on a worker thread to warm `cache_`.
+  uint32_t premeasureLookahead(const TextLookaheadItem *items, size_t count) {
+    if (!items || count == 0u) return 0u;
+    const size_t n = std::min(count, kMaxLookaheadItems);
+    uint32_t warmed = 0u;
+    for (size_t i = 0u; i < n; ++i) {
+      const auto &it = items[i];
+      if (!it.spec || it.spec->fragments.empty()) continue;
+      (void)measureText(*it.spec, it.widthDp, it.widthMode, it.heightDp, it.heightMode, it.density, it.fontScale, it.rtl);
+      ++warmed;
+    }
+    return warmed;
+  }
+
+  MeasureResult measureText(
+      const ParagraphSpec &spec,
+      float widthDp,
+      MeasureMode widthMode,
+      float heightDp,
+      MeasureMode heightMode,
+      float density,
+      float fontScale,
+      bool rtl) override {
+    if (spec.fragments.size() == 1u) {
+      const auto &f = spec.fragments[0];
+      const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
+      const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
+      const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
+      // Under Mutant M29, ignore fontScale when computing scaled font size for cache lookup to prove key completeness.
+      const float mult = dstMutant_ == 29u
+          ? 1.0f
+          : DeterministicHostMeasurer::effectiveFontScale(safeFontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+      const TextMeasureKey key = makeSingleTextMeasureKey(
+          spec, f, f.fontSizeDp * mult, f.letterSpacingDp * mult, f.lineHeightDp * mult,
+          widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl, categoryToken_, false);
+      float w = 0.f;
+      float h = 0.f;
+      if (cache_.lookup(key, w, h)) {
+        return {w, h, -1};
+      }
+      const MeasureResult mr = inner_.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl);
+      cache_.insert(key, mr.widthDp, mr.heightDp, -1);
+      return mr;
+    }
+    return inner_.measureText(spec, widthDp, widthMode, heightDp, heightMode, density, fontScale, rtl);
+  }
+
+  MeasureResult measureInput(
+      const InputMeasureSpec &spec,
+      float widthDp,
+      MeasureMode widthMode,
+      float heightDp,
+      MeasureMode heightMode,
+      float density,
+      float fontScale) override {
+    return inner_.measureInput(spec, widthDp, widthMode, heightDp, heightMode, density, fontScale);
+  }
+
+  MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float density) override {
+    return inner_.measureIntrinsicView(kind, styleCode, density);
+  }
+
+  MeasureResult measureForeign(
+      int32_t slotTag,
+      float widthDp,
+      MeasureMode widthMode,
+      float heightDp,
+      MeasureMode heightMode) override {
+    return inner_.measureForeign(slotTag, widthDp, widthMode, heightDp, heightMode);
+  }
+
+ private:
+  HostMeasurer &inner_;
+  TextMeasureCache<int32_t> cache_{};
+  int32_t categoryToken_ = 0;
+  uint32_t dstMutant_ = 0u;
 };
 
 }  // namespace expo::sveltecore

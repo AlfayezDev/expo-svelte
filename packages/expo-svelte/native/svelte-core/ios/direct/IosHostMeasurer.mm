@@ -78,17 +78,6 @@ namespace {
 constexpr float kUnboundedPt = 1000000.0f;
 constexpr int kMaxFitIterations = 8;
 
-inline uint64_t fnvMix(uint64_t h, uint64_t v) noexcept {
-  h ^= v;
-  return h * 1099511628211ULL;
-}
-
-inline uint32_t fbits(float v) noexcept {
-  uint32_t b = 0u;
-  std::memcpy(&b, &v, sizeof(float));
-  return b;
-}
-
 inline float ceilPt(float valPt, float scale) noexcept {
   if (!std::isfinite(valPt) || valPt <= 0.f) return 0.f;
   const float safeScale = (std::isfinite(scale) && scale > 0.f) ? scale : 1.f;
@@ -513,66 +502,6 @@ void layoutWithCoreText(
   out.heightPt = finalH;
 }
 
-uint64_t hashSingleKey(
-    const std::string &text,
-    const std::string &fam,
-    float sizePt,
-    int32_t weight,
-    bool italic,
-    float letterPt,
-    float linePt,
-    int32_t flags,
-    int32_t transform,
-    int32_t color,
-    int32_t bgColor,
-    int32_t fontVariant,
-    int32_t align,
-    int32_t maxLines,
-    int32_t ellipsize,
-    bool includeFontPadding,
-    bool fit,
-    float minFontSizePt,
-    int32_t vAlign,
-    bool rtl,
-    float widthPt,
-    int32_t widthMode,
-    float heightPt,
-    int32_t heightMode,
-    float scale,
-    float fontScale,
-    int32_t categoryToken) noexcept {
-  uint64_t h = 14695981039346656037ULL;
-  for (unsigned char c : text) h = fnvMix(h, c);
-  h = fnvMix(h, 0xffu);
-  for (unsigned char c : fam) h = fnvMix(h, c);
-  h = fnvMix(h, fbits(sizePt));
-  h = fnvMix(h, static_cast<uint32_t>(weight));
-  h = fnvMix(h, italic ? 1u : 0u);
-  h = fnvMix(h, fbits(letterPt));
-  h = fnvMix(h, fbits(linePt));
-  h = fnvMix(h, static_cast<uint32_t>(flags));
-  h = fnvMix(h, static_cast<uint32_t>(transform));
-  h = fnvMix(h, static_cast<uint32_t>(color));
-  h = fnvMix(h, static_cast<uint32_t>(bgColor));
-  h = fnvMix(h, static_cast<uint32_t>(fontVariant));
-  h = fnvMix(h, static_cast<uint32_t>(align));
-  h = fnvMix(h, static_cast<uint32_t>(maxLines));
-  h = fnvMix(h, static_cast<uint32_t>(ellipsize));
-  h = fnvMix(h, includeFontPadding ? 1u : 0u);
-  h = fnvMix(h, fit ? 1u : 0u);
-  h = fnvMix(h, fbits(minFontSizePt));
-  h = fnvMix(h, static_cast<uint32_t>(vAlign));
-  h = fnvMix(h, rtl ? 1u : 0u);
-  h = fnvMix(h, fbits(widthPt));
-  h = fnvMix(h, static_cast<uint32_t>(widthMode));
-  h = fnvMix(h, fbits(heightPt));
-  h = fnvMix(h, static_cast<uint32_t>(heightMode));
-  h = fnvMix(h, fbits(scale));
-  h = fnvMix(h, fbits(fontScale));
-  h = fnvMix(h, static_cast<uint32_t>(categoryToken));
-  return h;
-}
-
 }  // namespace
 
 void IosHostMeasurer::beginBatch() noexcept {
@@ -635,7 +564,7 @@ MeasureResult IosHostMeasurer::measureText(
   const int32_t catToken = activeCategoryToken_.load(std::memory_order_acquire);
 
   @autoreleasepool {
-    // Fast 256-slot cache for single-fragment text (eliminates duplicate Yoga flex double-measurement).
+    // Shared 512-entry 2-way LRU C++20 `TextMeasureCache` for single-fragment text.
     const bool cacheable = (spec.fragments.size() == 1u) &&
         !spec.adjustsFontSizeToFit &&
         spec.fragments[0].targetTag == 0 &&
@@ -645,11 +574,7 @@ MeasureResult IosHostMeasurer::measureText(
         spec.fragments[0].shadowDyDp == 0.f &&
         !std::isfinite(spec.fragments[0].opacity);
 
-    uint64_t cacheHash = 0;
-    float singleSizePt = 0.f;
-    float singleLetterPt = 0.f;
-    float singleLinePt = 0.f;
-
+    TextMeasureKey cacheKey{};
     if (cacheable) {
       const auto &f = spec.fragments[0];
       if (f.text.empty()) {
@@ -658,45 +583,16 @@ MeasureResult IosHostMeasurer::measureText(
       }
       const float mult = DeterministicHostMeasurer::effectiveFontScale(
           safeFontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
-      singleSizePt = f.fontSizeDp * mult;
-      singleLetterPt = f.letterSpacingDp * mult;
-      singleLinePt = f.lineHeightDp * mult;
-
-      cacheHash = hashSingleKey(
-          f.text, f.fontFamily, singleSizePt, f.fontWeight, f.italic, singleLetterPt, singleLinePt,
-          f.flags, f.transform, f.color, f.backgroundColor, f.fontVariant,
-          spec.alignment, spec.maxLines, spec.ellipsize, spec.includeFontPadding,
-          spec.adjustsFontSizeToFit, spec.minimumFontSizePx, spec.textAlignVertical,
-          effectiveRtl, widthDp, static_cast<int32_t>(widthMode), heightDp, static_cast<int32_t>(heightMode),
-          safeScale, safeFontScale, catToken);
-
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      if (cachedScale_ != safeScale || cachedFontScale_ != safeFontScale || cachedCategoryToken_ != catToken) {
-        for (auto &entry : singleCache_) {
-          entry.valid = false;
-          entry.prepared = nil;
-        }
-        cachedScale_ = safeScale;
-        cachedFontScale_ = safeFontScale;
-        cachedCategoryToken_ = catToken;
-      }
-
-      const auto &slot = singleCache_[cacheHash & (kSingleCacheSize - 1u)];
-      if (slot.valid && slot.hash == cacheHash &&
-          slot.widthMode == static_cast<int32_t>(widthMode) &&
-          slot.heightMode == static_cast<int32_t>(heightMode) &&
-          slot.widthPt == widthDp && slot.heightPt == heightDp &&
-          slot.sizePt == singleSizePt && slot.fontWeight == f.fontWeight &&
-          slot.italic == f.italic && slot.rtl == effectiveRtl &&
-          slot.maxLines == spec.maxLines && slot.align == spec.alignment &&
-          slot.ellipsize == spec.ellipsize && slot.includeFontPadding == spec.includeFontPadding &&
-          slot.flags == f.flags && slot.transform == f.transform &&
-          slot.color == f.color && slot.bgColor == f.backgroundColor &&
-          slot.fontVariant == f.fontVariant &&
-          slot.letterPtBits == fbits(singleLetterPt) && slot.linePtBits == fbits(singleLinePt) &&
-          slot.text == f.text && slot.fontFamily == f.fontFamily) {
-        const int32_t handle = pushPrepared(slot.prepared);
-        return {slot.outW, slot.outH, handle};
+      cacheKey = makeSingleTextMeasureKey(
+          spec, f, f.fontSizeDp * mult, f.letterSpacingDp * mult, f.lineHeightDp * mult,
+          widthDp, widthMode, heightDp, heightMode,
+          safeScale, safeFontScale, effectiveRtl, catToken, /*includeColors=*/true);
+      float cachedW = 0.f;
+      float cachedH = 0.f;
+      SveltePreparedText *cachedPrepared = nil;
+      if (singleCache_.lookup(cacheKey, cachedW, cachedH, &cachedPrepared)) {
+        const int32_t handle = pushPrepared(cachedPrepared);
+        return {cachedW, cachedH, handle};
       }
     }
 
@@ -780,35 +676,7 @@ MeasureResult IosHostMeasurer::measureText(
                  fragmentIsLinks:built.isLinks];
 
     if (cacheable) {
-      const auto &f = spec.fragments[0];
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      auto &slot = singleCache_[cacheHash & (kSingleCacheSize - 1u)];
-      slot.valid = true;
-      slot.hash = cacheHash;
-      slot.widthMode = static_cast<int32_t>(widthMode);
-      slot.heightMode = static_cast<int32_t>(heightMode);
-      slot.widthPt = widthDp;
-      slot.heightPt = heightDp;
-      slot.sizePt = singleSizePt;
-      slot.fontWeight = f.fontWeight;
-      slot.italic = f.italic;
-      slot.rtl = effectiveRtl;
-      slot.maxLines = spec.maxLines;
-      slot.align = spec.alignment;
-      slot.ellipsize = spec.ellipsize;
-      slot.includeFontPadding = spec.includeFontPadding;
-      slot.flags = f.flags;
-      slot.transform = f.transform;
-      slot.color = f.color;
-      slot.bgColor = f.backgroundColor;
-      slot.fontVariant = f.fontVariant;
-      slot.letterPtBits = fbits(singleLetterPt);
-      slot.linePtBits = fbits(singleLinePt);
-      slot.text = f.text;
-      slot.fontFamily = f.fontFamily;
-      slot.outW = outcome.widthPt;
-      slot.outH = outcome.heightPt;
-      slot.prepared = prepared;
+      singleCache_.insert(cacheKey, outcome.widthPt, outcome.heightPt, prepared);
     }
 
     const int32_t handle = pushPrepared(prepared);

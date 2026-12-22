@@ -2669,6 +2669,116 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
               sizeof(NodeProps));
 }
 
+void testTextMeasureCacheAndLookaheadM29() {
+  struct CountingMeasurer final : HostMeasurer {
+    DeterministicHostMeasurer base{};
+    std::atomic<uint64_t> calls{0u};
+    MeasureResult measureText(
+        const ParagraphSpec &spec,
+        float widthDp,
+        MeasureMode widthMode,
+        float heightDp,
+        MeasureMode heightMode,
+        float density,
+        float fontScale,
+        bool rtl) override {
+      calls.fetch_add(1u, std::memory_order_relaxed);
+      MeasureResult r = base.measureText(spec, widthDp, widthMode, heightDp, heightMode, density, fontScale, rtl);
+      // Differentiate RTL measurement width slightly to prove BiDi/RTL cache key sensitivity.
+      if (rtl) r.widthDp += 2.f;
+      return r;
+    }
+    MeasureResult measureInput(
+        const InputMeasureSpec &spec, float w, MeasureMode wm, float h, MeasureMode hm, float d, float fs) override {
+      return base.measureInput(spec, w, wm, h, hm, d, fs);
+    }
+    MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float d) override {
+      return base.measureIntrinsicView(kind, styleCode, d);
+    }
+    MeasureResult measureForeign(int32_t tag, float w, MeasureMode wm, float h, MeasureMode hm) override {
+      return base.measureForeign(tag, w, wm, h, hm);
+    }
+  };
+
+  auto makeRow = [](const std::string &txt) {
+    ParagraphSpec p{};
+    TextFragmentSpec f{};
+    f.text = txt;
+    f.fontSizeDp = 15.f;
+    p.fragments.push_back(std::move(f));
+    return p;
+  };
+
+  // 1. Clean 2-way LRU hit + Dynamic Type / RTL / categoryToken invalidation + concurrent lookahead warming.
+  CountingMeasurer inner;
+  CachedHostMeasurer cached(inner);
+
+  ParagraphSpec arabic = makeRow("مرحبا بالعالم في قائمة رسائل سريعة");
+  const MeasureResult r1 = cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+  const MeasureResult r2 = cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+  assert(inner.calls.load() == 1u);
+  assert(cached.cache().hits() == 1u);
+  assert(r1.widthDp == r2.widthDp && r1.heightDp == r2.heightDp);
+
+  // Flipping RTL must miss cleanly and return RTL metrics.
+  const MeasureResult rRtl = cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, true);
+  assert(inner.calls.load() == 2u);
+  assert(rRtl.widthDp > r1.widthDp);
+
+  // Flipping fontScale (Dynamic Type 1.0 -> 1.5) must miss cleanly and grow height/width.
+  const MeasureResult rScaled = cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.5f, false);
+  assert(inner.calls.load() == 3u);
+  assert(rScaled.heightDp > r1.heightDp);
+
+  // Flipping iOS Dynamic Type contentSizeCategoryToken invalidates prior entries cleanly.
+  cached.setCategoryToken(7);
+  (void)cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.5f, false);
+  assert(inner.calls.load() == 4u);
+
+  // 2. Concurrent off-main-thread lookahead pre-measurement of 32 upcoming list rows (race-free under ASan+UBSan).
+  std::vector<ParagraphSpec> lookaheadSpecs;
+  lookaheadSpecs.reserve(32u);
+  for (int i = 0; i < 32; ++i) {
+    lookaheadSpecs.push_back(makeRow("Upcoming chat message row #" + std::to_string(i) + " payload"));
+  }
+  std::vector<TextLookaheadItem> lookaheadItems(32u);
+  for (size_t i = 0u; i < 32u; ++i) {
+    lookaheadItems[i] = {&lookaheadSpecs[i], 300.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false};
+  }
+  cached.invalidateCache();
+  inner.calls.store(0u);
+  // Warm in a dedicated background thread while main thread concurrently measures visible items.
+  std::thread worker([&]() {
+    const uint32_t warmed = cached.premeasureLookahead(lookaheadItems.data(), lookaheadItems.size());
+    assert(warmed == 32u);
+  });
+  for (int i = 0; i < 16; ++i) {
+    ParagraphSpec vis = makeRow("Visible row #" + std::to_string(i));
+    (void)cached.measureText(vis, 300.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+  }
+  worker.join();
+  const uint64_t callsAfterLookahead = inner.calls.load();
+  const uint64_t hitsBeforeMain = cached.cache().hits();
+  // Now main pass measures all 32 pre-warmed rows: MUST be 32/32 cache hits (0 new inner calls!).
+  for (size_t i = 0u; i < 32u; ++i) {
+    (void)cached.measureText(lookaheadSpecs[i], 300.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+  }
+  assert(inner.calls.load() == callsAfterLookahead);
+  assert(cached.cache().hits() == hitsBeforeMain + 32u);
+
+  // 3. Anti-theatre Mutant M29: omitting fontScale / rtl / categoryToken from cache key serves stale size!
+  CountingMeasurer m29Inner;
+  CachedHostMeasurer m29(m29Inner);
+  m29.setDstMutant(29u);
+  const MeasureResult m29Base = m29.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+  const MeasureResult m29Stale = m29.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.6f, true);
+  // Mutant M29 erroneously hit the cache (0 extra inner calls) and returned stale LTR/1.0x metrics!
+  assert(m29Inner.calls.load() == 1u);
+  assert(m29Stale.widthDp == m29Base.widthDp && m29Stale.heightDp == m29Base.heightDp);
+
+  std::printf("PASS  direct:phase5-text-cache-lookahead-m29 (512-slot 2-way LRU + 32/32 off-main lookahead hits + DynamicType/RTL invalidation + Mutant M29 caught)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2693,6 +2803,7 @@ int main(int argc, char **argv) {
   testFableAuditCoreInvariants();
   testPhase0ZeroAllocHarnessAndMutant19();
   testPhase1UnifiedLifetimesAndMutants20to22();
+  testTextMeasureCacheAndLookaheadM29();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

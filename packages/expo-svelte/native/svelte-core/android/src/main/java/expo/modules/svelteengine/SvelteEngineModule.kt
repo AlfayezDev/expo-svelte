@@ -125,11 +125,6 @@ class SvelteEngineModule : Module() {
         ?: throw IllegalStateException("SvelteEngine.enableGestures: the main thread did not answer within 5 s")
     }
 
-    // A commit attached many animated nodes at once: the engine puts the main thread and the RenderThread on the big cores for the
-    // message Worklets takes to register them and the frames that draw them (`MountingManager.animatedBatch`). No effect on when or
-    // how any animation starts.
-    Function("animatedBatch") { mountingManager?.animatedBatch() }
-
     // The commits JavaScript makes next belong together (a layout read needs one, the first frames of an animation are the next): the engine applies them in one message, so no
     // frame shows the first alone (`MountingManager.holdMounts`, SPEC.md "Transaction order"). Released by `releaseMounts`, or by itself after 100 ms.
     Function("holdMounts") { mountingManager?.holdMounts() }

@@ -26,13 +26,16 @@
     alignToEnd = false,
     maintainVisibleContentPosition,
     recycle = false,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- API compat: native `<native-list>` always clamps edges
     preventBlankFrames: _preventBlankFrames,
     itemType,
     onEndReached,
     onEndReachedThreshold = 0.5,
     onViewableItemsChanged,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- API compat
     viewabilityConfig: _viewabilityConfig,
     horizontal = false,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- API compat: native list emits throttled range events
     scrollEventThrottle: _scrollEventThrottle = 16,
     contentContainerStyle,
     onContentSizeChange,
@@ -87,8 +90,6 @@
     onLayout?: (event: LayoutChangeEvent) => void;
     ref?: (instance: NativeScrollView | null) => void;
   } = $props();
-  // Retained in prop signature for API compatibility; native `<native-list>` handles clamping & range events internally.
-  void [_preventBlankFrames, _viewabilityConfig, _scrollEventThrottle];
 
   const resolveNativeListProps = createNativeProps();
 

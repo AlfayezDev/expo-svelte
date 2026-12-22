@@ -268,20 +268,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     (root.parent as? ViewGroup)?.removeView(root)
   }
 
-  /**
-   * JavaScript attached many animated nodes in one commit (`commitAnimations`; SPEC "The first interval of the animation scenarios"):
-   * Worklets takes a message of tens of milliseconds on the main thread to register them, and the RenderThread draws their first frames
-   * a moment later, both on whatever core the phone left them on. Any thread; the boost itself starts on the main thread.
-   */
-  fun animatedBatch() {
-    if (!lab.animatedBoost) return
-    // Not for a surface nobody sees (the app in the background, the activity gone): the boost holds two threads on the big cores for nothing.
-    handler.post { if (root.isAttachedToWindow && root.windowVisibility == View.VISIBLE) boost.begin() }
-  }
-
   /** Frame-0 big-core boost triggered ahead of a forward navigation or touch-down screen push. Any thread. */
   fun boostNow() {
     if (!lab.animatedBoost) return
+    // Not for a surface nobody sees (the app in the background, the activity gone): the boost holds two threads on the big cores for nothing.
     handler.post { if (root.isAttachedToWindow && root.windowVisibility == View.VISIBLE) boost.begin() }
   }
 

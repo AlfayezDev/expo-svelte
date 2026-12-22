@@ -329,7 +329,7 @@ private fun text(main: String, name: String): String {
  * stops using it fails here instead of passing every check above. A refactor that keeps the behaviour may have to change them.
  */
 private fun tripwires(main: String, coreDir: String) {
-  val encoder = text(coreDir, "DirectEngineCore.cpp")
+  val encoder = text(coreDir, "CoreInternal.h")
   val props = text(main, "Props.kt")
   val engineText = text(main, "EngineText.kt")
   val root = text(main, "EngineRoot.kt")

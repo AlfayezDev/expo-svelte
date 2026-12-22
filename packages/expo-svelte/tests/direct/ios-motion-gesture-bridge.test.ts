@@ -267,8 +267,9 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
 
     // 11. Dynamic Type fontScale changes mark kText stateDirty & prepare text even for fixed-size/hidden nodes.
     const coreCpp = readFileSync(resolve(pkgRoot, "native/svelte-core/core/DirectEngineCore.cpp"), "utf8");
+    const corePropsCpp = readFileSync(resolve(pkgRoot, "native/svelte-core/core/CoreProps.cpp"), "utf8");
     expect(coreCpp).toContain("if (fontScaleChanged)");
-    expect(coreCpp).toContain("void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot)");
+    expect(corePropsCpp).toContain("void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot)");
 
     // 12. DirectListView reconciles layout before emitting onScroll and re-emits listRange when contentExtent grows.
     expect(scrollList).toContain("let extentChanged = abs(summary.contentExtent - lastContentExtent) >= 0.5");
