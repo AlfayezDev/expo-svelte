@@ -28,6 +28,8 @@ object MotionGraphCoreJni {
   const val PROP_LEFT = 17
   const val PROP_POINTER_EVENTS = 18
   const val PROP_TEXT_COLOR = 19
+  const val PROP_CANVAS_SCRUB_X = 20
+  const val PROP_CANVAS_PROGRESS = 21
 
   @JvmStatic external fun create(): Long
   @JvmStatic external fun destroy(handle: Long)

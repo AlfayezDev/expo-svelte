@@ -248,7 +248,10 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       self.gestureHost.clear()
       for idx in 0..<self.directViews.count {
         if let v = self.directViews[idx] {
-          v.directWillUnmount()
+          if let pluginHost = v as? DirectPluginHostView {
+      pluginHost.onDestroy()
+    }
+    v.directWillUnmount()
           v.removeFromSuperview()
           self.directViews[idx] = nil
           self.directTags[idx] = 0
@@ -410,8 +413,12 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         let tag = ops[i]
         let visRaw = ops[i + 1]
         i += 2
+        let vis = DirectVisibility(rawValue: visRaw) ?? .visible
         if let v = view(forTag: tag) {
-          v.directState.visibility = DirectVisibility(rawValue: visRaw) ?? .visible
+          v.directState.visibility = vis
+          if let pluginHost = v as? DirectPluginHostView {
+            pluginHost.notifyVisibility(vis)
+          }
         }
         motionHost.setTagVisibility(tag: tag, visibility: visRaw)
 
@@ -490,6 +497,8 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     case .list: return DirectListView(tag: tag)
     case .swipeRow: return DirectSwipeRowView(tag: tag)
     case .blur: return DirectBlurView(tag: tag)
+    case .directPlugin: return DirectPluginHostView(tag: tag, kind: .directPlugin)
+    case .canvas: return DirectCanvasView(tag: tag, kind: .canvas)
     }
   }
 
@@ -586,6 +595,19 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     case .blur:
       if props.views.blurSeen, let blur = view as? DirectBlurView {
         blur.applyBlurProps(from: props)
+      }
+    case .directPlugin:
+      if props.views.pluginSeen, let host = view as? DirectPluginHostView {
+        host.applyPluginProps(
+          typeId: props.views.pluginType,
+          ints: props.views.pluginInts,
+          floats: props.views.pluginFloats,
+          strings: props.views.pluginStrings
+        )
+      }
+    case .canvas:
+      if props.views.canvasSeen, let canvas = view as? DirectCanvasView {
+        canvas.applyCommands(ops: props.views.canvasOps, floats: props.views.canvasFloats)
       }
     case .modal:
       if props.views.modalSeen, let modal = view as? DirectModalView {
@@ -765,6 +787,9 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       return
     }
 
+    if let pluginHost = v as? DirectPluginHostView {
+      pluginHost.onDestroy()
+    }
     v.directWillUnmount()
     v.removeFromSuperview()
     tryPoolView(v)

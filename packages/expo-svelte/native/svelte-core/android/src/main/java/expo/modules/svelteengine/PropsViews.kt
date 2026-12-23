@@ -1,5 +1,9 @@
 package expo.modules.svelteengine
 
+private val EMPTY_INTS = IntArray(0)
+private val EMPTY_FLOATS = FloatArray(0)
+private val EMPTY_STRINGS = emptyArray<String>()
+
 /** Decoded records of the view kinds 5..9 (SPEC-views.md). Reset together with the owning [PropSet]. */
 class ViewProps {
   // TextInput 40..51
@@ -126,6 +130,18 @@ class ViewProps {
   var blurIntensity = 50f
   var blurTint: String? = null
 
+  // DirectPlugin 92
+  var pluginSeen = false
+  var pluginType: String? = null
+  var pluginInts: IntArray = EMPTY_INTS
+  var pluginFloats: FloatArray = EMPTY_FLOATS
+  var pluginStrings: Array<String> = EMPTY_STRINGS
+
+  // Canvas 93
+  var canvasSeen = false
+  var canvasOps: IntArray = EMPTY_INTS
+  var canvasFloats: FloatArray = EMPTY_FLOATS
+
   // Modal 100
   var animationType = 0
   var transparent = false
@@ -166,6 +182,8 @@ class ViewProps {
     swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
     swipeReduceMotion = false; swipeResetKey = null; swipeRole = 0
     blurIntensity = 50f; blurTint = null
+    pluginSeen = false; pluginType = null; pluginInts = EMPTY_INTS; pluginFloats = EMPTY_FLOATS; pluginStrings = EMPTY_STRINGS
+    canvasSeen = false; canvasOps = EMPTY_INTS; canvasFloats = EMPTY_FLOATS
     animationType = 0; transparent = false; statusBarTranslucent = false
     navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
   }
@@ -280,6 +298,29 @@ object PropsViews {
         v.blurIntensity = f(ops, i)
         v.blurTint = if (ops[i + 1] >= 0) strings[ops[i + 1]] else null
         i += 2
+      }
+      92 -> {
+        v.pluginSeen = true
+        val typeIdx = ops[i++]
+        v.pluginType = if (typeIdx >= 0) strings[typeIdx] else null
+        val ic = ops[i++]
+        v.pluginInts = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS
+        i += ic
+        val fc = ops[i++]
+        v.pluginFloats = if (fc > 0) FloatArray(fc) { k -> f(ops, i + k) } else EMPTY_FLOATS
+        i += fc
+        val sc = ops[i++]
+        v.pluginStrings = if (sc > 0) Array(sc) { k -> strings[ops[i + k]] } else EMPTY_STRINGS
+        i += sc
+      }
+      93 -> {
+        v.canvasSeen = true
+        val ic = ops[i++]
+        v.canvasOps = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS
+        i += ic
+        val fc = ops[i++]
+        v.canvasFloats = if (fc > 0) FloatArray(fc) { k -> f(ops, i + k) } else EMPTY_FLOATS
+        i += fc
       }
       100 -> {
         v.animationType = ops[i]; v.transparent = ops[i + 1] == 1; v.statusBarTranslucent = ops[i + 2] == 1

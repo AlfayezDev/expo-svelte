@@ -26,6 +26,8 @@ public enum DirectKind: Int32 {
   case list = 20
   case swipeRow = 21
   case blur = 22
+  case directPlugin = 23
+  case canvas = 24
 }
 
 public enum DirectMountOp: Int32 {

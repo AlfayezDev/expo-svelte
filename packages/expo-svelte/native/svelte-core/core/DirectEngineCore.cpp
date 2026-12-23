@@ -171,6 +171,22 @@ BlurState &DirectEngineCore::ensureBlurState(uint16_t slot) {
   return blurPool_.at(idx);
 }
 
+PluginState &DirectEngineCore::ensurePluginState(uint16_t slot) {
+  assert(arena_.kindOf(slot) == kDirectPlugin);
+  auto &idx = props_[slot].kindSlab;
+  if (idx == kNoSlab) idx = pluginPool_.alloc();
+  assert(idx != kNoSlab);
+  return pluginPool_.at(idx);
+}
+
+CanvasState &DirectEngineCore::ensureCanvasState(uint16_t slot) {
+  assert(arena_.kindOf(slot) == kCanvas);
+  auto &idx = props_[slot].kindSlab;
+  if (idx == kNoSlab) idx = canvasPool_.alloc();
+  assert(idx != kNoSlab);
+  return canvasPool_.at(idx);
+}
+
 DirectEngineCore::OverrideBucket &DirectEngineCore::ensureOverrideBucket(uint16_t slot) {
   auto &idx = aux_[slot].overrideSlab;
   if (idx == kNoSlab) idx = overridePool_.alloc();
@@ -196,6 +212,8 @@ void DirectEngineCore::releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept {
       case kList: listPool_.release(p.kindSlab, skipResetM20); break;
       case kSwipeRow: swipePool_.release(p.kindSlab); break;
       case kBlur: blurPool_.release(p.kindSlab); break;
+      case kDirectPlugin: pluginPool_.release(p.kindSlab); break;
+      case kCanvas: canvasPool_.release(p.kindSlab); break;
       default:
         assert(false && "Unexpected kindSlab on non-kind slot");
         p.kindSlab = kNoSlab;
@@ -737,6 +755,8 @@ void DirectEngineCore::resetAll() noexcept {
   listPool_.resetAll();
   swipePool_.resetAll();
   blurPool_.resetAll();
+  pluginPool_.resetAll();
+  canvasPool_.resetAll();
   if (motionCore_ != nullptr) motionCore_->clear();
   if (gestureCore_ != nullptr) gestureCore_->clear();
   resetTelemetry();

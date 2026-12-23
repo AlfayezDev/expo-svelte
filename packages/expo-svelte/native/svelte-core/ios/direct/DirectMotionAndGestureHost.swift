@@ -280,6 +280,14 @@ public final class DirectMotionHost: NSObject {
         } else if let iv = view as? DirectInputView {
           iv.setMotionTextColor(w.colorArgb)
         }
+      case 20: // canvasScrubX
+        if let cv = view as? DirectCanvasView {
+          cv.setMotionScrubX(w.floatValue)
+        }
+      case 21: // canvasProgress
+        if let cv = view as? DirectCanvasView {
+          cv.setMotionProgress(w.floatValue)
+        }
       default:
         break
       }
@@ -337,6 +345,9 @@ public final class DirectMotionHost: NSObject {
       } else if let iv = view as? DirectInputView {
         iv.setMotionTextColor(nil)
       }
+    }
+    if let cv = view as? DirectCanvasView {
+      cv.resetMotionOverrides()
     }
     CATransaction.commit()
   }

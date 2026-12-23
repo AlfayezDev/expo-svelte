@@ -230,6 +230,18 @@ public final class DirectViewKindProps {
   public var blurIntensity: Float = 50
   public var blurTint: String? = nil
 
+  // DirectPlugin 92
+  public var pluginSeen = false
+  public var pluginType: String? = nil
+  public var pluginInts: [Int32] = []
+  public var pluginFloats: [Float] = []
+  public var pluginStrings: [String] = []
+
+  // Canvas 93
+  public var canvasSeen = false
+  public var canvasOps: [Int32] = []
+  public var canvasFloats: [Float] = []
+
   // Modal 100
   public var modalSeen = false
   public var animationType: Int32 = 0
@@ -271,6 +283,9 @@ public final class DirectViewKindProps {
     swipeReduceMotion = false; swipeResetKey = nil; hasSwipeRole = false; swipeRole = 0
 
     blurSeen = false; blurIntensity = 50; blurTint = nil
+    pluginSeen = false; pluginType = nil; pluginInts.removeAll(keepingCapacity: true)
+    pluginFloats.removeAll(keepingCapacity: true); pluginStrings.removeAll(keepingCapacity: true)
+    canvasSeen = false; canvasOps.removeAll(keepingCapacity: true); canvasFloats.removeAll(keepingCapacity: true)
     modalSeen = false; animationType = 0; transparent = false
     statusBarTranslucent = false; navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
   }
@@ -757,6 +772,38 @@ public final class DirectPropSet {
     case 91:
       guard i + 2 <= n else { return n }
       views.blurSeen = true; views.blurIntensity = f(i); views.blurTint = str(i + 1); i += 2
+    case 92:
+      guard i + 2 <= n else { return n }
+      views.pluginSeen = true
+      views.pluginType = str(i); i += 1
+      let ic = Int(ops[i]); i += 1
+      guard ic >= 0, i + ic < n else { return n }
+      views.pluginInts.removeAll(keepingCapacity: true)
+      for k in 0..<ic { views.pluginInts.append(ops[i + k]) }
+      i += ic
+      let fc = Int(ops[i]); i += 1
+      guard fc >= 0, i + fc < n else { return n }
+      views.pluginFloats.removeAll(keepingCapacity: true)
+      for k in 0..<fc { views.pluginFloats.append(f(i + k)) }
+      i += fc
+      let sc = Int(ops[i]); i += 1
+      guard sc >= 0, i + sc <= n else { return n }
+      views.pluginStrings.removeAll(keepingCapacity: true)
+      for k in 0..<sc { views.pluginStrings.append(str(i + k) ?? "") }
+      i += sc
+    case 93:
+      guard i + 1 <= n else { return n }
+      views.canvasSeen = true
+      let ic = Int(ops[i]); i += 1
+      guard ic >= 0, i + ic < n else { return n }
+      views.canvasOps.removeAll(keepingCapacity: true)
+      for k in 0..<ic { views.canvasOps.append(ops[i + k]) }
+      i += ic
+      let fc = Int(ops[i]); i += 1
+      guard fc >= 0, i + fc <= n else { return n }
+      views.canvasFloats.removeAll(keepingCapacity: true)
+      for k in 0..<fc { views.canvasFloats.append(f(i + k)) }
+      i += fc
     case 100:
       guard i + 6 <= n else { return n }
       views.modalSeen = true

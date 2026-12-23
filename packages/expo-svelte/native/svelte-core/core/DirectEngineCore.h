@@ -100,6 +100,8 @@ enum StylePropId : int32_t {
   kPropSwipeConfig = 89,          // mode, enabled, leftW, rightW, arm, hyst, pullDir, linEnd, maxPull, pullArm, pullDisarm, reduceMotion, resetKeyStrIdx
   kPropSwipeRole = 90,            // role (0=content, 1=leftTray, 2=rightTray, 3=pullBadge)
   kPropBlurConfig = 91,           // intensityFloat (0..100), tintStrIdx
+  kPropPluginProps = 92,          // typeStrIdx, intCount, int32[], floatCount, floatBits[], strCount, strIdx[]
+  kPropCanvasCommands = 93,       // intCount, opInt32[], floatCount, floatBits[]
   kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
 
   // Yoga layout props (1000..1050)
@@ -465,6 +467,36 @@ struct BlurState {
   }
 };
 
+constexpr uint32_t kMaxPluginInts = 64u;
+constexpr uint32_t kMaxPluginFloats = 64u;
+constexpr uint32_t kMaxPluginStrings = 32u;
+constexpr uint32_t kMaxCanvasInts = 4096u;
+constexpr uint32_t kMaxCanvasFloats = 8192u;
+
+struct PluginState {
+  std::string pluginType;
+  std::vector<int32_t> ints;
+  std::vector<float> floats;
+  std::vector<std::string> strings;
+
+  void resetForReuse() noexcept {
+    pluginType.clear();
+    ints.clear();
+    floats.clear();
+    strings.clear();
+  }
+};
+
+struct CanvasState {
+  std::vector<int32_t> ops;
+  std::vector<float> floats;
+
+  void resetForReuse() noexcept {
+    ops.clear();
+    floats.clear();
+  }
+};
+
 struct EdgePropsAux {
   std::optional<float> radiusTL, radiusTR, radiusBR, radiusBL;
   std::optional<float> radiusTS, radiusTE, radiusBS, radiusBE;
@@ -651,7 +683,8 @@ class DirectEngineCore {
   uint32_t liveKindSlabCount() const noexcept {
     return scrollPool_.liveCount() + inputPool_.liveCount() + switchPool_.liveCount() +
            spinnerPool_.liveCount() + imagePool_.liveCount() + modalPool_.liveCount() +
-           listPool_.liveCount() + swipePool_.liveCount() + blurPool_.liveCount();
+           listPool_.liveCount() + swipePool_.liveCount() + blurPool_.liveCount() +
+           pluginPool_.liveCount() + canvasPool_.liveCount();
   }
   uint32_t liveAuxSlabCount() const noexcept {
     return edgePool_.liveCount() + decorPool_.liveCount() + a11yPool_.liveCount() +
@@ -833,6 +866,8 @@ class DirectEngineCore {
   ListState &ensureListState(uint16_t slot);
   SwipeState &ensureSwipeState(uint16_t slot);
   BlurState &ensureBlurState(uint16_t slot);
+  PluginState &ensurePluginState(uint16_t slot);
+  CanvasState &ensureCanvasState(uint16_t slot);
   OverrideBucket &ensureOverrideBucket(uint16_t slot);
   void releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept;
   void cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept;
@@ -924,6 +959,8 @@ class DirectEngineCore {
   SlabPool<ListState> listPool_;
   SlabPool<SwipeState> swipePool_;
   SlabPool<BlurState> blurPool_;
+  SlabPool<PluginState> pluginPool_;
+  SlabPool<CanvasState> canvasPool_;
   struct PendingDelete {
     int32_t surfaceId = 0;
     uint16_t slot = 0;

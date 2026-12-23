@@ -468,6 +468,12 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
           textCol = colorArgb
           mask = mask or DirectReanimatedState.MASK_TEXT_COLOR
         }
+        MotionGraphCoreJni.PROP_CANVAS_SCRUB_X -> {
+          (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionScrubX(fVal)
+        }
+        MotionGraphCoreJni.PROP_CANVAS_PROGRESS -> {
+          (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionProgress(fVal)
+        }
       }
     }
 
@@ -529,6 +535,7 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
 
   private fun restoreViewOverrides(tag: Int) {
     val view = viewFor(tag) ?: return
+    (view as? expo.modules.svelteengine.views.EngineCanvas)?.resetMotionOverrides()
     val node = (view as? EngineNode)?.node ?: return
     val rs = node.reanimated ?: return
     node.reanimated = null

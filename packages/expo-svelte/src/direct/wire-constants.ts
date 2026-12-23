@@ -28,6 +28,8 @@ export const Kind = {
   List: 20,
   SwipeRow: 21,
   Blur: 22,
+  DirectPlugin: 23,
+  Canvas: 24,
 } as const;
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 
@@ -130,6 +132,8 @@ export const StylePropId = {
   SwipeConfig: 89,
   SwipeRole: 90,
   BlurConfig: 91,
+  PluginProps: 92,
+  CanvasCommands: 93,
   ModalProps: 100,
 
   // Yoga layout

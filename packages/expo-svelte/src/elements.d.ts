@@ -279,6 +279,21 @@ declare module "svelte/elements" {
     "native-spinner": NativeElementAttributes<ActivityIndicatorProps>;
     "native-modal": NativeElementAttributes<ModalProps>;
     "native-blur": NativeElementAttributes<ViewProps & { intensity?: number; tint?: string }>;
+    "native-plugin": NativeElementAttributes<ViewProps & {
+      pluginType?: string;
+      pluginProps?: {
+        readonly pluginType: string;
+        readonly ints?: readonly number[];
+        readonly floats?: readonly number[];
+        readonly strings?: readonly string[];
+      };
+    }>;
+    "native-canvas": NativeElementAttributes<ViewProps & {
+      canvasCommands?: {
+        readonly ops: readonly number[];
+        readonly floats: readonly number[];
+      };
+    }>;
     "native-safe-area": NativeElementAttributes<ViewProps>;
     "native-keyboard": NativeElementAttributes<KeyboardAvoidingViewProps>;
     "native-screen": NativeScreenProps;

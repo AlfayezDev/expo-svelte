@@ -199,6 +199,32 @@ bool skipPropRecords(const OutBatch &batch, size_t &i, int32_t nProps, std::stri
         }
         break;
       }
+      case 92: {
+        if (!need(2) || !checkStr(ops[i])) return false;
+        ++i;
+        const int32_t ic = ops[i++];
+        if (ic < 0 || !need(static_cast<size_t>(ic) + 1u)) return false;
+        i += static_cast<size_t>(ic);
+        const int32_t fc = ops[i++];
+        if (fc < 0 || !need(static_cast<size_t>(fc) + 1u)) return false;
+        i += static_cast<size_t>(fc);
+        const int32_t sc = ops[i++];
+        if (sc < 0 || !need(static_cast<size_t>(sc))) return false;
+        for (int32_t k = 0; k < sc; ++k) {
+          if (!checkStr(ops[i++])) return false;
+        }
+        break;
+      }
+      case 93: {
+        if (!need(1)) return false;
+        const int32_t ic = ops[i++];
+        if (ic < 0 || !need(static_cast<size_t>(ic) + 1u)) return false;
+        i += static_cast<size_t>(ic);
+        const int32_t fc = ops[i++];
+        if (fc < 0 || !need(static_cast<size_t>(fc))) return false;
+        i += static_cast<size_t>(fc);
+        break;
+      }
       case 122: {
         if (!need(1)) return false;
         const int32_t dCount = ops[i++];
@@ -3450,6 +3476,67 @@ void testScalePerfBenchmarksV3() {
   std::printf("PASS  direct:v3-scale-perf-benchmarks (4 adversarial benchmarks + zero-alloc telemetry verified)\n");
 }
 
+void testPhaseDDirectPluginAndCanvas() {
+  DirectEngineCore core;
+  assert(core.createSurface(20, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(20, kView);
+  auto plugin = core.createNode(20, kDirectPlugin);
+  auto canvas = core.createNode(20, kCanvas);
+  assert(root.status == CoreStatus::Ok && plugin.status == CoreStatus::Ok && canvas.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(20, root.handle.tag) == CoreStatus::Ok);
+  const int32_t kids[2] = {plugin.handle.tag, canvas.handle.tag};
+  assert(core.setChildren(root.handle.tag, kids, 2) == CoreStatus::Ok);
+
+  const std::string strs[3] = {"map-direct", "Riyadh", "dark"};
+  const int32_t initCmds[] = {
+      kCmdSetProp, plugin.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+      kCmdSetProp, plugin.handle.tag, kStyleHeight, kUnitPoint, fbits(180.f),
+      kCmdSetProp, plugin.handle.tag, kPropPluginProps,
+          0,                   // typeStrIdx = "map-direct"
+          2, 42, 7,            // ints = [42, 7]
+          2, fbits(24.7136f), fbits(46.6753f),  // floats = [lat, lng]
+          2, 1, 2,             // strings = ["Riyadh", "dark"]
+      kCmdSetProp, canvas.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+      kCmdSetProp, canvas.handle.tag, kStyleHeight, kUnitPoint, fbits(200.f),
+      kCmdSetProp, canvas.handle.tag, kPropCanvasCommands,
+          6, 1, 2, 3, 8, static_cast<int32_t>(0xFF10B981u), 1,  // BEGIN_PATH, MOVE_TO, LINE_TO, STROKE(color, round)
+          5, fbits(0.f), fbits(150.f), fbits(360.f), fbits(40.f), fbits(2.5f),
+  };
+  assert(core.execCommands(initCmds, static_cast<uint32_t>(sizeof(initCmds) / sizeof(int32_t)), strs, 3) == CoreStatus::Ok);
+  assert(core.liveKindSlabCount() == 2u);
+
+  OutBatch batch;
+  assert(core.commit(20, 1, batch) == CoreStatus::Ok);
+  std::string err;
+  assert(verifyBatchWireAndTopology(batch, err));
+
+  // Verify updating canvas commands runs strictly on the O(dirty) fast path (`roots == 0`, `visited == 1`)!
+  const int32_t updateCanvasCmds[] = {
+      kCmdSetProp, canvas.handle.tag, kPropCanvasCommands,
+          4, 9, static_cast<int32_t>(0xFF22C55Eu), 0, 1,
+          5, fbits(10.f), fbits(10.f), fbits(100.f), fbits(50.f), fbits(8.f),
+  };
+  assert(core.execCommands(updateCanvasCmds, static_cast<uint32_t>(sizeof(updateCanvasCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(20, 2, batch) == CoreStatus::Ok);
+  assert(verifyBatchWireAndTopology(batch, err));
+  assert(core.lastCommitTelemetry().layoutRootsRun == 0u);
+  assert(core.lastCommitTelemetry().visitedSlots == 1u);
+
+  // Verify unset + clean teardown releases both kind slabs with 0 leaks.
+  const int32_t unsetCmds[] = {
+      kCmdUnsetProp, plugin.handle.tag, kPropPluginProps,
+      kCmdUnsetProp, canvas.handle.tag, kPropCanvasCommands,
+  };
+  assert(core.execCommands(unsetCmds, static_cast<uint32_t>(sizeof(unsetCmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
+  assert(core.commit(20, 3, batch) == CoreStatus::Ok);
+  assert(verifyBatchWireAndTopology(batch, err));
+
+  assert(core.destroySurface(20) == CoreStatus::Ok);
+  assert(core.liveKindSlabCount() == 0u);
+  assert(core.yogaAllocatedCount() == 0u);
+  std::printf("PASS  direct:phase-d-plugin-and-canvas (kDirectPlugin + kCanvas flat binary SPI + O(dirty) update + 0 slab leaks)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -3478,6 +3565,7 @@ int main(int argc, char **argv) {
   testTextMeasureCacheAndLookaheadM29();
   testSiblingBugUnsetAndDensityInvariants();
   testScalePerfBenchmarksV3();
+  testPhaseDDirectPluginAndCanvas();
   testChaosSwarm();
   testAntiTheatreMutants();
   return 0;

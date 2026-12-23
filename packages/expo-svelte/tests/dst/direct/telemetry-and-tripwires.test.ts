@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CANVAS_OP_BEGIN_PATH,
+  CANVAS_OP_FILL_LINEAR_GRADIENT,
+  CANVAS_OP_SCRUB_SERIES,
+  CANVAS_OP_STROKE,
   checkActivePerfTripwires,
+  createCanvasCommands,
   createLazyMotionPress,
   createMotionValue,
   dispatchMotionFinishEvent,
@@ -14,8 +19,11 @@ import {
   MOTION_CMD_UNBIND_TEXT_FORMAT,
   MOTION_MAX_BINDINGS,
   MOTION_MAX_NODES,
+  MOTION_PROP_CODES,
+  motionBind,
   motionBindText,
   motionSetTagVisibility,
+  packPluginProps,
   resetEngineTelemetry,
   resetMotionJsStateForTest,
   VisibilityState,
@@ -240,6 +248,69 @@ describe("Direct Engine v3 Telemetry & Perf Tripwires", () => {
       expect(motionSetTagVisibility(0x40020004, VisibilityState.Occluded)).toBe(true);
       flushMotion();
       expect(batches[batches.length - 1]!.ints).toEqual([MOTION_CMD_SET_TAG_VISIBILITY, 0x40020004, VisibilityState.Occluded]);
+    } finally {
+      resetMotionJsStateForTest();
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+    }
+  });
+
+  test("Phase D: createCanvasCommands, packPluginProps, and UI-thread canvasScrubX/canvasProgress bindings pack cleanly", () => {
+    const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+    const batches: Array<{ ints: number[]; floats: number[] }> = [];
+    resetMotionJsStateForTest();
+    try {
+      const cmds = createCanvasCommands()
+        .beginPath()
+        .moveTo(0, 140)
+        .lineTo(180, 70)
+        .lineTo(360, 20)
+        .lineTo(360, 160)
+        .lineTo(0, 160)
+        .closePath()
+        .fillLinearGradient("#10b98166", "#10b98100", 0, 20, 0, 160)
+        .beginPath()
+        .moveTo(0, 140)
+        .lineTo(180, 70)
+        .lineTo(360, 20)
+        .stroke("#10b981", 2.5, true)
+        .scrubSeries(
+          [
+            [0, 140],
+            [180, 70],
+            [360, 20],
+          ],
+          { lineColor: "#94a3b8", dotColor: "#10b981", dotRadius: 5 },
+        )
+        .build();
+      expect(cmds.ops).toContain(CANVAS_OP_BEGIN_PATH);
+      expect(cmds.ops).toContain(CANVAS_OP_FILL_LINEAR_GRADIENT);
+      expect(cmds.ops).toContain(CANVAS_OP_STROKE);
+      expect(cmds.ops).toContain(CANVAS_OP_SCRUB_SERIES);
+      expect(cmds.floats.length).toBeGreaterThan(20);
+
+      const plugin = packPluginProps("chart-metal", { ints: [1, 2], floats: [3.5], strings: ["SAR"] });
+      expect(plugin).toEqual({ pluginType: "chart-metal", ints: [1, 2], floats: [3.5], strings: ["SAR"] });
+
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+        loadStyleAtomPool: () => 0,
+        submitBatch: () => ({ status: 0 }),
+        getBoundingClientRect: () => null,
+        motionBatch: (ints, floats) => {
+          batches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+          return true;
+        },
+      };
+      const scrub = createMotionValue(0.5);
+      const reveal = createMotionValue(1);
+      const h = motionBind(0x40020010, { canvasScrubX: scrub, canvasProgress: reveal });
+      flushMotion();
+      expect(h.native).toBe(true);
+      const lastInts = batches[batches.length - 1]!.ints;
+      expect(lastInts).toContain(MOTION_PROP_CODES.canvasScrubX);
+      expect(lastInts).toContain(MOTION_PROP_CODES.canvasProgress);
+      h.dispose();
+      scrub.dispose();
+      reveal.dispose();
     } finally {
       resetMotionJsStateForTest();
       (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;

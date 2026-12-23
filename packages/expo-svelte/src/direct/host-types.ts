@@ -192,6 +192,8 @@ export const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-list": Kind.List,
   "native-swipe-row": Kind.SwipeRow,
   "native-blur": Kind.Blur,
+  "native-plugin": Kind.DirectPlugin,
+  "native-canvas": Kind.Canvas,
 };
 
 export const EMPTY_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});

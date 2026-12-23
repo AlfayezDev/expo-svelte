@@ -86,6 +86,8 @@ export declare const MOTION_PROP_CODES: {
     readonly left: 17;
     readonly pointerEvents: 18;
     readonly textColor: 19;
+    readonly canvasScrubX: 20;
+    readonly canvasProgress: 21;
 };
 export type MotionPropName = keyof typeof MOTION_PROP_CODES;
 export type MotionColorPropName = "backgroundColor" | "borderColor" | "textColor";

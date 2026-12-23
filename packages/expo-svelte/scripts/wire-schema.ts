@@ -42,6 +42,8 @@ export const WIRE_KINDS: readonly WireEntry[] = [
   { name: "List", value: 20, cppName: "kList", ktName: "KIND_LIST", swiftName: "list" },
   { name: "SwipeRow", value: 21, cppName: "kSwipeRow", ktName: "KIND_SWIPE_ROW", swiftName: "swipeRow" },
   { name: "Blur", value: 22, cppName: "kBlur", ktName: "KIND_BLUR", swiftName: "blur" },
+  { name: "DirectPlugin", value: 23, cppName: "kDirectPlugin", ktName: "KIND_DIRECT_PLUGIN", swiftName: "directPlugin" },
+  { name: "Canvas", value: 24, cppName: "kCanvas", ktName: "KIND_CANVAS", swiftName: "canvas" },
 ];
 
 export const WIRE_MOUNT_OPS: readonly WireEntry[] = [
@@ -152,6 +154,8 @@ export const WIRE_STYLE_PROPS: readonly WireEntry[] = [
   { name: "SwipeConfig", value: 89, cppName: "kPropSwipeConfig" },
   { name: "SwipeRole", value: 90, cppName: "kPropSwipeRole" },
   { name: "BlurConfig", value: 91, cppName: "kPropBlurConfig" },
+  { name: "PluginProps", value: 92, cppName: "kPropPluginProps" },
+  { name: "CanvasCommands", value: 93, cppName: "kPropCanvasCommands" },
   { name: "ModalProps", value: 100, cppName: "kPropModalProps" },
   // Yoga layout
   { name: "Width", value: 1000, cppName: "kStyleWidth" },
@@ -232,6 +236,8 @@ export const WIRE_MOTION_PROPS: readonly WireEntry[] = [
   { name: "left", value: 17, cppName: "kPropLeft", ktName: "PROP_LEFT", swiftName: "left" },
   { name: "pointerEvents", value: 18, cppName: "kPropPointerEvents", ktName: "PROP_POINTER_EVENTS", swiftName: "pointerEvents" },
   { name: "textColor", value: 19, cppName: "kPropTextColor", ktName: "PROP_TEXT_COLOR", swiftName: "textColor" },
+  { name: "canvasScrubX", value: 20, cppName: "kPropCanvasScrubX", ktName: "PROP_CANVAS_SCRUB_X", swiftName: "canvasScrubX" },
+  { name: "canvasProgress", value: 21, cppName: "kPropCanvasProgress", ktName: "PROP_CANVAS_PROGRESS", swiftName: "canvasProgress" },
 ];
 
 export const WIRE_MOTION_CMDS: readonly WireEntry[] = [

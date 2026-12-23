@@ -1075,6 +1075,80 @@ CoreStatus DirectEngineCore::applySingleProp(
       }
       return CoreStatus::Ok;
     }
+    case kPropPluginProps: {
+      std::string pluginType;
+      int32_t intCount = 0;
+      if (!readStringIdx(ops, cursor, end, strings, stringCount, pluginType) ||
+          !readInt(ops, cursor, end, intCount) || intCount < 0 ||
+          static_cast<uint32_t>(intCount) > kMaxPluginInts)
+        return CoreStatus::TruncatedCommand;
+      if (cursor + static_cast<uint32_t>(intCount) > end) return CoreStatus::TruncatedCommand;
+      const uint32_t intStart = cursor;
+      cursor += static_cast<uint32_t>(intCount);
+      int32_t floatCount = 0;
+      if (!readInt(ops, cursor, end, floatCount) || floatCount < 0 ||
+          static_cast<uint32_t>(floatCount) > kMaxPluginFloats ||
+          cursor + static_cast<uint32_t>(floatCount) > end)
+        return CoreStatus::TruncatedCommand;
+      const uint32_t floatStart = cursor;
+      cursor += static_cast<uint32_t>(floatCount);
+      int32_t strCount = 0;
+      if (!readInt(ops, cursor, end, strCount) || strCount < 0 ||
+          static_cast<uint32_t>(strCount) > kMaxPluginStrings ||
+          cursor + static_cast<uint32_t>(strCount) > end)
+        return CoreStatus::TruncatedCommand;
+      if (kind == kDirectPlugin) {
+        auto &pl = ensurePluginState(slot);
+        pl.pluginType = std::move(pluginType);
+        pl.ints.resize(static_cast<size_t>(intCount));
+        for (int32_t k = 0; k < intCount; ++k) pl.ints[static_cast<size_t>(k)] = ops[intStart + static_cast<uint32_t>(k)];
+        pl.floats.resize(static_cast<size_t>(floatCount));
+        for (int32_t k = 0; k < floatCount; ++k) {
+          float fv = 0.f;
+          std::memcpy(&fv, &ops[floatStart + static_cast<uint32_t>(k)], sizeof(float));
+          pl.floats[static_cast<size_t>(k)] = sanitizeFloat(fv);
+        }
+        pl.strings.resize(static_cast<size_t>(strCount));
+        for (int32_t k = 0; k < strCount; ++k) {
+          if (!readStringIdx(ops, cursor, end, strings, stringCount, pl.strings[static_cast<size_t>(k)])) {
+            return CoreStatus::TruncatedCommand;
+          }
+        }
+        aux_[slot].propsDirty = true;
+      } else {
+        cursor += static_cast<uint32_t>(strCount);
+      }
+      return CoreStatus::Ok;
+    }
+    case kPropCanvasCommands: {
+      int32_t intCount = 0;
+      if (!readInt(ops, cursor, end, intCount) || intCount < 0 ||
+          static_cast<uint32_t>(intCount) > kMaxCanvasInts ||
+          cursor + static_cast<uint32_t>(intCount) > end)
+        return CoreStatus::TruncatedCommand;
+      const uint32_t intStart = cursor;
+      cursor += static_cast<uint32_t>(intCount);
+      int32_t floatCount = 0;
+      if (!readInt(ops, cursor, end, floatCount) || floatCount < 0 ||
+          static_cast<uint32_t>(floatCount) > kMaxCanvasFloats ||
+          cursor + static_cast<uint32_t>(floatCount) > end)
+        return CoreStatus::TruncatedCommand;
+      const uint32_t floatStart = cursor;
+      cursor += static_cast<uint32_t>(floatCount);
+      if (kind == kCanvas) {
+        auto &cv = ensureCanvasState(slot);
+        cv.ops.resize(static_cast<size_t>(intCount));
+        for (int32_t k = 0; k < intCount; ++k) cv.ops[static_cast<size_t>(k)] = ops[intStart + static_cast<uint32_t>(k)];
+        cv.floats.resize(static_cast<size_t>(floatCount));
+        for (int32_t k = 0; k < floatCount; ++k) {
+          float fv = 0.f;
+          std::memcpy(&fv, &ops[floatStart + static_cast<uint32_t>(k)], sizeof(float));
+          cv.floats[static_cast<size_t>(k)] = sanitizeFloat(fv);
+        }
+        aux_[slot].propsDirty = true;
+      }
+      return CoreStatus::Ok;
+    }
     case kPropModalProps: {
       int32_t anim = 0, tr = 0, sb = 0, nb = 0, hw = 0, vis = 1;
       if (!readInt(ops, cursor, end, anim) || !readInt(ops, cursor, end, tr) ||
@@ -1331,6 +1405,14 @@ CoreStatus DirectEngineCore::unsetSingleProp(
       return CoreStatus::Ok;
     case kPropBlurConfig:
       if (arena_.kindOf(slot) == kBlur && p.kindSlab != kNoSlab) blurPool_.at(p.kindSlab).resetForReuse();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropPluginProps:
+      if (arena_.kindOf(slot) == kDirectPlugin && p.kindSlab != kNoSlab) pluginPool_.at(p.kindSlab).resetForReuse();
+      aux_[slot].propsDirty = true;
+      return CoreStatus::Ok;
+    case kPropCanvasCommands:
+      if (arena_.kindOf(slot) == kCanvas && p.kindSlab != kNoSlab) canvasPool_.at(p.kindSlab).resetForReuse();
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     case kPropA11yValue:
@@ -2213,6 +2295,25 @@ void DirectEngineCore::encodePropsForSlot(
     r.begin(kPropBlurConfig);
     out.putFloat(sanitizeFloat(bl.intensity));
     out.putInt(bl.tint.empty() ? -1 : out.addString(bl.tint));
+  } else if (kind == kDirectPlugin) {
+    static const PluginState kDefaultPlugin{};
+    const auto &pl = p.kindSlab != kNoSlab ? pluginPool_.at(p.kindSlab) : kDefaultPlugin;
+    r.begin(kPropPluginProps);
+    out.putInt(pl.pluginType.empty() ? -1 : out.addString(pl.pluginType));
+    out.putInt(static_cast<int32_t>(pl.ints.size()));
+    for (int32_t v : pl.ints) out.putInt(v);
+    out.putInt(static_cast<int32_t>(pl.floats.size()));
+    for (float fv : pl.floats) out.putFloat(sanitizeFloat(fv));
+    out.putInt(static_cast<int32_t>(pl.strings.size()));
+    for (const auto &sv : pl.strings) out.putInt(out.addString(sv));
+  } else if (kind == kCanvas) {
+    static const CanvasState kDefaultCanvas{};
+    const auto &cv = p.kindSlab != kNoSlab ? canvasPool_.at(p.kindSlab) : kDefaultCanvas;
+    r.begin(kPropCanvasCommands);
+    out.putInt(static_cast<int32_t>(cv.ops.size()));
+    for (int32_t v : cv.ops) out.putInt(v);
+    out.putInt(static_cast<int32_t>(cv.floats.size()));
+    for (float fv : cv.floats) out.putFloat(sanitizeFloat(fv));
   } else if (isNavKind(kind) && aux_[slot].navSlab != kNoSlab) {
     NavSinkAdapter sink{out};
     const auto &ns = navPool_.at(aux_[slot].navSlab);

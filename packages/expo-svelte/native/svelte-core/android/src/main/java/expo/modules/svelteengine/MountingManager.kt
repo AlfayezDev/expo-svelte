@@ -39,6 +39,8 @@ import expo.modules.svelteengine.views.EngineTabIcon
 import expo.modules.svelteengine.views.EngineTabs
 import expo.modules.svelteengine.views.isRtlApp
 import expo.modules.svelteengine.core.DirectHandle.KIND_BLUR
+import expo.modules.svelteengine.core.DirectHandle.KIND_CANVAS
+import expo.modules.svelteengine.core.DirectHandle.KIND_DIRECT_PLUGIN
 import expo.modules.svelteengine.core.DirectHandle.KIND_FOREIGN
 import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER
 import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER_SLOT
@@ -68,6 +70,8 @@ import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_LAYOUT
 import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_PROPS
 import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_STATE
 import expo.modules.svelteengine.views.EngineText
+import expo.modules.svelteengine.views.EngineCanvas
+import expo.modules.svelteengine.views.EngineDirectPluginHost
 import expo.modules.svelteengine.views.EngineToolbar
 import expo.modules.svelteengine.views.EngineToolbarItem
 import expo.modules.svelteengine.views.EngineView
@@ -269,6 +273,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       if (tag > 0) {
         motion.setTagVisibility(tag, visibility)
         if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, visibility)
+        if (v is EngineDirectPluginHost) v.notifyVisibility(visibility)
       }
       if (v is ViewGroup) {
         for (idx in 0 until v.childCount) {
@@ -547,6 +552,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val tag = ops[i++]
             val view = removeViewByTag(tag)
             (view as? EngineModal)?.onDrop()
+            (view as? EngineDirectPluginHost)?.onDestroy()
             if (view is ForeignSlotView) foreign?.dropped(tag, view)
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
@@ -673,6 +679,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             motion.setTagVisibility(tag, vis)
             val v = getView(tag)
             if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, vis)
+            if (v is EngineDirectPluginHost) v.notifyVisibility(vis)
           }
           OP_END -> break@loop
           else -> {
@@ -824,6 +831,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       KIND_LIST -> EngineList(context).also { it.native = native }
       KIND_SWIPE_ROW -> EngineSwipeRow(context).also { it.native = native }
       KIND_BLUR -> EngineBlur(context)
+      KIND_DIRECT_PLUGIN -> EngineDirectPluginHost(context)
+      KIND_CANVAS -> EngineCanvas(context)
       KIND_MODAL -> EngineModal(context, root)
       else -> pooled(ViewPool.VIEW) { EngineView(context) }
     }
@@ -884,6 +893,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
       is EngineSwipeRow -> view.apply(p.views)
       is EngineBlur -> view.apply(p.views)
+      is EngineDirectPluginHost -> if (p.views.pluginSeen) {
+        view.applyPluginProps(p.views.pluginType, p.views.pluginInts, p.views.pluginFloats, p.views.pluginStrings)
+      }
+      is EngineCanvas -> if (p.views.canvasSeen) {
+        view.applyCommands(p.views.canvasOps, p.views.canvasFloats)
+      }
     }
     if (view is EngineText || view is EngineInput) {
       node.reanimated?.let { rs ->

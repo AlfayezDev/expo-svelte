@@ -839,6 +839,30 @@ class SimUIKitBackend {
           if (!need(2)) return false;
           i += 2;
           break;
+        case 92: {
+          if (!need(2)) return false;
+          ++i;
+          const int32_t ic = ops[i++];
+          if (ic < 0 || !need(static_cast<size_t>(ic) + 1u)) return false;
+          i += static_cast<size_t>(ic);
+          const int32_t fc = ops[i++];
+          if (fc < 0 || !need(static_cast<size_t>(fc) + 1u)) return false;
+          i += static_cast<size_t>(fc);
+          const int32_t sc = ops[i++];
+          if (sc < 0 || !need(static_cast<size_t>(sc))) return false;
+          i += static_cast<size_t>(sc);
+          break;
+        }
+        case 93: {
+          if (!need(1)) return false;
+          const int32_t ic = ops[i++];
+          if (ic < 0 || !need(static_cast<size_t>(ic) + 1u)) return false;
+          i += static_cast<size_t>(ic);
+          const int32_t fc = ops[i++];
+          if (fc < 0 || !need(static_cast<size_t>(fc))) return false;
+          i += static_cast<size_t>(fc);
+          break;
+        }
         case 41: {  // Input text prop: [textStrIdx, eventCount]
           if (!need(2)) return false;
           const int32_t strIdx = ops[i++];

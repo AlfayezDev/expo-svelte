@@ -101,6 +101,8 @@ export const MOTION_PROP_CODES = {
   left: 17,
   pointerEvents: 18,
   textColor: 19,
+  canvasScrubX: 20,
+  canvasProgress: 21,
 } as const;
 
 export type MotionPropName = keyof typeof MOTION_PROP_CODES;

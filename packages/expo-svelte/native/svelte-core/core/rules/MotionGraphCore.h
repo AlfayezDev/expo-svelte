@@ -136,6 +136,8 @@ constexpr int32_t kPropOriginY = 16;
 constexpr int32_t kPropLeft = 17;
 constexpr int32_t kPropPointerEvents = 18;
 constexpr int32_t kPropTextColor = 19;
+constexpr int32_t kPropCanvasScrubX = 20;
+constexpr int32_t kPropCanvasProgress = 21;
 
 // Wire opcodes (`__svelteDirectEngine.motionBatch(ints, floats)`)
 constexpr int32_t kCmdCreateValue = 1;

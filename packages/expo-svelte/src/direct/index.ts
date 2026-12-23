@@ -15,3 +15,4 @@ export * from "./jsi-transport.ts";
 export * from "./motion.ts";
 export * from "./gestures.ts";
 export * from "./telemetry.ts";
+export * from "./canvas.ts";

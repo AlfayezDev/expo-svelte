@@ -27,6 +27,8 @@ export declare const Kind: {
     readonly List: 20;
     readonly SwipeRow: 21;
     readonly Blur: 22;
+    readonly DirectPlugin: 23;
+    readonly Canvas: 24;
 };
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 export declare const CmdOp: {
@@ -121,6 +123,8 @@ export declare const StylePropId: {
     readonly SwipeConfig: 89;
     readonly SwipeRole: 90;
     readonly BlurConfig: 91;
+    readonly PluginProps: 92;
+    readonly CanvasCommands: 93;
     readonly ModalProps: 100;
     readonly Width: 1000;
     readonly Height: 1001;

@@ -154,6 +154,30 @@ object CoreWireDecoder {
           if (!validStr(ops[i + 12])) return -1
           i += 13
         }
+        92 -> {
+          if (!need(2)) return -1
+          if (!validStr(ops[i++])) return -1
+          val ic = ops[i++]
+          if (ic < 0 || !need(ic + 1)) return -1
+          i += ic
+          val fc = ops[i++]
+          if (fc < 0 || !need(fc + 1)) return -1
+          i += fc
+          val sc = ops[i++]
+          if (sc < 0 || !need(sc)) return -1
+          for (k in 0 until sc) {
+            if (!validStr(ops[i++])) return -1
+          }
+        }
+        93 -> {
+          if (!need(1)) return -1
+          val ic = ops[i++]
+          if (ic < 0 || !need(ic + 1)) return -1
+          i += ic
+          val fc = ops[i++]
+          if (fc < 0 || !need(fc)) return -1
+          i += fc
+        }
         120 -> {
           if (!need(8)) return -1
           if (!validStr(ops[i + 1]) || !validStr(ops[i + 2]) || !validStr(ops[i + 3])) return -1

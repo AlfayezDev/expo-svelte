@@ -803,6 +803,42 @@ export function encodeCommonAndKindProps(
       w.putInt(w.addString(tint));
       break;
     }
+    case Kind.DirectPlugin: {
+      const payload = attrs.pluginProps as
+        | { readonly pluginType?: string; readonly ints?: readonly number[]; readonly floats?: readonly number[]; readonly strings?: readonly string[] }
+        | undefined;
+      const typeId =
+        typeof payload?.pluginType === "string"
+          ? payload.pluginType
+          : typeof attrs.pluginType === "string"
+            ? attrs.pluginType
+            : "";
+      const ints = Array.isArray(payload?.ints) ? payload.ints.slice(0, 64) : [];
+      const floats = Array.isArray(payload?.floats) ? payload.floats.slice(0, 64) : [];
+      const strings = Array.isArray(payload?.strings) ? payload.strings.slice(0, 32) : [];
+      w.beginSetProp(tag, StylePropId.PluginProps);
+      w.putInt(typeId.length > 0 ? w.addString(typeId) : -1);
+      w.putInt(ints.length);
+      for (let i = 0; i < ints.length; i++) w.putInt(ints[i]! | 0);
+      w.putInt(floats.length);
+      for (let i = 0; i < floats.length; i++) w.putFloat(Number.isFinite(floats[i]) ? floats[i]! : 0);
+      w.putInt(strings.length);
+      for (let i = 0; i < strings.length; i++) w.putInt(w.addString(String(strings[i] ?? "")));
+      break;
+    }
+    case Kind.Canvas: {
+      const cmdList = attrs.canvasCommands as
+        | { readonly ops?: readonly number[]; readonly floats?: readonly number[] }
+        | undefined;
+      const ops = Array.isArray(cmdList?.ops) ? cmdList.ops.slice(0, 4096) : [];
+      const floats = Array.isArray(cmdList?.floats) ? cmdList.floats.slice(0, 8192) : [];
+      w.beginSetProp(tag, StylePropId.CanvasCommands);
+      w.putInt(ops.length);
+      for (let i = 0; i < ops.length; i++) w.putInt(ops[i]! | 0);
+      w.putInt(floats.length);
+      for (let i = 0; i < floats.length; i++) w.putFloat(Number.isFinite(floats[i]) ? floats[i]! : 0);
+      break;
+    }
     default:
       break;
   }

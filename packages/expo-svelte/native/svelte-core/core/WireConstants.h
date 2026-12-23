@@ -36,9 +36,11 @@ enum Kind : int32_t {
   kList = 20,
   kSwipeRow = 21,
   kBlur = 22,
+  kDirectPlugin = 23,
+  kCanvas = 24,
 };
 
-constexpr int32_t kMaxKind = kBlur;
+constexpr int32_t kMaxKind = kCanvas;
 
 inline constexpr bool isValidKind(Kind kind) noexcept {
   const int32_t v = static_cast<int32_t>(kind);
