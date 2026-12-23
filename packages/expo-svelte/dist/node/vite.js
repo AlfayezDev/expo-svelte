@@ -8,15 +8,15 @@ import {
   withWebRunes
 } from "./chunks/chunk-WVZIFN6F.js";
 import {
-  exportNative,
-  syncNative
-} from "./chunks/chunk-HA53O7MY.js";
-import "./chunks/chunk-N4LYWA6A.js";
-import {
   assertCustomRenderer
 } from "./chunks/chunk-G2WOYHQL.js";
+import {
+  exportNative,
+  syncNative
+} from "./chunks/chunk-3FZJ3A7H.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
+import "./chunks/chunk-N4LYWA6A.js";
 
 // src/vite.ts
 import fs, { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -246,6 +246,7 @@ function expoSvelte(options = {}) {
         rasterizeSvgPackages: options.rasterizeSvgPackages,
         rasterizeIconSize: options.rasterizeIconSize,
         htmlImage: options.htmlImage,
+        nativePlugins: options.nativePlugins,
         variant: options.variant,
         runes: options.runes,
         async: options.async

@@ -1,17 +1,20 @@
 import {
   VIRTUAL_ENTRY,
-  buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
-  loadUserViteNativeConfig,
-  mergeUserViteConfig,
-  patchCopyPropsForHermes,
-  resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-MCQMVFHQ.js";
+} from "./chunk-GO6PBI2K.js";
 import {
   platformExtensions
 } from "./chunk-WVZIFN6F.js";
+import {
+  buildNativeDefines,
+  loadUserViteNativeConfig,
+  mergeUserViteConfig,
+  partitionNativePlugins,
+  patchCopyPropsForHermes,
+  resolveNativeOptions
+} from "./chunk-D4JMI6DI.js";
 
 // src/vite-native/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -99,7 +102,8 @@ async function loadRolldown(projectRoot) {
 async function buildNativeBundle(input) {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
-  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+  const command = input.dev ? "serve" : "build";
+  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {}, nativePlugins: [] } : await loadUserViteNativeConfig(rootDir, command);
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });
@@ -112,6 +116,8 @@ async function buildNativeBundle(input) {
   mkdirSync(dirname(sourcemapPath), { recursive: true });
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
+  const explicitPlugins = input.plugins ?? [];
+  const userPlugins = partitionNativePlugins([.../* @__PURE__ */ new Set([...userConfig.nativePlugins, ...explicitPlugins])], command);
   const define = buildNativeDefines(options, userConfig.define);
   const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const entryInput = options.entryFile ? resolve(options.root, options.entryFile) : VIRTUAL_ENTRY;
@@ -139,9 +145,11 @@ async function buildNativeBundle(input) {
       alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : void 0
     },
     plugins: [
-      ...input.plugins ?? [],
+      ...userPlugins.pre,
       resolvePlugin,
+      ...userPlugins.normal,
       ...transformPlugins,
+      ...userPlugins.post,
       {
         name: "expo-svelte:hermes-copy-props",
         renderChunk(code) {

@@ -4,30 +4,33 @@ import {
   VIRTUAL_ENTRY,
   VIRTUAL_HOOKS,
   VIRTUAL_ROUTES,
-  buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
-  discoverAsset,
-  loadUserViteNativeConfig,
-  loadVite,
-  mergeUserViteConfig,
-  patchCopyPropsForHermes,
-  resolveNativeOptions,
-  withViteSafeErrorCapture
-} from "./chunk-MCQMVFHQ.js";
-import "./chunk-IR7J4VIG.js";
+  discoverAsset
+} from "./chunk-GO6PBI2K.js";
 import "./chunk-ATIY7P6Z.js";
-import "./chunk-W4VUWICT.js";
 import {
   platformExtensions
 } from "./chunk-WVZIFN6F.js";
-import "./chunk-HA53O7MY.js";
+import "./chunk-G2WOYHQL.js";
+import "./chunk-3FZJ3A7H.js";
+import "./chunk-RAGXMI4K.js";
+import {
+  buildNativeDefines,
+  loadUserViteNativeConfig,
+  loadVite,
+  mergeUserViteConfig,
+  partitionNativePlugins,
+  patchCopyPropsForHermes,
+  resolveNativeOptions,
+  withViteSafeErrorCapture
+} from "./chunk-D4JMI6DI.js";
+import "./chunk-IR7J4VIG.js";
+import "./chunk-W4VUWICT.js";
+import "./chunk-VV3FTVYI.js";
 import "./chunk-XBOQCQFC.js";
 import "./chunk-CDVQJPTZ.js";
 import "./chunk-N4LYWA6A.js";
-import "./chunk-G2WOYHQL.js";
-import "./chunk-RAGXMI4K.js";
-import "./chunk-VV3FTVYI.js";
 
 // src/vite-native/dev-server.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
@@ -35,8 +38,8 @@ import { createRequire } from "node:module";
 import { extname as extname2, join, resolve as resolve2 } from "node:path";
 
 // src/vite-native/dev-bundle.ts
-import { existsSync, readFileSync } from "node:fs";
-import { extname, relative, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, relative, resolve, sep } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
@@ -290,15 +293,76 @@ var NativeDevBundler = class {
   modules = /* @__PURE__ */ new Map();
   /** Reverse graph: module id -> Set of importer module ids (for HMR ancestor invalidation). */
   importers = /* @__PURE__ */ new Map();
+  /** Plugin `addWatchFile` dependencies: watched file/dir -> dependent module ids. */
+  watchDeps = /* @__PURE__ */ new Map();
+  watchDirDeps = /* @__PURE__ */ new Map();
+  moduleWatches = /* @__PURE__ */ new Map();
+  onWatchFile;
   lastBundle = null;
   define;
-  constructor(options, env, resolveCtx, extraDefine = {}) {
+  constructor(options, env, resolveCtx, extraDefine = {}, onWatchFile) {
     this.options = options;
     this.env = env;
     this.resolveCtx = resolveCtx;
+    this.onWatchFile = onWatchFile;
     this.define = {
       ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot"
+    };
+  }
+  replaceWatchFiles(moduleId, watchedFiles) {
+    const prev = this.moduleWatches.get(moduleId);
+    if (prev) {
+      for (const { table, key } of prev) {
+        const set = table.get(key);
+        if (set) {
+          set.delete(moduleId);
+          if (set.size === 0) table.delete(key);
+        }
+      }
+      this.moduleWatches.delete(moduleId);
+    }
+    if (watchedFiles.length === 0) return;
+    const owned = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const raw of watchedFiles) {
+      const abs = resolve(this.options.root, raw);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      let isDir = false;
+      try {
+        isDir = statSync(abs).isDirectory();
+      } catch {
+      }
+      const table = isDir ? this.watchDirDeps : this.watchDeps;
+      let set = table.get(abs);
+      if (!set) {
+        set = /* @__PURE__ */ new Set();
+        table.set(abs, set);
+      }
+      set.add(moduleId);
+      owned.push({ table, key: abs });
+      this.onWatchFile?.(abs);
+    }
+    this.moduleWatches.set(moduleId, owned);
+  }
+  createPluginContext(moduleId, collectedWatches) {
+    return {
+      addWatchFile: (file) => {
+        const abs = resolve(this.options.root, file);
+        collectedWatches.push(abs);
+        this.onWatchFile?.(abs);
+      },
+      resolve: (source, importer) => this.env.pluginContainer.resolveId(source, importer ?? moduleId),
+      warn: (warning) => {
+        const msg = typeof warning === "string" ? warning : warning?.message ?? String(warning);
+        console.warn(`  [expo-svelte:${this.options.platform}] ${msg}`);
+      },
+      error: (err) => {
+        if (err instanceof Error) throw err;
+        const msg = typeof err === "string" ? err : err?.message ?? String(err);
+        throw new Error(msg);
+      }
     };
   }
   get assets() {
@@ -335,7 +399,8 @@ var NativeDevBundler = class {
     }
     return null;
   }
-  async runPluginLoad(id) {
+  async runPluginLoad(id, collectedWatches) {
+    const pluginCtx = this.createPluginContext(id, collectedWatches);
     for (const plugin of this.env.config.plugins) {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.load;
@@ -343,7 +408,7 @@ var NativeDevBundler = class {
       const filter = typeof hook === "function" ? void 0 : hook.filter;
       if (!this.matchesIdFilter(filter?.id, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const code = this.extractHookCode(await handler.call({}, id));
+      const code = this.extractHookCode(await handler.call(pluginCtx, id));
       if (code !== null) return code;
     }
     if (id.startsWith("\0")) {
@@ -351,9 +416,10 @@ var NativeDevBundler = class {
     }
     return null;
   }
-  async runPluginTransform(rawCode, id) {
+  async runPluginTransform(rawCode, id, collectedWatches) {
     let code = rawCode;
     const maps = [];
+    const pluginCtx = this.createPluginContext(id, collectedWatches);
     for (const plugin of this.env.config.plugins) {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.transform;
@@ -365,7 +431,7 @@ var NativeDevBundler = class {
         const codeObj = filter.code;
         if (codeObj.include && !codeObj.include.test(code)) continue;
       }
-      const out = await handler.call({}, code, id);
+      const out = await handler.call(pluginCtx, code, id);
       if (typeof out === "string") {
         code = out;
       } else if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
@@ -398,8 +464,10 @@ var NativeDevBundler = class {
       const code = `module.exports = ${json.trim()};`;
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
-    const rawCode = await this.runPluginLoad(id) ?? readFileSync(id, "utf8");
-    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
+    const collectedWatches = [];
+    const rawCode = await this.runPluginLoad(id, collectedWatches) ?? readFileSync(id, "utf8");
+    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id, collectedWatches);
+    this.replaceWatchFiles(id, collectedWatches);
     const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
     const cjs = esbuildTransformSync(transformedCode, {
       loader,
@@ -477,7 +545,8 @@ var NativeDevBundler = class {
   }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entry = entryOverride ?? this.options.entryFile;
+    const entryId = entry ? resolve(this.options.root, entry) : VIRTUAL_ENTRY;
     await this.ensureGraph([entryId]);
     const prelude = devRuntimePrelude(this.options.dev, entryId);
     const parts = [prelude];
@@ -524,6 +593,19 @@ var NativeDevBundler = class {
     const abs = resolve(changedFile);
     const targets = /* @__PURE__ */ new Set();
     if (this.modules.has(abs)) targets.add(abs);
+    const watchedBy = this.watchDeps.get(abs);
+    if (watchedBy) {
+      for (const modId of watchedBy) {
+        if (this.modules.has(modId)) targets.add(modId);
+      }
+    }
+    for (const [dir, modIds] of this.watchDirDeps) {
+      if (abs === dir || abs.startsWith(`${dir}${sep}`)) {
+        for (const modId of modIds) {
+          if (this.modules.has(modId)) targets.add(modId);
+        }
+      }
+    }
     const norm = abs.replaceAll("\\", "/");
     if (norm.includes("/src/routes/") && /(?:^|\/)\+?(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {
       targets.add(VIRTUAL_ROUTES);
@@ -746,8 +828,10 @@ async function startNativeDevServer(input = {}) {
   const port = input.port ?? 8081;
   const host = input.host ?? true;
   const platforms = input.platforms ?? ["android", "ios"];
-  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
+  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {}, nativePlugins: [] } : await loadUserViteNativeConfig(root, "serve");
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
+  const mergedUserPlugins = [.../* @__PURE__ */ new Set([...userConfig.nativePlugins, ...input.plugins ?? []])];
+  const userPlugins = partitionNativePlugins(mergedUserPlugins, "serve");
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
   const allPlugins = [];
@@ -783,7 +867,7 @@ async function startNativeDevServer(input = {}) {
       const opts = optsByPlatform.get(platform);
       const ctx = ctxByPlatform.get(platform);
       if (!env || !opts || !ctx) throw new Error(`expo-svelte: native platform "${platform}" is not enabled on this dev server`);
-      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define);
+      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define, (file) => server2.watcher.add(file));
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -983,7 +1067,7 @@ ${err.message}`);
         }
       },
       environments,
-      plugins: [...allPlugins, devProtocolPlugin]
+      plugins: [...userPlugins.pre, ...allPlugins, ...userPlugins.normal, devProtocolPlugin, ...userPlugins.post]
     });
   });
   await server.listen();

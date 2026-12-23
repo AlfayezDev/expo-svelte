@@ -9,8 +9,8 @@
  * module, discovers any newly added deps, and produces a WebSocket patch + ancestor
  * invalidation list for `fabric/vite-hmr-client.ts`.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { extname, relative, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, relative, resolve, sep } from "node:path";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transformSync as esbuildTransformSync, type Loader } from "esbuild";
@@ -297,6 +297,11 @@ export class NativeDevBundler {
   private readonly modules = new Map<string, CompiledDevModule>();
   /** Reverse graph: module id -> Set of importer module ids (for HMR ancestor invalidation). */
   private readonly importers = new Map<string, Set<string>>();
+  /** Plugin `addWatchFile` dependencies: watched file/dir -> dependent module ids. */
+  private readonly watchDeps = new Map<string, Set<string>>();
+  private readonly watchDirDeps = new Map<string, Set<string>>();
+  private readonly moduleWatches = new Map<string, Array<{ table: Map<string, Set<string>>; key: string }>>();
+  private readonly onWatchFile?: (file: string) => void;
   private lastBundle: DevBundleOutput | null = null;
   private readonly define: Record<string, string>;
 
@@ -305,13 +310,69 @@ export class NativeDevBundler {
     env: DevEnvironment,
     resolveCtx: NativeResolverContext,
     extraDefine: Record<string, string> = {},
+    onWatchFile?: (file: string) => void,
   ) {
     this.options = options;
     this.env = env;
     this.resolveCtx = resolveCtx;
+    this.onWatchFile = onWatchFile;
     this.define = {
       ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot",
+    };
+  }
+
+  private replaceWatchFiles(moduleId: string, watchedFiles: readonly string[]): void {
+    const prev = this.moduleWatches.get(moduleId);
+    if (prev) {
+      for (const { table, key } of prev) {
+        const set = table.get(key);
+        if (set) {
+          set.delete(moduleId);
+          if (set.size === 0) table.delete(key);
+        }
+      }
+      this.moduleWatches.delete(moduleId);
+    }
+    if (watchedFiles.length === 0) return;
+    const owned: Array<{ table: Map<string, Set<string>>; key: string }> = [];
+    const seen = new Set<string>();
+    for (const raw of watchedFiles) {
+      const abs = resolve(this.options.root, raw);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      let isDir = false;
+      try { isDir = statSync(abs).isDirectory(); } catch { /* file may not exist yet */ }
+      const table = isDir ? this.watchDirDeps : this.watchDeps;
+      let set = table.get(abs);
+      if (!set) {
+        set = new Set();
+        table.set(abs, set);
+      }
+      set.add(moduleId);
+      owned.push({ table, key: abs });
+      this.onWatchFile?.(abs);
+    }
+    this.moduleWatches.set(moduleId, owned);
+  }
+
+  private createPluginContext(moduleId: string, collectedWatches: string[]) {
+    return {
+      addWatchFile: (file: string) => {
+        const abs = resolve(this.options.root, file);
+        collectedWatches.push(abs);
+        this.onWatchFile?.(abs);
+      },
+      resolve: (source: string, importer?: string) => this.env.pluginContainer.resolveId(source, importer ?? moduleId),
+      warn: (warning: unknown) => {
+        const msg = typeof warning === "string" ? warning : (warning as { message?: string })?.message ?? String(warning);
+        console.warn(`  [expo-svelte:${this.options.platform}] ${msg}`);
+      },
+      error: (err: unknown): never => {
+        if (err instanceof Error) throw err;
+        const msg = typeof err === "string" ? err : (err as { message?: string })?.message ?? String(err);
+        throw new Error(msg);
+      },
     };
   }
 
@@ -353,7 +414,8 @@ export class NativeDevBundler {
     return null;
   }
 
-  private async runPluginLoad(id: string): Promise<string | null> {
+  private async runPluginLoad(id: string, collectedWatches: string[]): Promise<string | null> {
+    const pluginCtx = this.createPluginContext(id, collectedWatches);
     for (const plugin of this.env.config.plugins) {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.load;
@@ -361,7 +423,7 @@ export class NativeDevBundler {
       const filter = typeof hook === "function" ? undefined : hook.filter;
       if (!this.matchesIdFilter(filter?.id, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const code = this.extractHookCode(await (handler as (id: string) => unknown).call({}, id));
+      const code = this.extractHookCode(await (handler as (id: string) => unknown).call(pluginCtx, id));
       if (code !== null) return code;
     }
     // Virtual built-in helpers (e.g. `\0@oxc-project+runtime@.../helpers/esm/wrapAsyncGenerator.js`).
@@ -371,9 +433,10 @@ export class NativeDevBundler {
     return null;
   }
 
-  private async runPluginTransform(rawCode: string, id: string): Promise<{ code: string; map: SourceMapInput | null }> {
+  private async runPluginTransform(rawCode: string, id: string, collectedWatches: string[]): Promise<{ code: string; map: SourceMapInput | null }> {
     let code = rawCode;
     const maps: SourceMapInput[] = [];
+    const pluginCtx = this.createPluginContext(id, collectedWatches);
     for (const plugin of this.env.config.plugins) {
       if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
       const hook = plugin.transform;
@@ -385,7 +448,7 @@ export class NativeDevBundler {
         const codeObj = filter.code as { include?: RegExp };
         if (codeObj.include && !codeObj.include.test(code)) continue;
       }
-      const out = await (handler as (code: string, id: string) => unknown).call({}, code, id);
+      const out = await (handler as (code: string, id: string) => unknown).call(pluginCtx, code, id);
       if (typeof out === "string") {
         code = out;
       } else if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
@@ -420,11 +483,13 @@ export class NativeDevBundler {
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
 
+    const collectedWatches: string[] = [];
     // Load via non-browser Vite plugins (virtual modules, assets, user plugins) or read from disk.
-    const rawCode = (await this.runPluginLoad(id)) ?? readFileSync(id, "utf8");
+    const rawCode = (await this.runPluginLoad(id, collectedWatches)) ?? readFileSync(id, "utf8");
 
     // Transform via non-browser Vite plugins (Flow strip, Svelte 5, Worklets, AsyncGen, user plugins), skipping Vite's browser URL rewriters.
-    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
+    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id, collectedWatches);
+    this.replaceWatchFiles(id, collectedWatches);
 
     // Wrap ESM/TS/JSX into a Hermes-ready CJS body via esbuild.
     const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? (id.endsWith(".ts") ? "ts" : "js") : esbuildLoaderFor(id);
@@ -516,7 +581,8 @@ export class NativeDevBundler {
 
   async buildBundle(entryOverride?: string): Promise<DevBundleOutput> {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entry = entryOverride ?? this.options.entryFile;
+    const entryId = entry ? resolve(this.options.root, entry) : VIRTUAL_ENTRY;
     await this.ensureGraph([entryId]);
 
     const prelude = devRuntimePrelude(this.options.dev, entryId);
@@ -565,6 +631,19 @@ export class NativeDevBundler {
     const targets = new Set<string>();
 
     if (this.modules.has(abs)) targets.add(abs);
+    const watchedBy = this.watchDeps.get(abs);
+    if (watchedBy) {
+      for (const modId of watchedBy) {
+        if (this.modules.has(modId)) targets.add(modId);
+      }
+    }
+    for (const [dir, modIds] of this.watchDirDeps) {
+      if (abs === dir || abs.startsWith(`${dir}${sep}`)) {
+        for (const modId of modIds) {
+          if (this.modules.has(modId)) targets.add(modId);
+        }
+      }
+    }
     // Route / hook / CSS changes refresh their virtual modules automatically.
     const norm = abs.replaceAll("\\", "/");
     if (norm.includes("/src/routes/") && /(?:^|\/)\+?(?:mobile|layout\.mobile)\.svelte$/.test(norm) && this.modules.has(VIRTUAL_ROUTES)) {

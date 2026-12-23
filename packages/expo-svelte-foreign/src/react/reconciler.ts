@@ -163,7 +163,7 @@ const nativeReconciler = ReactReconciler<
   isPrimaryRenderer: true,
   warnsIfNotActing: false,
 
-  rendererVersion: "0.4.0-rc.24",
+  rendererVersion: "0.4.0-rc.25",
   rendererPackageName: "expo-svelte/react",
   extraDevToolsConfig: null,
   bindToConsole(methodName, args, badgeName) {

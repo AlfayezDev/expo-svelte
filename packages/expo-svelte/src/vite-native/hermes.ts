@@ -15,7 +15,7 @@ import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin as RolldownPlugin } from "rolldown";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { writeReleaseAssets, type DiscoveredAsset } from "./assets.ts";
-import { buildNativeDefines, loadUserViteNativeConfig, mergeUserViteConfig, patchCopyPropsForHermes, resolveNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { buildNativeDefines, loadUserViteNativeConfig, mergeUserViteConfig, partitionNativePlugins, patchCopyPropsForHermes, resolveNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, VIRTUAL_ENTRY } from "./resolve.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
 
@@ -162,9 +162,10 @@ async function loadRolldown(projectRoot: string): Promise<typeof import("rolldow
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
+  const command = input.dev ? "serve" : "build";
   const userConfig = input.loadViteConfig === false
-    ? { alias: {}, define: {} }
-    : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+    ? { alias: {}, define: {}, nativePlugins: [] }
+    : await loadUserViteNativeConfig(rootDir, command);
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".expo-svelte/dist", options.platform));
   mkdirSync(outDir, { recursive: true });
@@ -179,6 +180,8 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
 
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
+  const explicitPlugins = (input.plugins ?? []) as unknown as import("vite").Plugin[];
+  const userPlugins = partitionNativePlugins([...new Set([...userConfig.nativePlugins, ...explicitPlugins])], command);
 
   const define = buildNativeDefines(options, userConfig.define);
 
@@ -209,9 +212,11 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : undefined,
     },
     plugins: [
-      ...(input.plugins ?? []),
+      ...(userPlugins.pre as unknown as RolldownPlugin[]),
       resolvePlugin as unknown as RolldownPlugin,
+      ...(userPlugins.normal as unknown as RolldownPlugin[]),
       ...(transformPlugins as unknown as RolldownPlugin[]),
+      ...(userPlugins.post as unknown as RolldownPlugin[]),
       {
         name: "expo-svelte:hermes-copy-props",
         renderChunk(code) {

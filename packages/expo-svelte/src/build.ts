@@ -384,10 +384,14 @@ export type ExportOptions = SyncOptions & {
   runes?: boolean;
   /** The app's `async` setting for the bundler; default `false`. */
   async?: boolean;
+  /** Extra Vite/Rolldown plugins forwarded into the native bundle graph. */
+  nativePlugins?: unknown;
 };
 
 export async function exportNative(root: string, platform: "android" | "ios", options: ExportOptions = {}): Promise<void> {
   const { buildNativeBundle } = await import("./vite-native/hermes.ts");
+  const { flattenPluginOptions } = await import("./vite-native/options.ts");
+  const plugins = options.nativePlugins !== undefined ? await flattenPluginOptions(options.nativePlugins) : undefined;
   const result = await buildNativeBundle({
     root,
     platform,
@@ -402,6 +406,7 @@ export async function exportNative(root: string, platform: "android" | "ios", op
     rasterizeSvgPackages: options.rasterizeSvgPackages,
     rasterizeIconSize: options.rasterizeIconSize,
     htmlImage: options.htmlImage,
+    plugins: plugins as Parameters<typeof buildNativeBundle>[0]["plugins"],
     report: options.report,
     keepJs: options.keepJs,
     resetCache: options.resetCache,

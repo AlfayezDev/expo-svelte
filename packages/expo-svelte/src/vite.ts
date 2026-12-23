@@ -133,6 +133,8 @@ export type ExpoSvelteViteOptions = {
   htmlImage?: "native" | "expo-image";
   /** Redirect React Native `I18nManager` / `Modal` to an installed live-direction shim package (`"auto"` by default, `false` to disable). */
   liveDirection?: boolean | "auto";
+  /** Extra Vite/Rolldown plugins forwarded into native dev (`expo-svelte dev`) and release (`expo-svelte bundle`/`build`) graphs. */
+  nativePlugins?: PluginOption;
   /**
    * Whether the app's components are compiled in runes mode, whatever the file looks like (`<svelte:options runes={false} />` in a file opts that file out). Default `true`, for both targets,
    * so one `.svelte` file means the same in the browser and on the device.
@@ -301,6 +303,7 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
         rasterizeSvgPackages: options.rasterizeSvgPackages,
         rasterizeIconSize: options.rasterizeIconSize,
         htmlImage: options.htmlImage,
+        nativePlugins: options.nativePlugins,
         variant: options.variant,
         runes: options.runes,
         async: options.async,

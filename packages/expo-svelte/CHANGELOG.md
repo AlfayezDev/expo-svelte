@@ -4,6 +4,16 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.25 - 2026-12-23
+
+### Added
+
+- **Native plugin forwarding via `expoSvelte({ nativePlugins })`.** `loadUserViteNativeConfig()`, `buildNativeBundle()`, `exportNative()`, and `startNativeDevServer()` now forward opt-in Vite/Rolldown plugins (respecting `apply` and `enforce` ordering) into both native release/dev bundles (`expo-svelte bundle` / `build`) and the native Vite dev server (`expo-svelte dev`).
+
+### Fixed
+
+- **Plugin context and watched-file HMR in `NativeDevBundler`.** Native dev `load`/`transform` hooks now receive a plugin context (`addWatchFile`, `resolve`, `warn`, `error`) instead of an empty object, register watched files/directories transactionally so compile errors retain watch links for recovery saves, and respect `options.entryFile` in `buildBundle()`.
+
 ## 0.4.0-rc.24 - 2026-12-22
 
 ### Added
