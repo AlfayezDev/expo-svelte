@@ -14,7 +14,7 @@ import expo.modules.svelteengine.views.NodeState
 import kotlin.math.max
 
 class Fragment(
-  val text: String,
+  var text: String,
   val size: Float,
   val color: Int,
   val weight: Int,

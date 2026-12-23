@@ -42,11 +42,26 @@ public final class DirectViewRegistry {
   }
 }
 
-public final class DirectPluginHostView: DirectView {
+public final class DirectPluginHostView: UIView, DirectNodeView {
+  public let directState: DirectNodeState
   private var activeType: String?
   private var activeFactory: DirectPluginViewFactory?
   private var pluginView: UIView?
   private var lastVisibility: DirectVisibility = .visible
+
+  public init(tag: Int32, kind: DirectKind = .directPlugin) {
+    self.directState = DirectNodeState(tag: tag, kind: kind)
+    super.init(frame: .zero)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  public func directWillUnmount() {
+    onDestroy()
+  }
 
   public func applyPluginProps(typeId: String?, ints: [Int32], floats: [Float], strings: [String]) {
     let wanted = (typeId?.isEmpty == false) ? typeId : nil

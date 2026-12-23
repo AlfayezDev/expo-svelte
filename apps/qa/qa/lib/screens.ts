@@ -572,6 +572,11 @@ export const notCovered: NotCovered[] = [
 			"the SvelteKit remote functions lab calls a SvelteKit server that the build or the page names, so it shows nothing of its own without one, and with one its counters, live clock and request echo change between runs by design; its eleven checks run on the device against a dev server (README of the package, \"Remote functions\") and against its own server module in the package tests",
 	},
 	{
+		route: "/__dev/scale-perf",
+		reason:
+			"the Direct Engine v3 scale-perf hardware lab combines a continuously animating orb, live engine telemetry counters, and an interactive scrub chart driven by scripts/a16-perf-gate.py, so no frozen screenshot frame is static across runs",
+	},
+	{
 		route: "/",
 		reason:
 			"the example's home screen: its title, one line of text, the language button and, in the QA and smoke apps, the link into the lab; it is what the production variant starts on, which `native-qa product` checks (the screen is found by its text in both languages), and a pixel reference of it would only pin the title and one button",

@@ -346,14 +346,20 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     //     - Android MountingManager & EngineRoot read I18nUtil.instance.isRTL(...) so LiveDirection RTL flips
     //       are never clobbered back to LTR on configuration/size changes.
     const iosDirectMod = readFileSync(resolve(pkgRoot, "native/svelte-core/ios/direct/SvelteDirectModule.swift"), "utf8");
+    const androidDirection = readFileSync(
+      resolve(pkgRoot, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/views/Direction.kt"),
+      "utf8",
+    );
     const androidRoot = readFileSync(
       resolve(pkgRoot, "native/svelte-core/android/src/main/java/expo/modules/svelteengine/views/EngineRoot.kt"),
       "utf8",
     );
     expect(iosDirectMod).toContain("DirectMountingManager.shared.rootView.emitSurfaceConfigIfNeeded(force: true)");
     expect(directView).toContain("UIApplication.shared.preferredContentSizeCategory");
-    expect(androidMount).toContain("I18nUtil.instance.isRTL(reactContext)");
-    expect(androidRoot).toContain("I18nUtil.instance.isRTL(context)");
+    expect(androidDirection).toContain("fun isRtlApp(context: Context): Boolean = I18nUtil.instance.isRTL(context)");
+    expect(androidDirection).toContain("fun View.isRtlLayout(): Boolean = isRtlApp(context)");
+    expect(androidMount).toContain("isRtlApp(appContext)");
+    expect(androidRoot).toContain("isRtlLayout()");
 
     // 19. Physical iPhone SE 3 real-device fixes:
     //     - DirectModalView defers presentation cleanly, retries when presenter is dismissing, and re-presents if re-opened mid-dismiss.

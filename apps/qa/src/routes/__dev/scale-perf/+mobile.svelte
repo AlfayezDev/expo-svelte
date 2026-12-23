@@ -35,6 +35,7 @@
 
   const CHART_W = 340;
   const CHART_H = 160;
+  const CHART_PAD_X = 12;
   const SLIDER_W = 300;
   const YEARS = 30;
 
@@ -42,7 +43,7 @@
   const totalSeries: [number, number][] = [];
   const principalSeries: [number, number][] = [];
   for (let i = 0; i <= YEARS; i++) {
-    const x = (i / YEARS) * CHART_W;
+    const x = CHART_PAD_X + (i / YEARS) * (CHART_W - CHART_PAD_X * 2);
     const total = 50000 * Math.pow(1.085, i) + 2500 * 12 * ((Math.pow(1.085, i) - 1) / 0.085);
     const principal = 50000 + 2500 * 12 * i;
     const maxVal = 4_200_000;
@@ -55,12 +56,12 @@
     // Subtle grid lines
     for (let g = 1; g <= 3; g++) {
       const y = (CHART_H / 4) * g;
-      b.beginPath().moveTo(0, y).lineTo(CHART_W, y).stroke("#94a3b828", 1, false);
+      b.beginPath().moveTo(CHART_PAD_X, y).lineTo(CHART_W - CHART_PAD_X, y).stroke("#94a3b828", 1, false);
     }
     // Primary compounded wealth area fill + stroke
     b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
     for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
-    b.lineTo(CHART_W, CHART_H).lineTo(0, CHART_H).closePath()
+    b.lineTo(CHART_W - CHART_PAD_X, CHART_H).lineTo(CHART_PAD_X, CHART_H).closePath()
       .fillLinearGradient("#10b98155", "#10b98105", 0, 12, 0, CHART_H);
     b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
     for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
@@ -69,7 +70,7 @@
     // Secondary principal area fill + stroke
     b.beginPath().moveTo(principalSeries[0]![0], principalSeries[0]![1]);
     for (let i = 1; i < principalSeries.length; i++) b.lineTo(principalSeries[i]![0], principalSeries[i]![1]);
-    b.lineTo(CHART_W, CHART_H).lineTo(0, CHART_H).closePath()
+    b.lineTo(CHART_W - CHART_PAD_X, CHART_H).lineTo(CHART_PAD_X, CHART_H).closePath()
       .fillLinearGradient("#3b82f640", "#3b82f605", 0, 40, 0, CHART_H);
     b.beginPath().moveTo(principalSeries[0]![0], principalSeries[0]![1]);
     for (let i = 1; i < principalSeries.length; i++) b.lineTo(principalSeries[i]![0], principalSeries[i]![1]);

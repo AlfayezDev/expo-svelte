@@ -5,7 +5,9 @@ import UIKit
 /// Decodes flat binary commands (`StylePropId.CanvasCommands = 93`) and renders natively via
 /// CoreGraphics with UI-thread `DirectMotionHost` scrub & reveal support (`canvasScrubX = 20`, `canvasProgress = 21`).
 /// Law 4: ZERO React, Fabric, or Folly imports.
-public final class DirectCanvasView: DirectView {
+public final class DirectCanvasView: UIView, DirectNodeView {
+  public let directState: DirectNodeState
+
   private enum DrawCmd {
     case fillSolid(CGPath, UIColor)
     case fillGradient(CGPath, CGGradient, CGPoint, CGPoint)
@@ -28,15 +30,23 @@ public final class DirectCanvasView: DirectView {
   private var motionScrubX: CGFloat = -1
   private var motionProgress: CGFloat = 1
 
-  public override init(tag: Int32, kind: DirectKind) {
-    super.init(tag: tag, kind: kind)
+  public init(tag: Int32, kind: DirectKind = .canvas) {
+    self.directState = DirectNodeState(tag: tag, kind: kind)
+    super.init(frame: .zero)
     isOpaque = false
+    backgroundColor = .clear
     contentMode = .redraw
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 
   private static func colorFromArgb(_ argb: Int32) -> UIColor {

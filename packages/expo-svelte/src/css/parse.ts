@@ -4,6 +4,10 @@
  * dropped, whitespace runs collapse to one space (outside strings), strings and escapes (`\:`, `\/`, `\(`, `\31 0`) stay as written.
  */
 
+import { indexOfTop, splitTop } from "../runtime/color-convert.ts";
+
+export { indexOfTop, splitTop };
+
 export type Declaration = { kind: "decl"; property: string; value: string; important: boolean };
 export type Rule = { kind: "rule"; selector: string; body: Item[] };
 /** `body` is `null` for a statement (`@layer a, b;`, `@import "x";`). */
@@ -121,48 +125,6 @@ function parseBody(css: string, from: number, nested: boolean): { items: Item[];
 
 export function parseCss(css: string): Item[] {
   return parseBody(css, 0, false).items;
-}
-
-/** The index of the first `char` outside strings, parentheses, brackets and escapes, or -1. */
-export function indexOfTop(text: string, char: string): number {
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] as string;
-    if (c === "\\") i++;
-    else if (c === '"' || c === "'") {
-      i++;
-      while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
-    } else if (c === "(" || c === "[") depth++;
-    else if (c === ")" || c === "]") depth--;
-    else if (depth === 0 && c === char) return i;
-  }
-  return -1;
-}
-
-/** Splits at every `separator` (a comma, a space) outside strings, parentheses, brackets and escapes; empty parts are kept for commas, dropped for spaces. */
-export function splitTop(text: string, separator: "," | " "): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  const push = (end: number) => {
-    const part = text.slice(start, end).trim();
-    if (part !== "" || separator === ",") parts.push(part);
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] as string;
-    if (c === "\\") i++;
-    else if (c === '"' || c === "'") {
-      i++;
-      while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
-    } else if (c === "(" || c === "[") depth++;
-    else if (c === ")" || c === "]") depth--;
-    else if (depth === 0 && (separator === "," ? c === "," : c === " ")) {
-      push(i);
-      start = i + 1;
-    }
-  }
-  push(text.length);
-  return parts;
 }
 
 /** An identifier with its CSS escapes resolved: `md\:p-10` is `md:p-10`, `\32 xl` is `2xl`. Reads from `from` while characters are identifier characters or escapes. */
