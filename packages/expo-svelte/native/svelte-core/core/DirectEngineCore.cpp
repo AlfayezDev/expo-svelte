@@ -374,6 +374,7 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
       const uint16_t tsIdx = core.aux_[slot].textSlab;
       if (tsIdx != kNoSlab) {
         const bool nodeRtl = core.resolveNodeRtl(slot, core.activeRtl_);
+        ++core.commitTextMeasures_;
         res = core.measurer_->measureText(
             core.textPool_.at(tsIdx).spec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
         core.aux_[slot].lastPreparedHandle = res.preparedObjectIndex;
@@ -616,6 +617,7 @@ void DirectEngineCore::resetAll() noexcept {
   blurPool_.resetAll();
   if (motionCore_ != nullptr) motionCore_->clear();
   if (gestureCore_ != nullptr) gestureCore_->clear();
+  resetTelemetry();
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
     for (int32_t &t : scrollOffsetTag_) t = 0;

@@ -160,6 +160,33 @@ struct AnimatedLayoutOp {
   float val = 0.f;
 };
 
+// Zero-allocation per-commit and cumulative observability counters (`DirectEngineCore::lastCommitTelemetry()`).
+// Timing fields (`*Us`) are NEVER mixed into `stateDigest64()` so deterministic simulation remains bit-exact.
+struct CommitTelemetry {
+  uint64_t commitSeq = 0;
+  uint64_t totalCommits = 0;
+  uint32_t liveSlots = 0;
+  uint32_t visitedSlots = 0;
+  uint32_t dirtySlots = 0;
+  uint32_t layoutRootsRun = 0;
+  uint32_t layoutBoundariesHit = 0;
+  uint32_t textMeasures = 0;
+  uint32_t paintOnlyTextUpdates = 0;
+  uint32_t lazyCulledSlots = 0;
+  uint32_t emittedOps = 0;
+  uint32_t decodeUs = 0;
+  uint32_t yogaUs = 0;
+  uint32_t diffUs = 0;
+  uint32_t totalCommitUs = 0;
+  uint32_t maxCommitUs = 0;
+  uint32_t maxYogaUs = 0;
+  uint64_t totalVisitedSlots = 0;
+  uint64_t totalLayoutRootsRun = 0;
+  uint64_t totalTextMeasures = 0;
+  uint64_t totalPaintOnlyTextUpdates = 0;
+};
+static_assert(std::is_trivially_copyable_v<CommitTelemetry>, "CommitTelemetry must be POD / trivially copyable");
+
 // Platform-neutral outbound transaction matching `MountingManager.onTransaction(surfaceId, ops, strings, objects)`.
 struct OutBatch {
   int32_t surfaceId = 0;
@@ -611,8 +638,15 @@ class DirectEngineCore {
   const NodeArena &arena() const noexcept { return arena_; }
   uint32_t yogaAllocatedCount() const noexcept { return yogaAllocatedCount_; }
   StyleAtomPool &atomPool() noexcept { return atomPool_; }
+  const CommitTelemetry &lastCommitTelemetry() const noexcept { return telemetry_; }
+  void resetTelemetry() noexcept {
+    telemetry_ = CommitTelemetry{};
+    pendingDecodeUs_ = 0u;
+    commitTextMeasures_ = 0u;
+  }
   // Owner-cascading rule engine hooks (Tier 2 lifetime teardown on `reclaimSlots` / `destroySurface`).
   void attachMotionCore(motion::GraphState *motion) noexcept { motionCore_ = motion; }
+  const motion::GraphState *motionCore() const noexcept { return motionCore_; }
   void attachGestureCore(gesture::SpecStore *gesture) noexcept { gestureCore_ = gesture; }
   uint32_t liveKindSlabCount() const noexcept {
     return scrollPool_.liveCount() + inputPool_.liveCount() + switchPool_.liveCount() +
@@ -887,6 +921,9 @@ class DirectEngineCore {
   std::vector<float> listPlacedXDp_;
   std::vector<float> listPlacedYDp_;
 
+  CommitTelemetry telemetry_{};
+  uint32_t pendingDecodeUs_ = 0u;
+  uint32_t commitTextMeasures_ = 0u;
   uint32_t dstMutant_ = 0;
 };
 

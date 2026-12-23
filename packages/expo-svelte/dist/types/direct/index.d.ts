@@ -13,3 +13,4 @@ export * from "./host.js";
 export * from "./jsi-transport.js";
 export * from "./motion.js";
 export * from "./gestures.js";
+export * from "./telemetry.js";

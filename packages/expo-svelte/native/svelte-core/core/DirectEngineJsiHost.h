@@ -261,6 +261,82 @@ class DirectEngineJsiHostObject final
           });
     }
 
+    if (prop == "getTelemetry") {
+      auto self = this->shared_from_this();
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            if (!self->sink_.isEpochValid()) return jsi::Value::null();
+            CommitTelemetry ct{};
+            motion::MotionTelemetry mt{};
+            bool hasMotion = false;
+            {
+              std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
+              ct = self->sink_.core().lastCommitTelemetry();
+              if (const auto *mc = self->sink_.core().motionCore()) {
+                mt = mc->telemetry();
+                hasMotion = true;
+              }
+            }
+            auto out = jsi::Object(runtime);
+            auto commitObj = jsi::Object(runtime);
+            commitObj.setProperty(runtime, "commitSeq", static_cast<double>(ct.commitSeq));
+            commitObj.setProperty(runtime, "totalCommits", static_cast<double>(ct.totalCommits));
+            commitObj.setProperty(runtime, "liveSlots", static_cast<int>(ct.liveSlots));
+            commitObj.setProperty(runtime, "visitedSlots", static_cast<int>(ct.visitedSlots));
+            commitObj.setProperty(runtime, "dirtySlots", static_cast<int>(ct.dirtySlots));
+            commitObj.setProperty(runtime, "layoutRootsRun", static_cast<int>(ct.layoutRootsRun));
+            commitObj.setProperty(runtime, "layoutBoundariesHit", static_cast<int>(ct.layoutBoundariesHit));
+            commitObj.setProperty(runtime, "textMeasures", static_cast<int>(ct.textMeasures));
+            commitObj.setProperty(runtime, "paintOnlyTextUpdates", static_cast<int>(ct.paintOnlyTextUpdates));
+            commitObj.setProperty(runtime, "lazyCulledSlots", static_cast<int>(ct.lazyCulledSlots));
+            commitObj.setProperty(runtime, "emittedOps", static_cast<int>(ct.emittedOps));
+            commitObj.setProperty(runtime, "decodeUs", static_cast<int>(ct.decodeUs));
+            commitObj.setProperty(runtime, "yogaUs", static_cast<int>(ct.yogaUs));
+            commitObj.setProperty(runtime, "diffUs", static_cast<int>(ct.diffUs));
+            commitObj.setProperty(runtime, "totalCommitUs", static_cast<int>(ct.totalCommitUs));
+            commitObj.setProperty(runtime, "maxCommitUs", static_cast<int>(ct.maxCommitUs));
+            commitObj.setProperty(runtime, "maxYogaUs", static_cast<int>(ct.maxYogaUs));
+            commitObj.setProperty(runtime, "totalVisitedSlots", static_cast<double>(ct.totalVisitedSlots));
+            commitObj.setProperty(runtime, "totalLayoutRootsRun", static_cast<double>(ct.totalLayoutRootsRun));
+            commitObj.setProperty(runtime, "totalTextMeasures", static_cast<double>(ct.totalTextMeasures));
+            commitObj.setProperty(runtime, "totalPaintOnlyTextUpdates", static_cast<double>(ct.totalPaintOnlyTextUpdates));
+            out.setProperty(runtime, "commit", std::move(commitObj));
+
+            if (hasMotion) {
+              auto motionObj = jsi::Object(runtime);
+              motionObj.setProperty(runtime, "nodesUsed", static_cast<int>(mt.nodesUsed));
+              motionObj.setProperty(runtime, "nodesCapacity", static_cast<int>(mt.nodesCapacity));
+              motionObj.setProperty(runtime, "nodesPeak", static_cast<int>(mt.nodesPeak));
+              motionObj.setProperty(runtime, "bindingsUsed", static_cast<int>(mt.bindingsUsed));
+              motionObj.setProperty(runtime, "bindingsCapacity", static_cast<int>(mt.bindingsCapacity));
+              motionObj.setProperty(runtime, "bindingsPeak", static_cast<int>(mt.bindingsPeak));
+              motionObj.setProperty(runtime, "textBindingsUsed", static_cast<int>(mt.textBindingsUsed));
+              motionObj.setProperty(runtime, "activeAnims", static_cast<int>(mt.activeAnims));
+              motionObj.setProperty(runtime, "activeTracks", static_cast<int>(mt.activeTracks));
+              motionObj.setProperty(runtime, "occludedPausedAnims", static_cast<int>(mt.occludedPausedAnims));
+              motionObj.setProperty(runtime, "layoutPropWrites", static_cast<int>(mt.layoutPropWrites));
+              motionObj.setProperty(runtime, "overflowDrops", static_cast<int>(mt.overflowDrops));
+              motionObj.setProperty(runtime, "stepUs", static_cast<int>(mt.stepUs));
+              motionObj.setProperty(runtime, "maxStepUs", static_cast<int>(mt.maxStepUs));
+              out.setProperty(runtime, "motion", std::move(motionObj));
+            }
+            return out;
+          });
+    }
+
+    if (prop == "resetTelemetry") {
+      auto self = this->shared_from_this();
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            if (!self->sink_.isEpochValid()) return jsi::Value::undefined();
+            std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
+            self->sink_.core().resetTelemetry();
+            return jsi::Value::undefined();
+          });
+    }
+
     return jsi::Value::undefined();
   }
 

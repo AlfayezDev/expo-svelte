@@ -10,10 +10,12 @@
 // - Sub-stepped RK4 spring integration (`<= 1/240s`) for stability at high stiffness.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 
 namespace expo::sveltecore::motion {
 
@@ -153,6 +155,29 @@ constexpr int32_t kCmdUnbindPropRestore = 20;
 inline bool isColorProp(int32_t propCode) noexcept {
   return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
 }
+
+inline bool isLayoutProp(int32_t propCode) noexcept {
+  return propCode == kPropWidth || propCode == kPropHeight || propCode == kPropTop || propCode == kPropLeft;
+}
+
+// Zero-allocation observability snapshot for `MotionGraphCore::GraphState`.
+struct MotionTelemetry {
+  uint32_t nodesUsed = 0;
+  uint32_t nodesCapacity = static_cast<uint32_t>(kMaxNodes - 1);
+  uint32_t nodesPeak = 0;
+  uint32_t bindingsUsed = 0;
+  uint32_t bindingsCapacity = static_cast<uint32_t>(kMaxBindings);
+  uint32_t bindingsPeak = 0;
+  uint32_t textBindingsUsed = 0;
+  uint32_t activeAnims = 0;
+  uint32_t activeTracks = 0;
+  uint32_t occludedPausedAnims = 0;
+  uint32_t layoutPropWrites = 0;
+  uint32_t overflowDrops = 0;
+  uint32_t stepUs = 0;
+  uint32_t maxStepUs = 0;
+};
+static_assert(std::is_trivially_copyable_v<MotionTelemetry>, "MotionTelemetry must be POD / trivially copyable");
 
 inline float clampf(float v, float lo, float hi) noexcept {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -543,9 +568,44 @@ class GraphState {
   int32_t pendingRemovedScrollCount = 0;
   int32_t pendingRemovedScrollValues[kMaxScrollLinks]{};
   bool pendingKeyboardLinksChanged = false;
+  uint32_t liveNodesCount = 0;
+  uint32_t nodesPeak = 0;
+  uint32_t bindingsPeak = 0;
+  uint32_t layoutPropWrites = 0;
+  uint32_t overflowDrops = 0;
+  uint32_t occludedPausedAnims = 0;
+  uint32_t lastStepUs = 0;
+  uint32_t maxStepUs = 0;
   uint32_t dstMutant = 0;
 
   void setDstMutant(uint32_t mutantId) noexcept { dstMutant = mutantId; }
+  MotionTelemetry telemetry() const noexcept {
+    MotionTelemetry t{};
+    t.nodesUsed = liveNodesCount;
+    t.nodesCapacity = static_cast<uint32_t>(kMaxNodes - 1);
+    t.nodesPeak = nodesPeak;
+    t.bindingsUsed = static_cast<uint32_t>(bindingCount);
+    t.bindingsCapacity = static_cast<uint32_t>(kMaxBindings);
+    t.bindingsPeak = bindingsPeak;
+    t.textBindingsUsed = 0u;
+    t.activeAnims = static_cast<uint32_t>(activeAnimCount);
+    t.activeTracks = static_cast<uint32_t>(activeTrackCount);
+    t.occludedPausedAnims = occludedPausedAnims;
+    t.layoutPropWrites = layoutPropWrites;
+    t.overflowDrops = overflowDrops;
+    t.stepUs = lastStepUs;
+    t.maxStepUs = maxStepUs;
+    return t;
+  }
+  void resetTelemetry() noexcept {
+    nodesPeak = liveNodesCount;
+    bindingsPeak = static_cast<uint32_t>(bindingCount);
+    layoutPropWrites = 0u;
+    overflowDrops = 0u;
+    occludedPausedAnims = 0u;
+    lastStepUs = 0u;
+    maxStepUs = 0u;
+  }
   void clearFinishes() noexcept { finishCount = 0; }
   bool hasActiveWork() const noexcept { return activeAnimCount > 0 || activeTrackCount > 0; }
   int32_t totalActiveWorkCount() const noexcept { return activeAnimCount + activeTrackCount; }
@@ -553,13 +613,21 @@ class GraphState {
   static constexpr bool validId(int32_t id) noexcept { return id >= 1 && id < kMaxNodes; }
 
   bool createValue(int32_t id, float initial) noexcept {
-    if (!validId(id)) return false;
+    if (!validId(id)) {
+      ++overflowDrops;
+      return false;
+    }
     Node &n = nodes[id];
+    const bool wasFree = (n.kind == kKindFree);
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
     n.kind = kKindValue;
     n.value = std::isfinite(initial) ? initial : 0.f;
     n.dirty = true;
+    if (wasFree) {
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
+    }
     return true;
   }
 
@@ -569,6 +637,8 @@ class GraphState {
     if (n.kind == kKindFree) {
       if (!allowCreate) return false;
       n.kind = kKindValue;
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
     } else if (n.kind != kKindValue) {
       return false;
     }
@@ -598,7 +668,11 @@ class GraphState {
       float by2 = 1.f) noexcept {
     if (!validId(id) || !std::isfinite(toValue)) return false;
     Node &n = nodes[id];
-    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind == kKindFree) {
+      n.kind = kKindValue;
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
+    }
     if (n.kind != kKindValue) return false;
     cancelInternal(id, n);
     if (durationMs <= 0.f && delayMs <= 0.f) {
@@ -633,7 +707,11 @@ class GraphState {
       float restSpeed = 0.005f) noexcept {
     if (!validId(id) || !std::isfinite(toValue)) return false;
     Node &n = nodes[id];
-    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind == kKindFree) {
+      n.kind = kKindValue;
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
+    }
     if (n.kind != kKindValue) return false;
     const float inheritedVel = std::isfinite(initVelocity)
         ? initVelocity
@@ -663,7 +741,11 @@ class GraphState {
       float clampMax = std::numeric_limits<float>::infinity()) noexcept {
     if (!validId(id) || !std::isfinite(velocity)) return false;
     Node &n = nodes[id];
-    if (n.kind == kKindFree) n.kind = kKindValue;
+    if (n.kind == kKindFree) {
+      n.kind = kKindValue;
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
+    }
     if (n.kind != kKindValue) return false;
     cancelInternal(id, n);
     n.animKind = kAnimDecay;
@@ -755,12 +837,20 @@ class GraphState {
       int32_t extrap = kExtrapClamp,
       const float *inputs = nullptr,
       const float *outputs = nullptr) noexcept {
-    if (!validId(outId)) return false;
+    if (!validId(outId)) {
+      ++overflowDrops;
+      return false;
+    }
     if (wouldCreateCycle(outId, aId) || wouldCreateCycle(outId, bId)) return false;
     Node &n = nodes[outId];
+    const bool wasFree = (n.kind == kKindFree);
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
     n.kind = kKindDerived;
+    if (wasFree) {
+      ++liveNodesCount;
+      if (liveNodesCount > nodesPeak) nodesPeak = liveNodesCount;
+    }
     n.op = op;
     n.parentA = validId(aId) ? aId : 0;
     n.parentB = validId(bId) ? bId : 0;
@@ -782,8 +872,10 @@ class GraphState {
   void releaseNode(int32_t id) noexcept {
     if (!validId(id)) return;
     Node &n = nodes[id];
+    const bool wasLive = (n.kind != kKindFree);
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
+    if (wasLive && liveNodesCount > 0u) --liveNodesCount;
     if (scrollBound[id]) {
       scrollBound[id] = false;
       bool seen = false;
@@ -904,9 +996,16 @@ class GraphState {
       }
     }
     if (slot < 0) {
-      if (bindingCount >= kMaxBindings) return false;
+      if (bindingCount >= kMaxBindings) {
+        ++overflowDrops;
+        return false;
+      }
       slot = bindingCount++;
+      if (static_cast<uint32_t>(bindingCount) > bindingsPeak) {
+        bindingsPeak = static_cast<uint32_t>(bindingCount);
+      }
     }
+    if (isLayoutProp(propCode)) ++layoutPropWrites;
     PropBinding &b = bindings[slot];
     b.active = true;
     b.bindingId = bindingId;
@@ -994,7 +1093,10 @@ class GraphState {
       markRestoredTag(targetTag);
       markRemainingTracksDirty(targetTag);
     }
-    if (trackCount >= kMaxTracks) return false;
+    if (trackCount >= kMaxTracks) {
+      ++overflowDrops;
+      return false;
+    }
     int32_t needFloats = 0;
     int32_t needColors = 0;
     if ((mask & kTrackOpacity) != 0) { if (!opacities) return false; needFloats += frames; }
@@ -1479,6 +1581,7 @@ class GraphState {
   }
 
   bool step(float dtSecRaw) noexcept {
+    const auto tStepStart = std::chrono::steady_clock::now();
     const float dtSec = clampf(dtSecRaw, 0.f, 0.05f);
     const float dtMs = dtSec * 1000.f;
     bool anyMoved = false;
@@ -1534,6 +1637,11 @@ class GraphState {
     activeTrackCount = tracksRemaining;
 
     evaluateGraph();
+    lastStepUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - tStepStart)
+            .count());
+    if (lastStepUs > maxStepUs) maxStepUs = lastStepUs;
     return anyMoved;
   }
 
@@ -1698,6 +1806,14 @@ class GraphState {
     keyboardLinkCount = 0;
     pendingRemovedScrollCount = 0;
     pendingKeyboardLinksChanged = false;
+    liveNodesCount = 0u;
+    nodesPeak = 0u;
+    bindingsPeak = 0u;
+    layoutPropWrites = 0u;
+    overflowDrops = 0u;
+    occludedPausedAnims = 0u;
+    lastStepUs = 0u;
+    maxStepUs = 0u;
   }
 
   uint64_t stateDigest64() const noexcept {

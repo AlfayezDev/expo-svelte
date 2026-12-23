@@ -1,5 +1,7 @@
 #include "CoreInternal.h"
 
+#include <chrono>
+
 namespace expo::sveltecore {
 using namespace detail;
 
@@ -109,6 +111,7 @@ void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surface
 
 
 CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch) {
+  const auto tCommitStart = std::chrono::steady_clock::now();
   const int32_t idx = arena_.findSurfaceIndex(surfaceId);
   if (idx < 0) return CoreStatus::SurfaceNotFound;
   const auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
@@ -120,6 +123,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   activeDensity_ = surf->density;
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
+  commitTextMeasures_ = 0u;
+  uint32_t layoutRootsRun = 0u;
+  uint32_t dirtySlots = 0u;
 
   // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
   // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
@@ -133,6 +139,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
 
   // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
+  const auto tYogaStart = std::chrono::steady_clock::now();
   const bool configDirty = surfaceLayoutConfigDirty_[idx];
   bool ranLayout = false;
   try {
@@ -146,6 +153,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       if (configDirty || YGNodeIsDirty(rootYg) || !aux_[surf->rootSlot].committedLayout.valid) {
         YGNodeCalculateLayout(rootYg, surf->widthDp, surf->heightDp, dir);
         ranLayout = true;
+        ++layoutRootsRun;
       }
     }
     // Calculate layout for detached Modal Yoga roots on this surface.
@@ -164,6 +172,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             YGNodeCalculateLayout(modalRootYg_[slot], mw, mh, dir);
             aux_[slot].modalLayoutDirty = false;
             ranLayout = true;
+            ++layoutRootsRun;
           }
         }
       }
@@ -172,6 +181,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   } catch (const std::exception &) {
     return CoreStatus::LayoutException;
   }
+  const auto tYogaEnd = std::chrono::steady_clock::now();
 
   // Collect live slots on this surface using reusable scratch buffers.
   auto &ordered = scratchOrdered_;
@@ -491,12 +501,14 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     auto &a = aux_[slot];
     const int32_t tag = arena_.tagOf(slot);
     const Kind kind = arena_.kindOf(slot);
+    bool slotMutated = false;
     if (a.propsDirty) {
       outBatch.putInt(kOpUpdateProps);
       outBatch.putInt(tag);
       outBatch.putInt(kind);
       encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
       a.propsDirty = false;
+      slotMutated = true;
     }
     if (a.stateDirty && kindHasState(kind)) {
       if (kind == kText) ensurePreparedTextForSlot(slot);
@@ -506,6 +518,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
       a.stateDirty = false;
       a.lastPreparedHandle = -1;
+      slotMutated = true;
     }
     if (ranLayout || !a.committedLayout.valid || configDirty) {
       YGNodeRef yg = ygNodes_[slot];
@@ -516,6 +529,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
           const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
           encodeLayoutOp(outBatch, tag, lm);
           a.committedLayout = lm;
+          slotMutated = true;
           if (sizeChanged && props_[slot].radiusPercentMask != 0) {
             outBatch.putInt(kOpUpdateProps);
             outBatch.putInt(tag);
@@ -528,12 +542,42 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         }
       }
     }
+    if (slotMutated) ++dirtySlots;
   }
 
   // Emit OP_DELETE strictly after all OP_REMOVEs.
   if (dstMutant_ != 3) emitPendingDeletes();
 
   outBatch.putInt(kOpEnd);
+
+  const auto tCommitEnd = std::chrono::steady_clock::now();
+  const auto yogaUs = static_cast<uint32_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(tYogaEnd - tYogaStart).count());
+  const auto diffUs = static_cast<uint32_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tYogaEnd).count());
+  const auto totalUs = static_cast<uint32_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tCommitStart).count());
+  telemetry_.commitSeq = txSeq;
+  ++telemetry_.totalCommits;
+  telemetry_.liveSlots = surf->nodeCount;
+  telemetry_.visitedSlots = static_cast<uint32_t>(ordered.size());
+  telemetry_.dirtySlots = dirtySlots + static_cast<uint32_t>(surfaceDeletes.size());
+  telemetry_.layoutRootsRun = layoutRootsRun;
+  telemetry_.layoutBoundariesHit = 0u;
+  telemetry_.textMeasures = commitTextMeasures_;
+  telemetry_.paintOnlyTextUpdates = 0u;
+  telemetry_.lazyCulledSlots = 0u;
+  telemetry_.emittedOps = static_cast<uint32_t>(outBatch.ops.size());
+  telemetry_.decodeUs = pendingDecodeUs_;
+  pendingDecodeUs_ = 0u;
+  telemetry_.yogaUs = yogaUs;
+  telemetry_.diffUs = diffUs;
+  telemetry_.totalCommitUs = totalUs;
+  if (totalUs > telemetry_.maxCommitUs) telemetry_.maxCommitUs = totalUs;
+  if (yogaUs > telemetry_.maxYogaUs) telemetry_.maxYogaUs = yogaUs;
+  telemetry_.totalVisitedSlots += telemetry_.visitedSlots;
+  telemetry_.totalLayoutRootsRun += layoutRootsRun;
+  telemetry_.totalTextMeasures += commitTextMeasures_;
   return CoreStatus::Ok;
 }
 

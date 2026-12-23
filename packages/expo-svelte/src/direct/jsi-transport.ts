@@ -19,6 +19,7 @@ import {
   type DirectResolvedAsset,
 } from "./host-context.ts";
 import type { ForeignSlotAdapter } from "./slot-adapter.ts";
+import type { DirectEngineTelemetry } from "./telemetry.ts";
 import type { CoreStatusValue } from "./wire-constants.ts";
 
 export interface DirectDrainedEvent {
@@ -42,6 +43,8 @@ export interface GlobalDirectEngineJsi {
   drainEvents?(): readonly DirectDrainedEvent[];
   motionBatch?(ints: Int32Array, floats: Float32Array): boolean;
   gestureBatch?(ints: Int32Array, floats: Float32Array): boolean;
+  getTelemetry?(): DirectEngineTelemetry | null;
+  resetTelemetry?(): void;
 }
 
 /** Air-gapped motion backend interface (Android JSI or iOS `SvelteMotion` Expo module). */

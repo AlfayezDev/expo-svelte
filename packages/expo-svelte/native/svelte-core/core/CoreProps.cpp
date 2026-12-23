@@ -1,5 +1,7 @@
 #include "CoreInternal.h"
 
+#include <chrono>
+
 namespace expo::sveltecore {
 using namespace detail;
 
@@ -1463,6 +1465,7 @@ CoreStatus DirectEngineCore::execCommands(
   if (cmdCount > kMaxCommandIntsPerBatch || stringCount > kMaxStringsPerBatch) {
     return CoreStatus::CapacityExceeded;
   }
+  const auto tDecodeStart = std::chrono::steady_clock::now();
   uint32_t cursor = 0;
   while (cursor < cmdCount) {
     int32_t op = 0;
@@ -1776,6 +1779,10 @@ CoreStatus DirectEngineCore::execCommands(
         if (!readInt(cmds, cursor, cmdCount, sid) || !readInt(cmds, cursor, cmdCount, txLo) ||
             !readInt(cmds, cursor, cmdCount, txHi))
           return CoreStatus::TruncatedCommand;
+        pendingDecodeUs_ = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - tDecodeStart)
+                .count());
         if (outBatch) {
           const uint64_t txSeq = (static_cast<uint64_t>(static_cast<uint32_t>(txHi)) << 32) |
                                  static_cast<uint32_t>(txLo);
