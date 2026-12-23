@@ -106,7 +106,7 @@ function syncNativeLocale(tag: string): void {
   }
 }
 
-/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.), syncs OS locale when supported, and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). */
+/** Updates the app's live language tag (`"ar"`, `"en-US"`, etc.), syncs OS locale when supported, and notifies reactive readers (including `:root[lang="..."]` and `:lang(...)` CSS rules). Android recreates the activity, which resets the state and scroll positions of the open screens, unless the plugin's `locales` option lists the app's languages. */
 export function setLang(next: string): void {
   if (typeof next !== "string" || next.trim() === "") {
     throw new Error(`expo-svelte: invalid lang ${JSON.stringify(next)} (expected a non-empty BCP-47 language tag)`);

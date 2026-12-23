@@ -596,6 +596,45 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 	});
 
+	test('a change of the surface alone (font scale, size, direction) is laid out at once, and the same report again costs nothing', async () => {
+		const { cpp, kt } = ensureWorkers();
+		await cpp.send('RESET');
+		await kt.send('RESET');
+		const transport = new QueuedNativeTransport();
+		const host = new DirectHost(createHostContext({ transport }));
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+		const label = el('native-text', { style: { fontSize: 20 } }, [txt('Total')]);
+		const box = el('native-view', { style: { width: 50, height: 10 } });
+		appendChild(root, el('native-view', { style: { flex: 1, alignItems: 'flex-start' } }, [label, box]));
+		const config = { widthDp: 1080 / 2.6, heightDp: 800, density: 2, fontScale: 1, rtl: false };
+		host.startSurface(1, root, config);
+		await transport.drainToNative(cpp, kt, host);
+		const before = await transport.syncRect(cpp, host.tagOf(label)!);
+		expect((await transport.syncRect(cpp, host.tagOf(box)!)).x).toBe(0);
+
+		host.setSurfaceConfig(1, { fontScale: 2 });
+		host.flushAll();
+		await transport.drainToNative(cpp, kt, host);
+		expect((await transport.syncRect(cpp, host.tagOf(label)!)).height).toBeGreaterThan(before.height * 1.5);
+
+		host.setSurfaceConfig(1, { rtl: true, widthDp: 1000 / 3 });
+		host.flushAll();
+		await transport.drainToNative(cpp, kt, host);
+		expect((await transport.syncRect(cpp, host.tagOf(box)!)).x).toBeCloseTo(1000 / 3 - 50, 0);
+
+		let submitted = 0;
+		const submit = transport.submitBatch.bind(transport);
+		transport.submitBatch = (batch) => { submitted++; return submit(batch); };
+		host.setSurfaceConfig(1, { widthDp: Math.fround(1000 / 3), heightDp: 800, density: 2, fontScale: 2, rtl: true });
+		host.flushAll();
+		expect(submitted).toBe(0);
+
+		host.stopSurface(1);
+		await transport.drainToNative(cpp, kt, host);
+		await kt.send('STOP_SURF 1');
+	}, 30_000);
+
 	test('native chrome is told the mode the screens are drawn in: at the start, before the screens change, and once per change', () => {
 		const calls: string[] = [];
 		let change: (scheme: 'light' | 'dark') => void = () => {};
@@ -733,6 +772,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 
 		const batchesBeforeResize = queuedBatches.length;
 		pushAndWake(11, 'surfaceConfig', { widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1.1, rtl: true });
+		runtime.flush();
 		expect(queuedBatches.length).toBeGreaterThan(batchesBeforeResize);
 
 		// Regression guard: Android ScrollView hosts strictly ONE direct child (implicit Kind.View content container).

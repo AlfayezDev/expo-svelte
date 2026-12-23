@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -17,6 +18,7 @@ import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NavProps
 import expo.modules.svelteengine.SystemBarsRules
 import expo.modules.svelteengine.TransitionRules
+import java.lang.ref.WeakReference
 import kotlin.math.max
 
 /** The system bar options of a screen (record 125); styles are 0 auto, 1 light icons, 2 dark icons. */
@@ -333,8 +335,8 @@ object SystemBars {
   private var queued = false
   private var original: Int? = null
   private var applied: SystemBarsSpec? = null
-  // The window has been written at least once: without it `applied == null` is also the spec of an app that sets no option, and its default was never written.
-  private var written = false
+  // The window last written: before the first, `applied == null` is also the spec of an app that sets no option, and a recreated activity's window is in its theme's state.
+  private var target = WeakReference<Window>(null)
   // The appearance the icons were last written for: `auto` follows it, so a switch while the app runs writes the window again.
   private var appliedNight: Boolean? = null
 
@@ -378,8 +380,8 @@ object SystemBars {
 
   private fun apply(root: EngineRoot, spec: SystemBarsSpec?) {
     val night = isNight(root.resources)
-    if (!SystemBarsRules.needsWrite(written, spec == applied, night == appliedNight)) return
     val window = activityOf(root)?.window ?: return
+    if (!SystemBarsRules.needsWrite(target.get() === window, spec == applied, night == appliedNight)) return
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     if (original == null) {
       @Suppress("DEPRECATION")
@@ -398,6 +400,6 @@ object SystemBars {
     window.navigationBarColor = if (spec?.hasNavColor == true) spec.navColor else original ?: 0
     applied = spec
     appliedNight = night
-    written = true
+    target = WeakReference(window)
   }
 }

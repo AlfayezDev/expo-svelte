@@ -723,8 +723,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     var decodeNs = 0L
     var createNs = 0L; var insertNs = 0L; var layoutNs = 0L; var deleteNs = 0L; var textsNs = 0L; var screensNs = 0L
     var create = 0; var update = 0; var layout = 0; var insert = 0; var remove = 0; var delete = 0
-    // The surface changes when the Activity is recreated (a font-scale change): touches go to the one that mounts.
-    if (root.surfaceId != surfaceId) {
+    // The surface changes when the Activity is recreated (a font-scale change): touches go to the one that mounts. React Native numbers surfaces upwards, and the old
+    // one's teardown comes after the new one's first mount.
+    if (surfaceId > root.surfaceId) {
       root.surfaceId = surfaceId
       if (lab.directEngine && surfaceId > 0 && root.width > 0 && root.height > 0) {
         root.reportDirectSurfaceConfig()

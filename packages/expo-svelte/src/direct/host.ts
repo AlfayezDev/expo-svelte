@@ -155,6 +155,8 @@ interface SurfaceRecord {
   readonly surfaceId: number;
   readonly rootNode: NativeNode;
   config: DirectSurfaceConfig;
+  /** `config` changed since the core was told. */
+  configDirty: boolean;
   dirty: boolean;
   createdOnCore: boolean;
   firstCommitSent: boolean;
@@ -405,6 +407,7 @@ export class DirectHost {
       rootNode,
       config: { ...config },
       dirty: true,
+      configDirty: false,
       createdOnCore: false,
       firstCommitSent: false,
       nodes: new Set(),
@@ -419,21 +422,14 @@ export class DirectHost {
   setSurfaceConfig(surfaceId: number, patch: Partial<DirectSurfaceConfig>): void {
     const surf = this.surfaces.get(surfaceId);
     if (!surf) return;
-    surf.config = { ...surf.config, ...patch };
+    const next = { ...surf.config, ...patch };
+    const prev = surf.config;
+    // Native reports floats, JavaScript's own reading is a double.
+    const same = (["widthDp", "heightDp", "density", "fontScale"] as const).every((key) => Math.fround(next[key]) === Math.fround(prev[key]));
+    if (same && next.rtl === prev.rtl) return;
+    surf.config = next;
+    surf.configDirty = true;
     surf.dirty = true;
-    this.writer.reset();
-    this.writer.setSurfaceConfig(
-      surfaceId,
-      surf.config.widthDp,
-      surf.config.heightDp,
-      surf.config.density,
-      surf.config.fontScale,
-      surf.config.rtl,
-    );
-    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
-    if (res.status !== CoreStatus.Ok) {
-      throw new Error(`DirectHost.setSurfaceConfig(${surfaceId}) failed: CoreStatus=${res.status}`);
-    }
     this.scheduleFlush();
   }
 
@@ -912,7 +908,17 @@ export class DirectHost {
           surf.config.fontScale,
           surf.config.rtl,
         );
+      } else if (surf.configDirty) {
+        this.writer.setSurfaceConfig(
+          surfaceId,
+          surf.config.widthDp,
+          surf.config.heightDp,
+          surf.config.density,
+          surf.config.fontScale,
+          surf.config.rtl,
+        );
       }
+      surf.configDirty = false;
 
       // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
       const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
