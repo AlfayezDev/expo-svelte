@@ -9,6 +9,7 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 - **Horizontal `ScrollView` in right-to-left layouts (Android).** The content sat to the left of what scrolling can reach: a screen first shown in Arabic drew its carousels empty, and one switched to Arabic could not scroll them. They now start at the right edge, keep their place when the content or the direction changes, snap from the start edge, and report the right rectangles from `getBoundingClientRect`. iOS and horizontal `List` are unchanged.
 - **`setDirection` survives a configuration change (Android).** The engine took the direction from the configuration, which only has the language's: an app in Arabic on a phone in English turned left to right when the system changed its dark mode, display size or font size. Layout, the native header, the tab bar and the stack's transitions now follow `setDirection`.
 - **Native chrome follows `setColorScheme` (Android).** The header, tab bar, toolbar and system bars kept their old colors when the app changed its own mode, and went back to the manifest's when `setLang` recreated the activity.
+- **Inline styles take every color a stylesheet does.** `hsl()`, `oklch()`, `color-mix()`, `rgb()` with spaces or percentages, and all but eight of the named colors (`orange`, `purple`) painted nothing in `style={{ … }}`.
 
 ## 0.4.0-rc.25 - 2026-12-23
 
