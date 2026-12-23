@@ -32,10 +32,10 @@ export async function makeIosBundleMap(variant: Variant): Promise<IosBundleMap> 
 		const map = join(scratch, "main.jsbundle.map");
 		const made = await exec(
 			"pnpm",
-			["exec", "expo", "export:embed", "--platform", "ios", "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", bundle, "--sourcemap-output", map, "--assets-dest", join(scratch, "assets")],
+			["exec", "expo-svelte", "bundle", "--platform", "ios", "--dev", "false", "--minify", "false", "--reset-cache", "--entry-file", ".expo-svelte/entry.ts", "--bundle-output", bundle, "--sourcemap-output", map, "--assets-dest", join(scratch, "assets")],
 			{ cwd: platformDir, env, timeoutMs: 1_200_000 },
 		);
-		if (made.code !== 0) throw new Error(`expo export:embed (ios, ${variant}) failed (${made.code}): ${(made.stderr || made.stdout).trim().slice(-600)}`);
+		if (made.code !== 0) throw new Error(`expo-svelte bundle (ios, ${variant}) failed (${made.code}): ${(made.stderr || made.stdout).trim().slice(-600)}`);
 		const text = await readFile(map);
 		const sources = sourcesOfMap(JSON.parse(text.toString("utf8")) as RawSourceMap);
 		if (sources.length === 0) throw new Error("the iOS bundle's source map lists no module");

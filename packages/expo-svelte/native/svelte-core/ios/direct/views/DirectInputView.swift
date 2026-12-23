@@ -65,10 +65,18 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   private var selectTextOnFocus = false
   private var baseTextColor: UIColor = .label
   private var motionTextColorArgb: Int32? = nil
+  private var a11yIsElement: Bool = true
+  private var a11yIdentifier: String? = nil
+  private var a11yLabel: String? = nil
+  private var a11yHint: String? = nil
+  private var a11yTraits: UIAccessibilityTraits = []
+  private var a11yValue: String? = nil
+  private var a11yCustomActions: [UIAccessibilityCustomAction]? = nil
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .input)
     super.init(frame: .zero)
+    isAccessibilityElement = false
     ensureField(multiline: false)
   }
 
@@ -78,6 +86,37 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
 
   public var activeControl: UIView {
     (isMultiline ? textView : textField) ?? self
+  }
+
+  public func syncControlAccessibility(
+    isElement: Bool,
+    identifier: String?,
+    label: String?,
+    hint: String?,
+    traits: UIAccessibilityTraits,
+    value: String?,
+    customActions: [UIAccessibilityCustomAction]?
+  ) {
+    a11yIsElement = isElement
+    a11yIdentifier = identifier
+    a11yLabel = label
+    a11yHint = hint
+    a11yTraits = traits
+    a11yValue = value
+    a11yCustomActions = customActions
+    applyStoredAccessibilityToActiveControl()
+  }
+
+  private func applyStoredAccessibilityToActiveControl() {
+    let ctrl = activeControl
+    guard ctrl !== self else { return }
+    ctrl.isAccessibilityElement = a11yIsElement
+    ctrl.accessibilityIdentifier = a11yIdentifier
+    ctrl.accessibilityLabel = a11yLabel
+    ctrl.accessibilityHint = a11yHint
+    ctrl.accessibilityTraits = a11yTraits
+    if let v = a11yValue { ctrl.accessibilityValue = v }
+    ctrl.accessibilityCustomActions = a11yCustomActions
   }
 
   public func directDidUpdateLayout() {
@@ -452,6 +491,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       addSubview(tf)
       textField = tf
     }
+    applyStoredAccessibilityToActiveControl()
     directDidUpdateLayout()
   }
 

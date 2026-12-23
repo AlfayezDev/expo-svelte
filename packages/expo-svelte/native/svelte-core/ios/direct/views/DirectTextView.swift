@@ -6,6 +6,7 @@ import UIKit
 /// Paints the exact `SveltePreparedText` (`CTFramesetterRef` / `CTFrameRef`) measured on the JS thread
 /// by `IosHostMeasurer.mm` (measure == draw parity, zero double-shaping), with tail/head/middle
 /// `CTLineCreateTruncatedLine` ellipsis, vertical alignment, and nested virtual-text fragment hit-testing.
+@objc(SvelteEngineLabel)
 public final class DirectTextView: UIView, DirectNodeView {
   public let directState: DirectNodeState
 
@@ -73,6 +74,13 @@ public final class DirectTextView: UIView, DirectNodeView {
       }
     }
     setNeedsDisplay()
+  }
+
+  /// Restores the auto-derived text `accessibilityLabel` when a style-only prop update clears `p.label`.
+  public func restoreAutoAccessibilityLabelIfNeeded() {
+    if (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true), let auto = lastAutoA11yLabel {
+      accessibilityLabel = auto
+    }
   }
 
   /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).

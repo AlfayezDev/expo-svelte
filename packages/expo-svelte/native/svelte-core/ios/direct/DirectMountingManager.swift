@@ -662,6 +662,10 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       toolbar.addItem(item, at: index)
       return
     }
+    if let toolbar = parent as? SvelteToolbarDirectView, let slot = child as? DirectHeaderSlotView {
+      toolbar.setCenterSlot(slot)
+      return
+    }
 
     // Standard UIView hierarchy routed through `directChildContainer` (Mutant #14 & #18 safe!)
     let container = parent.directChildContainer
@@ -703,6 +707,10 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       }
       if let toolbar = parent as? SvelteToolbarDirectView, let item = child as? SvelteToolbarDirectItemView {
         toolbar.removeItem(item)
+        return
+      }
+      if let toolbar = parent as? SvelteToolbarDirectView, let slot = child as? DirectHeaderSlotView {
+        if slot.toolbar === toolbar { toolbar.setCenterSlot(nil) }
         return
       }
       if let list = parent as? DirectListView { markDirtyList(list) }

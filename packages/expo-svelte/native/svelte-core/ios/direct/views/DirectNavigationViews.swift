@@ -40,6 +40,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
 
   private var screens: [DirectScreenView] = []
   private var shownPushIds: [Int32] = []
+  private var activeTopTag: Int32 = 0
   private var presentedModal: DirectScreenView?
   private var needsSync = false
   private var installedInParentVC = false
@@ -162,7 +163,9 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
       let leaving = navController.topViewController as? DirectScreenController
       let animated = (leaving?.screenView?.animation != 1)
       if stagedVcs.count >= 2 {
-        navController.setViewControllers(stagedVcs, animated: false)
+        if stagedVcs != navController.viewControllers {
+          navController.setViewControllers(stagedVcs, animated: false)
+        }
         navController.popViewController(animated: animated)
       } else if !stagedVcs.isEmpty {
         navController.setViewControllers(stagedVcs, animated: false)
@@ -172,7 +175,6 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     @unknown default:
       break
     }
-    shownPushIds = desiredPush.map { $0.directState.tag }
 
     // Reconcile modal/sheet presentation
     if let modal = desiredModal, modal !== presentedModal {
@@ -258,12 +260,25 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     didShow viewController: UIViewController,
     animated: Bool
   ) {
-    let visibleSet = Set(navigationController.viewControllers.compactMap {
+    let visibleIds = navigationController.viewControllers.compactMap {
       ($0 as? DirectScreenController)?.screenView?.directState.tag
-    })
+    }
+    let visibleSet = Set(visibleIds)
+    let shownScreen = (viewController as? DirectScreenController)?.screenView
+    let shownTag = shownScreen?.directState.tag ?? 0
+    var disappeared = Set<Int32>()
+
+    // Emit disappear for the previously active top screen when covered by a push or popped.
+    if activeTopTag != 0 && activeTopTag != shownTag {
+      disappeared.insert(activeTopTag)
+      SvelteDirectBridge.dispatchNavEvent(forTag: activeTopTag, kind: 3, intArg: 0, f0: 0, f1: 0, key: nil)
+    }
+
     for prevTag in shownPushIds where !visibleSet.contains(prevTag) {
       if let popped = screens.first(where: { $0.directState.tag == prevTag }) {
-        SvelteDirectBridge.dispatchNavEvent(forTag: prevTag, kind: 3, intArg: 0, f0: 0, f1: 0, key: nil)
+        if disappeared.insert(prevTag).inserted {
+          SvelteDirectBridge.dispatchNavEvent(forTag: prevTag, kind: 3, intArg: 0, f0: 0, f1: 0, key: nil)
+        }
         if popped.activityState == 0 {
           popped.emitExitedOnce()
         } else {
@@ -272,7 +287,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
         }
       }
     }
-    if let shown = (viewController as? DirectScreenController)?.screenView {
+    if let shown = shownScreen {
       // Defensive invariant: evict any orphaned/exiting sibling DirectScreenView left behind in
       // UIViewControllerWrapperView by a deferred UINavigationController reset transition.
       if let wrapper = shown.superview {
@@ -283,12 +298,13 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
           }
         }
       }
-      SvelteDirectBridge.dispatchNavEvent(forTag: shown.directState.tag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
+      if activeTopTag != shownTag {
+        SvelteDirectBridge.dispatchNavEvent(forTag: shownTag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
+      }
       shown.reportBarMetrics()
     }
-    shownPushIds = navigationController.viewControllers.compactMap {
-      ($0 as? DirectScreenController)?.screenView?.directState.tag
-    }
+    activeTopTag = shownTag
+    shownPushIds = visibleIds
   }
 
   public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -455,6 +471,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   public func registerHeader(_ header: DirectHeaderView?) {
     headerView = header
     header?.screen = self
+    header?.markChromeDirty()
     applyChromeToController()
   }
 
@@ -471,6 +488,9 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if let toolbar = toolbarView {
       toolbar.apply(to: controller)
     }
+    if let nav = controller.navigationController, nav.topViewController === controller {
+      applyBarConfiguration(to: nav, animated: false)
+    }
   }
 
   public func applyBarConfiguration(to nav: UINavigationController, animated: Bool) {
@@ -478,6 +498,16 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if nav.isNavigationBarHidden != hideBar {
       nav.setNavigationBarHidden(hideBar, animated: animated)
     }
+    let wantLarge = headerView?.prefersLargeTitle ?? false
+    if wantLarge && !nav.navigationBar.prefersLargeTitles {
+      nav.navigationBar.prefersLargeTitles = true
+    } else if !wantLarge && nav.navigationBar.prefersLargeTitles {
+      let anyLarge = nav.viewControllers.contains {
+        (($0 as? DirectScreenController)?.screenView?.headerView?.prefersLargeTitle) == true
+      }
+      if !anyLarge { nav.navigationBar.prefersLargeTitles = false }
+    }
+    headerView?.applyBarTint(to: nav.navigationBar)
     if let toolbar = toolbarView {
       let hideToolbar = toolbar.isToolbarHidden
       if nav.isToolbarHidden != hideToolbar {
@@ -495,6 +525,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if headerView != nil {
       let nav = modalNavWrapper ?? DirectNavController(rootViewController: controller)
       modalNavWrapper = nav
+      applyBarConfiguration(to: nav, animated: false)
       target = nav
     } else {
       target = controller
@@ -596,6 +627,18 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private var searchSlotTag: Int32 = 0
   private var searchEventCount: Int32 = 0
   private var lastReportedHeight: CGFloat = -1
+  private var chromeDirty = true
+  private weak var lastAppliedVC: UIViewController?
+
+  public var prefersLargeTitle: Bool { (headerFlags & 1) != 0 }
+
+  public func applyBarTint(to bar: UINavigationBar) {
+    if let tint = tintColorValue, bar.tintColor != tint {
+      bar.tintColor = tint
+    }
+  }
+
+  public func markChromeDirty() { chromeDirty = true }
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .header)
@@ -616,6 +659,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
       backTitleText = n.backTitle
       tintColorValue = n.hasTint ? uiColorFromArgb(n.tint) : nil
       bgColorValue = n.hasBackground ? uiColorFromArgb(n.background) : nil
+      chromeDirty = true
     }
     screen?.applyChromeToController()
   }
@@ -623,16 +667,21 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func addSlot(_ slot: DirectHeaderSlotView) {
     slot.header = self
     if !slots.contains(where: { $0 === slot }) { slots.append(slot) }
+    chromeDirty = true
     screen?.applyChromeToController()
   }
 
   public func removeSlot(_ slot: DirectHeaderSlotView) {
     slots.removeAll { $0 === slot }
     slot.header = nil
+    chromeDirty = true
     screen?.applyChromeToController()
   }
 
   public func apply(to vc: UIViewController) {
+    guard chromeDirty || lastAppliedVC !== vc else { return }
+    chromeDirty = false
+    lastAppliedVC = vc
     let item = vc.navigationItem
     item.title = titleText
     if let back = backTitleText { item.backButtonTitle = back }
@@ -711,6 +760,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
 public final class DirectHeaderSlotView: UIView, DirectNodeView {
   public let directState: DirectNodeState
   public weak var header: DirectHeaderView?
+  public weak var toolbar: SvelteToolbarDirectView?
   public var slotKind: Int32 = 0 // 0 left, 1 center, 2 right, 3 search, 4 toolbar center
   public var searchPlaceholder: String?
 
@@ -734,11 +784,21 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     let n = props.nav
     if n.slotSeen { slotKind = n.slot }
     if n.searchSeen { searchPlaceholder = n.placeholder }
+    header?.markChromeDirty()
     header?.screen?.applyChromeToController()
   }
 
   public func directDidUpdateLayout() {
+    let prev = barContainer.contentSize
     barContainer.contentSize = bounds.size
+    toolbar?.syncCenterSlotLayout()
+    if (prev.width < 0.5 || prev.height < 0.5) && bounds.width > 0.5 && bounds.height > 0.5 {
+      header?.markChromeDirty()
+      header?.screen?.applyChromeToController()
+      toolbar?.screen?.applyChromeToController()
+    }
+    header?.screen?.controller.navigationController?.navigationBar.setNeedsLayout()
+    toolbar?.screen?.controller.navigationController?.toolbar.setNeedsLayout()
   }
 }
 
@@ -786,7 +846,14 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     tab.tabs = self
     let clamped = max(0, min(index, tabs.count))
     tabs.insert(tab, at: clamped)
-    addSubview(tab.pane)
+    let hostView = tab.placeholderController.view!
+    if tab.pane.superview !== hostView {
+      tab.pane.removeFromSuperview()
+      tab.pane.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      tab.pane.frame = hostView.bounds
+      tab.pane.isHidden = false
+      hostView.addSubview(tab.pane)
+    }
     syncTabs()
   }
 
@@ -802,8 +869,10 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     tabController.view.bounds = CGRect(origin: .zero, size: size)
     tabController.view.center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
     for t in tabs {
-      t.pane.bounds = CGRect(origin: .zero, size: size)
-      t.pane.center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+      let hostSize = t.placeholderController.view.bounds.size
+      let paneSize = (hostSize.width > 0 && hostSize.height > 0) ? hostSize : size
+      t.pane.bounds = CGRect(origin: .zero, size: paneSize)
+      t.pane.center = CGPoint(x: paneSize.width * 0.5, y: paneSize.height * 0.5)
     }
     attachIfNeeded()
     reportBarMetrics()
@@ -834,9 +903,8 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     if !tabs.isEmpty && tabController.selectedIndex != clampedSel {
       tabController.selectedIndex = clampedSel
     }
-    for (idx, t) in tabs.enumerated() {
-      let isSel = (idx == clampedSel)
-      t.pane.isHidden = !isSel
+    for t in tabs {
+      t.pane.isHidden = false
       t.applyItem(labelsHidden: labelsHidden)
     }
     if let tint = tintColorVal { tabController.tabBar.tintColor = tint }
@@ -865,7 +933,6 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     guard let idx = tabs.firstIndex(where: { $0.placeholderController === viewController }) else { return }
     let tab = tabs[idx]
     selectedIndexValue = idx
-    for (i, t) in tabs.enumerated() { t.pane.isHidden = (i != idx) }
     SvelteDirectBridge.dispatchNavEvent(
       forTag: directState.tag, kind: 7, intArg: Int32(idx), f0: 0, f1: 0, key: tab.tabKey ?? "")
   }
@@ -910,10 +977,20 @@ public final class DirectTabView: UIView, DirectNodeView {
     let item = placeholderController.tabBarItem!
     item.title = labelsHidden ? nil : tabTitle
     item.isEnabled = !tabDisabled
-    item.accessibilityLabel = tabTitle
-    if badgeKind == 1 { item.badgeValue = "" }
-    else if badgeKind == 2 { item.badgeValue = badgeText }
-    else { item.badgeValue = nil }
+    if badgeKind == 1 {
+      item.badgeValue = ""
+      item.accessibilityLabel = tabTitle.map { "\($0), new items" } ?? "new items"
+    } else if badgeKind == 2 {
+      item.badgeValue = badgeText
+      if let t = tabTitle, let b = badgeText, !b.isEmpty {
+        item.accessibilityLabel = "\(t), \(b)"
+      } else {
+        item.accessibilityLabel = tabTitle
+      }
+    } else {
+      item.badgeValue = nil
+      item.accessibilityLabel = tabTitle
+    }
   }
 }
 
@@ -932,6 +1009,32 @@ public final class DirectTabIconView: UIView, DirectNodeView {
 
 // MARK: - Kinds 17 & 18: SvelteToolbarDirectView & SvelteToolbarDirectItemView (matched by `/SvelteToolbar/` in `a11y.ts`!)
 
+@objc(SvelteToolbarCenterView)
+private final class SvelteToolbarCenterView: UIView {
+  private let inner: UIView
+
+  init(inner: UIView) {
+    self.inner = inner
+    super.init(frame: inner.bounds)
+    inner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(inner)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("SvelteToolbarCenterView does not support NSCoder")
+  }
+
+  override var intrinsicContentSize: CGSize { inner.intrinsicContentSize }
+  override func sizeThatFits(_ size: CGSize) -> CGSize { inner.sizeThatFits(size) }
+
+  func syncSize() {
+    let sz = inner.intrinsicContentSize
+    bounds = CGRect(origin: .zero, size: sz)
+    inner.frame = bounds
+    invalidateIntrinsicContentSize()
+  }
+}
+
 @objc(SvelteToolbarDirectView)
 public final class SvelteToolbarDirectView: UIView, DirectNodeView {
   public let directState: DirectNodeState
@@ -942,6 +1045,8 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
   private var tintColorVal: UIColor?
   private var bgColorVal: UIColor?
   private var items: [SvelteToolbarDirectItemView] = []
+  private var centerSlot: DirectHeaderSlotView?
+  private var centerWrapper: SvelteToolbarCenterView?
   private var lastReportedHeight: CGFloat = -1
 
   public init(tag: Int32) {
@@ -978,8 +1083,39 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     screen?.applyChromeToController()
   }
 
+  public func setCenterSlot(_ slot: DirectHeaderSlotView?) {
+    centerSlot?.toolbar = nil
+    centerSlot = slot
+    slot?.toolbar = self
+    centerWrapper = slot.map { SvelteToolbarCenterView(inner: $0.barView) }
+    screen?.applyChromeToController()
+  }
+
+  public func syncCenterSlotLayout() {
+    centerWrapper?.syncSize()
+  }
+
   public func apply(to vc: UIViewController) {
-    vc.toolbarItems = items.map { $0.buildBarButtonItem() }
+    centerWrapper?.syncSize()
+    var built: [UIBarButtonItem] = []
+    built.reserveCapacity(items.count + (centerWrapper != nil ? 2 : 0))
+    var insertedCenter = false
+    for item in items {
+      if item.isSpacerItem, let cw = centerWrapper, !insertedCenter {
+        built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+        built.append(UIBarButtonItem(customView: cw))
+        built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+        insertedCenter = true
+      } else {
+        built.append(item.buildBarButtonItem())
+      }
+    }
+    if let cw = centerWrapper, !insertedCenter {
+      built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+      built.append(UIBarButtonItem(customView: cw))
+      built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+    }
+    vc.toolbarItems = built
   }
 
   public func applyAppearance(to toolbar: UIToolbar) {
@@ -1010,6 +1146,9 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
   }
 }
 
+@objc(SvelteToolbarButton)
+private final class SvelteToolbarButton: UIButton {}
+
 @objc(SvelteToolbarDirectItemView)
 public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
   public let directState: DirectNodeState
@@ -1020,6 +1159,8 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
   private var itemDisabled = false
   private var itemSpacer = false
   private let barContainer = DirectBarContainerView()
+
+  public var isSpacerItem: Bool { itemSpacer }
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .toolbarItem)
@@ -1055,7 +1196,16 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
     if !barContainer.subviews.isEmpty {
       return UIBarButtonItem(customView: barContainer)
     }
-    let item = UIBarButtonItem(title: itemTitle ?? "", style: .plain, target: self, action: #selector(onTap))
+    let btn = SvelteToolbarButton(type: .system)
+    let title = itemTitle ?? ""
+    btn.setTitle(title, for: .normal)
+    btn.isEnabled = !itemDisabled
+    btn.isAccessibilityElement = true
+    btn.accessibilityLabel = title
+    btn.accessibilityTraits = itemDisabled ? [.button, .notEnabled] : [.button]
+    btn.addTarget(self, action: #selector(onTap), for: .touchUpInside)
+    btn.sizeToFit()
+    let item = UIBarButtonItem(customView: btn)
     item.isEnabled = !itemDisabled
     return item
   }

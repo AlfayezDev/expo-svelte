@@ -416,6 +416,30 @@ public final class DirectView: UIView, DirectNodeView {
     clipContainer ?? self
   }
 
+  public override var accessibilityLabel: String? {
+    get {
+      if let explicit = super.accessibilityLabel, !explicit.isEmpty { return explicit }
+      if isAccessibilityElement { return Self.aggregateTextLabels(in: self) }
+      return nil
+    }
+    set { super.accessibilityLabel = newValue }
+  }
+
+  private static func aggregateTextLabels(in root: UIView) -> String? {
+    var parts: [String] = []
+    func walk(_ v: UIView) {
+      for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 && !sub.accessibilityElementsHidden {
+        if let lbl = sub.accessibilityLabel, !lbl.isEmpty, sub is DirectTextView || sub.isAccessibilityElement {
+          parts.append(lbl)
+        } else {
+          walk(sub)
+        }
+      }
+    }
+    walk(root)
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
+  }
+
   public func applyBoxDecorations(
     bgArgb: Int32,
     radii: (CGFloat, CGFloat, CGFloat, CGFloat),

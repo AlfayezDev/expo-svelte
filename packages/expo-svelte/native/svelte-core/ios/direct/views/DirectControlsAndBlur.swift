@@ -212,6 +212,8 @@ public final class DirectModalView: UIView, DirectNodeView {
   private var animationType: Int32 = 0
   private var transparent = true
   private var pendingDelete = false
+  private var syncScheduled = false
+  private var presentRetryCount = 0
   private var lastReportedSize: CGSize = .zero
 
   public init(tag: Int32) {
@@ -242,13 +244,14 @@ public final class DirectModalView: UIView, DirectNodeView {
     animationType = v.animationType
     transparent = v.transparent
     wantsVisible = v.visible
-    syncPresentation()
+    if wantsVisible { presentRetryCount = 0 }
+    scheduleSyncPresentation()
   }
 
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil && wantsVisible && modalState == .idle && !pendingDelete {
-      syncPresentation()
+      scheduleSyncPresentation()
     }
   }
 
@@ -275,12 +278,55 @@ public final class DirectModalView: UIView, DirectNodeView {
     }
   }
 
+  private func scheduleSyncPresentation(afterMs delayMs: Int = 0) {
+    if delayMs > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+        self?.syncPresentation()
+      }
+      return
+    }
+    if syncScheduled { return }
+    syncScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.syncScheduled = false
+      self.syncPresentation()
+    }
+  }
+
   private func syncPresentation() {
     if wantsVisible && !pendingDelete {
       guard modalState == .idle else { return }
-      guard let presenter = nearestPresenter() else { return }
+      guard window != nil, let presenter = nearestPresenter() else { return }
+
+      // If `presenter` is mid-transition or still dismissing a prior VC, wait before presenting;
+      // calling `present(_:animated:)` on a busy presenter makes UIKit silently drop the presentation
+      // without invoking its completion handler.
+      if let blocking = presenter.presentedViewController, blocking.isBeingDismissed {
+        if let coord = blocking.transitionCoordinator ?? presenter.transitionCoordinator {
+          coord.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.scheduleSyncPresentation()
+          }
+        } else if presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 40)
+        }
+        return
+      }
+      if presenter.isBeingPresented || presenter.isBeingDismissed || presenter.transitionCoordinator != nil {
+        if let coord = presenter.transitionCoordinator {
+          coord.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.scheduleSyncPresentation()
+          }
+        } else if presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 40)
+        }
+        return
+      }
 
       modalState = .presenting
+      presentRetryCount = 0
       let vc = DirectModalViewController(contentHost: contentHost, transparent: transparent)
       vc.modalPresentationStyle = transparent ? .overFullScreen : .fullScreen
       switch animationType {
@@ -307,6 +353,15 @@ public final class DirectModalView: UIView, DirectNodeView {
         self.markPresentationModal(vc)
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 1, width: 0, height: 0)
       }
+      if vc.presentingViewController == nil && presenter.presentedViewController !== vc {
+        // UIKit refused presentation without running completion; roll back and retry once presenter settles.
+        modalState = .idle
+        modalVC = nil
+        if wantsVisible && !pendingDelete && presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 50)
+        }
+      }
     } else {
       guard modalState == .presented || modalState == .presenting else { return }
       guard let vc = modalVC else {
@@ -323,6 +378,11 @@ public final class DirectModalView: UIView, DirectNodeView {
         guard let self else { return }
         self.modalVC = nil
         self.modalState = .idle
+        if self.wantsVisible && !self.pendingDelete {
+          // Re-opened while `.dismissing`: re-present without emitting a stale `ModalDismiss`.
+          self.scheduleSyncPresentation()
+          return
+        }
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 2, width: 0, height: 0)
         self.finishExitIfNeeded()
       }
@@ -359,6 +419,13 @@ public final class DirectModalView: UIView, DirectNodeView {
   }
 
   private func nearestPresenter() -> UIViewController? {
+    if let root = window?.rootViewController {
+      var top = root
+      while let presented = top.presentedViewController, !presented.isBeingDismissed {
+        top = presented
+      }
+      return top
+    }
     var responder: UIResponder? = self
     while let next = responder?.next {
       if let vc = next as? UIViewController {
@@ -369,13 +436,6 @@ public final class DirectModalView: UIView, DirectNodeView {
         return top
       }
       responder = next
-    }
-    if let root = window?.rootViewController {
-      var top = root
-      while let presented = top.presentedViewController, !presented.isBeingDismissed {
-        top = presented
-      }
-      return top
     }
     return nil
   }

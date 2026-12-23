@@ -234,6 +234,9 @@ export function encodeCommonAndKindProps(
     (typeof attrs.onPress === "function" ||
       typeof attrs.onLongPress === "function" ||
       rec.node.listeners.has("press") ||
+      rec.node.listeners.has("Press") ||
+      rec.node.listeners.has("longPress") ||
+      rec.node.listeners.has("LongPress") ||
       rec.node.listeners.has("click"));
   const viewFlags =
     (attrs.needsOffscreenAlphaCompositing === true ? 1 : 0) |

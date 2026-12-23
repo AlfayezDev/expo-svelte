@@ -3,7 +3,7 @@ import ExpoModulesCore
 import QuartzCore
 import UIKit
 
-private final class QAFrameMonitor {
+private final class QAFrameMonitor: NSObject {
   private var link: CADisplayLink?
   private var active = false
   private var started = 0.0
@@ -21,7 +21,7 @@ private final class QAFrameMonitor {
     started = Date().timeIntervalSince1970 * 1000.0
     firstFrame = 0.0
     lastFrame = 0.0
-    lastTs = CACurrentMediaTime()
+    lastTs = 0.0
     count = 0
     maxMs = 0.0
     histogram = [Int](repeating: 0, count: 201)
@@ -30,6 +30,7 @@ private final class QAFrameMonitor {
     link = dl
   }
 
+  @discardableResult
   func stop() -> [String: Any] {
     let wasActive = active
     active = false
@@ -90,6 +91,12 @@ public final class SvelteQAModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("SvelteQA")
+
+    OnDestroy {
+      DispatchQueue.main.async {
+        self.frameMonitor.stop()
+      }
+    }
 
     Constant("enabled") { SvelteQA.enabled }
 

@@ -1891,6 +1891,32 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect((capturedNativeProps[0]!.boxShadow as Array<{ offsetY: number; blurRadius: number }>)[0]!.blurRadius).toBe(8);
 			expect(capturedNativeProps[0]!.transformOrigin).toEqual(['0%', '0%', 0]);
 			npHost.stopSurface(72);
+
+			// 6. Capitalized Svelte 5 `Press` / `LongPress` listeners set `ViewFlags.clickable` (bit 4) for VoiceOver/TalkBack.
+			const pressOps: number[] = [];
+			const pressHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: (batch) => {
+							for (let i = 0; i < batch.cmdCount; i++) pressOps.push(batch.cmds[i]!);
+							return { status: CoreStatus.Ok };
+						},
+					},
+				}),
+			);
+			const pressChild = el('native-pressable', { accessibilityRole: 'button' });
+			pressChild.listeners.set('Press', new Set([() => {}]));
+			const pressRoot = el('native-view', {}, [pressChild]);
+			pressHost.startSurface(73, pressRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const pressTag = pressHost.tagOf(pressChild)!;
+			let sawClickable = false;
+			for (let i = 0; i + 3 < pressOps.length; i++) {
+				if (pressOps[i] === CmdOp.SetProp && pressOps[i + 1] === pressTag && pressOps[i + 2] === StylePropId.ViewFlags) {
+					if ((pressOps[i + 3]! & 4) !== 0) sawClickable = true;
+				}
+			}
+			expect(sawClickable).toBe(true);
+			pressHost.stopSurface(73);
 		} finally {
 			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
 			resetMotionJsStateForTest();

@@ -111,8 +111,10 @@ public enum DirectStyleApplier {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
-    if view.isHidden != st.displayNone {
-      view.isHidden = st.displayNone
+    let isHiddenPlaceholder = (st.kind == .modal || st.kind == .header || st.kind == .headerSlot || st.kind == .tab || st.kind == .toolbar)
+    let wantHidden = isHiddenPlaceholder || st.displayNone
+    if view.isHidden != wantHidden {
+      view.isHidden = wantHidden
     }
 
     // Hard Invariant (Mutant #12): ALWAYS update `bounds.size` + `center`, NEVER `view.frame`!
@@ -517,23 +519,9 @@ public enum DirectA11yApplier {
       return
     }
 
-    view.accessibilityIdentifier = p.testID
-    view.accessibilityLabel = p.label
-    view.accessibilityHint = p.a11y.hint
-
     // Leaf-only `isAccessibilityElement`: containers NEVER swallow child buttons unless `accessible == 1`.
     let isLeafKind = (st.kind == .text || st.kind == .input || st.kind == .switchControl)
-    if p.accessible == 1 {
-      view.isAccessibilityElement = true
-    } else if p.accessible == 2 {
-      view.isAccessibilityElement = false
-    } else if isLeafKind {
-      view.isAccessibilityElement = true
-    } else {
-      let hasExplicitLabelOrRole = (p.label != nil && !(p.label?.isEmpty ?? true)) || (p.role != nil) || (p.a11y.role >= 0)
-      let isClickable = (p.viewFlags & DirectViewFlags.clickable) != 0
-      view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && view.directChildContainer.subviews.isEmpty)
-    }
+    let targetIsInputWrapper = (st.kind == .input && view is DirectInputView)
 
     // Traits from Record 26 ARIA `role` (takes precedence, matching Android `A11yRules.resolveRole`)
     // or legacy string `accessibilityRole` + clickable bit + state bits.
@@ -570,40 +558,81 @@ public enum DirectA11yApplier {
       if (p.a11y.state & (1 << 1)) != 0 { traits.insert(.selected) }
       if (p.a11y.state & (1 << 2)) != 0 { traits.insert(.updatesFrequently) }
     }
-    view.accessibilityTraits = traits
 
     // Record 17 value
+    var resolvedValue: String? = nil
     if p.a11y.valueMask != 0 {
       if let vt = p.a11y.valueText {
-        view.accessibilityValue = vt
+        resolvedValue = vt
       } else if (p.a11y.valueMask & 4) != 0 {
         if (p.a11y.valueMask & 2) != 0 && p.a11y.max > p.a11y.min {
           let pct = Int((Double(p.a11y.now - p.a11y.min) / Double(p.a11y.max - p.a11y.min)) * 100.0)
-          view.accessibilityValue = "\(pct)%"
+          resolvedValue = "\(pct)%"
         } else {
-          view.accessibilityValue = "\(p.a11y.now)"
+          resolvedValue = "\(p.a11y.now)"
         }
       }
-    } else if st.kind != .input && st.kind != .switchControl {
-      view.accessibilityValue = nil
     }
 
     // Record 19 custom actions
+    var customActions: [UIAccessibilityCustomAction]? = nil
     if !p.a11y.actionNames.isEmpty {
       let tag = st.tag
-      var customActions: [UIAccessibilityCustomAction] = []
-      customActions.reserveCapacity(p.a11y.actionNames.count)
+      var list: [UIAccessibilityCustomAction] = []
+      list.reserveCapacity(p.a11y.actionNames.count)
       for idx in 0..<p.a11y.actionNames.count {
         let actionName = p.a11y.actionNames[idx]
         let displayLabel = (idx < p.a11y.actionLabels.count ? p.a11y.actionLabels[idx] : nil) ?? actionName
-        customActions.append(UIAccessibilityCustomAction(name: displayLabel) { _ in
+        list.append(UIAccessibilityCustomAction(name: displayLabel) { _ in
           SvelteDirectBridge.dispatchAccessibilityAction(forTag: tag, actionName: actionName)
           return true
         })
       }
-      view.accessibilityCustomActions = customActions
-    } else {
+      customActions = list
+    }
+
+    if targetIsInputWrapper, let inputView = view as? DirectInputView {
+      // Expose the inner native `SvelteEngineTextField` / `SvelteEngineTextView` directly to VoiceOver
+      // instead of swallowing it behind the outer `DirectInputView` wrapper.
+      view.isAccessibilityElement = false
+      view.accessibilityIdentifier = nil
+      view.accessibilityLabel = nil
+      view.accessibilityHint = nil
+      view.accessibilityTraits = []
+      view.accessibilityValue = nil
       view.accessibilityCustomActions = nil
+      inputView.syncControlAccessibility(
+        isElement: p.accessible != 2,
+        identifier: p.testID,
+        label: p.label,
+        hint: p.a11y.hint,
+        traits: traits,
+        value: resolvedValue,
+        customActions: customActions
+      )
+    } else {
+      view.accessibilityIdentifier = p.testID
+      view.accessibilityLabel = p.label
+      if p.label == nil, let tv = view as? DirectTextView {
+        tv.restoreAutoAccessibilityLabelIfNeeded()
+      }
+      view.accessibilityHint = p.a11y.hint
+      if p.accessible == 1 {
+        view.isAccessibilityElement = true
+      } else if p.accessible == 2 {
+        view.isAccessibilityElement = false
+      } else if isLeafKind {
+        view.isAccessibilityElement = true
+      } else {
+        let hasExplicitLabelOrRole = (p.label != nil && !(p.label?.isEmpty ?? true)) || (p.role != nil) || (p.a11y.role >= 0)
+        let isClickable = (p.viewFlags & DirectViewFlags.clickable) != 0
+        view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && !hasInteractiveDescendant(view.directChildContainer))
+      }
+      view.accessibilityTraits = traits
+      if resolvedValue != nil || (st.kind != .input && st.kind != .switchControl) {
+        view.accessibilityValue = resolvedValue
+      }
+      view.accessibilityCustomActions = customActions
     }
 
     // Record 25 mode: bits 0..1 liveRegion, bits 2..3 importantForAccessibility, bit 4 accessibilityViewIsModal
@@ -614,5 +643,19 @@ public enum DirectA11yApplier {
       view.accessibilityElementsHidden = false
     }
     view.accessibilityViewIsModal = ((p.a11y.mode >> 4) & 1) != 0
+  }
+
+  private static func hasInteractiveDescendant(_ container: UIView) -> Bool {
+    for sub in container.subviews {
+      if let node = sub as? DirectNodeView {
+        if (node.directState.viewFlags & DirectViewFlags.clickable) != 0 ||
+           node.directState.kind == .input ||
+           node.directState.kind == .switchControl {
+          return true
+        }
+      }
+      if hasInteractiveDescendant(sub) { return true }
+    }
+    return false
   }
 }

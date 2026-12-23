@@ -354,5 +354,28 @@ describe("iOS Motion & Gesture air-gapped bridge parity", () => {
     expect(directView).toContain("UIApplication.shared.preferredContentSizeCategory");
     expect(androidMount).toContain("I18nUtil.instance.isRTL(reactContext)");
     expect(androidRoot).toContain("I18nUtil.instance.isRTL(context)");
+
+    // 19. Physical iPhone SE 3 real-device fixes:
+    //     - DirectModalView defers presentation cleanly, retries when presenter is dismissing, and re-presents if re-opened mid-dismiss.
+    //     - DirectStackView keeps shownPushIds until didShow (emitting NavDisappear on push & pop) and guards redundant setViewControllers on pop.
+    //     - DirectHeaderView caches chromeDirty, syncs bar visibility/prefersLargeTitles on registerHeader, and refreshes slot layout once non-zero.
+    //     - DirectTabsView hosts tab panes inside placeholderController.view and includes badge text in tabBarItem.accessibilityLabel.
+    //     - DirectInputView forwards VoiceOver accessibility to activeControl (SvelteEngineTextField/SvelteEngineTextView); DirectTextView uses @objc(SvelteEngineLabel).
+    //     - DirectView aggregates child text labels for clickable buttons without explicit accessibilityLabel; SvelteToolbarDirectView supports centerSlot & SvelteToolbarButton.
+    expect(controlsBlur).toContain("private func scheduleSyncPresentation(");
+    expect(controlsBlur).toContain("if self.wantsVisible && !self.pendingDelete");
+    expect(controlsBlur).toContain("if let blocking = presenter.presentedViewController, blocking.isBeingDismissed");
+    expect(navViews).toContain("private var activeTopTag: Int32 = 0");
+    expect(navViews).toContain("if stagedVcs != navController.viewControllers");
+    expect(navViews).toContain("private var chromeDirty = true");
+    expect(navViews).toContain("nav.navigationBar.prefersLargeTitles = true");
+    expect(navViews).toContain("let hostView = tab.placeholderController.view!");
+    expect(navViews).toContain("public func setCenterSlot(_ slot: DirectHeaderSlotView?)");
+    expect(navViews).toContain("@objc(SvelteToolbarButton)");
+    expect(mountingMgr).toContain("toolbar.setCenterSlot(slot)");
+    expect(textView).toContain("@objc(SvelteEngineLabel)");
+    expect(inputView).toContain("public func syncControlAccessibility(");
+    expect(styleApplier).toContain("inputView.syncControlAccessibility(");
+    expect(directView).toContain("private static func aggregateTextLabels(in root: UIView) -> String?");
   });
 });
