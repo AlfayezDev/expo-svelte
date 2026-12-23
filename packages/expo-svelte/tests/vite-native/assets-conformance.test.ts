@@ -163,6 +163,11 @@ describe("Vite native assets conformance (AssetRegistry + Android/iOS release tr
       expect(existsSync(join(androidDest, "drawable-xxhdpi/assets_logo.png"))).toBe(true);
       expect(existsSync(join(androidDest, "drawable-mdpi/assets_images_splashmarkdark.png"))).toBe(true);
       expect(existsSync(join(androidDest, "raw/assets_ding.mp3"))).toBe(true);
+      expect(existsSync(join(androidDest, "raw/keep.xml"))).toBe(true);
+      const keepXml = readFileSync(join(androidDest, "raw/keep.xml"), "utf8");
+      expect(keepXml).toContain("@drawable/assets_logo");
+      expect(keepXml).toContain("@raw/assets_ding");
+      expect(keepXml).toContain("@drawable/assets_images_splashmarkdark");
       expect(readFileSync(join(androidDest, "drawable-xhdpi/assets_logo.png"))).toEqual(png2x);
       expect(readFileSync(join(androidDest, "drawable-xxhdpi/assets_logo.png"))).toEqual(png3x);
 
@@ -171,6 +176,7 @@ describe("Vite native assets conformance (AssetRegistry + Android/iOS release tr
       expect(existsSync(join(iosDest, "assets/assets/logo@2x.png"))).toBe(true);
       expect(existsSync(join(iosDest, "assets/assets/logo@3x.png"))).toBe(true);
       expect(existsSync(join(iosDest, "assets/assets/ding.mp3"))).toBe(true);
+      expect(existsSync(join(iosDest, "raw/keep.xml"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

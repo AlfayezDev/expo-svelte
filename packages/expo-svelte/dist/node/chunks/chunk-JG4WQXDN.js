@@ -287,7 +287,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-EPHECFDL.js");
+  const { buildNativeBundle } = await import("./hermes-R2XQHLU5.js");
   const { flattenPluginOptions } = await import("./options-VA2LQPLT.js");
   const plugins = options.nativePlugins !== void 0 ? await flattenPluginOptions(options.nativePlugins) : void 0;
   const result = await buildNativeBundle({

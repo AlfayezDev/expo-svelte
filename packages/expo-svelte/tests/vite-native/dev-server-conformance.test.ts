@@ -81,15 +81,27 @@ export const key = "shadow-key-trigger";
     `export const spreadPayload = { alpha: 1, beta: 2 };\n`,
   );
   writeFileSync(
+    join(dir, "src/optional-dep.ts"),
+    `export function loadOptional(): string {
+  try {
+    return String(require("nonexistent-optional-native-pkg"));
+  } catch {
+    return "OPTIONAL_CAUGHT_OK";
+  }
+}
+`,
+  );
+  writeFileSync(
     join(dir, "src/Greeting.svelte"),
     `<script lang="ts">
   import { PLATFORM_TAG } from "./platform-tag";
   import { firstFn, secondFn } from "./multi-export";
+  import { loadOptional } from "./optional-dep";
   import logo from "../assets/logo.png";
   import rawNote from "./note.txt?raw";
   import cjsAsset from "./cjs-asset-user.cjs";
   export const marker = "GREETING_V1";
-  export const check = () => [PLATFORM_TAG, firstFn(), secondFn(), logo, rawNote, cjsAsset.id, process.env.EXPO_OS];
+  export const check = () => [PLATFORM_TAG, firstFn(), secondFn(), loadOptional(), logo, rawNote, cjsAsset.id, process.env.EXPO_OS];
   export const spreadCheck = () => ({ ...require("./spread-target.ts").spreadPayload });
 </script>
 <div><span>{marker}</span></div>
@@ -302,6 +314,7 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       const greetingId = resolve(root, "src/Greeting.svelte");
       const multiId = resolve(root, "src/multi-export.ts");
       const spreadId = resolve(root, "src/spread-target.ts");
+      const optionalId = resolve(root, "src/optional-dep.ts");
       const cjsAssetId = resolve(root, "src/cjs-asset-user.cjs");
       const rawNoteId = `\0expo-svelte:raw:${resolve(root, "src/note.txt")}`;
       const bundler = srv.bundlerFor("android");
@@ -317,6 +330,8 @@ describe("Layer 5: Vite 8 Native Dev Server protocol, platform isolation, assets
       expect(multiMod.secondFn()).toBe("SECOND_OK");
       const spreadMod = req(spreadId) as { spreadPayload: { alpha: number; beta: number } };
       expect(spreadMod.spreadPayload).toEqual({ alpha: 1, beta: 2 });
+      const optionalMod = req(optionalId) as { loadOptional: () => string };
+      expect(optionalMod.loadOptional()).toBe("OPTIONAL_CAUGHT_OK");
       const rawMod = req(rawNoteId) as { default: string };
       expect(rawMod.default).toBe("RAW_TEXT_PAYLOAD_OK");
       const cjsAssetMod = req(cjsAssetId) as { id: unknown };

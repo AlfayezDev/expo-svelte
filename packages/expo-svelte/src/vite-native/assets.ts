@@ -6,7 +6,7 @@
  * `drawable-*` / `raw/` or iOS `assets/` layouts during release builds.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { NativePlatform } from "../native-resolution.ts";
 
@@ -206,8 +206,20 @@ export function androidResourceIdentifier(asset: DiscoveredAsset): string {
 
 /** Writes all discovered assets to `--assets-dest` matching Metro/RN Android drawable and iOS layouts. */
 export function writeReleaseAssets(assets: Iterable<DiscoveredAsset>, destDir: string, platform: NativePlatform): string[] {
+  const assetList = [...assets];
   const written: string[] = [];
-  for (const asset of assets) {
+  if (platform === "android" && assetList.length > 0) {
+    const keepEntries = assetList.map((asset) => {
+      const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
+      return `@${prefix}/${androidResourceIdentifier(asset)}`;
+    });
+    const keepDir = join(destDir, "raw");
+    mkdirSync(keepDir, { recursive: true });
+    const keepPath = join(keepDir, "keep.xml");
+    writeFileSync(keepPath, `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${keepEntries.join(",")}" />`);
+    written.push(keepPath);
+  }
+  for (const asset of assetList) {
     if (platform === "android") {
       const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
       const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;

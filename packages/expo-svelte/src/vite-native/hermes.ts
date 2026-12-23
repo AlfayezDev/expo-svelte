@@ -238,13 +238,24 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     },
   });
 
+  const nodeEnv = options.dev ? "development" : "production";
+  const banner = [
+    `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();`,
+    `var __DEV__ = ${options.dev ? "true" : "false"};`,
+    `var global = globalThis;`,
+    `var process = globalThis.process || (globalThis.process = {});`,
+    `process.env = process.env || {};`,
+    `process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";`,
+  ].join(" ");
+  const intro = `var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
+
   const { output } = await bundle.generate({
     format: "iife",
     codeSplitting: false,
     sourcemap: true,
     minify,
-    // Match RN / Hermes expectations: bundle executes immediately as a classic script.
-    intro: `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now(); var __DEV__ = ${options.dev ? "true" : "false"}; var global = globalThis;`,
+    banner,
+    intro,
   });
   await bundle.close();
   const bundleMs = performance.now() - tBundle0;

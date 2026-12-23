@@ -7,13 +7,13 @@ import {
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   discoverAsset
-} from "./chunk-GO6PBI2K.js";
+} from "./chunk-AADZ4GZT.js";
 import "./chunk-ATIY7P6Z.js";
 import {
   platformExtensions
 } from "./chunk-WVZIFN6F.js";
 import "./chunk-G2WOYHQL.js";
-import "./chunk-3FZJ3A7H.js";
+import "./chunk-JG4WQXDN.js";
 import "./chunk-RAGXMI4K.js";
 import {
   buildNativeDefines,
@@ -42,7 +42,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, relative, resolve, sep } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
-import { transformSync as esbuildTransformSync } from "esbuild";
+import { transform as esbuildTransform } from "esbuild";
 var VIRTUAL_OPTIONAL_PREFIX = "\0expo-svelte:optional:";
 var REGEX_PREV_KEYWORDS = /* @__PURE__ */ new Set([
   "return",
@@ -286,6 +286,49 @@ function countLines(text) {
 function patchEsbuildCopyPropsForHermes(code) {
   return patchCopyPropsForHermes(code, "esbuild");
 }
+var TRY_BLOCK_RE = /\btry\s*\{/;
+function findTryGuardedRequires(code) {
+  const guarded = /* @__PURE__ */ new Set();
+  const re = /\btry\s*\{/g;
+  for (let match = re.exec(code); match !== null; match = re.exec(code)) {
+    let depth = 1;
+    let i = match.index + match[0].length;
+    const start = i;
+    while (i < code.length && depth > 0) {
+      const ch = code.charCodeAt(i);
+      if (ch === 34 || ch === 39 || ch === 96) {
+        const q = ch;
+        i++;
+        while (i < code.length) {
+          if (code.charCodeAt(i) === 92) i += 2;
+          else if (code.charCodeAt(i) === q) {
+            i++;
+            break;
+          } else i++;
+        }
+        continue;
+      }
+      if (ch === 47 && code.charCodeAt(i + 1) === 47) {
+        i += 2;
+        while (i < code.length && code.charCodeAt(i) !== 10) i++;
+        continue;
+      }
+      if (ch === 47 && code.charCodeAt(i + 1) === 42) {
+        i += 2;
+        while (i + 1 < code.length && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
+        i += 2;
+        continue;
+      }
+      if (ch === 123) depth++;
+      else if (ch === 125) depth--;
+      i++;
+    }
+    if (depth === 0) {
+      for (const spec of extractStaticRequires(code.slice(start, i - 1))) guarded.add(spec);
+    }
+  }
+  return guarded;
+}
 var NativeDevBundler = class {
   options;
   env;
@@ -368,9 +411,10 @@ var NativeDevBundler = class {
   get assets() {
     return this.resolveCtx.assets;
   }
-  async resolveDep(spec, importer) {
+  async resolveDep(spec, importer, optional = false) {
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
+      if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[expo-svelte] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
     const clean = resolved.id.split("?")[0];
@@ -379,6 +423,9 @@ var NativeDevBundler = class {
     }
     if (clean.startsWith("__vite-optional-peer-dep:") || clean.startsWith("\0__vite-optional-peer-dep:")) {
       return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
+    }
+    if (resolved.external) {
+      return optional ? `${VIRTUAL_OPTIONAL_PREFIX}${spec}` : VIRTUAL_EMPTY;
     }
     return clean;
   }
@@ -469,12 +516,14 @@ var NativeDevBundler = class {
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id, collectedWatches);
     this.replaceWatchFiles(id, collectedWatches);
     const loader = id.endsWith(".svelte") || /\.svelte\.[jt]s$/.test(id) ? "js" : id.startsWith("\0") ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
-    const cjs = esbuildTransformSync(transformedCode, {
+    const isNodeModule = id.includes("/node_modules/") || id.includes("\\node_modules\\");
+    const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",
       target: "es2022",
       jsx: "automatic",
       sourcemap: "external",
+      sourcesContent: !isNodeModule,
       sourcefile: id,
       define: this.define,
       // Keep original names in dev for readable stack traces.
@@ -487,19 +536,33 @@ var NativeDevBundler = class {
     } else if (cjs.map) {
       rawMap = JSON.parse(cjs.map);
     }
-    const composedMap = rawMap ? new TraceMap(rawMap) : null;
     const specs = extractStaticRequires(cjsCode);
+    const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode) : null;
     const deps = {};
-    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)]));
+    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)]));
     for (const [spec, target] of resolvedList) deps[spec] = target;
     return {
       id,
       code: cjsCode,
       deps,
-      map: composedMap,
+      map: null,
       rawMap,
       lineCount: countLines(cjsCode)
     };
+  }
+  getTraceMap(mod) {
+    if (mod.map) return mod.map;
+    if (!mod.rawMap) return null;
+    mod.map = new TraceMap(mod.rawMap);
+    return mod.map;
+  }
+  unrecordEdges(mod) {
+    for (const target of Object.values(mod.deps)) {
+      const set = this.importers.get(target);
+      if (!set) continue;
+      set.delete(mod.id);
+      if (set.size === 0) this.importers.delete(target);
+    }
   }
   recordEdges(mod) {
     for (const target of Object.values(mod.deps)) {
@@ -573,10 +636,13 @@ var NativeDevBundler = class {
     parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}
 `);
     const code = parts.join("");
-    const map = JSON.stringify({ version: 3, file: "index.bundle", sections });
+    let serializedMap = null;
     const out = {
       code,
-      map,
+      get map() {
+        if (serializedMap === null) serializedMap = JSON.stringify({ version: 3, file: "index.bundle", sections });
+        return serializedMap;
+      },
       moduleCount: this.modules.size,
       buildMs: performance.now() - t0,
       lineTable
@@ -632,7 +698,9 @@ var NativeDevBundler = class {
     if (targets.size === 0 && !maybeRefreshClasses) return null;
     const patches = [];
     for (const id of targets) {
+      const prev = this.modules.get(id);
       const fresh = await this.compileModule(id);
+      if (prev) this.unrecordEdges(prev);
       this.modules.set(id, fresh);
       this.recordEdges(fresh);
       patches.push(fresh);
@@ -642,6 +710,7 @@ var NativeDevBundler = class {
       this.resolveCtx.invalidateVirtuals();
       const freshClasses = await this.compileModule(VIRTUAL_CLASSES);
       if (!prevClasses || freshClasses.code !== prevClasses.code) {
+        if (prevClasses) this.unrecordEdges(prevClasses);
         this.modules.set(VIRTUAL_CLASSES, freshClasses);
         this.recordEdges(freshClasses);
         patches.push(freshClasses);
@@ -681,8 +750,9 @@ var NativeDevBundler = class {
         return { file, lineNumber: line, column: frame.column ?? null, methodName: frame.methodName ?? null, collapse: false };
       }
       const directMod = this.modules.get(file);
-      if (directMod?.map) {
-        const orig = originalPositionFor(directMod.map, { line: Math.max(1, line - 1), column: Math.max(0, col) });
+      const directMap = directMod ? this.getTraceMap(directMod) : null;
+      if (directMap) {
+        const orig = originalPositionFor(directMap, { line: Math.max(1, line - 1), column: Math.max(0, col) });
         if (orig.line !== null) {
           const mappedFile = orig.source ?? file;
           return {
@@ -703,9 +773,10 @@ var NativeDevBundler = class {
         else if (line > span.endLine) lo = mid + 1;
         else {
           const mod = this.modules.get(span.id);
+          const modMap = mod ? this.getTraceMap(mod) : null;
           const localLine = line - span.startLine + 1;
-          if (mod?.map) {
-            const orig = originalPositionFor(mod.map, { line: localLine, column: Math.max(0, col) });
+          if (modMap) {
+            const orig = originalPositionFor(modMap, { line: localLine, column: Math.max(0, col) });
             if (orig.line !== null) {
               const mappedFile = orig.source ?? span.id;
               return {

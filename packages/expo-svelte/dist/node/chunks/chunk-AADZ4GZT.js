@@ -29,7 +29,7 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-3FZJ3A7H.js";
+} from "./chunk-JG4WQXDN.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";
@@ -44,7 +44,7 @@ import {
 
 // src/vite-native/assets.ts
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 var ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
   ".png",
@@ -206,8 +206,20 @@ function androidResourceIdentifier(asset) {
   return `${basePath}/${asset.name}`.toLowerCase().replace(/\//g, "_").replace(/([^a-z0-9_])/g, "").replace(/^(?:assets|assetsunstable_path)_/, "");
 }
 function writeReleaseAssets(assets, destDir, platform) {
+  const assetList = [...assets];
   const written = [];
-  for (const asset of assets) {
+  if (platform === "android" && assetList.length > 0) {
+    const keepEntries = assetList.map((asset) => {
+      const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
+      return `@${prefix}/${androidResourceIdentifier(asset)}`;
+    });
+    const keepDir = join(destDir, "raw");
+    mkdirSync(keepDir, { recursive: true });
+    const keepPath = join(keepDir, "keep.xml");
+    writeFileSync(keepPath, `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${keepEntries.join(",")}" />`);
+    written.push(keepPath);
+  }
+  for (const asset of assetList) {
     if (platform === "android") {
       const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
       const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;
@@ -1720,7 +1732,7 @@ function createNativeResolvePlugin(options) {
 
 // src/vite-native/transform.ts
 import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync5, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync5, statSync as statSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
 import { join as join7 } from "node:path";
 import remapping from "@jridgewell/remapping";
@@ -2009,7 +2021,7 @@ function rewriteReactNativeImports(code, id) {
 
 // src/vite-native/svg-raster.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync } from "node:fs";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
 import { createRequire as createRequire4 } from "node:module";
 import { dirname as dirname5, join as join6 } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -3018,7 +3030,7 @@ function tryRasterizeIconComponent(code, filename, options) {
   } else {
     mkdirSync2(iconsDir, { recursive: true });
     const { png } = rasterizeMonochromeIcon(icon, pixelSize);
-    writeFileSync(assetPath, png);
+    writeFileSync2(assetPath, png);
   }
   const viewBoxStr = icon.viewBox.join(" ");
   const moduleScript = icon.lucideDataExport ? [
@@ -3276,7 +3288,7 @@ function readDiskCache(dir, key, reset) {
 function writeDiskCache(dir, key, entry) {
   try {
     mkdirSync3(dir, { recursive: true });
-    writeFileSync2(join7(dir, `${key}.json`), JSON.stringify(entry));
+    writeFileSync3(join7(dir, `${key}.json`), JSON.stringify(entry));
   } catch {
   }
 }

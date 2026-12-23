@@ -64,6 +64,12 @@ describe("Vite native Hermes bytecode, boot laziness, and source-map conformance
         join(dir, "entry.ts"),
         `declare const __DEV__: boolean;
 globalThis.__BOOT_LOG = ["boot"];
+globalThis.__NODE_ENV = (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env?.NODE_ENV;
+try {
+  (globalThis as { __REQ_ERR?: string }).__REQ_ERR = String((require as (id: string) => unknown)("missing-umd-pkg"));
+} catch (err) {
+  (globalThis as { __REQ_ERR?: string }).__REQ_ERR = err instanceof Error ? err.message : String(err);
+}
 globalThis.__LOAD_LAZY = () => require("./lazy-screen.ts").default;
 globalThis.__HMR = __DEV__ ? require("./dev-only.ts").default : "prod-shim";
 `,
@@ -89,6 +95,8 @@ globalThis.__HMR = __DEV__ ? require("./dev-only.ts").default : "prod-shim";
       const fn = new Function("globalThis", js);
       fn(sandbox);
       expect(sandbox.__BOOT_LOG).toEqual(["boot"]);
+      expect(sandbox.__NODE_ENV).toBe("production");
+      expect(sandbox.__REQ_ERR).toContain("Cannot find module");
       expect(sandbox.__HMR).toBe("prod-shim");
       expect(sandbox.__LAZY_RAN).toBeUndefined();
       // Calling the lazy loader must now evaluate lazy-screen once and return its default export.
