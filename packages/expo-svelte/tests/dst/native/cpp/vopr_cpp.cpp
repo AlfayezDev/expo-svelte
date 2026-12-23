@@ -68,6 +68,29 @@ bool wantProbe(bool hunt, const std::string &probe, const char *bugId) {
   return hunt;
 }
 
+float bitsToFloat(int32_t bits) {
+  float f = 0.0f;
+  std::memcpy(&f, &bits, sizeof(f));
+  return f;
+}
+
+struct WireSink {
+  std::vector<int32_t> ops;
+  std::vector<std::string> strings;
+  void begin(int32_t rec) { ops.push_back(rec); }
+  void putInt(int32_t v) { ops.push_back(v); }
+  void putFloat(float v) {
+    int32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    ops.push_back(bits);
+  }
+  int32_t addString(const std::string &s) {
+    int32_t idx = static_cast<int32_t>(strings.size());
+    strings.push_back(s);
+    return idx;
+  }
+};
+
 // ============================================================================
 // Suite 1: `motion` — Unified C++20 `MotionGraphCore` (`KeyframeTrack`, FLIP, ScrollOps)
 // ============================================================================
@@ -114,7 +137,6 @@ Report runMotion(SimRng rng, int steps, bool hunt, const std::string &probe) {
     g.clearFinishes();
   }
 
-  // Graduated BUG-KT-02: 10 simultaneous track completions on one tag must emit all 10 finish events.
   if (wantProbe(hunt, probe, "BUG-KT-02")) {
     g.clear();
     std::unordered_set<int32_t> expected;
@@ -139,7 +161,6 @@ Report runMotion(SimRng rng, int steps, bool hunt, const std::string &probe) {
     }
   }
 
-  // Graduated BUG-KT-03: replacing trackId with narrower trackMask must mark tag for base restore.
   if (wantProbe(hunt, probe, "BUG-KT-03")) {
     g.clear();
     const float ops[2] = {0.f, 1.f};
@@ -163,24 +184,8 @@ Report runMotion(SimRng rng, int steps, bool hunt, const std::string &probe) {
   return rep;
 }
 
-struct WireSink {
-  std::vector<int32_t> ops;
-  std::vector<std::string> strings;
-  void begin(int32_t rec) { ops.push_back(rec); }
-  void putInt(int32_t v) { ops.push_back(v); }
-  void putFloat(float v) {
-    int32_t bits = 0;
-    std::memcpy(&bits, &v, sizeof(bits));
-    ops.push_back(bits);
-  }
-  int32_t addString(const std::string &s) {
-    strings.push_back(s);
-    return static_cast<int32_t>(strings.size() - 1);
-  }
-};
-
 // ============================================================================
-// Suite 2: `nav-wire` — Shared `NavBinaryWire.h` encode & sheetInitialDetent clamp
+// Suite 2: `nav-wire` — Shared `NavBinaryWire.h` encode & sheet detent clamps
 // ============================================================================
 Report runNavWire(SimRng rng, int steps, bool hunt, const std::string &probe) {
   using namespace expo::sveltecore;
@@ -191,14 +196,120 @@ Report runNavWire(SimRng rng, int steps, bool hunt, const std::string &probe) {
     sink.ops.clear();
     sink.strings.clear();
     nav::NavSpec spec{};
-    spec.kind = kScreen;
-    spec.screen.presentation = rng.rangeInt(0, 4);
-    spec.screen.detentCount = rng.rangeInt(-1, 6);
-    spec.screen.initialDetent = rng.rangeInt(-4, 6);
-    spec.screen.hasSystemBars = rng.chance(50);
+    const int pick = rng.rangeInt(0, 6);
+    switch (pick) {
+      case 0: {
+        spec.kind = kScreen;
+        spec.screen.activityState = rng.rangeInt(0, 2);
+        spec.screen.presentation = rng.rangeInt(0, 4);
+        spec.screen.gestureEnabled = rng.rangeInt(0, 1);
+        spec.screen.animation = rng.rangeInt(0, 4);
+        spec.screen.nativeBack = rng.rangeInt(0, 1);
+        spec.screen.detentCount = rng.rangeInt(-2, 6);
+        for (int i = 0; i < nav::kMaxSheetDetents; ++i) {
+          spec.screen.detents[i] = 0.25f * static_cast<float>(i + 1);
+        }
+        spec.screen.initialDetent = rng.rangeInt(-4, 6);
+        spec.screen.hasSystemBars = rng.chance(50);
+        spec.screen.navBarColor = {rng.chance(50), static_cast<int32_t>(rng.nextU64())};
+        break;
+      }
+      case 1: {
+        spec.kind = kHeader;
+        spec.header.flags = rng.rangeInt(0, 15);
+        spec.header.hasTitle = rng.chance(70);
+        spec.header.title = "Inbox";
+        spec.header.hasSubtitle = rng.chance(40);
+        spec.header.subtitle = "2 unread";
+        spec.header.slotMask = rng.rangeInt(0, 15);
+        break;
+      }
+      case 2: {
+        spec.kind = kHeaderSlot;
+        spec.slot.slotCode = rng.rangeInt(0, 4);
+        spec.slot.isSearch = (spec.slot.slotCode == 3) || rng.chance(25);
+        spec.slot.hasPlaceholder = rng.chance(50);
+        spec.slot.placeholder = "Search";
+        spec.slot.eventCount = rng.rangeInt(0, 10);
+        break;
+      }
+      case 3: {
+        spec.kind = kTabs;
+        spec.tabs.selectedIndex = rng.rangeInt(0, 4);
+        spec.tabs.selectCount = rng.rangeInt(0, 20);
+        spec.tabs.hideLabels = rng.rangeInt(0, 1);
+        break;
+      }
+      case 4: {
+        spec.kind = kTab;
+        spec.tab.hasKey = true;
+        spec.tab.key = "tab-0";
+        spec.tab.hasBadge = rng.chance(50);
+        spec.tab.badge = rng.chance(50) ? "" : "3";
+        spec.tab.disabled = rng.rangeInt(0, 1);
+        break;
+      }
+      case 5: {
+        spec.kind = kToolbar;
+        spec.toolbar.flags = rng.rangeInt(0, 3);
+        spec.toolbar.slotMask = rng.rangeInt(0, 7);
+        break;
+      }
+      default: {
+        spec.kind = kToolbarItem;
+        spec.toolbarItem.hasKey = true;
+        spec.toolbarItem.key = "item-0";
+        spec.toolbarItem.spacer = rng.rangeInt(0, 1);
+        break;
+      }
+    }
+
     const int32_t recs = nav::encodeNavRecords(sink, spec);
+    if (recs <= 0 || sink.ops.empty()) {
+      rep.ok = false;
+      rep.error = "NavBinaryWire::encodeNavRecords emitted empty output for valid nav kind";
+      return rep;
+    }
+
+    if (spec.kind == kScreen && (spec.screen.presentation == 3 || spec.screen.presentation == 4)) {
+      if (sink.ops.size() < 12 || sink.ops[6] != kRecNavSheet) {
+        rep.ok = false;
+        rep.error = "NavBinaryWire::encodeNavRecords missing kRecNavSheet record";
+        return rep;
+      }
+      const int32_t detentCount = sink.ops[7];
+      if (detentCount < 1 || detentCount > nav::kMaxSheetDetents) {
+        rep.ok = false;
+        rep.error = "NavBinaryWire emitted out-of-range detentCount=" + std::to_string(detentCount);
+        return rep;
+      }
+      const int32_t initialDetent = sink.ops[8 + detentCount];
+      if (initialDetent < 0 || initialDetent >= detentCount) {
+        rep.ok = false;
+        rep.error = "NavBinaryWire emitted unclamped initialDetent=" + std::to_string(initialDetent);
+        return rep;
+      }
+    }
+
     rep.digest = fnvMix(rep.digest, static_cast<uint64_t>(recs) ^ (sink.ops.size() << 4));
     for (int32_t w : sink.ops) rep.digest = fnvMix(rep.digest, static_cast<uint32_t>(w));
+  }
+
+  if (wantProbe(hunt, probe, "BUG-CPP-07")) {
+    sink.ops.clear();
+    sink.strings.clear();
+    nav::NavSpec spec{};
+    spec.kind = kScreen;
+    spec.screen.presentation = 3;
+    spec.screen.detentCount = 0;
+    spec.screen.initialDetent = 0;
+    nav::encodeNavRecords(sink, spec);
+    if (sink.ops.size() < 12 || sink.ops[6] != kRecNavSheet || sink.ops[7] != 2 ||
+        bitsToFloat(sink.ops[8]) != 0.5f || bitsToFloat(sink.ops[9]) != 1.0f || sink.ops[10] < 0) {
+      rep.ok = false;
+      rep.error = "[BUG-CPP-07] NavBinaryWire empty sheet detentCount failed default (0.5, 1.0) fallback";
+      return rep;
+    }
   }
 
   if (wantProbe(hunt, probe, "BUG-CPP-08")) {
@@ -208,10 +319,11 @@ Report runNavWire(SimRng rng, int steps, bool hunt, const std::string &probe) {
     spec.kind = kScreen;
     spec.screen.presentation = 3;
     spec.screen.detentCount = 2;
+    spec.screen.detents[0] = 0.5f;
+    spec.screen.detents[1] = 1.0f;
     spec.screen.initialDetent = -3;
     nav::encodeNavRecords(sink, spec);
-    // Record layout: [kRecNavScreen, 5 ints, kRecNavSheet, effectiveCount, d0, d1, clampedInitial, ...]
-    if (sink.ops.size() < 11 || sink.ops[10] < 0) {
+    if (sink.ops.size() < 11 || sink.ops[10] != 0) {
       rep.ok = false;
       rep.error = "[BUG-CPP-08] NavBinaryWire accepted negative sheetInitialDetent=-3 unclamped";
       return rep;
@@ -359,7 +471,7 @@ int main(int argc, char **argv) {
   for (const auto &name : suites) {
     Report r;
     if (name == "motion") r = runMotion(SimRng(seed ^ 0x1111ULL), steps, hunt, probe);
-    else if (name == "nav-wire") r = runNavWire(SimRng(seed ^ 0x2222ULL), steps, hunt, probe);
+    else if (name == "nav-wire" || name == "nav-binary") r = runNavWire(SimRng(seed ^ 0x2222ULL), steps, hunt, probe);
     else if (name == "style-wire") r = runStyleWire(SimRng(seed ^ 0x3333ULL), steps);
     else if (name == "screens") r = runScreens(SimRng(seed ^ 0x4444ULL), steps, hunt, probe);
     else {

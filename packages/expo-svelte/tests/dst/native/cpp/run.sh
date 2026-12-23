@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compiles and runs the Layer 3 Real C++20 ASan+UBSan VOPR Fuzzer directly against
-# shared C++20 Direct Engine headers (`core/rules/*.h`, `core/NavBinaryWire.h`, `core/CoreStyleWire.h`).
+# shared C++20 Direct Engine headers (`core/rules/*.h`, `core/NavBinaryWire.h`, `core/CoreStyleWire.h`, `core/CoreA11yWire.h`).
+# Caches binary in tests/dst/.cache/.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,6 +13,7 @@ mkdir -p "$CACHE_DIR"
 
 INPUTS=(
   "$HERE/vopr_cpp.cpp"
+  "$CORE_DIR/WireConstants.h"
   "$CORE_DIR/rules/MotionGraphCore.h"
   "$CORE_DIR/rules/SvelteScreensCore.h"
   "$CORE_DIR/NavBinaryWire.h"
@@ -32,7 +34,7 @@ else
 fi
 
 if [ "$NEEDS_BUILD" -eq 1 ]; then
-  g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined \
+  g++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -I"$CORE_DIR" \
     "$HERE/vopr_cpp.cpp" \
     -o "$BIN"

@@ -12,7 +12,7 @@
  *   - Full-stack TS `DirectHost` -> C++20 -> Kotlin single-seed chaos swarm (0 leaks under LSan!).
  */
 
-import { describe, test, expect, afterAll } from 'bun:test';
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -95,8 +95,9 @@ class SyncLineProc {
 	private proc: ChildProcessWithoutNullStreams;
 	private rl: readline.Interface;
 	private lines: string[] = [];
-	private waiters: Array<(s: string) => void> = [];
+	private waiters: Array<{ resolve: (s: string) => void; reject: (err: Error) => void }> = [];
 	private stderrBuf: string[] = [];
+	private closed = false;
 	private exited: Promise<number>;
 
 	constructor(cmd: string, args: string[], env?: Record<string, string>) {
@@ -105,24 +106,39 @@ class SyncLineProc {
 		this.rl = readline.createInterface({ input: this.proc.stdout });
 		this.rl.on('line', (l) => {
 			const w = this.waiters.shift();
-			if (w) w(l);
+			if (w) w.resolve(l);
 			else this.lines.push(l);
 		});
-		this.exited = new Promise((res) => this.proc.on('close', (c) => res(c ?? 0)));
+		this.exited = new Promise((res) =>
+			this.proc.on('close', (c) => {
+				this.closed = true;
+				while (this.waiters.length > 0) {
+					this.waiters.shift()!.reject(new Error(`worker exited (${c}): ${this.stderrBuf.join('')}`));
+				}
+				res(c ?? 0);
+			}),
+		);
+	}
+
+	isClosed(): boolean {
+		return this.closed;
 	}
 
 	async send(line: string): Promise<string> {
+		if (this.closed) throw new Error(`worker already closed: ${this.stderrBuf.join('')}`);
 		this.proc.stdin.write(line + '\n');
 		if (this.lines.length > 0) return this.lines.shift()!;
-		return new Promise((res) => this.waiters.push(res));
+		return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
 	}
 
 	async quit(): Promise<{ code: number; stderr: string }> {
-		try {
-			this.proc.stdin.write('QUIT\n');
-			this.proc.stdin.end();
-		} catch {
-			// ignore
+		if (!this.closed) {
+			try {
+				this.proc.stdin.write('QUIT\n');
+				this.proc.stdin.end();
+			} catch {
+				// ignore
+			}
 		}
 		const code = await this.exited;
 		this.rl.close();
@@ -269,15 +285,30 @@ function appendChild(parent: NativeNode, child: NativeNode): void {
 }
 
 describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpec Parity & Full TS->C++->Kotlin E2E', () => {
+	let cppBin = '';
+	let ktJar = '';
 	let cpp: SyncLineProc | null = null;
 	let kt: SyncLineProc | null = null;
 
-	function ensureWorkers(): { cpp: SyncLineProc; kt: SyncLineProc } {
-		if (cpp && kt) return { cpp, kt };
+	function ensureBuilt(): void {
+		if (cppBin && ktJar) return;
 		const out = execFileSync('bash', [BUILD_SCRIPT], { encoding: 'utf8' }).trim();
 		const [bin, jar] = out.split('\n').pop()!.split('|');
-		cpp = new SyncLineProc(bin!, [], { ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1' });
-		kt = new SyncLineProc('java', ['-cp', jar!, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
+		cppBin = bin!;
+		ktJar = jar!;
+	}
+
+	beforeAll(() => {
+		ensureBuilt();
+	}, 120_000);
+
+	function ensureWorkers(): { cpp: SyncLineProc; kt: SyncLineProc } {
+		if (cpp && kt && !cpp.isClosed() && !kt.isClosed()) return { cpp, kt };
+		ensureBuilt();
+		if (cpp && !cpp.isClosed()) void cpp.quit();
+		if (kt && !kt.isClosed()) void kt.quit();
+		cpp = new SyncLineProc(cppBin, [], { ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1' });
+		kt = new SyncLineProc('java', ['-cp', ktJar, 'expo.modules.sveltedst.direct.DirectE2eWorkerKt']);
 		return { cpp, kt };
 	}
 

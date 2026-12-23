@@ -69,11 +69,16 @@ const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: str
   ["BUG-KT-15", "updates", "UpdateStore.kt: select() treats uninitialized buildTime=0L as binary upgrade and wipes rollBackToEmbedded"],
 ];
 
+// Legacy Fabric-only BUG-CPP-01..06 targeted deleted headers (`ForeignSplit.h`, `AnimatedBridge.h`,
+// `PropsEncoderNavRecords.h`, `ExpoSvelteID.cpp`) evicted in Phase 4A; Direct Engine equivalents live in
+// `tests/dst/direct/`. The remaining 3 regressions stay pinned directly against `core/NavBinaryWire.h`
+// and `core/rules/SvelteScreensCore.h` under ASan+UBSan.
 const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
   ["BUG-KT-02", "motion", "MotionGraphCore.h: 10 simultaneous KeyframeTrack completions on one tag emit all 10 finish events"],
   ["BUG-KT-03", "motion", "MotionGraphCore.h: replacing track ID with narrower trackMask marks tag for base restore"],
-  ["BUG-CPP-08", "nav-wire", "NavBinaryWire.h: negative di=-3 sheetInitialDetent clamped safely"],
-  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns finite height on NaN content height"],
+  ["BUG-CPP-07", "nav-wire", "NavBinaryWire.h: empty detentCount falls back to default (0.5, 1.0) detents"],
+  ["BUG-CPP-08", "nav-wire", "NavBinaryWire.h: negative initialDetent=-3 clamps to 0"],
+  ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns finite height on NaN content (std::clamp UB guard)"],
 ];
 
 describe("Layer 1 (TypeScript) — 29 graduated real production bug regression capsules", () => {
@@ -102,7 +107,7 @@ describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 12 graduated real native Andro
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 4 graduated real native C++20 bug regressions", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 5 graduated Direct Engine C++20 bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });

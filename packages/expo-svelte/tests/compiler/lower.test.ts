@@ -519,7 +519,7 @@ test("an HTML element with no native equivalent fails the build, naming the elem
   }
 });
 
-test("inline <svg>, SVG child elements, and dynamic <svelte:element> inside <svg> (e.g. @lucide/svelte) lower to expo-svelte with exact line preservation", () => {
+test("inline <svg>, SVG child elements, and dynamic <svelte:element> inside <svg> (e.g. @lucide/svelte) lower to @expo-svelte/foreign/svg with exact line preservation", () => {
   const inlineSource = `<script lang="ts">
   let size = 20;
 </script>
@@ -530,7 +530,7 @@ test("inline <svg>, SVG child elements, and dynamic <svelte:element> inside <svg
 </svg>`;
   const loweredInline = html(inlineSource);
   expect(loweredInline.split("\n")).toHaveLength(inlineSource.split("\n").length);
-  expect(loweredInline).toContain('from "expo-svelte"');
+  expect(loweredInline).toContain('from "@expo-svelte/foreign/svg"');
   expect(loweredInline).toContain("Path as ExpoSveltePath");
   expect(loweredInline).toContain("Rect as ExpoSvelteRect");
   expect(loweredInline).toContain("Svg as ExpoSvelteSvg");
@@ -554,6 +554,7 @@ test("inline <svg>, SVG child elements, and dynamic <svelte:element> inside <svg
 </svg>`;
   const loweredLucide = html(lucideSource);
   expect(loweredLucide.split("\n")).toHaveLength(lucideSource.split("\n").length);
+  expect(loweredLucide).toContain('from "@expo-svelte/foreign/svg"');
   expect(loweredLucide).toContain("Svg as ExpoSvelteSvg");
   expect(loweredLucide).toContain("SvgElement as ExpoSvelteSvgElement");
   expect(loweredLucide).toContain("<ExpoSvelteSvg nativeHtml={true} {...iconAttributes}>");

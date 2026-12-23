@@ -19,7 +19,11 @@ pnpm --dir apps/example lint
 pnpm --dir apps/example typecheck
 
 echo "=== [2/5] Library tests, dist freshness, and showcase tests ==="
-(cd packages/expo-svelte && bun test --timeout 60000)
+bash packages/expo-svelte/tests/dst/direct/build-e2e-workers.sh > /dev/null
+# Run Direct Engine E2E DST in its own fresh Bun process so 197 compiler/bundler test files
+# do not bloat JSC's heap with ~500ms GC pauses during the 100k-step IPC swarm.
+(cd packages/expo-svelte && bun test --timeout 60000 tests/dst/direct)
+(cd packages/expo-svelte && mapfile -t OTHER_TESTS < <(find tests -name '*.test.ts' ! -path 'tests/dst/direct/*' | LC_ALL=C sort) && bun test --timeout 60000 "${OTHER_TESTS[@]}")
 
 dist_hash() {
   (cd /workspace/expo-svelte-ci/packages/expo-svelte/dist && find . -type f | LC_ALL=C sort | xargs sha256sum)
