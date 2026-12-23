@@ -79,6 +79,7 @@ export interface DirectRuntimeStats {
 
 export interface DirectRuntimeController {
   readonly host: DirectHost;
+  setForeignAdapter(adapter: ForeignSlotAdapter | null): void;
   startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown>;
   stopSurface(rootTag: number): void;
   flush(): void;
@@ -639,6 +640,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
 
   return {
     host,
+    setForeignAdapter(adapter: ForeignSlotAdapter | null): void {
+      host.setForeignAdapter(adapter);
+    },
     startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown> {
       installSinks();
       const rootNode = new NativeNode("fragment");

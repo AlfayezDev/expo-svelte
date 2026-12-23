@@ -80,7 +80,7 @@ export interface DirectHostContext {
     readonly clock: DirectClock;
     readonly scheduler: DirectScheduler;
     readonly transport: DirectEngineTransport;
-    readonly foreignAdapter: ForeignSlotAdapter | null;
+    foreignAdapter: ForeignSlotAdapter | null;
     readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
     readonly onError?: (error: unknown) => void;
     readonly hooks?: DirectHostHooks;

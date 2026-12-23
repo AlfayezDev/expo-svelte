@@ -127,6 +127,8 @@ export declare class DirectHost {
     getBoundingClientRect(node: NativeNode): DirectRect;
     /** Press region measurement walking past nested text spans and zero-view `native-slot` wrappers. */
     measurePressRegion(node: NativeNode, cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
+    /** Registers (or replaces) the foreign-slot adapter lazily after boot and mounts any pending foreign slots. */
+    setForeignAdapter(adapter: DirectHostContext["foreignAdapter"]): void;
     /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
     tagOf(node: NativeNode): number | null;
     /** Resolves a live Direct tag (including implicit bare-text runs, scroll content wrappers, & nested text spans) back to its Svelte `NativeNode`. */

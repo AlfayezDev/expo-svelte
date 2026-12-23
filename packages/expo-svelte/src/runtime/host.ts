@@ -105,6 +105,9 @@ let foreignAdapterFactory: ForeignAdapterFactory | null = null;
 /** Optional registration hook called by `@expo-svelte/foreign` when an app opts into third-party Fabric views. */
 export function registerForeignSlotAdapterFactory(factory: ForeignAdapterFactory | null): void {
   foreignAdapterFactory = factory;
+  if (directRuntime !== null) {
+    directRuntime.setForeignAdapter(factory ? factory(engineModule) : null);
+  }
 }
 
 /** Looks up the Direct Engine Expo module once (`SvelteDirect` on iOS, `SvelteEngine` on Android). */

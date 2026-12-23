@@ -48,6 +48,7 @@ export interface DirectRuntimeStats {
 }
 export interface DirectRuntimeController {
     readonly host: DirectHost;
+    setForeignAdapter(adapter: ForeignSlotAdapter | null): void;
     startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown>;
     stopSurface(rootTag: number): void;
     flush(): void;

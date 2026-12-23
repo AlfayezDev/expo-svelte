@@ -38,3 +38,7 @@
   public void submitGestureBatch(int[], float[]);
   public int[] drainReclaimedDirectSlots();
 }
+# Optional `@expo-svelte/foreign` Fabric slot bridge instantiated via reflection when compiled in.
+-keep class expo.modules.svelteengine.ForeignViews {
+  <init>();
+}

@@ -787,6 +787,21 @@ export class DirectHost {
     cb(r.x, r.y, r.width, r.height, r.x, r.y);
   }
 
+  /** Registers (or replaces) the foreign-slot adapter lazily after boot and mounts any pending foreign slots. */
+  setForeignAdapter(adapter: DirectHostContext["foreignAdapter"]): void {
+    if (this.ctx.foreignAdapter === adapter) return;
+    this.ctx.foreignAdapter = adapter;
+    if (!adapter) return;
+    let dirty = false;
+    for (const rec of this.recordByTag.values()) {
+      if (rec.kind === Kind.Foreign && !rec.foreignMounted) {
+        this.onInvalidate(rec.node, "props");
+        dirty = true;
+      }
+    }
+    if (dirty) this.flushAll();
+  }
+
   /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
   tagOf(node: NativeNode): number | null {
     return this.nodeMap.get(node)?.tag ?? null;
@@ -2566,6 +2581,10 @@ export class DirectHost {
       !NAV_TAG_NAMES.has(rec.node.name) &&
       (typeof attrs.onPress === "function" ||
         typeof attrs.onLongPress === "function" ||
+        typeof attrs.onStartShouldSetResponder === "function" ||
+        typeof attrs.onMoveShouldSetResponder === "function" ||
+        typeof attrs.onResponderGrant === "function" ||
+        typeof attrs.onTouchStart === "function" ||
         rec.node.listeners.has("press") ||
         rec.node.listeners.has("click"));
     const viewFlags =

@@ -21,6 +21,8 @@ const kept: Record<string, string> = {
   // The framework's `View.mListenerInfo.mOnTouchListener`, read to see whether a listener was set on a foreign view (`EngineForeign.hasTouchListener`): fields of the platform, not of the app's code. Not
   // finding them is handled (logged once, the listener is not seen).
   "expo/modules/svelteengine/views/EngineForeign.kt": 'getDeclaredField("mListenerInfo") Class.forName("android.view.View\\$ListenerInfo") getDeclaredField("mOnTouchListener")',
+  // Optional `@expo-svelte/foreign` Fabric slot bridge compiled into `:svelte-core` when installed, kept by `consumer-rules.pro`.
+  "expo/modules/svelteengine/ForeignSlotBridge.kt": 'Class.forName("expo.modules.svelteengine.ForeignViews")',
 };
 
 function kotlinFiles(directory: string): string[] {

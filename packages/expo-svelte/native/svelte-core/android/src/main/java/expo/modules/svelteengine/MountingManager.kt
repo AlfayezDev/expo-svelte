@@ -171,7 +171,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   /** Optional third-party foreign slot bridge supplied by `@expo-svelte/foreign` when installed. */
-  val foreign: ForeignSlotBridge? = ForeignSlotRegistry.factory?.invoke()
+  val foreign: ForeignSlotBridge? = ForeignSlotRegistry.createOrNull()
 
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)

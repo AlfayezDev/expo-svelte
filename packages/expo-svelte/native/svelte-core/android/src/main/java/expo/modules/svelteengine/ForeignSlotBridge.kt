@@ -38,6 +38,19 @@ interface ForeignSlotBridge {
 object ForeignSlotRegistry {
   @Volatile
   var factory: (() -> ForeignSlotBridge)? = null
+
+  fun createOrNull(): ForeignSlotBridge? {
+    factory?.let { return it.invoke() }
+    return try {
+      val cls = Class.forName("expo.modules.svelteengine.ForeignViews")
+      val ctor = cls.getDeclaredConstructor()
+      val bridge = ctor.newInstance() as ForeignSlotBridge
+      factory = { ctor.newInstance() as ForeignSlotBridge }
+      bridge
+    } catch (_: Throwable) {
+      null
+    }
+  }
 }
 
 /** Synthetic tap/drag helpers for QA lab tests on [EngineRoot] (moved out of `ForeignViews`). */

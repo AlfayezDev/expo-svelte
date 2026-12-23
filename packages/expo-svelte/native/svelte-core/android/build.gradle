@@ -61,6 +61,22 @@ android {
       if (findProject(':react-native-gesture-handler') == null) {
         java.srcDirs += ['src/no-rngh/java']
       }
+      // Include optional `@expo-svelte/foreign` Android Fabric bridge when the app installs `@expo-svelte/foreign`.
+      try {
+        def foreignPkg = providers.exec {
+          workingDir(rootProject.projectDir.parentFile)
+          commandLine("node", "-e", "try { process.stdout.write(require.resolve('@expo-svelte/foreign/package.json', { paths: [process.cwd()] })) } catch {}")
+          ignoreExitValue = true
+        }.standardOutput.asText.get().trim()
+        if (foreignPkg) {
+          def foreignJavaDir = new File(new File(foreignPkg).parentFile, "native/android/src/main/java")
+          if (foreignJavaDir.exists()) {
+            java.srcDirs += [foreignJavaDir]
+          }
+        }
+      } catch (Exception ignored) {
+        // Pure-Svelte app without `@expo-svelte/foreign`
+      }
     }
   }
 
