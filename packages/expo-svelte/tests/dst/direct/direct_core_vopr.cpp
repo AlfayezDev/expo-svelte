@@ -308,6 +308,14 @@ bool verifyBatchWireAndTopology(const OutBatch &batch, std::string &err) {
         i += 10;
         break;
       }
+      case kOpSetVisibility: {
+        if (i + 2 > n) { err = "truncated OP_SET_VISIBILITY"; return false; }
+        const int32_t tag = ops[i++];
+        const int32_t vis = ops[i++];
+        if (deletedInBatch.count(tag)) { err = "VISIBILITY after DELETE"; return false; }
+        if (vis < 0 || vis > 3) { err = "invalid visibility state"; return false; }
+        break;
+      }
       default:
         err = "unknown mount opcode=" + std::to_string(op);
         return false;
@@ -3278,26 +3286,10 @@ void testScalePerfBenchmarksV3() {
         mt.nodesUsed, mt.nodesCapacity, mt.bindingsUsed, mt.bindingsCapacity, mt.layoutPropWrites);
   }
 
-  // Benchmark 3: 500-node collapsed accordion (`display: none` branch) wire ops baseline.
+  // Benchmark 3: 500-node collapsed accordion (`display: none` branch) lazy culling, delete-while-culled, reveal & Mutant M32.
   {
-    DirectEngineCore core;
-    assert(core.createSurface(11, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
-    auto root = core.createNode(11, kView);
-    auto hiddenBranch = core.createNode(11, kView);
-    assert(core.setSurfaceRoot(11, root.handle.tag) == CoreStatus::Ok);
-    assert(core.setChildren(root.handle.tag, &hiddenBranch.handle.tag, 1) == CoreStatus::Ok);
-    const int32_t hideCmd[4] = {kCmdSetProp, hiddenBranch.handle.tag, kStyleDisplay, 1};  // display: none
-    assert(core.execCommands(hideCmd, 4, nullptr, 0) == CoreStatus::Ok);
-    std::vector<int32_t> rows;
-    for (int i = 0; i < 500; ++i) {
-      auto row = core.createNode(11, kView);
-      rows.push_back(row.handle.tag);
-    }
-    assert(core.setChildren(hiddenBranch.handle.tag, rows.data(), static_cast<uint32_t>(rows.size())) == CoreStatus::Ok);
-    OutBatch b;
-    assert(core.commit(11, 1, b) == CoreStatus::Ok);
-    uint32_t createOps = 0;
-    {
+    auto countCreates = [](const OutBatch &b) -> uint32_t {
+      uint32_t createOps = 0;
       size_t p = 0;
       std::string err;
       while (p < b.ops.size()) {
@@ -3318,15 +3310,95 @@ void testScalePerfBenchmarksV3() {
           p += 1;
         } else if (op == kOpUpdateLayout) {
           p += 10;
+        } else if (op == kOpSetVisibility) {
+          p += 2;
         } else {
           break;
         }
       }
+      return createOps;
+    };
+
+    DirectEngineCore core;
+    assert(core.createSurface(11, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(11, kView);
+    auto hiddenBranch = core.createNode(11, kView);
+    assert(core.setSurfaceRoot(11, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &hiddenBranch.handle.tag, 1) == CoreStatus::Ok);
+    const int32_t hideCmd[4] = {kCmdSetProp, hiddenBranch.handle.tag, kStyleDisplay, 1};  // display: none
+    assert(core.execCommands(hideCmd, 4, nullptr, 0) == CoreStatus::Ok);
+    std::vector<int32_t> rows;
+    for (int i = 0; i < 500; ++i) {
+      auto row = core.createNode(11, kView);
+      rows.push_back(row.handle.tag);
     }
+    assert(core.setChildren(hiddenBranch.handle.tag, rows.data(), static_cast<uint32_t>(rows.size())) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(11, 1, b) == CoreStatus::Ok);
+    std::string topoErr;
+    assert(verifyBatchWireAndTopology(b, topoErr));
+    const uint32_t createOps = countCreates(b);
+    const uint32_t culled = core.lastCommitTelemetry().lazyCulledSlots;
+    assert(createOps == 2u);
+    assert(culled == 500u);
+    assert(core.lastCommitTelemetry().emittedOps < 256u);
     std::printf(
         "BENCH v3:500-collapsed    commitUs=%u emittedOps=%u opCreates=%u lazyCulled=%u\n",
         core.lastCommitTelemetry().totalCommitUs, core.lastCommitTelemetry().emittedOps,
-        createOps, core.lastCommitTelemetry().lazyCulledSlots);
+        createOps, culled);
+
+    // Delete 10 culled children while collapsed: must reclaim immediately without emitting OP_DELETE.
+    for (int i = 0; i < 10; ++i) {
+      assert(core.deleteNode(rows[static_cast<size_t>(i)]) == CoreStatus::Ok);
+    }
+    std::vector<uint16_t> immReclaimed;
+    core.drainImmediateReclaimedSlots(immReclaimed);
+    assert(immReclaimed.size() == 10u);
+    rows.erase(rows.begin(), rows.begin() + 10);
+    assert(core.setChildren(hiddenBranch.handle.tag, rows.data(), static_cast<uint32_t>(rows.size())) == CoreStatus::Ok);
+
+    // Reveal `hiddenBranch` (`display: none -> flex`): all 490 surviving rows must materialize cleanly!
+    const int32_t showCmd[4] = {kCmdSetProp, hiddenBranch.handle.tag, kStyleDisplay, 0};  // display: flex
+    assert(core.execCommands(showCmd, 4, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(11, 2, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, topoErr));
+    assert(countCreates(b) == 490u);
+    assert(core.lastCommitTelemetry().lazyCulledSlots == 0u);
+
+    // 2-bit Visibility FSM round-trip via `kCmdSetVisibility`: O(dirty) fast path (`roots == 0`, `visited == 1`).
+    const int32_t visCmd[3] = {kCmdSetVisibility, hiddenBranch.handle.tag, static_cast<int32_t>(kVisOccluded)};
+    assert(core.execCommands(visCmd, 3, nullptr, 0) == CoreStatus::Ok);
+    assert(core.nodeVisibility(hiddenBranch.handle.tag) == kVisOccluded);
+    assert(core.commit(11, 3, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, topoErr));
+    assert(core.lastCommitTelemetry().layoutRootsRun == 0u);
+    assert(core.lastCommitTelemetry().visitedSlots == 1u);
+    assert(b.ops.size() >= 3u && b.ops[0] == kOpSetVisibility && b.ops[1] == hiddenBranch.handle.tag &&
+           b.ops[2] == static_cast<int32_t>(kVisOccluded));
+    assert(core.setSurfaceVisibility(11, kVisBackground) == CoreStatus::Ok);
+    assert(core.nodeVisibility(root.handle.tag) == kVisBackground);
+
+    // Anti-theatre Mutant M32: disabling lazy culling emits 502 OP_CREATEs instead of 2!
+    {
+      DirectEngineCore mutCore;
+      mutCore.setDstMutant(32);
+      assert(mutCore.createSurface(13, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
+      auto mr = mutCore.createNode(13, kView);
+      auto mh = mutCore.createNode(13, kView);
+      assert(mutCore.setSurfaceRoot(13, mr.handle.tag) == CoreStatus::Ok);
+      assert(mutCore.setChildren(mr.handle.tag, &mh.handle.tag, 1) == CoreStatus::Ok);
+      const int32_t mHide[4] = {kCmdSetProp, mh.handle.tag, kStyleDisplay, 1};
+      assert(mutCore.execCommands(mHide, 4, nullptr, 0) == CoreStatus::Ok);
+      std::vector<int32_t> mRows;
+      for (int i = 0; i < 50; ++i) mRows.push_back(mutCore.createNode(13, kView).handle.tag);
+      assert(mutCore.setChildren(mh.handle.tag, mRows.data(), static_cast<uint32_t>(mRows.size())) == CoreStatus::Ok);
+      OutBatch mb;
+      assert(mutCore.commit(13, 1, mb) == CoreStatus::Ok);
+      assert(countCreates(mb) == 52u);  // Mutant M32 failed to cull!
+      assert(mutCore.lastCommitTelemetry().lazyCulledSlots == 0u);
+      assert(mutCore.destroySurface(13) == CoreStatus::Ok);
+    }
+
     assert(core.destroySurface(11) == CoreStatus::Ok);
     assert(core.yogaAllocatedCount() == 0);
   }

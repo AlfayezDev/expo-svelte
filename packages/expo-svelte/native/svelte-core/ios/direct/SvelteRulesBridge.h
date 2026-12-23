@@ -213,6 +213,7 @@ SVELTE_DIRECT_EXPORT
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress;
 - (void)unbindTag:(int32_t)tag;
 - (void)releaseOwnedByTag:(int32_t)tag;
+- (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility;
 - (void)clear;
 
 - (BOOL)onLayoutChangedForTag:(int32_t)tag

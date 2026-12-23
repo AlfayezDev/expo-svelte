@@ -44,7 +44,15 @@ export declare const CmdOp: {
     readonly SetModalSize: 12;
     readonly ReclaimSlots: 13;
     readonly Commit: 14;
+    readonly SetVisibility: 15;
 };
+export declare const VisibilityState: {
+    readonly Visible: 0;
+    readonly Offscreen: 1;
+    readonly Occluded: 2;
+    readonly Background: 3;
+};
+export type VisibilityStateValue = (typeof VisibilityState)[keyof typeof VisibilityState];
 export declare const StylePropId: {
     readonly BackgroundColor: 1;
     readonly Opacity: 2;

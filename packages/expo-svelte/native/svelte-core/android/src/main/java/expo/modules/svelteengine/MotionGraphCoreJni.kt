@@ -72,6 +72,7 @@ object MotionGraphCoreJni {
   @JvmStatic external fun viewDeleted(handle: Long, tag: Int)
   @JvmStatic external fun clear(handle: Long)
   @JvmStatic external fun hasActiveWork(handle: Long): Boolean
+  @JvmStatic external fun setTagVisibility(handle: Long, tag: Int, visibility: Int): Boolean
   @JvmStatic external fun hasFlipArms(handle: Long): Boolean
   @JvmStatic external fun hasTargetBindings(handle: Long, tag: Int): Boolean
   @JvmStatic external fun drainRestoredTags(handle: Long, outTags: IntArray): Int

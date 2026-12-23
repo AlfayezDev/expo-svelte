@@ -260,6 +260,9 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.createdOnWire = false;
   a.insertedOnWire = false;
   a.pendingDeleteOnWire = false;
+  a.visibilityDirty = false;
+  a.hasCulledChildren = false;
+  a.visibility = kVisVisible;
   a.emittedMask = 0;
   a.committedParent = kNoSlot;
   a.committedChildren.clear();
@@ -354,6 +357,9 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].createdOnWire = false;
   aux_[slot].insertedOnWire = false;
   aux_[slot].pendingDeleteOnWire = false;
+  aux_[slot].visibilityDirty = false;
+  aux_[slot].hasCulledChildren = false;
+  aux_[slot].visibility = kVisVisible;
   aux_[slot].inDirtyList = false;
   aux_[slot].layoutMutated = false;
   aux_[slot].boundaryOriginValid = false;
@@ -407,6 +413,58 @@ bool DirectEngineCore::isFixedBoxText(uint16_t slot) const noexcept {
   if (w.unit != YGUnitPoint || h.unit != YGUnitPoint) return false;
   if (!std::isfinite(w.value) || !std::isfinite(h.value) || w.value < 0.f || h.value < 0.f) return false;
   return true;
+}
+
+bool DirectEngineCore::isDisplayNone(uint16_t slot) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  return yg != nullptr && YGNodeStyleGetDisplay(yg) == YGDisplayNone;
+}
+
+CoreStatus DirectEngineCore::setNodeVisibility(int32_t tag, uint8_t vis) {
+  if (vis > kVisBackground) return CoreStatus::InvalidOpcode;
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
+  if (aux_[slot].visibility == vis) return CoreStatus::Ok;
+  aux_[slot].visibility = vis;
+  aux_[slot].visibilityDirty = true;
+  enqueueDirtySlot(slot);
+  if (motionCore_ != nullptr) {
+    (void)motionCore_->setTagVisibility(tag, vis);
+  }
+  return CoreStatus::Ok;
+}
+
+CoreStatus DirectEngineCore::setSurfaceVisibility(int32_t surfaceId, uint8_t vis) {
+  if (vis > kVisBackground) return CoreStatus::InvalidOpcode;
+  const int32_t idx = arena_.findSurfaceIndex(surfaceId);
+  if (idx < 0) return CoreStatus::SurfaceNotFound;
+  const auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
+  uint32_t hops = 0;
+  for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+       s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+    const uint16_t slot = static_cast<uint16_t>(s);
+    if (aux_[slot].visibility != vis) {
+      aux_[slot].visibility = vis;
+      aux_[slot].visibilityDirty = true;
+      enqueueDirtySlot(slot);
+      if (motionCore_ != nullptr) {
+        (void)motionCore_->setTagVisibility(arena_.tagOf(slot), vis);
+      }
+    }
+  }
+  return CoreStatus::Ok;
+}
+
+uint8_t DirectEngineCore::nodeVisibility(int32_t tag) const noexcept {
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return kVisVisible;
+  return aux_[slot].visibility;
+}
+
+void DirectEngineCore::drainImmediateReclaimedSlots(std::vector<uint16_t> &out) noexcept {
+  if (immediateReclaimedSlots_.empty()) return;
+  out.insert(out.end(), immediateReclaimedSlots_.begin(), immediateReclaimedSlots_.end());
+  immediateReclaimedSlots_.clear();
 }
 
 YGSize DirectEngineCore::yogaMeasureTrampoline(
@@ -689,6 +747,7 @@ void DirectEngineCore::resetAll() noexcept {
     for (int32_t &t : listPlacedTag_) t = 0;
   }
   pendingDeleteQueue_.clear();
+  immediateReclaimedSlots_.clear();
   atomPool_.clear();
   for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
     surfaceLayoutConfigDirty_[i] = false;
@@ -757,11 +816,15 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
       motionCore_->releaseOwnedByTag(tag);
     }
   } else {
-    // Deleted before ever committed to native: safe to cascade & immediately return to FIFO freeList.
+    // Deleted before ever committed to native (or lazily culled under `display: none`):
+    // safe to cascade & immediately return to FIFO freeList and report back to JS SlotAllocator.
     cascadeReclaimTag(tag, /*inDestroySurface=*/false);
     const CoreStatus r = arena_.reclaimSlot(slot);
     assert(r == CoreStatus::Ok);
     (void)r;
+    if (immediateReclaimedSlots_.size() < kMaxSlots) {
+      immediateReclaimedSlots_.push_back(slot);
+    }
   }
   return CoreStatus::Ok;
 }

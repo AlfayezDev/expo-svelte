@@ -1833,6 +1833,17 @@ CoreStatus DirectEngineCore::execCommands(
         }
         break;
       }
+      case kCmdSetVisibility: {
+        int32_t target = 0, vis = 0;
+        if (!readInt(cmds, cursor, cmdCount, target) || !readInt(cmds, cursor, cmdCount, vis))
+          return CoreStatus::TruncatedCommand;
+        if (vis < 0 || vis > static_cast<int32_t>(kVisBackground)) return CoreStatus::InvalidOpcode;
+        const CoreStatus st = (arena_.findSurfaceIndex(target) >= 0)
+            ? setSurfaceVisibility(target, static_cast<uint8_t>(vis))
+            : setNodeVisibility(target, static_cast<uint8_t>(vis));
+        if (st != CoreStatus::Ok) return st;
+        break;
+      }
       default:
         return CoreStatus::InvalidOpcode;
     }

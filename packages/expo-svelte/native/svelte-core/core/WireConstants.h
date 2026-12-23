@@ -63,6 +63,15 @@ enum MountOp : int32_t {
   kOpUpdateLayout = 6,
   kOpUpdateState = 7,
   kOpEnd = 9,
+  kOpSetVisibility = 10,
+};
+
+// Engine-owned 2-bit subtree visibility/occlusion FSM (`Visible=0 | Offscreen=1 | Occluded=2 | Background=3`).
+enum VisibilityState : uint8_t {
+  kVisVisible = 0,
+  kVisOffscreen = 1,
+  kVisOccluded = 2,
+  kVisBackground = 3,
 };
 
 // Inbound command opcodes (JS DirectHost -> DirectEngineCore)
@@ -81,6 +90,7 @@ enum CmdOp : int32_t {
   kCmdSetModalSize = 12,
   kCmdReclaimSlots = 13,
   kCmdCommit = 14,
+  kCmdSetVisibility = 15,
 };
 
 // Wire property record IDs (DirectEngineCore -> MountingManagerCore `Props.decode`)

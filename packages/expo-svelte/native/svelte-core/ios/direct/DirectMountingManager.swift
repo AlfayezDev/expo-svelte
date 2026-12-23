@@ -405,6 +405,16 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
           }
         }
 
+      case .setVisibility:
+        guard i + 2 <= n else { return }
+        let tag = ops[i]
+        let visRaw = ops[i + 1]
+        i += 2
+        if let v = view(forTag: tag) {
+          v.directState.visibility = DirectVisibility(rawValue: visRaw) ?? .visible
+        }
+        motionHost.setTagVisibility(tag: tag, visibility: visRaw)
+
       case .end:
         flushEndOfCommit(surfaceId: surfaceId)
       }

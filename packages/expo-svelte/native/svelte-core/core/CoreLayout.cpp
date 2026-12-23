@@ -266,6 +266,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         a.lastPreparedHandle = -1;
         mutated = true;
       }
+      if (a.visibilityDirty) {
+        outBatch.putInt(kOpSetVisibility);
+        outBatch.putInt(tag);
+        outBatch.putInt(static_cast<int32_t>(a.visibility));
+        a.visibilityDirty = false;
+        mutated = true;
+      }
       if (mutated) ++dirtySlots;
     }
     sd.clearForCommit();
@@ -459,6 +466,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         a.lastPreparedHandle = -1;
         slotMutated = true;
       }
+      if (a.visibilityDirty) {
+        outBatch.putInt(kOpSetVisibility);
+        outBatch.putInt(tag);
+        outBatch.putInt(static_cast<int32_t>(a.visibility));
+        a.visibilityDirty = false;
+        slotMutated = true;
+      }
       YGNodeRef yg = ygNodes_[slot];
       if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid) {
         const CommittedLayout lm = computeCommittedLayout(slot, wScale);
@@ -510,6 +524,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         a.lastPreparedHandle = -1;
         slotMutated = true;
       }
+      if (a.visibilityDirty) {
+        outBatch.putInt(kOpSetVisibility);
+        outBatch.putInt(tag);
+        outBatch.putInt(static_cast<int32_t>(a.visibility));
+        a.visibilityDirty = false;
+        slotMutated = true;
+      }
       if (slotMutated) ++dirtySlots;
     }
     sd.clearForCommit();
@@ -548,24 +569,32 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
 
   // Collect live slots on this surface using reusable scratch buffers.
+  // Lazily cull unmaterialized descendants under `display: none` containers (Mutant M32 disables culling).
   auto &ordered = scratchOrdered_;
   ordered.clear();
+  uint32_t lazyCulled = 0u;
   if (surf->rootSlot != kNoSlot) {
     auto &stack = scratchStack_;
     stack.clear();
-    stack.push_back({static_cast<uint16_t>(surf->rootSlot), 0});
+    stack.push_back({static_cast<uint16_t>(surf->rootSlot), 0, false});
     while (!stack.empty()) {
       const DfsFrame f = stack.back();
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-      ordered.push_back(f.slot);
+      if (f.underDisplayNone && !aux_[f.slot].createdOnWire && dstMutant_ != 32) {
+        ++lazyCulled;
+      } else {
+        ordered.push_back(f.slot);
+      }
+      const bool childUnderHidden =
+          f.underDisplayNone || (arena_.kindOf(f.slot) != kModal && isDisplayNone(f.slot));
       // Push children in reverse using reusable `scratchKids_` so pop visits in exact sibling order.
       const size_t mark = scratchKids_.size();
       for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
         scratchKids_.push_back(static_cast<uint16_t>(ch));
       }
       for (size_t i = scratchKids_.size(); i > mark; --i) {
-        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+        stack.push_back({scratchKids_[i - 1], f.depth + 1, childUnderHidden});
       }
       scratchKids_.resize(mark);
     }
@@ -622,6 +651,14 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     a.committedChildren.clear();
   }
 
+  // Wake any parent whose previously-culled children are now revealed (`display: none -> flex`).
+  for (uint16_t slot : ordered) {
+    if (aux_[slot].hasCulledChildren && (arena_.kindOf(slot) == kModal || !isDisplayNone(slot))) {
+      aux_[slot].childrenDirty = true;
+      aux_[slot].hasCulledChildren = false;
+    }
+  }
+
   // Minimal diff on dirty live parents (single-rotation O(1) path for list scroll, general diff otherwise).
   for (uint16_t slot : ordered) {
     auto &a = aux_[slot];
@@ -641,7 +678,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     auto &nextChildren = scratchNextChildren_;
     nextChildren.clear();
     for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-      nextChildren.push_back(static_cast<uint16_t>(ch));
+      const uint16_t chSlot = static_cast<uint16_t>(ch);
+      if (aux_[chSlot].createdOnWire) {
+        nextChildren.push_back(chSlot);
+      } else {
+        a.hasCulledChildren = true;
+      }
     }
     if (nextChildren == a.committedChildren) {
       a.childrenDirty = false;
@@ -799,7 +841,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     auto &nextChildren = scratchNextChildren_;
     nextChildren.clear();
     for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-      nextChildren.push_back(static_cast<uint16_t>(ch));
+      const uint16_t chSlot = static_cast<uint16_t>(ch);
+      if (aux_[chSlot].createdOnWire) {
+        nextChildren.push_back(chSlot);
+      } else {
+        a.hasCulledChildren = true;
+      }
     }
     const int32_t parentTag = arena_.tagOf(slot);
     for (size_t i = 0; i < nextChildren.size(); ++i) {
@@ -868,6 +915,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       a.lastPreparedHandle = -1;
       slotMutated = true;
     }
+    if (a.visibilityDirty) {
+      outBatch.putInt(kOpSetVisibility);
+      outBatch.putInt(tag);
+      outBatch.putInt(static_cast<int32_t>(a.visibility));
+      a.visibilityDirty = false;
+      slotMutated = true;
+    }
     if (ranLayout || !a.committedLayout.valid || configDirty) {
       YGNodeRef yg = ygNodes_[slot];
       if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty) {
@@ -920,7 +974,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   telemetry_.layoutBoundariesHit = layoutBoundariesHit;
   telemetry_.textMeasures = commitTextMeasures_;
   telemetry_.paintOnlyTextUpdates = paintOnlyUpdates;
-  telemetry_.lazyCulledSlots = 0u;
+  telemetry_.lazyCulledSlots = lazyCulled;
   telemetry_.emittedOps = static_cast<uint32_t>(outBatch.ops.size());
   telemetry_.decodeUs = pendingDecodeUs_;
   pendingDecodeUs_ = 0u;

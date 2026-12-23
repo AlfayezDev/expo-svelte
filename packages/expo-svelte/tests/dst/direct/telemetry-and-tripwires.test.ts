@@ -1,16 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import {
   checkActivePerfTripwires,
+  createLazyMotionPress,
   createMotionValue,
+  dispatchMotionFinishEvent,
   enablePerfTripwires,
   evaluatePerfTripwires,
   flushMotion,
   inspectEngineTelemetry,
   MOTION_CMD_BIND_TEXT_FORMAT,
+  MOTION_CMD_RELEASE_NODE,
+  MOTION_CMD_SET_TAG_VISIBILITY,
   MOTION_CMD_UNBIND_TEXT_FORMAT,
+  MOTION_MAX_BINDINGS,
+  MOTION_MAX_NODES,
   motionBindText,
+  motionSetTagVisibility,
   resetEngineTelemetry,
   resetMotionJsStateForTest,
+  VisibilityState,
   type DirectEngineTelemetry,
   type GlobalDirectEngineJsi,
   type PerfTripwireViolation,
@@ -188,6 +196,50 @@ describe("Direct Engine v3 Telemetry & Perf Tripwires", () => {
       const unbindBatch = batches[batches.length - 1]!;
       expect(unbindBatch.ints).toContain(MOTION_CMD_UNBIND_TEXT_FORMAT);
       amount.dispose();
+    } finally {
+      resetMotionJsStateForTest();
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+    }
+  });
+
+  test("Phase C: createLazyMotionPress allocates 0 idle nodes, attaches on pressIn, releases on settle, and motionSetTagVisibility encodes visibility", () => {
+    const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+    const batches: Array<{ ints: number[]; floats: number[] }> = [];
+    resetMotionJsStateForTest();
+    try {
+      expect(MOTION_MAX_NODES).toBe(2048);
+      expect(MOTION_MAX_BINDINGS).toBe(4096);
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+        loadStyleAtomPool: () => 0,
+        submitBatch: () => ({ status: 0 }),
+        getBoundingClientRect: () => null,
+        motionBatch: (ints, floats) => {
+          batches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+          return true;
+        },
+      };
+
+      const press = createLazyMotionPress(0x40020004, { pressedScale: 0.94, pressedOpacity: 0.85 });
+      flushMotion();
+      expect(press.active).toBe(false);
+      expect(batches.length).toBe(0); // Zero native motionBatch traffic while idle!
+
+      press.pressIn();
+      flushMotion();
+      expect(press.active).toBe(true);
+      expect(batches.length).toBe(1);
+
+      press.pressOut();
+      flushMotion();
+      // Simulate spring finish event on node id 1, seq 2 (pressIn=seq 1, pressOut=seq 2).
+      expect(dispatchMotionFinishEvent(1, 2, true, 0)).toBe(true);
+      flushMotion();
+      expect(press.active).toBe(false);
+      expect(batches[batches.length - 1]!.ints).toContain(MOTION_CMD_RELEASE_NODE);
+
+      expect(motionSetTagVisibility(0x40020004, VisibilityState.Occluded)).toBe(true);
+      flushMotion();
+      expect(batches[batches.length - 1]!.ints).toEqual([MOTION_CMD_SET_TAG_VISIBILITY, 0x40020004, VisibilityState.Occluded]);
     } finally {
       resetMotionJsStateForTest();
       (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;

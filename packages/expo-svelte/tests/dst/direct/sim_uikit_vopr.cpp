@@ -643,6 +643,14 @@ class SimUIKitBackend {
           if (!decodeProps(batch, i, tag, nProps)) return false;
           break;
         }
+        case kOpSetVisibility: {
+          if (i + 2 > n) return fail(SimViolation::WireCorruption, "truncated OP_SET_VISIBILITY");
+          const int32_t tag = ops[i++];
+          const int32_t vis = ops[i++];
+          if (vis < 0 || vis > 3) return fail(SimViolation::WireCorruption, "invalid visibility state");
+          mix(10u, static_cast<uint64_t>(tag) ^ static_cast<uint64_t>(vis));
+          break;
+        }
         case kOpEnd: {
           // Enforce shadow+clip invariant after commit.
           for (auto &[_, v] : views_) {

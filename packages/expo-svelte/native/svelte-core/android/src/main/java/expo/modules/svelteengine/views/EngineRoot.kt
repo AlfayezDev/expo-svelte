@@ -90,6 +90,27 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
    */
   var onSurfaceSizeChanged: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, fontScale: Float, rtl: Boolean) -> Unit)? = null
 
+  /** Engine-owned 2-bit visibility/occlusion hook wired by [MountingManager] to pause MotionGraph + Foreign slots. */
+  internal var onSubtreeVisibilityChanged: ((view: View, visibility: Int) -> Unit)? = null
+  private var occludedByOpaqueModal = false
+
+  internal fun notifySubtreeVisibility(view: View, visibility: Int) {
+    onSubtreeVisibilityChanged?.invoke(view, visibility)
+  }
+
+  internal fun syncModalOcclusion() {
+    val nowOccluded = layers.any { it.active && !it.isTransparentModal }
+    if (nowOccluded == occludedByOpaqueModal) return
+    occludedByOpaqueModal = nowOccluded
+    val vis = if (nowOccluded) DirectHandle.VIS_OCCLUDED else DirectHandle.VIS_VISIBLE
+    for (i in 0 until childCount) {
+      val ch = getChildAt(i)
+      if (ch !is ModalLayer && ch !== startupShell) {
+        onSubtreeVisibilityChanged?.invoke(ch, vis)
+      }
+    }
+  }
+
   /** The gesture handler's root helper; null until [MountingManager.enableGestures]. */
   internal var gestures: GestureRoot? = null
 
@@ -202,17 +223,20 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     layers.add(layer)
     layer.fitTo(width, height)
     addView(layer)
+    syncModalOcclusion()
   }
 
   internal fun removeLayer(layer: ModalLayer) {
     layers.remove(layer)
     removeView(layer)
+    syncModalOcclusion()
   }
 
   internal fun bringLayerToFront(layer: ModalLayer) {
     if (!layers.remove(layer)) return
     layers.add(layer)
     bringChildToFront(layer)
+    syncModalOcclusion()
   }
 
   /**

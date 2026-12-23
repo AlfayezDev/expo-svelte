@@ -31,6 +31,7 @@ interface ForeignSlotBridge {
   fun bindSlot(slotTag: Int, foreignRootTag: Int)
   fun tryAdoptBound(slotTag: Int)
   fun prepareUnmount(slotTag: Int)
+  fun onVisibilityChanged(tag: Int, visibility: Int) {}
   fun viewFor(tag: Int): View?
   fun stats(collect: Boolean): Map<String, Any?>
 }

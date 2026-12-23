@@ -174,14 +174,14 @@ jint motionApplyBatch(
     };
     outMeta->setRegion(0, jni_pack::kMotionBatchMetaInts, meta);
   }
-  return h->graph.totalActiveWorkCount();
+  return h->graph.runnableWorkCount();
 }
 
 jint motionStep(jni::alias_ref<jclass>, jlong handle, jfloat dtSec) {
   auto *h = fromMotionHandle(handle);
   if (!h) return 0;
   (void)h->graph.step(dtSec);
-  return h->graph.totalActiveWorkCount();
+  return h->graph.runnableWorkCount();
 }
 
 void motionEvaluateGraph(jni::alias_ref<jclass>, jlong handle) {
@@ -196,8 +196,8 @@ jboolean motionSetValue(jni::alias_ref<jclass>, jlong handle, jint id, jfloat va
 
 jfloat motionReadValue(jni::alias_ref<jclass>, jlong handle, jint id) {
   auto *h = fromMotionHandle(handle);
-  if (!h || !motion::GraphState::validId(id)) return 0.f;
-  return h->graph.nodes[id].value;
+  if (!h) return 0.f;
+  return h->graph.readValue(id);
 }
 
 jboolean motionOnKeyboardFrame(jni::alias_ref<jclass>, jlong handle, jfloat heightDp, jfloat progress) {
@@ -237,7 +237,14 @@ void motionClear(jni::alias_ref<jclass>, jlong handle) {
 
 jboolean motionHasActiveWork(jni::alias_ref<jclass>, jlong handle) {
   auto *h = fromMotionHandle(handle);
-  return (h && h->graph.hasActiveWork()) ? JNI_TRUE : JNI_FALSE;
+  return (h && h->graph.hasRunnableWork()) ? JNI_TRUE : JNI_FALSE;
+}
+
+jboolean motionSetTagVisibility(jni::alias_ref<jclass>, jlong handle, jint tag, jint visibility) {
+  auto *h = fromMotionHandle(handle);
+  if (!h) return JNI_FALSE;
+  const uint8_t vis = static_cast<uint8_t>(visibility < 0 ? 0 : (visibility > 3 ? 3 : visibility));
+  return h->graph.setTagVisibility(tag, vis) ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionHasFlipArms(jni::alias_ref<jclass>, jlong handle) {
@@ -821,6 +828,7 @@ void registerRulesJniNatives() {
           makeNativeMethod("viewDeleted", motionViewDeleted),
           makeNativeMethod("clear", motionClear),
           makeNativeMethod("hasActiveWork", motionHasActiveWork),
+          makeNativeMethod("setTagVisibility", motionSetTagVisibility),
           makeNativeMethod("hasFlipArms", motionHasFlipArms),
           makeNativeMethod("hasTargetBindings", motionHasTargetBindings),
           makeNativeMethod("drainRestoredTags", motionDrainRestoredTags),

@@ -39,6 +39,13 @@ object DirectHandle {
   const val OP_UPDATE_LAYOUT = 6
   const val OP_UPDATE_STATE = 7
   const val OP_END = 9
+  const val OP_SET_VISIBILITY = 10
+
+  // 2-bit subtree visibility/occlusion FSM states (matches WireConstants.h)
+  const val VIS_VISIBLE = 0
+  const val VIS_OFFSCREEN = 1
+  const val VIS_OCCLUDED = 2
+  const val VIS_BACKGROUND = 3
 
   // Bit-packed 32-bit handle/tag layout in [0x40020000..0x5FFFFFFE]
   const val DIRECT_TAG_PREFIX = 0x40000000

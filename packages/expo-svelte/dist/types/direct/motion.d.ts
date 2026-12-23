@@ -1,7 +1,7 @@
 /** Native UI-thread motion graph batched via `DirectMotionBackend`. */
 import type { DirectRect } from "./host-context.js";
-export declare const MOTION_MAX_NODES = 512;
-export declare const MOTION_MAX_BINDINGS = 1024;
+export declare const MOTION_MAX_NODES = 2048;
+export declare const MOTION_MAX_BINDINGS = 4096;
 export declare const MOTION_MAX_STOPS = 8;
 export declare const MOTION_CMD_CREATE_VALUE = 1;
 export declare const MOTION_CMD_SET_VALUE = 2;
@@ -25,6 +25,7 @@ export declare const MOTION_CMD_UNBIND_KEYBOARD = 19;
 export declare const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
 export declare const MOTION_CMD_BIND_TEXT_FORMAT = 21;
 export declare const MOTION_CMD_UNBIND_TEXT_FORMAT = 22;
+export declare const MOTION_CMD_SET_TAG_VISIBILITY = 23;
 export declare const MOTION_TEXT_FMT_GROUPING: number;
 export declare const MOTION_TEXT_FMT_ARABIC_DIGITS: number;
 export declare const MOTION_TEXT_FMT_PLUS_SIGN: number;
@@ -268,3 +269,28 @@ export declare function motionBindKeyboard(options: {
     readonly height?: MotionValue;
     readonly progress?: MotionValue;
 }): () => void;
+/** Updates a target view tag's 2-bit visibility state in `MotionGraphCore` (`0=Visible, 1=Offscreen, 2=Occluded, 3=Background`). */
+export declare function motionSetTagVisibility(target: MotionTargetRef, visibility: number): boolean;
+export interface LazyMotionPressOptions {
+    /** Scale while pressed (`default: 0.96`). */
+    readonly pressedScale?: number;
+    /** Optional opacity while pressed (omitted = scale-only). */
+    readonly pressedOpacity?: number;
+    /** Spring config for press/release. */
+    readonly stiffness?: number;
+    readonly damping?: number;
+    readonly mass?: number;
+}
+export interface LazyMotionPressHandle {
+    /** True while a native `MotionValue` + binding is currently active (false while idle). */
+    readonly active: boolean;
+    pressIn(): void;
+    pressOut(): void;
+    dispose(): void;
+}
+/**
+ * Demand-allocated press-scale feedback helper: allocates **0** `MotionValue` nodes and **0** native
+ * bindings while idle, lazily attaching on `pressIn()` and releasing cleanly after `pressOut()` settles.
+ * Prevents 100s of idle buttons on large screens from saturating MotionGraph node/binding pools.
+ */
+export declare function createLazyMotionPress(target: MotionTargetRef, options?: LazyMotionPressOptions): LazyMotionPressHandle;

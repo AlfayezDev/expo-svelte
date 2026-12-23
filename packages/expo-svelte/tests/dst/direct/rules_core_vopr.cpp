@@ -819,6 +819,87 @@ void testPhaseBTextFormatBindings() {
   std::printf("PASS  rules:phase-b-text-format-bindings (currency/percent/Arabic-Indic/step/clamp/NaN/dedupe/wire/cleanup)\n");
 }
 
+void testPhaseCOcclusionAndDemandPools() {
+  using namespace expo::sveltecore::motion;
+  GraphState g;
+
+  // 1. Demand-allocated pool growth past legacy 512/1024 caps up to 1,200 nodes & 2,400 bindings.
+  for (int32_t i = 1; i <= 1200; ++i) {
+    assert(g.createValue(i, static_cast<float>(i)));
+    const int32_t tag = 0x40020000 + (i << 1);
+    assert(g.bindProp(i * 2 - 1, tag, kPropOpacity, i, 0, kExtrapClamp, nullptr, nullptr, nullptr));
+    assert(g.bindProp(i * 2, tag, kPropTx, i, 0, kExtrapClamp, nullptr, nullptr, nullptr));
+  }
+  const auto tGrow = g.telemetry();
+  assert(tGrow.nodesUsed == 1200u && tGrow.nodesPeak == 1200u);
+  assert(tGrow.nodesCapacity == 2047u);
+  assert(tGrow.bindingsUsed == 2400u && tGrow.bindingsPeak == 2400u);
+  assert(tGrow.bindingsCapacity == 4096u);
+  assert(tGrow.overflowDrops == 0u);
+  assert(g.readValue(1200) == 1200.f);
+  assert(g.readValue(2040) == 0.f);  // Safe out-of-range read beyond demand-allocated size.
+
+  // 2. Occlusion auto-pause: zero ticks / zero clock jump while occluded, seamless resume on Visible.
+  GraphState occ;
+  const int32_t tagA = 0x40020100;
+  const int32_t tagB = 0x40020102;
+  assert(occ.createValue(1, 0.f));
+  assert(occ.setNodeOwner(1, tagA));
+  assert(occ.bindProp(1, tagA, kPropOpacity, 1, 0, kExtrapClamp, nullptr, nullptr, nullptr));
+  assert(occ.startTiming(1, 10, 100.f, 1000.f, kEaseLinear));
+
+  assert(occ.createValue(2, 0.f));
+  assert(occ.bindProp(2, tagB, kPropTx, 2, 0, kExtrapClamp, nullptr, nullptr, nullptr));
+  assert(occ.startTiming(2, 11, 100.f, 1000.f, kEaseLinear));
+
+  // Keyframe track on tagA too.
+  const float trackOp[2] = {0.f, 1.f};
+  assert(occ.startKeyframeTrack(5001, tagA, 0.f, 500.f, kFillForwards, kEaseLinear, kTrackOpacity, 2, trackOp, nullptr, nullptr, nullptr, nullptr));
+
+  // Step 200ms visible: both values advance to 20.0.
+  for (int f = 0; f < 10; ++f) assert(occ.step(0.02f));
+  assert(std::fabs(occ.readValue(1) - 20.f) < 0.2f);
+  assert(std::fabs(occ.readValue(2) - 20.f) < 0.2f);
+
+  // Occlude tagA via wire command (`kCmdSetTagVisibility`): tagA pauses while tagB continues!
+  const int32_t occWire[] = {kCmdSetTagVisibility, tagA, 2};
+  (void)occ.applyBatch(occWire, 3, nullptr, 0);
+  assert(occ.runnableWorkCount() == 1);  // Only tagB's timing is runnable; tagA's timing + track are paused!
+  assert(occ.telemetry().occludedPausedAnims == 2u);
+  const float pausedValA = occ.readValue(1);
+  for (int f = 0; f < 10; ++f) assert(occ.step(0.02f));
+  assert(std::fabs(occ.readValue(1) - pausedValA) < 1e-5f);  // Zero drift while occluded!
+  assert(std::fabs(occ.readValue(2) - 40.f) < 0.2f);         // tagB still advanced!
+
+  // Now also occlude tagB -> ZERO runnable work (`Choreographer`/`CADisplayLink` stops completely -> <=1% idle CPU!).
+  assert(!occ.setTagVisibility(tagB, 3 /*Background*/));
+  assert(occ.runnableWorkCount() == 0);
+  assert(!occ.hasRunnableWork());
+  assert(!occ.step(0.02f));  // Returns false (zero moved)!
+  assert(occ.telemetry().occludedPausedAnims == 3u);
+
+  // Resume tagA (`Visible = 0`): wakes runnable work and continues smoothly from exact paused timestamp (no clock jump!).
+  assert(occ.setTagVisibility(tagA, 0));
+  assert(occ.runnableWorkCount() == 2);
+  for (int f = 0; f < 10; ++f) assert(occ.step(0.02f));
+  assert(std::fabs(occ.readValue(1) - 40.f) < 0.3f);  // 20 + 20 = 40 (no jump from the 200ms spent occluded!).
+
+  // 3. Anti-theatre Mutant M33: disabling occlusion auto-pause causes occluded animations to keep ticking -> caught!
+  {
+    GraphState m33;
+    m33.setDstMutant(33);
+    assert(m33.createValue(1, 0.f));
+    assert(m33.setNodeOwner(1, tagA));
+    assert(m33.startTiming(1, 1, 100.f, 1000.f, kEaseLinear));
+    (void)m33.setTagVisibility(tagA, 2);
+    assert(m33.runnableWorkCount() == 1);  // Mutant M33 leaked runnable work while occluded!
+    assert(m33.step(0.05f));
+    assert(m33.readValue(1) > 1.f);
+  }
+
+  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + zero-jump occlusion pause + Mutant M33)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -830,5 +911,6 @@ int main() {
   testRulesJniPackAndMutantM25();
   testSiblingBugMotionAndGestureInvariants();
   testPhaseBTextFormatBindings();
+  testPhaseCOcclusionAndDemandPools();
   return 0;
 }

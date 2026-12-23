@@ -216,7 +216,7 @@
 }
 
 - (int32_t)activeAnimCount {
-  return _graph.totalActiveWorkCount();
+  return _graph.runnableWorkCount();
 }
 
 - (BOOL)hasKeyboardLinks {
@@ -274,8 +274,7 @@
 }
 
 - (float)valueForNodeId:(int32_t)nodeId {
-  if (!expo::sveltecore::motion::GraphState::validId(nodeId)) return 0.f;
-  return _graph.nodes[nodeId].value;
+  return _graph.readValue(nodeId);
 }
 
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress {
@@ -296,6 +295,11 @@
 
 - (void)releaseOwnedByTag:(int32_t)tag {
   (void)_graph.releaseOwnedByTag(tag);
+}
+
+- (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility {
+  const uint8_t vis = static_cast<uint8_t>(visibility < 0 ? 0 : (visibility > 3 ? 3 : visibility));
+  return _graph.setTagVisibility(tag, vis) ? YES : NO;
 }
 
 - (void)clear {

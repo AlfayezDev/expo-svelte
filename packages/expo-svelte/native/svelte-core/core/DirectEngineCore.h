@@ -691,6 +691,10 @@ class DirectEngineCore {
   [[nodiscard]] CoreStatus setTextParagraph(int32_t tag, ParagraphSpec spec);
   [[nodiscard]] CoreStatus setNavSpec(int32_t tag, nav::NavSpec spec);
   [[nodiscard]] CoreStatus setModalSize(int32_t tag, float widthDp, float heightDp);
+  [[nodiscard]] CoreStatus setNodeVisibility(int32_t tag, uint8_t vis);
+  [[nodiscard]] CoreStatus setSurfaceVisibility(int32_t surfaceId, uint8_t vis);
+  uint8_t nodeVisibility(int32_t tag) const noexcept;
+  void drainImmediateReclaimedSlots(std::vector<uint16_t> &out) noexcept;
   [[nodiscard]] CoreStatus reclaimSlots(const uint16_t *slots, uint32_t count);
   // Best-effort reclaim for native-confirmed slots: skips any non-PendingReclaim slot instead of
   // aborting early, and appends ONLY the actually reclaimed slots to `reclaimedOut` so JS stays synced.
@@ -758,6 +762,9 @@ class DirectEngineCore {
     bool createdOnWire = false;
     bool insertedOnWire = false;
     bool pendingDeleteOnWire = false;
+    bool visibilityDirty = false;
+    bool hasCulledChildren = false;
+    uint8_t visibility = kVisVisible;
     uint32_t emittedMask = 0;
     uint32_t committedParent = kNoSlot;
     std::vector<uint16_t> committedChildren;
@@ -865,6 +872,7 @@ class DirectEngineCore {
   void markSlotLayoutDirty(uint16_t slot);
   void recordPreparedTextSlot(uint16_t slot);
   bool isFixedBoxText(uint16_t slot) const noexcept;
+  bool isDisplayNone(uint16_t slot) const noexcept;
   bool isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
   uint32_t findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
@@ -921,12 +929,14 @@ class DirectEngineCore {
     uint16_t slot = 0;
   };
   std::vector<PendingDelete> pendingDeleteQueue_;
+  std::vector<uint16_t> immediateReclaimedSlots_;
   uint32_t yogaAllocatedCount_ = 0;
 
   // Reusable scratch buffers for `commit()`.
   struct DfsFrame {
     uint16_t slot = 0;
     uint32_t depth = 0;
+    bool underDisplayNone = false;
   };
   std::vector<uint16_t> scratchOrdered_;
   std::vector<DfsFrame> scratchStack_;

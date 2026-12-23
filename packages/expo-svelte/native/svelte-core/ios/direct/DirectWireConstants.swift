@@ -37,6 +37,14 @@ public enum DirectMountOp: Int32 {
   case updateLayout = 6
   case updateState = 7
   case end = 9
+  case setVisibility = 10
+}
+
+public enum DirectVisibility: Int32 {
+  case visible = 0
+  case offscreen = 1
+  case occluded = 2
+  case background = 3
 }
 
 public enum DirectHandle {
@@ -87,6 +95,7 @@ public final class DirectNodeState {
   public var padR: CGFloat = 0
   public var padB: CGFloat = 0
   public var displayNone: Bool = false
+  public var visibility: DirectVisibility = .visible
 
   // Committed Layer-0 visual properties
   public var bgArgb: Int32 = 0
@@ -209,6 +218,7 @@ public final class DirectNodeState {
     x = 0; y = 0; width = 0; height = 0
     padL = 0; padT = 0; padR = 0; padB = 0
     displayNone = false
+    visibility = .visible
     bgArgb = 0
     opacity = 1
     radii = (0, 0, 0, 0)

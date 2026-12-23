@@ -4,9 +4,9 @@ import { parseColorArgb } from "../runtime/color-parse.ts";
 import type { DirectRect } from "./host-context.ts";
 import { getDirectEngineJsi, getMotionBackend } from "./jsi-transport.ts";
 
-// Wire opcodes must match MotionGraphRules.kt and SvelteMotionRules.swift.
-export const MOTION_MAX_NODES = 512;
-export const MOTION_MAX_BINDINGS = 1024;
+// Wire opcodes must match MotionGraphCore.h, MotionGraphCoreJni.kt, and DirectMotionAndGestureHost.swift.
+export const MOTION_MAX_NODES = 2048;
+export const MOTION_MAX_BINDINGS = 4096;
 export const MOTION_MAX_STOPS = 8;
 
 export const MOTION_CMD_CREATE_VALUE = 1;
@@ -31,6 +31,7 @@ export const MOTION_CMD_UNBIND_KEYBOARD = 19;
 export const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
 export const MOTION_CMD_BIND_TEXT_FORMAT = 21;
 export const MOTION_CMD_UNBIND_TEXT_FORMAT = 22;
+export const MOTION_CMD_SET_TAG_VISIBILITY = 23;
 
 export const MOTION_TEXT_FMT_GROUPING = 1 << 0;
 export const MOTION_TEXT_FMT_ARABIC_DIGITS = 1 << 1;
@@ -1079,5 +1080,113 @@ export function motionBindKeyboard(options: { readonly height?: MotionValue; rea
     disposed = true;
     pendingInts.push(MOTION_CMD_UNBIND_KEYBOARD, hId, pId);
     scheduleFlush();
+  };
+}
+
+/** Updates a target view tag's 2-bit visibility state in `MotionGraphCore` (`0=Visible, 1=Offscreen, 2=Occluded, 3=Background`). */
+export function motionSetTagVisibility(target: MotionTargetRef, visibility: number): boolean {
+  const tag = resolveMotionTag(target);
+  if (tag <= 0 || !hasNativeMotion()) return false;
+  const clamped = Math.max(0, Math.min(3, Math.trunc(visibility)));
+  pendingInts.push(MOTION_CMD_SET_TAG_VISIBILITY, tag, clamped);
+  scheduleFlush();
+  return true;
+}
+
+export interface LazyMotionPressOptions {
+  /** Scale while pressed (`default: 0.96`). */
+  readonly pressedScale?: number;
+  /** Optional opacity while pressed (omitted = scale-only). */
+  readonly pressedOpacity?: number;
+  /** Spring config for press/release. */
+  readonly stiffness?: number;
+  readonly damping?: number;
+  readonly mass?: number;
+}
+
+export interface LazyMotionPressHandle {
+  /** True while a native `MotionValue` + binding is currently active (false while idle). */
+  readonly active: boolean;
+  pressIn(): void;
+  pressOut(): void;
+  dispose(): void;
+}
+
+/**
+ * Demand-allocated press-scale feedback helper: allocates **0** `MotionValue` nodes and **0** native
+ * bindings while idle, lazily attaching on `pressIn()` and releasing cleanly after `pressOut()` settles.
+ * Prevents 100s of idle buttons on large screens from saturating MotionGraph node/binding pools.
+ */
+export function createLazyMotionPress(
+  target: MotionTargetRef,
+  options: LazyMotionPressOptions = {},
+): LazyMotionPressHandle {
+  const pressedScale = options.pressedScale ?? 0.96;
+  const pressedOpacity = options.pressedOpacity;
+  const stiffness = options.stiffness ?? 420;
+  const damping = options.damping ?? 32;
+  const mass = options.mass ?? 0.8;
+
+  let mv: MotionValue | null = null;
+  let bind: MotionBindHandle | null = null;
+  let disposed = false;
+  let pressed = false;
+
+  const releaseActive = (): void => {
+    if (bind) {
+      bind.dispose(true);
+      bind = null;
+    }
+    if (mv) {
+      mv.dispose();
+      mv = null;
+    }
+  };
+
+  const ensureAttached = (): MotionValue | null => {
+    if (disposed) return null;
+    if (mv) return mv;
+    mv = createMotionValue(0);
+    const spec: MotionBindingsMap = {
+      scale: { source: mv, input: [0, 1], output: [1, pressedScale], extrapolate: "clamp" },
+    };
+    if (typeof pressedOpacity === "number" && Number.isFinite(pressedOpacity)) {
+      spec.opacity = { source: mv, input: [0, 1], output: [1, pressedOpacity], extrapolate: "clamp" };
+    }
+    bind = motionBind(target, spec);
+    return mv;
+  };
+
+  return {
+    get active() {
+      return mv !== null;
+    },
+    pressIn() {
+      if (disposed) return;
+      pressed = true;
+      const v = ensureAttached();
+      if (!v) return;
+      v.spring(1, { stiffness, damping, mass });
+    },
+    pressOut() {
+      if (disposed || !mv) {
+        pressed = false;
+        return;
+      }
+      pressed = false;
+      mv.spring(0, {
+        stiffness,
+        damping,
+        mass,
+        onFinish(finished) {
+          if (finished && !pressed) releaseActive();
+        },
+      });
+    },
+    dispose() {
+      disposed = true;
+      pressed = false;
+      releaseActive();
+    },
   };
 }

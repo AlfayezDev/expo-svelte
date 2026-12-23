@@ -39,6 +39,7 @@ import {
   WIRE_SWIPE_MODES,
   WIRE_SWIPE_ROLES,
   WIRE_VALUE_UNITS,
+  WIRE_VISIBILITY_STATES,
   type WireEntry,
 } from "./wire-schema.ts";
 
@@ -276,6 +277,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "ValueUnit", parseTsObjectMap(tsSrc, "ValueUnit"), WIRE_VALUE_UNITS, "name");
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "SlotState", parseTsObjectMap(tsSrc, "SlotState"), WIRE_SLOT_STATES, "name");
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "CoreStatus", parseTsObjectMap(tsSrc, "CoreStatus"), WIRE_CORE_STATUS, "name");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "VisibilityState", parseTsObjectMap(tsSrc, "VisibilityState"), WIRE_VISIBILITY_STATES, "name");
   const tsConsts = parseTsTopConsts(tsSrc);
   for (const key of [
     "DIRECT_TAG_PREFIX",
@@ -301,6 +303,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "CmdOp", parseCppEnumMap(cppWireSrc, "CmdOp"), WIRE_CMD_OPS, "cppName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "SlotState", parseCppEnumMap(cppWireSrc, "SlotState"), WIRE_SLOT_STATES, "cppName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "CoreStatus", parseCppEnumMap(cppWireSrc, "CoreStatus"), WIRE_CORE_STATUS, "cppName");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "VisibilityState", parseCppEnumMap(cppWireSrc, "VisibilityState"), WIRE_VISIBILITY_STATES, "cppName");
   const cppConsts = parseCppConstexprs(cppWireSrc);
   checkConst(mismatches, WIRE_TARGET_PATHS.cppWire, "HandleConstants", cppConsts, "kDirectTagPrefix", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_PREFIX);
   checkConst(mismatches, WIRE_TARGET_PATHS.cppWire, "HandleConstants", cppConsts, "kDirectTagPrefixMask", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_PREFIX_MASK);
@@ -325,6 +328,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "Kind", ktConsts, WIRE_KINDS, "ktName", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "MountOp", ktConsts, WIRE_MOUNT_OPS, "ktName", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "SlotState", ktConsts, WIRE_SLOT_STATES, "ktName", false);
+  checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "VisibilityState", ktConsts, WIRE_VISIBILITY_STATES, "ktName", false);
   checkConst(mismatches, WIRE_TARGET_PATHS.kt, "HandleConstants", ktConsts, "DIRECT_TAG_PREFIX", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_PREFIX);
   checkConst(mismatches, WIRE_TARGET_PATHS.kt, "HandleConstants", ktConsts, "DIRECT_TAG_PREFIX_MASK", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_PREFIX_MASK);
   checkConst(mismatches, WIRE_TARGET_PATHS.kt, "HandleConstants", ktConsts, "SLOT_SHIFT", WIRE_HANDLE_CONSTANTS.SLOT_SHIFT);
@@ -337,6 +341,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   // 5. Swift `DirectWireConstants.swift`
   checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectKind", parseSwiftEnumMap(swiftSrc, "DirectKind"), WIRE_KINDS, "swiftName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectMountOp", parseSwiftEnumMap(swiftSrc, "DirectMountOp"), WIRE_MOUNT_OPS, "swiftName");
+  checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectVisibility", parseSwiftEnumMap(swiftSrc, "DirectVisibility"), WIRE_VISIBILITY_STATES, "swiftName");
   const swiftHandle = parseSwiftEnumMap(swiftSrc, "DirectHandle");
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "minTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MIN);
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "maxTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MAX);

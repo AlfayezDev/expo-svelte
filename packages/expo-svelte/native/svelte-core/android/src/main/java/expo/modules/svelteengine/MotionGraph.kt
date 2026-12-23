@@ -33,9 +33,9 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   private val scratchFloats = FloatArray(16)
   private val scratchInts = IntArray(8)
   private val batchMeta = IntArray(5)
-  private val batchScrollInts = IntArray(64 * 4)
-  private val batchScrollFloats = FloatArray(64)
-  private val batchRemovedScrollVals = IntArray(64)
+  private val batchScrollInts = IntArray(128 * 4)
+  private val batchScrollFloats = FloatArray(128)
+  private val batchRemovedScrollVals = IntArray(128)
   private val batchUnboundTags = IntArray(64)
   private val restoredTagsBuf = IntArray(256)
   private val dirtyWriteInts = IntArray(MAX_DIRTY_WRITES * 3)
@@ -145,6 +145,14 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   fun readValue(id: Int): Float {
     val h = handle
     return if (h != 0L && id > 0) MotionGraphCoreJni.readValue(h, id) else 0f
+  }
+
+  /** Updates a tag's 2-bit visibility/occlusion state (`0=Visible, 1=Offscreen, 2=Occluded, 3=Background`). */
+  fun setTagVisibility(tag: Int, visibility: Int) {
+    val h = handle
+    if (h == 0L || tag <= 0) return
+    val hasRunnable = MotionGraphCoreJni.setTagVisibility(h, tag, visibility)
+    if (hasRunnable) ensureRunning()
   }
 
   /** Called synchronously on UI thread by `KeyboardDrive` on every IME frame. */

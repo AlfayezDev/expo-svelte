@@ -53,6 +53,14 @@ export const WIRE_MOUNT_OPS: readonly WireEntry[] = [
   { name: "UpdateLayout", value: 6, cppName: "kOpUpdateLayout", ktName: "OP_UPDATE_LAYOUT", swiftName: "updateLayout" },
   { name: "UpdateState", value: 7, cppName: "kOpUpdateState", ktName: "OP_UPDATE_STATE", swiftName: "updateState" },
   { name: "End", value: 9, cppName: "kOpEnd", ktName: "OP_END", swiftName: "end" },
+  { name: "SetVisibility", value: 10, cppName: "kOpSetVisibility", ktName: "OP_SET_VISIBILITY", swiftName: "setVisibility" },
+];
+
+export const WIRE_VISIBILITY_STATES: readonly WireEntry[] = [
+  { name: "Visible", value: 0, cppName: "kVisVisible", ktName: "VIS_VISIBLE", swiftName: "visible" },
+  { name: "Offscreen", value: 1, cppName: "kVisOffscreen", ktName: "VIS_OFFSCREEN", swiftName: "offscreen" },
+  { name: "Occluded", value: 2, cppName: "kVisOccluded", ktName: "VIS_OCCLUDED", swiftName: "occluded" },
+  { name: "Background", value: 3, cppName: "kVisBackground", ktName: "VIS_BACKGROUND", swiftName: "background" },
 ];
 
 export const WIRE_CMD_OPS: readonly WireEntry[] = [
@@ -70,6 +78,7 @@ export const WIRE_CMD_OPS: readonly WireEntry[] = [
   { name: "SetModalSize", value: 12, cppName: "kCmdSetModalSize" },
   { name: "ReclaimSlots", value: 13, cppName: "kCmdReclaimSlots" },
   { name: "Commit", value: 14, cppName: "kCmdCommit" },
+  { name: "SetVisibility", value: 15, cppName: "kCmdSetVisibility" },
 ];
 
 export const WIRE_STYLE_PROPS: readonly WireEntry[] = [
@@ -248,6 +257,7 @@ export const WIRE_MOTION_CMDS: readonly WireEntry[] = [
   { name: "MOTION_CMD_UNBIND_PROP_RESTORE", value: 20, cppName: "kCmdUnbindPropRestore" },
   { name: "MOTION_CMD_BIND_TEXT_FORMAT", value: 21, cppName: "kCmdBindTextFormat" },
   { name: "MOTION_CMD_UNBIND_TEXT_FORMAT", value: 22, cppName: "kCmdUnbindTextFormat" },
+  { name: "MOTION_CMD_SET_TAG_VISIBILITY", value: 23, cppName: "kCmdSetTagVisibility" },
 ];
 
 export const WIRE_MOTION_OPS: readonly WireEntry[] = [

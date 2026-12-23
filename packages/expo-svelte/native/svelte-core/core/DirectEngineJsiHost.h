@@ -127,8 +127,13 @@ class DirectEngineJsiHostObject final
 
               self->sink_.deliverBatch(st, self->scratchOutBatch_, std::move(prepared));
 
-              // Drain platform-confirmed deleted/exited slots only when pending reclaims exist.
+              // Drain immediately reclaimed slots (e.g. deleted culled `display: none` nodes never sent to native)
+              // plus platform-confirmed deleted/exited slots when pending reclaims exist.
               std::vector<uint16_t> reclaimed;
+              {
+                std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
+                self->sink_.core().drainImmediateReclaimedSlots(reclaimed);
+              }
               if (pendingReclaim > 0u) {
                 self->scratchReclaimCandidates_.clear();
                 self->sink_.drainReclaimedSlots(self->scratchReclaimCandidates_);

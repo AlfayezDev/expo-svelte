@@ -110,6 +110,14 @@ public final class DirectMotionHost: NSObject {
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
   }
 
+  public func setTagVisibility(tag: Int32, visibility: Int32) {
+    if graph.setTagVisibility(tag, visibility: visibility) {
+      ensureRunning()
+    } else if graph.activeAnimCount <= 0 {
+      stopDisplayLink()
+    }
+  }
+
   public func clear() {
     stopDisplayLink()
     graph.clear()

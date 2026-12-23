@@ -63,6 +63,7 @@ import expo.modules.svelteengine.core.DirectHandle.OP_DELETE
 import expo.modules.svelteengine.core.DirectHandle.OP_END
 import expo.modules.svelteengine.core.DirectHandle.OP_INSERT
 import expo.modules.svelteengine.core.DirectHandle.OP_REMOVE
+import expo.modules.svelteengine.core.DirectHandle.OP_SET_VISIBILITY
 import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_LAYOUT
 import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_PROPS
 import expo.modules.svelteengine.core.DirectHandle.OP_UPDATE_STATE
@@ -176,6 +177,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val pendingScreens = ArrayList<PendingScreen>(2)
   /** Screens retired (`activityState: !=0 -> 0`) during the batch, flushed after [pendingScreens] so replace/reset pairs outgoing -> incoming. */
   private val pendingExits = ArrayList<EngineScreen>(2)
+  private val visibilityWalkStack = ArrayList<View>(32)
 
   val root: EngineRoot = EngineRoot(reactContext)
 
@@ -249,7 +251,31 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         native?.dispatchSurfaceConfig(sid, widthDp, heightDp, density, fontScale, rtl)
       }
     }
+    root.onSubtreeVisibilityChanged = { view, vis -> propagateSubtreeVisibility(view, vis) }
     appContext.registerComponentCallbacks(componentCallbacks)
+  }
+
+  private fun propagateSubtreeVisibility(rootView: View, visibility: Int) {
+    val stack = visibilityWalkStack
+    stack.clear()
+    stack.add(rootView)
+    while (stack.isNotEmpty()) {
+      val v = stack.removeAt(stack.size - 1)
+      // Do not wake a screen that the stack itself keeps hidden behind a pushed top screen.
+      if (visibility == DirectHandle.VIS_VISIBLE && v !== rootView && v is EngineScreen && v.hidden) {
+        continue
+      }
+      val tag = (v as? EngineNode)?.node?.tag ?: 0
+      if (tag > 0) {
+        motion.setTagVisibility(tag, visibility)
+        if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, visibility)
+      }
+      if (v is ViewGroup) {
+        for (idx in 0 until v.childCount) {
+          stack.add(v.getChildAt(idx))
+        }
+      }
+    }
   }
 
   /** The app changed between light and dark: what draws in the mode's own colours does so again, as after the system's change. */
@@ -640,6 +666,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               }
             }
             update++
+          }
+          OP_SET_VISIBILITY -> {
+            val tag = ops[i++]
+            val vis = ops[i++]
+            motion.setTagVisibility(tag, vis)
+            val v = getView(tag)
+            if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, vis)
           }
           OP_END -> break@loop
           else -> {

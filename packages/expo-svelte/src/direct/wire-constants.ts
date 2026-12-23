@@ -46,7 +46,16 @@ export const CmdOp = {
   SetModalSize: 12,
   ReclaimSlots: 13,
   Commit: 14,
+  SetVisibility: 15,
 } as const;
+
+export const VisibilityState = {
+  Visible: 0,
+  Offscreen: 1,
+  Occluded: 2,
+  Background: 3,
+} as const;
+export type VisibilityStateValue = (typeof VisibilityState)[keyof typeof VisibilityState];
 
 export const StylePropId = {
   // Paint / common

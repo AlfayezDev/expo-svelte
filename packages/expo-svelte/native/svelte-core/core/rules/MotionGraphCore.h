@@ -5,8 +5,8 @@
 // and the Linux ASan+UBSan+LSan VOPR suite. ZERO Android, UIKit, Fabric, Folly, or JSI headers.
 //
 // TigerStyle invariants:
-// - Fixed static capacities (`kMaxNodes = 512`, `kMaxBindings = 1024`, `kMaxStops = 8`, `kMaxSeqSteps = 4`).
-// - Zero heap allocations inside `applyBatch`, `step`, `evaluateGraph`, `collectDirtyTags`, `wouldCreateCycle`.
+// - Demand-grown power-of-two capacities (`kMaxNodes = 2048`, `kMaxBindings = 4096`, `kMaxStops = 8`, `kMaxSeqSteps = 4`).
+// - Zero heap allocations inside steady-state `step`, `evaluateGraph`, `collectDirtyTags`, `wouldCreateCycle`.
 // - Sub-stepped RK4 spring integration (`<= 1/240s`) for stability at high stiffness.
 
 #include <algorithm>
@@ -16,20 +16,22 @@
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <vector>
 
 namespace expo::sveltecore::motion {
 
-constexpr int32_t kMaxNodes = 512;
-constexpr int32_t kMaxBindings = 1024;
+constexpr int32_t kMaxNodes = 2048;
+constexpr int32_t kMaxBindings = 4096;
 constexpr int32_t kMaxStops = 8;
 constexpr int32_t kMaxSeqSteps = 4;
 constexpr int32_t kMaxEvalPasses = 8;
-constexpr int32_t kMaxScrollLinks = 64;
+constexpr int32_t kMaxScrollLinks = 128;
 constexpr int32_t kMaxKeyboardLinks = 32;
-constexpr int32_t kMaxTracks = 128;
+constexpr int32_t kMaxTracks = 256;
 constexpr int32_t kMaxTrackFrames = 128;
 constexpr int32_t kMaxFlipArms = 256;
 constexpr int32_t kMaxTextBindings = 256;
+constexpr int32_t kMaxOccludedTags = 256;
 constexpr int32_t kMaxTextAffixBytes = 24;
 constexpr int32_t kMaxFormattedTextBytes = 96;
 constexpr int32_t kTrackFloatPoolCap = 16384;
@@ -42,6 +44,7 @@ static_assert((kMaxBindings & (kMaxBindings - 1)) == 0, "kMaxBindings must be po
 static_assert((kMaxTracks & (kMaxTracks - 1)) == 0, "kMaxTracks must be power of two");
 static_assert((kMaxFlipArms & (kMaxFlipArms - 1)) == 0, "kMaxFlipArms must be power of two");
 static_assert((kMaxTextBindings & (kMaxTextBindings - 1)) == 0, "kMaxTextBindings must be power of two");
+static_assert((kMaxOccludedTags & (kMaxOccludedTags - 1)) == 0, "kMaxOccludedTags must be power of two");
 
 // Node kinds
 constexpr int32_t kKindFree = 0;
@@ -157,6 +160,7 @@ constexpr int32_t kCmdUnbindKeyboard = 19;
 constexpr int32_t kCmdUnbindPropRestore = 20;
 constexpr int32_t kCmdBindTextFormat = 21;
 constexpr int32_t kCmdUnbindTextFormat = 22;
+constexpr int32_t kCmdSetTagVisibility = 23;
 
 // TextFormatBinding flags
 constexpr uint8_t kTextFmtGrouping = 1u << 0;
@@ -662,19 +666,24 @@ struct BatchEffects {
 
 class GraphState {
  public:
-  Node nodes[kMaxNodes]{};
-  bool scrollBound[kMaxNodes]{};
-  PropBinding bindings[kMaxBindings]{};
+  // Demand-allocated power-of-two pools (`64 -> 128 -> ... -> kMaxNodes/kMaxBindings`), zero RAM until used
+  // and zero allocations during steady-state `step()` / `evaluateGraph()` / `collectDirtyTags()`.
+  std::vector<Node> nodes;
+  std::vector<uint8_t> scrollBound;
+  std::vector<PropBinding> bindings;
   TextFormatBinding textBindings[kMaxTextBindings]{};
-  FinishEvent finishes[kMaxNodes]{};
-  int32_t dirtyTags[kMaxBindings]{};
+  std::vector<FinishEvent> finishes;
+  std::vector<int32_t> dirtyTags;
   int32_t restoredTags[kMaxTracks]{};
   KeyboardLink keyboardLinks[kMaxKeyboardLinks]{};
   KeyframeTrack tracks[kMaxTracks]{};
   FlipArm flipArms[kMaxFlipArms]{};
   float trackFloats[kTrackFloatPoolCap]{};
   int32_t trackColors[kTrackColorPoolCap]{};
+  int32_t pausedTags[kMaxOccludedTags]{};
 
+  int32_t highWaterNodeId = 0;
+  int32_t pausedTagCount = 0;
   int32_t activeAnimCount = 0;
   int32_t activeTrackCount = 0;
   int32_t trackCount = 0;
@@ -734,9 +743,116 @@ class GraphState {
   int32_t totalActiveWorkCount() const noexcept { return activeAnimCount + activeTrackCount; }
 
   static constexpr bool validId(int32_t id) noexcept { return id >= 1 && id < kMaxNodes; }
+  bool hasNodeSlot(int32_t id) const noexcept { return id >= 1 && id < static_cast<int32_t>(nodes.size()); }
+  float readValue(int32_t id) const noexcept { return hasNodeSlot(id) ? nodes[id].value : 0.f; }
+
+  bool ensureNodeCapacity(int32_t id) noexcept {
+    if (!validId(id)) return false;
+    if (id < static_cast<int32_t>(nodes.size())) {
+      if (id > highWaterNodeId) highWaterNodeId = id;
+      return true;
+    }
+    int32_t nextCap = nodes.empty() ? 64 : static_cast<int32_t>(nodes.size());
+    while (nextCap <= id && nextCap < kMaxNodes) nextCap <<= 1;
+    if (nextCap > kMaxNodes) nextCap = kMaxNodes;
+    nodes.resize(static_cast<size_t>(nextCap));
+    scrollBound.resize(static_cast<size_t>(nextCap), 0u);
+    if (static_cast<int32_t>(finishes.size()) < nextCap) finishes.resize(static_cast<size_t>(nextCap));
+    if (id > highWaterNodeId) highWaterNodeId = id;
+    return true;
+  }
+
+  bool ensureBindingCapacity(int32_t needed) noexcept {
+    if (needed > kMaxBindings) return false;
+    if (needed <= static_cast<int32_t>(bindings.size())) return true;
+    int32_t nextCap = bindings.empty() ? 64 : static_cast<int32_t>(bindings.size());
+    while (nextCap < needed && nextCap < kMaxBindings) nextCap <<= 1;
+    if (nextCap > kMaxBindings) nextCap = kMaxBindings;
+    bindings.resize(static_cast<size_t>(nextCap));
+    if (static_cast<int32_t>(dirtyTags.size()) < nextCap) dirtyTags.resize(static_cast<size_t>(nextCap), 0);
+    return true;
+  }
+
+  bool isTagPaused(int32_t tag) const noexcept {
+    if (pausedTagCount == 0 || tag <= 0 || dstMutant == 33) return false;
+    for (int32_t i = 0; i < pausedTagCount; ++i) {
+      if (pausedTags[i] == tag) return true;
+    }
+    return false;
+  }
+
+  bool isNodePaused(int32_t id) const noexcept {
+    if (pausedTagCount == 0 || dstMutant == 33 || !hasNodeSlot(id)) return false;
+    const Node &n = nodes[id];
+    if (n.ownerTag > 0 && isTagPaused(n.ownerTag)) return true;
+    int32_t boundCount = 0;
+    int32_t pausedCount = 0;
+    auto checkValue = [&](int32_t valId) noexcept {
+      for (int32_t i = 0; i < bindingCount; ++i) {
+        if (bindings[i].active && bindings[i].valueId == valId) {
+          ++boundCount;
+          if (isTagPaused(bindings[i].targetTag)) ++pausedCount;
+        }
+      }
+      for (int32_t i = 0; i < textBindingCount; ++i) {
+        if (textBindings[i].active && textBindings[i].valueId == valId) {
+          ++boundCount;
+          if (isTagPaused(textBindings[i].targetTag)) ++pausedCount;
+        }
+      }
+    };
+    checkValue(id);
+    for (int32_t d = 1; d <= highWaterNodeId; ++d) {
+      if (nodes[d].kind == kKindDerived && (nodes[d].parentA == id || nodes[d].parentB == id)) {
+        checkValue(d);
+      }
+    }
+    return boundCount > 0 && pausedCount == boundCount;
+  }
+
+  int32_t runnableWorkCount() const noexcept {
+    if (pausedTagCount == 0 || dstMutant == 33) return totalActiveWorkCount();
+    int32_t runnable = 0;
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
+      const Node &n = nodes[id];
+      if (n.kind == kKindValue && n.animKind != kAnimNone && !isNodePaused(id)) ++runnable;
+    }
+    for (int32_t i = 0; i < trackCount; ++i) {
+      if (tracks[i].active && !tracks[i].finished && !isTagPaused(tracks[i].targetTag)) ++runnable;
+    }
+    return runnable;
+  }
+
+  bool hasRunnableWork() const noexcept { return runnableWorkCount() > 0; }
+
+  // 2-bit Visibility FSM integration: `Visible (0)` resumes, `Offscreen (1) | Occluded (2) | Background (3)` pauses.
+  // Returns `true` if runnable (unpaused) animations/tracks exist so Choreographer/CADisplayLink can wake.
+  bool setTagVisibility(int32_t tag, uint8_t vis) noexcept {
+    if (tag <= 0) return hasRunnableWork();
+    const bool pause = (vis != 0u);
+    int32_t idx = -1;
+    for (int32_t i = 0; i < pausedTagCount; ++i) {
+      if (pausedTags[i] == tag) { idx = i; break; }
+    }
+    if (pause) {
+      if (idx < 0) {
+        if (pausedTagCount < kMaxOccludedTags) {
+          pausedTags[pausedTagCount++] = tag;
+        } else {
+          ++overflowDrops;
+        }
+      }
+    } else if (idx >= 0) {
+      pausedTags[idx] = pausedTags[--pausedTagCount];
+    }
+    const int32_t total = totalActiveWorkCount();
+    const int32_t runnable = runnableWorkCount();
+    occludedPausedAnims = total > runnable ? static_cast<uint32_t>(total - runnable) : 0u;
+    return runnable > 0;
+  }
 
   bool createValue(int32_t id, float initial) noexcept {
-    if (!validId(id)) {
+    if (!ensureNodeCapacity(id)) {
       ++overflowDrops;
       return false;
     }
@@ -756,6 +872,9 @@ class GraphState {
 
   bool setValue(int32_t id, float value, bool allowCreate = true) noexcept {
     if (!validId(id)) return false;
+    if (!hasNodeSlot(id)) {
+      if (!allowCreate || !ensureNodeCapacity(id)) return false;
+    }
     Node &n = nodes[id];
     if (n.kind == kKindFree) {
       if (!allowCreate) return false;
@@ -789,7 +908,7 @@ class GraphState {
       float by1 = 0.f,
       float bx2 = 1.f,
       float by2 = 1.f) noexcept {
-    if (!validId(id) || !std::isfinite(toValue)) return false;
+    if (!std::isfinite(toValue) || !ensureNodeCapacity(id)) return false;
     Node &n = nodes[id];
     if (n.kind == kKindFree) {
       n.kind = kKindValue;
@@ -828,7 +947,7 @@ class GraphState {
       bool overshootClamping = false,
       float restDisp = 0.005f,
       float restSpeed = 0.005f) noexcept {
-    if (!validId(id) || !std::isfinite(toValue)) return false;
+    if (!std::isfinite(toValue) || !ensureNodeCapacity(id)) return false;
     Node &n = nodes[id];
     if (n.kind == kKindFree) {
       n.kind = kKindValue;
@@ -862,7 +981,7 @@ class GraphState {
       float deceleration = 0.998f,
       float clampMin = -std::numeric_limits<float>::infinity(),
       float clampMax = std::numeric_limits<float>::infinity()) noexcept {
-    if (!validId(id) || !std::isfinite(velocity)) return false;
+    if (!std::isfinite(velocity) || !ensureNodeCapacity(id)) return false;
     Node &n = nodes[id];
     if (n.kind == kKindFree) {
       n.kind = kKindValue;
@@ -892,7 +1011,7 @@ class GraphState {
       float by1 = 0.f,
       float bx2 = 1.f,
       float by2 = 1.f) noexcept {
-    if (!validId(id)) return false;
+    if (!hasNodeSlot(id)) return false;
     Node &n = nodes[id];
     if (n.kind != kKindValue) return false;
     if (n.animKind == kAnimNone) {
@@ -921,7 +1040,7 @@ class GraphState {
       bool overshootClamping = false,
       float restDisp = 0.005f,
       float restSpeed = 0.005f) noexcept {
-    if (!validId(id)) return false;
+    if (!hasNodeSlot(id)) return false;
     Node &n = nodes[id];
     if (n.kind != kKindValue) return false;
     if (n.animKind == kAnimNone) {
@@ -945,7 +1064,7 @@ class GraphState {
   }
 
   void cancel(int32_t id) noexcept {
-    if (!validId(id)) return;
+    if (!hasNodeSlot(id)) return;
     cancelInternal(id, nodes[id]);
   }
 
@@ -960,7 +1079,7 @@ class GraphState {
       int32_t extrap = kExtrapClamp,
       const float *inputs = nullptr,
       const float *outputs = nullptr) noexcept {
-    if (!validId(outId)) {
+    if (!ensureNodeCapacity(outId)) {
       ++overflowDrops;
       return false;
     }
@@ -993,14 +1112,14 @@ class GraphState {
   }
 
   void releaseNode(int32_t id) noexcept {
-    if (!validId(id)) return;
+    if (!hasNodeSlot(id)) return;
     Node &n = nodes[id];
     const bool wasLive = (n.kind != kKindFree);
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
     if (wasLive && liveNodesCount > 0u) --liveNodesCount;
-    if (scrollBound[id]) {
-      scrollBound[id] = false;
+    if (scrollBound[id] != 0u) {
+      scrollBound[id] = 0u;
       bool seen = false;
       for (int32_t i = 0; i < pendingRemovedScrollCount; ++i) {
         if (pendingRemovedScrollValues[i] == id) { seen = true; break; }
@@ -1057,7 +1176,7 @@ class GraphState {
     bool hasSurviving = false;
     for (int32_t i = 0; i < bindingCount; ++i) {
       const auto &b = bindings[i];
-      if (b.active && b.targetTag == targetTag && validId(b.valueId)) {
+      if (b.active && b.targetTag == targetTag && hasNodeSlot(b.valueId)) {
         nodes[b.valueId].dirty = true;
         hasSurviving = true;
       }
@@ -1072,7 +1191,7 @@ class GraphState {
   }
 
   bool setNodeOwner(int32_t id, int32_t ownerTag) noexcept {
-    if (!validId(id) || nodes[id].kind == kKindFree) return false;
+    if (!hasNodeSlot(id) || nodes[id].kind == kKindFree) return false;
     nodes[id].ownerTag = ownerTag;
     return true;
   }
@@ -1082,7 +1201,7 @@ class GraphState {
   int32_t releaseOwnedByTag(int32_t ownerTag) noexcept {
     if (ownerTag == 0) return 0;
     int32_t removed = 0;
-    for (int32_t id = 1; id < kMaxNodes; ++id) {
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
       if (nodes[id].kind != kKindFree && nodes[id].ownerTag == ownerTag) {
         releaseNode(id);
         ++removed;
@@ -1096,7 +1215,7 @@ class GraphState {
 
   int32_t liveNodeCount() const noexcept {
     int32_t count = 0;
-    for (int32_t id = 1; id < kMaxNodes; ++id) {
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
       if (nodes[id].kind != kKindFree) ++count;
     }
     return count;
@@ -1114,7 +1233,7 @@ class GraphState {
       const float *inputs,
       const float *outputs,
       const int32_t *colors) noexcept {
-    if (targetTag <= 0 || !validId(valueId)) return false;
+    if (targetTag <= 0 || !ensureNodeCapacity(valueId)) return false;
     int32_t slot = -1;
     for (int32_t i = 0; i < bindingCount; ++i) {
       if (bindings[i].active && bindings[i].bindingId == bindingId) {
@@ -1123,7 +1242,7 @@ class GraphState {
       }
     }
     if (slot < 0) {
-      if (bindingCount >= kMaxBindings) {
+      if (!ensureBindingCapacity(bindingCount + 1)) {
         ++overflowDrops;
         return false;
       }
@@ -1179,7 +1298,7 @@ class GraphState {
       uint8_t prefixLen,
       const char *suffix,
       uint8_t suffixLen) noexcept {
-    if (targetTag <= 0 || !validId(valueId)) return false;
+    if (targetTag <= 0 || !ensureNodeCapacity(valueId)) return false;
     int32_t slot = -1;
     for (int32_t i = 0; i < textBindingCount; ++i) {
       if (textBindings[i].active && textBindings[i].bindingId == bindingId) {
@@ -1246,7 +1365,7 @@ class GraphState {
     int32_t written = 0;
     for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
       TextFormatBinding &tb = textBindings[i];
-      if (!tb.active || !validId(tb.valueId)) continue;
+      if (!tb.active || !hasNodeSlot(tb.valueId)) continue;
       if (!tb.dirty && !nodes[tb.valueId].dirty) continue;
       tb.dirty = false;
       char buf[kMaxFormattedTextBytes]{};
@@ -1270,7 +1389,7 @@ class GraphState {
     int32_t written = 0;
     for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
       TextFormatBinding &tb = textBindings[i];
-      if (!tb.active || tb.targetTag != tag || !validId(tb.valueId)) continue;
+      if (!tb.active || tb.targetTag != tag || !hasNodeSlot(tb.valueId)) continue;
       tb.dirty = false;
       char buf[kMaxFormattedTextBytes]{};
       const uint8_t len = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
@@ -1318,6 +1437,12 @@ class GraphState {
       }
     }
     flipArmCount = fw;
+    for (int32_t i = 0; i < pausedTagCount; ++i) {
+      if (pausedTags[i] == targetTag) {
+        pausedTags[i] = pausedTags[--pausedTagCount];
+        break;
+      }
+    }
   }
 
   bool startKeyframeTrack(
@@ -1355,6 +1480,8 @@ class GraphState {
       ++overflowDrops;
       return false;
     }
+    if (static_cast<int32_t>(dirtyTags.size()) < kMaxTracks) dirtyTags.resize(static_cast<size_t>(kMaxTracks), 0);
+    if (static_cast<int32_t>(finishes.size()) < kMaxTracks) finishes.resize(static_cast<size_t>(kMaxTracks));
     int32_t needFloats = 0;
     int32_t needColors = 0;
     if ((mask & kTrackOpacity) != 0) { if (!opacities) return false; needFloats += frames; }
@@ -1721,7 +1848,7 @@ class GraphState {
           lnk.axis = ints[ii++];
           lnk.clamp = ints[ii++] != 0;
           lnk.maxDp = floats[fi++];
-          if (validId(lnk.valueId)) scrollBound[lnk.valueId] = true;
+          if (ensureNodeCapacity(lnk.valueId)) scrollBound[lnk.valueId] = 1u;
           if (fx.addedScrollCount < kMaxScrollLinks) fx.addedScrollLinks[fx.addedScrollCount++] = lnk;
           fx.needsEval = true;
           break;
@@ -1881,6 +2008,13 @@ class GraphState {
           unbindTextFormat(ints[ii++]);
           break;
         }
+        case kCmdSetTagVisibility: {
+          if (ii + 2u > iLen) return fx;
+          const int32_t tag = ints[ii++];
+          const int32_t vis = ints[ii++];
+          (void)setTagVisibility(tag, static_cast<uint8_t>(vis < 0 ? 0 : (vis > 3 ? 3 : vis)));
+          break;
+        }
         default:
           return fx;
       }
@@ -1894,9 +2028,15 @@ class GraphState {
     const float dtMs = dtSec * 1000.f;
     bool anyMoved = false;
     int32_t remaining = 0;
-    for (int32_t id = 1; id < kMaxNodes; ++id) {
+    uint32_t pausedNow = 0u;
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
       Node &n = nodes[id];
       if (n.kind != kKindValue || n.animKind == kAnimNone) continue;
+      if (isNodePaused(id)) {
+        ++pausedNow;
+        ++remaining;
+        continue;
+      }
       const bool settled = advanceNode(n, dtSec, dtMs);
       n.dirty = true;
       anyMoved = true;
@@ -1921,6 +2061,11 @@ class GraphState {
     for (int32_t i = trackCount - 1; i >= 0; --i) {
       KeyframeTrack &t = tracks[i];
       if (!t.active || t.finished) continue;
+      if (isTagPaused(t.targetTag)) {
+        ++pausedNow;
+        ++tracksRemaining;
+        continue;
+      }
       t.elapsedMs += dtMs;
       t.dirty = true;
       anyMoved = true;
@@ -1943,6 +2088,7 @@ class GraphState {
       }
     }
     activeTrackCount = tracksRemaining;
+    occludedPausedAnims = pausedNow;
 
     evaluateGraph();
     lastStepUs = static_cast<uint32_t>(
@@ -1956,11 +2102,11 @@ class GraphState {
   void evaluateGraph() noexcept {
     for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
       bool changed = false;
-      for (int32_t id = 1; id < kMaxNodes; ++id) {
+      for (int32_t id = 1; id <= highWaterNodeId; ++id) {
         Node &n = nodes[id];
         if (n.kind != kKindDerived) continue;
-        const float a = n.parentA != 0 ? nodes[n.parentA].value : 0.f;
-        const float b = n.parentB != 0 ? nodes[n.parentB].value : 0.f;
+        const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
+        const float b = hasNodeSlot(n.parentB) ? nodes[n.parentB].value : 0.f;
         float nextVal = a;
         switch (n.op) {
           case kOpInterp: nextVal = interpolateFloat(a, n.inputs, n.outputs, n.stopCount, n.extrap); break;
@@ -2062,15 +2208,16 @@ class GraphState {
 
   int32_t collectDirtyTags() noexcept {
     dirtyTagCount = 0;
+    const int32_t dirtyCap = static_cast<int32_t>(dirtyTags.size());
     auto pushDirty = [&](int32_t tag) noexcept {
       for (int32_t k = 0; k < dirtyTagCount; ++k) {
         if (dirtyTags[k] == tag) return;
       }
-      if (dirtyTagCount < kMaxBindings) dirtyTags[dirtyTagCount++] = tag;
+      if (dirtyTagCount < dirtyCap) dirtyTags[dirtyTagCount++] = tag;
     };
     for (int32_t i = 0; i < bindingCount; ++i) {
       const PropBinding &b = bindings[i];
-      if (!b.active || !nodes[b.valueId].dirty) continue;
+      if (!b.active || !hasNodeSlot(b.valueId) || !nodes[b.valueId].dirty) continue;
       pushDirty(b.targetTag);
     }
     for (int32_t i = 0; i < trackCount; ++i) {
@@ -2080,33 +2227,35 @@ class GraphState {
       }
     }
     for (int32_t i = 0; i < textBindingCount; ++i) {
-      if (textBindings[i].active && validId(textBindings[i].valueId) && nodes[textBindings[i].valueId].dirty) {
+      if (textBindings[i].active && hasNodeSlot(textBindings[i].valueId) && nodes[textBindings[i].valueId].dirty) {
         textBindings[i].dirty = true;
       }
     }
-    for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].dirty = false;
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) nodes[id].dirty = false;
     return dirtyTagCount;
   }
 
   float evaluateBindingFloat(const PropBinding &b) const noexcept {
-    const float v = nodes[b.valueId].value;
+    const float v = readValue(b.valueId);
     return b.stopCount > 0 ? interpolateFloat(v, b.inputs, b.outputs, b.stopCount, b.extrap) : v;
   }
 
   int32_t evaluateBindingColor(const PropBinding &b) const noexcept {
-    const float v = nodes[b.valueId].value;
+    const float v = readValue(b.valueId);
     return b.stopCount > 0 ? interpolateColor(v, b.inputs, b.colors, b.stopCount) : 0;
   }
 
   void clear() noexcept {
-    for (int32_t id = 1; id < kMaxNodes; ++id) {
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
       nodes[id].reset();
-      scrollBound[id] = false;
+      scrollBound[id] = 0u;
     }
     for (int32_t i = 0; i < bindingCount; ++i) bindings[i].active = false;
     for (int32_t i = 0; i < textBindingCount; ++i) textBindings[i].active = false;
     for (int32_t i = 0; i < trackCount; ++i) tracks[i].active = false;
     for (int32_t i = 0; i < flipArmCount; ++i) flipArms[i].active = false;
+    highWaterNodeId = 0;
+    pausedTagCount = 0;
     bindingCount = 0;
     textBindingCount = 0;
     trackCount = 0;
@@ -2136,7 +2285,7 @@ class GraphState {
     auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
     mix(static_cast<uint64_t>(activeAnimCount));
     mix(static_cast<uint64_t>(bindingCount));
-    for (int32_t id = 1; id < kMaxNodes; ++id) {
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
       if (nodes[id].kind == kKindFree) continue;
       uint32_t vb = 0u;
       const float v = (nodes[id].value == 0.f) ? 0.f : nodes[id].value;
@@ -2161,7 +2310,9 @@ class GraphState {
       if (tracks[i].active && tracks[i].targetTag == tag) tracks[i].dirty = true;
     }
     for (int32_t i = 0; i < bindingCount; ++i) {
-      if (bindings[i].active && bindings[i].targetTag == tag) nodes[bindings[i].valueId].dirty = true;
+      if (bindings[i].active && bindings[i].targetTag == tag && hasNodeSlot(bindings[i].valueId)) {
+        nodes[bindings[i].valueId].dirty = true;
+      }
     }
   }
 
@@ -2263,7 +2414,7 @@ class GraphState {
   }
 
   void pushFinish(int32_t id, int32_t seq, bool finished, float value) noexcept {
-    if (seq <= 0 || finishCount >= kMaxNodes) return;
+    if (seq <= 0 || finishCount >= static_cast<int32_t>(finishes.size())) return;
     FinishEvent &e = finishes[finishCount++];
     e.id = id;
     e.seq = seq;
@@ -2293,7 +2444,7 @@ class GraphState {
       ++steps;
       const int32_t cur = stack[--sp];
       if (cur == outId) return true;
-      if (!validId(cur)) continue;
+      if (!hasNodeSlot(cur)) continue;
       const Node &cn = nodes[cur];
       if (cn.kind != kKindDerived) continue;
       if (cn.parentA != 0 && sp < 32) stack[sp++] = cn.parentA;
