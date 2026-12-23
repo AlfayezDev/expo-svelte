@@ -283,6 +283,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeSetMinContentHeight(node, 0.f);
   }
   if (kind == kScroll) {
+    props_[slot].setClipsToBounds(true);
     YGNodeStyleSetOverflow(node, YGOverflowScroll);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
@@ -292,6 +293,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     scrollOffsetY_[slot] = 0.f;
   }
   if (kind == kList) {
+    props_[slot].setClipsToBounds(true);
     YGNodeStyleSetOverflow(node, YGOverflowHidden);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);

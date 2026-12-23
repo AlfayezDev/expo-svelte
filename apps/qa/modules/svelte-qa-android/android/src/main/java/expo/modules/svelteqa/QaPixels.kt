@@ -2,11 +2,18 @@ package expo.modules.svelteqa
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
+import android.view.Choreographer
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.min
 
 /**
  * Pixels of an image the app made of itself (a `captureRef` result), for the lab's checks of the native-view libraries (SPEC.md,
@@ -19,8 +26,100 @@ import java.io.File
  * the decoder found, so a `jpg` result can be told from a `png` one. Everything is decoded as `ARGB_8888` without scaling.
  */
 class SvelteQaPixelsModule : Module() {
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var fmActive = false
+  private var fmStarted = 0L
+  private var fmFirstFrame = 0L
+  private var fmLastFrame = 0L
+  private var fmLastNs = 0L
+  private var fmCount = 0
+  private var fmMax = 0.0
+  private val fmHistogram = IntArray(201)
+
+  private val frameCallback = object : Choreographer.FrameCallback {
+    override fun doFrame(frameTimeNanos: Long) {
+      if (!fmActive) return
+      val nowMs = System.currentTimeMillis()
+      if (fmLastNs > 0L) {
+        val deltaMs = (frameTimeNanos - fmLastNs) / 1_000_000.0
+        if (deltaMs > 0.0) {
+          fmCount++
+          if (deltaMs > fmMax) fmMax = deltaMs
+          val bucket = min(200, ceil(deltaMs).toInt().coerceAtLeast(0))
+          fmHistogram[bucket]++
+        }
+      }
+      if (fmFirstFrame == 0L) fmFirstFrame = nowMs
+      fmLastFrame = nowMs
+      fmLastNs = frameTimeNanos
+      Choreographer.getInstance().postFrameCallback(this)
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("SvelteQaPixels")
+
+    OnDestroy {
+      mainHandler.post {
+        fmActive = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+      }
+    }
+
+    AsyncFunction("startFrameMonitor") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || context.packageName != QA_PACKAGE) {
+        promise.reject(CodedException("ERR_QA_ONLY", "SvelteQaPixels runs in the QA app ($QA_PACKAGE) only", null))
+        return@AsyncFunction
+      }
+      mainHandler.post {
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        fmActive = true
+        fmStarted = System.currentTimeMillis()
+        fmFirstFrame = 0L
+        fmLastFrame = 0L
+        fmLastNs = SystemClock.uptimeMillis() * 1_000_000L
+        fmCount = 0
+        fmMax = 0.0
+        fmHistogram.fill(0)
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+        promise.resolve(null)
+      }
+    }
+
+    AsyncFunction("stopFrameMonitor") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || context.packageName != QA_PACKAGE) {
+        promise.reject(CodedException("ERR_QA_ONLY", "SvelteQaPixels runs in the QA app ($QA_PACKAGE) only", null))
+        return@AsyncFunction
+      }
+      mainHandler.post {
+        val wasActive = fmActive
+        fmActive = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        val stopped = System.currentTimeMillis()
+        if (wasActive && fmLastFrame > 0L) {
+          val tailMs = (stopped - fmLastFrame).toDouble()
+          if (tailMs > 0.0) {
+            fmCount++
+            if (tailMs > fmMax) fmMax = tailMs
+            val bucket = min(200, ceil(tailMs).toInt().coerceAtLeast(0))
+            fmHistogram[bucket]++
+          }
+        }
+        promise.resolve(
+          mapOf(
+            "started" to fmStarted.toDouble(),
+            "stopped" to stopped.toDouble(),
+            "firstFrame" to fmFirstFrame.toDouble(),
+            "lastFrame" to fmLastFrame.toDouble(),
+            "count" to fmCount,
+            "max" to fmMax,
+            "histogram" to fmHistogram.toList(),
+          ),
+        )
+      }
+    }
 
     Function("sample") { source: String, points: List<List<Double>>, radius: Int? ->
       val context = appContext.reactContext

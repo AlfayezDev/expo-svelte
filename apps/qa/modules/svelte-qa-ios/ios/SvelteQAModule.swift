@@ -1,6 +1,79 @@
 import CryptoKit
 import ExpoModulesCore
+import QuartzCore
 import UIKit
+
+private final class QAFrameMonitor {
+  private var link: CADisplayLink?
+  private var active = false
+  private var started = 0.0
+  private var firstFrame = 0.0
+  private var lastFrame = 0.0
+  private var lastTs = 0.0
+  private var count = 0
+  private var maxMs = 0.0
+  private var histogram = [Int](repeating: 0, count: 201)
+
+  func start() {
+    link?.invalidate()
+    link = nil
+    active = true
+    started = Date().timeIntervalSince1970 * 1000.0
+    firstFrame = 0.0
+    lastFrame = 0.0
+    lastTs = CACurrentMediaTime()
+    count = 0
+    maxMs = 0.0
+    histogram = [Int](repeating: 0, count: 201)
+    let dl = CADisplayLink(target: self, selector: #selector(tick(_:)))
+    dl.add(to: .main, forMode: .common)
+    link = dl
+  }
+
+  func stop() -> [String: Any] {
+    let wasActive = active
+    active = false
+    link?.invalidate()
+    link = nil
+    let stopped = Date().timeIntervalSince1970 * 1000.0
+    if wasActive && lastFrame > 0.0 {
+      let tail = stopped - lastFrame
+      if tail > 0.0 {
+        count += 1
+        if tail > maxMs { maxMs = tail }
+        let bucket = min(200, max(0, Int(ceil(tail))))
+        histogram[bucket] += 1
+      }
+    }
+    return [
+      "started": started,
+      "stopped": stopped,
+      "firstFrame": firstFrame,
+      "lastFrame": lastFrame,
+      "count": count,
+      "max": maxMs,
+      "histogram": histogram,
+    ]
+  }
+
+  @objc private func tick(_ dl: CADisplayLink) {
+    guard active else { return }
+    let nowMs = Date().timeIntervalSince1970 * 1000.0
+    let ts = dl.timestamp
+    if lastTs > 0.0 {
+      let deltaMs = (ts - lastTs) * 1000.0
+      if deltaMs > 0.0 {
+        count += 1
+        if deltaMs > maxMs { maxMs = deltaMs }
+        let bucket = min(200, max(0, Int(ceil(deltaMs))))
+        histogram[bucket] += 1
+      }
+    }
+    if firstFrame == 0.0 { firstFrame = nowMs }
+    lastFrame = nowMs
+    lastTs = ts
+  }
+}
 
 struct QAError: Error, CustomStringConvertible {
   let description: String
@@ -13,6 +86,8 @@ struct QAError: Error, CustomStringConvertible {
 /// writes into the Podfile as `use_expo_modules!(exclude: [...])`, so the pod, its boot subscriber and the gesture trace are not in that
 /// app. Should it be linked, every function but the boot recorder still refuses to run outside the QA bundle.
 public final class SvelteQAModule: Module {
+  private let frameMonitor = QAFrameMonitor()
+
   public func definition() -> ModuleDefinition {
     Name("SvelteQA")
 
@@ -117,6 +192,17 @@ public final class SvelteQAModule: Module {
     AsyncFunction("accessibilityTree") { () -> String in
       try SvelteQA.requireEnabled()
       return try SvelteQAAccessibility.dump()
+    }.runOnQueue(.main)
+
+    // UI-thread CADisplayLink frame monitor (mirrors Android Choreographer frame monitor in SvelteQaPixels).
+    AsyncFunction("startFrameMonitor") { () in
+      try SvelteQA.requireEnabled()
+      self.frameMonitor.start()
+    }.runOnQueue(.main)
+
+    AsyncFunction("stopFrameMonitor") { () -> [String: Any] in
+      try SvelteQA.requireEnabled()
+      return self.frameMonitor.stop()
     }.runOnQueue(.main)
   }
 }

@@ -24,6 +24,16 @@ export interface BakedAtom {
 }
 /** 4-slot static variant tuple indexed by `(scheme === "dark" ? 1 : 0) | (rtl ? 2 : 0)`. */
 export type VariantAtomTuple = readonly [lightLtr: number, darkLtr: number, lightRtl: number, darkRtl: number];
+export declare function normalizeTransformOriginForNative(val: unknown): [number | string, number | string, number] | null;
+export interface ParsedShadow {
+    offsetX: number;
+    offsetY: number;
+    blurRadius: number;
+    spreadDistance: number;
+    color: number;
+    inset: boolean;
+}
+export declare function parseBoxShadows(raw: unknown, currentColorArgb?: number): ParsedShadow[];
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
 export declare function flattenStyle(input: unknown, out?: Record<string, unknown>): Record<string, unknown>;
 /**

@@ -1,4 +1,6 @@
-/** Frame intervals, bucketed by whole milliseconds up to 200 ms. */
+import { requireOptionalNativeModule } from "expo-modules-core";
+
+/** UI-thread frame intervals (Choreographer on Android, CADisplayLink on iOS; JS rAF fallback in tests), bucketed by whole milliseconds up to 200 ms. */
 export type FrameStats = {
   started: number; stopped: number; firstFrame: number; lastFrame: number;
   count: number; max: number; histogram: number[];
@@ -7,6 +9,21 @@ export type FrameSummary = {
   periodMs: number; durationMs: number; coverageMs: number; count: number;
   p50: number; p95: number; p99: number; max: number; droppedPct: number; smooth: boolean;
 };
+type NativeFrameMonitor = {
+  startFrameMonitor?: () => Promise<void>;
+  stopFrameMonitor?: () => Promise<FrameStats>;
+};
+function nativeMonitor(): NativeFrameMonitor | null {
+  try {
+    const androidMod = requireOptionalNativeModule<NativeFrameMonitor>("SvelteQaPixels");
+    if (androidMod?.startFrameMonitor && androidMod?.stopFrameMonitor) return androidMod;
+    const iosMod = requireOptionalNativeModule<NativeFrameMonitor>("SvelteQA");
+    if (iosMod?.startFrameMonitor && iosMod?.stopFrameMonitor) return iosMod;
+  } catch {
+    // Non-native host test environment.
+  }
+  return null;
+}
 type Store = FrameStats & { active: boolean; last: number; request: number };
 
 function store(): Store {
@@ -61,9 +78,15 @@ function stop(): FrameStats {
   return { started: state.started, stopped: state.stopped, firstFrame: state.firstFrame, lastFrame: state.lastFrame, count: state.count, max: state.max, histogram: state.histogram.slice() };
 }
 
-/** Samples every animation frame from now until `stopFrameMonitor`. */
-export const startFrameMonitor = (): Promise<void> => Promise.resolve(start(Date.now()));
-export const stopFrameMonitor = (): Promise<FrameStats> => Promise.resolve(stop());
+/** Samples every UI-thread animation frame from now until `stopFrameMonitor`. */
+export const startFrameMonitor = (): Promise<void> => {
+  const native = nativeMonitor();
+  return native?.startFrameMonitor ? native.startFrameMonitor() : Promise.resolve(start(Date.now()));
+};
+export const stopFrameMonitor = (): Promise<FrameStats> => {
+  const native = nativeMonitor();
+  return native?.stopFrameMonitor ? native.stopFrameMonitor() : Promise.resolve(stop());
+};
 
 function quantile(histogram: number[], count: number, q: number): number {
   let accumulated = 0;

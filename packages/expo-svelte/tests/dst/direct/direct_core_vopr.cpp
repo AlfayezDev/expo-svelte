@@ -2954,6 +2954,19 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(cache.lookup(kAuto, cw, ch));
     assert(!cache.lookup(kLtr, cw, ch));
 
+    // kScroll & kList default to clipsToBounds=true and emit kRecOverflow=1 on first commit without explicit overflow prop.
+    auto sc = core.createNode(3, kScroll);
+    auto ls = core.createNode(3, kList);
+    const int32_t pairKids[2] = {sc.handle.tag, ls.handle.tag};
+    assert(core.setChildren(box.handle.tag, pairKids, 2) == CoreStatus::Ok);
+    OutBatch b3;
+    assert(core.commit(3, 3, b3) == CoreStatus::Ok);
+    int32_t overflowOnes = 0;
+    for (size_t i = 0; i + 1 < b3.ops.size(); ++i) {
+      if (b3.ops[i] == kRecOverflow && b3.ops[i + 1] == 1) ++overflowOnes;
+    }
+    assert(overflowOnes >= 2);
+
     assert(core.destroySurface(3) == CoreStatus::Ok);
     assert(core.yogaAllocatedCount() == 0);
   }

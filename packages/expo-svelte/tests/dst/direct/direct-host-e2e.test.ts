@@ -1848,6 +1848,49 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect(Math.abs(rv.value - (20 * 0.72 + 100 * 0.05))).toBeLessThan(1e-4);
 			pan.dispose();
 			rv.dispose();
+
+			// 4. CSS transformOrigin vertical-first keywords ("top left", "bottom right", "top") encode X/Y axes accurately.
+			const cwOrigin = new CommandWriter(64);
+			encodeStyleDiff(cwOrigin, 301, null, { transformOrigin: 'bottom right' }, null, null);
+			const originOps = Array.from(cwOrigin.snapshot().cmds.subarray(0, cwOrigin.snapshot().cmdCount));
+			const f32 = (bits: number) => {
+				const buf = new ArrayBuffer(4);
+				new Int32Array(buf)[0] = bits;
+				return new Float32Array(buf)[0]!;
+			};
+			let sawBottomRight = false;
+			for (let i = 0; i + 6 < originOps.length; i++) {
+				if (originOps[i] === CmdOp.SetProp && originOps[i + 1] === 301 && originOps[i + 2] === StylePropId.TransformOrigin) {
+					if (originOps[i + 3] === 2 && f32(originOps[i + 4]!) === 100 && originOps[i + 5] === 2 && f32(originOps[i + 6]!) === 100) {
+						sawBottomRight = true;
+					}
+				}
+			}
+			expect(sawBottomRight).toBe(true);
+
+			// 5. DirectHost handle.setNativeProps normalizes CSS boxShadow & transformOrigin strings for native Commands.kt.
+			const capturedNativeProps: Array<Record<string, unknown>> = [];
+			const npHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: () => ({ status: CoreStatus.Ok }),
+						getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+						setNativeProps: (_tag, props) => {
+							capturedNativeProps.push(props);
+						},
+					},
+				}),
+			);
+			let npHandle: { setNativeProps(props: Record<string, unknown>): void } | null = null;
+			const npRoot = el('native-view', { ref: (h: unknown) => { npHandle = h as typeof npHandle; } });
+			npHost.startSurface(72, npRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			expect(npHandle).not.toBeNull();
+			npHandle!.setNativeProps({ boxShadow: '0 4px 8px rgba(0,0,0,0.3)', transformOrigin: 'top left' });
+			expect(capturedNativeProps.length).toBe(1);
+			expect(Array.isArray(capturedNativeProps[0]!.boxShadow)).toBe(true);
+			expect((capturedNativeProps[0]!.boxShadow as Array<{ offsetY: number; blurRadius: number }>)[0]!.blurRadius).toBe(8);
+			expect(capturedNativeProps[0]!.transformOrigin).toEqual(['0%', '0%', 0]);
+			npHost.stopSurface(72);
 		} finally {
 			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
 			resetMotionJsStateForTest();

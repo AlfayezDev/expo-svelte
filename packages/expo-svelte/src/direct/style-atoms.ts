@@ -215,7 +215,48 @@ function parseOriginAxis(part: unknown, isY: boolean): [unit: number, value: num
   return [0, 0];
 }
 
-interface ParsedShadow {
+function parseTransformOriginAxes(val: unknown): [xu: number, xv: number, yu: number, yv: number] {
+  let xPart: unknown;
+  let yPart: unknown;
+  if (Array.isArray(val)) {
+    xPart = val[0];
+    yPart = val[1];
+  } else if (typeof val === "string") {
+    const parts = val.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 1) {
+      const p0 = parts[0]!.toLowerCase();
+      if (p0 === "top" || p0 === "bottom") {
+        xPart = "50%";
+        yPart = p0;
+      } else {
+        xPart = parts[0];
+        yPart = "50%";
+      }
+    } else if (parts.length >= 2) {
+      const p0 = parts[0]!.toLowerCase();
+      const p1 = parts[1]!.toLowerCase();
+      if (p0 === "top" || p0 === "bottom" || p1 === "left" || p1 === "right") {
+        xPart = parts[1];
+        yPart = parts[0];
+      } else {
+        xPart = parts[0];
+        yPart = parts[1];
+      }
+    }
+  }
+  const [xu, xv] = parseOriginAxis(xPart, false);
+  const [yu, yv] = parseOriginAxis(yPart, true);
+  return [xu, xv, yu, yv];
+}
+
+export function normalizeTransformOriginForNative(val: unknown): [number | string, number | string, number] | null {
+  if (val === null || val === undefined) return null;
+  const [xu, xv, yu, yv] = parseTransformOriginAxes(val);
+  const fmt = (u: number, v: number): number | string => (u === 2 ? `${v}%` : u === 1 ? v : "50%");
+  return [fmt(xu, xv), fmt(yu, yv), 0];
+}
+
+export interface ParsedShadow {
   offsetX: number;
   offsetY: number;
   blurRadius: number;
@@ -272,7 +313,7 @@ function resolveColorOrCurrent(raw: unknown, currentColorArgb: number): number {
   return 0xff000000 | 0;
 }
 
-function parseBoxShadows(raw: unknown, currentColorArgb: number): ParsedShadow[] {
+export function parseBoxShadows(raw: unknown, currentColorArgb = 0xff000000 | 0): ParsedShadow[] {
   if (!raw || raw === "none") return [];
   if (typeof raw === "string") {
     const layers: ParsedShadow[] = [];
@@ -834,18 +875,7 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
       return true;
     }
     case "transformOrigin": {
-      let xPart: unknown;
-      let yPart: unknown;
-      if (Array.isArray(val)) {
-        xPart = val[0];
-        yPart = val[1];
-      } else if (typeof val === "string") {
-        const parts = val.trim().split(/\s+/);
-        xPart = parts[0];
-        yPart = parts[1] ?? "50%";
-      }
-      const [xu, xv] = parseOriginAxis(xPart, false);
-      const [yu, yv] = parseOriginAxis(yPart, true);
+      const [xu, xv, yu, yv] = parseTransformOriginAxes(val);
       sink.emitSet(StylePropId.TransformOrigin);
       sink.putInt(xu); sink.putFloat(xv); sink.putInt(yu); sink.putFloat(yv);
       return true;

@@ -61,6 +61,8 @@ import {
   DirectStyleAtomPool,
   encodeStyleDiff,
   flattenStyle,
+  normalizeTransformOriginForNative,
+  parseBoxShadows,
   styleUsesCurrentColor,
   type StyleObject,
 } from "./style-atoms.ts";
@@ -2405,9 +2407,45 @@ export class DirectHost {
         send();
       });
     };
+    const normalizeNativeProps = (raw: Record<string, unknown>): Record<string, unknown> => {
+      let out: Record<string, unknown> | null = null;
+      for (const k in raw) {
+        if (!Object.hasOwn(raw, k)) continue;
+        const v = raw[k];
+        if (k === "boxShadow" && typeof v === "string") {
+          out ??= { ...raw };
+          out.boxShadow = parseBoxShadows(v);
+        } else if (k === "transformOrigin" && typeof v === "string") {
+          out ??= { ...raw };
+          out.transformOrigin = normalizeTransformOriginForNative(v);
+        } else if (k === "style" && v && typeof v === "object") {
+          if (Array.isArray(v)) {
+            let changed = false;
+            const mapped = v.map((item) => {
+              if (!item || typeof item !== "object") return item;
+              const n = normalizeNativeProps(item as Record<string, unknown>);
+              if (n !== item) changed = true;
+              return n;
+            });
+            if (changed) {
+              out ??= { ...raw };
+              out.style = mapped;
+            }
+          } else {
+            const n = normalizeNativeProps(v as Record<string, unknown>);
+            if (n !== v) {
+              out ??= { ...raw };
+              out.style = n;
+            }
+          }
+        }
+      }
+      return out ?? raw;
+    };
     const setNative = (props: Record<string, unknown>) => {
+      const normalized = normalizeNativeProps(props);
       deferOrRun((targetTag, rec) => {
-        if (!rec || rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(targetTag, props);
+        if (!rec || rec.kind !== Kind.Foreign) this.ctx.transport.setNativeProps?.(targetTag, normalized);
       });
     };
     const handle: DirectHostHandle = {

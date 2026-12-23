@@ -414,7 +414,7 @@ export function attachLongPressGesture(target: MotionTargetRef, config: LongPres
       let flags = enabled ? FLAG_ENABLED : 0;
       if (config.emitUpdates ?? Boolean(config.onUpdate)) flags |= FLAG_EMIT_UPDATES;
       gInts.push(GCMD_UPSERT_LONG_PRESS, gid, tag, flags, config.minDurationMs ?? 380);
-      gFloats.push(config.maxDistanceDp ?? 14);
+      gFloats.push(config.maxDistanceDp ?? 10);
     },
   );
 }
