@@ -596,6 +596,32 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 	});
 
+	test('native chrome is told the mode the screens are drawn in: at the start, before the screens change, and once per change', () => {
+		const calls: string[] = [];
+		let change: (scheme: 'light' | 'dark') => void = () => {};
+		const runtime = createDirectRuntime({
+			jsi: {
+				loadStyleAtomPool: () => CoreStatus.Ok,
+				submitBatch: () => ({ status: CoreStatus.Ok, resources: [] }),
+				getBoundingClientRect: () => null,
+				reclaimSlots: () => CoreStatus.Ok,
+				drainEvents: () => [],
+			} as unknown as Parameters<typeof createDirectRuntime>[0]['jsi'],
+			engineModule: { setColorScheme: (dark: boolean) => { calls.push(`native ${dark ? 'dark' : 'light'}`); return true; } },
+			subscribeColorScheme: (onChange) => {
+				change = onChange;
+				onChange('light');
+				return () => {};
+			},
+		});
+		const paint = runtime.host.setColorScheme.bind(runtime.host);
+		runtime.host.setColorScheme = (scheme) => { calls.push(`screens ${scheme}`); paint(scheme); };
+		expect(calls).toEqual(['native light']);
+		change('dark');
+		change('light');
+		expect(calls).toEqual(['native light', 'native dark', 'screens dark', 'native light', 'screens light']);
+	});
+
 	test('Live DirectRuntimeController: fragment root mount, auto-Tier-1 CSS atoms, Pressability touch/click, input onChangeText, surfaceConfig & 0 Fabric calls', async () => {
 		const atomUploads: number[] = [];
 		const queuedBatches: Array<{ cmds: number[]; strings: string[] }> = [];

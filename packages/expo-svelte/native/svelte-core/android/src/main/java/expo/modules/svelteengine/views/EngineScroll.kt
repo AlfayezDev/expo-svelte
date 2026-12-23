@@ -59,6 +59,9 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   private var friction = Float.NaN
   private var keyboardDismiss = 0
   private var pendingOffset: IntArray? = null
+  /** The content starts at the right edge, and the scroll range it was last laid out with (px): what [keepStart] measures from. */
+  private var startsRight = false
+  private var laidOutRange = 0
   /** Scratch scroller for [predict]; one per bridge instead of one per snapped fling. */
   private var predictor: OverScroller? = null
 
@@ -157,6 +160,28 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     view.scrollTo(o[0], o[1])
   }
 
+  fun distanceFromStart() = if (startsRight) maxScroll() - position() else position()
+
+  /**
+   * After a horizontal layout pass: keeps the distance from the start edge, which is the right one in right to left. [before] is the offset before the platform's layout,
+   * which turns the offset around whenever a right-to-left view is laid out for the first time since it was attached.
+   */
+  fun keepStart(before: Int) {
+    val content = (view.getChildAt(0) as? EngineNode)?.node ?: return
+    if (!content.hasFrame) return
+    val mirrored = startsRight || content.rtlScrollContent
+    val range = maxScroll()
+    val target = ClipRules.startOffset(before, startsRight, laidOutRange, content.rtlScrollContent, range)
+    startsRight = content.rtlScrollContent
+    laidOutRange = range
+    if (target == view.scrollX && (target == before || !mirrored)) return
+    val velocity = beginAtomicOffsetShift(target - before, 0)
+    view.scrollTo(target, view.scrollY)
+    pushState(true)
+    emit(0, forceScroll = true)
+    if (abs(velocity) >= ViewConfiguration.get(view.context).scaledMinimumFlingVelocity) (view as HorizontalScrollView).fling(velocity)
+  }
+
   /** The platform scroller (React Native reads the same private field to set friction and fling to snap targets). */
   fun scroller(): OverScroller? {
     return try {
@@ -233,6 +258,12 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     val maximum = maxScroll()
     var target = predict(velocity)
     if (disableIntervalMomentum) target = position()
+    // Snap offsets count from the start edge (`ReactHorizontalScrollView.flingAndSnap`).
+    if (startsRight) {
+      target = maximum - target
+      velocity = -velocity
+    }
+    val current = distanceFromStart()
     var smaller = 0
     var larger = maximum
     var first = 0
@@ -257,9 +288,9 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     }
     val nearest = if (abs(target - smaller) < abs(larger - target)) smaller else larger
     if (!snapToEnd && target >= last) {
-      if (position() < last) target = last // else free scrolling
+      if (current < last) target = last // else free scrolling
     } else if (!snapToStart && target <= first) {
-      if (position() > first) target = first
+      if (current > first) target = first
     } else if (velocity > 0) {
       velocity += ((larger - target) * 10.0).toInt()
       target = larger
@@ -270,6 +301,10 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
       target = nearest
     }
     target = min(max(0, target), maximum)
+    if (startsRight) {
+      target = maximum - target
+      velocity = -velocity
+    }
 
     val sc = scroller()
     if (sc == null) {
@@ -573,6 +608,8 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     stateY = Float.NaN
     lastStatePush = 0L
     pendingOffset = null
+    startsRight = false
+    laidOutRange = 0
     abortScroller()
   }
 
@@ -854,9 +891,11 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    val before = scrollX
     super.onLayout(changed, l, t, r, b)
     // The platform's scroll view puts its content at its padding; React Native's is where Yoga put it, inside the border, and the padding is the header's (a no-op where that is the platform's).
     Frames.layoutContent(this)
+    bridge.keepStart(before)
     bridge.onLaidOut()
   }
 

@@ -11,6 +11,6 @@ export declare function getColorSchemeOverride(): "light" | "dark" | null;
 export declare function onColorSchemeOverride(listener: () => void): () => void;
 /**
  * Overrides the app's reactive light/dark mode (`colorScheme.current` and CSS `dark:` / `.dark` rules) in JavaScript
- * without touching Android's `AppCompatDelegate` (pass `null` to follow the OS again).
+ * without touching Android's `AppCompatDelegate` (pass `null` to follow the OS again). Android's native header, tab bar, toolbar and system bars follow it.
  */
 export declare function setColorScheme(next: "light" | "dark" | null): void;

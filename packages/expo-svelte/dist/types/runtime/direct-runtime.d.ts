@@ -26,6 +26,8 @@ export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>
     dispatchCommand?(tag: number, name: string, args: unknown[]): void;
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
     engineArmFlip?(tag: number, durationMs: number, easing: number): boolean;
+    /** Android: the mode the native header, tab bar, toolbar and system bars draw in. */
+    setColorScheme?(dark: boolean): boolean;
 }
 export interface DirectRuntimeOptions {
     readonly jsi: GlobalDirectEngineJsi;

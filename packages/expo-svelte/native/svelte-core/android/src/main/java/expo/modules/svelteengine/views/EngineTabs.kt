@@ -323,6 +323,11 @@ class EngineTabs(context: Context) : EngineView(context) {
       }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+      super.onConfigurationChanged(newConfig)
+      refreshItems()
+    }
+
     override fun onDraw(canvas: Canvas) {
       fill.color = barColor()
       canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)

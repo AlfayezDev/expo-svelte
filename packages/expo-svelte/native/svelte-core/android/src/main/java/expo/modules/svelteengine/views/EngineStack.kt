@@ -726,7 +726,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   /** Mirror horizontal slide axis in RTL for the default and Android activity transitions. */
   private fun horizontalSign(kind: Int, vertical: Boolean): Int =
     if (!vertical && (kind == TransitionRules.KIND_DEFAULT || kind == TransitionRules.KIND_ACTIVITY) &&
-      layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+      isRtlLayout()) -1 else 1
 
   private fun enterFrom(s: EngineScreen, kind: Int) {
     val m = TransitionRules.motion(kind, true)

@@ -33,7 +33,7 @@ Opcodes:
 | 3 INSERT | parentTag, childTag, index | `parentTag == surfaceId` means the overlay root |
 | 4 REMOVE | parentTag, childTag, index | |
 | 5 UPDATE_PROPS | tag, kind, nProps, props… | full prop record of the new shadow view (not a diff; Kotlin may diff against what it holds) |
-| 6 UPDATE_LAYOUT | tag, x, y, w, h, padL, padT, padR, padB, displayNone(0/1) | floats as bits, relative to the parent; padding is `layoutMetrics.contentInsets`, used by Text |
+| 6 UPDATE_LAYOUT | tag, x, y, w, h, padL, padT, padR, padB, flags (bit 0 display none, bit 1 the content of a right-to-left horizontal scroll view) | floats as bits, relative to the parent; padding is `layoutMetrics.contentInsets`, used by Text |
 | 7 UPDATE_STATE | tag, kind, … | Text: same `20`/`21`/`22` records as props. ScrollView: nothing for the spike |
 | 9 END | | |
 
@@ -635,7 +635,7 @@ A Text in a Text (`RCTVirtualText` in the paragraph `RCTText`) has no view: its 
 - `decelerationRate` (37): friction `1 - rate` on `mScroller`; 0.998 (Fabric default and 'normal') leaves Android's friction, because the default cannot be told from an explicit value.
 - `keyboardDismissMode` (38): `on-drag` and `interactive` hide the IME at drag start (`EngineInput.blur()` on the focused engine input, else `hideSoftInputFromWindow`). `keyboardShouldPersistTaps` is JavaScript-only (the host handles it).
 - `overScrollMode` (39): auto (default; was hard-coded never before) = `OVER_SCROLL_IF_CONTENT_SCROLLS`, always, never. `bounces` and other iOS props are ignored.
-- Gaps: `maintainVisibleContentPosition` not implemented; snapping to children (`snapToAlignment` without interval/offsets; Fabric cannot tell an unset alignment from `start`) falls back to page snapping; RTL horizontal scroll not mirrored; `scrollTo`/`flingAndSnap` for `contentInset`/`snapToStart` edge cases as in React Native.
+- Gaps: `maintainVisibleContentPosition` not implemented; snapping to children (`snapToAlignment` without interval/offsets; Fabric cannot tell an unset alignment from `start`) falls back to page snapping; right-to-left horizontal scrolling on iOS (Android puts the content at 0 and keeps the offset from the right edge, `ScrollBridge.keepStart`; `contentOffset` stays physical, as in React Native) and in a horizontal `List`; `scrollTo`/`flingAndSnap` for `contentInset`/`snapToStart` edge cases as in React Native.
 
 ## Scroll viewport clip (views/EngineScroll.kt `ScrollBridge.clipToViewport`, `ClipRules.kt`)
 

@@ -615,6 +615,11 @@ class EngineToolbar(context: Context) : EngineView(context) {
 
   // Drawing ------------------------------------------------------------------------------------------------------------
 
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    invalidate()
+  }
+
   override fun onDraw(canvas: Canvas) {
     val color = backgroundColor()
     if (Color.alpha(color) == 0) return

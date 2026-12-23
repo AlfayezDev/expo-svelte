@@ -35,4 +35,13 @@ internal object ClipRules {
     out[2] = frameRight + paddingLeft
     out[3] = frameBottom + paddingTop
   }
+
+  /**
+   * The horizontal offset that keeps a scroll view as far from its start edge as it was at [offset], when its scroll range went from [oldRange] to [range] and the start edge
+   * from the right ([wasRtl]) to the right or left ([rtl]). `ReactHorizontalScrollView.adjustPositionForContentChangeRTL` holds the right edge the same way.
+   */
+  fun startOffset(offset: Int, wasRtl: Boolean, oldRange: Int, rtl: Boolean, range: Int): Int {
+    val fromStart = if (wasRtl) oldRange - offset else offset
+    return (if (rtl) range - fromStart else fromStart).coerceIn(0, range)
+  }
 }

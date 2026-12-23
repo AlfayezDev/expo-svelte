@@ -445,13 +445,17 @@ struct CommittedLayout {
   int32_t padBPxBits = 0;
   int32_t displayNone = 0;
   int32_t rtl = 0;
+  int32_t rtlScrollContent = 0;
 
   bool operator==(const CommittedLayout &o) const noexcept {
     return valid == o.valid && xPxBits == o.xPxBits && yPxBits == o.yPxBits && wPxBits == o.wPxBits &&
            hPxBits == o.hPxBits && padLPxBits == o.padLPxBits && padTPxBits == o.padTPxBits &&
-           padRPxBits == o.padRPxBits && padBPxBits == o.padBPxBits && displayNone == o.displayNone && rtl == o.rtl;
+           padRPxBits == o.padRPxBits && padBPxBits == o.padBPxBits && displayNone == o.displayNone && rtl == o.rtl &&
+           rtlScrollContent == o.rtlScrollContent;
   }
   bool operator!=(const CommittedLayout &o) const noexcept { return !(*this == o); }
+  /** The last int of `OP_UPDATE_LAYOUT`: bit 0 `display: none`, bit 1 the content of a right-to-left horizontal scroll view. */
+  int32_t wireFlags() const noexcept { return displayNone | (rtlScrollContent << 1); }
 };
 
 class DirectEngineCore {
@@ -604,6 +608,8 @@ class DirectEngineCore {
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
   bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
+  bool isRtlScrollContent(uint16_t slot) const noexcept;
+  float layoutLeftDp(uint16_t slot) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   void ensurePreparedTextForSlot(uint16_t slot);

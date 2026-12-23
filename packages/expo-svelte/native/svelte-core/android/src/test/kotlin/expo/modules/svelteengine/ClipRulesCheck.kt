@@ -64,6 +64,20 @@ private fun contentRules() {
   expect("the size is Yoga's", content(listOf(11, 11, 384, 400), paddingTop = 275).let { it[2] - it[0] to it[3] - it[1] }, 373 to 389)
 }
 
+private fun startRules() {
+  fun at(offset: Int, wasRtl: Boolean, oldRange: Int, rtl: Boolean, range: Int) = ClipRules.startOffset(offset, wasRtl, oldRange, rtl, range)
+  expect("left to right keeps its offset", at(300, false, 900, false, 1400), 300)
+  expect("left to right clamps to a shorter content", at(900, false, 900, false, 400), 400)
+  // The portfolio strip in Arabic: four 220 dp cards at 2.625 on 1080 px, first laid out right to left.
+  expect("right to left starts at the right edge", at(0, false, 0, true, 1430), 1430)
+  expect("content added at the end moves nothing the user sees", at(1130, true, 1430, true, 2000), 1700)
+  expect("a scrolled right-to-left view clamps when its content shrinks", at(0, true, 1430, true, 500), 0)
+  expect("a switch to right to left keeps the first card first", at(0, false, 1430, true, 1430), 1430)
+  expect("and back", at(1430, true, 1430, false, 1430), 0)
+  expect("a switch keeps the distance scrolled", at(at(400, false, 1430, true, 1430), true, 1430, false, 1430), 400)
+  expect("content that fits does not scroll", at(0, false, 0, true, 0), 0)
+}
+
 /** The text of the class declared at [header], up to the next top-level declaration. */
 private fun classBody(text: String, header: String, file: String): String {
   val start = text.indexOf(header)
@@ -105,9 +119,13 @@ private fun source(views: String) {
     // The content goes where Yoga and the header's padding say, after the platform has laid it out at its own.
     val layout = Regex("""override fun onLayout\(changed: Boolean, l: Int, t: Int, r: Int, b: Int\) \{(.*?)\n  \}""", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
       ?: error("$name does not override onLayout")
-    expect("$name lays out, places the content, tells the bridge", layout.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }, listOf(
+    // A horizontal one reads its offset before the platform's layout can turn it around, and settles it before the bridge applies a `contentOffset`.
+    val horizontal = name == "EngineHScroll"
+    expect("$name lays out, places the content, tells the bridge", layout.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }, listOfNotNull(
+      "val before = scrollX".takeIf { horizontal },
       "super.onLayout(changed, l, t, r, b)",
       "Frames.layoutContent(this)",
+      "bridge.keepStart(before)".takeIf { horizontal },
       "bridge.onLaidOut()",
     ))
   }
@@ -116,6 +134,7 @@ private fun source(views: String) {
 fun main(args: Array<String>) {
   rules()
   contentRules()
+  startRules()
   source(args.getOrElse(0) { error("usage: ClipRulesCheck <views directory>") })
   println("ClipRulesCheck: $checks checks passed")
 }

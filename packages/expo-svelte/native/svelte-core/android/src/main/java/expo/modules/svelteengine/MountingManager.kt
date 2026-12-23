@@ -69,6 +69,8 @@ import expo.modules.svelteengine.views.EngineText
 import expo.modules.svelteengine.views.EngineToolbar
 import expo.modules.svelteengine.views.EngineToolbarItem
 import expo.modules.svelteengine.views.EngineView
+import expo.modules.svelteengine.views.SystemBars
+import expo.modules.svelteengine.views.isRtlApp
 import expo.modules.svelteengine.views.ImageLoader
 import expo.modules.svelteengine.views.InputWarmup
 import expo.modules.svelteengine.views.Frames
@@ -241,7 +243,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           val dm = reactContext.resources.displayMetrics
           val d = if (dm.density > 0f) dm.density else 1f
           val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
-          val rtl = newConfig.layoutDirection == View.LAYOUT_DIRECTION_RTL
+          val rtl = isRtlApp(appContext)
           val wDp = root.width / d
           val hDp = root.height / d
           native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
@@ -263,6 +265,16 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
     }
     appContext.registerComponentCallbacks(componentCallbacks)
+  }
+
+  /** The app changed between light and dark: what draws in the mode's own colours does so again, as after the system's change. */
+  fun appearanceChanged() {
+    if (lab.inputSpare) {
+      EngineInput.discardSpare()
+      themed?.let { InputWarmup.stock(it, 0L) }
+    }
+    SystemBars.invalidate(root)
+    for (i in 0 until root.childCount) root.getChildAt(i).dispatchConfigurationChanged(root.resources.configuration)
   }
 
   /** Tears down main-thread state, unregisters component callbacks, and detaches [root] on module reload/destroy. */
@@ -1098,7 +1110,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     val pr = Float.fromBits(ops[at + 6]); val pb = Float.fromBits(ops[at + 7])
     val padChanged = pl != node.padL || pt != node.padT || pr != node.padR || pb != node.padB
     node.padL = pl; node.padT = pt; node.padR = pr; node.padB = pb
-    val vis = if (ops[at + 8] == 1) View.GONE else View.VISIBLE
+    val vis = if (ops[at + 8] and 1 != 0) View.GONE else View.VISIBLE
+    node.rtlScrollContent = ops[at + 8] and 2 != 0
     if (view is EngineScreen) {
       view.displayNone = vis == View.GONE
       view.stack?.refresh()

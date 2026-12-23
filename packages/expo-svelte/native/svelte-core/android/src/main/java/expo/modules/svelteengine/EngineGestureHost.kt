@@ -489,7 +489,7 @@ class EngineGestureHost(
     when (view) {
       is EngineList -> return view.currentScrollYPx <= 4
       is EngineScroll -> return view.scrollY <= 4
-      is EngineHScroll -> return view.scrollX <= 4
+      is EngineHScroll -> return view.bridge.distanceFromStart() <= 4
     }
     if (view is ViewGroup) {
       for (i in 0 until view.childCount) {
