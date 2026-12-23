@@ -12,13 +12,17 @@ export type UiDriveAttachment = {
 export declare function attachUiEntries(targetTag: number, entries: readonly UiStyleEntry[]): UiDriveAttachment;
 /** Attaches declarative UI-thread styles onto a mounted view handle or numeric tag. */
 export declare function attachUiDrive(target: UiTargetRef, spec: UiStyleSpec): UiDriveAttachment;
-/** Svelte action (`use:uiDrive={{ opacity: interpolate(y, [0, 100], [1, 0]) }}`) for declarative UI-thread motion. */
-export declare function uiDrive(node: {
+type UiDriveNode = {
+    setProp?(key: string, value: unknown): void;
+    removeProp?(key: string): void;
     tag?: number;
     hostState?: {
         tag?: number;
     };
-}, spec: UiStyleSpec): {
-    update(next: UiStyleSpec): void;
+    onTagReady?: (fn: (tag: number) => void) => () => void;
+};
+/** Svelte action (`use:uiDrive={{ opacity: interpolate(y, [0, 100], [1, 0]) }}`) for declarative UI-thread motion. */
+export declare function uiDrive(node: UiDriveNode, spec: UiStyleSpec | undefined): {
+    update(next: UiStyleSpec | undefined): void;
     destroy(): void;
 };

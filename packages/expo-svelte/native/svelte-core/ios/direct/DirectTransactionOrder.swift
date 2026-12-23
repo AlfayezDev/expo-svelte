@@ -17,7 +17,7 @@ public final class DirectTransactionOrder {
   private let lock = NSLock()
   private var queue: [Item] = []
   private var head = 0
-  private var held = false
+  private var holdDepth = 0
   private var drainScheduled = false
   private var holdTimerWorkItem: DispatchWorkItem?
   private let executeItem: (Item) -> Void
@@ -32,7 +32,7 @@ public final class DirectTransactionOrder {
     var shouldSchedule = false
     lock.lock()
     queue.append(item)
-    if !held && !drainScheduled {
+    if holdDepth == 0 && !drainScheduled {
       drainScheduled = true
       shouldSchedule = true
     }
@@ -47,10 +47,10 @@ public final class DirectTransactionOrder {
 
   public func holdMounts() {
     lock.lock()
-    held = true
+    holdDepth += 1
     holdTimerWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
-      self?.releaseMounts()
+      self?.releaseAll()
     }
     holdTimerWorkItem = work
     lock.unlock()
@@ -60,12 +60,14 @@ public final class DirectTransactionOrder {
   public func releaseMounts() {
     var shouldSchedule = false
     lock.lock()
-    holdTimerWorkItem?.cancel()
-    holdTimerWorkItem = nil
-    held = false
-    if head < queue.count && !drainScheduled {
-      drainScheduled = true
-      shouldSchedule = true
+    if holdDepth > 0 { holdDepth -= 1 }
+    if holdDepth == 0 {
+      holdTimerWorkItem?.cancel()
+      holdTimerWorkItem = nil
+      if head < queue.count && !drainScheduled {
+        drainScheduled = true
+        shouldSchedule = true
+      }
     }
     lock.unlock()
 
@@ -81,13 +83,36 @@ public final class DirectTransactionOrder {
     }
   }
 
+  public func releaseAll() {
+    var shouldSchedule = false
+    lock.lock()
+    holdTimerWorkItem?.cancel()
+    holdTimerWorkItem = nil
+    holdDepth = 0
+    if head < queue.count && !drainScheduled {
+      drainScheduled = true
+      shouldSchedule = true
+    }
+    lock.unlock()
+
+    if shouldSchedule {
+      if Thread.isMainThread {
+        drainOnMain(respectBudget: false)
+      } else {
+        DispatchQueue.main.async { [weak self] in
+          self?.drainOnMain(respectBudget: false)
+        }
+      }
+    }
+  }
+
   /// Synchronously drains all pending items on the main thread (used by `measure()` and unit tests).
   public func flushSynchronouslyOnMain() {
     precondition(Thread.isMainThread, "flushSynchronouslyOnMain must run on main thread")
     lock.lock()
     holdTimerWorkItem?.cancel()
     holdTimerWorkItem = nil
-    held = false
+    holdDepth = 0
     lock.unlock()
     drainOnMain(respectBudget: false)
   }
@@ -96,7 +121,7 @@ public final class DirectTransactionOrder {
     lock.lock()
     holdTimerWorkItem?.cancel()
     holdTimerWorkItem = nil
-    held = false
+    holdDepth = 0
     drainScheduled = false
     queue.removeAll(keepingCapacity: false)
     head = 0
@@ -114,7 +139,7 @@ public final class DirectTransactionOrder {
       var reschedule = false
 
       lock.lock()
-      if held || head >= queue.count {
+      if holdDepth > 0 || head >= queue.count {
         if head >= queue.count {
           queue.removeAll(keepingCapacity: true)
           head = 0

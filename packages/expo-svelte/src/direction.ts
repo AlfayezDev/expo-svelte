@@ -27,14 +27,16 @@ let nativeDeliveredDuringSet: Set<(dir: LayoutDirection) => void> | null = null;
 const MAX_PENDING_SYNC_ECHOES = 16;
 
 function invokeNativeSetDirection(native: LiveDirectionNative, next: LayoutDirection, refreshI18n: boolean): void {
+  const prevInSet = inNativeSetDirection;
+  const prevDelivered = nativeDeliveredDuringSet;
   const delivered = new Set<(dir: LayoutDirection) => void>();
   inNativeSetDirection = true;
   nativeDeliveredDuringSet = delivered;
   try {
     native.setDirection(next);
   } finally {
-    inNativeSetDirection = false;
-    nativeDeliveredDuringSet = null;
+    inNativeSetDirection = prevInSet;
+    nativeDeliveredDuringSet = prevDelivered;
   }
   if (refreshI18n) i18nManager()?.__refresh?.();
   // Deliver synchronously for native modules (Android/iOS ExpoModulesCore) whose `directionChanged`
@@ -119,7 +121,6 @@ export function addDirectionListener(listener: (event: DirectionChangeEvent) => 
       pendingSyncEchoes.push(dir);
       listener({ direction: dir });
     };
-    nativeSyncListeners.add(syncEntry);
     const sub = native.addListener("directionChanged", (event) => {
       const dir = normalize(event?.direction);
       if (inNativeSetDirection) {
@@ -135,10 +136,11 @@ export function addDirectionListener(listener: (event: DirectionChangeEvent) => 
       pendingSyncEchoes.length = 0;
       listener({ direction: dir });
     });
+    nativeSyncListeners.add(syncEntry);
     return {
       remove() {
         nativeSyncListeners.delete(syncEntry);
-        sub.remove();
+        sub?.remove?.();
       },
     };
   }

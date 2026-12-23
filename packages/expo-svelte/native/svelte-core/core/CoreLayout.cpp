@@ -45,12 +45,6 @@ void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const Committe
 }
 
 bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (yg) {
-    const YGDirection layoutDir = YGNodeLayoutGetDirection(yg);
-    if (layoutDir == YGDirectionRTL) return true;
-    if (layoutDir == YGDirectionLTR) return false;
-  }
   uint32_t cur = slot;
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
@@ -64,6 +58,32 @@ bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noex
     ++hops;
   }
   return surfaceRtl;
+}
+
+void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surfaceRtl) {
+  auto &stack = scratchStack_;
+  stack.clear();
+  stack.push_back({rootSlot, 0});
+  while (!stack.empty()) {
+    const DfsFrame f = stack.back();
+    stack.pop_back();
+    if (f.depth > kMaxTreeDepth) continue;
+    const uint16_t s = f.slot;
+    aux_[s].propsDirty = true;
+    const bool nodeRtl = resolveNodeRtl(s, surfaceRtl);
+    if (props_[s].edgeSlab != kNoSlab) {
+      syncYogaBordersForRtl(s, nodeRtl);
+    }
+    if (arena_.kindOf(s) == kText) {
+      aux_[s].stateDirty = true;
+      if (ygNodes_[s] && YGNodeHasMeasureFunc(ygNodes_[s])) {
+        YGNodeMarkDirty(ygNodes_[s]);
+      }
+    }
+    for (uint32_t ch = arena_.firstChildOf(s); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+      stack.push_back({static_cast<uint16_t>(ch), f.depth + 1});
+    }
+  }
 }
 
 
@@ -731,7 +751,11 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
         const CommittedLayout lm = computeCommittedLayout(s, wireScale());
         if (yg) YGNodeSetHasNewLayout(yg, false);
         if (lm != aux_[s].committedLayout) {
+          const bool sizeChanged = (lm.wPxBits != aux_[s].committedLayout.wPxBits || lm.hPxBits != aux_[s].committedLayout.hPxBits);
           aux_[s].committedLayout = lm;
+          if (sizeChanged && props_[s].radiusPercentMask != 0) {
+            aux_[s].propsDirty = true;
+          }
           outLayoutOps.push_back(arena_.tagOf(s));
           outLayoutOps.push_back(lm.xPxBits);
           outLayoutOps.push_back(lm.yPxBits);
@@ -783,7 +807,8 @@ CoreStatus DirectEngineCore::applyAnimatedLayout(
         break;
       }
     }
-    if (!found && list.size() < 32) {
+    if (!found) {
+      if (list.size() >= 32) return CoreStatus::CapacityExceeded;
       AnimatedLayoutOverride ov{};
       ov.op = op;
       snapshotYogaBaseOp(yg, op.propId, op.edge, ov.baseUnit, ov.baseVal);

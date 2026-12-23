@@ -464,6 +464,10 @@ object Props {
         box.set(st.bg, resolved, widthsDp, radiiDp, st.engineStyle)
         return
       }
+      if (st.boxStyle) {
+        BoxStyle.setBorderColors(view, st, st.baseBorderColor, resolved)
+        return
+      }
     }
     writeBorderColor(view, st, st.baseBorderColor)
   }

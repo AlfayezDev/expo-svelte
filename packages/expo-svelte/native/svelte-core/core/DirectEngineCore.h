@@ -780,6 +780,7 @@ class DirectEngineCore {
   CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
+  void markSubtreeDirectionDirty(uint16_t rootSlot, bool surfaceRtl);
   bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;

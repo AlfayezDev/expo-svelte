@@ -103,6 +103,9 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     self.gestureHost = DirectGestureHost(motion: motionHost) { [weak self] tag in
       self?.view(forTag: tag)
     }
+    self.gestureHost.onGestureActivated = { [weak self] in
+      self?.rootView.cancelActiveObservedTouches()
+    }
     self.rootView.gestureHost = self.gestureHost
     self.transactionOrder = DirectTransactionOrder { [weak self] item in
       self?.execute(item)

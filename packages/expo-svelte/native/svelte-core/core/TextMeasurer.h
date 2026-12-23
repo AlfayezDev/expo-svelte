@@ -303,6 +303,7 @@ struct TextMeasureKey {
   int32_t hyphenation = 0;
   int32_t textAlignVertical = 0;
   int32_t categoryToken = 0;
+  int32_t baseWritingDirection = -1;
   bool italic = false;
   bool rtl = false;
   bool includeFontPadding = true;
@@ -356,6 +357,7 @@ inline uint64_t hashKey(const TextMeasureKey &k, uint32_t dstMutant) noexcept {
   if (dstMutant != 29u) {
     h = fnvMix(h, k.fontScaleBits);
     h = fnvMix(h, k.rtl ? 1u : 0u);
+    h = fnvMix(h, static_cast<uint32_t>(k.baseWritingDirection));
     h = fnvMix(h, static_cast<uint32_t>(k.categoryToken));
   }
   return h;
@@ -403,6 +405,7 @@ inline TextMeasureKey makeSingleTextMeasureKey(
   k.hyphenation = spec.hyphenation;
   k.textAlignVertical = spec.textAlignVertical;
   k.categoryToken = categoryToken;
+  k.baseWritingDirection = spec.baseWritingDirection;
   k.italic = frag.italic;
   k.rtl = effectiveRtl;
   k.includeFontPadding = spec.includeFontPadding;
@@ -500,6 +503,7 @@ class TextMeasureCache {
     e.hyphenation = key.hyphenation;
     e.textAlignVertical = key.textAlignVertical;
     e.categoryToken = key.categoryToken;
+    e.baseWritingDirection = key.baseWritingDirection;
     e.italic = key.italic;
     e.rtl = key.rtl;
     e.includeFontPadding = key.includeFontPadding;
@@ -548,6 +552,7 @@ class TextMeasureCache {
     int32_t hyphenation = 0;
     int32_t textAlignVertical = 0;
     int32_t categoryToken = 0;
+    int32_t baseWritingDirection = -1;
     bool italic = false;
     bool rtl = false;
     bool includeFontPadding = true;
@@ -574,7 +579,8 @@ class TextMeasureCache {
       return false;
     }
     if (dstMutant != 29u) {
-      if (e.fontScaleBits != k.fontScaleBits || e.rtl != k.rtl || e.categoryToken != k.categoryToken) {
+      if (e.fontScaleBits != k.fontScaleBits || e.rtl != k.rtl ||
+          e.baseWritingDirection != k.baseWritingDirection || e.categoryToken != k.categoryToken) {
         return false;
       }
     }

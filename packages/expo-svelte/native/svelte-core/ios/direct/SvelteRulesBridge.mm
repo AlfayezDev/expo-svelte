@@ -270,7 +270,7 @@
 }
 
 - (BOOL)setValue:(float)value forNodeId:(int32_t)nodeId {
-  return _graph.setValue(nodeId, value) ? YES : NO;
+  return _graph.setValueIfLive(nodeId, value) ? YES : NO;
 }
 
 - (float)valueForNodeId:(int32_t)nodeId {
@@ -284,8 +284,8 @@
   bool any = false;
   for (int32_t i = 0; i < _graph.keyboardLinkCount; ++i) {
     const auto &lnk = _graph.keyboardLinks[i];
-    if (lnk.heightId > 0 && _graph.setValue(lnk.heightId, heightPt)) any = true;
-    if (lnk.progressId > 0 && _graph.setValue(lnk.progressId, progress)) any = true;
+    if (lnk.heightId > 0 && _graph.setValueIfLive(lnk.heightId, heightPt)) any = true;
+    if (lnk.progressId > 0 && _graph.setValueIfLive(lnk.progressId, progress)) any = true;
   }
   if (any) _graph.evaluateGraph();
 }

@@ -55,6 +55,17 @@ class DirectReanimatedState {
   private var baseFragColors: IntArray? = null
   private var baseFragSizes: FloatArray? = null
 
+  internal fun onTextSpecReused(old: expo.modules.svelteengine.TextSpec, next: expo.modules.svelteengine.TextSpec) {
+    if (baseFragSpec === old) baseFragSpec = next
+  }
+
+  internal fun onInputBaseTextColorCommitted(color: Int) {
+    if (mask and MASK_TEXT_COLOR != 0) {
+      baseInputTextColor = color
+      savedInputTextColor = true
+    }
+  }
+
   fun merge(addMask: Int, floats: FloatArray, ints: IntArray) {
     mask = mask or addMask
     if (addMask and MASK_OPACITY != 0) opacity = floats[0]

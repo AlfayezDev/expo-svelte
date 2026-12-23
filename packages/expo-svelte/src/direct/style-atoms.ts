@@ -1062,15 +1062,20 @@ function isDefinedStyleVal(v: unknown): boolean {
   return v !== undefined && v !== null;
 }
 
+function isCurrentColorValue(key: string, v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  if (v.length === 12 && v.toLowerCase() === "currentcolor") return true;
+  if ((key === "boxShadow" || key === "backgroundImage" || key === "filter") && v.toLowerCase().includes("currentcolor")) {
+    return true;
+  }
+  return false;
+}
+
 /** True if `style` references CSS `currentColor` on any visual prop so theme/color inheritance triggers a refresh. */
 export function styleUsesCurrentColor(style: StyleObject): boolean {
   for (const key in style) {
     if (!Object.hasOwn(style, key)) continue;
-    const v = style[key];
-    if (v === "currentColor") return true;
-    if (typeof v === "string" && (key === "boxShadow" || key === "backgroundImage" || key === "filter") && v.includes("currentColor")) {
-      return true;
-    }
+    if (isCurrentColorValue(key, style[key])) return true;
   }
   return false;
 }
@@ -1137,12 +1142,11 @@ export function encodeStyleDiff(
       if (!Object.hasOwn(nextStyle, key)) continue;
       const nextVal = nextStyle[key];
       if (!isDefinedStyleVal(nextVal)) continue;
+      const usesCurrentColor = isCurrentColorValue(key, nextVal);
       const forceSibling =
         (forceEmitOpacity && (key === "opacity" || key === "visibility")) ||
         (forceEmitElevation && (key === "zIndex" || key === "elevation")) ||
-        (currentColorChanged &&
-          (nextVal === "currentColor" ||
-            (typeof nextVal === "string" && (key === "boxShadow" || key === "backgroundImage" || key === "filter") && nextVal.includes("currentColor"))));
+        (usesCurrentColor && (currentColorChanged || (atomApplied && currentColorArgb !== (0xff000000 | 0))));
       // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
       if (!forceSibling && atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
         continue;

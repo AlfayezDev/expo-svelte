@@ -261,6 +261,13 @@ internal object BoxStyle {
     writeColors(view, st.boxRtl, st.boxColors)
   }
 
+  /** Restores per-side border colors on a view React Native's drawables draw. */
+  fun setBorderColors(view: View, st: NodeState, baseColor: Int, resolved: IntArray) {
+    st.borderColor = baseColor
+    resolved.copyInto(st.boxColors)
+    writeColors(view, st.boxRtl, st.boxColors)
+  }
+
   /** Direct border width update (px, left/top/right/bottom) on a view React Native's drawables draw. */
   fun setBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
     val w = st.border

@@ -8,6 +8,7 @@ import {
   getMotionBackend,
   motionBind,
   resolveMotionTag,
+  whenMotionTagReady,
   type MotionBindingsMap,
   type MotionValue,
 } from "./direct/index.ts";
@@ -271,26 +272,71 @@ export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntr
 
 /** Attaches declarative UI-thread styles onto a mounted view handle or numeric tag. */
 export function attachUiDrive(target: UiTargetRef, spec: UiStyleSpec): UiDriveAttachment {
-  const tag = resolveMotionTag(target);
-  if (tag <= 0) return { native: false, resolvedAll: false, dispose() {} };
   const { entries } = extractUiStyle(spec);
-  return attachUiEntries(tag, entries);
+  const tag = resolveMotionTag(target);
+  if (tag > 0) return attachUiEntries(tag, entries);
+  let inner: UiDriveAttachment | null = null;
+  let disposed = false;
+  const cancelReady = whenMotionTagReady(target, (readyTag) => {
+    if (disposed || readyTag <= 0) return;
+    inner = attachUiEntries(readyTag, entries);
+  });
+  return {
+    get native() {
+      return inner?.native ?? false;
+    },
+    get resolvedAll() {
+      return inner?.resolvedAll ?? false;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelReady();
+      inner?.dispose();
+      inner = null;
+    },
+  };
 }
 
+type UiDriveNode = {
+  setProp?(key: string, value: unknown): void;
+  removeProp?(key: string): void;
+  tag?: number;
+  hostState?: { tag?: number };
+  onTagReady?: (fn: (tag: number) => void) => () => void;
+};
+
 /** Svelte action (`use:uiDrive={{ opacity: interpolate(y, [0, 100], [1, 0]) }}`) for declarative UI-thread motion. */
-export function uiDrive(node: { tag?: number; hostState?: { tag?: number } }, spec: UiStyleSpec): {
-  update(next: UiStyleSpec): void;
+export function uiDrive(node: UiDriveNode, spec: UiStyleSpec | undefined): {
+  update(next: UiStyleSpec | undefined): void;
   destroy(): void;
 } {
+  if (typeof node.setProp === "function" && typeof node.removeProp === "function") {
+    node.setProp("nativeUiDrive", spec);
+    return {
+      update(next: UiStyleSpec | undefined) {
+        node.setProp!("nativeUiDrive", next);
+      },
+      destroy() {
+        node.removeProp!("nativeUiDrive");
+      },
+    };
+  }
   let attachment: UiDriveAttachment | null = null;
-  const attach = (next: UiStyleSpec) => {
+  const attach = (next: UiStyleSpec | undefined) => {
     attachment?.dispose();
-    const tag = typeof node.tag === "number" ? node.tag : (node.hostState?.tag ?? -1);
+    attachment = null;
+    if (!next) return;
+    if (typeof node.onTagReady === "function" || typeof node.tag === "number") {
+      attachment = attachUiDrive(node as UiTargetRef, next);
+      return;
+    }
+    const tag = node.hostState?.tag ?? -1;
     attachment = attachUiDrive(tag, next);
   };
   attach(spec);
   return {
-    update(next: UiStyleSpec) {
+    update(next: UiStyleSpec | undefined) {
       attach(next);
     },
     destroy() {

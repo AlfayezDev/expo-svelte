@@ -475,16 +475,23 @@ public enum DirectStyleApplier {
     _ view: DirectNodeView,
     point: CGPoint,
     with event: UIEvent?,
+    isSelfView: ((UIView) -> Bool)? = nil,
+    boxOnlyReturnsSuperHit: Bool = false,
     superHit: () -> UIView?
   ) -> UIView? {
-    guard !view.isHidden, view.alpha >= 0.01 else { return nil }
+    guard !view.isHidden, view.alpha >= 0.01, view.isUserInteractionEnabled else { return nil }
     let pe = view.directState.effectivePointerEvents
     if pe == .none { return nil }
     if pe == .boxOnly {
+      if boxOnlyReturnsSuperHit {
+        return view.point(inside: point, with: event) ? (superHit() ?? view) : nil
+      }
       return view.point(inside: point, with: event) ? view : nil
     }
     let hit = superHit()
-    if pe == .boxNone && hit === view { return nil }
+    if pe == .boxNone, let hit, (hit === view || (isSelfView?(hit) ?? false)) {
+      return nil
+    }
     return hit
   }
 }

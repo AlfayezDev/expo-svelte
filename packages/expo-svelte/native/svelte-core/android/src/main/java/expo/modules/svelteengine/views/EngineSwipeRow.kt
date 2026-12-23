@@ -8,6 +8,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import expo.modules.svelteengine.ClaimRules
+import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.SvelteEngineNative
 import expo.modules.svelteengine.SwipeRowCoreJni
 import expo.modules.svelteengine.ViewProps
@@ -175,9 +176,16 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
   override fun onViewRemoved(child: View) {
     super.onViewRemoved(child)
     (child as? EngineNode)?.node?.let { st ->
+      val hadTx = st.swipeOverridesTransform
+      val hadAlpha = st.swipeOverridesAlpha
+      val hadVis = st.swipeOverridesVisibility
       st.swipeOverridesTransform = false
       st.swipeOverridesAlpha = false
       st.swipeOverridesVisibility = false
+      if (hadTx) Props.setTransform(child, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
+      if (hadAlpha) child.alpha = st.baseOpacity
+      if (hadVis && child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+      if (hadTx || hadAlpha) st.reanimated?.reapply(child, st)
     }
     syncRoles()
   }
@@ -221,10 +229,25 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
     if (content != null) {
       val st = (content as? EngineNode)?.node
       val active = offsetPx != 0f
-      if (st != null) st.swipeOverridesTransform = active
-      if (content.translationX != offsetPx) {
-        content.translationX = offsetPx
-        if (st != null) st.transformed = active || st.baseTx != 0f || st.baseTy != 0f || st.baseSx != 1f || st.baseSy != 1f || st.baseRot != 0f || st.drivenY != 0f
+      if (active) {
+        if (st != null) st.swipeOverridesTransform = true
+        if (content.translationX != offsetPx) {
+          content.translationX = offsetPx
+          if (st != null) st.transformed = true
+        }
+      } else if (st != null) {
+        val wasOverriding = st.swipeOverridesTransform
+        st.swipeOverridesTransform = false
+        if (wasOverriding || content.translationX != st.baseTx) {
+          Props.setTransform(content, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
+          st.reanimated?.let { rs ->
+            if (rs.mask and DirectReanimatedState.MASK_TRANSFORM != 0) {
+              rs.applyMask(content, st, DirectReanimatedState.MASK_TRANSFORM)
+            }
+          }
+        }
+      } else if (content.translationX != 0f) {
+        content.translationX = 0f
       }
     }
 

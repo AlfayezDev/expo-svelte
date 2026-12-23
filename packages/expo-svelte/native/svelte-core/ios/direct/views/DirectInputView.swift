@@ -199,7 +199,11 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   }
 
   public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+    DirectStyleApplier.hitTestNonContainer(
+      self, point: point, with: event,
+      isSelfView: { _ in true },
+      boxOnlyReturnsSuperHit: true
+    ) {
       super.hitTest(point, with: event)
     }
   }

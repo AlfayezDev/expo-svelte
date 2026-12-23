@@ -174,7 +174,13 @@ public final class DirectBlurView: UIView, DirectNodeView {
   }
 
   public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+    DirectStyleApplier.hitTestNonContainer(
+      self, point: point, with: event,
+      isSelfView: { [weak self] h in
+        guard let self else { return false }
+        return h === self.effectView || h === self.effectView.contentView
+      }
+    ) {
       super.hitTest(point, with: event)
     }
   }

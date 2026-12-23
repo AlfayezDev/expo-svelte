@@ -20,7 +20,7 @@ import * as readline from 'node:readline';
 
 import { NativeNode } from '../../../src/renderer.ts';
 import { CommandWriter } from '../../../src/direct/command-wire.ts';
-import { encodeStyleDiff } from '../../../src/direct/style-atoms.ts';
+import { encodeStyleDiff, styleUsesCurrentColor } from '../../../src/direct/style-atoms.ts';
 import type { DirectCoreTransport } from '../../../src/direct/host-context.ts';
 import {
 	DirectHost,
@@ -1798,5 +1798,60 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(rtlOps).toContain(CmdOp.SetTextFragments);
 
 		host.stopSurface(71);
+	});
+
+	test('Pre-merge hardening: cancel()->set() ignores stale cancel finish, currentColor atom override, rubber clamp parity', () => {
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: CoreStatus.Ok, opCount: 0 }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: () => true,
+				gestureBatch: () => true,
+			};
+
+			// 1. mv.cancel(); mv.set(42) must NOT be clobbered by stale cancelledSeq finish!
+			const mv = createMotionValue(0);
+			mv.timing(100, { duration: 300 });
+			mv.cancel();
+			mv.set(42);
+			dispatchMotionFinishEvent(mv.id, 1, false, 17.5);
+			expect(mv.value).toBe(42);
+			mv.dispose();
+
+			// 2. currentColor atom override emits resolved non-black color on first commit & matches lowercase currentcolor.
+			expect(styleUsesCurrentColor({ borderColor: 'currentcolor' })).toBe(true);
+			const pool = new DirectStyleAtomPool();
+			const atom = pool.bake({ borderColor: 'currentColor', borderWidth: 1 });
+			const cw = new CommandWriter(64);
+			encodeStyleDiff(cw, 300, null, { borderColor: 'currentColor', borderWidth: 1 }, null, atom.atomId, pool, 0xff112233 | 0, false);
+			const ops = Array.from(cw.snapshot().cmds.subarray(0, cw.snapshot().cmdCount));
+			let sawResolvedColor = false;
+			for (let i = 0; i + 4 < ops.length; i++) {
+				if (ops[i] === CmdOp.SetProp && ops[i + 1] === 300 && ops[i + 2] === StylePropId.BorderColorEdge && ops[i + 4] === (0xff112233 | 0)) {
+					sawResolvedColor = true;
+				}
+			}
+			expect(sawResolvedColor).toBe(true);
+
+			// 3. Gesture rubber-band JS mirror clamps rubberFactor=0 to 0.05 matching C++ GestureArenaCore.
+			const rv = createMotionValue(0);
+			const pan = attachPanGesture(710, {
+				driveY: { value: rv, mode: 'rubber', scale: 1, min: 0, max: 500, rubberLinearEnd: 20, rubberFactor: 0 },
+			});
+			dispatchNativeGestureEvent({ target: 710, gestureId: pan.gestureId, phase: 1, state: 0, translationX: 0, translationY: 0 });
+			dispatchNativeGestureEvent({ target: 710, gestureId: pan.gestureId, phase: 3, state: 0, translationX: 0, translationY: 120 });
+			expect(Math.abs(rv.value - (20 * 0.72 + 100 * 0.05))).toBeLessThan(1e-4);
+			pan.dispose();
+			rv.dispose();
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
 	});
 });

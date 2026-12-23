@@ -643,8 +643,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     }
     if (name === "focus" || name === "blur") {
       const nextFocused = name === "focus";
-      const slot = isDirectTag(tag) ? slotOf(tag) : host.slotOfNode(node);
-      const st = slot >= 0 ? (nextFocused ? ensureRuntimeSlot(slot, tag, node) : getRuntimeSlot(slot)) : undefined;
+      const primaryTag = host.tagOf(node) ?? tag;
+      const slot = host.slotOfNode(node);
+      const st = slot >= 0 ? (nextFocused ? ensureRuntimeSlot(slot, primaryTag, node) : getRuntimeSlot(slot)) : undefined;
       const prevFocused = st?.focused === true;
       if (st) st.focused = nextFocused;
       if (prevFocused !== nextFocused) {

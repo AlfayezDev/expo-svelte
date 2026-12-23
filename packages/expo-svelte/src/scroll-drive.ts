@@ -164,13 +164,24 @@ export function scrollThreshold(
   return { kind: "threshold", threshold, onChange, ...options };
 }
 
+function canResolveOrDeferTag(ref: ScrollTargetRef): boolean {
+  if (resolveMotionTag(ref) > 0) return true;
+  if (!ref || typeof ref !== "object") return false;
+  const obj = ref as { onTagReady?: unknown; getScrollHandle?: () => { onTagReady?: unknown } | null | undefined };
+  if (typeof obj.onTagReady === "function") return true;
+  if (typeof obj.getScrollHandle === "function") {
+    return typeof obj.getScrollHandle()?.onTagReady === "function";
+  }
+  return false;
+}
+
 /**
  * Attaches one or more declarative UI-thread scroll bindings to `scrollRef` via `MotionGraphCore`.
  * Works identically on both Android and iOS with zero JS scroll wakeups.
+ * Safe to call during mount before native views finish committing (`onTagReady` defers cleanly).
  */
 export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly ScrollDriveBinding[]): ScrollDriveHandle {
-  const scrollTag = resolveMotionTag(scrollRef);
-  if (scrollTag <= 0 || getMotionBackend() === null || bindings.length === 0) {
+  if (!canResolveOrDeferTag(scrollRef) || getMotionBackend() === null || bindings.length === 0) {
     return { native: false, dispose() {} };
   }
 
@@ -185,7 +196,7 @@ export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly S
       if (!sourceX) {
         const mv = createMotionValue(0);
         ownedNodes.push(mv);
-        scrollCancels.push(motionBindScroll(scrollTag, mv, { axis: "x" }));
+        scrollCancels.push(motionBindScroll(scrollRef, mv, { axis: "x" }));
         sourceX = mv;
       }
       return sourceX;
@@ -193,7 +204,7 @@ export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly S
     if (!sourceY) {
       const mv = createMotionValue(0);
       ownedNodes.push(mv);
-      scrollCancels.push(motionBindScroll(scrollTag, mv, { axis: "y" }));
+      scrollCancels.push(motionBindScroll(scrollRef, mv, { axis: "y" }));
       sourceY = mv;
     }
     return sourceY;
@@ -211,12 +222,11 @@ export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly S
       }
       continue;
     }
-    const targetTag = resolveMotionTag(b.target);
-    if (targetTag <= 0) continue;
+    if (!canResolveOrDeferTag(b.target)) continue;
     const src = axisSource(b.axis);
 
     if (b.kind === "interpolate") {
-      const handle = motionBind(targetTag, {
+      const handle = motionBind(b.target, {
         [b.property]: {
           source: src,
           input: b.inputRange,
@@ -226,36 +236,28 @@ export function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly S
           extrapolateRight: b.extrapolateRight,
         },
       });
-      if (handle.native) {
-        bindHandles.push(handle);
-        attachedCount++;
-      }
+      bindHandles.push(handle);
+      attachedCount++;
     } else if (b.kind === "color") {
-      const handle = motionBind(targetTag, {
+      const handle = motionBind(b.target, {
         [b.property]: { source: src, input: b.inputRange, colors: b.outputRange },
       });
-      if (handle.native) {
-        bindHandles.push(handle);
-        attachedCount++;
-      }
+      bindHandles.push(handle);
+      attachedCount++;
     } else if (b.kind === "sticky") {
       const sticky = motionScrollSticky(src, b.start, b.end);
       ownedNodes.push(sticky);
       const prop = b.axis === "x" ? "translateX" : "translateY";
-      const handle = motionBind(targetTag, { [prop]: sticky });
-      if (handle.native) {
-        bindHandles.push(handle);
-        attachedCount++;
-      }
+      const handle = motionBind(b.target, { [prop]: sticky });
+      bindHandles.push(handle);
+      attachedCount++;
     } else if (b.kind === "hide") {
       const hidden = motionScrollHide(src, b.height, b.threshold ?? 8, b.hideUp !== false);
       ownedNodes.push(hidden);
       const prop = b.axis === "x" ? "translateX" : "translateY";
-      const handle = motionBind(targetTag, { [prop]: hidden });
-      if (handle.native) {
-        bindHandles.push(handle);
-        attachedCount++;
-      }
+      const handle = motionBind(b.target, { [prop]: hidden });
+      bindHandles.push(handle);
+      attachedCount++;
     }
   }
 

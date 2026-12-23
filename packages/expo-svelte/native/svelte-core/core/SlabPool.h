@@ -27,10 +27,10 @@ concept HasResetForReuse = requires(T &v) {
   v.resetForReuse();
 };
 
-template <typename T, uint16_t kMaxCap = 65534u>
+template <typename T, uint16_t kMaxCap = 65535u>
 class SlabPool {
  public:
-  static_assert(kMaxCap < kNoSlab, "SlabPool kMaxCap must be strictly less than kNoSlab (0xFFFF)");
+  static_assert(kMaxCap <= kNoSlab, "SlabPool kMaxCap must fit indices < kNoSlab (0xFFFF)");
 
   uint16_t alloc() {
     if (!freeList_.empty()) {
@@ -72,11 +72,13 @@ class SlabPool {
 
   T &at(uint16_t idx) noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
+    if (idx == kNoSlab || idx >= items_.size()) return overflowFallback_;
     return items_[idx];
   }
 
   const T &at(uint16_t idx) const noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
+    if (idx == kNoSlab || idx >= items_.size()) return overflowFallback_;
     return items_[idx];
   }
 
@@ -103,6 +105,11 @@ class SlabPool {
       freeList_.push_back(idx);
     }
     liveCount_ = 0u;
+    if constexpr (HasResetForReuse<T>) {
+      overflowFallback_.resetForReuse();
+    } else {
+      overflowFallback_ = T{};
+    }
   }
 
   void assertInvariants() const {
@@ -122,6 +129,7 @@ class SlabPool {
   std::vector<uint16_t> freeList_;
   std::vector<uint8_t> alive_;
   uint32_t liveCount_ = 0u;
+  T overflowFallback_{};
 };
 
 struct StringSlice {

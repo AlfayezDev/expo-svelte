@@ -261,6 +261,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.committedParent = kNoSlot;
   a.committedChildren.clear();
   a.committedLayout = CommittedLayout{};
+  a.modalLayoutDirty = false;
   a.lastPreparedHandle = -1;
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
@@ -481,7 +482,7 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
       }
     }
     if (rtlChanged && dstMutant_ != 4 && ygNodes_[slot] != nullptr) {
-      syncYogaBordersForRtl(slot, rtl);
+      syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       if (YGNodeHasMeasureFunc(ygNodes_[slot])) YGNodeMarkDirty(ygNodes_[slot]);
     }
   }

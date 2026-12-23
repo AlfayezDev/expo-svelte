@@ -365,6 +365,7 @@ private fun source(path: String) {
   expect("the queue is the one caller of the batch's apply", Regex("""\bapply\(it\.surfaceId""").findAll(text).count(), 1)
   expect("MountingManager queues Command in TransactionOrder", text.contains("Transaction.Command") && text.contains("fun submitCommand("), true)
   expect("MountingManager routes surfaceConfig via dispatchSurfaceConfig with zero JSON formatting", !text.contains("\\\"widthDp\\\"") && text.contains("dispatchSurfaceConfig(") && text.contains("fun onDirectWake()"), true)
+  expect("MountingManager flushes detached Direct slots before pool.sweep resets NodeState.exitingSlot", Regex("""flushDetachedDirectSlots\(\)\s*\n\s*(?:val stillHeld = )?pool\.sweep\(\)""").findAll(text).count() == 2 && !Regex("""pool\.sweep\(\)\s*\n\s*flushDetachedDirectSlots\(\)""").containsMatchIn(text), true)
   val dir = File(path).parent
   val mod = File("$dir/SvelteEngineModule.kt").readText()
   expect("SvelteEngineModule routes dispatchCommand through TransactionOrder", mod.contains("manager.submitCommand(tag, name, args)"), true)

@@ -2885,7 +2885,80 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(iosCore.yogaAllocatedCount() == 0);
   }
 
-  std::printf("PASS  direct:sibling-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize)\n");
+  // 3. Dynamic kStyleDirection flip re-emits descendant text paraRtl + logical borders; applyAnimatedLayout rejects 33rd override; TextMeasureCache keys baseWritingDirection.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(3, 390.f, 844.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(3, kView);
+    auto box = core.createNode(3, kView);
+    auto txt = core.createNode(3, kText);
+    assert(core.setSurfaceRoot(3, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &box.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.setChildren(box.handle.tag, &txt.handle.tag, 1) == CoreStatus::Ok);
+    const std::string strs[1] = {"Hi"};
+    const int32_t initCmds[] = {
+        kCmdSetProp, box.handle.tag, kStyleBorderWidth, 4, fbits(4.f),
+        kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 1, 1, 0, 0, fbits(std::numeric_limits<float>::quiet_NaN()), 0, -1, 1,
+        0, fbits(16.f), static_cast<int32_t>(0xFF000000u), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+    };
+    assert(core.execCommands(initCmds, static_cast<uint32_t>(sizeof(initCmds) / sizeof(int32_t)), strs, 1) == CoreStatus::Ok);
+    OutBatch b1;
+    assert(core.commit(3, 1, b1) == CoreStatus::Ok);
+
+    // Flip box direction to RTL (2) -> descendant txt must re-emit paraRtl=1 and box borderStart must move to right edge!
+    const int32_t flipCmd[] = {kCmdSetProp, box.handle.tag, kStyleDirection, 2};
+    assert(core.execCommands(flipCmd, 4, nullptr, 0) == CoreStatus::Ok);
+    OutBatch b2;
+    assert(core.commit(3, 2, b2) == CoreStatus::Ok);
+    bool sawParaRtl1 = false;
+    bool sawBorderRight8 = false;
+    for (size_t i = 0; i + 7 < b2.ops.size(); ++i) {
+      if (b2.ops[i] == kRecParagraphExtra && b2.ops[i + 7] == 1) sawParaRtl1 = true;
+    }
+    for (size_t i = 0; i + 4 < b2.ops.size(); ++i) {
+      if (b2.ops[i] == kRecBorderWidth) {
+        float wL = 0.f, wR = 0.f;
+        std::memcpy(&wL, &b2.ops[i + 1], sizeof(float));
+        std::memcpy(&wR, &b2.ops[i + 3], sizeof(float));
+        if (std::fabs(wL) < 0.01f && std::fabs(wR - 8.f) < 0.05f) sawBorderRight8 = true;
+      }
+    }
+    assert(sawParaRtl1);
+    assert(sawBorderRight8);
+
+    // applyAnimatedLayout cap: 33 distinct (propId, edge) overrides returns CapacityExceeded without mutating Yoga.
+    std::vector<AnimatedLayoutOp> ops33;
+    const int32_t edgeProps[4] = {kStyleMargin, kStylePadding, kStylePosition, kStyleBorderWidth};
+    for (int p = 0; p < 4; ++p) {
+      for (int e = 0; e < 8; ++e) ops33.push_back({edgeProps[p], e, kUnitPoint, 2.f});
+    }
+    ops33.push_back({kStyleWidth, 8, kUnitPoint, 123.f});
+    std::vector<int32_t> lo;
+    assert(core.applyAnimatedLayout(box.handle.tag, ops33.data(), static_cast<uint32_t>(ops33.size()), lo) == CoreStatus::CapacityExceeded);
+    assert(core.clearAnimatedLayout(box.handle.tag, lo) == CoreStatus::Ok);
+
+    // TextMeasureCache distinguishes baseWritingDirection (-1 auto vs 0 explicit LTR) under effectiveRtl=false.
+    TextMeasureCache<int32_t> cache;
+    ParagraphSpec pAuto{};
+    pAuto.baseWritingDirection = -1;
+    TextFragmentSpec frag{};
+    frag.text = "مرحبا";
+    const TextMeasureKey kAuto = makeSingleTextMeasureKey(
+        pAuto, frag, 16.f, 0.f, 0.f, 200.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 2.f, 1.f, false, 0, false);
+    ParagraphSpec pLtr = pAuto;
+    pLtr.baseWritingDirection = 0;
+    const TextMeasureKey kLtr = makeSingleTextMeasureKey(
+        pLtr, frag, 16.f, 0.f, 0.f, 200.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 2.f, 1.f, false, 0, false);
+    cache.insert(kAuto, 55.f, 20.f, 1);
+    float cw = 0.f, ch = 0.f;
+    assert(cache.lookup(kAuto, cw, ch));
+    assert(!cache.lookup(kLtr, cw, ch));
+
+    assert(core.destroySurface(3) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0);
+  }
+
+  std::printf("PASS  direct:sibling-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize, dir-flip, anim-cap, BiDi cache)\n");
 }
 
 }  // namespace

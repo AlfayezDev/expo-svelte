@@ -88,5 +88,6 @@ export declare function scrollThreshold(threshold: number, onChange: (above: boo
 /**
  * Attaches one or more declarative UI-thread scroll bindings to `scrollRef` via `MotionGraphCore`.
  * Works identically on both Android and iOS with zero JS scroll wakeups.
+ * Safe to call during mount before native views finish committing (`onTagReady` defers cleanly).
  */
 export declare function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly ScrollDriveBinding[]): ScrollDriveHandle;

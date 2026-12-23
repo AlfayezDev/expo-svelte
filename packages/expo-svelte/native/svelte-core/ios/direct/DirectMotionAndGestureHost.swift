@@ -513,6 +513,8 @@ public final class DirectGestureHost {
     activePinches.removeAll { $0.spec.tag == tag }
   }
 
+  public var onGestureActivated: (() -> Void)?
+
   public var hasActivePan: Bool {
     activePans.contains { $0.active && !$0.failed } ||
     activeLongPresses.contains { $0.active && !$0.failed } ||
@@ -561,6 +563,7 @@ public final class DirectGestureHost {
     let lp = activeLongPresses[idx]
     for i in activePans.indices { activePans[i].failed = true }
     for i in activeTaps.indices { activeTaps[i].failed = true }
+    onGestureActivated?()
     longPressHaptic.impactOccurred()
     emitGesture(
       spec: lp.spec, phase: 1, stateFlags: 0,

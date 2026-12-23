@@ -151,12 +151,14 @@ function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
     val = m.startVal + scaled;
   } else if (m.drive.mode === "rubber") {
     // Exact mirror of C++ `GestureArenaCore.h::mapPanDrive` (`kDriveRubber`).
+    const lin = m.rubberLinearEnd > 1 ? m.rubberLinearEnd : 1;
+    const fac = m.rubberFactor < 0.05 ? 0.05 : m.rubberFactor > 1 ? 1 : m.rubberFactor;
     if (scaled <= 0) {
       val = m.startVal;
-    } else if (scaled <= m.rubberLinearEnd) {
+    } else if (scaled <= lin) {
       val = m.startVal + scaled * 0.72;
     } else {
-      val = m.startVal + m.rubberLinearEnd * 0.72 + (scaled - m.rubberLinearEnd) * m.rubberFactor;
+      val = m.startVal + lin * 0.72 + (scaled - lin) * fac;
     }
   } else {
     val = scaled;

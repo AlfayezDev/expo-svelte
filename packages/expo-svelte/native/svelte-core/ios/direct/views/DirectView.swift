@@ -172,6 +172,15 @@ public final class DirectRootView: UIView {
     !activeTouches.isEmpty
   }
 
+  public func cancelActiveObservedTouches() {
+    for key in Array(activeTouches.keys) {
+      guard var entry = activeTouches[key], !entry.cancelledByScroll else { continue }
+      entry.cancelledByScroll = true
+      activeTouches[key] = entry
+      emitTouchEvent(kind: 3, changed: entry.touch, in: self)
+    }
+  }
+
   fileprivate func handleObservedTouchesBegan(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
       let key = ObjectIdentifier(t)

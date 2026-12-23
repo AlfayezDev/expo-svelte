@@ -9,6 +9,7 @@ import UIKit
 /// wakeups through ExpoModulesCore's reload-safe `sendEvent("directWake", [:])`.
 public final class SvelteDirectModule: Module {
   private var installed = false
+  private var destroyed = false
   private var contentSizeObserver: NSObjectProtocol?
 
   /// Returns `true` when the Direct Svelte Engine is enabled on iOS (default `true`; opt-out via
@@ -34,6 +35,7 @@ public final class SvelteDirectModule: Module {
 
     OnCreate { [weak self] in
       DispatchQueue.main.async { [weak self] in
+        guard let self, !self.destroyed else { return }
         if SvelteDirectSinkRegistry.shared.current() == nil {
           SvelteDirectSinkRegistry.shared.register(DirectMountingManager.shared)
         }
@@ -48,7 +50,7 @@ public final class SvelteDirectModule: Module {
             object: DirectMountingManager.shared.rootView.superview
           )
         }
-        self?.observeContentSizeCategory()
+        self.observeContentSizeCategory()
       }
     }
 
@@ -57,9 +59,18 @@ public final class SvelteDirectModule: Module {
       self.installed = false
       SvelteDirectBridge.invalidate()
       SvelteDirectSinkRegistry.shared.current()?.invalidate()
-      if let token = self.contentSizeObserver {
-        NotificationCenter.default.removeObserver(token)
-        self.contentSizeObserver = nil
+      let teardownObserver = { [weak self] in
+        guard let self else { return }
+        self.destroyed = true
+        if let token = self.contentSizeObserver {
+          NotificationCenter.default.removeObserver(token)
+          self.contentSizeObserver = nil
+        }
+      }
+      if Thread.isMainThread {
+        teardownObserver()
+      } else {
+        DispatchQueue.main.async(execute: teardownObserver)
       }
     }
 
@@ -135,7 +146,12 @@ public final class SvelteDirectModule: Module {
     }
 
     Function("stats") { () -> [String: Int] in
-      DirectMountingManager.shared.stats()
+      if Thread.isMainThread {
+        return DirectMountingManager.shared.stats()
+      }
+      return DispatchQueue.main.sync {
+        DirectMountingManager.shared.stats()
+      }
     }
 
     AsyncFunction("prefetchImage") { (uri: String, headers: [String: String]?, cacheKey: String?, cachePolicy: String?, promise: Promise) in

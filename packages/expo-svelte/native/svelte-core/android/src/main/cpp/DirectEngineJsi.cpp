@@ -165,6 +165,9 @@ class AndroidHostMeasurer final : public HostMeasurer {
 
         auto jText = jni::make_jstring(f.text);
         auto jFam = f.fontFamily.empty() ? jni::local_ref<jni::JString>{} : jni::make_jstring(f.fontFamily);
+        const float minFontPx = std::isnan(spec.minimumFontSizePx)
+            ? spec.minimumFontSizePx
+            : (spec.minimumFontSizePx * safeDensity);
         const jlong packed = fnSingle(
             cls,
             jText,
@@ -184,7 +187,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
             spec.includeFontPadding ? JNI_TRUE : JNI_FALSE,
             spec.hyphenation,
             spec.adjustsFontSizeToFit ? JNI_TRUE : JNI_FALSE,
-            spec.minimumFontSizePx,
+            minFontPx,
             spec.textAlignVertical,
             effectiveRtl ? JNI_TRUE : JNI_FALSE,
             widthPx,
@@ -275,6 +278,9 @@ class AndroidHostMeasurer final : public HostMeasurer {
       auto jTransforms = jni::JArrayInt::newArray(n);
       jTransforms->setRegion(0, n, transforms.data());
 
+      const float minFontPx = std::isnan(spec.minimumFontSizePx)
+          ? spec.minimumFontSizePx
+          : (spec.minimumFontSizePx * safeDensity);
       auto resArr = fn(
           cls,
           jTexts,
@@ -294,7 +300,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
           spec.includeFontPadding ? JNI_TRUE : JNI_FALSE,
           spec.hyphenation,
           spec.adjustsFontSizeToFit ? JNI_TRUE : JNI_FALSE,
-          spec.minimumFontSizePx,
+          minFontPx,
           spec.textAlignVertical,
           effectiveRtl ? JNI_TRUE : JNI_FALSE,
           widthPx,

@@ -540,6 +540,9 @@ class GraphState {
   int32_t dirtyTagCount = 0;
   int32_t restoredTagCount = 0;
   int32_t keyboardLinkCount = 0;
+  int32_t pendingRemovedScrollCount = 0;
+  int32_t pendingRemovedScrollValues[kMaxScrollLinks]{};
+  bool pendingKeyboardLinksChanged = false;
   uint32_t dstMutant = 0;
 
   void setDstMutant(uint32_t mutantId) noexcept { dstMutant = mutantId; }
@@ -560,10 +563,11 @@ class GraphState {
     return true;
   }
 
-  bool setValue(int32_t id, float value) noexcept {
+  bool setValue(int32_t id, float value, bool allowCreate = true) noexcept {
     if (!validId(id)) return false;
     Node &n = nodes[id];
     if (n.kind == kKindFree) {
+      if (!allowCreate) return false;
       n.kind = kKindValue;
     } else if (n.kind != kKindValue) {
       return false;
@@ -575,6 +579,10 @@ class GraphState {
       n.dirty = true;
     }
     return true;
+  }
+
+  bool setValueIfLive(int32_t id, float value) noexcept {
+    return setValue(id, value, false);
   }
 
   bool startTiming(
@@ -776,7 +784,16 @@ class GraphState {
     Node &n = nodes[id];
     if (n.animKind != kAnimNone && activeAnimCount > 0) --activeAnimCount;
     n.reset();
-    scrollBound[id] = false;
+    if (scrollBound[id]) {
+      scrollBound[id] = false;
+      bool seen = false;
+      for (int32_t i = 0; i < pendingRemovedScrollCount; ++i) {
+        if (pendingRemovedScrollValues[i] == id) { seen = true; break; }
+      }
+      if (!seen && pendingRemovedScrollCount < kMaxScrollLinks) {
+        pendingRemovedScrollValues[pendingRemovedScrollCount++] = id;
+      }
+    }
     for (int32_t i = 0; i < bindingCount; ++i) {
       if (bindings[i].active && bindings[i].valueId == id) bindings[i].active = false;
     }
@@ -796,7 +813,10 @@ class GraphState {
         keyboardLinks[kw++] = keyboardLinks[i];
       }
     }
-    keyboardLinkCount = kw;
+    if (kw != keyboardLinkCount) {
+      keyboardLinkCount = kw;
+      pendingKeyboardLinksChanged = true;
+    }
   }
 
   int32_t unbindPropReturningTag(int32_t bindingId) noexcept {
@@ -1036,8 +1056,8 @@ class GraphState {
     trackColorUsed = cCur;
 
     if (delayMs <= 0.f && durationMs <= 0.f) {
+      t.finished = true;
       if (fillHasForwards(fill)) {
-        t.finished = true;
         t.dirty = true;
       } else {
         removeTrackAt(trackCount - 1);
@@ -1167,6 +1187,16 @@ class GraphState {
       float lastKbHeightDp = 0.f,
       float lastKbProgress = 0.f) noexcept {
     BatchEffects fx{};
+    if (pendingRemovedScrollCount > 0) {
+      for (int32_t i = 0; i < pendingRemovedScrollCount && fx.removedScrollValueCount < kMaxScrollLinks; ++i) {
+        fx.removedScrollValues[fx.removedScrollValueCount++] = pendingRemovedScrollValues[i];
+      }
+      pendingRemovedScrollCount = 0;
+    }
+    if (pendingKeyboardLinksChanged) {
+      fx.keyboardLinksChanged = true;
+      pendingKeyboardLinksChanged = false;
+    }
     if (!ints || iLen == 0u) return fx;
     uint32_t ii = 0u;
     uint32_t fi = 0u;
@@ -1243,10 +1273,16 @@ class GraphState {
         case kCmdReleaseNode: {
           if (ii + 1u > iLen) return fx;
           const int32_t id = ints[ii++];
-          const bool wasScrollBound = validId(id) && scrollBound[id];
           releaseNode(id);
-          if (wasScrollBound && fx.removedScrollValueCount < kMaxScrollLinks) {
-            fx.removedScrollValues[fx.removedScrollValueCount++] = id;
+          if (pendingRemovedScrollCount > 0) {
+            for (int32_t r = 0; r < pendingRemovedScrollCount && fx.removedScrollValueCount < kMaxScrollLinks; ++r) {
+              fx.removedScrollValues[fx.removedScrollValueCount++] = pendingRemovedScrollValues[r];
+            }
+            pendingRemovedScrollCount = 0;
+          }
+          if (pendingKeyboardLinksChanged) {
+            fx.keyboardLinksChanged = true;
+            pendingKeyboardLinksChanged = false;
           }
           break;
         }
@@ -1598,7 +1634,7 @@ class GraphState {
           default: break;
         }
         const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
-        if (safe != n.value || n.dirty) {
+        if (safe != n.value) {
           n.value = safe;
           n.dirty = true;
           changed = true;
@@ -1660,6 +1696,8 @@ class GraphState {
     dirtyTagCount = 0;
     restoredTagCount = 0;
     keyboardLinkCount = 0;
+    pendingRemovedScrollCount = 0;
+    pendingKeyboardLinksChanged = false;
   }
 
   uint64_t stateDigest64() const noexcept {

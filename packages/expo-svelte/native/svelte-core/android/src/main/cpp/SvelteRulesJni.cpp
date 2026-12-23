@@ -191,7 +191,7 @@ void motionEvaluateGraph(jni::alias_ref<jclass>, jlong handle) {
 
 jboolean motionSetValue(jni::alias_ref<jclass>, jlong handle, jint id, jfloat value) {
   auto *h = fromMotionHandle(handle);
-  return (h && h->graph.setValue(id, value)) ? JNI_TRUE : JNI_FALSE;
+  return (h && h->graph.setValueIfLive(id, value)) ? JNI_TRUE : JNI_FALSE;
 }
 
 jfloat motionReadValue(jni::alias_ref<jclass>, jlong handle, jint id) {
@@ -206,8 +206,8 @@ jboolean motionOnKeyboardFrame(jni::alias_ref<jclass>, jlong handle, jfloat heig
   bool dirty = false;
   for (int32_t i = 0; i < h->graph.keyboardLinkCount; ++i) {
     const auto &lnk = h->graph.keyboardLinks[i];
-    if (lnk.heightId > 0 && h->graph.setValue(lnk.heightId, heightDp)) dirty = true;
-    if (lnk.progressId > 0 && h->graph.setValue(lnk.progressId, progress)) dirty = true;
+    if (lnk.heightId > 0 && h->graph.setValueIfLive(lnk.heightId, heightDp)) dirty = true;
+    if (lnk.progressId > 0 && h->graph.setValueIfLive(lnk.progressId, progress)) dirty = true;
   }
   if (dirty) h->graph.evaluateGraph();
   return dirty ? JNI_TRUE : JNI_FALSE;

@@ -712,7 +712,39 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert((bits & kGesturePanBitArmChanged) != 0 && pdInts[2] == 1 && pdInts[3] == 22);
   }
 
-  std::printf("PASS  rules:sibling-invariants (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm)\n");
+  // 6. Immediate zero-duration fill-none keyframe track alongside a running track must not steal activeTrackCount.
+  {
+    GraphState g;
+    const float ops[2] = {0.f, 1.f};
+    assert(g.startKeyframeTrack(701, 10, 0.f, 200.f, kFillNone, kEaseLinear, kTrackOpacity, 2, ops, nullptr, nullptr, nullptr, nullptr));
+    assert(g.activeTrackCount == 1 && g.hasActiveWork());
+    assert(g.startKeyframeTrack(702, 11, 0.f, 0.f, kFillNone, kEaseLinear, kTrackOpacity, 2, ops, nullptr, nullptr, nullptr, nullptr));
+    assert(g.activeTrackCount == 1 && g.hasActiveWork());
+  }
+
+  // 7. releaseNode reports keyboardLinksChanged; releaseOwnedByTag reports removedScrollValues and blocks setValueIfLive resurrection.
+  {
+    GraphState g;
+    const int32_t setup[] = {
+        kCmdCreateValue, 12,
+        kCmdSetNodeOwner, 12, 9001,
+        kCmdBindScroll, 800, 12, 0, 0,
+        kCmdCreateValue, 13,
+        kCmdBindKeyboard, 13, 0,
+    };
+    const float setupF[] = {0.f, 0.f, 0.f};
+    const BatchEffects fx0 = g.applyBatch(setup, 15, setupF, 3);
+    assert(fx0.addedScrollCount == 1 && fx0.keyboardLinksChanged);
+    assert(g.releaseOwnedByTag(9001) >= 1);
+    assert(!g.setValueIfLive(12, 42.f));
+    assert(g.nodes[12].kind == kKindFree);
+    const int32_t relKb[] = {kCmdReleaseNode, 13};
+    const BatchEffects fx1 = g.applyBatch(relKb, 2, nullptr, 0);
+    assert(fx1.keyboardLinksChanged);
+    assert(fx1.removedScrollValueCount == 1 && fx1.removedScrollValues[0] == 12);
+  }
+
+  std::printf("PASS  rules:sibling-invariants (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm, zero-dur track count, owner scroll/kb cleanup)\n");
 }
 
 }  // namespace

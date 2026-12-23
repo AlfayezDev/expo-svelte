@@ -144,7 +144,13 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kStyleDirection: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDirection(yg, directionFromCode(v));
+      if (yg) {
+        const YGDirection nextDir = directionFromCode(v);
+        if (YGNodeStyleGetDirection(yg) != nextDir) {
+          YGNodeStyleSetDirection(yg, nextDir);
+          markSubtreeDirectionDirty(slot, rtl);
+        }
+      }
       return CoreStatus::Ok;
     }
     case kStyleFlex: {
@@ -221,7 +227,7 @@ CoreStatus DirectEngineCore::applySingleProp(
         case 5: e.borderEnd = val; break;
         default: e.borderAll = val; break;
       }
-      syncYogaBordersForRtl(slot, rtl);
+      syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -1144,7 +1150,10 @@ CoreStatus DirectEngineCore::unsetSingleProp(
       return CoreStatus::Ok;
     }
     case kStyleDirection:
-      if (yg) YGNodeStyleSetDirection(yg, YGDirectionInherit);
+      if (yg && YGNodeStyleGetDirection(yg) != YGDirectionInherit) {
+        YGNodeStyleSetDirection(yg, YGDirectionInherit);
+        markSubtreeDirectionDirty(slot, rtl);
+      }
       return CoreStatus::Ok;
     case kStyleMargin: {
       int32_t edge = 8;
@@ -1179,7 +1188,7 @@ CoreStatus DirectEngineCore::unsetSingleProp(
           default: e.borderAll.reset(); break;
         }
       }
-      syncYogaBordersForRtl(slot, rtl);
+      syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -1829,6 +1838,7 @@ void DirectEngineCore::encodePropsForSlot(
     else emitted &= ~kEmitOpacity;
   }
 
+  const bool nodeRtl = resolveNodeRtl(slot, rtl);
   const bool hasRad = p.radiusAll != 0.f || (e && (e->radiusTL.has_value() || e->radiusTR.has_value() ||
       e->radiusBR.has_value() || e->radiusBL.has_value() || e->radiusTS.has_value() ||
       e->radiusTE.has_value() || e->radiusBS.has_value() || e->radiusBE.has_value()));
@@ -1837,7 +1847,7 @@ void DirectEngineCore::encodePropsForSlot(
     const float wDp = yg ? sanitizeFloat(YGNodeLayoutGetWidth(yg)) : 0.f;
     const float hDp = yg ? sanitizeFloat(YGNodeLayoutGetHeight(yg)) : 0.f;
     float radii[4] = {};
-    resolveBorderRadii(p, e, rtl, wDp, hDp, radii);
+    resolveBorderRadii(p, e, nodeRtl, wDp, hDp, radii);
     r.begin(kRecBorderRadius);
     for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(radii[i] * scale));
     if (hasRad) emitted |= kEmitRadius;
@@ -1848,7 +1858,7 @@ void DirectEngineCore::encodePropsForSlot(
       e->borderR.has_value() || e->borderB.has_value() || e->borderStart.has_value() || e->borderEnd.has_value());
   if (hasBW || (emitted & kEmitBorderW)) {
     float widths[4] = {};
-    resolveBorderWidths(e, rtl, widths);
+    resolveBorderWidths(e, nodeRtl, widths);
     r.begin(kRecBorderWidth);
     for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(widths[i] * scale));
     if (hasBW) emitted |= kEmitBorderW;
@@ -1859,7 +1869,7 @@ void DirectEngineCore::encodePropsForSlot(
       e->borderColorT.has_value() || e->borderColorR.has_value() || e->borderColorB.has_value() ||
       e->borderColorStart.has_value() || e->borderColorEnd.has_value()));
   if (hasBC || (emitted & kEmitBorderC)) {
-    const auto sides = resolveBorderSides(p, e, rtl);
+    const auto sides = resolveBorderSides(p, e, nodeRtl);
     r.begin(kRecBorderColor);
     out.putInt(expo::svelteengine::stylewire::uniformColor(sides));
     expo::svelteengine::stylewire::encodeSides(r, sides);

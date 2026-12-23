@@ -433,6 +433,7 @@ export function createMotionValue(initial: number): MotionValue {
     set(next: number) {
       if (disposed || !Number.isFinite(next)) return;
       cur = next;
+      cancelledSeq = 0;
       activeSeq = nextSeq++;
       if (id <= 0) return;
       finishCallbacks.delete(id);
@@ -447,10 +448,12 @@ export function createMotionValue(initial: number): MotionValue {
       const [easeCode, bx1, by1, bx2, by2] = encodeEasing(options?.easing);
       if (id <= 0 || !hasNativeMotion()) {
         cur = toValue;
+        cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
+      cancelledSeq = 0;
       activeSeq = seq;
       if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
@@ -471,10 +474,12 @@ export function createMotionValue(initial: number): MotionValue {
       const rSpeed = options?.restSpeedThreshold ?? 0.01;
       if (id <= 0 || !hasNativeMotion()) {
         cur = toValue;
+        cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
+      cancelledSeq = 0;
       activeSeq = seq;
       if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
@@ -490,10 +495,12 @@ export function createMotionValue(initial: number): MotionValue {
       const cMin = options.clamp ? options.clamp[0] : Number.NEGATIVE_INFINITY;
       const cMax = options.clamp ? options.clamp[1] : Number.POSITIVE_INFINITY;
       if (id <= 0 || !hasNativeMotion()) {
+        cancelledSeq = 0;
         options.onFinish?.(true, cur);
         return;
       }
       const seq = nextSeq++;
+      cancelledSeq = 0;
       activeSeq = seq;
       if (options.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
       else finishCallbacks.delete(id);
@@ -554,6 +561,7 @@ export function createMotionValue(initial: number): MotionValue {
         }
       }
       cur = steps[count - 1]!.toValue;
+      cancelledSeq = 0;
       activeSeq = lastSeq;
       if (onFinish) finishCallbacks.set(id, { seq: lastSeq, cb: onFinish });
       else finishCallbacks.delete(id);

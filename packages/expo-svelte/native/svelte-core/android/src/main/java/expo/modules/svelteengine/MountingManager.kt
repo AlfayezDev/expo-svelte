@@ -432,8 +432,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** Views deleted while a screen's exit still showed them come back to the pool after the exit. */
   private val sweepPool = Runnable {
     sweepQueued = false
-    val stillHeld = pool.sweep()
     flushDetachedDirectSlots()
+    val stillHeld = pool.sweep()
     if (stillHeld || heldDirectViews.isNotEmpty()) scheduleSweep()
   }
   private var sweepQueued = false
@@ -472,8 +472,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
     if (StartupChrome.isOverlayShowing()) StartupChrome.dismissActivityOverlay()
     if (pool.hasHeld || heldDirectViews.isNotEmpty()) {
-      pool.sweep()
       flushDetachedDirectSlots()
+      pool.sweep()
     }
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
     Trace.beginSection("SvelteEngine.mount")
@@ -804,11 +804,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         if (old != null && spec.fragments == null && spec.prepared == null) {
           spec.fragments = old.fragments
           spec.prepared = old.prepared
+          node.reanimated?.onTextSpecReused(old, spec)
         }
         view.spec = spec
         markDirty(view)
       }
-      is EngineInput -> view.apply(p.views, create)
+      is EngineInput -> {
+        view.apply(p.views, create)
+        node.reanimated?.onInputBaseTextColorCommitted(view.currentTextColor)
+      }
       is EngineSwitch -> view.apply(p.views)
       is EngineSpinner -> view.apply(p.views)
       is EngineImage -> view.apply(p.views)
