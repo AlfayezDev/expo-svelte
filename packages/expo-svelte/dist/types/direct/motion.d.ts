@@ -23,6 +23,13 @@ export declare const MOTION_CMD_CANCEL_TRACK = 17;
 export declare const MOTION_CMD_ARM_FLIP = 18;
 export declare const MOTION_CMD_UNBIND_KEYBOARD = 19;
 export declare const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
+export declare const MOTION_CMD_BIND_TEXT_FORMAT = 21;
+export declare const MOTION_CMD_UNBIND_TEXT_FORMAT = 22;
+export declare const MOTION_TEXT_FMT_GROUPING: number;
+export declare const MOTION_TEXT_FMT_ARABIC_DIGITS: number;
+export declare const MOTION_TEXT_FMT_PLUS_SIGN: number;
+export declare const MOTION_TEXT_FMT_CLAMP: number;
+export declare const MOTION_TEXT_FMT_STEP: number;
 export declare const MOTION_ANIM_TIMING = 1;
 export declare const MOTION_ANIM_SPRING = 2;
 export declare const MOTION_EASE_LINEAR = 0;
@@ -218,6 +225,39 @@ export declare function motionCancelKeyframeTrack(trackId: number, targetTag: nu
 /** Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on Android + iOS. */
 export declare function motionArmFlip(targetTag: number, durationMs: number, easingCode: number): boolean;
 export declare function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap): MotionBindHandle;
+/** Formatting options for UI-thread numeric text bindings (`motionBindText`). */
+export interface MotionTextFormatOptions {
+    /** Number of fraction digits `0..6` (default `0`). */
+    readonly decimals?: number;
+    /** Insert thousands separator (`groupingChar`, default `','`) when `true` (default `true`). */
+    readonly grouping?: boolean;
+    /** Grouping character (single ASCII byte, default `','`). */
+    readonly groupingChar?: string;
+    /** Decimal separator character (single ASCII byte, default `'.'`). */
+    readonly decimalChar?: string;
+    /** Render Eastern Arabic-Indic digits `٠١٢٣٤٥٦٧٨٩` (default `false`). */
+    readonly arabicDigits?: boolean;
+    /** Prepend `'+'` for strictly positive values (default `false`). */
+    readonly plusSign?: boolean;
+    /** Linear multiplier applied before formatting (`value * scale + offset`, default `1`). */
+    readonly scale?: number;
+    /** Additive offset applied after `scale` (default `0`). */
+    readonly offset?: number;
+    /** Optional inclusive clamp `[min, max]` applied before rounding. */
+    readonly min?: number;
+    readonly max?: number;
+    /** Optional quantization step (e.g. `100` rounds to nearest 100). */
+    readonly step?: number;
+    /** Optional UTF-8 prefix (`<= 24` bytes, e.g. `"$"` or `"SAR "`). */
+    readonly prefix?: string;
+    /** Optional UTF-8 suffix (`<= 24` bytes, e.g. `" SAR"`, `"%"`, `" ر.س"`). */
+    readonly suffix?: string;
+}
+/**
+ * Binds a `MotionNode` directly to a native `EngineText` / `DirectTextView` on the UI thread,
+ * formatting currency, percentages, counts, or Arabic-Indic numerals with zero JS commits and zero Yoga passes.
+ */
+export declare function motionBindText(target: MotionTargetRef, source: MotionNode, options?: MotionTextFormatOptions): MotionBindHandle;
 /** Binds a scrollable view's offset (dp) directly into a `MotionValue` on the UI thread. */
 export declare function motionBindScroll(scrollTarget: MotionTargetRef, value: MotionValue, options?: {
     readonly axis?: "y" | "x";

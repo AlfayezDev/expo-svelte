@@ -366,6 +366,7 @@
     const auto &t = _graph.tracks[ti];
     if (t.active && t.targetTag == tag) return YES;
   }
+  if (_graph.hasTextBindingsForTag(tag)) return YES;
   return NO;
 }
 
@@ -398,6 +399,25 @@
     if (!_scratchWrites.empty()) {
       block(tag, _scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));
     }
+  }
+}
+
+- (void)drainDirtyTextWritesUsingBlock:(void (^)(int32_t tag, const char *utf8, int32_t length))block {
+  expo::sveltecore::motion::DirtyTextWrite buf[64]{};
+  const int32_t n = _graph.collectDirtyTextWrites(buf, 64);
+  if (block == nil) return;
+  for (int32_t i = 0; i < n; ++i) {
+    block(buf[i].targetTag, buf[i].utf8, static_cast<int32_t>(buf[i].len));
+  }
+}
+
+- (void)collectTextWritesForTag:(int32_t)tag
+                     usingBlock:(void (^)(const char *utf8, int32_t length))block {
+  if (block == nil) return;
+  expo::sveltecore::motion::DirtyTextWrite w{};
+  const int32_t n = _graph.collectTagTextWrites(tag, &w, 1);
+  if (n > 0) {
+    block(w.utf8, static_cast<int32_t>(w.len));
   }
 }
 

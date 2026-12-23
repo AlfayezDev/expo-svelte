@@ -29,6 +29,14 @@ export const MOTION_CMD_CANCEL_TRACK = 17;
 export const MOTION_CMD_ARM_FLIP = 18;
 export const MOTION_CMD_UNBIND_KEYBOARD = 19;
 export const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
+export const MOTION_CMD_BIND_TEXT_FORMAT = 21;
+export const MOTION_CMD_UNBIND_TEXT_FORMAT = 22;
+
+export const MOTION_TEXT_FMT_GROUPING = 1 << 0;
+export const MOTION_TEXT_FMT_ARABIC_DIGITS = 1 << 1;
+export const MOTION_TEXT_FMT_PLUS_SIGN = 1 << 2;
+export const MOTION_TEXT_FMT_CLAMP = 1 << 3;
+export const MOTION_TEXT_FMT_STEP = 1 << 4;
 
 export const MOTION_ANIM_TIMING = 1;
 export const MOTION_ANIM_SPRING = 2;
@@ -895,6 +903,146 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
         releaseBindingId(bid);
       }
       if (boundIds.length > 0) scheduleFlush();
+    },
+  };
+}
+
+/** Formatting options for UI-thread numeric text bindings (`motionBindText`). */
+export interface MotionTextFormatOptions {
+  /** Number of fraction digits `0..6` (default `0`). */
+  readonly decimals?: number;
+  /** Insert thousands separator (`groupingChar`, default `','`) when `true` (default `true`). */
+  readonly grouping?: boolean;
+  /** Grouping character (single ASCII byte, default `','`). */
+  readonly groupingChar?: string;
+  /** Decimal separator character (single ASCII byte, default `'.'`). */
+  readonly decimalChar?: string;
+  /** Render Eastern Arabic-Indic digits `٠١٢٣٤٥٦٧٨٩` (default `false`). */
+  readonly arabicDigits?: boolean;
+  /** Prepend `'+'` for strictly positive values (default `false`). */
+  readonly plusSign?: boolean;
+  /** Linear multiplier applied before formatting (`value * scale + offset`, default `1`). */
+  readonly scale?: number;
+  /** Additive offset applied after `scale` (default `0`). */
+  readonly offset?: number;
+  /** Optional inclusive clamp `[min, max]` applied before rounding. */
+  readonly min?: number;
+  readonly max?: number;
+  /** Optional quantization step (e.g. `100` rounds to nearest 100). */
+  readonly step?: number;
+  /** Optional UTF-8 prefix (`<= 24` bytes, e.g. `"$"` or `"SAR "`). */
+  readonly prefix?: string;
+  /** Optional UTF-8 suffix (`<= 24` bytes, e.g. `" SAR"`, `"%"`, `" ر.س"`). */
+  readonly suffix?: string;
+}
+
+function encodeUtf8BytesCapped(str: string, maxBytes = 24): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < str.length; i++) {
+    const cp = str.codePointAt(i)!;
+    if (cp > 0xffff) i++;
+    if (cp < 0x80) {
+      if (bytes.length + 1 > maxBytes) break;
+      bytes.push(cp);
+    } else if (cp < 0x800) {
+      if (bytes.length + 2 > maxBytes) break;
+      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      if (bytes.length + 3 > maxBytes) break;
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      if (bytes.length + 4 > maxBytes) break;
+      bytes.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f),
+      );
+    }
+  }
+  return bytes;
+}
+
+function pushPackedUtf8Words(outInts: number[], bytes: readonly number[]): void {
+  outInts.push(bytes.length);
+  for (let i = 0; i < bytes.length; i += 4) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = bytes[i + 1] ?? 0;
+    const b2 = bytes[i + 2] ?? 0;
+    const b3 = bytes[i + 3] ?? 0;
+    outInts.push((b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) | 0);
+  }
+}
+
+/**
+ * Binds a `MotionNode` directly to a native `EngineText` / `DirectTextView` on the UI thread,
+ * formatting currency, percentages, counts, or Arabic-Indic numerals with zero JS commits and zero Yoga passes.
+ */
+export function motionBindText(
+  target: MotionTargetRef,
+  source: MotionNode,
+  options: MotionTextFormatOptions = {},
+): MotionBindHandle {
+  let boundTag = 0;
+  let boundId = 0;
+  let disposed = false;
+
+  const decimals = Math.max(0, Math.min(6, Math.trunc(options.decimals ?? 0)));
+  let flags = 0;
+  if (options.grouping !== false) flags |= MOTION_TEXT_FMT_GROUPING;
+  if (options.arabicDigits === true) flags |= MOTION_TEXT_FMT_ARABIC_DIGITS;
+  if (options.plusSign === true) flags |= MOTION_TEXT_FMT_PLUS_SIGN;
+  const hasClamp =
+    typeof options.min === "number" &&
+    Number.isFinite(options.min) &&
+    typeof options.max === "number" &&
+    Number.isFinite(options.max);
+  if (hasClamp) flags |= MOTION_TEXT_FMT_CLAMP;
+  const hasStep = typeof options.step === "number" && Number.isFinite(options.step) && options.step > 0;
+  if (hasStep) flags |= MOTION_TEXT_FMT_STEP;
+
+  const groupChar = options.groupingChar && options.groupingChar.length > 0 ? options.groupingChar.charCodeAt(0) & 0x7f : 44; // ','
+  const decChar = options.decimalChar && options.decimalChar.length > 0 ? options.decimalChar.charCodeAt(0) & 0x7f : 46; // '.'
+  const scale = typeof options.scale === "number" && Number.isFinite(options.scale) ? options.scale : 1;
+  const offset = typeof options.offset === "number" && Number.isFinite(options.offset) ? options.offset : 0;
+  const minVal = hasClamp ? options.min! : 0;
+  const maxVal = hasClamp ? options.max! : 0;
+  const stepVal = hasStep ? options.step! : 0;
+  const prefixBytes = options.prefix ? encodeUtf8BytesCapped(options.prefix, 24) : [];
+  const suffixBytes = options.suffix ? encodeUtf8BytesCapped(options.suffix, 24) : [];
+
+  const emitForTag = (tag: number): void => {
+    if (disposed || tag <= 0 || source.id <= 0) return;
+    const bid = allocBindingId();
+    if (bid <= 0) return;
+    boundTag = tag;
+    boundId = bid;
+    pendingInts.push(MOTION_CMD_BIND_TEXT_FORMAT, bid, tag, source.id, decimals, flags, groupChar, decChar);
+    pushPackedUtf8Words(pendingInts, prefixBytes);
+    pushPackedUtf8Words(pendingInts, suffixBytes);
+    pendingFloats.push(scale, offset, minVal, maxVal, stepVal);
+    scheduleFlush();
+  };
+
+  const cancelReady = whenMotionTagReady(target, emitForTag);
+
+  return {
+    get tag() {
+      return boundTag;
+    },
+    get native() {
+      return boundTag > 0 && hasNativeMotion();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelReady();
+      if (boundId > 0) {
+        pendingInts.push(MOTION_CMD_UNBIND_TEXT_FORMAT, boundId);
+        releaseBindingId(boundId);
+        boundId = 0;
+        scheduleFlush();
+      }
     },
   };
 }

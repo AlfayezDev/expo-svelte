@@ -5,6 +5,22 @@
 namespace expo::sveltecore {
 using namespace detail;
 
+static inline bool isStructuralStyleProp(int32_t propId) noexcept {
+  return propId == kStyleDisplay || propId == kStyleDirection;
+}
+
+static inline bool isLayoutStyleProp(int32_t propId) noexcept {
+  return propId >= 1000 ||
+         propId == kPropScrollHorizontal ||
+         propId == kPropInputTextStyle ||
+         propId == kPropInputTextProp ||
+         propId == kPropInputPlaceholder ||
+         propId == kPropInputBehavior ||
+         propId == kPropSpinnerStyle ||
+         propId == kPropImageSource ||
+         propId == kPropModalProps;
+}
+
 CoreStatus DirectEngineCore::applyPropStream(
     uint16_t slot,
     const int32_t *ops,
@@ -18,6 +34,8 @@ CoreStatus DirectEngineCore::applyPropStream(
   if (hasAnimOv) restoreAnimatedLayoutBase(slot);
   uint32_t cursor = 0;
   CoreStatus res = CoreStatus::Ok;
+  bool anyLayoutProp = false;
+  bool anyStructuralProp = false;
   while (cursor < opCount) {
     int32_t propId = 0;
     if (!readInt(ops, cursor, opCount, propId)) { res = CoreStatus::TruncatedCommand; break; }
@@ -25,8 +43,24 @@ CoreStatus DirectEngineCore::applyPropStream(
         ? unsetSingleProp(slot, propId, ops, cursor, opCount)
         : applySingleProp(slot, propId, ops, cursor, opCount, strings, stringCount, rtl);
     if (res != CoreStatus::Ok) break;
+    if (isStructuralStyleProp(propId)) {
+      anyStructuralProp = true;
+      anyLayoutProp = true;
+    } else if (isLayoutStyleProp(propId)) {
+      anyLayoutProp = true;
+    }
   }
   if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
+  if (res == CoreStatus::Ok) {
+    if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
+      enqueueDirtySlot(slot);
+    }
+    if (anyStructuralProp) {
+      markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+    } else if (anyLayoutProp || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
+      markSlotLayoutDirty(slot);
+    }
+  }
   return res;
 }
 
@@ -1558,6 +1592,14 @@ CoreStatus DirectEngineCore::execCommands(
             : applySingleProp(slot, propId, cmds, cursor, cmdCount, strings, stringCount, rtl);
         if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
         if (st != CoreStatus::Ok) return st;
+        if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
+          enqueueDirtySlot(slot);
+        }
+        if (isStructuralStyleProp(propId)) {
+          markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+        } else if (isLayoutStyleProp(propId) || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
+          markSlotLayoutDirty(slot);
+        }
         break;
       }
       case kCmdSetTextFragments: {

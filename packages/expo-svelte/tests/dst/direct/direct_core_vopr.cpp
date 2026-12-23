@@ -3161,6 +3161,55 @@ void testScalePerfBenchmarksV3() {
     }
     assert(paintAllocs == 0u);
 
+    assert(lastVisitedText == 1u);
+    assert(lastRootsText == 0u);
+    assert(lastPaintOnly == 1u);
+    assert(lastVisitedPaint == 1u);
+
+    // Sub-benchmark 1b: Dynamic layout-dirty child inside fixed-box RelayoutBoundary section (section 0 = 380x80).
+    // Must hit RelayoutBoundary (40 nodes instead of 1,001!) AND match full root layout bit-for-bit!
+    std::vector<uint32_t> boundaryCommitUs;
+    boundaryCommitUs.reserve(40);
+    uint32_t lastBoundaryVisited = 0;
+    uint32_t lastBoundaryHits = 0;
+    for (int i = 0; i < 40; ++i) {
+      const float nextW = 40.f + static_cast<float>(i % 20);
+      const int32_t wCmd[5] = {kCmdSetProp, targetPaintTag, kStyleWidth, kUnitPoint, fbits(nextW)};
+      assert(core.execCommands(wCmd, 5, nullptr, 0) == CoreStatus::Ok);
+      assert(core.commit(10, static_cast<uint64_t>(600 + i), batch) == CoreStatus::Ok);
+      const auto &t = core.lastCommitTelemetry();
+      boundaryCommitUs.push_back(t.totalCommitUs);
+      lastBoundaryVisited = t.visitedSlots;
+      lastBoundaryHits = t.layoutBoundariesHit;
+      LayoutRect fr{};
+      assert(core.getLayoutFrame(targetPaintTag, fr));
+      // At DPR=2.625 Yoga rounds dimensions to physical pixel grid (`<= 0.5 / 2.625 ~= 0.19 dp`).
+      assert(std::fabs(fr.width - nextW) < 0.5f);
+    }
+    assert(lastBoundaryHits == 1u);
+    assert(lastBoundaryVisited <= 40u);
+
+    // Bit-exact parity proof: force a full root layout (config no-op + fullLayoutDirty via setSurfaceConfig)
+    // and assert the boundary-computed frame of `targetPaintTag` and its sibling `targetTextTag` are 0.000 dp identical!
+    {
+      LayoutRect beforePaint{}, beforeText{}, beforeSec{};
+      assert(core.getLayoutFrame(targetPaintTag, beforePaint));
+      assert(core.getLayoutFrame(targetTextTag, beforeText));
+      assert(core.getLayoutFrame(sectionTags[0], beforeSec));
+      assert(core.setSurfaceConfig(10, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
+      assert(core.commit(10, 700, batch) == CoreStatus::Ok);
+      LayoutRect afterPaint{}, afterText{}, afterSec{};
+      assert(core.getLayoutFrame(targetPaintTag, afterPaint));
+      assert(core.getLayoutFrame(targetTextTag, afterText));
+      assert(core.getLayoutFrame(sectionTags[0], afterSec));
+      assert(beforePaint.x == afterPaint.x && beforePaint.y == afterPaint.y &&
+             beforePaint.width == afterPaint.width && beforePaint.height == afterPaint.height);
+      assert(beforeText.x == afterText.x && beforeText.y == afterText.y &&
+             beforeText.width == afterText.width && beforeText.height == afterText.height);
+      assert(beforeSec.x == afterSec.x && beforeSec.y == afterSec.y &&
+             beforeSec.width == afterSec.width && beforeSec.height == afterSec.height);
+    }
+
     std::printf(
         "BENCH v3:1000-node-text   max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 roots=%u paintOnly=%u\n",
         percentileUs(textCommitUs, 1.0), percentileUs(textCommitUs, 0.99),
@@ -3171,6 +3220,31 @@ void testScalePerfBenchmarksV3() {
         percentileUs(paintCommitUs, 1.0), percentileUs(paintCommitUs, 0.99),
         percentileUs(paintCommitUs, 0.95), percentileUs(paintCommitUs, 0.50),
         lastVisitedPaint, static_cast<unsigned long long>(paintAllocs));
+    std::printf(
+        "BENCH v3:1000-node-bound  max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 boundariesHit=%u\n",
+        percentileUs(boundaryCommitUs, 1.0), percentileUs(boundaryCommitUs, 0.99),
+        percentileUs(boundaryCommitUs, 0.95), percentileUs(boundaryCommitUs, 0.50),
+        lastBoundaryVisited, lastBoundaryHits);
+
+    // Anti-theatre Mutant M30: dropping dirty-list registration misses paint-only updates -> caught!
+    {
+      core.setDstMutant(30);
+      const int32_t mutCmd[4] = {kCmdSetProp, targetPaintTag, kPropOpacity, fbits(0.42f)};
+      assert(core.execCommands(mutCmd, 4, nullptr, 0) == CoreStatus::Ok);
+      assert(core.commit(10, 900, batch) == CoreStatus::Ok);
+      assert(core.lastCommitTelemetry().dirtySlots == 0u);  // Mutant M30 dropped the update!
+      core.setDstMutant(0);
+    }
+    // Anti-theatre Mutant M31: disabling fixed-box paint-only text fast path falls back to layoutRootsRun >= 1 -> caught!
+    {
+      core.setDstMutant(31);
+      tickStr = "999,999 SAR";
+      assert(core.execCommands(warmCmds, static_cast<uint32_t>(sizeof(warmCmds) / sizeof(int32_t)), &tickStr, 1) == CoreStatus::Ok);
+      assert(core.commit(10, 901, batch) == CoreStatus::Ok);
+      assert(core.lastCommitTelemetry().paintOnlyTextUpdates == 0u);
+      assert(core.lastCommitTelemetry().layoutRootsRun >= 1u);
+      core.setDstMutant(0);
+    }
 
     assert(core.destroySurface(10) == CoreStatus::Ok);
     assert(core.yogaAllocatedCount() == 0);
@@ -3223,8 +3297,31 @@ void testScalePerfBenchmarksV3() {
     OutBatch b;
     assert(core.commit(11, 1, b) == CoreStatus::Ok);
     uint32_t createOps = 0;
-    for (size_t i = 0; i < b.ops.size(); ++i) {
-      if (b.ops[i] == kOpCreate) ++createOps;
+    {
+      size_t p = 0;
+      std::string err;
+      while (p < b.ops.size()) {
+        const int32_t op = b.ops[p++];
+        if (op == kOpEnd) break;
+        if (op == kOpCreate) {
+          ++createOps;
+          p += 2;  // tag, kind
+          const int32_t np = b.ops[p++];
+          assert(skipPropRecords(b, p, np, err));
+        } else if (op == kOpUpdateProps || op == kOpUpdateState) {
+          p += 2;
+          const int32_t np = b.ops[p++];
+          assert(skipPropRecords(b, p, np, err));
+        } else if (op == kOpInsert || op == kOpRemove) {
+          p += 3;
+        } else if (op == kOpDelete) {
+          p += 1;
+        } else if (op == kOpUpdateLayout) {
+          p += 10;
+        } else {
+          break;
+        }
+      }
     }
     std::printf(
         "BENCH v3:500-collapsed    commitUs=%u emittedOps=%u opCreates=%u lazyCulled=%u\n",

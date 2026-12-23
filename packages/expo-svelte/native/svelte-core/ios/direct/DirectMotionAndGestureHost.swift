@@ -93,6 +93,13 @@ public final class DirectMotionHost: NSObject {
       graph.collectWrites(forTag: tag) { [weak self] writesPtr, count in
         self?.applyWrites(tag: tag, view: view, writesPtr: writesPtr, count: count)
       }
+      if let tv = view as? DirectTextView {
+        graph.collectTextWrites(forTag: tag) { utf8Ptr, len in
+          let bytes = UnsafeRawBufferPointer(start: utf8Ptr, count: Int(max(0, len)))
+          let str = String(decoding: bytes, as: UTF8.self)
+          tv.setMotionFormattedText(str)
+        }
+      }
     }
   }
 
@@ -159,6 +166,12 @@ public final class DirectMotionHost: NSObject {
     graph.drainDirtyTargets { [weak self] tag, writesPtr, count in
       guard let self, let view = self.lookupView(tag) else { return }
       self.applyWrites(tag: tag, view: view, writesPtr: writesPtr, count: count)
+    }
+    graph.drainDirtyTextWrites { [weak self] tag, utf8Ptr, len in
+      guard let self, let tv = self.lookupView(tag) as? DirectTextView else { return }
+      let bytes = UnsafeRawBufferPointer(start: utf8Ptr, count: Int(max(0, len)))
+      let str = String(decoding: bytes, as: UTF8.self)
+      tv.setMotionFormattedText(str)
     }
   }
 

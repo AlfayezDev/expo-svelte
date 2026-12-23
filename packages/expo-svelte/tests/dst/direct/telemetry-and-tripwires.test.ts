@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
   checkActivePerfTripwires,
+  createMotionValue,
   enablePerfTripwires,
   evaluatePerfTripwires,
+  flushMotion,
   inspectEngineTelemetry,
+  MOTION_CMD_BIND_TEXT_FORMAT,
+  MOTION_CMD_UNBIND_TEXT_FORMAT,
+  motionBindText,
   resetEngineTelemetry,
+  resetMotionJsStateForTest,
   type DirectEngineTelemetry,
   type GlobalDirectEngineJsi,
   type PerfTripwireViolation,
@@ -139,6 +145,51 @@ describe("Direct Engine v3 Telemetry & Perf Tripwires", () => {
       dispose();
       expect(checkActivePerfTripwires()).toEqual([]);
     } finally {
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+    }
+  });
+
+  test("motionBindText packs UTF-8 prefix/suffix and 5 format floats into motionBatch and unbinds cleanly", () => {
+    const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+    const batches: Array<{ ints: number[]; floats: number[] }> = [];
+    resetMotionJsStateForTest();
+    try {
+      (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+        loadStyleAtomPool: () => 0,
+        submitBatch: () => ({ status: 0 }),
+        getBoundingClientRect: () => null,
+        motionBatch: (ints, floats) => {
+          batches.push({ ints: Array.from(ints), floats: Array.from(floats) });
+          return true;
+        },
+      };
+      const amount = createMotionValue(125000);
+      const handle = motionBindText(0x40020002, amount, {
+        decimals: 2,
+        grouping: true,
+        arabicDigits: true,
+        prefix: "$",
+        suffix: " ر.س",
+        scale: 1,
+        offset: 0,
+        min: 0,
+        max: 500000,
+        step: 500,
+      });
+      flushMotion();
+      expect(handle.native).toBe(true);
+      expect(batches.length).toBeGreaterThan(0);
+      const last = batches[batches.length - 1]!;
+      expect(last.ints).toContain(MOTION_CMD_BIND_TEXT_FORMAT);
+      expect(last.floats.slice(-5)).toEqual([1, 0, 0, 500000, 500]);
+
+      handle.dispose();
+      flushMotion();
+      const unbindBatch = batches[batches.length - 1]!;
+      expect(unbindBatch.ints).toContain(MOTION_CMD_UNBIND_TEXT_FORMAT);
+      amount.dispose();
+    } finally {
+      resetMotionJsStateForTest();
       (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
     }
   });

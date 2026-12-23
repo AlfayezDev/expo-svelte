@@ -29,6 +29,9 @@ constexpr int32_t kMaxKeyboardLinks = 32;
 constexpr int32_t kMaxTracks = 128;
 constexpr int32_t kMaxTrackFrames = 128;
 constexpr int32_t kMaxFlipArms = 256;
+constexpr int32_t kMaxTextBindings = 256;
+constexpr int32_t kMaxTextAffixBytes = 24;
+constexpr int32_t kMaxFormattedTextBytes = 96;
 constexpr int32_t kTrackFloatPoolCap = 16384;
 constexpr int32_t kTrackColorPoolCap = 4096;
 constexpr int32_t kTransformStride = 5;
@@ -38,6 +41,7 @@ static_assert((kMaxNodes & (kMaxNodes - 1)) == 0, "kMaxNodes must be power of tw
 static_assert((kMaxBindings & (kMaxBindings - 1)) == 0, "kMaxBindings must be power of two");
 static_assert((kMaxTracks & (kMaxTracks - 1)) == 0, "kMaxTracks must be power of two");
 static_assert((kMaxFlipArms & (kMaxFlipArms - 1)) == 0, "kMaxFlipArms must be power of two");
+static_assert((kMaxTextBindings & (kMaxTextBindings - 1)) == 0, "kMaxTextBindings must be power of two");
 
 // Node kinds
 constexpr int32_t kKindFree = 0;
@@ -151,6 +155,15 @@ constexpr int32_t kCmdCancelTrack = 17;
 constexpr int32_t kCmdArmFlip = 18;
 constexpr int32_t kCmdUnbindKeyboard = 19;
 constexpr int32_t kCmdUnbindPropRestore = 20;
+constexpr int32_t kCmdBindTextFormat = 21;
+constexpr int32_t kCmdUnbindTextFormat = 22;
+
+// TextFormatBinding flags
+constexpr uint8_t kTextFmtGrouping = 1u << 0;
+constexpr uint8_t kTextFmtArabicDigits = 1u << 1;
+constexpr uint8_t kTextFmtPlusSign = 1u << 2;
+constexpr uint8_t kTextFmtClamp = 1u << 3;
+constexpr uint8_t kTextFmtStep = 1u << 4;
 
 inline bool isColorProp(int32_t propCode) noexcept {
   return propCode == kPropBgColor || propCode == kPropBorderColor || propCode == kPropTextColor;
@@ -508,6 +521,114 @@ struct PropBinding {
   int32_t colors[kMaxStops]{};
 };
 
+// Zero-allocation UI-thread formatted numeric text binding (`kCmdBindTextFormat`).
+struct TextFormatBinding {
+  bool active = false;
+  bool dirty = false;
+  int32_t bindingId = 0;
+  int32_t targetTag = 0;
+  int32_t valueId = 0;
+  uint8_t decimals = 0;
+  uint8_t flags = 0;
+  char groupingChar = ',';
+  char decimalChar = '.';
+  float scale = 1.f;
+  float offset = 0.f;
+  float minVal = 0.f;
+  float maxVal = 0.f;
+  float step = 0.f;
+  uint8_t prefixLen = 0;
+  char prefix[kMaxTextAffixBytes]{};
+  uint8_t suffixLen = 0;
+  char suffix[kMaxTextAffixBytes]{};
+  uint8_t lastLen = 0;
+  bool hasEmitted = false;
+  char lastFormatted[kMaxFormattedTextBytes]{};
+};
+
+struct DirtyTextWrite {
+  int32_t targetTag = 0;
+  uint8_t len = 0;
+  char utf8[kMaxFormattedTextBytes]{};
+};
+
+// Pure, zero-allocation numeric formatter into a bounded UTF-8 stack buffer.
+// Supports thousands grouping, 0..6 decimals, step quantization, clamp, sign, prefix/suffix, and Arabic-Indic digits.
+inline uint8_t formatMotionNumber(float rawVal, const TextFormatBinding &tb, char outBuf[kMaxFormattedTextBytes]) noexcept {
+  double v = std::isfinite(rawVal) ? (static_cast<double>(rawVal) * static_cast<double>(tb.scale) + static_cast<double>(tb.offset)) : 0.0;
+  if (!std::isfinite(v)) v = 0.0;
+  if ((tb.flags & kTextFmtClamp) != 0u) {
+    const double lo = static_cast<double>(std::min(tb.minVal, tb.maxVal));
+    const double hi = static_cast<double>(std::max(tb.minVal, tb.maxVal));
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+  }
+  if ((tb.flags & kTextFmtStep) != 0u && tb.step > 0.f && std::isfinite(tb.step)) {
+    const double st = static_cast<double>(tb.step);
+    v = std::round(v / st) * st;
+  }
+  const uint8_t dec = tb.decimals > 6u ? 6u : tb.decimals;
+  static constexpr int64_t kPow10[7] = {1, 10, 100, 1000, 10000, 100000, 1000000};
+  const int64_t mult = kPow10[dec];
+  const double clampedMag = std::min(std::fabs(v), 9.0e11);
+  const int64_t scaled = static_cast<int64_t>(std::llround(clampedMag * static_cast<double>(mult)));
+  const bool neg = (v < 0.0) && (scaled > 0);
+  const bool posPlus = (!neg) && (scaled > 0) && ((tb.flags & kTextFmtPlusSign) != 0u);
+  const int64_t intPart = scaled / mult;
+  const int64_t fracPart = scaled % mult;
+
+  uint8_t pos = 0u;
+  constexpr uint8_t kCap = static_cast<uint8_t>(kMaxFormattedTextBytes - 1);
+  auto pushByte = [&](char c) noexcept {
+    if (pos < kCap) outBuf[pos++] = c;
+  };
+  auto pushDigit = [&](int d) noexcept {
+    if ((tb.flags & kTextFmtArabicDigits) != 0u) {
+      // UTF-8 encoding of Eastern Arabic-Indic digits U+0660..U+0669 (`0xD9 0xA0..0xA9`)
+      if (pos + 1u < kCap) {
+        outBuf[pos++] = static_cast<char>(0xD9);
+        outBuf[pos++] = static_cast<char>(0xA0 + (d & 0xF));
+      }
+    } else {
+      pushByte(static_cast<char>('0' + d));
+    }
+  };
+
+  for (uint8_t i = 0u; i < tb.prefixLen && i < kMaxTextAffixBytes; ++i) pushByte(tb.prefix[i]);
+  if (neg) pushByte('-');
+  else if (posPlus) pushByte('+');
+
+  char intDigits[20]{};
+  int intCount = 0;
+  int64_t rem = intPart;
+  do {
+    intDigits[intCount++] = static_cast<char>(rem % 10);
+    rem /= 10;
+  } while (rem > 0 && intCount < 20);
+
+  const bool useGroup = ((tb.flags & kTextFmtGrouping) != 0u) && (tb.groupingChar != '\0');
+  for (int i = intCount - 1; i >= 0; --i) {
+    pushDigit(static_cast<int>(intDigits[i]));
+    if (useGroup && i > 0 && (i % 3) == 0) {
+      pushByte(tb.groupingChar);
+    }
+  }
+
+  if (dec > 0u) {
+    pushByte(tb.decimalChar != '\0' ? tb.decimalChar : '.');
+    int64_t div = mult / 10;
+    for (uint8_t i = 0u; i < dec; ++i) {
+      const int d = static_cast<int>((fracPart / div) % 10);
+      pushDigit(d);
+      div /= 10;
+    }
+  }
+
+  for (uint8_t i = 0u; i < tb.suffixLen && i < kMaxTextAffixBytes; ++i) pushByte(tb.suffix[i]);
+  outBuf[pos] = '\0';
+  return pos;
+}
+
 struct FinishEvent {
   int32_t id = 0;
   int32_t seq = 0;
@@ -544,6 +665,7 @@ class GraphState {
   Node nodes[kMaxNodes]{};
   bool scrollBound[kMaxNodes]{};
   PropBinding bindings[kMaxBindings]{};
+  TextFormatBinding textBindings[kMaxTextBindings]{};
   FinishEvent finishes[kMaxNodes]{};
   int32_t dirtyTags[kMaxBindings]{};
   int32_t restoredTags[kMaxTracks]{};
@@ -561,6 +683,7 @@ class GraphState {
   int32_t flipArmCount = 0;
   int32_t nextInternalFlipId = -1;
   int32_t bindingCount = 0;
+  int32_t textBindingCount = 0;
   int32_t finishCount = 0;
   int32_t dirtyTagCount = 0;
   int32_t restoredTagCount = 0;
@@ -587,7 +710,7 @@ class GraphState {
     t.bindingsUsed = static_cast<uint32_t>(bindingCount);
     t.bindingsCapacity = static_cast<uint32_t>(kMaxBindings);
     t.bindingsPeak = bindingsPeak;
-    t.textBindingsUsed = 0u;
+    t.textBindingsUsed = static_cast<uint32_t>(textBindingCount);
     t.activeAnims = static_cast<uint32_t>(activeAnimCount);
     t.activeTracks = static_cast<uint32_t>(activeTrackCount);
     t.occludedPausedAnims = occludedPausedAnims;
@@ -890,6 +1013,10 @@ class GraphState {
       if (bindings[i].active && bindings[i].valueId == id) bindings[i].active = false;
     }
     compactBindings();
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && textBindings[i].valueId == id) textBindings[i].active = false;
+    }
+    compactTextBindings();
     // Drop any queued finishes/threshold crossings for this node so a recycled ID never fires a stale callback.
     int32_t fw = 0;
     for (int32_t i = 0; i < finishCount; ++i) {
@@ -1035,6 +1162,129 @@ class GraphState {
     if (changed) compactBindings();
   }
 
+  bool bindTextFormat(
+      int32_t bindingId,
+      int32_t targetTag,
+      int32_t valueId,
+      uint8_t decimals,
+      uint8_t flags,
+      char groupingChar,
+      char decimalChar,
+      float scale,
+      float offset,
+      float minVal,
+      float maxVal,
+      float step,
+      const char *prefix,
+      uint8_t prefixLen,
+      const char *suffix,
+      uint8_t suffixLen) noexcept {
+    if (targetTag <= 0 || !validId(valueId)) return false;
+    int32_t slot = -1;
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && textBindings[i].bindingId == bindingId) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) {
+      if (textBindingCount >= kMaxTextBindings) {
+        ++overflowDrops;
+        return false;
+      }
+      slot = textBindingCount++;
+    }
+    TextFormatBinding &tb = textBindings[slot];
+    tb = TextFormatBinding{};
+    tb.active = true;
+    tb.dirty = true;
+    tb.bindingId = bindingId;
+    tb.targetTag = targetTag;
+    tb.valueId = valueId;
+    tb.decimals = decimals > 6u ? 6u : decimals;
+    tb.flags = flags;
+    tb.groupingChar = groupingChar;
+    tb.decimalChar = decimalChar;
+    tb.scale = std::isfinite(scale) ? scale : 1.f;
+    tb.offset = std::isfinite(offset) ? offset : 0.f;
+    tb.minVal = std::isfinite(minVal) ? minVal : 0.f;
+    tb.maxVal = std::isfinite(maxVal) ? maxVal : 0.f;
+    tb.step = std::isfinite(step) ? step : 0.f;
+    tb.prefixLen = prefixLen > kMaxTextAffixBytes ? kMaxTextAffixBytes : prefixLen;
+    if (tb.prefixLen > 0u && prefix != nullptr) {
+      std::memcpy(tb.prefix, prefix, tb.prefixLen);
+    }
+    tb.suffixLen = suffixLen > kMaxTextAffixBytes ? kMaxTextAffixBytes : suffixLen;
+    if (tb.suffixLen > 0u && suffix != nullptr) {
+      std::memcpy(tb.suffix, suffix, tb.suffixLen);
+    }
+    nodes[valueId].dirty = true;
+    return true;
+  }
+
+  void unbindTextFormat(int32_t bindingId) noexcept {
+    bool changed = false;
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && textBindings[i].bindingId == bindingId) {
+        textBindings[i].active = false;
+        changed = true;
+      }
+    }
+    if (changed) compactTextBindings();
+  }
+
+  bool hasTextBindingsForTag(int32_t tag) const noexcept {
+    if (tag <= 0) return false;
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && textBindings[i].targetTag == tag) return true;
+    }
+    return false;
+  }
+
+  int32_t collectDirtyTextWrites(DirtyTextWrite *out, int32_t cap) noexcept {
+    if (!out || cap <= 0) return 0;
+    int32_t written = 0;
+    for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
+      TextFormatBinding &tb = textBindings[i];
+      if (!tb.active || !validId(tb.valueId)) continue;
+      if (!tb.dirty && !nodes[tb.valueId].dirty) continue;
+      tb.dirty = false;
+      char buf[kMaxFormattedTextBytes]{};
+      const uint8_t len = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      if (tb.hasEmitted && len == tb.lastLen && std::memcmp(buf, tb.lastFormatted, len) == 0) {
+        continue;
+      }
+      tb.hasEmitted = true;
+      tb.lastLen = len;
+      std::memcpy(tb.lastFormatted, buf, static_cast<size_t>(len) + 1u);
+      DirtyTextWrite &w = out[written++];
+      w.targetTag = tb.targetTag;
+      w.len = len;
+      std::memcpy(w.utf8, buf, static_cast<size_t>(len) + 1u);
+    }
+    return written;
+  }
+
+  int32_t collectTagTextWrites(int32_t tag, DirtyTextWrite *out, int32_t cap) noexcept {
+    if (tag <= 0 || !out || cap <= 0) return 0;
+    int32_t written = 0;
+    for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
+      TextFormatBinding &tb = textBindings[i];
+      if (!tb.active || tb.targetTag != tag || !validId(tb.valueId)) continue;
+      tb.dirty = false;
+      char buf[kMaxFormattedTextBytes]{};
+      const uint8_t len = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      tb.hasEmitted = true;
+      tb.lastLen = len;
+      std::memcpy(tb.lastFormatted, buf, static_cast<size_t>(len) + 1u);
+      DirtyTextWrite &w = out[written++];
+      w.targetTag = tb.targetTag;
+      w.len = len;
+      std::memcpy(w.utf8, buf, static_cast<size_t>(len) + 1u);
+    }
+    return written;
+  }
+
   void unbindTag(int32_t targetTag) noexcept {
     bool changed = false;
     for (int32_t i = 0; i < bindingCount; ++i) {
@@ -1044,6 +1294,14 @@ class GraphState {
       }
     }
     if (changed) compactBindings();
+    bool textChanged = false;
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && textBindings[i].targetTag == targetTag) {
+        textBindings[i].active = false;
+        textChanged = true;
+      }
+    }
+    if (textChanged) compactTextBindings();
     for (int32_t i = trackCount - 1; i >= 0; --i) {
       if (tracks[i].targetTag == targetTag) {
         const int32_t tid = tracks[i].trackId;
@@ -1573,6 +1831,56 @@ class GraphState {
           armFlip(targetTag, durMs, easing);
           break;
         }
+        case kCmdBindTextFormat: {
+          if (ii + 8u > iLen || !floats || fi + 5u > fLen) return fx;
+          const int32_t bid = ints[ii++];
+          const int32_t targetTag = ints[ii++];
+          const int32_t valueId = ints[ii++];
+          const uint8_t dec = static_cast<uint8_t>(std::max<int32_t>(0, ints[ii++]));
+          const uint8_t flags = static_cast<uint8_t>(ints[ii++] & 0xFF);
+          const char groupCh = static_cast<char>(ints[ii++] & 0xFF);
+          const char decCh = static_cast<char>(ints[ii++] & 0xFF);
+          const int32_t rawPreLen = ints[ii++];
+          const uint32_t preLen = rawPreLen > 0 ? static_cast<uint32_t>(rawPreLen) : 0u;
+          const uint32_t preWords = (preLen + 3u) / 4u;
+          if (preLen > static_cast<uint32_t>(kMaxTextAffixBytes) || ii + preWords + 1u > iLen) return fx;
+          char preBuf[kMaxTextAffixBytes]{};
+          for (uint32_t w = 0u; w < preWords; ++w) {
+            const uint32_t word = static_cast<uint32_t>(ints[ii++]);
+            for (uint32_t b = 0u; b < 4u && (w * 4u + b) < preLen; ++b) {
+              preBuf[w * 4u + b] = static_cast<char>((word >> (b * 8u)) & 0xFFu);
+            }
+          }
+          const int32_t rawSufLen = ints[ii++];
+          const uint32_t sufLen = rawSufLen > 0 ? static_cast<uint32_t>(rawSufLen) : 0u;
+          const uint32_t sufWords = (sufLen + 3u) / 4u;
+          if (sufLen > static_cast<uint32_t>(kMaxTextAffixBytes) || ii + sufWords > iLen) return fx;
+          char sufBuf[kMaxTextAffixBytes]{};
+          for (uint32_t w = 0u; w < sufWords; ++w) {
+            const uint32_t word = static_cast<uint32_t>(ints[ii++]);
+            for (uint32_t b = 0u; b < 4u && (w * 4u + b) < sufLen; ++b) {
+              sufBuf[w * 4u + b] = static_cast<char>((word >> (b * 8u)) & 0xFFu);
+            }
+          }
+          const float scale = floats[fi++];
+          const float offset = floats[fi++];
+          const float minVal = floats[fi++];
+          const float maxVal = floats[fi++];
+          const float step = floats[fi++];
+          if (bindTextFormat(
+                  bid, targetTag, valueId, dec, flags, groupCh, decCh,
+                  scale, offset, minVal, maxVal, step,
+                  preBuf, static_cast<uint8_t>(preLen),
+                  sufBuf, static_cast<uint8_t>(sufLen))) {
+            fx.needsEval = true;
+          }
+          break;
+        }
+        case kCmdUnbindTextFormat: {
+          if (ii + 1u > iLen) return fx;
+          unbindTextFormat(ints[ii++]);
+          break;
+        }
         default:
           return fx;
       }
@@ -1771,6 +2079,11 @@ class GraphState {
         tracks[i].dirty = false;
       }
     }
+    for (int32_t i = 0; i < textBindingCount; ++i) {
+      if (textBindings[i].active && validId(textBindings[i].valueId) && nodes[textBindings[i].valueId].dirty) {
+        textBindings[i].dirty = true;
+      }
+    }
     for (int32_t id = 1; id < kMaxNodes; ++id) nodes[id].dirty = false;
     return dirtyTagCount;
   }
@@ -1791,9 +2104,11 @@ class GraphState {
       scrollBound[id] = false;
     }
     for (int32_t i = 0; i < bindingCount; ++i) bindings[i].active = false;
+    for (int32_t i = 0; i < textBindingCount; ++i) textBindings[i].active = false;
     for (int32_t i = 0; i < trackCount; ++i) tracks[i].active = false;
     for (int32_t i = 0; i < flipArmCount; ++i) flipArms[i].active = false;
     bindingCount = 0;
+    textBindingCount = 0;
     trackCount = 0;
     trackFloatUsed = 0;
     trackColorUsed = 0;
@@ -1996,6 +2311,17 @@ class GraphState {
       }
     }
     bindingCount = write;
+  }
+
+  void compactTextBindings() noexcept {
+    int32_t write = 0;
+    for (int32_t read = 0; read < textBindingCount; ++read) {
+      if (textBindings[read].active) {
+        if (write != read) textBindings[write] = textBindings[read];
+        ++write;
+      }
+    }
+    textBindingCount = write;
   }
 
   static bool advanceNode(Node &n, float dtSec, float dtMs) noexcept {

@@ -246,6 +246,8 @@ export const WIRE_MOTION_CMDS: readonly WireEntry[] = [
   { name: "MOTION_CMD_ARM_FLIP", value: 18, cppName: "kCmdArmFlip" },
   { name: "MOTION_CMD_UNBIND_KEYBOARD", value: 19, cppName: "kCmdUnbindKeyboard" },
   { name: "MOTION_CMD_UNBIND_PROP_RESTORE", value: 20, cppName: "kCmdUnbindPropRestore" },
+  { name: "MOTION_CMD_BIND_TEXT_FORMAT", value: 21, cppName: "kCmdBindTextFormat" },
+  { name: "MOTION_CMD_UNBIND_TEXT_FORMAT", value: 22, cppName: "kCmdUnbindTextFormat" },
 ];
 
 export const WIRE_MOTION_OPS: readonly WireEntry[] = [

@@ -254,7 +254,67 @@ jboolean motionHasTargetBindings(jni::alias_ref<jclass>, jlong handle, jint tag)
   for (int32_t i = 0; i < h->graph.trackCount; ++i) {
     if (h->graph.tracks[i].active && h->graph.tracks[i].targetTag == tag) return JNI_TRUE;
   }
+  if (h->graph.hasTextBindingsForTag(tag)) return JNI_TRUE;
   return JNI_FALSE;
+}
+
+jint motionDrainDirtyTextWrites(
+    jni::alias_ref<jclass>,
+    jlong handle,
+    jni::alias_ref<jintArray> outTags,
+    jni::alias_ref<jintArray> outLens,
+    jni::alias_ref<jbyteArray> outBytes) {
+  auto *h = fromMotionHandle(handle);
+  if (!h || !outTags || !outLens || !outBytes) return 0;
+  const int32_t cap = std::min<int32_t>(
+      std::min<int32_t>(static_cast<int32_t>(outTags->size()), static_cast<int32_t>(outLens->size())),
+      std::min<int32_t>(motion::kMaxTextBindings, static_cast<int32_t>(outBytes->size() / motion::kMaxFormattedTextBytes)));
+  if (cap <= 0) return 0;
+  motion::DirtyTextWrite stackWrites[64]{};
+  const int32_t effCap = std::min<int32_t>(cap, 64);
+  const int32_t n = h->graph.collectDirtyTextWrites(stackWrites, effCap);
+  if (n <= 0) return 0;
+  jint tags[64]{};
+  jint lens[64]{};
+  int32_t totalBytes = 0;
+  for (int32_t i = 0; i < n; ++i) {
+    tags[i] = stackWrites[i].targetTag;
+    lens[i] = static_cast<jint>(stackWrites[i].len);
+    totalBytes += stackWrites[i].len;
+  }
+  outTags->setRegion(0, static_cast<size_t>(n), tags);
+  outLens->setRegion(0, static_cast<size_t>(n), lens);
+  if (totalBytes > 0) {
+    jbyte buf[64 * motion::kMaxFormattedTextBytes]{};
+    int32_t off = 0;
+    for (int32_t i = 0; i < n; ++i) {
+      if (stackWrites[i].len > 0u) {
+        std::memcpy(buf + off, stackWrites[i].utf8, stackWrites[i].len);
+        off += stackWrites[i].len;
+      }
+    }
+    outBytes->setRegion(0, static_cast<size_t>(off), buf);
+  }
+  return n;
+}
+
+jint motionCollectTagTextWrites(
+    jni::alias_ref<jclass>,
+    jlong handle,
+    jint tag,
+    jni::alias_ref<jintArray> outLens,
+    jni::alias_ref<jbyteArray> outBytes) {
+  auto *h = fromMotionHandle(handle);
+  if (!h || tag <= 0 || !outLens || !outBytes) return 0;
+  motion::DirtyTextWrite w{};
+  const int32_t n = h->graph.collectTagTextWrites(tag, &w, 1);
+  if (n <= 0) return 0;
+  const jint len = static_cast<jint>(w.len);
+  outLens->setRegion(0, 1, &len);
+  if (w.len > 0u && static_cast<size_t>(w.len) <= outBytes->size()) {
+    outBytes->setRegion(0, static_cast<size_t>(w.len), reinterpret_cast<const jbyte *>(w.utf8));
+  }
+  return 1;
 }
 
 jint motionDrainRestoredTags(jni::alias_ref<jclass>, jlong handle, jni::alias_ref<jintArray> outTags) {
@@ -766,6 +826,8 @@ void registerRulesJniNatives() {
           makeNativeMethod("drainRestoredTags", motionDrainRestoredTags),
           makeNativeMethod("drainDirtyWrites", motionDrainDirtyWrites),
           makeNativeMethod("collectTagWrites", motionCollectTagWrites),
+          makeNativeMethod("drainDirtyTextWrites", motionDrainDirtyTextWrites),
+          makeNativeMethod("collectTagTextWrites", motionCollectTagTextWrites),
           makeNativeMethod("drainFinishes", motionDrainFinishes),
       });
 

@@ -42,6 +42,9 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   private val dirtyWriteFloats = FloatArray(MAX_DIRTY_WRITES)
   private val finishInts = IntArray(MAX_FINISHES * 3)
   private val finishFloats = FloatArray(MAX_FINISHES)
+  private val dirtyTextTags = IntArray(64)
+  private val dirtyTextLens = IntArray(64)
+  private val dirtyTextBytes = ByteArray(64 * 96)
 
   // Scroll bindings: scrollTag -> list of (valueId, axis, clampMax, maxDp)
   private class ScrollLink(val scrollTag: Int, val valueId: Int, val axis: Int, val clampMax: Boolean, val maxDp: Float)
@@ -225,6 +228,15 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     if (h != 0L && MotionGraphCoreJni.hasTargetBindings(h, tag)) {
       val count = MotionGraphCoreJni.collectTagWrites(h, tag, dirtyWriteInts, dirtyWriteFloats)
       if (count > 0) applyWriteSpan(tag, 0, count)
+      val tn = MotionGraphCoreJni.collectTagTextWrites(h, tag, dirtyTextLens, dirtyTextBytes)
+      if (tn > 0) {
+        val len = dirtyTextLens[0]
+        if (len >= 0 && len <= dirtyTextBytes.size) {
+          (viewFor(tag) as? expo.modules.svelteengine.views.EngineText)?.setDirectFormattedText(
+            String(dirtyTextBytes, 0, len, Charsets.UTF_8),
+          )
+        }
+      }
     }
   }
 
@@ -307,17 +319,31 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       restoreViewOverrides(restoredTagsBuf[i])
     }
     val writeCount = MotionGraphCoreJni.drainDirtyWrites(h, dirtyWriteInts, dirtyWriteFloats)
-    if (writeCount <= 0) return
-
-    var spanStart = 0
-    while (spanStart < writeCount) {
-      val tag = dirtyWriteInts[spanStart * 3]
-      var spanEnd = spanStart + 1
-      while (spanEnd < writeCount && dirtyWriteInts[spanEnd * 3] == tag) {
-        spanEnd++
+    if (writeCount > 0) {
+      var spanStart = 0
+      while (spanStart < writeCount) {
+        val tag = dirtyWriteInts[spanStart * 3]
+        var spanEnd = spanStart + 1
+        while (spanEnd < writeCount && dirtyWriteInts[spanEnd * 3] == tag) {
+          spanEnd++
+        }
+        applyWriteSpan(tag, spanStart, spanEnd)
+        spanStart = spanEnd
       }
-      applyWriteSpan(tag, spanStart, spanEnd)
-      spanStart = spanEnd
+    }
+    val textCount = MotionGraphCoreJni.drainDirtyTextWrites(h, dirtyTextTags, dirtyTextLens, dirtyTextBytes)
+    if (textCount > 0) {
+      var off = 0
+      for (i in 0 until textCount) {
+        val tag = dirtyTextTags[i]
+        val len = dirtyTextLens[i]
+        if (len >= 0 && off + len <= dirtyTextBytes.size) {
+          (viewFor(tag) as? expo.modules.svelteengine.views.EngineText)?.setDirectFormattedText(
+            String(dirtyTextBytes, off, len, Charsets.UTF_8),
+          )
+          off += len
+        }
+      }
     }
   }
 

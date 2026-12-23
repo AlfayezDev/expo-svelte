@@ -21,8 +21,83 @@ bool DirectEngineCore::isRtlScrollContent(uint16_t slot) const noexcept {
 
 /** Yoga's left, but 0 for right-to-left scroll content that overflows to the left (React Native's AndroidHorizontalScrollContentViewShadowNode). */
 float DirectEngineCore::layoutLeftDp(uint16_t slot) const noexcept {
+  if (aux_[slot].boundaryOriginValid) return aux_[slot].boundaryLeftDp;
   const float left = sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[slot]));
   return left < 0.f && isRtlScrollContent(slot) ? 0.f : left;
+}
+
+float DirectEngineCore::layoutTopDp(uint16_t slot) const noexcept {
+  if (aux_[slot].boundaryOriginValid) return aux_[slot].boundaryTopDp;
+  return sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[slot]));
+}
+
+bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept {
+  if (slot == rootSlot) return false;
+  if (arena_.stateOf(slot) != SlotState::Live) return false;
+  const auto &a = aux_[slot];
+  if (!a.createdOnWire || !a.committedLayout.valid || a.committedLayout.displayNone != 0) return false;
+  if (a.layoutMutated || a.childrenDirty) return false;
+  const Kind k = arena_.kindOf(slot);
+  if (k == kModal || k == kText || k == kScroll || k == kList) return false;
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg || YGNodeHasMeasureFunc(yg)) return false;
+
+  const YGValue w = YGNodeStyleGetWidth(yg);
+  const YGValue h = YGNodeStyleGetHeight(yg);
+  if (w.unit != YGUnitPoint || h.unit != YGUnitPoint) return false;
+  if (!std::isfinite(w.value) || !std::isfinite(h.value) || w.value <= 0.f || h.value <= 0.f) return false;
+  if (YGNodeStyleGetMinWidth(yg).unit != YGUnitUndefined || YGNodeStyleGetMaxWidth(yg).unit != YGUnitUndefined ||
+      YGNodeStyleGetMinHeight(yg).unit != YGUnitUndefined || YGNodeStyleGetMaxHeight(yg).unit != YGUnitUndefined) {
+    return false;
+  }
+  if (!std::isnan(YGNodeStyleGetAspectRatio(yg))) return false;
+  if (YGNodeStyleGetDisplay(yg) != YGDisplayFlex) return false;
+  // Zero margins guarantee `YGNodeCalculateLayout(B, w, h, dir)` uses exact `(w, h)` without margin inflation.
+  for (int e = 0; e < 9; ++e) {
+    const YGValue m = YGNodeStyleGetMargin(yg, static_cast<YGEdge>(e));
+    if (m.unit != YGUnitUndefined && !(m.unit == YGUnitPoint && m.value == 0.f)) return false;
+  }
+  // Verify committed frame matches explicit Point dimensions within 1 physical pixel (fractional DPR rounding).
+  float committedWPx = 0.f, committedHPx = 0.f;
+  std::memcpy(&committedWPx, &a.committedLayout.wPxBits, sizeof(float));
+  std::memcpy(&committedHPx, &a.committedLayout.hPxBits, sizeof(float));
+  const float expectedWPx = sanitizeFloat(w.value * scale);
+  const float expectedHPx = sanitizeFloat(h.value * scale);
+  if (std::fabs(committedWPx - expectedWPx) > 1.0f || std::fabs(committedHPx - expectedHPx) > 1.0f) return false;
+
+  // Verify accumulated origin is pixel-grid-aligned so `roundLayoutResultsToPixelGrid(B, 0, 0)` matches root layout bit-for-bit.
+  const float d = activeDensity_ > 0.f ? activeDensity_ : 1.f;
+  float absX = 0.f, absY = 0.f;
+  uint32_t cur = slot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t s = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(s) == kModal) return false;
+    if (ygNodes_[s]) {
+      absX += layoutLeftDp(s);
+      absY += layoutTopDp(s);
+    }
+    cur = arena_.parentOf(s);
+    ++hops;
+  }
+  const float sx = absX * d;
+  const float sy = absY * d;
+  if (std::fabs(sx - std::round(sx)) > 1e-3f || std::fabs(sy - std::round(sy)) > 1e-3f) return false;
+  return true;
+}
+
+uint32_t DirectEngineCore::findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept {
+  // Always climb to a STRICT ancestor of `slot` so `slot`'s own mutation cannot alter the boundary's size.
+  uint32_t cur = arena_.parentOf(slot);
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t s = static_cast<uint16_t>(cur);
+    if (arena_.kindOf(s) == kModal) return kNoSlot;
+    if (isRelayoutBoundary(s, rootSlot, scale)) return s;
+    cur = arena_.parentOf(s);
+    ++hops;
+  }
+  return kNoSlot;
 }
 
 CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float scale) const noexcept {
@@ -31,7 +106,7 @@ CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float sc
   if (!yg) return lm;
   lm.valid = true;
   const float xPx = sanitizeFloat(layoutLeftDp(slot) * scale);
-  const float yPx = sanitizeFloat(YGNodeLayoutGetTop(yg) * scale);
+  const float yPx = sanitizeFloat(layoutTopDp(slot) * scale);
   const float wPx = sanitizeFloat(YGNodeLayoutGetWidth(yg) * scale);
   const float hPx = sanitizeFloat(YGNodeLayoutGetHeight(yg) * scale);
   // contentInsets must include both padding and border per edge to match platform layout semantics.
@@ -93,6 +168,7 @@ void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surface
     if (f.depth > kMaxTreeDepth) continue;
     const uint16_t s = f.slot;
     aux_[s].propsDirty = true;
+    enqueueDirtySlot(s);
     const bool nodeRtl = resolveNodeRtl(s, surfaceRtl);
     if (props_[s].edgeSlab != kNoSlab) {
       syncYogaBordersForRtl(s, nodeRtl);
@@ -107,6 +183,7 @@ void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surface
       stack.push_back({static_cast<uint16_t>(ch), f.depth + 1});
     }
   }
+  markSurfaceStructuralDirty(arena_.surfaceIdxOf(rootSlot));
 }
 
 
@@ -124,33 +201,171 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
   commitTextMeasures_ = 0u;
+  auto &sd = surfaceDirty_[static_cast<uint32_t>(idx)];
+  const uint32_t paintOnlyUpdates = sd.pendingPaintOnlyTextUpdates;
   uint32_t layoutRootsRun = 0u;
+  uint32_t layoutBoundariesHit = 0u;
   uint32_t dirtySlots = 0u;
 
-  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
-  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
-  // an unrelated node's prepared layout index.
-  {
-    uint32_t hops = 0;
-    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
-         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
-      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+  // Clear ONLY previously prepared-text handles (`O(measured)` instead of sweeping all `surf->headSlot` nodes).
+  for (uint16_t ps : sd.preparedTextSlots) {
+    if (ps < aux_.size()) aux_[ps].lastPreparedHandle = -1;
+  }
+  sd.preparedTextSlots.clear();
+
+  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation, zero allocations).
+  auto &surfaceDeletes = scratchSurfaceDeletes_;
+  surfaceDeletes.clear();
+  if (!pendingDeleteQueue_.empty()) {
+    scratchRemainingDeletes_.clear();
+    for (const auto &pd : pendingDeleteQueue_) {
+      if (pd.surfaceId == surfaceId) {
+        surfaceDeletes.push_back(pd.slot);
+      } else {
+        scratchRemainingDeletes_.push_back(pd);
+      }
     }
+    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
+  }
+
+  const bool configDirty = surfaceLayoutConfigDirty_[idx];
+  const float wScale = wireScale();
+  const bool rootReady = surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr &&
+                         aux_[surf->rootSlot].committedLayout.valid;
+
+  // O(dirty) Paint-Only & Fixed-Box Text Fast Path:
+  // Zero Yoga runs, zero full-tree DFS, zero structural sweeps — touches ONLY mutated slots!
+  if (!configDirty && !sd.structuralDirty && !sd.layoutDirty && surfaceDeletes.empty() &&
+      rootReady && activeModalCount_ == 0u) {
+    const auto tYogaEnd = std::chrono::steady_clock::now();
+    uint32_t visited = 0u;
+    for (uint16_t slot : sd.dirtySlots) {
+      if (slot >= aux_.size()) continue;
+      auto &a = aux_[slot];
+      a.inDirtyList = false;
+      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
+      ++visited;
+      const int32_t tag = arena_.tagOf(slot);
+      const Kind kind = arena_.kindOf(slot);
+      bool mutated = false;
+      if (a.propsDirty) {
+        outBatch.putInt(kOpUpdateProps);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+        a.propsDirty = false;
+        mutated = true;
+      }
+      if (a.stateDirty && kindHasState(kind)) {
+        if (kind == kText) ensurePreparedTextForSlot(slot);
+        outBatch.putInt(kOpUpdateState);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
+        a.stateDirty = false;
+        a.lastPreparedHandle = -1;
+        mutated = true;
+      }
+      if (mutated) ++dirtySlots;
+    }
+    sd.clearForCommit();
+    outBatch.putInt(kOpEnd);
+
+    const auto tCommitEnd = std::chrono::steady_clock::now();
+    const auto diffUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tYogaEnd).count());
+    const auto totalUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tCommitStart).count());
+    telemetry_.commitSeq = txSeq;
+    ++telemetry_.totalCommits;
+    telemetry_.liveSlots = surf->nodeCount;
+    telemetry_.visitedSlots = visited;
+    telemetry_.dirtySlots = dirtySlots;
+    telemetry_.layoutRootsRun = 0u;
+    telemetry_.layoutBoundariesHit = 0u;
+    telemetry_.textMeasures = commitTextMeasures_;
+    telemetry_.paintOnlyTextUpdates = paintOnlyUpdates;
+    telemetry_.lazyCulledSlots = 0u;
+    telemetry_.emittedOps = static_cast<uint32_t>(outBatch.ops.size());
+    telemetry_.decodeUs = pendingDecodeUs_;
+    pendingDecodeUs_ = 0u;
+    telemetry_.yogaUs = 0u;
+    telemetry_.diffUs = diffUs;
+    telemetry_.totalCommitUs = totalUs;
+    if (totalUs > telemetry_.maxCommitUs) telemetry_.maxCommitUs = totalUs;
+    telemetry_.totalVisitedSlots += visited;
+    telemetry_.totalTextMeasures += commitTextMeasures_;
+    telemetry_.totalPaintOnlyTextUpdates += paintOnlyUpdates;
+    return CoreStatus::Ok;
   }
 
   // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
   const auto tYogaStart = std::chrono::steady_clock::now();
-  const bool configDirty = surfaceLayoutConfigDirty_[idx];
   bool ranLayout = false;
+  uint16_t boundaryRoots[kMaxBoundaryDirtySlots]{};
+  uint32_t boundaryRootCount = 0u;
+  bool usedBoundaryLayout = false;
   try {
     if (lastPointScaleFactor_ != activeDensity_) {
       YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
       lastPointScaleFactor_ = activeDensity_;
     }
     const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
-    if (surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr) {
+
+    // RelayoutBoundary Fast Path: when every layout-dirty slot sits strictly inside a valid fixed-box
+    // boundary with pixel-aligned origin and zero structural/config/modal changes, run Yoga ONLY on
+    // those boundary subtrees instead of `rootYg` (avoids full-tree `roundLayoutResultsToPixelGrid`).
+    if (!configDirty && !sd.structuralDirty && !sd.fullLayoutDirty && surfaceDeletes.empty() &&
+        rootReady && activeModalCount_ == 0u && !sd.layoutDirtySlots.empty()) {
+      const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
+      bool allBounded = true;
+      for (uint16_t ls : sd.layoutDirtySlots) {
+        const uint32_t b = findRelayoutBoundary(ls, rootSlot, wScale);
+        if (b == kNoSlot) {
+          allBounded = false;
+          break;
+        }
+        bool dup = false;
+        for (uint32_t k = 0; k < boundaryRootCount; ++k) {
+          if (boundaryRoots[k] == static_cast<uint16_t>(b)) { dup = true; break; }
+        }
+        if (!dup && boundaryRootCount < kMaxBoundaryDirtySlots) {
+          boundaryRoots[boundaryRootCount++] = static_cast<uint16_t>(b);
+        }
+      }
+      if (allBounded && boundaryRootCount > 0u) {
+        for (uint32_t k = 0; k < boundaryRootCount; ++k) {
+          const uint16_t b = boundaryRoots[k];
+          YGNodeRef bYg = ygNodes_[b];
+          if (!aux_[b].boundaryOriginValid) {
+            aux_[b].boundaryLeftDp = layoutLeftDp(b);
+            aux_[b].boundaryTopDp = layoutTopDp(b);
+            aux_[b].boundaryOriginValid = true;
+          }
+          const float bw = YGNodeStyleGetWidth(bYg).value;
+          const float bh = YGNodeStyleGetHeight(bYg).value;
+          const uint32_t p = arena_.parentOf(b);
+          const bool parentRtl = (p != kNoSlot) ? resolveNodeRtl(static_cast<uint16_t>(p), activeRtl_) : activeRtl_;
+          const YGDirection bDir = (parentRtl && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
+          YGNodeCalculateLayout(bYg, bw, bh, bDir);
+          YGNodeSetHasNewLayout(bYg, false);
+          ranLayout = true;
+          ++layoutRootsRun;
+          ++layoutBoundariesHit;
+        }
+        usedBoundaryLayout = true;
+      }
+    }
+
+    if (!usedBoundaryLayout && surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr) {
       YGNodeRef rootYg = ygNodes_[surf->rootSlot];
-      if (configDirty || YGNodeIsDirty(rootYg) || !aux_[surf->rootSlot].committedLayout.valid) {
+      if (configDirty || sd.layoutDirty || YGNodeIsDirty(rootYg) || !aux_[surf->rootSlot].committedLayout.valid) {
+        // Clear any saved boundary origins before full root layout re-establishes true parent-relative Yoga positions.
+        uint32_t hops = 0;
+        for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+             s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+          aux_[static_cast<uint16_t>(s)].boundaryOriginValid = false;
+        }
         YGNodeCalculateLayout(rootYg, surf->widthDp, surf->heightDp, dir);
         ranLayout = true;
         ++layoutRootsRun;
@@ -183,6 +398,155 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
   const auto tYogaEnd = std::chrono::steady_clock::now();
 
+  // Clear `layoutMutated` flags for slots dirtied in this commit.
+  for (uint16_t ls : sd.layoutDirtySlots) {
+    if (ls < aux_.size()) aux_[ls].layoutMutated = false;
+  }
+
+  // O(subtree + dirty) Boundary-Only Diff Fast Path: skip full-surface DFS and structural passes!
+  if (usedBoundaryLayout) {
+    auto &ordered = scratchOrdered_;
+    ordered.clear();
+    auto &stack = scratchStack_;
+    stack.clear();
+    for (uint32_t k = 0; k < boundaryRootCount; ++k) {
+      const uint16_t b = boundaryRoots[k];
+      const size_t mark = scratchKids_.size();
+      for (uint32_t ch = arena_.firstChildOf(b); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      }
+      for (size_t i = scratchKids_.size(); i > mark; --i) {
+        stack.push_back({scratchKids_[i - 1], 1});
+      }
+      scratchKids_.resize(mark);
+    }
+    while (!stack.empty()) {
+      const DfsFrame f = stack.back();
+      stack.pop_back();
+      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      ordered.push_back(f.slot);
+      const size_t mark = scratchKids_.size();
+      for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      }
+      for (size_t i = scratchKids_.size(); i > mark; --i) {
+        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+      }
+      scratchKids_.resize(mark);
+    }
+    // Emit props/state/layout diff for boundary descendants first, then any remaining dirtySlots outside boundaries.
+    for (uint16_t slot : ordered) {
+      auto &a = aux_[slot];
+      a.inDirtyList = false;
+      const int32_t tag = arena_.tagOf(slot);
+      const Kind kind = arena_.kindOf(slot);
+      bool slotMutated = false;
+      if (a.propsDirty) {
+        outBatch.putInt(kOpUpdateProps);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+        a.propsDirty = false;
+        slotMutated = true;
+      }
+      if (a.stateDirty && kindHasState(kind)) {
+        if (kind == kText) ensurePreparedTextForSlot(slot);
+        outBatch.putInt(kOpUpdateState);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
+        a.stateDirty = false;
+        a.lastPreparedHandle = -1;
+        slotMutated = true;
+      }
+      YGNodeRef yg = ygNodes_[slot];
+      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid) {
+        const CommittedLayout lm = computeCommittedLayout(slot, wScale);
+        if (yg) YGNodeSetHasNewLayout(yg, false);
+        if (lm != a.committedLayout) {
+          const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
+          encodeLayoutOp(outBatch, tag, lm);
+          a.committedLayout = lm;
+          slotMutated = true;
+          if (sizeChanged && props_[slot].radiusPercentMask != 0) {
+            outBatch.putInt(kOpUpdateProps);
+            outBatch.putInt(tag);
+            outBatch.putInt(kind);
+            encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+          }
+          if (kind == kForeign) {
+            appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
+          }
+        }
+      }
+      if (slotMutated) ++dirtySlots;
+    }
+    uint32_t extraVisited = 0u;
+    for (uint16_t slot : sd.dirtySlots) {
+      if (slot >= aux_.size()) continue;
+      auto &a = aux_[slot];
+      if (!a.inDirtyList) continue;
+      a.inDirtyList = false;
+      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
+      ++extraVisited;
+      const int32_t tag = arena_.tagOf(slot);
+      const Kind kind = arena_.kindOf(slot);
+      bool slotMutated = false;
+      if (a.propsDirty) {
+        outBatch.putInt(kOpUpdateProps);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+        a.propsDirty = false;
+        slotMutated = true;
+      }
+      if (a.stateDirty && kindHasState(kind)) {
+        if (kind == kText) ensurePreparedTextForSlot(slot);
+        outBatch.putInt(kOpUpdateState);
+        outBatch.putInt(tag);
+        outBatch.putInt(kind);
+        encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
+        a.stateDirty = false;
+        a.lastPreparedHandle = -1;
+        slotMutated = true;
+      }
+      if (slotMutated) ++dirtySlots;
+    }
+    sd.clearForCommit();
+    outBatch.putInt(kOpEnd);
+
+    const auto tCommitEnd = std::chrono::steady_clock::now();
+    const auto yogaUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(tYogaEnd - tYogaStart).count());
+    const auto diffUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tYogaEnd).count());
+    const auto totalUs = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(tCommitEnd - tCommitStart).count());
+    telemetry_.commitSeq = txSeq;
+    ++telemetry_.totalCommits;
+    telemetry_.liveSlots = surf->nodeCount;
+    telemetry_.visitedSlots = static_cast<uint32_t>(ordered.size()) + extraVisited;
+    telemetry_.dirtySlots = dirtySlots;
+    telemetry_.layoutRootsRun = layoutRootsRun;
+    telemetry_.layoutBoundariesHit = layoutBoundariesHit;
+    telemetry_.textMeasures = commitTextMeasures_;
+    telemetry_.paintOnlyTextUpdates = paintOnlyUpdates;
+    telemetry_.lazyCulledSlots = 0u;
+    telemetry_.emittedOps = static_cast<uint32_t>(outBatch.ops.size());
+    telemetry_.decodeUs = pendingDecodeUs_;
+    pendingDecodeUs_ = 0u;
+    telemetry_.yogaUs = yogaUs;
+    telemetry_.diffUs = diffUs;
+    telemetry_.totalCommitUs = totalUs;
+    if (totalUs > telemetry_.maxCommitUs) telemetry_.maxCommitUs = totalUs;
+    if (yogaUs > telemetry_.maxYogaUs) telemetry_.maxYogaUs = yogaUs;
+    telemetry_.totalVisitedSlots += telemetry_.visitedSlots;
+    telemetry_.totalLayoutRootsRun += layoutRootsRun;
+    telemetry_.totalTextMeasures += commitTextMeasures_;
+    telemetry_.totalPaintOnlyTextUpdates += paintOnlyUpdates;
+    return CoreStatus::Ok;
+  }
+
   // Collect live slots on this surface using reusable scratch buffers.
   auto &ordered = scratchOrdered_;
   ordered.clear();
@@ -207,21 +571,6 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
   }
 
-  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation, zero allocations).
-  auto &surfaceDeletes = scratchSurfaceDeletes_;
-  surfaceDeletes.clear();
-  if (!pendingDeleteQueue_.empty()) {
-    scratchRemainingDeletes_.clear();
-    for (const auto &pd : pendingDeleteQueue_) {
-      if (pd.surfaceId == surfaceId) {
-        surfaceDeletes.push_back(pd.slot);
-      } else {
-        scratchRemainingDeletes_.push_back(pd);
-      }
-    }
-    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
-  }
-
   // Optional mutant #3: deliberately emit DELETE before REMOVE to prove DST catches ordering bugs.
   auto emitPendingDeletes = [&]() {
     for (uint16_t slot : surfaceDeletes) {
@@ -234,7 +583,6 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   if (dstMutant_ == 3) emitPendingDeletes();
 
   // Emit OP_CREATE for newly created slots (fuses kText fragments into OP_CREATE to avoid a second OP_UPDATE_STATE).
-  const float wScale = wireScale();
   for (uint16_t slot : ordered) {
     if (!aux_[slot].createdOnWire) {
       const int32_t tag = arena_.tagOf(slot);
@@ -545,6 +893,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     if (slotMutated) ++dirtySlots;
   }
 
+  // Clear dirty tracking on this surface after full structural commit.
+  for (uint16_t ds : sd.dirtySlots) {
+    if (ds < aux_.size()) aux_[ds].inDirtyList = false;
+  }
+  sd.clearForCommit();
+
   // Emit OP_DELETE strictly after all OP_REMOVEs.
   if (dstMutant_ != 3) emitPendingDeletes();
 
@@ -563,9 +917,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   telemetry_.visitedSlots = static_cast<uint32_t>(ordered.size());
   telemetry_.dirtySlots = dirtySlots + static_cast<uint32_t>(surfaceDeletes.size());
   telemetry_.layoutRootsRun = layoutRootsRun;
-  telemetry_.layoutBoundariesHit = 0u;
+  telemetry_.layoutBoundariesHit = layoutBoundariesHit;
   telemetry_.textMeasures = commitTextMeasures_;
-  telemetry_.paintOnlyTextUpdates = 0u;
+  telemetry_.paintOnlyTextUpdates = paintOnlyUpdates;
   telemetry_.lazyCulledSlots = 0u;
   telemetry_.emittedOps = static_cast<uint32_t>(outBatch.ops.size());
   telemetry_.decodeUs = pendingDecodeUs_;
@@ -578,6 +932,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   telemetry_.totalVisitedSlots += telemetry_.visitedSlots;
   telemetry_.totalLayoutRootsRun += layoutRootsRun;
   telemetry_.totalTextMeasures += commitTextMeasures_;
+  telemetry_.totalPaintOnlyTextUpdates += paintOnlyUpdates;
   return CoreStatus::Ok;
 }
 
@@ -758,15 +1113,14 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
 
-  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
-  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
-  // an unrelated node's prepared layout index.
-  {
-    uint32_t hops = 0;
-    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
-         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
-      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
+  // Clear ONLY previously prepared-text handles (`O(measured)` instead of sweeping all slots).
+  const uint8_t animSurfIdx = arena_.surfaceIdxOf(changedSlot);
+  if (animSurfIdx < kMaxSurfaces) {
+    auto &asd = surfaceDirty_[animSurfIdx];
+    for (uint16_t ps : asd.preparedTextSlots) {
+      if (ps < aux_.size()) aux_[ps].lastPreparedHandle = -1;
     }
+    asd.preparedTextSlots.clear();
   }
 
   // Walk upward to see if `changedSlot` lives inside a detached modal Yoga root.
@@ -800,6 +1154,11 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
       YGNodeCalculateLayout(modalRootYg_[ms], mw, mh, dir);
       walkRoot = ms;
     } else if (ygNodes_[walkRoot] != nullptr) {
+      uint32_t clrHops = 0;
+      for (uint32_t s = surf->headSlot; s != kNoSlot && clrHops <= arena_.capacity();
+           s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++clrHops) {
+        aux_[static_cast<uint16_t>(s)].boundaryOriginValid = false;
+      }
       YGNodeCalculateLayout(ygNodes_[walkRoot], surf->widthDp, surf->heightDp, dir);
     }
 
@@ -820,6 +1179,7 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
           aux_[s].committedLayout = lm;
           if (sizeChanged && props_[s].radiusPercentMask != 0) {
             aux_[s].propsDirty = true;
+            enqueueDirtySlot(s);
           }
           outLayoutOps.push_back(arena_.tagOf(s));
           outLayoutOps.push_back(lm.xPxBits);
@@ -964,7 +1324,7 @@ bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const no
   YGNodeRef yg = ygNodes_[slot];
   if (!yg) return false;
   outRect.x = layoutLeftDp(slot);
-  outRect.y = sanitizeFloat(YGNodeLayoutGetTop(yg));
+  outRect.y = layoutTopDp(slot);
   outRect.width = sanitizeFloat(YGNodeLayoutGetWidth(yg));
   outRect.height = sanitizeFloat(YGNodeLayoutGetHeight(yg));
   return true;
@@ -977,7 +1337,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   if (!selfYg) return false;
 
   float x = layoutLeftDp(slot);
-  float y = sanitizeFloat(YGNodeLayoutGetTop(selfYg));
+  float y = layoutTopDp(slot);
   float w = sanitizeFloat(YGNodeLayoutGetWidth(selfYg));
   float h = sanitizeFloat(YGNodeLayoutGetHeight(selfYg));
 
@@ -1040,7 +1400,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
         y += listPlacedYDp_[ps];
       } else {
         x += layoutLeftDp(ps);
-        y += sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[ps]));
+        y += layoutTopDp(ps);
       }
     }
     cur = arena_.parentOf(ps);

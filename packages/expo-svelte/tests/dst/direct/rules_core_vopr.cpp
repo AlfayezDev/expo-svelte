@@ -747,6 +747,78 @@ void testSiblingBugMotionAndGestureInvariants() {
   std::printf("PASS  rules:sibling-invariants (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm, zero-dur track count, owner scroll/kb cleanup)\n");
 }
 
+void testPhaseBTextFormatBindings() {
+  using namespace expo::sveltecore::motion;
+  GraphState g;
+  assert(g.createValue(1, 125430.5f));
+  assert(g.createValue(2, -42.5f));
+  assert(g.createValue(3, 12345.f));
+
+  // 1. Direct C++ formatting: currency, negative percent, plus sign, step, clamp, NaN, Arabic-Indic digits.
+  assert(g.bindTextFormat(
+      10, 5001, 1, 2, kTextFmtGrouping, ',', '.', 1.f, 0.f, 0.f, 0.f, 0.f,
+      "", 0, " SAR", 4));
+  assert(g.bindTextFormat(
+      11, 5002, 2, 1, kTextFmtPlusSign, ',', '.', 1.f, 0.f, 0.f, 0.f, 0.f,
+      "", 0, "%", 1));
+  const char arSuffix[] = " \xD8\xB1.\xD8\xB3";  // " ر.س"
+  assert(g.bindTextFormat(
+      12, 5003, 3, 0, kTextFmtGrouping | kTextFmtArabicDigits | kTextFmtStep | kTextFmtClamp,
+      ',', '.', 1.f, 0.f, 0.f, 50000.f, 500.f,
+      "", 0, arSuffix, static_cast<uint8_t>(sizeof(arSuffix) - 1)));
+  assert(g.telemetry().textBindingsUsed == 3u);
+
+  // collectDirtyTags() MUST preserve text binding dirty flags even if called first!
+  (void)g.collectDirtyTags();
+  DirtyTextWrite writes[8]{};
+  const int32_t n0 = g.collectDirtyTextWrites(writes, 8);
+  assert(n0 == 3);
+  assert(writes[0].targetTag == 5001 && std::strcmp(writes[0].utf8, "125,430.50 SAR") == 0);
+  assert(writes[1].targetTag == 5002 && std::strcmp(writes[1].utf8, "-42.5%") == 0);
+  // 12345 rounded to nearest 500 = 12500 -> ١٢,٥٠٠ ر.س
+  const std::string expectedAr = "\xD9\xA1\xD9\xA2,\xD9\xA5\xD9\xA0\xD9\xA0 \xD8\xB1.\xD8\xB3";
+  assert(writes[2].targetTag == 5003 && std::string(writes[2].utf8, writes[2].len) == expectedAr);
+
+  // Dedupe: nudging value 3 from 12345 -> 12490 still rounds to 12500 -> 0 text writes emitted!
+  assert(g.setValue(3, 12490.f));
+  assert(g.collectDirtyTextWrites(writes, 8) == 0);
+
+  // Positive + sign & NaN safety:
+  assert(g.setValue(2, 12.34f));
+  const int32_t n1 = g.collectDirtyTextWrites(writes, 8);
+  assert(n1 == 1 && std::strcmp(writes[0].utf8, "+12.3%") == 0);
+  assert(g.setValue(1, std::numeric_limits<float>::quiet_NaN()));
+  const int32_t n2 = g.collectDirtyTextWrites(writes, 8);
+  assert(n2 == 1 && std::strcmp(writes[0].utf8, "0.00 SAR") == 0);
+
+  // 2. Binary wire round-trip (`kCmdBindTextFormat` + `kCmdUnbindTextFormat`):
+  const int32_t preWord = static_cast<int32_t>('$');  // "$" (1 byte)
+  const int32_t sufWord = static_cast<int32_t>(' ') | (static_cast<int32_t>('U') << 8) |
+                          (static_cast<int32_t>('S') << 16) | (static_cast<int32_t>('D') << 24);
+  const int32_t wireInts[] = {
+      kCmdCreateValue, 4,
+      kCmdBindTextFormat, 20, 5004, 4, 0, kTextFmtGrouping, ',', '.',
+      1, preWord,
+      4, sufWord,
+  };
+  const float wireFloats[] = {9876.f, 1.f, 0.f, 0.f, 0.f, 0.f};
+  const BatchEffects fx = g.applyBatch(wireInts, static_cast<uint32_t>(sizeof(wireInts) / sizeof(int32_t)), wireFloats, 6);
+  assert(fx.needsEval);
+  const int32_t n3 = g.collectDirtyTextWrites(writes, 8);
+  assert(n3 == 1 && writes[0].targetTag == 5004 && std::strcmp(writes[0].utf8, "$9,876 USD") == 0);
+
+  // Unbind via wire + releaseOwnedByTag cleanup:
+  const int32_t unbindWire[] = {kCmdUnbindTextFormat, 20};
+  (void)g.applyBatch(unbindWire, 2, nullptr, 0);
+  assert(g.telemetry().textBindingsUsed == 3u);
+  g.unbindTag(5001);
+  g.releaseNode(2);
+  g.releaseNode(3);
+  assert(g.telemetry().textBindingsUsed == 0u);
+
+  std::printf("PASS  rules:phase-b-text-format-bindings (currency/percent/Arabic-Indic/step/clamp/NaN/dedupe/wire/cleanup)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -757,5 +829,6 @@ int main() {
   testSwipeRowCore();
   testRulesJniPackAndMutantM25();
   testSiblingBugMotionAndGestureInvariants();
+  testPhaseBTextFormatBindings();
   return 0;
 }

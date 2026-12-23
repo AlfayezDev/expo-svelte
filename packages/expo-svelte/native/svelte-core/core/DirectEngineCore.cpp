@@ -254,6 +254,9 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.propsDirty = true;
   a.stateDirty = kindHasState(kind);
   a.childrenDirty = false;
+  a.inDirtyList = false;
+  a.layoutMutated = false;
+  a.boundaryOriginValid = false;
   a.createdOnWire = false;
   a.insertedOnWire = false;
   a.pendingDeleteOnWire = false;
@@ -261,8 +264,11 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.committedParent = kNoSlot;
   a.committedChildren.clear();
   a.committedLayout = CommittedLayout{};
+  a.boundaryLeftDp = 0.f;
+  a.boundaryTopDp = 0.f;
   a.modalLayoutDirty = false;
   a.lastPreparedHandle = -1;
+  markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
     if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
@@ -348,7 +354,59 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].createdOnWire = false;
   aux_[slot].insertedOnWire = false;
   aux_[slot].pendingDeleteOnWire = false;
+  aux_[slot].inDirtyList = false;
+  aux_[slot].layoutMutated = false;
+  aux_[slot].boundaryOriginValid = false;
   aux_[slot].lastPreparedHandle = -1;
+}
+
+void DirectEngineCore::enqueueDirtySlot(uint16_t slot) {
+  if (dstMutant_ == 30) return;  // Anti-theatre mutant M30: drop dirty-list registration to prove DST catches missed updates.
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  if (!aux_[slot].inDirtyList) {
+    aux_[slot].inDirtyList = true;
+    surfaceDirty_[sIdx].dirtySlots.push_back(slot);
+  }
+}
+
+void DirectEngineCore::markSurfaceStructuralDirty(uint8_t surfIdx) noexcept {
+  if (surfIdx >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[surfIdx];
+  sd.structuralDirty = true;
+  sd.layoutDirty = true;
+  sd.fullLayoutDirty = true;
+}
+
+void DirectEngineCore::markSlotLayoutDirty(uint16_t slot) {
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[sIdx];
+  sd.layoutDirty = true;
+  if (!aux_[slot].layoutMutated) {
+    if (sd.layoutDirtySlots.size() < kMaxBoundaryDirtySlots) {
+      aux_[slot].layoutMutated = true;
+      sd.layoutDirtySlots.push_back(slot);
+    } else {
+      sd.fullLayoutDirty = true;
+    }
+  }
+}
+
+void DirectEngineCore::recordPreparedTextSlot(uint16_t slot) {
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  surfaceDirty_[sIdx].preparedTextSlots.push_back(slot);
+}
+
+bool DirectEngineCore::isFixedBoxText(uint16_t slot) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return false;
+  const YGValue w = YGNodeStyleGetWidth(yg);
+  const YGValue h = YGNodeStyleGetHeight(yg);
+  if (w.unit != YGUnitPoint || h.unit != YGUnitPoint) return false;
+  if (!std::isfinite(w.value) || !std::isfinite(h.value) || w.value < 0.f || h.value < 0.f) return false;
+  return true;
 }
 
 YGSize DirectEngineCore::yogaMeasureTrampoline(
@@ -378,6 +436,7 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
         res = core.measurer_->measureText(
             core.textPool_.at(tsIdx).spec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
         core.aux_[slot].lastPreparedHandle = res.preparedObjectIndex;
+        if (res.preparedObjectIndex >= 0) core.recordPreparedTextSlot(slot);
       }
       break;
     }
@@ -439,7 +498,10 @@ CoreStatus DirectEngineCore::createSurface(
     bool rtl) {
   uint32_t idx = 0;
   const CoreStatus st = arena_.createSurface(surfaceId, widthDp, heightDp, density, fontScale, rtl, idx);
-  if (st == CoreStatus::Ok && idx < kMaxSurfaces) surfaceLayoutConfigDirty_[idx] = true;
+  if (st == CoreStatus::Ok && idx < kMaxSurfaces) {
+    surfaceLayoutConfigDirty_[idx] = true;
+    surfaceDirty_[idx].resetAll();
+  }
   return st;
 }
 
@@ -462,6 +524,7 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
   if (fontScale > 0.f) surf->fontScale = fontScale;
   surf->rtl = rtl;
   surfaceLayoutConfigDirty_[idx] = true;
+  markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
 
   // Broadcast config invalidations across all surface nodes so Yoga re-measures leaf text/inputs
   // and re-encodes RTL borders and colors.
@@ -568,6 +631,7 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
   if (outBatch) outBatch->putInt(kOpEnd);
   arena_.deactivateSurface(static_cast<uint32_t>(idx));
   surfaceLayoutConfigDirty_[idx] = false;
+  surfaceDirty_[idx].resetAll();
   if (arena_.liveCount() == 0) drainYgNodePool();
   return CoreStatus::Ok;
 }
@@ -628,6 +692,7 @@ void DirectEngineCore::resetAll() noexcept {
   atomPool_.clear();
   for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
     surfaceLayoutConfigDirty_[i] = false;
+    surfaceDirty_[i].resetAll();
   }
   activeModalCount_ = 0;
   arena_.resetAll();
@@ -660,6 +725,7 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
 
   // If this node was the surface root, clear `rootSlot`.
   const uint8_t surfIdx = arena_.surfaceIdxOf(slot);
+  markSurfaceStructuralDirty(surfIdx);
   int32_t ownerSid = -1;
   if (auto *surf = arena_.surfaceAt(surfIdx)) {
     ownerSid = surf->surfaceId;
@@ -712,6 +778,7 @@ CoreStatus DirectEngineCore::setSurfaceRoot(int32_t surfaceId, int32_t rootTag) 
   if (!arena_.resolveTag(rootTag, slot)) return CoreStatus::StaleGeneration;
   if (arena_.surfaceIdxOf(slot) != static_cast<uint8_t>(idx)) return CoreStatus::InvalidStateTransition;
   surf->rootSlot = slot;
+  markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
   const CoreStatus st = arena_.transitionToLive(slot);
   if (st != CoreStatus::Ok) return st;
   return CoreStatus::Ok;
@@ -747,6 +814,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.appendChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
+        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -762,6 +830,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.prependChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
+        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -792,6 +861,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
     }
   }
   aux_[parentSlot].childrenDirty = true;
+  markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
   syncYogaChildrenForSlot(parentSlot);
   return CoreStatus::Ok;
 }
@@ -897,14 +967,27 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
 
   if (aux_[slot].textSlab == kNoSlab) aux_[slot].textSlab = textPool_.alloc();
   assert(aux_[slot].textSlab != kNoSlab);
+  const bool paintOnly =
+      dstMutant_ != 31 &&
+      !paraPropsChanged &&
+      !spec.adjustsFontSizeToFit &&
+      aux_[slot].createdOnWire &&
+      aux_[slot].committedLayout.valid &&
+      aux_[slot].committedLayout.displayNone == 0 &&
+      isFixedBoxText(slot);
   textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
   arena_.setAuxBit(slot, kAuxTextSpec);
   aux_[slot].stateDirty = true;
   if (paraPropsChanged) {
     aux_[slot].propsDirty = true;
   }
-  if (ygNodes_[slot] != nullptr && YGNodeHasMeasureFunc(ygNodes_[slot])) {
+  enqueueDirtySlot(slot);
+  if (paintOnly) {
+    const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+    if (sIdx < kMaxSurfaces) ++surfaceDirty_[sIdx].pendingPaintOnlyTextUpdates;
+  } else if (ygNodes_[slot] != nullptr && YGNodeHasMeasureFunc(ygNodes_[slot])) {
     YGNodeMarkDirty(ygNodes_[slot]);
+    markSlotLayoutDirty(slot);
   }
   return CoreStatus::Ok;
 }
@@ -919,6 +1002,7 @@ CoreStatus DirectEngineCore::setNavSpec(int32_t tag, nav::NavSpec spec) {
   navPool_.at(aux_[slot].navSlab) = std::move(spec);
   arena_.setAuxBit(slot, kAuxNavSpec);
   aux_[slot].propsDirty = true;
+  enqueueDirtySlot(slot);
   return CoreStatus::Ok;
 }
 
@@ -933,6 +1017,11 @@ CoreStatus DirectEngineCore::setModalSize(int32_t tag, float widthDp, float heig
     ms.widthDp = w;
     ms.heightDp = h;
     aux_[slot].modalLayoutDirty = true;
+    const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+    if (sIdx < kMaxSurfaces) {
+      surfaceDirty_[sIdx].layoutDirty = true;
+      surfaceDirty_[sIdx].fullLayoutDirty = true;
+    }
   }
   props_[slot].setPropsTouched(true);
   return CoreStatus::Ok;

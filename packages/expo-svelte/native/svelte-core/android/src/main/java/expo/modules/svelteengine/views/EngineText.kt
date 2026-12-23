@@ -57,6 +57,19 @@ class EngineText(context: Context) : View(context), EngineNode {
     if (told.changed(plainText()) && A11y.listening(context)) A11y.textChanged(this)
   }
 
+  /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
+  fun setDirectFormattedText(text: String) {
+    val s = spec ?: return
+    val frags = s.fragments
+    if (frags == null || frags.isEmpty()) return
+    val first = frags[0]
+    if (first.text == text && frags.size == 1 && s.prepared == null && layout != null) return
+    first.text = text
+    while (frags.size > 1) frags.removeAt(frags.size - 1)
+    s.prepared = null
+    rebuild()
+  }
+
   /** Drops the content so the view can serve another tag ([ViewPool]). */
   fun clearForReuse() {
     spec = null

@@ -14,6 +14,7 @@ public final class DirectTextView: UIView, DirectNodeView {
   private var fallbackAttributed: NSAttributedString?
   private var motionTextColorArgb: Int32?
   private var motionColoredAttr: NSAttributedString?
+  private var motionFormattedAttr: NSAttributedString?
   private var maxLines: Int32 = 0
   private var ellipsize: Int32 = 0
   private var textAlignVertical: Int32 = 0
@@ -46,6 +47,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     reframedSource = nil
     reframedWidth = -1
     motionColoredAttr = nil
+    motionFormattedAttr = nil
 
     if let prep = props.prepared {
       prepared = prep
@@ -91,6 +93,33 @@ public final class DirectTextView: UIView, DirectNodeView {
     reframedFrame = nil
     reframedSource = nil
     reframedWidth = -1
+    setNeedsDisplay()
+  }
+
+  /// Applies a UI-thread zero-JS formatted numeric string from `MotionGraphCore` (`TextFormatBinding`),
+  /// preserving font/color/paragraphStyle from the committed text attributes without Yoga or JS commits.
+  public func setMotionFormattedText(_ text: String?) {
+    guard let text else {
+      if motionFormattedAttr != nil {
+        motionFormattedAttr = nil
+        setNeedsDisplay()
+      }
+      return
+    }
+    if motionFormattedAttr?.string == text { return }
+    let baseAttr = prepared?.attributedString ?? fallbackAttributed
+    var attrs: [NSAttributedString.Key: Any] =
+      (baseAttr != nil && baseAttr!.length > 0)
+        ? baseAttr!.attributes(at: 0, effectiveRange: nil)
+        : [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.label]
+    if let colorArgb = motionTextColorArgb {
+      attrs[.foregroundColor] = uiColorFromArgb(colorArgb)
+    }
+    motionFormattedAttr = NSAttributedString(string: text, attributes: attrs)
+    if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+      accessibilityLabel = text
+      lastAutoA11yLabel = text
+    }
     setNeedsDisplay()
   }
 
@@ -166,6 +195,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     fallbackAttributed = nil
     motionTextColorArgb = nil
     motionColoredAttr = nil
+    motionFormattedAttr = nil
     maxLines = 0
     ellipsize = 0
     textAlignVertical = 0
@@ -238,7 +268,17 @@ public final class DirectTextView: UIView, DirectNodeView {
     let isTruncated: Bool
     let measuredTextH: CGFloat
 
-    if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
+    if let formatted = motionFormattedAttr, formatted.length > 0 {
+      attr = formatted
+      let fs = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
+      let path = CGPath(rect: CGRect(x: 0, y: 0, width: contentW, height: 100_000), transform: nil)
+      ctFrame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, nil)
+      effectiveMaxLines = Int(maxLines)
+      effectiveEllipsize = ellipsize
+      let rawLines = CTFrameGetLines(ctFrame) as NSArray
+      isTruncated = (effectiveMaxLines > 0 && rawLines.count > effectiveMaxLines)
+      measuredTextH = contentBoxH
+    } else if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
       attr = motionColoredAttr ?? prep.attributedString
       ctFrame = resolved.frame
       effectiveMaxLines = Int(prep.maxLines)

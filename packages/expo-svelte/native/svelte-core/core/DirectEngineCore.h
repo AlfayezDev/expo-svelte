@@ -752,6 +752,9 @@ class DirectEngineCore {
     bool stateDirty = false;
     bool childrenDirty = false;
     bool modalLayoutDirty = false;
+    bool inDirtyList = false;
+    bool layoutMutated = false;
+    bool boundaryOriginValid = false;
     bool createdOnWire = false;
     bool insertedOnWire = false;
     bool pendingDeleteOnWire = false;
@@ -759,10 +762,44 @@ class DirectEngineCore {
     uint32_t committedParent = kNoSlot;
     std::vector<uint16_t> committedChildren;
     CommittedLayout committedLayout{};
+    float boundaryLeftDp = 0.f;
+    float boundaryTopDp = 0.f;
     int32_t lastPreparedHandle = -1;
     uint16_t textSlab = kNoSlab;
     uint16_t navSlab = kNoSlab;
     uint16_t overrideSlab = kNoSlab;
+  };
+
+  static constexpr uint32_t kMaxBoundaryDirtySlots = 16u;
+
+  struct SurfaceDirtyState {
+    bool structuralDirty = true;
+    bool layoutDirty = true;
+    bool fullLayoutDirty = true;
+    std::vector<uint16_t> dirtySlots;
+    std::vector<uint16_t> layoutDirtySlots;
+    std::vector<uint16_t> preparedTextSlots;
+    uint32_t pendingPaintOnlyTextUpdates = 0u;
+
+    void clearForCommit() noexcept {
+      structuralDirty = false;
+      layoutDirty = false;
+      fullLayoutDirty = false;
+      dirtySlots.clear();
+      layoutDirtySlots.clear();
+      preparedTextSlots.clear();
+      pendingPaintOnlyTextUpdates = 0u;
+    }
+
+    void resetAll() noexcept {
+      structuralDirty = true;
+      layoutDirty = true;
+      fullLayoutDirty = true;
+      dirtySlots.clear();
+      layoutDirtySlots.clear();
+      preparedTextSlots.clear();
+      pendingPaintOnlyTextUpdates = 0u;
+    }
   };
 
   struct AnimatedLayoutOverride {
@@ -822,6 +859,14 @@ class DirectEngineCore {
   bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
   bool isRtlScrollContent(uint16_t slot) const noexcept;
   float layoutLeftDp(uint16_t slot) const noexcept;
+  float layoutTopDp(uint16_t slot) const noexcept;
+  void enqueueDirtySlot(uint16_t slot);
+  void markSurfaceStructuralDirty(uint8_t surfIdx) noexcept;
+  void markSlotLayoutDirty(uint16_t slot);
+  void recordPreparedTextSlot(uint16_t slot);
+  bool isFixedBoxText(uint16_t slot) const noexcept;
+  bool isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
+  uint32_t findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   void ensurePreparedTextForSlot(uint16_t slot);
@@ -900,6 +945,7 @@ class DirectEngineCore {
   float activeFontScale_ = 1.f;
   bool activeRtl_ = false;
   bool surfaceLayoutConfigDirty_[kMaxSurfaces] = {};
+  SurfaceDirtyState surfaceDirty_[kMaxSurfaces]{};
   uint32_t activeModalCount_ = 0;
 
   inline float wireScale() const noexcept { return emitPixels_ ? activeDensity_ : 1.f; }

@@ -242,6 +242,13 @@ SVELTE_DIRECT_EXPORT
 /// Evaluates all dirty target bindings and keyframe tracks and invokes `visitor` once per dirty target tag.
 - (void)drainDirtyTargetsUsingBlock:(void (^)(int32_t tag, const SvelteMotionPropWrite *writes, int32_t count))block;
 
+/// Drains all dirty formatted numeric text bindings (`kCmdBindTextFormat`) on the UI thread.
+- (void)drainDirtyTextWritesUsingBlock:(void (^)(int32_t tag, const char *utf8, int32_t length))block;
+
+/// Evaluates formatted numeric text bindings for a newly created tag (`onViewCreated` replay).
+- (void)collectTextWritesForTag:(int32_t)tag
+                     usingBlock:(void (^)(const char *utf8, int32_t length))block;
+
 /// Drains all completed/cancelled animation finish events since the last drain.
 - (void)drainFinishesUsingBlock:(void (^)(SvelteMotionFinish finish))block;
 

@@ -77,6 +77,8 @@ object MotionGraphCoreJni {
   @JvmStatic external fun drainRestoredTags(handle: Long, outTags: IntArray): Int
   @JvmStatic external fun drainDirtyWrites(handle: Long, outInts: IntArray, outFloats: FloatArray): Int
   @JvmStatic external fun collectTagWrites(handle: Long, tag: Int, outInts: IntArray, outFloats: FloatArray): Int
+  @JvmStatic external fun drainDirtyTextWrites(handle: Long, outTags: IntArray, outLens: IntArray, outBytes: ByteArray): Int
+  @JvmStatic external fun collectTagTextWrites(handle: Long, tag: Int, outLens: IntArray, outBytes: ByteArray): Int
   @JvmStatic external fun drainFinishes(handle: Long, outInts: IntArray, outFloats: FloatArray): Int
 
   init {
