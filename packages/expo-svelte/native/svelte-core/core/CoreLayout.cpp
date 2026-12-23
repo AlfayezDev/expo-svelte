@@ -3,12 +3,32 @@
 namespace expo::sveltecore {
 using namespace detail;
 
+bool DirectEngineCore::isRtlScrollContent(uint16_t slot) const noexcept {
+#if defined(__APPLE__)
+  // DirectScrollView does not move its content or its offset in right-to-left yet: measurement stays with what it shows.
+  (void)slot;
+  return false;
+#else
+  const uint32_t parent = arena_.parentOf(slot);
+  if (parent == kNoSlot || arena_.kindOf(static_cast<uint16_t>(parent)) != kScroll) return false;
+  const uint16_t pSlot = static_cast<uint16_t>(parent);
+  const uint16_t kIdx = props_[pSlot].kindSlab;
+  return kIdx != kNoSlab && scrollPool_.at(kIdx).horizontal && YGNodeLayoutGetDirection(ygNodes_[slot]) == YGDirectionRTL;
+#endif
+}
+
+/** Yoga's left, but 0 for right-to-left scroll content that overflows to the left (React Native's AndroidHorizontalScrollContentViewShadowNode). */
+float DirectEngineCore::layoutLeftDp(uint16_t slot) const noexcept {
+  const float left = sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[slot]));
+  return left < 0.f && isRtlScrollContent(slot) ? 0.f : left;
+}
+
 CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float scale) const noexcept {
   CommittedLayout lm;
   YGNodeRef yg = ygNodes_[slot];
   if (!yg) return lm;
   lm.valid = true;
-  const float xPx = sanitizeFloat(YGNodeLayoutGetLeft(yg) * scale);
+  const float xPx = sanitizeFloat(layoutLeftDp(slot) * scale);
   const float yPx = sanitizeFloat(YGNodeLayoutGetTop(yg) * scale);
   const float wPx = sanitizeFloat(YGNodeLayoutGetWidth(yg) * scale);
   const float hPx = sanitizeFloat(YGNodeLayoutGetHeight(yg) * scale);
@@ -27,6 +47,7 @@ CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float sc
   lm.padBPxBits = canonicalFloatBits(padBPx);
   lm.displayNone = YGNodeStyleGetDisplay(yg) == YGDisplayNone ? 1 : 0;
   lm.rtl = YGNodeLayoutGetDirection(yg) == YGDirectionRTL ? 1 : 0;
+  lm.rtlScrollContent = isRtlScrollContent(slot) ? 1 : 0;
   return lm;
 }
 
@@ -41,7 +62,7 @@ void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const Committe
   out.putInt(lm.padTPxBits);
   out.putInt(lm.padRPxBits);
   out.putInt(lm.padBPxBits);
-  out.putInt(lm.displayNone);
+  out.putInt(lm.wireFlags());
 }
 
 bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept {
@@ -765,7 +786,7 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
           outLayoutOps.push_back(lm.padTPxBits);
           outLayoutOps.push_back(lm.padRPxBits);
           outLayoutOps.push_back(lm.padBPxBits);
-          outLayoutOps.push_back(lm.displayNone);
+          outLayoutOps.push_back(lm.wireFlags());
         }
       }
       const size_t mark = scratchKids_.size();
@@ -898,7 +919,7 @@ bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const no
   if (!arena_.resolveTag(tag, slot)) return false;
   YGNodeRef yg = ygNodes_[slot];
   if (!yg) return false;
-  outRect.x = sanitizeFloat(YGNodeLayoutGetLeft(yg));
+  outRect.x = layoutLeftDp(slot);
   outRect.y = sanitizeFloat(YGNodeLayoutGetTop(yg));
   outRect.width = sanitizeFloat(YGNodeLayoutGetWidth(yg));
   outRect.height = sanitizeFloat(YGNodeLayoutGetHeight(yg));
@@ -911,7 +932,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   YGNodeRef selfYg = ygNodes_[slot];
   if (!selfYg) return false;
 
-  float x = sanitizeFloat(YGNodeLayoutGetLeft(selfYg));
+  float x = layoutLeftDp(slot);
   float y = sanitizeFloat(YGNodeLayoutGetTop(selfYg));
   float w = sanitizeFloat(YGNodeLayoutGetWidth(selfYg));
   float h = sanitizeFloat(YGNodeLayoutGetHeight(selfYg));
@@ -974,7 +995,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
         x += listPlacedXDp_[ps];
         y += listPlacedYDp_[ps];
       } else {
-        x += sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[ps]));
+        x += layoutLeftDp(ps);
         y += sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[ps]));
       }
     }

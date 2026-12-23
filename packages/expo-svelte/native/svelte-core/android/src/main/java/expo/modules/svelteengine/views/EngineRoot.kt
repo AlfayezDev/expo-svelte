@@ -191,7 +191,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     val dm = resources.displayMetrics
     val d = if (dm.density > 0f) dm.density else 1f
     val fs = resources.configuration.fontScale.let { if (it > 0f) it else 1f }
-    val rtl = I18nUtil.instance.isRTL(context)
+    val rtl = isRtlLayout()
     cb(surfaceId, wPx / d, hPx / d, d, fs, rtl)
   }
 

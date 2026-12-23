@@ -60,19 +60,18 @@ function wrapEventHandler(node: NativeNode, fn: (...args: unknown[]) => unknown)
         const ev = raw as Record<string, unknown>;
         let defaultPrevented = false;
         let propagationStopped = false;
-        fn({
+        return fn({
           ...ev,
-          currentTarget: ev.currentTarget ?? handle,
-          target: ev.target ?? handle,
+          currentTarget: handle,
+          target: ev.target instanceof NativeNode ? publicHandleOf(ev.target) : (ev.target ?? handle),
           persist() {},
           preventDefault() { defaultPrevented = true; },
           stopPropagation() { propagationStopped = true; },
           isDefaultPrevented: () => defaultPrevented,
           isPropagationStopped: () => propagationStopped,
         });
-      } else {
-        fn(raw);
       }
+      return fn(raw);
     };
     perNode.set(fn, wrapped);
   }
@@ -163,7 +162,7 @@ const nativeReconciler = ReactReconciler<
   isPrimaryRenderer: true,
   warnsIfNotActing: false,
 
-  rendererVersion: "0.4.0-rc.24",
+  rendererVersion: "0.4.0-rc.25",
   rendererPackageName: "expo-svelte/react",
   extraDevToolsConfig: null,
   bindToConsole(methodName, args, badgeName) {

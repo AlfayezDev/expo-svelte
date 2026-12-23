@@ -1,9 +1,4 @@
 import {
-  labIncludedFor,
-  routesTableFile,
-  variantName
-} from "./chunk-N4LYWA6A.js";
-import {
   buildTree,
   isMobileLayoutFile,
   isMobilePageFile
@@ -11,6 +6,11 @@ import {
 import {
   packageRoot
 } from "./chunk-VV3FTVYI.js";
+import {
+  labIncludedFor,
+  routesTableFile,
+  variantName
+} from "./chunk-N4LYWA6A.js";
 
 // src/build.ts
 import { spawn } from "node:child_process";
@@ -287,7 +287,9 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-NJKFW574.js");
+  const { buildNativeBundle } = await import("./hermes-R2XQHLU5.js");
+  const { flattenPluginOptions } = await import("./options-VA2LQPLT.js");
+  const plugins = options.nativePlugins !== void 0 ? await flattenPluginOptions(options.nativePlugins) : void 0;
   const result = await buildNativeBundle({
     root,
     platform,
@@ -302,6 +304,7 @@ async function exportNative(root, platform, options = {}) {
     rasterizeSvgPackages: options.rasterizeSvgPackages,
     rasterizeIconSize: options.rasterizeIconSize,
     htmlImage: options.htmlImage,
+    plugins,
     report: options.report,
     keepJs: options.keepJs,
     resetCache: options.resetCache

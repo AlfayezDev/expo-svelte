@@ -1255,6 +1255,68 @@ void testNodeRtlDirectionResolution() {
   std::printf("PASS  direct:node-rtl-direction (Yoga layoutDirection drives paraRtl on RTL surface + LTR subtree)\n");
 }
 
+// A right-to-left horizontal scroll view's content overflows to the left of its parent in Yoga (a negative x), where no scroll offset
+// reaches. As in React Native's AndroidHorizontalScrollContentViewShadowNode it is put at 0, and the wire tells the view it starts at the right.
+void testRtlHorizontalScrollContentOrigin() {
+  struct Case { const char *name; bool surfaceRtl; int32_t direction; bool horizontal; float cardW; float contentX; int32_t flags; float scrollX; float firstCardX; };
+  const Case cases[] = {
+      {"rtl overflow", true, 0, true, 200.f, 0.f, 2, 240.f, 160.f},
+      {"rtl that fits", true, 0, true, 100.f, 60.f, 2, 0.f, 260.f},
+      {"ltr overflow", false, 0, true, 200.f, 0.f, 0, 0.f, 0.f},
+      {"ltr subtree of an rtl surface", true, 1, true, 200.f, 0.f, 0, 0.f, 0.f},
+      {"rtl subtree of an ltr surface", false, 2, true, 200.f, 0.f, 2, 240.f, 160.f},
+      {"rtl vertical", true, 0, false, 200.f, 0.f, 0, 0.f, 160.f},
+  };
+  for (const Case &c : cases) {
+    DirectEngineCore core;
+    assert(core.createSurface(1, 360.f, 640.f, 2.f, 1.f, c.surfaceRtl) == CoreStatus::Ok);
+    auto root = core.createNode(1, kView);
+    auto scroll = core.createNode(1, kScroll);
+    auto content = core.createNode(1, kView);
+    int32_t cards[3];
+    for (int32_t &card : cards) card = core.createNode(1, kView).handle.tag;
+    assert(core.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &scroll.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.setChildren(scroll.handle.tag, &content.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.setChildren(content.handle.tag, cards, 3) == CoreStatus::Ok);
+    std::vector<int32_t> cmds = {
+        kCmdSetProp, root.handle.tag, kStyleDirection, c.direction,
+        kCmdSetProp, scroll.handle.tag, kPropScrollHorizontal, c.horizontal ? 1 : 0,
+        kCmdSetProp, scroll.handle.tag, kStyleOverflow, 2,
+        kCmdSetProp, scroll.handle.tag, kStyleFlexDirection, c.horizontal ? 2 : 0,
+        kCmdSetProp, content.handle.tag, kStyleFlexDirection, c.horizontal ? 2 : 0,
+    };
+    for (const int32_t card : cards) {
+      cmds.insert(cmds.end(), {kCmdSetProp, card, kStyleWidth, kUnitPoint, fbits(c.cardW), kCmdSetProp, card, kStyleHeight, kUnitPoint, fbits(80.f),
+                               kCmdSetProp, card, kStyleFlexShrink, fbits(0.f)});
+    }
+    assert(core.execCommands(cmds.data(), static_cast<uint32_t>(cmds.size()), nullptr, 0) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(1, 1, b) == CoreStatus::Ok);
+
+    LayoutRect frame{};
+    assert(core.getLayoutFrame(content.handle.tag, frame));
+    if (std::abs(frame.x - c.contentX) > 0.01f) { std::fprintf(stderr, "%s: content x %f\n", c.name, frame.x); std::abort(); }
+    bool sawLayout = false;
+    for (size_t i = 0; i + 10 < b.ops.size(); ++i) {
+      if (b.ops[i] != kOpUpdateLayout || b.ops[i + 1] != content.handle.tag) continue;
+      sawLayout = true;
+      if (b.ops[i + 2] != fbits(c.contentX * 2.f) || b.ops[i + 10] != c.flags) { std::fprintf(stderr, "%s: wire x or flags %d\n", c.name, b.ops[i + 10]); std::abort(); }
+    }
+    assert(sawLayout);
+
+    core.updateScrollOffset(scroll.handle.tag, c.scrollX, 0.f);
+    LayoutRect first{};
+    assert(core.getBoundingClientRect(cards[0], false, first));
+    if (std::abs(first.x - c.firstCardX) > 0.01f) { std::fprintf(stderr, "%s: first card x %f\n", c.name, first.x); std::abort(); }
+    LayoutRect contentRect{};
+    assert(core.getBoundingClientRect(content.handle.tag, false, contentRect));
+    assert(std::abs(contentRect.x - (c.contentX - c.scrollX)) < 0.01f);
+    assert(core.destroySurface(1) == CoreStatus::Ok);
+  }
+  std::printf("PASS  direct:rtl-horizontal-scroll-origin (6 directions and axes: wire, layout frame, client rects)\n");
+}
+
 void testAnimatedTransformRectSync() {
   DirectEngineCore core;
   assert(core.createSurface(1, 384.f, 800.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -2987,6 +3049,7 @@ int main(int argc, char **argv) {
   testAnimatedLayoutAndModalBoundary();
   testJustifyAndPercentRadius();
   testNodeRtlDirectionResolution();
+  testRtlHorizontalScrollContentOrigin();
   testAnimatedTransformRectSync();
   testDestroySurfaceDetachesRoot();
   testDirectEventRingDstAndMutants();

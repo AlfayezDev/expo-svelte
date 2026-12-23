@@ -1,6 +1,7 @@
 package expo.modules.svelteengine.views
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -225,6 +226,16 @@ class EngineHeader(context: Context) : EngineView(context) {
     }
     updateTitleVisibility()
     updateTraversal()
+  }
+
+  /** Another mode, language or font scale: the buttons and the search field are given their colours again, and the titles are built again by the layout. */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    updateChrome()
+    searchInput?.let { input -> slotOf(3)?.let { applyInputProps(input, it) } }
+    textDirty = true
+    requestLayout()
+    invalidate()
   }
 
   private fun nativeTitle() = (title != null || subtitle != null) && slotMask and CENTER_BIT == 0
@@ -747,6 +758,11 @@ class EngineHeader(context: Context) : EngineView(context) {
   /** The back arrow, search icon and close icon: 24 dp glyphs drawn in a 48 dp wide, bar high touch target. */
   private class IconButton(context: Context, var glyph: Glyph) : View(context) {
     var ink = Color.BLACK
+      set(value) {
+        if (field == value) return
+        field = value
+        invalidate()
+      }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
       strokeCap = Paint.Cap.ROUND

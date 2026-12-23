@@ -1,4 +1,9 @@
 import {
+  patchFiles,
+  patchKey,
+  patchSpecs
+} from "./chunk-MKMCEFOY.js";
+import {
   describeSource,
   readApns,
   readFcm,
@@ -20,6 +25,9 @@ import {
   viteFinding
 } from "./chunk-TO5WWAKK.js";
 import {
+  requiredSvelte
+} from "./chunk-G2WOYHQL.js";
+import {
   apsEnvironmentEntitlement,
   checkPushConfig,
   findPushSecret,
@@ -30,14 +38,6 @@ import {
   remoteNotificationMode
 } from "./chunk-IR7J4VIG.js";
 import "./chunk-W4VUWICT.js";
-import {
-  patchFiles,
-  patchKey,
-  patchSpecs
-} from "./chunk-MKMCEFOY.js";
-import {
-  requiredSvelte
-} from "./chunk-G2WOYHQL.js";
 import {
   packageRoot
 } from "./chunk-VV3FTVYI.js";

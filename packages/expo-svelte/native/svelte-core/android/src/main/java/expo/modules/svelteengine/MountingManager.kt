@@ -14,7 +14,6 @@ import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactMarker
 import com.facebook.react.bridge.ReactMarkerConstants
-import com.facebook.react.modules.i18nmanager.I18nUtil
 import com.facebook.react.uimanager.ThemedReactContext
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.DirectReanimatedState
@@ -38,6 +37,7 @@ import expo.modules.svelteengine.views.EngineSwitch
 import expo.modules.svelteengine.views.EngineTab
 import expo.modules.svelteengine.views.EngineTabIcon
 import expo.modules.svelteengine.views.EngineTabs
+import expo.modules.svelteengine.views.isRtlApp
 import expo.modules.svelteengine.core.DirectHandle.KIND_BLUR
 import expo.modules.svelteengine.core.DirectHandle.KIND_FOREIGN
 import expo.modules.svelteengine.core.DirectHandle.KIND_HEADER
@@ -70,6 +70,7 @@ import expo.modules.svelteengine.views.EngineText
 import expo.modules.svelteengine.views.EngineToolbar
 import expo.modules.svelteengine.views.EngineToolbarItem
 import expo.modules.svelteengine.views.EngineView
+import expo.modules.svelteengine.views.SystemBars
 import expo.modules.svelteengine.views.ImageLoader
 import expo.modules.svelteengine.views.InputWarmup
 import expo.modules.svelteengine.views.Frames
@@ -168,7 +169,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   }
 
   /** Optional third-party foreign slot bridge supplied by `@expo-svelte/foreign` when installed. */
-  val foreign: ForeignSlotBridge? = ForeignSlotRegistry.factory?.invoke()
+  val foreign: ForeignSlotBridge? = ForeignSlotRegistry.createOrNull()
 
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)
@@ -227,7 +228,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           val dm = reactContext.resources.displayMetrics
           val d = if (dm.density > 0f) dm.density else 1f
           val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
-          val rtl = I18nUtil.instance.isRTL(reactContext)
+          val rtl = isRtlApp(appContext)
           val wDp = root.width / d
           val hDp = root.height / d
           native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
@@ -249,6 +250,16 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
     }
     appContext.registerComponentCallbacks(componentCallbacks)
+  }
+
+  /** The app changed between light and dark: what draws in the mode's own colours does so again, as after the system's change. */
+  fun appearanceChanged() {
+    if (lab.inputSpare) {
+      EngineInput.discardSpare()
+      themed?.let { InputWarmup.stock(it, 0L) }
+    }
+    SystemBars.invalidate(root)
+    for (i in 0 until root.childCount) root.getChildAt(i).dispatchConfigurationChanged(root.resources.configuration)
   }
 
   /** Tears down main-thread state, unregisters component callbacks, and detaches [root] on module reload/destroy. */
@@ -481,8 +492,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     var decodeNs = 0L
     var createNs = 0L; var insertNs = 0L; var layoutNs = 0L; var deleteNs = 0L; var textsNs = 0L; var screensNs = 0L
     var create = 0; var update = 0; var layout = 0; var insert = 0; var remove = 0; var delete = 0
-    // The surface changes when the Activity is recreated (a font-scale change): touches go to the one that mounts.
-    if (root.surfaceId != surfaceId) {
+    // The surface changes when the Activity is recreated (a font-scale change): touches go to the one that mounts. React Native numbers surfaces upwards, and the old
+    // one's teardown comes after the new one's first mount.
+    if (surfaceId > root.surfaceId) {
       root.surfaceId = surfaceId
       if (lab.directEngine && surfaceId > 0 && root.width > 0 && root.height > 0) {
         root.reportDirectSurfaceConfig()
@@ -894,7 +906,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     val pr = Float.fromBits(ops[at + 6]); val pb = Float.fromBits(ops[at + 7])
     val padChanged = pl != node.padL || pt != node.padT || pr != node.padR || pb != node.padB
     node.padL = pl; node.padT = pt; node.padR = pr; node.padB = pb
-    val vis = if (ops[at + 8] == 1) View.GONE else View.VISIBLE
+    val vis = if (ops[at + 8] and 1 != 0) View.GONE else View.VISIBLE
+    node.rtlScrollContent = ops[at + 8] and 2 != 0
     if (view is EngineScreen) {
       view.displayNone = vis == View.GONE
       view.stack?.refresh()

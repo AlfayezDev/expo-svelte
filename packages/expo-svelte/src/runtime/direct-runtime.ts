@@ -56,6 +56,8 @@ export interface DirectEngineModuleLike {
   releaseMounts?(): void;
   dispatchCommand?(tag: number, name: string, args: unknown[]): void;
   setNativeProps?(tag: number, props: Record<string, unknown>): void;
+  /** Android: the mode the native header, tab bar, toolbar and system bars draw in. */
+  setColorScheme?(dark: boolean): boolean;
 }
 
 export interface DirectRuntimeOptions {
@@ -82,6 +84,7 @@ export interface DirectRuntimeStats {
 
 export interface DirectRuntimeController {
   readonly host: DirectHost;
+  setForeignAdapter(adapter: ForeignSlotAdapter | null): void;
   startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown>;
   stopSurface(rootTag: number): void;
   flush(): void;
@@ -673,6 +676,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const wakeSub = engineMod?.addListener?.("directWake", drainPendingEvents);
 
   const stopColorScheme = (options.subscribeColorScheme ?? defaultSubscribeColorScheme)((scheme) => {
+    engineMod?.setColorScheme?.(scheme === "dark");
     host.setColorScheme(scheme);
   });
 
@@ -741,6 +745,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
 
   return {
     host,
+    setForeignAdapter(adapter: ForeignSlotAdapter | null): void {
+      host.setForeignAdapter(adapter);
+    },
     startSurface<Props extends Record<string, unknown>>(rootTag: number, App: Component<Props>, props: Props): Record<string, unknown> {
       installSinks();
       const rootNode = new NativeNode("fragment");

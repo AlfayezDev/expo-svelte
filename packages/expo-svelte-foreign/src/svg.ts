@@ -6,9 +6,11 @@
  * and `Image`), `SvgLinearGradient` and `SvgMarker` (`/foreign`'s expo-linear-gradient and maps `LinearGradient` and `Marker`).
  */
 import { registerRasterIconSvgFallback } from "expo-svelte/bridge";
+import { installForeignAdapter } from "./bridge/install.ts";
 import Svg from "./components/svg/Svg.svelte";
 import SvgElement from "./components/svg/SvgElement.svelte";
 
+installForeignAdapter();
 registerRasterIconSvgFallback({ Svg, SvgElement });
 
 export { Svg, SvgElement };

@@ -8,6 +8,10 @@
  *   Skia `<Canvas><Group><Circle /></Group></Canvas>` passed directly with no wrapper views).
  * - On web: mounts through `react-dom/client` + `react-dom` portals with the same API.
  */
+import { installForeignAdapter } from "../bridge/install.ts";
+
+installForeignAdapter();
+
 export { sveltify } from "./sveltify.ts";
 export { default as ReactView } from "./ReactView.svelte";
 export type { ReactComponentType, ReactViewProps, Sveltified, SveltifiedComponent, SveltifiedProps } from "./types.ts";

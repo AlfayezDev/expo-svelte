@@ -485,6 +485,51 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 
 		host.stopSurface(1);
 	});
+
+	test('setForeignAdapter lazily mounts already-created Foreign nodes and responder props set ViewFlag.HasPress', () => {
+		const driver = new RecordingFabricDriver();
+		const adapter = new FabricForeignSlotAdapter(driver);
+		const batches: Int32Array[] = [];
+		const host = new DirectHost(
+			createHostContext({
+				transport: {
+					submitBatch(batch) {
+						batches.push(Int32Array.from(batch.cmds.subarray(0, batch.cmdCount)));
+						return { status: CoreStatus.Ok };
+					},
+					getBoundingClientRect() {
+						return { x: 0, y: 0, width: 100, height: 40 };
+					},
+				},
+				foreignAdapter: null,
+			}),
+		);
+
+		const svg = el('native-foreign', { foreignViewName: 'RNSVGSvgViewAndroid', style: { width: 24, height: 24 } });
+		const pressable = el('native-view', { onStartShouldSetResponder: () => true });
+		const root = el('native-view', {}, [svg, pressable]);
+		host.startSurface(1, root, { widthDp: 360, heightDp: 640, density: 2, fontScale: 1, rtl: false });
+
+		expect(driver.started.length).toBe(0);
+
+		const pressTag = host.tagOf(pressable)!;
+		const cmds = Array.from(batches[0]!);
+		let viewFlags = 0;
+		for (let i = 0; i + 3 < cmds.length; i++) {
+			if (cmds[i] === 8 && cmds[i + 1] === pressTag && cmds[i + 2] === 15) {
+				viewFlags = cmds[i + 3]!;
+				break;
+			}
+		}
+		expect((viewFlags & 4) !== 0).toBe(true); // ViewFlag.HasPress (bit 2)
+
+		host.setForeignAdapter(adapter);
+		expect(driver.started.length).toBe(1);
+		expect(driver.started[0]?.viewName).toBe('RNSVGSvgViewAndroid');
+
+		host.stopSurface(1);
+		expect(driver.liveSurfaces.size).toBe(0);
+	});
 });
 
 describe('Direct-Only Core Plugin Gate (zero Fabric / Reanimated / Worklets in core)', () => {

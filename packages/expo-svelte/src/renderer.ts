@@ -21,7 +21,17 @@ export type Snapshot = {
 };
 
 let nextId = 0;
-const noListeners = new Map<string, Set<Listener>>();
+const noListeners: Map<string, Set<Listener>> = Object.assign(new Map<string, Set<Listener>>(), {
+  set(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel; allocate a new Map first");
+  },
+  delete(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel");
+  },
+  clear(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel");
+  },
+});
 /** What a node has until its first attribute or child: shared, read-only (the first write copies, see `propsShared`), so a text, a comment or a bare fragment allocates neither. */
 const noProps: Readonly<Record<string, unknown>> = Object.freeze({});
 const noChildren: readonly NativeNode[] = Object.freeze([]);

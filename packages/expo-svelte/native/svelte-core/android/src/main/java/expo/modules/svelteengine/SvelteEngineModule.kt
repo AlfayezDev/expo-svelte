@@ -13,6 +13,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.svelteappearance.shownNight
 import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineRoot
 import expo.modules.svelteengine.views.ImageLoader
@@ -32,6 +33,7 @@ class SvelteEngineModule : Module() {
     OnCreate { appContext.reactContext?.let { Capture.deleteLeftovers(listOf(it.cacheDir, it.externalCacheDir)) } }
 
     OnDestroy {
+      shownNight = null
       EngineInput.discardSpare()
       Capture.deleteTemporaryFiles()
       lifecycleListener?.let { listener -> lifecycleContext?.removeLifecycleEventListener(listener) }
@@ -152,6 +154,15 @@ class SvelteEngineModule : Module() {
     Function("boostMount") {
       val manager = mountingManager ?: return@Function false
       manager.boostNow()
+      true
+    }
+
+    // The mode the screens are drawn in: the header, the tab bar, the toolbar and the system bars follow it.
+    Function("setColorScheme") { dark: Boolean ->
+      if (shownNight != dark) {
+        shownNight = dark
+        mountingManager?.let { manager -> onMain { manager.appearanceChanged() } }
+      }
       true
     }
 

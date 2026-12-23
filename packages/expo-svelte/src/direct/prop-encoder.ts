@@ -233,6 +233,10 @@ export function encodeCommonAndKindProps(
     !NAV_TAG_NAMES.has(rec.node.name) &&
     (typeof attrs.onPress === "function" ||
       typeof attrs.onLongPress === "function" ||
+      typeof attrs.onStartShouldSetResponder === "function" ||
+      typeof attrs.onMoveShouldSetResponder === "function" ||
+      typeof attrs.onResponderGrant === "function" ||
+      typeof attrs.onTouchStart === "function" ||
       rec.node.listeners.has("press") ||
       rec.node.listeners.has("Press") ||
       rec.node.listeners.has("longPress") ||

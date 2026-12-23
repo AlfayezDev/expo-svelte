@@ -341,6 +341,8 @@ class NodeState {
   var padT = 0f
   var padR = 0f
   var padB = 0f
+  /** The content of a right-to-left horizontal scroll view (bit 1 of `UPDATE_LAYOUT`'s last int): its start is its right edge. */
+  var rtlScrollContent = false
 
   var pointer = 0
   /** `hitSlop` in px (left, top, right, bottom), null when zero. */
@@ -458,6 +460,7 @@ class NodeState {
     l = 0; t = 0; r = 0; b = 0
     baseL = 0; baseT = 0; baseR = 0; baseB = 0
     hasFrame = false
+    rtlScrollContent = false
     padL = 0f; padT = 0f; padR = 0f; padB = 0f
     pointer = 0
     hitSlop = null

@@ -596,6 +596,71 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 	});
 
+	test('a change of the surface alone (font scale, size, direction) is laid out at once, and the same report again costs nothing', async () => {
+		const { cpp, kt } = ensureWorkers();
+		await cpp.send('RESET');
+		await kt.send('RESET');
+		const transport = new QueuedNativeTransport();
+		const host = new DirectHost(createHostContext({ transport }));
+		const root = new NativeNode('fragment');
+		root.surfaceRoot = true;
+		const label = el('native-text', { style: { fontSize: 20 } }, [txt('Total')]);
+		const box = el('native-view', { style: { width: 50, height: 10 } });
+		appendChild(root, el('native-view', { style: { flex: 1, alignItems: 'flex-start' } }, [label, box]));
+		const config = { widthDp: 1080 / 2.6, heightDp: 800, density: 2, fontScale: 1, rtl: false };
+		host.startSurface(1, root, config);
+		await transport.drainToNative(cpp, kt, host);
+		const before = await transport.syncRect(cpp, host.tagOf(label)!);
+		expect((await transport.syncRect(cpp, host.tagOf(box)!)).x).toBe(0);
+
+		host.setSurfaceConfig(1, { fontScale: 2 });
+		host.flushAll();
+		await transport.drainToNative(cpp, kt, host);
+		expect((await transport.syncRect(cpp, host.tagOf(label)!)).height).toBeGreaterThan(before.height * 1.5);
+
+		host.setSurfaceConfig(1, { rtl: true, widthDp: 1000 / 3 });
+		host.flushAll();
+		await transport.drainToNative(cpp, kt, host);
+		expect((await transport.syncRect(cpp, host.tagOf(box)!)).x).toBeCloseTo(1000 / 3 - 50, 0);
+
+		let submitted = 0;
+		const submit = transport.submitBatch.bind(transport);
+		transport.submitBatch = (batch) => { submitted++; return submit(batch); };
+		host.setSurfaceConfig(1, { widthDp: Math.fround(1000 / 3), heightDp: 800, density: 2, fontScale: 2, rtl: true });
+		host.flushAll();
+		expect(submitted).toBe(0);
+
+		host.stopSurface(1);
+		await transport.drainToNative(cpp, kt, host);
+		await kt.send('STOP_SURF 1');
+	}, 30_000);
+
+	test('native chrome is told the mode the screens are drawn in: at the start, before the screens change, and once per change', () => {
+		const calls: string[] = [];
+		let change: (scheme: 'light' | 'dark') => void = () => {};
+		const runtime = createDirectRuntime({
+			jsi: {
+				loadStyleAtomPool: () => CoreStatus.Ok,
+				submitBatch: () => ({ status: CoreStatus.Ok, resources: [] }),
+				getBoundingClientRect: () => null,
+				reclaimSlots: () => CoreStatus.Ok,
+				drainEvents: () => [],
+			} as unknown as Parameters<typeof createDirectRuntime>[0]['jsi'],
+			engineModule: { setColorScheme: (dark: boolean) => { calls.push(`native ${dark ? 'dark' : 'light'}`); return true; } },
+			subscribeColorScheme: (onChange) => {
+				change = onChange;
+				onChange('light');
+				return () => {};
+			},
+		});
+		const paint = runtime.host.setColorScheme.bind(runtime.host);
+		runtime.host.setColorScheme = (scheme) => { calls.push(`screens ${scheme}`); paint(scheme); };
+		expect(calls).toEqual(['native light']);
+		change('dark');
+		change('light');
+		expect(calls).toEqual(['native light', 'native dark', 'screens dark', 'native light', 'screens light']);
+	});
+
 	test('Live DirectRuntimeController: fragment root mount, auto-Tier-1 CSS atoms, Pressability touch/click, input onChangeText, surfaceConfig & 0 Fabric calls', async () => {
 		const atomUploads: number[] = [];
 		const queuedBatches: Array<{ cmds: number[]; strings: string[] }> = [];
@@ -707,6 +772,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 
 		const batchesBeforeResize = queuedBatches.length;
 		pushAndWake(11, 'surfaceConfig', { widthDp: 412, heightDp: 915, density: 2.625, fontScale: 1.1, rtl: true });
+		runtime.flush();
 		expect(queuedBatches.length).toBeGreaterThan(batchesBeforeResize);
 
 		// Regression guard: Android ScrollView hosts strictly ONE direct child (implicit Kind.View content container).
@@ -1779,13 +1845,13 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		drainScheduled();
 		batches.length = 0;
 
-		// 1. Dynamic Type / fontScale update with NO JS node mutations MUST emit SetSurfaceConfig + Commit on scheduled flush!
+		// 1. Dynamic Type / fontScale update with NO JS node mutations defers SetSurfaceConfig + Commit into one scheduled batch!
 		host.setSurfaceConfig(71, { fontScale: 1.55 });
+		expect(batches.length).toBe(0);
+		drainScheduled();
 		expect(batches.length).toBe(1);
 		expect(batches[0]![0]).toBe(CmdOp.SetSurfaceConfig);
-		drainScheduled();
-		expect(batches.length).toBe(2);
-		expect(batches[1]).toContain(CmdOp.Commit);
+		expect(batches[0]).toContain(CmdOp.Commit);
 
 		// 2. Native surfaceConfig RTL change marks nodes dirty + commits; subsequent duplicate setDirection(true) is idempotent.
 		batches.length = 0;
@@ -1905,7 +1971,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 				}),
 			);
 			const pressChild = el('native-pressable', { accessibilityRole: 'button' });
-			pressChild.listeners.set('Press', new Set([() => {}]));
+			pressChild.listeners = new Map([['Press', new Set([() => {}])]]);
 			const pressRoot = el('native-view', {}, [pressChild]);
 			pressHost.startSurface(73, pressRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
 			const pressTag = pressHost.tagOf(pressChild)!;

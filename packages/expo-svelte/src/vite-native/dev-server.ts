@@ -18,7 +18,7 @@ import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
 import { platformExtensions, type NativePlatform } from "../native-resolution.ts";
 import { discoverAsset } from "./assets.ts";
 import { NativeDevBundler } from "./dev-bundle.ts";
-import { loadUserViteNativeConfig, loadVite, mergeUserViteConfig, resolveNativeOptions, withViteSafeErrorCapture, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
+import { loadUserViteNativeConfig, loadVite, mergeUserViteConfig, partitionNativePlugins, resolveNativeOptions, withViteSafeErrorCapture, type ResolvedNativeOptions, type ViteNativeOptions } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
 import { createNativeTransformPlugins } from "./transform.ts";
 
@@ -130,6 +130,8 @@ export type NativeDevServerOptions = Omit<ViteNativeOptions, "platform" | "dev">
   onDeviceLog?: (platform: NativePlatform, level: string, args: readonly string[]) => void;
   /** Mount `@react-native/dev-middleware` for Hermes CDP DevTools (defaults to `true` outside `NODE_ENV=test`). */
   devMiddleware?: boolean;
+  /** Extra Vite plugins forwarded into the native dev server alongside `expoSvelte({ nativePlugins })`. */
+  plugins?: readonly Plugin[];
 };
 
 export type NativeDevServerHandle = {
@@ -168,9 +170,11 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   const platforms = input.platforms ?? (["android", "ios"] as const);
 
   const userConfig = input.loadViteConfig === false
-    ? { alias: {}, define: {} }
+    ? { alias: {}, define: {}, nativePlugins: [] }
     : await loadUserViteNativeConfig(root, "serve");
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
+  const mergedUserPlugins = [...new Set([...userConfig.nativePlugins, ...(input.plugins ?? [])])];
+  const userPlugins = partitionNativePlugins(mergedUserPlugins, "serve");
 
   const optsByPlatform = new Map<NativePlatform, ResolvedNativeOptions>();
   const ctxByPlatform = new Map<NativePlatform, NativeResolverContext>();
@@ -210,7 +214,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       const opts = optsByPlatform.get(platform);
       const ctx = ctxByPlatform.get(platform);
       if (!env || !opts || !ctx) throw new Error(`expo-svelte: native platform "${platform}" is not enabled on this dev server`);
-      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define);
+      bundler = new NativeDevBundler(opts, env, ctx, userConfig.define, (file) => server.watcher.add(file));
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -442,7 +446,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
         },
       },
       environments,
-      plugins: [...allPlugins, devProtocolPlugin],
+      plugins: [...userPlugins.pre, ...allPlugins, ...userPlugins.normal, devProtocolPlugin, ...userPlugins.post],
     });
   });
 

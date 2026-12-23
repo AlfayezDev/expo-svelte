@@ -3,12 +3,12 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-HA53O7MY.js";
+} from "./chunks/chunk-JG4WQXDN.js";
+import "./chunks/chunk-RAGXMI4K.js";
+import "./chunks/chunk-VV3FTVYI.js";
 import {
   variantName
 } from "./chunks/chunk-N4LYWA6A.js";
-import "./chunks/chunk-RAGXMI4K.js";
-import "./chunks/chunk-VV3FTVYI.js";
 
 // src/cli.ts
 import { watch } from "node:fs";
@@ -39,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-EUJZNACW.js");
+  const { runDoctor } = await import("./chunks/doctor-YAJL65LZ.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -74,7 +74,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-CAZZ4M6G.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-ZLP5FXAS.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
@@ -116,7 +116,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-PWXSNIFA.js");
+    const { startNativeDevServer } = await import("./chunks/dev-server-PAMWMYHS.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-PWXSNIFA.js");
+  const { startNativeDevServer } = await import("./chunks/dev-server-PAMWMYHS.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

@@ -8,6 +8,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Plugin, PluginOption } from "vite";
 import type { NativePlatform } from "../native-resolution.ts";
 import { packageRoot } from "../package-root.ts";
 import { checkPushConfig, pushIsOn } from "../push/config.ts";
@@ -111,11 +112,47 @@ export type UserViteNativeConfig = {
   stubbedFiles?: readonly string[];
   stubbedDirectories?: readonly string[];
   liveDirection?: boolean | "auto";
+  nativePlugins: Plugin[];
   alias: Record<string, string>;
   define: Record<string, string>;
 };
 
 const USER_VITE_CONFIG_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"] as const;
+
+export async function flattenPluginOptions(input: unknown, depth = 0): Promise<Plugin[]> {
+  if (depth > 4 || input == null || input === false) return [];
+  const awaited = await input;
+  if (Array.isArray(awaited)) {
+    const out: Plugin[] = [];
+    for (const item of awaited) out.push(...(await flattenPluginOptions(item, depth + 1)));
+    return out;
+  }
+  if (typeof awaited === "object" && awaited !== null && typeof (awaited as { name?: unknown }).name === "string") {
+    return [awaited as Plugin];
+  }
+  return [];
+}
+
+/** Filters forwarded user plugins by Vite's `apply` hook and partitions them by `enforce` order. */
+export function partitionNativePlugins(
+  plugins: readonly Plugin[],
+  command: "serve" | "build",
+): { pre: Plugin[]; normal: Plugin[]; post: Plugin[] } {
+  const mode = command === "serve" ? "development" : "production";
+  const pre: Plugin[] = [];
+  const normal: Plugin[] = [];
+  const post: Plugin[] = [];
+  for (const plugin of plugins) {
+    if (!plugin || typeof plugin !== "object") continue;
+    if (plugin.apply === "serve" && command !== "serve") continue;
+    if (plugin.apply === "build" && command !== "build") continue;
+    if (typeof plugin.apply === "function" && !plugin.apply({}, { command, mode })) continue;
+    if (plugin.enforce === "pre") pre.push(plugin);
+    else if (plugin.enforce === "post") post.push(plugin);
+    else normal.push(plugin);
+  }
+  return { pre, normal, post };
+}
 
 async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<string, unknown>>> {
   if (depth > 4 || input == null) return [];
@@ -245,7 +282,7 @@ export async function loadUserViteNativeConfig(
   root: string,
   command: "serve" | "build",
 ): Promise<UserViteNativeConfig> {
-  const empty: UserViteNativeConfig = { alias: {}, define: {} };
+  const empty: UserViteNativeConfig = { alias: {}, define: {}, nativePlugins: [] };
   const absRoot = resolve(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
 
@@ -284,17 +321,21 @@ export async function loadUserViteNativeConfig(
       }
 
       const extracted: Partial<SharedUserOptions> = {};
+      const nativePlugins: Plugin[] = [];
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
-        const opts = plugin._expoSvelteOptions as Partial<SharedUserOptions> | undefined;
+        const opts = plugin._expoSvelteOptions as (Partial<SharedUserOptions> & { nativePlugins?: PluginOption }) | undefined;
         if (opts && typeof opts === "object") {
           for (const key of USER_OPTION_KEYS) {
             if (opts[key] !== undefined) (extracted as Record<string, unknown>)[key] = opts[key];
           }
+          if (opts.nativePlugins !== undefined) {
+            nativePlugins.push(...(await flattenPluginOptions(opts.nativePlugins)));
+          }
         }
       }
 
-      return { ...extracted, alias, define };
+      return { ...extracted, alias, define, nativePlugins };
     });
   } catch {
     return empty;

@@ -527,7 +527,7 @@ class MountingManagerCore(
               val pt = Float.fromBits(ops[i + 6])
               val pr = Float.fromBits(ops[i + 7])
               val pb = Float.fromBits(ops[i + 8])
-              val isGone = ops[i + 9] == 1
+              val isGone = ops[i + 9] and 1 != 0
 
               val sizeChanged = (r - l) != (rightPx[slot] - leftPx[slot]) || (b - t) != (bottomPx[slot] - topPx[slot])
               val padChanged = pl != padL[slot] || pt != padT[slot] || pr != padR[slot] || pb != padB[slot]

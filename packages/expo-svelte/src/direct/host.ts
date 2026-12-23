@@ -350,13 +350,12 @@ export class DirectHost {
     const prev = surf.config;
     const next: DirectSurfaceConfig = { ...prev, ...patch };
     const rtlChanged = next.rtl !== prev.rtl;
-    const changed =
-      rtlChanged ||
-      next.widthDp !== prev.widthDp ||
-      next.heightDp !== prev.heightDp ||
-      next.density !== prev.density ||
-      next.fontScale !== prev.fontScale;
-    if (!changed) {
+    const sameGeom =
+      Math.fround(next.widthDp) === Math.fround(prev.widthDp) &&
+      Math.fround(next.heightDp) === Math.fround(prev.heightDp) &&
+      Math.fround(next.density) === Math.fround(prev.density) &&
+      Math.fround(next.fontScale) === Math.fround(prev.fontScale);
+    if (!rtlChanged && sameGeom) {
       if (surf.configDirty) this.scheduleFlush();
       return;
     }
@@ -369,19 +368,6 @@ export class DirectHost {
         if (rec.kind === Kind.Text) rec.textDirty = true;
         this.markAncestorsSubtreeDirty(rec.node);
       }
-    }
-    this.writer.reset();
-    this.writer.setSurfaceConfig(
-      surfaceId,
-      surf.config.widthDp,
-      surf.config.heightDp,
-      surf.config.density,
-      surf.config.fontScale,
-      surf.config.rtl,
-    );
-    const res = this.ctx.transport.submitBatch(this.writer.snapshot());
-    if (res.status !== CoreStatus.Ok) {
-      throw new Error(`DirectHost.setSurfaceConfig(${surfaceId}) failed: CoreStatus=${res.status}`);
     }
     this.scheduleFlush();
   }
@@ -704,6 +690,23 @@ export class DirectHost {
     cb(r.x, r.y, r.width, r.height, r.x, r.y);
   }
 
+  /** Registers (or replaces) the foreign-slot adapter lazily after boot and mounts any pending foreign slots. */
+  setForeignAdapter(adapter: DirectHostContext["foreignAdapter"]): void {
+    if (this.ctx.foreignAdapter === adapter) return;
+    this.ctx.foreignAdapter = adapter;
+    if (!adapter) return;
+    let dirty = false;
+    for (const surf of this.surfaces.values()) {
+      for (const rec of surf.nodes) {
+        if (rec.kind === Kind.Foreign && !rec.foreignMounted) {
+          this.onInvalidate(rec.node, "props");
+          dirty = true;
+        }
+      }
+    }
+    if (dirty) this.flushAll();
+  }
+
   /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
   tagOf(node: NativeNode): number | null {
     return this.nodeMap.get(node)?.tag ?? null;
@@ -819,7 +822,17 @@ export class DirectHost {
           surf.config.fontScale,
           surf.config.rtl,
         );
+      } else if (surf.configDirty) {
+        this.writer.setSurfaceConfig(
+          surfaceId,
+          surf.config.widthDp,
+          surf.config.heightDp,
+          surf.config.density,
+          surf.config.fontScale,
+          surf.config.rtl,
+        );
       }
+      surf.configDirty = false;
 
       // Matches Android Material surface text ink (`system-colors.ts:textColor(scheme, "android")`).
       const defaultInk = this.colorScheme === "dark" ? (0xffe6e1e5 | 0) : (0xff1c1b1f | 0);
