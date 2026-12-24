@@ -45,21 +45,7 @@ public final class DirectTextFragment {
 
 /// Decoded accessibility records (16..19, 25, 26).
 public final class DirectA11yProps {
-  public var touchedMask: UInt16 = 0
-  public var touched: Bool { touchedMask != 0 }
-
-  public static let bitInput: UInt16 = 1 << 0
-  public static let bitSwitch: UInt16 = 1 << 1
-  public static let bitSpinner: UInt16 = 1 << 2
-  public static let bitImage: UInt16 = 1 << 3
-  public static let bitList: UInt16 = 1 << 4
-  public static let bitListItem: UInt16 = 1 << 5
-  public static let bitSwipe: UInt16 = 1 << 6
-  public static let bitSwipeRole: UInt16 = 1 << 7
-  public static let bitBlur: UInt16 = 1 << 8
-  public static let bitPlugin: UInt16 = 1 << 9
-  public static let bitCanvas: UInt16 = 1 << 10
-  public static let bitModal: UInt16 = 1 << 11
+  public var touched = false
   public var hasState = false
   public var state: Int32 = 0
   public var valueMask: Int32 = 0
@@ -92,21 +78,7 @@ public final class DirectA11yProps {
 
 /// Decoded style records (140..144: boxShadow, borderSides, transformOrigin, filter, linearGradient).
 public final class DirectStyleProps {
-  public var touchedMask: UInt16 = 0
-  public var touched: Bool { touchedMask != 0 }
-
-  public static let bitInput: UInt16 = 1 << 0
-  public static let bitSwitch: UInt16 = 1 << 1
-  public static let bitSpinner: UInt16 = 1 << 2
-  public static let bitImage: UInt16 = 1 << 3
-  public static let bitList: UInt16 = 1 << 4
-  public static let bitListItem: UInt16 = 1 << 5
-  public static let bitSwipe: UInt16 = 1 << 6
-  public static let bitSwipeRole: UInt16 = 1 << 7
-  public static let bitBlur: UInt16 = 1 << 8
-  public static let bitPlugin: UInt16 = 1 << 9
-  public static let bitCanvas: UInt16 = 1 << 10
-  public static let bitModal: UInt16 = 1 << 11
+  public var touched = false
   public var shadows: [Int32]? = nil
   public var filters: [Int32]? = nil
   public var linearGradient: [Int32]? = nil
@@ -351,21 +323,7 @@ public final class DirectViewKindProps {
 
 /// Decoded navigation records (110..129: Screen, Header, HeaderSlot, Sheet, Tabs, Tab, Bars, Toolbar, ToolbarItem).
 public final class DirectNavProps {
-  public var touchedMask: UInt16 = 0
-  public var touched: Bool { touchedMask != 0 }
-
-  public static let bitInput: UInt16 = 1 << 0
-  public static let bitSwitch: UInt16 = 1 << 1
-  public static let bitSpinner: UInt16 = 1 << 2
-  public static let bitImage: UInt16 = 1 << 3
-  public static let bitList: UInt16 = 1 << 4
-  public static let bitListItem: UInt16 = 1 << 5
-  public static let bitSwipe: UInt16 = 1 << 6
-  public static let bitSwipeRole: UInt16 = 1 << 7
-  public static let bitBlur: UInt16 = 1 << 8
-  public static let bitPlugin: UInt16 = 1 << 9
-  public static let bitCanvas: UInt16 = 1 << 10
-  public static let bitModal: UInt16 = 1 << 11
+  public var touched = false
 
   // Record 110: Screen
   public var seen = false

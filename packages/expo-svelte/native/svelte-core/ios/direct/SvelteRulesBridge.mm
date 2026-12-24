@@ -218,6 +218,7 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 @implementation SvelteMotionGraphBridge {
   expo::sveltecore::motion::GraphState _graph;
   std::vector<SvelteMotionPropWrite> _scratchWrites;
+  std::vector<expo::sveltecore::motion::FinishEvent> _scratchFinishes;
   float _lastKbHeightPt;
   float _lastKbProgress;
 }
@@ -327,7 +328,7 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 
 - (void)fillWritesForTag:(int32_t)tag {
   _scratchWrites.clear();
-  _graph.forEachTagWrite(tag, [this, tag](int32_t propCode, bool isColor, float fVal, int32_t colorArgb) {
+  _graph.forEachTagWrite(tag, [self, tag](int32_t propCode, bool isColor, float fVal, int32_t colorArgb) {
     _scratchWrites.push_back({tag, propCode, isColor ? YES : NO, fVal, colorArgb});
   });
 }
@@ -394,12 +395,11 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
     _graph.clearFinishes();
     return;
   }
-  expo::sveltecore::motion::FinishEvent local[expo::sveltecore::motion::kMaxFinishQueue];
-  const int32_t safeN = std::min<int32_t>(n, expo::sveltecore::motion::kMaxFinishQueue);
-  std::memcpy(local, _graph.finishes, static_cast<size_t>(safeN) * sizeof(expo::sveltecore::motion::FinishEvent));
+  const int32_t safeN = std::min<int32_t>(n, static_cast<int32_t>(_graph.finishes.size()));
+  _scratchFinishes.assign(_graph.finishes.begin(), _graph.finishes.begin() + safeN);
   _graph.clearFinishes();
   for (int32_t i = 0; i < safeN; ++i) {
-    const auto &e = local[i];
+    const auto &e = _scratchFinishes[i];
     SvelteMotionFinish f{e.id, e.seq, e.finished ? YES : NO, e.value};
     block(f);
   }

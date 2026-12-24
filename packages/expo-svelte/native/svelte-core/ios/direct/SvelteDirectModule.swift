@@ -61,7 +61,7 @@ public final class SvelteDirectModule: Module {
       guard let runtime = try? self.appContext?.runtime else {
         return false
       }
-      let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, Int, UnsafePointer<Float>?, Int) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in
+      let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, UInt, UnsafePointer<Float>?, UInt) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in
         guard intCount > 0 else { return }
         let ints = Array(UnsafeBufferPointer(start: intsPtr, count: Int(intCount)))
         let floats = floatCount > 0 ? Array(UnsafeBufferPointer(start: floatsPtr, count: Int(floatCount))) : []
