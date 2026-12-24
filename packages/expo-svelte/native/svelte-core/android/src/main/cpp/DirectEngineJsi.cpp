@@ -8,21 +8,17 @@
 //   - Process-global `DirectEngineCore` keeps generational `NodeArena` handles monotonic across HMR.
 
 #include "DirectEngineJsi.h"
+#include "DirectEngineBridge.h"
 #include "DirectEngineCore.h"
 #include "DirectEngineJsiHost.h"
 #include "DirectEventRing.h"
-#include "DirectJsiPayloads.h"
 
 #include <android/log.h>
 #include <fbjni/fbjni.h>
 #include <jsi/jsi.h>
 
-#include <algorithm>
-#include <cctype>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -107,6 +103,9 @@ class AndroidHostMeasurer final : public HostMeasurer {
     const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
     const float widthPx = std::isfinite(widthDp) ? widthDp * safeDensity : 0.f;
     const float heightPx = std::isfinite(heightDp) ? heightDp * safeDensity : 0.f;
+    const float minFontPx = std::isnan(spec.minimumFontSizePx)
+        ? spec.minimumFontSizePx
+        : (spec.minimumFontSizePx * safeDensity);
 
     // Fast scalar JNI path + shared 512-entry 2-way LRU C++20 `TextMeasureCache` for single-fragment plain text.
     if (spec.fragments.size() == 1) {
@@ -165,9 +164,6 @@ class AndroidHostMeasurer final : public HostMeasurer {
 
         auto jText = jni::make_jstring(f.text);
         auto jFam = f.fontFamily.empty() ? jni::local_ref<jni::JString>{} : jni::make_jstring(f.fontFamily);
-        const float minFontPx = std::isnan(spec.minimumFontSizePx)
-            ? spec.minimumFontSizePx
-            : (spec.minimumFontSizePx * safeDensity);
         const jlong packed = fnSingle(
             cls,
             jText,
@@ -278,9 +274,6 @@ class AndroidHostMeasurer final : public HostMeasurer {
       auto jTransforms = jni::JArrayInt::newArray(n);
       jTransforms->setRegion(0, n, transforms.data());
 
-      const float minFontPx = std::isnan(spec.minimumFontSizePx)
-          ? spec.minimumFontSizePx
-          : (spec.minimumFontSizePx * safeDensity);
       auto resArr = fn(
           cls,
           jTexts,
@@ -392,38 +385,19 @@ class AndroidHostMeasurer final : public HostMeasurer {
   DeterministicHostMeasurer fallback_{};
 };
 
-AndroidHostMeasurer &androidMeasurerSingleton() {
-  static auto *measurer = new AndroidHostMeasurer();
-  return *measurer;
-}
+using AndroidSession = expo::sveltecore::bridge::DirectEngineSession<AndroidHostMeasurer>;
 
-// Process-global core guarded by `gCoreMutex` (Level 1; released BEFORE any JNI call to MountingManager).
-DirectEngineCore &directCoreSingleton() {
-  static auto *instance = new DirectEngineCore(&androidMeasurerSingleton());
+AndroidSession &sessionSingleton() noexcept {
+  static auto *instance = new AndroidSession(/*emitPixels=*/true);
   return *instance;
 }
 
-std::mutex gCoreMutex;
 std::mutex gManagerMutex;
-// Leaf lock (level 0): guards `gEventRing` only; never held across JNI or `gCoreMutex`.
-std::mutex gEventRingMutex;
-DirectEventRing gEventRing;
 jni::global_ref<JMountingManager::javaobject> gMountingManager;
 
 jni::global_ref<JMountingManager::javaobject> currentMountingManager() {
   std::lock_guard<std::mutex> lock(gManagerMutex);
   return gMountingManager;
-}
-
-void emitDirectWake() noexcept {
-  auto mgr = currentMountingManager();
-  if (!mgr) return;
-  try {
-    static const auto onWake = JMountingManager::javaClassStatic()->getMethod<void()>("onDirectWake");
-    onWake(mgr);
-  } catch (const std::exception &ex) {
-    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "onDirectWake failed: %s", ex.what());
-  }
 }
 
 void submitOutBatchToKotlin(const jni::global_ref<JMountingManager::javaobject> &mgr, const OutBatch &batch) {
@@ -442,71 +416,57 @@ void submitOutBatchToKotlin(const jni::global_ref<JMountingManager::javaobject> 
     jStrings->setElement(i, *jni::make_jstring(batch.strings[i]));
   }
 
+  auto &measurer = sessionSingleton().measurer;
   jni::local_ref<jni::JArrayClass<jni::JObject>> jObjects;
   if (batch.preparedObjects.empty()) {
-    if (androidMeasurerSingleton().hasPrepared()) {
-      androidMeasurerSingleton().clearPreparedOnKotlin();
-    }
+    if (measurer.hasPrepared()) measurer.clearPreparedOnKotlin();
     jObjects = jni::JArrayClass<jni::JObject>::newArray(0);
   } else {
-    jObjects = androidMeasurerSingleton().takePreparedOnKotlin(batch.preparedObjects);
+    jObjects = measurer.takePreparedOnKotlin(batch.preparedObjects);
   }
   onTx(mgr, batch.surfaceId, jOps, jStrings, jObjects);
-}
-
-std::vector<uint16_t> drainKotlinReclaimedSlots(const jni::global_ref<JMountingManager::javaobject> &mgr) {
-  std::vector<uint16_t> out;
-  if (!mgr) return out;
-  static const auto drainFn =
-      JMountingManager::javaClassStatic()->getMethod<jintArray()>("drainReclaimedDirectSlots");
-  auto arr = drainFn(mgr);
-  if (!arr || arr->size() == 0) return out;
-  const size_t n = arr->size();
-  std::vector<jint> raw(n);
-  arr->getRegion(0, n, raw.data());
-  out.reserve(n);
-  for (jint s : raw) {
-    if (s >= 0 && s < static_cast<jint>(kMaxSlots)) {
-      out.push_back(static_cast<uint16_t>(s));
-    }
-  }
-  return out;
 }
 
 struct AndroidDirectSink {
   struct PreparedToken {};
 
-  DirectEngineCore &coreRef;
+  AndroidSession &sess;
+  uint64_t boundEpoch = 0u;
 
-  bool isEpochValid() const noexcept { return true; }
-  DirectEngineCore &core() noexcept { return coreRef; }
-  std::mutex &coreMutex() noexcept { return gCoreMutex; }
-  DirectEventRing &eventRing() noexcept { return gEventRing; }
-  std::mutex &eventRingMutex() noexcept { return gEventRingMutex; }
+  bool isEpochValid() const noexcept { return sess.currentEpoch() == boundEpoch; }
+  DirectEngineCore &core() noexcept { return sess.core; }
+  std::mutex &coreMutex() noexcept { return sess.coreMutex; }
+  DirectEventRing &eventRing() noexcept { return sess.eventRing; }
+  std::mutex &eventRingMutex() noexcept { return sess.eventRingMutex; }
 
-  void beforeExecLocked() noexcept {
-    androidMeasurerSingleton().beginBatch();
-  }
-
-  PreparedToken afterExecLocked(CoreStatus, const OutBatch &) noexcept {
-    return {};
-  }
+  void beforeExecLocked() noexcept { sess.measurer.beginBatch(); }
+  PreparedToken afterExecLocked(CoreStatus, const OutBatch &) noexcept { return {}; }
 
   void deliverBatch(CoreStatus st, const OutBatch &batch, PreparedToken &&) {
     auto mgr = currentMountingManager();
     if (st == CoreStatus::Ok && !batch.ops.empty()) {
       submitOutBatchToKotlin(mgr, batch);
-    } else if (androidMeasurerSingleton().hasPrepared()) {
-      androidMeasurerSingleton().clearPreparedOnKotlin();
+    } else if (sess.measurer.hasPrepared()) {
+      sess.measurer.clearPreparedOnKotlin();
     }
   }
 
-  void onBatchException() noexcept {
-    androidMeasurerSingleton().clearPreparedOnKotlin();
-  }
+  void onBatchException() noexcept { sess.measurer.clearPreparedOnKotlin(); }
 
   void drainReclaimedSlots(std::vector<uint16_t> &outCandidates) {
-    outCandidates = drainKotlinReclaimedSlots(currentMountingManager());
+    auto mgr = currentMountingManager();
+    if (!mgr) return;
+    static const auto drainFn =
+        JMountingManager::javaClassStatic()->getMethod<jintArray()>("drainReclaimedDirectSlots");
+    auto arr = drainFn(mgr);
+    if (!arr || arr->size() == 0) return;
+    const size_t n = arr->size();
+    std::vector<jint> raw(n);
+    arr->getRegion(0, n, raw.data());
+    outCandidates.reserve(outCandidates.size() + n);
+    for (jint s : raw) {
+      expo::sveltecore::jsi_bridge::appendValidReclaimedSlot(outCandidates, s);
+    }
   }
 
   bool submitRulesBatch(bool isMotion, const std::vector<int32_t> &ints, const std::vector<float> &floats) {
@@ -515,18 +475,12 @@ struct AndroidDirectSink {
     auto jInts = jni::JArrayInt::newArray(ints.size());
     jInts->setRegion(0, ints.size(), ints.data());
     auto jFloats = jni::JArrayFloat::newArray(floats.size());
-    if (!floats.empty()) {
-      jFloats->setRegion(0, floats.size(), floats.data());
-    }
-    if (isMotion) {
-      static const auto fn = JMountingManager::javaClassStatic()->getMethod<void(
-          jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitMotionBatch");
-      fn(mgr, jInts, jFloats);
-    } else {
-      static const auto fn = JMountingManager::javaClassStatic()->getMethod<void(
-          jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitGestureBatch");
-      fn(mgr, jInts, jFloats);
-    }
+    if (!floats.empty()) jFloats->setRegion(0, floats.size(), floats.data());
+    static const auto motionFn = JMountingManager::javaClassStatic()->getMethod<void(
+        jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitMotionBatch");
+    static const auto gestureFn = JMountingManager::javaClassStatic()->getMethod<void(
+        jni::alias_ref<jintArray>, jni::alias_ref<jfloatArray>)>("submitGestureBatch");
+    (isMotion ? motionFn : gestureFn)(mgr, jInts, jFloats);
     return true;
   }
 
@@ -535,30 +489,42 @@ struct AndroidDirectSink {
   }
 };
 
-using AndroidDirectEngineHostObject = expo::sveltecore::jsi_bridge::DirectEngineJsiHostObject<AndroidDirectSink>;
-
 }  // namespace
+
+DirectEngineCore &directCoreSingleton() noexcept {
+  return sessionSingleton().core;
+}
+
+void emitDirectWake() noexcept {
+  auto mgr = currentMountingManager();
+  if (!mgr) return;
+  try {
+    static const auto onWake = JMountingManager::javaClassStatic()->getMethod<void()>("onDirectWake");
+    onWake(mgr);
+  } catch (const std::exception &ex) {
+    __android_log_print(ANDROID_LOG_WARN, kDirectTag, "onDirectWake failed: %s", ex.what());
+  }
+}
+
+void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload) {
+  sessionSingleton().pushEvent(ev, strPayload, emitDirectWake);
+}
+
+void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept {
+  sessionSingleton().core.publishMotionTelemetry(mt);
+}
 
 void installDirectEngineJsi(
     facebook::jsi::Runtime &rt,
     facebook::jni::global_ref<JMountingManager::javaobject> mountingManager) {
+  auto &sess = sessionSingleton();
+  const uint64_t nextEpoch = sess.bumpEpoch();
   {
     std::lock_guard<std::mutex> lock(gManagerMutex);
     gMountingManager = std::move(mountingManager);
   }
-  {
-    std::lock_guard<std::mutex> lock(gEventRingMutex);
-    gEventRing.clearAll();
-  }
-  // Reset process-global core state so a fresh JS runtime reload (slot 0, gen 1) starts cleanly in lockstep.
-  {
-    std::lock_guard<std::mutex> lock(gCoreMutex);
-    directCoreSingleton().resetAll();
-    androidMeasurerSingleton().clearPreparedOnKotlin();
-  }
-  auto hostObj = std::make_shared<AndroidDirectEngineHostObject>(AndroidDirectSink{directCoreSingleton()});
-  rt.global().setProperty(
-      rt, "__svelteDirectEngine", facebook::jsi::Object::createFromHostObject(rt, std::move(hostObj)));
+  sess.resetForReload([](AndroidHostMeasurer &m) { m.clearPreparedOnKotlin(); });
+  expo::sveltecore::jsi_bridge::installDirectEngineHostObject(rt, AndroidDirectSink{sess, nextEpoch});
   __android_log_print(ANDROID_LOG_INFO, kDirectTag, "DirectEngineCore JSI host object installed (TextLayouts + MountingManager wired)");
 }
 
@@ -574,179 +540,10 @@ void detachDirectEngineMountingManager(
     }
   }
   if (detached) {
-    std::lock_guard<std::mutex> lock(gEventRingMutex);
-    gEventRing.clearAll();
+    auto &sess = sessionSingleton();
+    sess.bumpEpoch();
+    sess.clearEventRing();
   }
-}
-
-bool isDirectTag(int32_t tag) noexcept {
-  return expo::sveltecore::isDirectTag(tag);
-}
-
-bool isVirtualSpanTag(int32_t tag) noexcept {
-  const uint32_t u = static_cast<uint32_t>(tag);
-  return (u & 0xE0000000u) == 0x60000000u && (u & 1u) == 0u && u != 0x60000000u;
-}
-
-void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept {
-  directCoreSingleton().updateScrollOffset(tag, xDp, yDp);
-}
-
-void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept {
-  directCoreSingleton().publishMotionTelemetry(mt);
-}
-
-void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload) {
-  EventPushOutcome outcome;
-  {
-    std::lock_guard<std::mutex> lock(gEventRingMutex);
-    outcome = gEventRing.push(ev, strPayload);
-  }
-  if (outcome == EventPushOutcome::EmitWake) {
-    emitDirectWake();
-  }
-}
-
-void dispatchDirectSurfaceConfig(
-    int32_t surfaceId,
-    float widthDp,
-    float heightDp,
-    float density,
-    float fontScale,
-    bool rtl) {
-  DirectEventRecord rec{};
-  rec.kind = DirectEventKind::SurfaceConfig;
-  rec.tag = surfaceId;
-  rec.f[0] = widthDp;
-  rec.f[1] = heightDp;
-  rec.f[2] = density;
-  rec.f[3] = fontScale;
-  rec.i0 = rtl ? 1 : 0;
-  pushDirectEvent(rec);
-}
-
-void dispatchDirectScroll(
-    int32_t tag,
-    int32_t kind,
-    float offsetX,
-    float offsetY,
-    float contentW,
-    float contentH,
-    float containerW,
-    float containerH,
-    float velocityX,
-    float velocityY) {
-  updateDirectScrollOffset(tag, offsetX, offsetY);
-  static constexpr DirectEventKind kKinds[5] = {
-      DirectEventKind::Scroll,
-      DirectEventKind::ScrollBeginDrag,
-      DirectEventKind::ScrollEndDrag,
-      DirectEventKind::MomentumScrollBegin,
-      DirectEventKind::MomentumScrollEnd,
-  };
-  DirectEventRecord rec{};
-  rec.kind = (kind >= 0 && kind < 5) ? kKinds[kind] : DirectEventKind::Scroll;
-  rec.tag = tag;
-  rec.f[0] = offsetX;
-  rec.f[1] = offsetY;
-  rec.f[2] = contentW;
-  rec.f[3] = contentH;
-  rec.f[4] = containerW;
-  rec.f[5] = containerH;
-  rec.f[6] = velocityX;
-  rec.f[7] = velocityY;
-  rec.timestampMs = std::chrono::duration<double, std::milli>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
-  pushDirectEvent(rec);
-}
-
-void dispatchDirectSwipeEvent(int32_t tag, int32_t eventCode, int32_t side) {
-  DirectEventRecord rec{};
-  rec.kind = DirectEventKind::SwipeEvent;
-  rec.tag = tag;
-  rec.i0 = eventCode;
-  rec.i1 = side;
-  pushDirectEvent(rec);
-}
-
-void dispatchDirectListRange(
-    int32_t tag,
-    int32_t reqStart,
-    int32_t reqEnd,
-    int32_t firstVisible,
-    int32_t lastVisible,
-    float scrollOffsetDp,
-    float contentExtentDp,
-    float viewportDp,
-    float velocityDpPerSec,
-    bool isAtEnd,
-    int32_t totalCount) {
-  DirectEventRecord rec{};
-  rec.kind = DirectEventKind::ListRange;
-  rec.tag = tag;
-  rec.i0 = reqStart;
-  rec.i1 = reqEnd;
-  rec.i2 = firstVisible;
-  rec.i3 = lastVisible;
-  const uint32_t clampedCount = totalCount > 0 ? static_cast<uint32_t>(totalCount) : 0u;
-  rec.i4 = static_cast<int32_t>((clampedCount << 1) | (isAtEnd ? 1u : 0u));
-  rec.f[0] = scrollOffsetDp;
-  rec.f[1] = contentExtentDp;
-  rec.f[2] = viewportDp;
-  rec.f[3] = velocityDpPerSec;
-  pushDirectEvent(rec);
-}
-
-void updateDirectListItemOffsets(
-    const int32_t *tags,
-    const float *xDp,
-    const float *yDp,
-    uint32_t count) noexcept {
-  directCoreSingleton().updateListItemOffsets(tags, xDp, yDp, count);
-}
-
-void dispatchDirectMotionFinish(int32_t motionId, int32_t seq, bool finished, float value) {
-  if (motionId <= 0) return;
-  DirectEventRecord rec{};
-  rec.kind = DirectEventKind::MotionFinish;
-  rec.tag = motionId;
-  rec.i0 = seq;
-  rec.i1 = finished ? 1 : 0;
-  rec.f[0] = value;
-  rec.timestampMs = std::chrono::duration<double, std::milli>(
-                        std::chrono::system_clock::now().time_since_epoch())
-                        .count();
-  pushDirectEvent(rec);
-}
-
-void dispatchDirectGestureEvent(
-    int32_t tag,
-    int32_t gestureId,
-    int32_t phase,
-    int32_t stateFlags,
-    float tx,
-    float ty,
-    float vx,
-    float vy,
-    float localX,
-    float localY,
-    float scale,
-    float absY) {
-  DirectEventRecord rec{};
-  rec.kind = (phase == 2) ? DirectEventKind::GestureUpdate : DirectEventKind::GestureEvent;
-  rec.tag = tag;
-  rec.i0 = gestureId;
-  rec.i1 = phase;
-  rec.i2 = stateFlags;
-  rec.f[0] = tx;
-  rec.f[1] = ty;
-  rec.f[2] = vx;
-  rec.f[3] = vy;
-  rec.f[4] = localX;
-  rec.f[5] = localY;
-  rec.f[6] = scale;
-  rec.f[7] = absY;
-  pushDirectEvent(rec);
 }
 
 }  // namespace expo::svelteengine

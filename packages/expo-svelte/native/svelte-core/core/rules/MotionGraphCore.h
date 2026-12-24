@@ -861,7 +861,8 @@ class GraphState {
   // Returns `true` if runnable (unpaused) animations/tracks exist so Choreographer/CADisplayLink can wake.
   bool setTagVisibility(int32_t tag, uint8_t vis) noexcept {
     if (tag <= 0) return hasRunnableWork();
-    const bool pause = (vis != 0u);
+    const uint8_t clampedVis = vis > 3u ? 3u : vis;
+    const bool pause = (clampedVis != 0u);
     int32_t idx = -1;
     for (int32_t i = 0; i < pausedTagCount; ++i) {
       if (pausedTags[i] == tag) { idx = i; break; }
@@ -1389,6 +1390,58 @@ class GraphState {
       if (textBindings[i].active && textBindings[i].targetTag == tag) return true;
     }
     return false;
+  }
+
+  // Applies a keyboard frame across all live keyboard links and evaluates the graph if any changed.
+  bool applyKeyboardFrame(float heightDp, float progress) noexcept {
+    if (keyboardLinkCount <= 0) return false;
+    bool dirty = false;
+    for (int32_t i = 0; i < keyboardLinkCount; ++i) {
+      const auto &lnk = keyboardLinks[i];
+      if (lnk.heightId > 0 && setValueIfLive(lnk.heightId, heightDp)) dirty = true;
+      if (lnk.progressId > 0 && setValueIfLive(lnk.progressId, progress)) dirty = true;
+    }
+    if (dirty) evaluateGraph();
+    return dirty;
+  }
+
+  bool hasTargetBindings(int32_t tag) const noexcept {
+    if (tag <= 0) return false;
+    for (int32_t i = 0; i < bindingCount; ++i) {
+      if (bindings[i].active && bindings[i].targetTag == tag) return true;
+    }
+    for (int32_t i = 0; i < trackCount; ++i) {
+      if (tracks[i].active && tracks[i].targetTag == tag) return true;
+    }
+    return hasTextBindingsForTag(tag);
+  }
+
+  // Emits all property writes (value bindings + active keyframe/FLIP tracks) for `tag`.
+  // Callback signature: `emit(int32_t propCode, bool isColor, float floatVal, int32_t colorArgb)`.
+  template <typename EmitFn>
+  void forEachTagWrite(int32_t tag, EmitFn &&emit) const {
+    for (int32_t bi = 0; bi < bindingCount; ++bi) {
+      const auto &b = bindings[bi];
+      if (!b.active || b.targetTag != tag) continue;
+      if (isColorProp(b.propCode)) {
+        emit(b.propCode, true, 0.f, evaluateBindingColor(b));
+      } else {
+        emit(b.propCode, false, evaluateBindingFloat(b), 0);
+      }
+    }
+    TrackSample ts{};
+    evaluateTagTracks(tag, ts);
+    if ((ts.writtenMask & kTrackOpacity) != 0) emit(kPropOpacity, false, ts.opacity, 0);
+    if ((ts.writtenMask & kTrackTransform) != 0) {
+      emit(kPropTx, false, ts.txDp, 0);
+      emit(kPropTy, false, ts.tyDp, 0);
+      emit(kPropSx, false, ts.sx, 0);
+      emit(kPropSy, false, ts.sy, 0);
+      emit(kPropRot, false, ts.rotDeg, 0);
+    }
+    if ((ts.writtenMask & kTrackBg) != 0) emit(kPropBgColor, true, 0.f, ts.bg);
+    if ((ts.writtenMask & kTrackRadius) != 0) emit(kPropBorderRadius, false, ts.radiusDp, 0);
+    if ((ts.writtenMask & kTrackBorderColor) != 0) emit(kPropBorderColor, true, 0.f, ts.borderColor);
   }
 
   int32_t collectDirtyTextWrites(DirtyTextWrite *out, int32_t cap) noexcept {

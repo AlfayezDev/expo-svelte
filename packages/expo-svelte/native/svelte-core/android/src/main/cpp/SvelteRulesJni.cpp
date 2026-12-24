@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "rules/RulesJniPack.h"
@@ -23,6 +24,57 @@ namespace {
 
 constexpr size_t kStackBatchCap = 512;
 
+template <typename T>
+inline T *fromHandle(jlong handle) noexcept {
+  return reinterpret_cast<T *>(static_cast<uintptr_t>(handle));
+}
+
+template <typename T>
+inline jlong toHandle(T *ptr) noexcept {
+  return static_cast<jlong>(reinterpret_cast<uintptr_t>(ptr));
+}
+
+template <typename T>
+inline void destroyHandle(jni::alias_ref<jclass>, jlong handle) {
+  delete fromHandle<T>(handle);
+}
+
+template <typename Elem, size_t StackCap = kStackBatchCap>
+struct JniArrayView {
+  Elem stack[StackCap];
+  std::vector<Elem> heap;
+  const Elem *ptr = nullptr;
+  size_t len = 0;
+
+  template <typename JArrRef>
+  void load(JArrRef arr) {
+    if (!arr) return;
+    len = arr->size();
+    if (len == 0) return;
+    if (len <= StackCap) {
+      arr->getRegion(0, len, stack);
+      ptr = stack;
+    } else {
+      heap.resize(len);
+      arr->getRegion(0, len, heap.data());
+      ptr = heap.data();
+    }
+  }
+};
+
+template <typename JArrRef, typename Elem>
+inline void writeRegionExact(JArrRef arr, size_t count, const Elem *src) {
+  if (arr && count > 0 && arr->size() >= count) arr->setRegion(0, count, src);
+}
+
+template <typename JArrRef, typename Elem>
+inline int32_t writeRegionClamped(JArrRef arr, int32_t count, const Elem *src) {
+  if (!arr || count <= 0) return 0;
+  const int32_t n = std::min<int32_t>(count, static_cast<int32_t>(arr->size()));
+  if (n > 0) arr->setRegion(0, static_cast<size_t>(n), src);
+  return n;
+}
+
 // ============================================================================
 // 1. MotionGraphCore JNI (`expo.modules.svelteengine.MotionGraphCoreJni`)
 // ============================================================================
@@ -35,42 +87,35 @@ struct MotionJniHandle {
   std::vector<jfloat> finishFloats;
 };
 
-inline MotionJniHandle *fromMotionHandle(jlong handle) noexcept {
-  return reinterpret_cast<MotionJniHandle *>(static_cast<uintptr_t>(handle));
-}
-
-inline void appendTagWrites(MotionJniHandle &h, int32_t tag, int32_t capWrites) {
-  auto pushWrite = [&](int32_t propCode, float fVal, int32_t colorArgb) {
-    if (static_cast<int32_t>(h.writeFloats.size()) >= capWrites) return;
-    h.writeInts.push_back(tag);
-    h.writeInts.push_back(propCode);
-    h.writeInts.push_back(colorArgb);
-    h.writeFloats.push_back(fVal);
-  };
-
-  for (int32_t bi = 0; bi < h.graph.bindingCount; ++bi) {
-    const auto &b = h.graph.bindings[bi];
-    if (!b.active || b.targetTag != tag) continue;
-    if (motion::isColorProp(b.propCode)) {
-      pushWrite(b.propCode, 0.f, h.graph.evaluateBindingColor(b));
-    } else {
-      pushWrite(b.propCode, h.graph.evaluateBindingFloat(b), 0);
-    }
+jint flushTagWritesToJni(
+    MotionJniHandle &h,
+    const int32_t *tags,
+    int32_t tagCount,
+    jni::alias_ref<jintArray> outInts,
+    jni::alias_ref<jfloatArray> outFloats) {
+  if (tagCount <= 0 || !outInts || !outFloats) return 0;
+  const int32_t capWrites = std::min<int32_t>(
+      static_cast<int32_t>(outInts->size() / jni_pack::kMotionWriteStrideInts),
+      static_cast<int32_t>(outFloats->size()));
+  if (capWrites <= 0) return 0;
+  h.writeInts.clear();
+  h.writeFloats.clear();
+  for (int32_t ti = 0; ti < tagCount; ++ti) {
+    const int32_t tag = tags[ti];
+    h.graph.forEachTagWrite(tag, [&](int32_t propCode, bool, float fVal, int32_t colorArgb) {
+      if (static_cast<int32_t>(h.writeFloats.size()) >= capWrites) return;
+      h.writeInts.push_back(tag);
+      h.writeInts.push_back(propCode);
+      h.writeInts.push_back(colorArgb);
+      h.writeFloats.push_back(fVal);
+    });
   }
-
-  motion::TrackSample ts{};
-  h.graph.evaluateTagTracks(tag, ts);
-  if ((ts.writtenMask & motion::kTrackOpacity) != 0) pushWrite(motion::kPropOpacity, ts.opacity, 0);
-  if ((ts.writtenMask & motion::kTrackTransform) != 0) {
-    pushWrite(motion::kPropTx, ts.txDp, 0);
-    pushWrite(motion::kPropTy, ts.tyDp, 0);
-    pushWrite(motion::kPropSx, ts.sx, 0);
-    pushWrite(motion::kPropSy, ts.sy, 0);
-    pushWrite(motion::kPropRot, ts.rotDeg, 0);
+  const int32_t count = static_cast<int32_t>(h.writeFloats.size());
+  if (count > 0) {
+    outInts->setRegion(0, static_cast<size_t>(count * jni_pack::kMotionWriteStrideInts), h.writeInts.data());
+    outFloats->setRegion(0, static_cast<size_t>(count), h.writeFloats.data());
   }
-  if ((ts.writtenMask & motion::kTrackBg) != 0) pushWrite(motion::kPropBgColor, 0.f, ts.bg);
-  if ((ts.writtenMask & motion::kTrackRadius) != 0) pushWrite(motion::kPropBorderRadius, ts.radiusDp, 0);
-  if ((ts.writtenMask & motion::kTrackBorderColor) != 0) pushWrite(motion::kPropBorderColor, 0.f, ts.borderColor);
+  return count;
 }
 
 jlong motionCreate(jni::alias_ref<jclass>) {
@@ -79,11 +124,7 @@ jlong motionCreate(jni::alias_ref<jclass>) {
   h->writeFloats.reserve(256);
   h->finishInts.reserve(64 * jni_pack::kMotionFinishStrideInts);
   h->finishFloats.reserve(64);
-  return static_cast<jlong>(reinterpret_cast<uintptr_t>(h));
-}
-
-void motionDestroy(jni::alias_ref<jclass>, jlong handle) {
-  delete fromMotionHandle(handle);
+  return toHandle(h);
 }
 
 jint motionApplyBatch(
@@ -98,54 +139,24 @@ jint motionApplyBatch(
     jni::alias_ref<jfloatArray> outScrollFloats,
     jni::alias_ref<jintArray> outRemovedScrollVals,
     jni::alias_ref<jintArray> outUnboundTags) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h || !intsArr) return 0;
-  const size_t iLen = intsArr->size();
-  const size_t fLen = floatsArr ? floatsArr->size() : 0;
-  if (iLen == 0) return h->graph.totalActiveWorkCount();
-
-  jint stackInts[kStackBatchCap];
-  jfloat stackFloats[kStackBatchCap];
-  std::vector<jint> heapInts;
-  std::vector<jfloat> heapFloats;
-  const jint *iPtr = nullptr;
-  if (iLen <= kStackBatchCap) {
-    intsArr->getRegion(0, iLen, stackInts);
-    iPtr = stackInts;
-  } else {
-    heapInts.resize(iLen);
-    intsArr->getRegion(0, iLen, heapInts.data());
-    iPtr = heapInts.data();
-  }
-  const jfloat *fPtr = nullptr;
-  if (fLen > 0) {
-    if (fLen <= kStackBatchCap) {
-      floatsArr->getRegion(0, fLen, stackFloats);
-      fPtr = stackFloats;
-    } else {
-      heapFloats.resize(fLen);
-      floatsArr->getRegion(0, fLen, heapFloats.data());
-      fPtr = heapFloats.data();
-    }
-  }
+  JniArrayView<jint> intsView;
+  intsView.load(intsArr);
+  if (intsView.len == 0) return h->graph.runnableWorkCount();
+  JniArrayView<jfloat> floatsView;
+  floatsView.load(floatsArr);
 
   const motion::BatchEffects fx = h->graph.applyBatch(
-      reinterpret_cast<const int32_t *>(iPtr),
-      static_cast<uint32_t>(iLen),
-      reinterpret_cast<const float *>(fPtr),
-      static_cast<uint32_t>(fLen),
+      reinterpret_cast<const int32_t *>(intsView.ptr),
+      static_cast<uint32_t>(intsView.len),
+      reinterpret_cast<const float *>(floatsView.ptr),
+      static_cast<uint32_t>(floatsView.len),
       kbHeightDp,
       kbProgress);
 
-  const int32_t remCount = outRemovedScrollVals
-      ? std::min<int32_t>(fx.removedScrollValueCount, static_cast<int32_t>(outRemovedScrollVals->size()))
-      : 0;
-  if (remCount > 0) outRemovedScrollVals->setRegion(0, static_cast<size_t>(remCount), fx.removedScrollValues);
-
-  const int32_t unbCount = outUnboundTags
-      ? std::min<int32_t>(fx.unboundTagCount, static_cast<int32_t>(outUnboundTags->size()))
-      : 0;
-  if (unbCount > 0) outUnboundTags->setRegion(0, static_cast<size_t>(unbCount), fx.unboundTags);
+  const int32_t remCount = writeRegionClamped(outRemovedScrollVals, fx.removedScrollValueCount, fx.removedScrollValues);
+  const int32_t unbCount = writeRegionClamped(outUnboundTags, fx.unboundTagCount, fx.unboundTags);
 
   int32_t linkCap = 0;
   if (outScrollInts && outScrollFloats) {
@@ -169,18 +180,16 @@ jint motionApplyBatch(
     outScrollFloats->setRegion(0, static_cast<size_t>(linkCount), linkFloats);
   }
 
-  if (outMeta && outMeta->size() >= static_cast<size_t>(jni_pack::kMotionBatchMetaInts)) {
-    const jint meta[jni_pack::kMotionBatchMetaInts] = {
-        fx.needsEval ? 1 : 0, remCount, unbCount, linkCount, fx.keyboardLinksChanged ? 1 : 0,
-    };
-    outMeta->setRegion(0, jni_pack::kMotionBatchMetaInts, meta);
-  }
+  const jint meta[jni_pack::kMotionBatchMetaInts] = {
+      fx.needsEval ? 1 : 0, remCount, unbCount, linkCount, fx.keyboardLinksChanged ? 1 : 0,
+  };
+  writeRegionExact(outMeta, jni_pack::kMotionBatchMetaInts, meta);
   publishDirectMotionTelemetry(h->graph.telemetry());
   return h->graph.runnableWorkCount();
 }
 
 jint motionStep(jni::alias_ref<jclass>, jlong handle, jfloat dtSec) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h) return 0;
   (void)h->graph.step(dtSec);
   publishDirectMotionTelemetry(h->graph.telemetry());
@@ -188,32 +197,22 @@ jint motionStep(jni::alias_ref<jclass>, jlong handle, jfloat dtSec) {
 }
 
 void motionEvaluateGraph(jni::alias_ref<jclass>, jlong handle) {
-  auto *h = fromMotionHandle(handle);
-  if (h) h->graph.evaluateGraph();
+  if (auto *h = fromHandle<MotionJniHandle>(handle)) h->graph.evaluateGraph();
 }
 
 jboolean motionSetValue(jni::alias_ref<jclass>, jlong handle, jint id, jfloat value) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   return (h && h->graph.setValueIfLive(id, value)) ? JNI_TRUE : JNI_FALSE;
 }
 
 jfloat motionReadValue(jni::alias_ref<jclass>, jlong handle, jint id) {
-  auto *h = fromMotionHandle(handle);
-  if (!h) return 0.f;
-  return h->graph.readValue(id);
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  return h ? h->graph.readValue(id) : 0.f;
 }
 
 jboolean motionOnKeyboardFrame(jni::alias_ref<jclass>, jlong handle, jfloat heightDp, jfloat progress) {
-  auto *h = fromMotionHandle(handle);
-  if (!h || h->graph.keyboardLinkCount <= 0) return JNI_FALSE;
-  bool dirty = false;
-  for (int32_t i = 0; i < h->graph.keyboardLinkCount; ++i) {
-    const auto &lnk = h->graph.keyboardLinks[i];
-    if (lnk.heightId > 0 && h->graph.setValueIfLive(lnk.heightId, heightDp)) dirty = true;
-    if (lnk.progressId > 0 && h->graph.setValueIfLive(lnk.progressId, progress)) dirty = true;
-  }
-  if (dirty) h->graph.evaluateGraph();
-  return dirty ? JNI_TRUE : JNI_FALSE;
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  return (h && h->graph.applyKeyboardFrame(heightDp, progress)) ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionOnLayoutChanged(
@@ -221,76 +220,61 @@ jboolean motionOnLayoutChanged(
     jfloat oldL, jfloat oldT, jfloat oldW, jfloat oldH,
     jfloat newL, jfloat newT, jfloat newW, jfloat newH,
     jfloat curTxPx, jfloat curTyPx, jfloat curSx, jfloat curSy, jfloat density) {
-  auto *h = fromMotionHandle(handle);
-  if (!h) return JNI_FALSE;
-  return h->graph.onLayoutChanged(
-             tag, oldL, oldT, oldW, oldH, newL, newT, newW, newH, curTxPx, curTyPx, curSx, curSy, density)
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  return (h && h->graph.onLayoutChanged(
+                    tag, oldL, oldT, oldW, oldH, newL, newT, newW, newH,
+                    curTxPx, curTyPx, curSx, curSy, density))
       ? JNI_TRUE : JNI_FALSE;
 }
 
 void motionViewDeleted(jni::alias_ref<jclass>, jlong handle, jint tag) {
-  auto *h = fromMotionHandle(handle);
-  if (h) (void)h->graph.releaseOwnedByTag(tag);
+  if (auto *h = fromHandle<MotionJniHandle>(handle)) (void)h->graph.releaseOwnedByTag(tag);
 }
 
 void motionClear(jni::alias_ref<jclass>, jlong handle) {
-  auto *h = fromMotionHandle(handle);
-  if (h) {
+  if (auto *h = fromHandle<MotionJniHandle>(handle)) {
     h->graph.clear();
     publishDirectMotionTelemetry(h->graph.telemetry());
   }
 }
 
 jboolean motionHasActiveWork(jni::alias_ref<jclass>, jlong handle) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   return (h && h->graph.hasRunnableWork()) ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionSetTagVisibility(jni::alias_ref<jclass>, jlong handle, jint tag, jint visibility) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h) return JNI_FALSE;
-  const uint8_t vis = static_cast<uint8_t>(visibility < 0 ? 0 : (visibility > 3 ? 3 : visibility));
+  const uint8_t vis = static_cast<uint8_t>(std::clamp(visibility, 0, 3));
   const bool runnable = h->graph.setTagVisibility(tag, vis);
   publishDirectMotionTelemetry(h->graph.telemetry());
   return runnable ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionHasFlipArms(jni::alias_ref<jclass>, jlong handle) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   return (h && h->graph.flipArmCount > 0) ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionHasTargetBindings(jni::alias_ref<jclass>, jlong handle, jint tag) {
-  auto *h = fromMotionHandle(handle);
-  if (!h || tag <= 0) return JNI_FALSE;
-  for (int32_t i = 0; i < h->graph.bindingCount; ++i) {
-    if (h->graph.bindings[i].active && h->graph.bindings[i].targetTag == tag) return JNI_TRUE;
-  }
-  for (int32_t i = 0; i < h->graph.trackCount; ++i) {
-    if (h->graph.tracks[i].active && h->graph.tracks[i].targetTag == tag) return JNI_TRUE;
-  }
-  if (h->graph.hasTextBindingsForTag(tag)) return JNI_TRUE;
-  return JNI_FALSE;
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  return (h && h->graph.hasTargetBindings(tag)) ? JNI_TRUE : JNI_FALSE;
 }
 
 jint motionDrainDirtyTextWrites(
-    jni::alias_ref<jclass>,
-    jlong handle,
-    jni::alias_ref<jintArray> outTags,
-    jni::alias_ref<jintArray> outLens,
-    jni::alias_ref<jbyteArray> outBytes) {
-  auto *h = fromMotionHandle(handle);
+    jni::alias_ref<jclass>, jlong handle,
+    jni::alias_ref<jintArray> outTags, jni::alias_ref<jintArray> outLens, jni::alias_ref<jbyteArray> outBytes) {
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h || !outTags || !outLens || !outBytes) return 0;
   const int32_t cap = std::min<int32_t>(
       std::min<int32_t>(static_cast<int32_t>(outTags->size()), static_cast<int32_t>(outLens->size())),
       std::min<int32_t>(motion::kMaxTextBindings, static_cast<int32_t>(outBytes->size() / motion::kMaxFormattedTextBytes)));
   if (cap <= 0) return 0;
   motion::DirtyTextWrite stackWrites[64]{};
-  const int32_t effCap = std::min<int32_t>(cap, 64);
-  const int32_t n = h->graph.collectDirtyTextWrites(stackWrites, effCap);
+  const int32_t n = h->graph.collectDirtyTextWrites(stackWrites, std::min<int32_t>(cap, 64));
   if (n <= 0) return 0;
-  jint tags[64]{};
-  jint lens[64]{};
+  jint tags[64]{}, lens[64]{};
   int32_t totalBytes = 0;
   for (int32_t i = 0; i < n; ++i) {
     tags[i] = stackWrites[i].targetTag;
@@ -314,16 +298,12 @@ jint motionDrainDirtyTextWrites(
 }
 
 jint motionCollectTagTextWrites(
-    jni::alias_ref<jclass>,
-    jlong handle,
-    jint tag,
-    jni::alias_ref<jintArray> outLens,
-    jni::alias_ref<jbyteArray> outBytes) {
-  auto *h = fromMotionHandle(handle);
-  if (!h || tag <= 0 || !outLens || !outBytes) return 0;
+    jni::alias_ref<jclass>, jlong handle, jint tag,
+    jni::alias_ref<jintArray> outLens, jni::alias_ref<jbyteArray> outBytes) {
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  if (!h || tag <= 0 || !outLens || !outBytes || outLens->size() < 1) return 0;
   motion::DirtyTextWrite w{};
-  const int32_t n = h->graph.collectTagTextWrites(tag, &w, 1);
-  if (n <= 0) return 0;
+  if (h->graph.collectTagTextWrites(tag, &w, 1) <= 0) return 0;
   const jint len = static_cast<jint>(w.len);
   outLens->setRegion(0, 1, &len);
   if (w.len > 0u && static_cast<size_t>(w.len) <= outBytes->size()) {
@@ -333,61 +313,33 @@ jint motionCollectTagTextWrites(
 }
 
 jint motionDrainRestoredTags(jni::alias_ref<jclass>, jlong handle, jni::alias_ref<jintArray> outTags) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h) return 0;
-  const int32_t n = h->graph.collectRestoredTags();
-  if (n <= 0 || !outTags) return 0;
-  const int32_t copyN = std::min<int32_t>(n, static_cast<int32_t>(outTags->size()));
-  if (copyN > 0) outTags->setRegion(0, static_cast<size_t>(copyN), h->graph.restoredTags);
-  return copyN;
+  return writeRegionClamped(outTags, h->graph.collectRestoredTags(), h->graph.restoredTags);
 }
 
 jint motionDrainDirtyWrites(
     jni::alias_ref<jclass>, jlong handle,
     jni::alias_ref<jintArray> outInts, jni::alias_ref<jfloatArray> outFloats) {
-  auto *h = fromMotionHandle(handle);
-  if (!h || !outInts || !outFloats) return 0;
-  const int32_t capWrites = std::min<int32_t>(
-      static_cast<int32_t>(outInts->size() / jni_pack::kMotionWriteStrideInts),
-      static_cast<int32_t>(outFloats->size()));
-  if (capWrites <= 0) return 0;
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  if (!h) return 0;
   const int32_t nTags = h->graph.collectDirtyTags();
-  if (nTags <= 0) return 0;
-  h->writeInts.clear();
-  h->writeFloats.clear();
-  for (int32_t ti = 0; ti < nTags; ++ti) appendTagWrites(*h, h->graph.dirtyTags[ti], capWrites);
-  const int32_t count = static_cast<int32_t>(h->writeFloats.size());
-  if (count > 0) {
-    outInts->setRegion(0, static_cast<size_t>(count * jni_pack::kMotionWriteStrideInts), h->writeInts.data());
-    outFloats->setRegion(0, static_cast<size_t>(count), h->writeFloats.data());
-  }
-  return count;
+  return flushTagWritesToJni(*h, h->graph.dirtyTags.data(), nTags, outInts, outFloats);
 }
 
 jint motionCollectTagWrites(
     jni::alias_ref<jclass>, jlong handle, jint tag,
     jni::alias_ref<jintArray> outInts, jni::alias_ref<jfloatArray> outFloats) {
-  auto *h = fromMotionHandle(handle);
-  if (!h || tag <= 0 || !outInts || !outFloats) return 0;
-  const int32_t capWrites = std::min<int32_t>(
-      static_cast<int32_t>(outInts->size() / jni_pack::kMotionWriteStrideInts),
-      static_cast<int32_t>(outFloats->size()));
-  if (capWrites <= 0) return 0;
-  h->writeInts.clear();
-  h->writeFloats.clear();
-  appendTagWrites(*h, tag, capWrites);
-  const int32_t count = static_cast<int32_t>(h->writeFloats.size());
-  if (count > 0) {
-    outInts->setRegion(0, static_cast<size_t>(count * jni_pack::kMotionWriteStrideInts), h->writeInts.data());
-    outFloats->setRegion(0, static_cast<size_t>(count), h->writeFloats.data());
-  }
-  return count;
+  auto *h = fromHandle<MotionJniHandle>(handle);
+  if (!h || tag <= 0) return 0;
+  const int32_t one = tag;
+  return flushTagWritesToJni(*h, &one, 1, outInts, outFloats);
 }
 
 jint motionDrainFinishes(
     jni::alias_ref<jclass>, jlong handle,
     jni::alias_ref<jintArray> outInts, jni::alias_ref<jfloatArray> outFloats) {
-  auto *h = fromMotionHandle(handle);
+  auto *h = fromHandle<MotionJniHandle>(handle);
   if (!h) return 0;
   const int32_t n = h->graph.finishCount;
   if (n <= 0) return 0;
@@ -435,38 +387,20 @@ struct ListAnchorJniHandle {
   std::vector<jfloat> outStarts;
 };
 
-inline ListAnchorJniHandle *fromListHandle(jlong handle) noexcept {
-  return reinterpret_cast<ListAnchorJniHandle *>(static_cast<uintptr_t>(handle));
-}
-
 jlong listCreate(jni::alias_ref<jclass>) {
   auto *h = new ListAnchorJniHandle();
   h->mounted.reserve(64);
   h->outSlots.reserve(64);
   h->outStarts.reserve(64);
-  return static_cast<jlong>(reinterpret_cast<uintptr_t>(h));
-}
-
-void listDestroy(jni::alias_ref<jclass>, jlong handle) {
-  delete fromListHandle(handle);
+  return toHandle(h);
 }
 
 void listConfigure(
-    jni::alias_ref<jclass>,
-    jlong handle,
-    jint totalCount,
-    jfloat estimatedItemPx,
-    jfloat padStartPx,
-    jfloat padEndPx,
-    jint overscan,
-    jboolean alignToEnd,
-    jboolean resetEmpty,
-    jboolean setPinnedToEnd,
-    jboolean pinnedToEnd,
-    jboolean setPendingJump,
-    jint pendingJumpIndex,
-    jfloat pendingJumpAlign) {
-  auto *h = fromListHandle(handle);
+    jni::alias_ref<jclass>, jlong handle, jint totalCount, jfloat estimatedItemPx,
+    jfloat padStartPx, jfloat padEndPx, jint overscan, jboolean alignToEnd, jboolean resetEmpty,
+    jboolean setPinnedToEnd, jboolean pinnedToEnd, jboolean setPendingJump,
+    jint pendingJumpIndex, jfloat pendingJumpAlign) {
+  auto *h = fromHandle<ListAnchorJniHandle>(handle);
   if (!h) return;
   h->state.totalCount = totalCount;
   h->state.estimatedItem = std::max(1.f, estimatedItemPx);
@@ -483,12 +417,11 @@ void listConfigure(
 }
 
 void listSetKeyboardInset(jni::alias_ref<jclass>, jlong handle, jfloat px) {
-  auto *h = fromListHandle(handle);
-  if (h) h->state.keyboardInset = std::max(0.f, px);
+  if (auto *h = fromHandle<ListAnchorJniHandle>(handle)) h->state.keyboardInset = std::max(0.f, px);
 }
 
 void listSetPendingJump(jni::alias_ref<jclass>, jlong handle, jint index, jfloat align, jboolean pinnedToEnd) {
-  auto *h = fromListHandle(handle);
+  auto *h = fromHandle<ListAnchorJniHandle>(handle);
   if (!h) return;
   h->state.pendingJumpIndex = index;
   h->state.pendingJumpAlign = align;
@@ -496,29 +429,21 @@ void listSetPendingJump(jni::alias_ref<jclass>, jlong handle, jint index, jfloat
 }
 
 jint listGetAnchorIndex(jni::alias_ref<jclass>, jlong handle) {
-  auto *h = fromListHandle(handle);
+  auto *h = fromHandle<ListAnchorJniHandle>(handle);
   return h ? h->state.anchorIndex : 0;
 }
 
 jint listLayout(
-    jni::alias_ref<jclass>,
-    jlong handle,
-    jfloat viewportPx,
-    jfloat scrollDeltaPx,
-    jfloat velocityPxPerSec,
-    jfloat density,
-    jint mountedCount,
-    jni::alias_ref<jintArray> mountedInts,
-    jni::alias_ref<jlongArray> mountedKeyHashes,
-    jni::alias_ref<jfloatArray> mountedSizes,
-    jni::alias_ref<jintArray> outSummaryInts,
-    jni::alias_ref<jfloatArray> outSummaryFloats,
-    jni::alias_ref<jintArray> outPlacedSlots,
+    jni::alias_ref<jclass>, jlong handle, jfloat viewportPx, jfloat scrollDeltaPx,
+    jfloat velocityPxPerSec, jfloat density, jint mountedCount,
+    jni::alias_ref<jintArray> mountedInts, jni::alias_ref<jlongArray> mountedKeyHashes,
+    jni::alias_ref<jfloatArray> mountedSizes, jni::alias_ref<jintArray> outSummaryInts,
+    jni::alias_ref<jfloatArray> outSummaryFloats, jni::alias_ref<jintArray> outPlacedSlots,
     jni::alias_ref<jfloatArray> outPlacedStarts) {
-  auto *h = fromListHandle(handle);
+  auto *h = fromHandle<ListAnchorJniHandle>(handle);
   if (!h || !outSummaryInts || !outSummaryFloats || !outPlacedSlots || !outPlacedStarts) return 0;
 
-  const int32_t safeCount = std::max<int32_t>(0, std::min<int32_t>(mountedCount, static_cast<int32_t>(list::kMaxMountedRows)));
+  const int32_t safeCount = std::clamp<int32_t>(mountedCount, 0, static_cast<int32_t>(list::kMaxMountedRows));
   h->mounted.resize(static_cast<size_t>(safeCount));
   if (safeCount > 0 && mountedInts && mountedKeyHashes && mountedSizes) {
     const size_t n = static_cast<size_t>(safeCount);
@@ -540,16 +465,11 @@ jint listLayout(
   }
 
   const list::LayoutResult res = h->state.layout(
-      viewportPx,
-      h->mounted.empty() ? nullptr : h->mounted.data(),
-      safeCount,
-      scrollDeltaPx,
-      velocityPxPerSec,
-      std::max(1.f, density));
+      viewportPx, h->mounted.empty() ? nullptr : h->mounted.data(), safeCount,
+      scrollDeltaPx, velocityPxPerSec, std::max(1.f, density));
 
   const int32_t placedCap = std::min<int32_t>(
-      static_cast<int32_t>(outPlacedSlots->size()),
-      static_cast<int32_t>(outPlacedStarts->size()));
+      static_cast<int32_t>(outPlacedSlots->size()), static_cast<int32_t>(outPlacedStarts->size()));
   const int32_t copyN = std::min<int32_t>(res.placedCount, std::max<int32_t>(0, placedCap));
   h->outSlots.resize(static_cast<size_t>(std::max<int32_t>(1, copyN)));
   h->outStarts.resize(static_cast<size_t>(std::max<int32_t>(1, copyN)));
@@ -559,12 +479,8 @@ jint listLayout(
   const int32_t packed = jni_pack::packListLayoutResult(
       res, sumInts, sumFloats, h->outSlots.data(), h->outStarts.data(), copyN);
 
-  if (outSummaryInts->size() >= static_cast<size_t>(jni_pack::kListSummaryInts)) {
-    outSummaryInts->setRegion(0, jni_pack::kListSummaryInts, sumInts);
-  }
-  if (outSummaryFloats->size() >= static_cast<size_t>(jni_pack::kListSummaryFloats)) {
-    outSummaryFloats->setRegion(0, jni_pack::kListSummaryFloats, sumFloats);
-  }
+  writeRegionExact(outSummaryInts, jni_pack::kListSummaryInts, sumInts);
+  writeRegionExact(outSummaryFloats, jni_pack::kListSummaryFloats, sumFloats);
   if (packed > 0) {
     outPlacedSlots->setRegion(0, static_cast<size_t>(packed), h->outSlots.data());
     outPlacedStarts->setRegion(0, static_cast<size_t>(packed), h->outStarts.data());
@@ -606,9 +522,7 @@ jfloat swipeResolveRelease(
       offset, velPxPerSec, density, mode, leftWidth, rightWidth, armedSide, pullDir, cancelled == JNI_TRUE);
   jint buf[jni_pack::kSwipeReleaseInts]{};
   const float target = jni_pack::packSwipeRelease(r, buf);
-  if (outInts && outInts->size() >= static_cast<size_t>(jni_pack::kSwipeReleaseInts)) {
-    outInts->setRegion(0, jni_pack::kSwipeReleaseInts, buf);
-  }
+  writeRegionExact(outInts, jni_pack::kSwipeReleaseInts, buf);
   return target;
 }
 
@@ -619,9 +533,7 @@ jboolean swipeStepSpring(
   const auto s = swipe::stepSpring(pos, vel, target, dtSec, stiffness, damping);
   jfloat buf[jni_pack::kSwipeSpringFloats]{};
   const bool settled = jni_pack::packSwipeSpring(s, buf);
-  if (outFloats && outFloats->size() >= static_cast<size_t>(jni_pack::kSwipeSpringFloats)) {
-    outFloats->setRegion(0, jni_pack::kSwipeSpringFloats, buf);
-  }
+  writeRegionExact(outFloats, jni_pack::kSwipeSpringFloats, buf);
   return settled ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -632,9 +544,7 @@ void swipePullBadgeVisual(
   const auto v = swipe::pullBadgeVisual(offset, pullDir, pullArm, maxPull, density, reduceMotion == JNI_TRUE, armedPopScale);
   jfloat buf[jni_pack::kSwipeBadgeFloats]{};
   jni_pack::packSwipePullBadge(v, buf);
-  if (outFloats && outFloats->size() >= static_cast<size_t>(jni_pack::kSwipeBadgeFloats)) {
-    outFloats->setRegion(0, jni_pack::kSwipeBadgeFloats, buf);
-  }
+  writeRegionExact(outFloats, jni_pack::kSwipeBadgeFloats, buf);
 }
 
 jfloat swipeTrayAlpha(jni::alias_ref<jclass>, jfloat absOffset, jfloat trayWidth) {
@@ -649,82 +559,42 @@ jfloat swipeStepPopScale(jni::alias_ref<jclass>, jfloat current, jfloat dtSec) {
 // 4. GestureArenaCore JNI (`expo.modules.svelteengine.GestureArenaCoreJni`)
 // ============================================================================
 
-inline gesture::SpecStore *fromGestureHandle(jlong handle) noexcept {
-  return reinterpret_cast<gesture::SpecStore *>(static_cast<uintptr_t>(handle));
-}
-
 jlong gestureCreate(jni::alias_ref<jclass>) {
-  return static_cast<jlong>(reinterpret_cast<uintptr_t>(new gesture::SpecStore()));
-}
-
-void gestureDestroy(jni::alias_ref<jclass>, jlong handle) {
-  delete fromGestureHandle(handle);
+  return toHandle(new gesture::SpecStore());
 }
 
 jint gestureApplyBatch(
     jni::alias_ref<jclass>, jlong handle,
     jni::alias_ref<jintArray> intsArr, jni::alias_ref<jfloatArray> floatsArr) {
-  auto *store = fromGestureHandle(handle);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store || !intsArr) return 0;
-  const size_t iLen = intsArr->size();
-  const size_t fLen = floatsArr ? floatsArr->size() : 0;
-  if (iLen == 0) return store->specCount;
-
-  jint stackInts[kStackBatchCap];
-  jfloat stackFloats[kStackBatchCap];
-  std::vector<jint> heapInts;
-  std::vector<jfloat> heapFloats;
-  const jint *iPtr = nullptr;
-  if (iLen <= kStackBatchCap) {
-    intsArr->getRegion(0, iLen, stackInts);
-    iPtr = stackInts;
-  } else {
-    heapInts.resize(iLen);
-    intsArr->getRegion(0, iLen, heapInts.data());
-    iPtr = heapInts.data();
-  }
-  const jfloat *fPtr = nullptr;
-  if (fLen > 0) {
-    if (fLen <= kStackBatchCap) {
-      floatsArr->getRegion(0, fLen, stackFloats);
-      fPtr = stackFloats;
-    } else {
-      heapFloats.resize(fLen);
-      floatsArr->getRegion(0, fLen, heapFloats.data());
-      fPtr = heapFloats.data();
-    }
-  }
-
+  JniArrayView<jint> intsView;
+  intsView.load(intsArr);
+  if (intsView.len == 0) return store->specCount;
+  JniArrayView<jfloat> floatsView;
+  floatsView.load(floatsArr);
   (void)store->applyBatch(
-      reinterpret_cast<const int32_t *>(iPtr), static_cast<uint32_t>(iLen),
-      reinterpret_cast<const float *>(fPtr), static_cast<uint32_t>(fLen));
+      reinterpret_cast<const int32_t *>(intsView.ptr), static_cast<uint32_t>(intsView.len),
+      reinterpret_cast<const float *>(floatsView.ptr), static_cast<uint32_t>(floatsView.len));
   return store->specCount;
 }
 
 jint gestureDetachTag(jni::alias_ref<jclass>, jlong handle, jint tag) {
-  auto *store = fromGestureHandle(handle);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store) return 0;
   (void)store->detachTag(tag);
   return store->specCount;
 }
 
 void gestureClear(jni::alias_ref<jclass>, jlong handle) {
-  auto *store = fromGestureHandle(handle);
-  if (store) store->clear();
+  if (auto *store = fromHandle<gesture::SpecStore>(handle)) store->clear();
 }
 
 jint gestureCollectCandidatesForTag(
-    jni::alias_ref<jclass>,
-    jlong handle,
-    jint tag,
-    jint pointerCount,
-    jfloat localXDp,
-    jfloat viewWidthDp,
-    jboolean scrollAtTop,
-    jni::alias_ref<jintArray> outSpecIds,
-    jint outStart,
-    jint outCap) {
-  auto *store = fromGestureHandle(handle);
+    jni::alias_ref<jclass>, jlong handle, jint tag, jint pointerCount,
+    jfloat localXDp, jfloat viewWidthDp, jboolean scrollAtTop,
+    jni::alias_ref<jintArray> outSpecIds, jint outStart, jint outCap) {
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store || !outSpecIds || outStart < 0 || outCap <= outStart) return outStart;
   const int32_t limit = std::min<int32_t>(outCap, static_cast<int32_t>(outSpecIds->size()));
   jint found[16];
@@ -739,14 +609,12 @@ jint gestureCollectCandidatesForTag(
     }
     found[foundN++] = s.gestureId;
   }
-  if (foundN > 0) {
-    outSpecIds->setRegion(static_cast<size_t>(outStart), static_cast<size_t>(foundN), found);
-  }
+  if (foundN > 0) outSpecIds->setRegion(static_cast<size_t>(outStart), static_cast<size_t>(foundN), found);
   return outStart + foundN;
 }
 
 jboolean gestureNeedsScrollTopCheck(jni::alias_ref<jclass>, jlong handle, jint tag) {
-  auto *store = fromGestureHandle(handle);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store) return JNI_FALSE;
   for (int32_t i = 0; i < store->specCount; ++i) {
     const auto &s = store->specs[i];
@@ -760,28 +628,22 @@ jboolean gestureNeedsScrollTopCheck(jni::alias_ref<jclass>, jlong handle, jint t
 jboolean gestureGetSpecMeta(
     jni::alias_ref<jclass>, jlong handle, jint gestureId,
     jni::alias_ref<jintArray> outInts, jni::alias_ref<jfloatArray> outFloats) {
-  auto *store = fromGestureHandle(handle);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store || !outInts || !outFloats) return JNI_FALSE;
   const auto *s = store->findById(gestureId);
   if (!s) return JNI_FALSE;
   jint iBuf[jni_pack::kGestureMetaInts]{};
   jfloat fBuf[jni_pack::kGestureMetaFloats]{};
   jni_pack::packGestureSpecMeta(*s, iBuf, fBuf);
-  if (outInts->size() >= static_cast<size_t>(jni_pack::kGestureMetaInts)) {
-    outInts->setRegion(0, jni_pack::kGestureMetaInts, iBuf);
-  }
-  if (outFloats->size() >= static_cast<size_t>(jni_pack::kGestureMetaFloats)) {
-    outFloats->setRegion(0, jni_pack::kGestureMetaFloats, fBuf);
-  }
+  writeRegionExact(outInts, jni_pack::kGestureMetaInts, iBuf);
+  writeRegionExact(outFloats, jni_pack::kGestureMetaFloats, fBuf);
   return JNI_TRUE;
 }
 
 jint gestureEvaluatePanMove(jni::alias_ref<jclass>, jlong handle, jint gestureId, jfloat dxDp, jfloat dyDp) {
-  auto *store = fromGestureHandle(handle);
-  if (!store) return gesture::kPanFail;
-  const auto *s = store->findById(gestureId);
-  if (!s) return gesture::kPanFail;
-  return gesture::evaluatePanMove(*s, dxDp, dyDp);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
+  const auto *s = store ? store->findById(gestureId) : nullptr;
+  return s ? gesture::evaluatePanMove(*s, dxDp, dyDp) : gesture::kPanFail;
 }
 
 jint gestureApplyPanDrive(
@@ -789,7 +651,7 @@ jint gestureApplyPanDrive(
     jfloat startTxVal, jfloat startTyVal, jfloat dxDp, jfloat dyDp,
     jfloat startDxDp, jfloat startDyDp, jint prevArmed,
     jni::alias_ref<jintArray> outInts, jni::alias_ref<jfloatArray> outFloats) {
-  auto *store = fromGestureHandle(handle);
+  auto *store = fromHandle<gesture::SpecStore>(handle);
   if (!store || !outInts || !outFloats) return 0;
   const auto *s = store->findById(gestureId);
   if (!s) return 0;
@@ -797,12 +659,8 @@ jint gestureApplyPanDrive(
   jfloat fBuf[jni_pack::kGesturePanDriveFloats]{};
   const int32_t bits = jni_pack::evalGesturePanDrivePacked(
       *s, startTxVal, startTyVal, dxDp, dyDp, startDxDp, startDyDp, prevArmed, iBuf, fBuf);
-  if (outInts->size() >= static_cast<size_t>(jni_pack::kGesturePanDriveInts)) {
-    outInts->setRegion(0, jni_pack::kGesturePanDriveInts, iBuf);
-  }
-  if (outFloats->size() >= static_cast<size_t>(jni_pack::kGesturePanDriveFloats)) {
-    outFloats->setRegion(0, jni_pack::kGesturePanDriveFloats, fBuf);
-  }
+  writeRegionExact(outInts, jni_pack::kGesturePanDriveInts, iBuf);
+  writeRegionExact(outFloats, jni_pack::kGesturePanDriveFloats, fBuf);
   return bits;
 }
 
@@ -819,13 +677,13 @@ jfloat gestureClampPinchScale(jni::alias_ref<jclass>, jfloat startScale, jfloat 
   return gesture::clampPinchScale(startScale, spanRatio, minScale, maxScale);
 }
 
-} // namespace
+}  // namespace
 
 void registerRulesJniNatives() {
   jni::findClassStatic("expo/modules/svelteengine/MotionGraphCoreJni")
       ->registerNatives({
           makeNativeMethod("create", motionCreate),
-          makeNativeMethod("destroy", motionDestroy),
+          makeNativeMethod("destroy", destroyHandle<MotionJniHandle>),
           makeNativeMethod("applyBatch", motionApplyBatch),
           makeNativeMethod("step", motionStep),
           makeNativeMethod("evaluateGraph", motionEvaluateGraph),
@@ -850,7 +708,7 @@ void registerRulesJniNatives() {
   jni::findClassStatic("expo/modules/svelteengine/ListAnchorCoreJni")
       ->registerNatives({
           makeNativeMethod("create", listCreate),
-          makeNativeMethod("destroy", listDestroy),
+          makeNativeMethod("destroy", destroyHandle<ListAnchorJniHandle>),
           makeNativeMethod("configure", listConfigure),
           makeNativeMethod("setKeyboardInset", listSetKeyboardInset),
           makeNativeMethod("setPendingJump", listSetPendingJump),
@@ -873,7 +731,7 @@ void registerRulesJniNatives() {
   jni::findClassStatic("expo/modules/svelteengine/GestureArenaCoreJni")
       ->registerNatives({
           makeNativeMethod("create", gestureCreate),
-          makeNativeMethod("destroy", gestureDestroy),
+          makeNativeMethod("destroy", destroyHandle<gesture::SpecStore>),
           makeNativeMethod("applyBatch", gestureApplyBatch),
           makeNativeMethod("detachTag", gestureDetachTag),
           makeNativeMethod("clear", gestureClear),
@@ -888,4 +746,4 @@ void registerRulesJniNatives() {
       });
 }
 
-} // namespace expo::svelteengine
+}  // namespace expo::svelteengine

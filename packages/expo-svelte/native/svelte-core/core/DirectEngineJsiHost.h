@@ -354,4 +354,17 @@ class DirectEngineJsiHostObject final
   std::vector<std::string> scratchDrainedStrings_;
 };
 
+template <typename Sink>
+inline void installDirectEngineHostObject(facebook::jsi::Runtime &rt, Sink &&sink) {
+  auto hostObj = std::make_shared<DirectEngineJsiHostObject<std::decay_t<Sink>>>(std::forward<Sink>(sink));
+  rt.global().setProperty(
+      rt, "__svelteDirectEngine", facebook::jsi::Object::createFromHostObject(rt, std::move(hostObj)));
+}
+
+inline void appendValidReclaimedSlot(std::vector<uint16_t> &out, int32_t slot) {
+  if (slot >= 0 && slot < static_cast<int32_t>(kMaxSlots)) {
+    out.push_back(static_cast<uint16_t>(slot));
+  }
+}
+
 }  // namespace expo::sveltecore::jsi_bridge

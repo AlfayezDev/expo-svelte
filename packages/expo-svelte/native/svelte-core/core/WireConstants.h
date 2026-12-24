@@ -215,6 +215,17 @@ static_assert(!isDirectTag(0) && !isDirectTag(2) && !isDirectTag(1) && !isDirect
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureInternalIdBase)), "INTERNAL_ID_BASE must not look like direct tag");
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureRootId)), "ROOT_ID must not look like direct tag");
 
+// Virtual inline text-span touch/click target handle space (`[0x60000002..0x7FFFFFFC]`, even).
+inline constexpr bool isVirtualSpanTag(int32_t tag) noexcept {
+  const uint32_t u = static_cast<uint32_t>(tag);
+  return (u & 0xE0000000u) == 0x60000000u && (u & 1u) == 0u && u != 0x60000000u;
+}
+
+static_assert(isVirtualSpanTag(static_cast<int32_t>(0x60000002u)), "first virtual span tag must be valid");
+static_assert(!isVirtualSpanTag(static_cast<int32_t>(0x60000000u)) && !isVirtualSpanTag(static_cast<int32_t>(0x60000003u)),
+              "zero or odd virtual span tags must be rejected");
+static_assert(!isVirtualSpanTag(packDirectTag(0, 1)), "direct tags must not look like virtual span tags");
+
 // Explicit 5-state slot lifetime machine & auxiliary subsystem bitmask
 enum class SlotState : uint8_t {
   Free = 0,

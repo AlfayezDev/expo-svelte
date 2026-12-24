@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <vector>
 
+#include "DirectEngineBridge.h"
 #include "DirectEngineJsi.h"
 #include "InputEvents.h"
 #include "SvelteRulesJni.h"
+#include "WireConstants.h"
 
 using namespace facebook;
+namespace bridge = expo::sveltecore::bridge;
 
 namespace expo::svelteengine {
 
@@ -40,77 +43,48 @@ void SvelteEngineNative::installDirect(jlong jsContextPtr) {
 }
 
 void SvelteEngineNative::dispatchClick(jint tag) {
-  if (!isDirectTag(tag) && !isVirtualSpanTag(tag)) return;
-  expo::sveltecore::DirectEventRecord rec{};
-  rec.kind = expo::sveltecore::DirectEventKind::Click;
-  rec.tag = tag;
-  pushDirectEvent(rec);
+  if (!expo::sveltecore::isDirectTag(tag) && !expo::sveltecore::isVirtualSpanTag(tag)) return;
+  auto sess = androidBridgeSession();
+  bridge::dispatchClick(sess, androidWakeNoop, tag);
 }
 
 void SvelteEngineNative::dispatchSurfaceConfig(
-    jint surfaceId,
-    jfloat widthDp,
-    jfloat heightDp,
-    jfloat density,
-    jfloat fontScale,
-    jboolean rtl) {
-  dispatchDirectSurfaceConfig(surfaceId, widthDp, heightDp, density, fontScale, rtl == JNI_TRUE);
+    jint surfaceId, jfloat widthDp, jfloat heightDp, jfloat density, jfloat fontScale, jboolean rtl) {
+  auto sess = androidBridgeSession();
+  bridge::dispatchSurfaceConfig(sess, androidWakeNoop, surfaceId, widthDp, heightDp, density, fontScale, rtl == JNI_TRUE);
 }
 
 void SvelteEngineNative::updateScrollState(jint tag, jfloat offsetX, jfloat offsetY) {
-  if (isDirectTag(tag)) {
-    updateDirectScrollOffset(tag, offsetX, offsetY);
+  if (expo::sveltecore::isDirectTag(tag)) {
+    directCoreSingleton().updateScrollOffset(tag, offsetX, offsetY);
   }
 }
 
 void SvelteEngineNative::dispatchScroll(
-    jint tag,
-    jint kind,
-    jfloat offsetX,
-    jfloat offsetY,
-    jfloat contentW,
-    jfloat contentH,
-    jfloat containerW,
-    jfloat containerH,
-    jfloat velocityX,
-    jfloat velocityY) {
-  if (isDirectTag(tag)) {
-    dispatchDirectScroll(tag, kind, offsetX, offsetY, contentW, contentH, containerW, containerH, velocityX, velocityY);
-  }
+    jint tag, jint kind, jfloat offsetX, jfloat offsetY, jfloat contentW, jfloat contentH,
+    jfloat containerW, jfloat containerH, jfloat velocityX, jfloat velocityY) {
+  if (!expo::sveltecore::isDirectTag(tag)) return;
+  auto sess = androidBridgeSession();
+  bridge::dispatchScroll(
+      sess, androidWakeNoop, tag, kind, offsetX, offsetY, contentW, contentH,
+      containerW, containerH, velocityX, velocityY);
 }
 
 void SvelteEngineNative::dispatchSwipeEvent(jint tag, jint eventCode, jint side) {
-  if (isDirectTag(tag)) {
-    dispatchDirectSwipeEvent(tag, eventCode, side);
-  }
+  if (!expo::sveltecore::isDirectTag(tag)) return;
+  auto sess = androidBridgeSession();
+  bridge::dispatchSwipeEvent(sess, androidWakeNoop, tag, eventCode, side);
 }
 
 void SvelteEngineNative::dispatchListRange(
-    jint tag,
-    jint reqStart,
-    jint reqEnd,
-    jint firstVisible,
-    jint lastVisible,
-    jfloat scrollOffsetDp,
-    jfloat contentExtentDp,
-    jfloat viewportDp,
-    jfloat velocityDpPerSec,
-    jboolean isAtEnd,
-    jint totalCount) {
-  if (isDirectTag(tag)) {
-    dispatchDirectListRange(
-        tag,
-        reqStart,
-        reqEnd,
-        firstVisible,
-        lastVisible,
-        scrollOffsetDp,
-        contentExtentDp,
-        viewportDp,
-        velocityDpPerSec,
-        isAtEnd == JNI_TRUE,
-        totalCount);
-  }
+    jint tag, jint reqStart, jint reqEnd, jint firstVisible, jint lastVisible,
+    jfloat scrollOffsetDp, jfloat contentExtentDp, jfloat viewportDp,
+    jfloat velocityDpPerSec, jboolean isAtEnd, jint totalCount) {
+  if (!expo::sveltecore::isDirectTag(tag)) return;
+  auto sess = androidBridgeSession();
+  bridge::dispatchListRange(
+      sess, androidWakeNoop, tag, reqStart, reqEnd, firstVisible, lastVisible,
+      scrollOffsetDp, contentExtentDp, viewportDp, velocityDpPerSec, isAtEnd == JNI_TRUE, totalCount);
 }
 
 void SvelteEngineNative::updateListItemOffsets(
@@ -125,44 +99,34 @@ void SvelteEngineNative::updateListItemOffsets(
   if (n == 0) return;
   constexpr size_t kStackMax = 128;
   jint sTags[kStackMax];
-  jfloat sX[kStackMax];
-  jfloat sY[kStackMax];
-  if (n <= kStackMax) {
-    tags->getRegion(0, n, sTags);
-    xDp->getRegion(0, n, sX);
-    yDp->getRegion(0, n, sY);
-    updateDirectListItemOffsets(sTags, sX, sY, static_cast<uint32_t>(n));
-    return;
+  jfloat sX[kStackMax], sY[kStackMax];
+  std::vector<jint> vTags;
+  std::vector<jfloat> vX, vY;
+  jint *pTags = sTags;
+  jfloat *pX = sX, *pY = sY;
+  if (n > kStackMax) {
+    vTags.resize(n); vX.resize(n); vY.resize(n);
+    pTags = vTags.data(); pX = vX.data(); pY = vY.data();
   }
-  std::vector<jint> vTags(n);
-  std::vector<jfloat> vX(n);
-  std::vector<jfloat> vY(n);
-  tags->getRegion(0, n, vTags.data());
-  xDp->getRegion(0, n, vX.data());
-  yDp->getRegion(0, n, vY.data());
-  updateDirectListItemOffsets(vTags.data(), vX.data(), vY.data(), static_cast<uint32_t>(n));
+  tags->getRegion(0, n, pTags);
+  xDp->getRegion(0, n, pX);
+  yDp->getRegion(0, n, pY);
+  directCoreSingleton().updateListItemOffsets(pTags, pX, pY, static_cast<uint32_t>(n));
 }
 
 void SvelteEngineNative::dispatchMotionFinish(jint motionId, jint seq, jboolean finished, jfloat value) {
-  dispatchDirectMotionFinish(motionId, seq, finished == JNI_TRUE, value);
+  auto sess = androidBridgeSession();
+  bridge::dispatchMotionFinish(sess, androidWakeNoop, motionId, seq, finished == JNI_TRUE, value);
 }
 
 void SvelteEngineNative::dispatchGestureEvent(
-    jint tag,
-    jint gestureId,
-    jint phase,
-    jint stateFlags,
-    jfloat tx,
-    jfloat ty,
-    jfloat vx,
-    jfloat vy,
-    jfloat localX,
-    jfloat localY,
-    jfloat scale,
-    jfloat absY) {
-  if (isDirectTag(tag)) {
-    dispatchDirectGestureEvent(tag, gestureId, phase, stateFlags, tx, ty, vx, vy, localX, localY, scale, absY);
-  }
+    jint tag, jint gestureId, jint phase, jint stateFlags,
+    jfloat tx, jfloat ty, jfloat vx, jfloat vy, jfloat localX, jfloat localY, jfloat scale, jfloat absY) {
+  if (!expo::sveltecore::isDirectTag(tag)) return;
+  auto sess = androidBridgeSession();
+  bridge::dispatchGestureEvent(
+      sess, androidWakeNoop, tag, gestureId, phase, stateFlags,
+      tx, ty, vx, vy, localX, localY, scale, absY);
 }
 
 void SvelteEngineNative::registerNatives() {
@@ -185,4 +149,4 @@ void SvelteEngineNative::registerNatives() {
   registerRulesJniNatives();
 }
 
-} // namespace expo::svelteengine
+}  // namespace expo::svelteengine

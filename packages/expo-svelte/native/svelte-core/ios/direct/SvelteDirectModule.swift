@@ -81,6 +81,13 @@ public final class SvelteDirectModule: Module {
       guard let runtime = try? self.appContext?.runtime else {
         return false
       }
+      let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, Int, UnsafePointer<Float>?, Int) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in
+        guard let sink = SvelteDirectSinkRegistry.shared.current(), intCount > 0 else { return }
+        let ints = Array(UnsafeBufferPointer(start: intsPtr, count: Int(intCount)))
+        let floats = floatCount > 0 ? Array(UnsafeBufferPointer(start: floatsPtr, count: Int(floatCount))) : []
+        if isMotion { sink.submitMotionBatch(ints: ints, floats: floats) }
+        else { sink.submitGestureBatch(ints: ints, floats: floats) }
+      }
       let ok = runtime.withUnsafePointee { rawRuntime -> Bool in
         SvelteDirectBridge.install(
           withRawRuntime: rawRuntime,
@@ -101,20 +108,10 @@ public final class SvelteDirectModule: Module {
             self?.sendEvent("directWake", [:])
           },
           onMotionBatch: { intsPtr, intCount, floatsPtr, floatCount in
-            guard let sink = SvelteDirectSinkRegistry.shared.current(), intCount > 0 else { return }
-            let ints = Array(UnsafeBufferPointer(start: intsPtr, count: Int(intCount)))
-            let floats = floatCount > 0
-              ? Array(UnsafeBufferPointer(start: floatsPtr, count: Int(floatCount)))
-              : []
-            sink.submitMotionBatch(ints: ints, floats: floats)
+            forwardRulesBatch(true, intsPtr, intCount, floatsPtr, floatCount)
           },
           onGestureBatch: { intsPtr, intCount, floatsPtr, floatCount in
-            guard let sink = SvelteDirectSinkRegistry.shared.current(), intCount > 0 else { return }
-            let ints = Array(UnsafeBufferPointer(start: intsPtr, count: Int(intCount)))
-            let floats = floatCount > 0
-              ? Array(UnsafeBufferPointer(start: floatsPtr, count: Int(floatCount)))
-              : []
-            sink.submitGestureBatch(ints: ints, floats: floats)
+            forwardRulesBatch(false, intsPtr, intCount, floatsPtr, floatCount)
           }
         )
       }
