@@ -1,7 +1,6 @@
 /**
  * Wire property encoder for common, accessibility, scroll, input, switch, spinner,
  * image, list, swipe-row, blur, and modal props (`DirectHost -> CommandWriter`).
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  */
 
 import type { normalizeNavSpec } from "../nav-spec.ts";

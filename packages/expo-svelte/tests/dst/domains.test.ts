@@ -57,7 +57,7 @@ describe("Expo Svelte Layer 1 DST — 7 real production TS domains (full adversa
   }
 });
 
-describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST — Real Kotlin JVM VOPR (6 native Android suites)", () => {
+describe.if(HAS_KOTLIN)("Expo Svelte Layer 2 DST: Kotlin JVM VOPR (6 native Android suites)", () => {
   test("passes all 6 production Kotlin suites in full hunt mode with bit-exact 2x replay determinism", () => {
     const runA = runKotlinVopr({ seed: "0x7f4a_7c15_cafe_0002", steps: 250, suite: "all", hunt: true });
     expect(runA.status, `${runA.stdout}\n${runA.stderr}`).toBe("pass");

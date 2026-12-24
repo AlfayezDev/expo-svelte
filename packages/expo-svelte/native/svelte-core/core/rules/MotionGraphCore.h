@@ -1,12 +1,11 @@
 #pragma once
 
 // Platform-neutral C++20 UI-thread MotionGraph Core (`native/svelte-core/core/rules/MotionGraphCore.h`).
-// Single source of truth shared by Android JNI (`MotionGraph`), iOS ObjC++ (`SvelteMotionModule`),
-// and the Linux ASan+UBSan+LSan VOPR suite. ZERO Android, UIKit, Fabric, Folly, or JSI headers.
+// Shared by Android JNI (`MotionGraph`), iOS ObjC++ (`SvelteMotionModule`), and the Linux VOPR suite.
 //
-// TigerStyle invariants:
+// Invariants:
 // - Demand-grown power-of-two capacities (`kMaxNodes = 2048`, `kMaxBindings = 4096`, `kMaxStops = 8`, `kMaxSeqSteps = 4`).
-// - Zero heap allocations inside steady-state `step`, `evaluateGraph`, `collectDirtyTags`, `wouldCreateCycle`.
+// - No heap allocations inside steady-state `step`, `evaluateGraph`, `collectDirtyTags`, `wouldCreateCycle`.
 // - Sub-stepped RK4 spring integration (`<= 1/240s`) for stability at high stiffness.
 
 #include <algorithm>
@@ -790,7 +789,7 @@ class GraphState {
     return false;
   }
 
-  // O(bindings + textBindings + highWater) precompute replacing the prior O(active * highWater * bindings) scan.
+  // Precomputes paused-binding counts per node in O(bindings + textBindings + highWater).
   void buildPausedNodeSummary() const noexcept {
     if (pausedTagCount == 0 || dstMutant == 33 || highWaterNodeId <= 0) return;
     const int32_t n = std::min<int32_t>(highWaterNodeId, static_cast<int32_t>(pausedBoundScratch.size()) - 1);
@@ -1548,7 +1547,7 @@ class GraphState {
     if (mask == 0 || !std::isfinite(delayMs) || delayMs < 0.f || !std::isfinite(durationMs) || durationMs < 0.f) {
       return false;
     }
-    // Validate pointers, track capacity, and float/color pools BEFORE mutating or replacing any existing track!
+    // Validate pointers, track capacity, and float/color pools before mutating or replacing any existing track.
     int32_t needFloats = 0;
     int32_t needColors = 0;
     if ((mask & kTrackOpacity) != 0) { if (!opacities) return false; needFloats += frames; }
@@ -1663,7 +1662,7 @@ class GraphState {
         removeTrackAt(i);
         removedAny = true;
         if (wasRunning && trackId > 0) pushFinish(trackId, 1, false, 0.f);
-        // Mutant M23: omit restoring base props when cancelling a FILL_FORWARDS / active track!
+        // Mutant M23 omits restoring base props when cancelling a FILL_FORWARDS / active track.
         if (dstMutant != 23) {
           markRestoredTag(tag);
           markRemainingTracksDirty(tag);
@@ -2276,7 +2275,7 @@ class GraphState {
                   n.threshAbove = true;
                   crossing = 1;
                 } else if (n.threshAbove) {
-                  // Mutant M24: invert hysteresis band (`+ hyst` instead of `- hyst`) so threshold chatters!
+                  // Mutant M24 inverts the hysteresis band (`+ hyst` instead of `- hyst`) so threshold chatters.
                   const float fallLimit = (dstMutant == 24) ? (n.p0 + hyst) : (n.p0 - hyst);
                   if (a < fallLimit) {
                     n.threshAbove = false;

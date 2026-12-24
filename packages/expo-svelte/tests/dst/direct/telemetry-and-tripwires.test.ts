@@ -83,7 +83,7 @@ function makeCleanTelemetry(overrides: Partial<DirectEngineTelemetry> = {}): Dir
   };
 }
 
-describe("Direct Engine v3 Telemetry Tripwire Evaluator & Binary Wire Encoders", () => {
+describe("Direct Engine telemetry tripwire evaluator and binary wire encoders", () => {
   test("clean O(dirty) snapshot produces zero violations", () => {
     const violations = evaluatePerfTripwires(makeCleanTelemetry());
     expect(violations).toEqual([]);
@@ -242,7 +242,7 @@ describe("Direct Engine v3 Telemetry Tripwire Evaluator & Binary Wire Encoders",
     }
   });
 
-  test("Phase C: createLazyMotionPress allocates 0 idle nodes, attaches on pressIn, releases on settle, and motionSetTagVisibility encodes visibility", () => {
+  test("createLazyMotionPress allocates 0 idle nodes, attaches on pressIn, releases on settle, and motionSetTagVisibility encodes visibility", () => {
     const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
     const batches: Array<{ ints: number[]; floats: number[] }> = [];
     resetMotionJsStateForTest();
@@ -262,7 +262,7 @@ describe("Direct Engine v3 Telemetry Tripwire Evaluator & Binary Wire Encoders",
       const press = createLazyMotionPress(0x40020004, { pressedScale: 0.94, pressedOpacity: 0.85 });
       flushMotion();
       expect(press.active).toBe(false);
-      expect(batches.length).toBe(0); // Zero native motionBatch traffic while idle!
+      expect(batches.length).toBe(0); // No native motionBatch traffic while idle.
 
       press.pressIn();
       flushMotion();
@@ -286,7 +286,7 @@ describe("Direct Engine v3 Telemetry Tripwire Evaluator & Binary Wire Encoders",
     }
   });
 
-  test("Phase D: createCanvasCommands, packPluginProps, and UI-thread canvasScrubX/canvasProgress bindings pack cleanly", () => {
+  test("createCanvasCommands, packPluginProps, and UI-thread canvasScrubX/canvasProgress bindings pack cleanly", () => {
     const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
     const batches: Array<{ ints: number[]; floats: number[] }> = [];
     resetMotionJsStateForTest();

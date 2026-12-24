@@ -36,7 +36,7 @@ function auditPolyfillsSource(source: string): string[] {
   return issues;
 }
 
-describe("Phase 5 Boot Trim & Lazy Polyfills Gate (Mutant M31)", () => {
+describe("Boot trim and lazy polyfills gate (Mutant M31)", () => {
   test("init.ts omits duplicate setUpXHR/parseErrorStack/HMRClientProdShim and polyfills.ts keeps IDB/storage/crypto lazy", () => {
     const initSrc = readFileSync(resolve(PKG_ROOT, "src/init.ts"), "utf8");
     const polySrc = readFileSync(resolve(PKG_ROOT, "src/polyfills.ts"), "utf8");
@@ -44,7 +44,7 @@ describe("Phase 5 Boot Trim & Lazy Polyfills Gate (Mutant M31)", () => {
     expect(auditPolyfillsSource(polySrc)).toEqual([]);
   });
 
-  test("runtime boot of polyfills.ts evaluates ZERO of indexed-db/local-storage/web-crypto/web-storage until accessed", async () => {
+  test("runtime boot of polyfills.ts skips evaluating indexed-db, local-storage, web-crypto, and web-storage until accessed", async () => {
     const g = globalThis as Record<string, unknown>;
     const savedNames = [
       "window",
@@ -95,10 +95,10 @@ describe("Phase 5 Boot Trim & Lazy Polyfills Gate (Mutant M31)", () => {
         entry: `import ${JSON.stringify(src("polyfills.ts"))}; export const ok = true;`,
       });
 
-      // Boot must NOT have evaluated any of the 4 lazy polyfill modules!
+      // Boot must not evaluate any of the 4 lazy polyfill modules.
       expect(g.__bootEvalLog).toEqual([]);
 
-      // First read of `IDBKeyRange` MUST be backed by a lazy getter and load ONLY `indexed-db.ts` (never self-skip).
+      // First read of `IDBKeyRange` uses a lazy getter and loads only `indexed-db.ts`.
       const idbDesc = Object.getOwnPropertyDescriptor(g, "IDBKeyRange");
       expect(idbDesc?.get).toBeDefined();
       const kr = g.IDBKeyRange as { only?: (v: number) => number };

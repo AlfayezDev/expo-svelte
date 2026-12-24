@@ -1,13 +1,12 @@
 #pragma once
 
-// Platform-neutral C++20 session state & DirectEventRecord dispatch helpers
+// Platform-neutral C++20 session state and DirectEventRecord dispatch helpers
 // shared by Android (`android/src/main/cpp/*`) and iOS (`ios/direct/DirectEngineJsi.mm`).
+// Must stay free of JSI, JNI, ObjC, and Yoga headers.
 //
-// Strictly pure C++20: ZERO JSI, JNI, ObjC, or Yoga headers may ever be included here.
-//
-// Lock Hierarchy Invariants:
-//   - `coreMutex` (Level 1): JS-thread confined; NEVER held across platform callbacks.
-//   - `eventRingMutex` (Level 0): leaf lock guarding `eventRing` only; released BEFORE `wake()`.
+// Lock order:
+//   - `coreMutex` (Level 1): JS-thread confined; never held across platform callbacks.
+//   - `eventRingMutex` (Level 0): guards `eventRing` only; released before `wake()`.
 
 #include "DirectEngineCore.h"
 #include "DirectEventRing.h"

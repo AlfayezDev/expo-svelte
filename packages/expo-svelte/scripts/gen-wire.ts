@@ -422,8 +422,6 @@ export function renderTsWireConstants(): string {
     " * Canonical Direct Svelte Engine wire, handle, state-machine, and capacity constants.",
     " * Mirrors `native/svelte-core/core/WireConstants.h` and `DirectEngineCore.h` bit-for-bit.",
     " * Verified against `scripts/wire-schema.ts` via `node scripts/gen-wire.ts --check`.",
-    " *",
-    " * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.",
     " */",
     "",
     fmtBlock("Kind", WIRE_KINDS),

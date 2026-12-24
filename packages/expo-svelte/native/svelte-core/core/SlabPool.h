@@ -1,7 +1,7 @@
 #pragma once
 
 // Generational-slot companion slab pools (`SlabPool.h`).
-// Platform-neutral C++20 — ZERO Android, UIKit, Fabric, Folly, or JSI headers.
+// Platform-neutral C++20 with no Android, UIKit, or JSI dependencies.
 //
 // Tier 2 (Node-Slot Lifetime):
 //   `SlabPool<T>` backs rare per-kind, per-edge, decor, a11y, text, nav, and override state so

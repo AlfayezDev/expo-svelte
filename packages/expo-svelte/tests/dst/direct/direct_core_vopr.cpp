@@ -2417,9 +2417,8 @@ void testFableAuditCoreInvariants() {
   std::printf("PASS  direct:fable-audit-core (resetAll reload, destroySurface pendingDeletes, reclaimSlotsFiltering, ring string overflow, display/overflow snapshot, fontScale round-trip)\n");
 }
 
-// Phase 0 zero-allocation baseline & anti-theatre Mutant M19:
-// Measures steady-state prop + layout commit allocations on a reused OutBatch and verifies
-// ScopedAllocGuard catches a per-commit vector-copy regression (Mutant M19) deterministically.
+// Zero-allocation baseline and Mutant M19: measures steady-state prop + layout commit
+// allocations on a reused OutBatch and verifies ScopedAllocGuard catches a per-commit vector copy.
 void testPhase0ZeroAllocHarnessAndMutant19() {
   DirectEngineCore core;
   assert(core.createSurface(70, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
@@ -2518,7 +2517,7 @@ void testPhase0ZeroAllocHarnessAndMutant19() {
     }
   }
 
-  // DirectEngineCore create/setChildren/delete/reclaim MUST perform strictly 0 heap allocations in steady state!
+  // DirectEngineCore create/setChildren/delete/reclaim must perform 0 heap allocations in steady state.
   assert(steadyCoreChurnAllocs == 0u);
   // Upstream Yoga `calculateFlexLine` allocates 1 local `itemsInFlow` vector per structural layout pass (100 across 100 commits).
   assert(steadyCommitChurnAllocs <= 100u);
@@ -2531,10 +2530,8 @@ void testPhase0ZeroAllocHarnessAndMutant19() {
       static_cast<unsigned long long>(steadyCommitChurnAllocs));
 }
 
-// -----------------------------------------------------------------------------
-// Phase 1 DST: Compact 80B NodeProps, Kind/Aux SlabPool ABA & Dirty-Field Bleed,
-// Owner-Cascading Reclaim (`EXITING` race), Surface Cascade, Mutants M20..M22.
-// -----------------------------------------------------------------------------
+// Compact 80B NodeProps, Kind/Aux SlabPool ABA and dirty-field bleed,
+// owner-cascading reclaim (`EXITING` race), surface cascade, and Mutants M20..M22.
 void testPhase1UnifiedLifetimesAndMutants20to22() {
   static_assert(sizeof(NodeProps) <= 96, "NodeProps must remain <= 96 B");
   static_assert(std::is_trivially_destructible_v<NodeProps>);
@@ -2581,7 +2578,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
       auto dirty = core.createNode(71, kinds[k1]);
       assert(dirty.status == CoreStatus::Ok);
       assert(core.setChildren(root.handle.tag, &dirty.handle.tag, 1) == CoreStatus::Ok);
-      // Pollute DecorAux, EdgePropsAux, A11yAux, and kind-specific slab!
+      // Pollute DecorAux, EdgePropsAux, A11yAux, and kind-specific slab.
       const int32_t dirtyCmds[] = {
           kCmdSetProp, dirty.handle.tag, kPropTestId, 4,
           kCmdSetProp, dirty.handle.tag, kPropAccessibilityLabel, 5,
@@ -2611,7 +2608,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
       }
       assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
 
-      // Delete, commit, reclaim -> slabs must all drop back to 0!
+      // Delete, commit, reclaim: all slabs drop back to 0.
       assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
       assert(core.deleteNode(dirty.handle.tag, dirty.handle.gen) == CoreStatus::Ok);
       assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
@@ -2620,13 +2617,13 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
       assert(core.liveKindSlabCount() == 0u);
       assert(core.liveAuxSlabCount() == 0u);
 
-      // Recreate with a fresh (potentially same or different) kind and verify zero dirty-field bleed!
+      // Recreate with a fresh kind and verify no dirty-field bleed.
       const uint32_t k2 = static_cast<uint32_t>(rng.next() % kKindN);
       auto fresh = core.createNode(71, kinds[k2]);
       assert(fresh.status == CoreStatus::Ok);
       assert(core.setChildren(root.handle.tag, &fresh.handle.tag, 1) == CoreStatus::Ok);
       assert(core.commit(71, txSeq++, b) == CoreStatus::Ok);
-      // Verify no kPropLinearGradient (144) or padStartDp=48 leaked into fresh default node!
+      // Verify no kPropLinearGradient (144) or padStartDp=48 leaked into fresh default node.
       for (size_t i = 0; i < b.ops.size(); ++i) {
         assert(b.ops[i] != 144);
       }
@@ -2644,7 +2641,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     core.assertInvariants();
   }
 
-  // 2. Anti-theatre Mutant M20: skipping reset on ListPool / DecorPool recycle bleeds dirty state!
+  // Mutant M20: skipping reset on ListPool / DecorPool recycle bleeds dirty state.
   {
     DirectEngineCore m20;
     m20.setDstMutant(20);
@@ -2663,16 +2660,15 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     const uint16_t s = l1.handle.slot;
     assert(m20.reclaimSlots(&s, 1) == CoreStatus::Ok);
 
-    // Next kList gets recycled slab index 0; setting an unrelated prop (totalCount=10) exposes bled padStartDp=48.f!
+    // Next kList gets recycled slab index 0; setting an unrelated prop exposes bled padStartDp=48.f.
     auto l2 = m20.createNode(72, kList);
     assert(m20.setChildren(root.handle.tag, &l2.handle.tag, 1) == CoreStatus::Ok);
-    // Touch decorSlab on l2 after polluting decorSlab on l1 too: wait, test DecorAux bleed directly!
     const int32_t gradCmd[] = {
         kCmdSetProp, root.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
         static_cast<int32_t>(0xFF123456), fbits(0.f), static_cast<int32_t>(0xFF654321), fbits(1.f),
     };
     assert(m20.execCommands(gradCmd, static_cast<uint32_t>(std::size(gradCmd)), nullptr, 0) == CoreStatus::Ok);
-    // Delete & reclaim a decor-bearing node then recycle its DecorAux slab by setting only transformOrigin!
+    // Delete and reclaim a decor-bearing node then recycle its DecorAux slab by setting only transformOrigin.
     auto d1 = m20.createNode(72, kView);
     const int32_t kids2[] = {l2.handle.tag, d1.handle.tag};
     assert(m20.setChildren(root.handle.tag, kids2, 2) == CoreStatus::Ok);
@@ -2730,13 +2726,13 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
     assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
 
-    // Delete committed view -> enters PendingReclaim (`EXITING`); motion/gesture MUST stay pinned until reclaimSlot!
+    // Delete committed view -> enters PendingReclaim (`EXITING`); motion/gesture stay pinned until reclaimSlot.
     assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
     assert(core.deleteNode(exiting.handle.tag, exiting.handle.gen) == CoreStatus::Ok);
     assert(core.commit(73, 2, b) == CoreStatus::Ok);
     assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
 
-    // Native EXITING finishes -> reclaimSlots atomically cascades teardown to motion + gesture!
+    // Native EXITING finishes -> reclaimSlots atomically cascades teardown to motion and gesture.
     const uint16_t exSlot = exiting.handle.slot;
     assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::Ok);
     assert(motion.liveNodeCount() == 0 && motion.liveBindingCount() == 0 && gesture.liveGestureCount() == 0);
@@ -2744,7 +2740,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::InvalidStateTransition);
     assert(core.destroySurface(73) == CoreStatus::Ok);
 
-    // Anti-theatre Mutant M21: prematurely freeing MotionNode on OP_DELETE breaks EXITING invariant!
+    // Mutant M21: prematurely freeing MotionNode on OP_DELETE breaks the EXITING invariant.
     DirectEngineCore m21;
     expo::sveltecore::motion::GraphState m21Motion;
     m21.attachMotionCore(&m21Motion);
@@ -2757,7 +2753,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(m21.commit(74, 1, b) == CoreStatus::Ok);
     assert(m21Motion.createValue(1, 1.f) && m21Motion.setNodeOwner(1, c21.handle.tag));
     assert(m21.deleteNode(c21.handle.tag, c21.handle.gen) == CoreStatus::Ok);
-    assert(m21Motion.liveNodeCount() == 0);  // Caught premature teardown before reclaimSlot!
+    assert(m21Motion.liveNodeCount() == 0);  // Caught premature teardown before reclaimSlot.
     assert(m21.destroySurface(74) == CoreStatus::Ok);
   }
 
@@ -2812,7 +2808,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
 
     int32_t mutantGesturesLeft = -1;
     runSurfaceCascade(22u, mutantGesturesLeft);
-    assert(mutantGesturesLeft == 50);  // Mutant M22 leak caught deterministically!
+    assert(mutantGesturesLeft == 50);  // Mutant M22 leak caught deterministically.
   }
 
   std::printf("PASS  direct:phase1-unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutants M20..M22)\n",
@@ -2909,20 +2905,20 @@ void testTextMeasureCacheAndLookaheadM29() {
   worker.join();
   const uint64_t callsAfterLookahead = inner.calls.load();
   const uint64_t hitsBeforeMain = cached.cache().hits();
-  // Now main pass measures all 32 pre-warmed rows: MUST be 32/32 cache hits (0 new inner calls!).
+  // Main pass measures all 32 pre-warmed rows: 32/32 cache hits with 0 new inner calls.
   for (size_t i = 0u; i < 32u; ++i) {
     (void)cached.measureText(lookaheadSpecs[i], 300.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
   }
   assert(inner.calls.load() == callsAfterLookahead);
   assert(cached.cache().hits() == hitsBeforeMain + 32u);
 
-  // 3. Anti-theatre Mutant M29: omitting fontScale / rtl / categoryToken from cache key serves stale size!
+  // Mutant M29: omitting fontScale / rtl / categoryToken from cache key serves stale size.
   CountingMeasurer m29Inner;
   CachedHostMeasurer m29(m29Inner);
   m29.setDstMutant(29u);
   const MeasureResult m29Base = m29.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
   const MeasureResult m29Stale = m29.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.6f, true);
-  // Mutant M29 erroneously hit the cache (0 extra inner calls) and returned stale LTR/1.0x metrics!
+  // Mutant M29 hits the cache (0 extra inner calls) and returns stale LTR/1.0x metrics.
   assert(m29Inner.calls.load() == 1u);
   assert(m29Stale.widthDp == m29Base.widthDp && m29Stale.heightDp == m29Base.heightDp);
 
@@ -2959,7 +2955,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
         kCmdSetProp, scroll.handle.tag, kPropScrollOverScroll, 2,
         kCmdSetProp, sw.handle.tag, kPropSwitchThumb, 1, static_cast<int32_t>(0xFFFF0000u),
         kCmdSetProp, spin.handle.tag, kPropSpinnerColor, 1, static_cast<int32_t>(0xFF00FF00u),
-        // Text with minimumFontSizeDp = 10.0 on 3x density surface (must emit 30.0px in kRecParagraphExtra!)
+        // Text with minimumFontSizeDp = 10.0 on 3x density surface emits 30.0px in kRecParagraphExtra.
         kCmdSetTextFragments, txt.handle.tag, 0, 1, 0, 1, 1, 0, 1, fbits(10.f), 0, -1, 1,
         1, fbits(16.f), static_cast<int32_t>(0xFF000000u), 0, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
     };
@@ -2980,7 +2976,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(sawAccessibleFalse);
     assert(sawScaledMinFont30);
 
-    // Unset all props via kCmdUnsetProp -> must return Ok and clear records cleanly!
+    // Unset all props via kCmdUnsetProp -> returns Ok and clears records.
     const int32_t unsetCmds[] = {
         kCmdUnsetProp, view.handle.tag, kPropTestId,
         kCmdUnsetProp, view.handle.tag, kPropAccessibilityLabel,
@@ -3055,7 +3051,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
     OutBatch b1;
     assert(core.commit(3, 1, b1) == CoreStatus::Ok);
 
-    // Flip box direction to RTL (2) -> descendant txt must re-emit paraRtl=1 and box borderStart must move to right edge!
+    // Flip box direction to RTL (2) -> descendant txt re-emits paraRtl=1 and borderStart moves to right edge.
     const int32_t flipCmd[] = {kCmdSetProp, box.handle.tag, kStyleDirection, 2};
     assert(core.execCommands(flipCmd, 4, nullptr, 0) == CoreStatus::Ok);
     OutBatch b2;
@@ -3124,7 +3120,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
   std::printf("PASS  direct:sibling-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize, dir-flip, anim-cap, BiDi cache)\n");
 }
 
-// Phase A: 4 large-scale adversarial benchmarks with tail-first (max/p99/p95/p50) telemetry and zero-alloc proof.
+// Large-scale adversarial benchmarks with tail-first (max/p99/p95/p50) telemetry and zero-alloc proof.
 void testScalePerfBenchmarksV3() {
   auto percentileUs = [](std::vector<uint32_t> samples, double pct) -> uint32_t {
     if (samples.empty()) return 0u;
@@ -3221,7 +3217,7 @@ void testScalePerfBenchmarksV3() {
     uint32_t lastPaintOnly = 0;
     uint32_t lastVisitedPaint = 0;
 
-    // Steady-state fixed-box single-leaf text updates (200 ticks) — assert invariant on EVERY tick.
+    // Steady-state fixed-box single-leaf text updates (200 ticks): assert invariant on every tick.
     for (int i = 0; i < 200; ++i) {
       tickStr[6] = static_cast<char>('0' + (i % 10));
       assert(core.execCommands(warmCmds, static_cast<uint32_t>(sizeof(warmCmds) / sizeof(int32_t)), &tickStr, 1) == CoreStatus::Ok);
@@ -3255,7 +3251,7 @@ void testScalePerfBenchmarksV3() {
     assert(paintAllocs == 0u);
 
     // Sub-benchmark 1b: Dynamic layout-dirty child inside fixed-box RelayoutBoundary section (section 0 = 380x80).
-    // Must hit RelayoutBoundary (<= 40 nodes instead of 1,001!) on EVERY tick AND match full root layout bit-for-bit!
+    // Hits RelayoutBoundary (<= 40 nodes instead of 1,001) on every tick and matches full root layout bit-for-bit.
     std::vector<uint32_t> boundaryCommitUs;
     boundaryCommitUs.reserve(40);
     uint32_t lastBoundaryVisited = 0;
@@ -3278,8 +3274,8 @@ void testScalePerfBenchmarksV3() {
     }
 
     // Bit-exact parity proof: force a full root layout (config dirty via setSurfaceConfig)
-    // and assert full root Yoga actually ran (`layoutRootsRun == 1`, `boundariesHit == 0`, `visitedSlots == 1001`)
-    // AND produced 0.000 dp identical frames!
+    // and assert full root Yoga ran (`layoutRootsRun == 1`, `boundariesHit == 0`, `visitedSlots == 1001`)
+    // and produced 0.000 dp identical frames.
     {
       LayoutRect beforePaint{}, beforeText{}, beforeSec{};
       assert(core.getLayoutFrame(targetPaintTag, beforePaint));
@@ -3319,16 +3315,16 @@ void testScalePerfBenchmarksV3() {
         percentileUs(boundaryCommitUs, 0.95), percentileUs(boundaryCommitUs, 0.50),
         lastBoundaryVisited, lastBoundaryHits);
 
-    // Anti-theatre Mutant M30: dropping dirty-list registration misses paint-only updates -> caught!
+    // Mutant M30: dropping dirty-list registration misses paint-only updates.
     {
       core.setDstMutant(30);
       const int32_t mutCmd[4] = {kCmdSetProp, targetPaintTag, kPropOpacity, fbits(0.42f)};
       assert(core.execCommands(mutCmd, 4, nullptr, 0) == CoreStatus::Ok);
       assert(core.commit(10, 900, batch) == CoreStatus::Ok);
-      assert(core.lastCommitTelemetry().dirtySlots == 0u);  // Mutant M30 dropped the update!
+      assert(core.lastCommitTelemetry().dirtySlots == 0u);  // Mutant M30 dropped the update.
       core.setDstMutant(0);
     }
-    // Anti-theatre Mutant M31: disabling fixed-box paint-only text fast path falls back to layoutRootsRun >= 1 -> caught!
+    // Mutant M31: disabling fixed-box paint-only text fast path falls back to layoutRootsRun >= 1.
     {
       core.setDstMutant(31);
       tickStr = "999,999 SAR";
@@ -3445,7 +3441,7 @@ void testScalePerfBenchmarksV3() {
     rows.erase(rows.begin(), rows.begin() + 10);
     assert(core.setChildren(hiddenBranch.handle.tag, rows.data(), static_cast<uint32_t>(rows.size())) == CoreStatus::Ok);
 
-    // Reveal `hiddenBranch` (`display: none -> flex`): all 490 surviving rows must materialize cleanly!
+    // Reveal `hiddenBranch` (`display: none -> flex`): all 490 surviving rows materialize.
     const int32_t showCmd[4] = {kCmdSetProp, hiddenBranch.handle.tag, kStyleDisplay, 0};  // display: flex
     assert(core.execCommands(showCmd, 4, nullptr, 0) == CoreStatus::Ok);
     assert(core.commit(11, 2, b) == CoreStatus::Ok);
@@ -3466,7 +3462,7 @@ void testScalePerfBenchmarksV3() {
     assert(core.setSurfaceVisibility(11, kVisBackground) == CoreStatus::Ok);
     assert(core.nodeVisibility(root.handle.tag) == kVisBackground);
 
-    // Anti-theatre Mutant M32: disabling lazy culling emits 502 OP_CREATEs instead of 2!
+    // Mutant M32: disabling lazy culling emits 502 OP_CREATEs instead of 2.
     {
       DirectEngineCore mutCore;
       mutCore.setDstMutant(32);
@@ -3482,7 +3478,7 @@ void testScalePerfBenchmarksV3() {
       assert(mutCore.setChildren(mh.handle.tag, mRows.data(), static_cast<uint32_t>(mRows.size())) == CoreStatus::Ok);
       OutBatch mb;
       assert(mutCore.commit(13, 1, mb) == CoreStatus::Ok);
-      assert(countCreates(mb) == 52u);  // Mutant M32 failed to cull!
+      assert(countCreates(mb) == 52u);  // Mutant M32 failed to cull.
       assert(mutCore.lastCommitTelemetry().lazyCulledSlots == 0u);
       assert(mutCore.destroySurface(13) == CoreStatus::Ok);
     }
@@ -3586,7 +3582,7 @@ void testPhaseDDirectPluginAndCanvas() {
   }
   assert(foundPluginType && foundCanvasOp);
 
-  // Verify updating canvas commands runs strictly on the O(dirty) fast path (`roots == 0`, `visited == 1`)!
+  // Updating canvas commands runs on the O(dirty) fast path (`roots == 0`, `visited == 1`).
   const int32_t updateCanvasCmds[] = {
       kCmdSetProp, canvas.handle.tag, kPropCanvasCommands,
           4, 9, static_cast<int32_t>(0xFF22C55Eu), 0, 1,
@@ -3616,14 +3612,9 @@ void testPhaseDDirectPluginAndCanvas() {
   std::printf("PASS  direct:phase-d-plugin-and-canvas (kDirectPlugin + kCanvas flat binary SPI + assertInvariants + O(dirty) + 0 leaks)\n");
 }
 
-// -----------------------------------------------------------------------------
-// Adversarial Audit Regressions:
-//   1. `reclaimSlotsFiltering` preserves previously-drained `immediateReclaimedSlots_`.
-//   2. `RelayoutBoundary` skips uncreated culled `display: none` nodes AND deduplicates nested boundaries.
-//   3. Cross-surface stale dirty-slot reuse never corrupts another surface.
-//   4. `kCmdReclaimSlots` rejects OOB / negative slots instead of truncating `65536 -> 0`.
-//   5. Real iOS `emitPixels=false` (@2x/@3x pt mode) multi-seed chaos swarm + 2x digest.
-// -----------------------------------------------------------------------------
+// Audit regressions: reclaimSlotsFiltering preservation, RelayoutBoundary culled-node
+// skipping and nesting deduplication, cross-surface dirty-slot isolation, OOB slot rejection,
+// and iOS point-mode (`emitPixels=false`) chaos swarm.
 void testAuditCoreBugRegressionsAndIosPointSwarm() {
   // 1. reclaimSlotsFiltering appends without clearing immediateReclaimedSlots_.
   {
@@ -3654,7 +3645,7 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     const uint16_t cand = visibleChild.handle.slot;
     const uint32_t added = core.reclaimSlotsFiltering(&cand, 1u, reclaimed);
     assert(added == 1u);
-    // MUST contain BOTH culledLeaf AND visibleChild (prior bug wiped culledLeaf via reclaimedOut.clear()!).
+    // Both culledLeaf and visibleChild must be preserved across reclaimSlotsFiltering.
     assert(reclaimed.size() == 2u);
     assert(reclaimed[0] == culledLeaf.handle.slot && reclaimed[1] == visibleChild.handle.slot);
     assert(core.destroySurface(30) == CoreStatus::Ok);
@@ -3693,16 +3684,16 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     OutBatch b;
     assert(core.commit(31, 1, b) == CoreStatus::Ok);
 
-    // Dirty BOTH dynA (under outerB -> moves innerB down!) AND dynB (under innerB).
+    // Dirty both dynA (under outerB, moves innerB down) and dynB (under innerB).
     const int32_t mut[] = {
         kCmdSetProp, dynA.handle.tag, kStyleHeight, kUnitPoint, fbits(90.f),
         kCmdSetProp, dynB.handle.tag, kStyleWidth, kUnitPoint, fbits(120.f),
     };
     assert(core.execCommands(mut, static_cast<uint32_t>(sizeof(mut) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
     assert(core.commit(31, 2, b) == CoreStatus::Ok);
-    // Nested innerB must be deduplicated into outerB -> only 1 boundary layout root!
+    // Nested innerB deduplicates into outerB -> 1 boundary layout root.
     assert(core.lastCommitTelemetry().layoutBoundariesHit == 1u);
-    // Must NEVER emit any op referencing `culledChild` (not created on wire!).
+    // Must not emit any op referencing `culledChild` (not created on wire).
     for (int32_t w : b.ops) assert(w != culledChild.handle.tag);
     LayoutRect innerAfterBoundary{}, dynBAfterBoundary{};
     assert(core.getLayoutFrame(innerB.handle.tag, innerAfterBoundary));
@@ -3741,10 +3732,10 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     assert(core.commit(41, 2, bB) == CoreStatus::Ok);
     const int32_t opB[4] = {kCmdSetProp, nodeB.handle.tag, kPropOpacity, fbits(0.25f)};
     assert(core.execCommands(opB, 4, nullptr, 0) == CoreStatus::Ok);
-    // Surface A commits: must NOT emit nodeB's tag or clear nodeB's dirty flag!
+    // Surface A commits: must not emit nodeB's tag or clear nodeB's dirty flag.
     assert(core.commit(40, 2, bA) == CoreStatus::Ok);
     for (int32_t w : bA.ops) assert(w != nodeB.handle.tag);
-    // Surface B commits: must still emit nodeB's opacity update!
+    // Surface B commits: must still emit nodeB's opacity update.
     assert(core.commit(41, 3, bB) == CoreStatus::Ok);
     bool foundB = false;
     for (int32_t w : bB.ops) if (w == nodeB.handle.tag) foundB = true;

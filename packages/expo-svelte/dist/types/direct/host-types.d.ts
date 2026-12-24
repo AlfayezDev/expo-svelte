@@ -1,7 +1,4 @@
-/**
- * Shared types, wire enum tables, and pure style/text/grid helpers for `DirectHost`.
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
- */
+/** Shared types, wire enum tables, and pure style/text/grid helpers for `DirectHost`. */
 import type { NativeNode } from "../renderer.js";
 import type { HtmlDir } from "../runtime/bidi.js";
 import type { DirectRect } from "./host-context.js";
@@ -182,7 +179,7 @@ export declare function sameShallowExceptKey(a: Readonly<Record<string, unknown>
 export declare function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean;
 export declare function argbToCssHex(argb: number): string;
 export declare function kindToHostViewName(kind: KindValue): string;
-/** Mirrors `src/fabric/host.ts:baseStyle` for HTML elements lowered with `nativeBase="..."` (zero `react-native` import). */
+/** Default native styles for HTML elements lowered with `nativeBase="..."`. */
 export declare function resolveNativeBaseStyle(token: string, density: number): StyleObject | null;
 /** Converts CSS-string `node.dom.inline` writes (Svelte transitions / `animate:` / `element.inert`) to RN style values. */
 export declare function parseDomInlineStyle(inline: Readonly<Record<string, string>>): StyleObject | null;

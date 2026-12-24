@@ -1,8 +1,6 @@
 /**
- * First-class Direct Engine 2D Canvas/Path command builder (`Kind.Canvas = 24`) and
- * Zero-Fabric Direct Native View SPI binary payload packer (`Kind.DirectPlugin = 23`).
- *
- * ZERO JSON, ZERO SVG XML, ZERO Fabric imports.
+ * Direct Engine 2D Canvas/Path command builder (`Kind.Canvas = 24`) and
+ * Direct Native View SPI binary payload packer (`Kind.DirectPlugin = 23`).
  */
 export declare const CANVAS_OP_BEGIN_PATH = 1;
 export declare const CANVAS_OP_MOVE_TO = 2;
@@ -56,7 +54,7 @@ export declare class CanvasCommandBuilder {
     build(): CanvasDrawCommandList;
 }
 export declare function createCanvasCommands(): CanvasCommandBuilder;
-/** Packs flat binary props for a zero-Fabric `<native-plugin>` view (`DirectViewRegistry`). */
+/** Packs flat binary props for a `<native-plugin>` view (`DirectViewRegistry`). */
 export declare function packPluginProps(pluginType: string, props?: {
     readonly ints?: readonly number[];
     readonly floats?: readonly number[];

@@ -209,13 +209,13 @@ describe("live layout direction (expo-svelte)", () => {
       seenGetDir.push(m.getDirection());
     });
 
-    // Rapid rtl -> ltr before native async events flush: both fire synchronously with updated getDirection()!
+    // Rapid rtl -> ltr before native async events flush: both fire synchronously with updated getDirection().
     m.setDirection("rtl");
     m.setDirection("ltr");
     expect(seen).toEqual(["rtl", "ltr"]);
     expect(seenGetDir).toEqual(["rtl", "ltr"]);
 
-    // Delayed native echoes for ["rtl", "ltr"] must be deduplicated cleanly (no stale revert to "rtl"!).
+    // Delayed native echoes for ["rtl", "ltr"] deduplicate without reverting to "rtl".
     m.state.flushNativeEvents();
     expect(seen).toEqual(["rtl", "ltr"]);
 

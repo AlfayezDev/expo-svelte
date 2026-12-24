@@ -1611,7 +1611,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 	});
 
 	test('Sibling-bug regression invariants: single-object undefined unset, 22 prop-encoder clears, tri-state accessible, currentColor refresh, motion cancel/unbind-restore/kb-unbind & gesture mirror parity', () => {
-		// 1. Single-object style={{ prop: undefined }} emits UnsetProp cleanly (not skipped!).
+		// Single-object style={{ prop: undefined }} emits UnsetProp cleanly.
 		const cwStyle = new CommandWriter(128);
 		encodeStyleDiff(
 			cwStyle,
@@ -1706,7 +1706,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(sawClearedAutoCorrect).toBe(true);
 		expect(sawClearedSoftInput).toBe(true);
 
-		// Flip HTML ancestor color -> Kind.View child using `currentColor` must re-emit BorderColorEdge with new color!
+		// Flip HTML ancestor color -> Kind.View child using `currentColor` re-emits BorderColorEdge with new color.
 		batches.length = 0;
 		root.setProp('style', { color: '#445566' });
 		host.onInvalidate(root, 'props');
@@ -1720,7 +1720,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 		expect(sawRefreshedBorderColor).toBe(true);
 
-		// Flip global colorScheme light -> dark -> Kind.View using `currentColor` must also refresh!
+		// Flip global colorScheme light -> dark -> Kind.View using `currentColor` refreshes too.
 		batches.length = 0;
 		host.setColorScheme('dark');
 		host.flushSurface(61);
@@ -1755,7 +1755,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			const mv = createMotionValue(0);
 			mv.timing(100, { duration: 300 });
 			mv.cancel();
-			// Native reports cancelled mid-flight value 42.5 for seq 1 — JS mirror MUST adopt 42.5!
+			// Native reports cancelled mid-flight value 42.5 for seq 1; JS mirror adopts 42.5.
 			dispatchMotionFinishEvent(mv.id, 1, false, 42.5);
 			expect(mv.value).toBe(42.5);
 
@@ -1845,7 +1845,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		drainScheduled();
 		batches.length = 0;
 
-		// 1. Dynamic Type / fontScale update with NO JS node mutations defers SetSurfaceConfig + Commit into one scheduled batch!
+		// Dynamic Type / fontScale update with no JS node mutations defers SetSurfaceConfig + Commit into one scheduled batch.
 		host.setSurfaceConfig(71, { fontScale: 1.55 });
 		expect(batches.length).toBe(0);
 		drainScheduled();
@@ -1880,7 +1880,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 				gestureBatch: () => true,
 			};
 
-			// 1. mv.cancel(); mv.set(42) must NOT be clobbered by stale cancelledSeq finish!
+			// mv.cancel() followed by mv.set(42) must not be clobbered by stale cancelledSeq finish.
 			const mv = createMotionValue(0);
 			mv.timing(100, { duration: 300 });
 			mv.cancel();

@@ -162,8 +162,8 @@ struct AnimatedLayoutOp {
   float val = 0.f;
 };
 
-// Zero-allocation per-commit and cumulative observability counters (`DirectEngineCore::lastCommitTelemetry()`).
-// Timing fields (`*Us`) are NEVER mixed into `stateDigest64()` so deterministic simulation remains bit-exact.
+// Per-commit and cumulative observability counters (`DirectEngineCore::lastCommitTelemetry()`).
+// Timing fields (`*Us`) are excluded from `stateDigest64()` so deterministic simulation remains bit-exact.
 struct CommitTelemetry {
   uint64_t commitSeq = 0;
   uint64_t totalCommits = 0;

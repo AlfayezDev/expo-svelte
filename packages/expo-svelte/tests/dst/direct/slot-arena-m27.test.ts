@@ -11,10 +11,9 @@ import renderer, { NativeNode } from "../../../src/renderer.ts";
 import { createDirectRuntime } from "../../../src/runtime/direct-runtime.ts";
 
 /**
- * Phase 4 Mutant M27 Gate:
- * Exercises 10,000 mount/unmount churn cycles against the unified slot-indexed `SlotRecord[]`
- * arena (`DirectHost`) + `RuntimeSlotState[]` arena (`createDirectRuntime`) with refs,
- * press handlers, focus/blur, and implicit text runs.
+ * Mutant M27 slot-arena gate: exercises 10,000 mount/unmount churn cycles against
+ * the slot-indexed `SlotRecord[]` (`DirectHost`) and `RuntimeSlotState[]` (`createDirectRuntime`)
+ * arenas with refs, press handlers, focus/blur, and implicit text runs.
  */
 
 function createLoopbackJsi(): GlobalDirectEngineJsi {
@@ -159,7 +158,7 @@ describe("Unified JS SlotRecord[] arena lifecycle (10,000-cycle churn + Mutant M
     host.stopSurface(1);
 
     const audit = host.auditSlotArena();
-    // Mutant M27 left detached NodeRecords pinned in `slotRecords[]`!
+    // Mutant M27 leaves detached NodeRecords pinned in `slotRecords[]`.
     expect(audit.nonNullSlots).toBeGreaterThan(0);
   });
 });

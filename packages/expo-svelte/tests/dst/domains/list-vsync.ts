@@ -1,11 +1,6 @@
 /**
- * Layer 1 Domain 3 — Real `List.svelte` (`<native-list>`) + `src/list-recycle.ts` + `src/vsync-batch.ts` DST.
- *
- * ZERO hand-written production mirrors:
- * - Mounts REAL `src/components/List.svelte` on REAL `src/renderer.ts` (`NativeNode`) via
- *   `tests/support/bundle.ts` (`load`) with deterministic `SimClock` rAF.
- * - Drives REAL `<native-list>` `onListRange` windowing, REAL `src/list-recycle.ts` (`assignRecycleSlots`),
- *   and REAL `src/vsync-batch.ts` (`createVsyncBatch`).
+ * Layer 1 Domain 3: `List.svelte` (`<native-list>`), `src/list-recycle.ts`, and `src/vsync-batch.ts` DST.
+ * Mounts `List.svelte` on `NativeNode` via `tests/support/bundle.ts` with deterministic `SimClock` rAF.
  */
 
 import { resolve } from "node:path";

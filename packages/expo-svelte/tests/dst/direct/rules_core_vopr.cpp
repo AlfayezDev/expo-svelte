@@ -436,26 +436,26 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(std::fabs(s.tyDp - (-20.f)) < 1e-2f);
     assert(((static_cast<uint32_t>(s.bg) >> 16) & 0xFFu) == 255u);
 
-    // Finish at 200ms: FILL_FORWARDS keeps holding frame 1 until cancelled!
+    // Finish at 200ms: FILL_FORWARDS keeps holding frame 1 until cancelled.
     assert(g.step(0.05f));
     assert(g.step(0.05f));
     assert(g.activeTrackCount == 0 && g.trackCount == 1);
     assert(g.finishCount == 1 && g.finishes[0].id == 1024 && g.finishes[0].finished);
     g.clearFinishes();
 
-    // Cancel FILL_FORWARDS track -> MUST schedule tag in restoredTags[] and compact pools back to 0!
+    // Cancel FILL_FORWARDS track -> schedules tag in restoredTags[] and compacts pools back to 0.
     const int32_t cancelInts[] = {kCmdCancelTrack, 1024, tag};
     g.applyBatch(cancelInts, 3, nullptr, 0);
     assert(g.trackCount == 0 && g.trackFloatUsed == 0 && g.trackColorUsed == 0);
     assert(g.collectRestoredTags() == 1 && g.restoredTags[0] == tag);
 
-    // Anti-theatre Mutant M23: omitting restore on cancel of FILL_FORWARDS track leaves restoredTags empty!
+    // Mutant M23: omitting restore on cancel of FILL_FORWARDS track leaves restoredTags empty.
     GraphState m23;
     m23.setDstMutant(23);
     m23.applyBatch(ints, static_cast<uint32_t>(std::size(ints)), floats, static_cast<uint32_t>(std::size(floats)));
     for (int i = 0; i < 5; ++i) m23.step(0.05f);
     m23.applyBatch(cancelInts, 3, nullptr, 0);
-    assert(m23.collectRestoredTags() == 0);  // Caught Mutant M23!
+    assert(m23.collectRestoredTags() == 0);  // Caught Mutant M23.
   }
 
   // 4. Single-commit native FLIP + mid-flight interruption composition + base restore on finish.
@@ -475,7 +475,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert((s0.writtenMask & kTrackTransform) != 0);
     assert(std::fabs(s0.tyDp - (-100.f)) < 1e-3f);
 
-    // Mid-flight step (120ms) then a second layout move -> composes seamlessly without jump!
+    // Mid-flight step (120ms) then a second layout move composes without jump.
     g.step(0.04f); g.step(0.04f); g.step(0.04f);
     TrackSample mid{};
     g.evaluateTagTracks(tag, mid);
@@ -483,7 +483,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(g.onLayoutChanged(tag, 0.f, 200.f, 100.f, 80.f, 0.f, 400.f, 100.f, 80.f, 0.f, mid.tyDp * 2.f, 1.f, 1.f, 2.f));
     assert(g.activeTrackCount == 1);
 
-    // Step to completion -> FLIP uses kFillNone so track removes itself & restores base cleanly!
+    // Step to completion: FLIP uses kFillNone so the track removes itself and restores base.
     for (int i = 0; i < 30; ++i) g.step(1.f / 60.f);
     assert(g.activeTrackCount == 0 && g.trackCount == 0 && g.trackFloatUsed == 0);
     assert(g.collectRestoredTags() == 1 && g.restoredTags[0] == tag);
@@ -510,10 +510,10 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
       assert(g.finishCount == 1 && g.finishes[0].id == 4 && g.finishes[0].seq == kThresholdFinishSeq && g.finishes[0].finished);
       g.clearFinishes();
 
-      // Inside hysteresis dead-zone [104, 120): MUST remain above=true with 0 chatter!
+      // Inside hysteresis dead-zone [104, 120): remains above=true with 0 chatter.
       g.setValue(1, 110.f); g.evaluateGraph();
       assert(g.nodes[4].value == 1.f && g.finishCount == 0);
-      // Drop below threshold - hyst (104): crosses downward!
+      // Drop below threshold - hyst (104): crosses downward.
       g.setValue(1, 100.f); g.evaluateGraph();
       assert(g.nodes[4].value == 0.f && g.finishCount == 1 && !g.finishes[0].finished);
       g.clearFinishes();
@@ -542,7 +542,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     const uint64_t d2 = runScrollScrub(0x5C801124ULL);
     assert(d1 == d2);
 
-    // Anti-theatre Mutant M24: inverted hysteresis band falls immediately at scroll=125 (< 120 + 16)!
+    // Mutant M24: inverted hysteresis band falls immediately at scroll=125 (< 120 + 16).
     GraphState m24;
     m24.setDstMutant(24);
     assert(m24.createValue(1, 0.f));
@@ -551,7 +551,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(m24.nodes[4].value == 1.f);
     m24.clearFinishes();
     m24.setValue(1, 125.f); m24.evaluateGraph();
-    assert(m24.nodes[4].value == 0.f);  // Caught Mutant M24 chattering above threshold!
+    assert(m24.nodes[4].value == 0.f);  // Caught Mutant M24 chattering above threshold.
   }
 
   std::printf("PASS  rules:phase2-tracks-flip-scroll (KeyframeTrack + FLIP + ScrollSticky/Hide/Threshold + 10k scrub + Mutants M23..M24)\n");
@@ -598,7 +598,7 @@ void testRulesJniPackAndMutantM25() {
       assert(placedStarts[i] == res.placed[i].start);
     }
 
-    // Anti-theatre Mutant M25: swapped reqStart/reqEnd in packed summary buffer MUST fail parity!
+    // Mutant M25: swapped reqStart/reqEnd in packed summary buffer fails parity.
     int32_t badInts[kListSummaryInts]{};
     float badFloats[kListSummaryFloats]{};
     (void)packListLayoutResult(res, badInts, badFloats, placedSlots, placedStarts, 16, 25);
@@ -674,7 +674,7 @@ void testSiblingBugMotionAndGestureInvariants() {
   using namespace motion;
   using namespace jni_pack;
 
-  // 1. kCmdUnbindPropRestore unbinds ONLY target bid, emits unboundTags once, and dirties surviving sibling binding.
+  // kCmdUnbindPropRestore unbinds only target bid, emits unboundTags once, and dirties surviving sibling binding.
   {
     GraphState g;
     assert(g.createValue(1, 0.5f));
@@ -819,7 +819,7 @@ void testPhaseBTextFormatBindings() {
       "", 0, arSuffix, static_cast<uint8_t>(sizeof(arSuffix) - 1)));
   assert(g.telemetry().textBindingsUsed == 3u);
 
-  // collectDirtyTags() MUST preserve text binding dirty flags even if called first!
+  // collectDirtyTags() preserves text binding dirty flags even if called first.
   (void)g.collectDirtyTags();
   DirtyTextWrite writes[8]{};
   const int32_t n0 = g.collectDirtyTextWrites(writes, 8);
@@ -830,7 +830,7 @@ void testPhaseBTextFormatBindings() {
   const std::string expectedAr = "\xD9\xA1\xD9\xA2,\xD9\xA5\xD9\xA0\xD9\xA0 \xD8\xB1.\xD8\xB3";
   assert(writes[2].targetTag == 5003 && std::string(writes[2].utf8, writes[2].len) == expectedAr);
 
-  // Dedupe: nudging value 3 from 12345 -> 12490 still rounds to 12500 -> 0 text writes emitted!
+  // Dedupe: nudging value 3 from 12345 -> 12490 still rounds to 12500 -> 0 text writes emitted.
   assert(g.setValue(3, 12490.f));
   assert(g.collectDirtyTextWrites(writes, 8) == 0);
 
@@ -912,30 +912,30 @@ void testPhaseCOcclusionAndDemandPools() {
   assert(std::fabs(occ.readValue(1) - 20.f) < 0.2f);
   assert(std::fabs(occ.readValue(2) - 20.f) < 0.2f);
 
-  // Occlude tagA via wire command (`kCmdSetTagVisibility`): tagA pauses while tagB continues!
+  // Occlude tagA via wire command (`kCmdSetTagVisibility`): tagA pauses while tagB continues.
   const int32_t occWire[] = {kCmdSetTagVisibility, tagA, 2};
   (void)occ.applyBatch(occWire, 3, nullptr, 0);
-  assert(occ.runnableWorkCount() == 1);  // Only tagB's timing is runnable; tagA's timing + track are paused!
+  assert(occ.runnableWorkCount() == 1);  // Only tagB's timing is runnable; tagA's timing + track are paused.
   assert(occ.telemetry().occludedPausedAnims == 2u);
   const float pausedValA = occ.readValue(1);
   for (int f = 0; f < 10; ++f) assert(occ.step(0.02f));
-  assert(std::fabs(occ.readValue(1) - pausedValA) < 1e-5f);  // Zero drift while occluded!
-  assert(std::fabs(occ.readValue(2) - 40.f) < 0.2f);         // tagB still advanced!
+  assert(std::fabs(occ.readValue(1) - pausedValA) < 1e-5f);  // Zero drift while occluded.
+  assert(std::fabs(occ.readValue(2) - 40.f) < 0.2f);         // tagB still advanced.
 
-  // Now also occlude tagB -> ZERO runnable work (`Choreographer`/`CADisplayLink` stops completely -> <=1% idle CPU!).
+  // Also occlude tagB -> 0 runnable work (`Choreographer`/`CADisplayLink` stops).
   assert(!occ.setTagVisibility(tagB, 3 /*Background*/));
   assert(occ.runnableWorkCount() == 0);
   assert(!occ.hasRunnableWork());
-  assert(!occ.step(0.02f));  // Returns false (zero moved)!
+  assert(!occ.step(0.02f));  // Returns false (nothing moved).
   assert(occ.telemetry().occludedPausedAnims == 3u);
 
-  // Resume tagA (`Visible = 0`): wakes runnable work and continues smoothly from exact paused timestamp (no clock jump!).
+  // Resume tagA (`Visible = 0`): wakes runnable work and continues from paused timestamp without clock jump.
   assert(occ.setTagVisibility(tagA, 0));
   assert(occ.runnableWorkCount() == 2);
   for (int f = 0; f < 10; ++f) assert(occ.step(0.02f));
-  assert(std::fabs(occ.readValue(1) - 40.f) < 0.3f);  // 20 + 20 = 40 (no jump from the 200ms spent occluded!).
+  assert(std::fabs(occ.readValue(1) - 40.f) < 0.3f);  // 20 + 20 = 40 (no jump from the 200ms spent occluded).
 
-  // 3. Anti-theatre Mutant M33: disabling occlusion auto-pause causes occluded animations to keep ticking -> caught!
+  // Mutant M33: disabling occlusion auto-pause causes occluded animations to keep ticking.
   {
     GraphState m33;
     m33.setDstMutant(33);
@@ -943,18 +943,18 @@ void testPhaseCOcclusionAndDemandPools() {
     assert(m33.setNodeOwner(1, tagA));
     assert(m33.startTiming(1, 1, 100.f, 1000.f, kEaseLinear));
     (void)m33.setTagVisibility(tagA, 2);
-    assert(m33.runnableWorkCount() == 1);  // Mutant M33 leaked runnable work while occluded!
+    assert(m33.runnableWorkCount() == 1);  // Mutant M33 leaked runnable work while occluded.
     assert(m33.step(0.05f));
     assert(m33.readValue(1) > 1.f);
   }
 
-  // 4. Audit regressions: layoutPropWrites counts real dirty frames (not bindProp), and startKeyframeTrack
-  //    preserves existing track on float-pool overflow while incrementing overflowDrops.
+  // Audit regressions: layoutPropWrites counts real dirty frames (not bindProp), and startKeyframeTrack
+  // preserves existing track on float-pool overflow while incrementing overflowDrops.
   {
     GraphState auditG;
     assert(auditG.createValue(1, 50.f));
     assert(auditG.bindProp(1, tagA, kPropWidth, 1, 0, kExtrapClamp, nullptr, nullptr, nullptr));
-    assert(auditG.telemetry().layoutPropWrites == 0u);  // Must be 0 before any frame drains!
+    assert(auditG.telemetry().layoutPropWrites == 0u);  // Must be 0 before any frame drains.
     auditG.collectDirtyTags();
     assert(auditG.telemetry().layoutPropWrites == 1u);
     assert(auditG.startTiming(1, 1, 100.f, 100.f, kEaseLinear));
@@ -962,7 +962,7 @@ void testPhaseCOcclusionAndDemandPools() {
     auditG.collectDirtyTags();
     assert(auditG.telemetry().layoutPropWrites == 2u);
 
-    // Track replacement under float-pool exhaustion must NOT destroy the existing trackId=99!
+    // Track replacement under float-pool exhaustion preserves existing trackId=99.
     float ops2[2] = {0.f, 1.f};
     assert(auditG.startKeyframeTrack(99, tagA, 0.f, 200.f, kFillForwards, kEaseLinear, kTrackOpacity, 2, ops2, nullptr, nullptr, nullptr, nullptr));
     const int32_t beforeTracks = auditG.trackCount;

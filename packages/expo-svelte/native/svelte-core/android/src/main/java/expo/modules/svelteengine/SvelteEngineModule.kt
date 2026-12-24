@@ -115,7 +115,7 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Legacy RNGH compatibility hook (Direct Engine uses native `EngineGestureHost` with zero RNGH).
+    // Gestures run natively through `EngineGestureHost`; kept as a no-op for module compatibility.
     Function("enableGestures") { false }
 
     // The commits JavaScript makes next belong together (a layout read needs one, the first frames of an animation are the next): the engine applies them in one message, so no

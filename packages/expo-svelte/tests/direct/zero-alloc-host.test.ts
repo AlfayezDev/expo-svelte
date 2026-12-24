@@ -3,7 +3,7 @@ import { createDefaultDirectHostContext, DirectHost } from "../../src/direct/ind
 import { NativeNode } from "../../src/renderer.ts";
 import { createDirectTestHost } from "../support/direct-host.ts";
 
-describe("DirectHost Phase 0 zero-alloc hot paths (lazy hostState + zero-clone style defaults)", () => {
+describe("DirectHost zero-alloc hot paths (lazy hostState and frozen style defaults)", () => {
   test("does not eagerly construct hostState on reconcile and preserves style identity on fast paths", () => {
     const testHost = createDirectTestHost();
     const installed = testHost.install();
@@ -68,7 +68,7 @@ describe("DirectHost Phase 0 zero-alloc hot paths (lazy hostState + zero-clone s
       host.startSurface(1, root, { widthDp: 390, heightDp: 844, density: 3, fontScale: 1, rtl: false });
       host.flushAll();
 
-      // Reconcile must NEVER eagerly build hostState inspection snapshots!
+      // Reconcile must not eagerly build hostState inspection snapshots.
       expect(reads).toBe(0);
 
       // Reading hostState lazily constructs accurate snapshots AND preserves exact style references (zero clones).
@@ -82,7 +82,7 @@ describe("DirectHost Phase 0 zero-alloc hot paths (lazy hostState + zero-clone s
       expect(inputBuilt.props.secureTextEntry).toBe(true);
       expect(inputBuilt.props.style).toBe(inputStyle);
 
-      // Unstyled Scroll/Progress share module-level FROZEN default styles by exact reference identity (zero per-node clones).
+      // Unstyled Scroll/Progress share module-level frozen default styles by reference identity.
       const unstyledBuilt = unstyledScroll.hostState as { props: { style: Record<string, unknown> } };
       const unstyledBuilt2 = unstyledScroll2.hostState as { props: { style: Record<string, unknown> } };
       expect(unstyledBuilt.props.style).toEqual({ flexGrow: 1, flexShrink: 1 });

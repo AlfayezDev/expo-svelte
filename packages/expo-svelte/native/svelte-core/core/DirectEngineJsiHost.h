@@ -4,12 +4,12 @@
 // (`android/src/main/cpp/DirectEngineJsi.cpp`) and iOS (`ios/direct/DirectEngineJsi.mm`)
 // onto one exact `globalThis.__svelteDirectEngine` JSI contract.
 //
-// Included ONLY by platform JSI bridges — NEVER by `DirectEngineCore.{h,cpp}` or
-// headless Linux VOPR targets (keeps core 100% JSI-free).
+// Included only by platform JSI bridges, not by `DirectEngineCore.{h,cpp}` or
+// headless Linux VOPR targets, to keep the core free of JSI headers.
 //
-// Lock Hierarchy Invariants:
-//   - `sink.coreMutex()` (L1) is strictly JS-thread confined and ALWAYS released before
-//     platform delivery (`deliverBatch`, `drainReclaimedSlots`) or event wakeups.
+// Lock order:
+//   - `sink.coreMutex()` (L1) is JS-thread confined and released before platform
+//     delivery (`deliverBatch`, `drainReclaimedSlots`) or event wakeups.
 //   - `sink.eventRingMutex()` (L0) guards `DirectEventRing` only.
 //   - `std::enable_shared_from_this` keeps the HostObject and its scratch buffers alive
 //     even if JS caches a method reference past host property overwrite.

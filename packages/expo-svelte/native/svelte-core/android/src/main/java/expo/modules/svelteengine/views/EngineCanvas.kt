@@ -11,14 +11,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * First-class Direct Engine native 2D Canvas/Path primitive (`Kind.Canvas = 24`).
+ * Native 2D Canvas/Path primitive (`Kind.Canvas = 24`) driven by a flat binary command list
+ * (`StylePropId.CanvasCommands = 93`) and UI-thread `MotionGraph` scrub/reveal properties
+ * (`PROP_CANVAS_SCRUB_X = 20`, `PROP_CANVAS_PROGRESS = 21`).
  *
- * Replaces Fabric/SVG chart trees with a single hardware-accelerated view driven by a flat binary
- * command list (`StylePropId.CanvasCommands = 93`) plus UI-thread `MotionGraph` scrub & reveal
- * properties (`PROP_CANVAS_SCRUB_X = 20`, `PROP_CANVAS_PROGRESS = 21`).
- *
- * Zero heap allocations inside [onDraw]: paths, paints, and linear gradient shaders are built once
- * on command commit and reused across all 90/120 Hz frames.
+ * Paths, paints, and linear gradient shaders are built once on command commit and reused during
+ * [onDraw] to avoid per-frame allocations.
  */
 class EngineCanvas(context: Context) : EngineView(context) {
   companion object {
@@ -56,7 +54,7 @@ class EngineCanvas(context: Context) : EngineView(context) {
   private val commands = ArrayList<DrawCmd>(16)
   private val scrubSeriesList = ArrayList<ScrubSeries>(4)
 
-  // Reusable Paints and scratch RectF — strictly zero allocations during onDraw().
+  // Reusable Paints and scratch RectF to avoid allocations during onDraw().
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val scrubLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }

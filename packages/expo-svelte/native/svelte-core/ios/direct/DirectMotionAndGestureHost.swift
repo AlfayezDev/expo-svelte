@@ -247,7 +247,7 @@ public final class DirectMotionHost: NSObject {
         st.motionMask |= DirectMotionBit.originY; st.motionOriginY = CGFloat(w.floatValue); touchedTransform = true
       case 17: // left
         st.motionMask |= DirectMotionBit.left; st.motionLeft = CGFloat(w.floatValue); touchedLayout = true
-      case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only — matches MotionGraph.kt & DirectPointerEvents!)
+      case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only; matches MotionGraph.kt & DirectPointerEvents)
         let code = max(0, min(3, Int32(w.floatValue.rounded())))
         st.motionMask |= DirectMotionBit.pointerEvents
         st.motionPointerEvents = DirectPointerEvents(rawValue: code) ?? .auto

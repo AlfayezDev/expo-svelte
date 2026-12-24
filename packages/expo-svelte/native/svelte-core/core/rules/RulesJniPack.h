@@ -3,8 +3,8 @@
 // Platform-neutral packed flat-array ABI helpers (`core/rules/RulesJniPack.h`) shared by
 // Android `SvelteRulesJni.cpp` and Linux ASan+UBSan+LSan VOPR (`rules_core_vopr.cpp`).
 //
-// Zero JNI, Android, or JSI headers — every packed offset & stride is pinned here and
-// regression-tested by Mutant M25 so Kotlin JNI adapters and C++20 rule cores cannot drift.
+// Keeps JNI/Android/JSI headers out so packed offsets and strides can be pinned here and
+// regression-tested by Mutant M25 against drift between Kotlin JNI adapters and C++20 rule cores.
 
 #include "rules/GestureArenaCore.h"
 #include "rules/ListAnchorCore.h"
@@ -17,23 +17,23 @@
 
 namespace expo::sveltecore::jni_pack {
 
-// ---- MotionGraphCore packed strides ----
+// MotionGraphCore packed strides
 constexpr int32_t kMotionWriteStrideInts = 3;      // [targetTag, propCode, colorArgb]
 constexpr int32_t kMotionFinishStrideInts = 3;     // [id, seq, finishedFlag]
 constexpr int32_t kMotionScrollLinkStrideInts = 4; // [scrollTag, valueId, axis, clampFlag]
 constexpr int32_t kMotionBatchMetaInts = 5;        // [needsEval, remScrollCount, unboundCount, addedScrollCount, kbChanged]
 
-// ---- ListAnchorCore packed strides ----
+// ListAnchorCore packed strides
 constexpr int32_t kListMountedStrideInts = 3;      // [slotIndex, role, itemIndex]
 constexpr int32_t kListSummaryInts = 7;            // [placedCount, firstVis, lastVis, reqStart, reqEnd, isAtEnd, edgeClamp]
 constexpr int32_t kListSummaryFloats = 3;          // [scrollOffset, contentExtent, consumedDelta]
 
-// ---- SwipeRowCore packed strides ----
+// SwipeRowCore packed strides
 constexpr int32_t kSwipeReleaseInts = 2;           // [nextLatchedSide, actionSide]
 constexpr int32_t kSwipeSpringFloats = 2;          // [pos, vel]
 constexpr int32_t kSwipeBadgeFloats = 4;           // [opacity, scale, nudge, rotationDeg]
 
-// ---- GestureArenaCore packed strides ----
+// GestureArenaCore packed strides
 constexpr int32_t kGestureMetaInts = 15;           // [gestureId, tag, type, flags, maxPointers, driveTxId, driveTxMode, driveTyId, driveTyMode, armMotionId, numberOfTaps, durationMs, pinchScaleId, pinchFocalXId, pinchFocalYId]
 constexpr int32_t kGestureMetaFloats = 5;          // [maxDistDp, armThreshold, disarmThreshold, pinchMinScale, pinchMaxScale]
 constexpr int32_t kGesturePanDriveInts = 4;        // [driveTxId, driveTyId, nextArmed, armMotionId]
@@ -59,7 +59,7 @@ inline int32_t packListLayoutResult(
   outSummaryInts[0] = copyN;
   outSummaryInts[1] = res.firstVisibleIndex;
   outSummaryInts[2] = res.lastVisibleIndex;
-  // Mutant M25: swap `reqStart` and `reqEnd` in the packed summary buffer!
+  // Mutant M25 swaps `reqStart` and `reqEnd` in the packed summary buffer.
   if (dstMutant == 25) {
     outSummaryInts[3] = res.reqEnd;
     outSummaryInts[4] = res.reqStart;

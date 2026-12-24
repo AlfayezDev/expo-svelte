@@ -574,7 +574,7 @@ export const notCovered: NotCovered[] = [
 	{
 		route: "/__dev/scale-perf",
 		reason:
-			"the Direct Engine v3 scale-perf hardware lab combines a continuously animating orb, live engine telemetry counters, and an interactive scrub chart driven by scripts/a16-perf-gate.py, so no frozen screenshot frame is static across runs",
+			"the scale-perf hardware lab combines a continuously animating indicator, live engine telemetry counters, and an interactive scrub chart driven by scripts/a16-perf-gate.py, so no frozen screenshot frame is static across runs",
 	},
 	{
 		route: "/",

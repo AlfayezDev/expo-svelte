@@ -1,8 +1,6 @@
 /**
- * First-class Direct Engine 2D Canvas/Path command builder (`Kind.Canvas = 24`) and
- * Zero-Fabric Direct Native View SPI binary payload packer (`Kind.DirectPlugin = 23`).
- *
- * ZERO JSON, ZERO SVG XML, ZERO Fabric imports.
+ * Direct Engine 2D Canvas/Path command builder (`Kind.Canvas = 24`) and
+ * Direct Native View SPI binary payload packer (`Kind.DirectPlugin = 23`).
  */
 
 import { parseColorArgb } from "../runtime/color-parse.ts";
@@ -177,7 +175,7 @@ export function createCanvasCommands(): CanvasCommandBuilder {
   return new CanvasCommandBuilder();
 }
 
-/** Packs flat binary props for a zero-Fabric `<native-plugin>` view (`DirectViewRegistry`). */
+/** Packs flat binary props for a `<native-plugin>` view (`DirectViewRegistry`). */
 export function packPluginProps(
   pluginType: string,
   props: {

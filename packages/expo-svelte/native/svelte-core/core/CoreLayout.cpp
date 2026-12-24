@@ -208,7 +208,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   uint32_t dirtySlots = 0u;
 
   const uint8_t surfIdxU8 = static_cast<uint8_t>(idx);
-  // Clear ONLY previously prepared-text handles belonging to this surface (`O(measured)`).
+  // Clear only previously prepared-text handles belonging to this surface (`O(measured)`).
   for (uint16_t ps : sd.preparedTextSlots) {
     if (ps < aux_.size() && arena_.surfaceIdxOf(ps) == surfIdxU8) {
       aux_[ps].lastPreparedHandle = -1;
@@ -236,8 +236,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   const bool rootReady = surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr &&
                          aux_[surf->rootSlot].committedLayout.valid;
 
-  // O(dirty) Paint-Only & Fixed-Box Text Fast Path:
-  // Zero Yoga runs, zero full-tree DFS, zero structural sweeps — touches ONLY mutated slots!
+  // O(dirty) paint-only and fixed-box text fast path: touches only mutated slots without running Yoga.
   if (!configDirty && !sd.structuralDirty && !sd.layoutDirty && surfaceDeletes.empty() &&
       rootReady && activeModalCount_ == 0u) {
     const auto tYogaEnd = std::chrono::steady_clock::now();
@@ -323,8 +322,8 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
     const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
 
-    // RelayoutBoundary Fast Path: when every layout-dirty slot sits strictly inside a valid fixed-box
-    // boundary with pixel-aligned origin and zero structural/config/modal changes, run Yoga ONLY on
+    // RelayoutBoundary fast path: when every layout-dirty slot sits inside a valid fixed-box
+    // boundary with pixel-aligned origin and no structural/config/modal changes, run Yoga only on
     // those boundary subtrees instead of `rootYg` (avoids full-tree `roundLayoutResultsToPixelGrid`).
     if (!configDirty && !sd.structuralDirty && !sd.fullLayoutDirty && surfaceDeletes.empty() &&
         rootReady && activeModalCount_ == 0u && !sd.layoutDirtySlots.empty()) {
@@ -448,7 +447,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     if (ls < aux_.size() && arena_.surfaceIdxOf(ls) == surfIdxU8) aux_[ls].layoutMutated = false;
   }
 
-  // O(subtree + dirty) Boundary-Only Diff Fast Path: skip full-surface DFS and structural passes!
+  // O(subtree + dirty) boundary-only diff fast path: skip full-surface DFS and structural passes.
   if (usedBoundaryLayout) {
     auto &ordered = scratchOrdered_;
     ordered.clear();
@@ -479,7 +478,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
       scratchKids_.resize(mark);
     }
-    // Emit props/state/layout diff for boundary descendants first (skipping uncreated culled nodes!),
+    // Emit props/state/layout diff for boundary descendants first (skipping uncreated culled nodes),
     // then any remaining dirtySlots outside boundaries.
     for (uint16_t slot : ordered) {
       if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
@@ -1209,7 +1208,7 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
   activeFontScale_ = surf->fontScale;
   activeRtl_ = surf->rtl;
 
-  // Clear ONLY previously prepared-text handles (`O(measured)` instead of sweeping all slots).
+  // Clear only previously prepared-text handles (`O(measured)` instead of sweeping all slots).
   const uint8_t animSurfIdx = arena_.surfaceIdxOf(changedSlot);
   if (animSurfIdx < kMaxSurfaces) {
     auto &asd = surfaceDirty_[animSurfIdx];

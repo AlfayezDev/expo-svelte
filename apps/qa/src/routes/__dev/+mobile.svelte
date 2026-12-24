@@ -392,7 +392,7 @@
     <Text style={{ color: theme.danger, fontSize: 15 }}>FAIL · {failure.name}{failure.detail ? ` · ${failure.detail}` : ""}</Text>
   {/each}
   <Button label={running ? "Running checks…" : "Run all checks"} onPress={runChecks} disabled={running} />
-  <Button label="Scale Perf Lab (v3)" variant="secondary" onPress={() => router.goto("/__dev/scale-perf")} disabled={running} />
+  <Button label="Scale Perf Lab" variant="secondary" onPress={() => router.goto("/__dev/scale-perf")} disabled={running} />
   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
     {#each (["checks", "binding", "rows", "async", "animation", "stress"] as const) as item (item)}
       <Button label={item} variant={panel === item ? "primary" : "secondary"} onPress={() => { panel = item; }} disabled={running} />

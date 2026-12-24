@@ -711,10 +711,10 @@ public final class DirectMountingManager {
 
     let slot = Int32(DirectHandle.slotOf(tag))
     v.directState.exiting = true
-    // Hard Invariant (Mutant #16): hide EXITING view immediately from VoiceOver!
+    // Mutant #16: hide EXITING view immediately from VoiceOver.
     v.accessibilityElementsHidden = true
 
-    // Hard Invariant (Mutant #13): pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes!
+    // Mutant #13: pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes.
     if let modal = v as? DirectModalView, modal.needsExitPinning {
       modal.directState.exitingSlot = slot
       heldViews.append(modal)

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Reusable Galaxy A16 (or any ADB Android device) Tail-First & simpleperf Hardware Perf Gate.
+Galaxy A16 (or any ADB Android device) tail-first and simpleperf hardware perf gate.
 
-Always reports tail metrics FIRST (`max`, `p99` / 1% low, `p95`, then `p50`) from exact per-frame
-`dumpsys gfxinfo <pkg> framestats` nanosecond timestamps (never 1-second averages), plus
-`Input max`, idle CPU %, and optional on-device `simpleperf` CPU hotspot reporting.
+Reports tail metrics first (`max`, `p99` / 1% low, `p95`, then `p50`) from per-frame
+`dumpsys gfxinfo <pkg> framestats` nanosecond timestamps, plus `Input max`, idle CPU %,
+and optional on-device `simpleperf` CPU hotspot reporting.
 
 Usage:
   python3 scripts/a16-perf-gate.py --device R58Y90KNGRP --package dev.alfayez.exposvelte.qa \
@@ -207,11 +207,9 @@ def main() -> int:
 
     aot_status = check_aot_status(args.device, args.package)
 
-    # Wake screen & keep unlocked
     adb(args.device, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=10, check=True)
     adb(args.device, ["shell", "wm", "dismiss-keyguard"], timeout=10)
 
-    # Launch target route or main activity
     adb(args.device, ["shell", "am", "force-stop", args.package], timeout=15, check=True)
     time.sleep(0.6)
     if args.url:
@@ -227,16 +225,13 @@ def main() -> int:
         print(f"ERROR: {args.package} is not running on {args.device}", file=sys.stderr)
         return 2
 
-    # Get display resolution for normalized swipe coordinates
     wm_out = adb(args.device, ["shell", "wm", "size"], timeout=10, check=True).stdout
     m_sz = re.search(r"(\d+)x(\d+)", wm_out)
     w_px, h_px = (int(m_sz.group(1)), int(m_sz.group(2))) if m_sz else (1080, 2340)
 
-    # Reset gfxinfo before workload
     adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10, check=True)
 
     if args.scrub:
-        # Drive horizontal chart scrub sweeps (y ~ 45% screen) + slider sweeps (y ~ 58%) + vertical scroll flings
         y_chart = int(h_px * 0.45)
         y_slider = int(h_px * 0.58)
         x_lo = int(w_px * 0.15)
@@ -310,7 +305,7 @@ def main() -> int:
 
     if args.gate:
         failures: list[str] = []
-        # Strictly fail-closed: missing/empty telemetry or crashed app NEVER passes!
+        # Fail closed when telemetry is missing or the process died.
         if args.scrub and frame_summary["count"] == 0:
             failures.append("zero frame samples collected during --scrub workload")
         if args.scrub and input_summary["count"] == 0:
@@ -339,7 +334,7 @@ def main() -> int:
         if failures:
             print("GATE FAIL  : " + "; ".join(failures), file=sys.stderr)
             return 1
-        print("GATE PASS  : all tail-first (max/p99/p95), input, idle, and sample-completeness gates met!")
+        print("GATE PASS  : all tail-first (max/p99/p95), input, idle, and sample-completeness gates met.")
     return 0
 
 

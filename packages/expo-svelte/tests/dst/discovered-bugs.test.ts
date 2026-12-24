@@ -98,7 +98,7 @@ describe("Layer 1 (TypeScript) — 29 graduated real production bug regression c
   }
 });
 
-describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 12 graduated real native Android bug regressions", () => {
+describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM): 12 graduated native Android bug regressions", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
@@ -107,7 +107,7 @@ describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 12 graduated real native Andro
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — 5 graduated Direct Engine C++20 bug regressions", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan): 5 graduated Direct Engine C++20 bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });

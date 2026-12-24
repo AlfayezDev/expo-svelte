@@ -353,7 +353,7 @@ inline uint64_t hashKey(const TextMeasureKey &k, uint32_t dstMutant) noexcept {
   h = fnvMix(h, k.italic ? 1u : 0u);
   h = fnvMix(h, k.includeFontPadding ? 1u : 0u);
   h = fnvMix(h, k.adjustsFontSizeToFit ? 1u : 0u);
-  // Mutant M29: omits `fontScale`, `rtl`, and `categoryToken` from cache key!
+  // Mutant M29 omits `fontScale`, `rtl`, and `categoryToken` from the cache key.
   if (dstMutant != 29u) {
     h = fnvMix(h, k.fontScaleBits);
     h = fnvMix(h, k.rtl ? 1u : 0u);

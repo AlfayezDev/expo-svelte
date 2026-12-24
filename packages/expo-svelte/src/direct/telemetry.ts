@@ -1,12 +1,8 @@
 /**
- * Direct Svelte Engine Self-Observability & Dev Perf Tripwires (`src/direct/telemetry.ts`).
- *
- * Reads zero-allocation C++20 `CommitTelemetry` + `MotionTelemetry` snapshots from
- * `globalThis.__svelteDirectEngine.getTelemetry()` and evaluates structured perf tripwires
- * that catch large-scale regressions (`O(N)` commit sweeps, Yoga budget overruns, layout-prop
- * motion animations, MotionGraph pool pressure, occluded active GPU work, eager hidden subtrees).
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Direct Engine commit and motion telemetry snapshots plus dev perf tripwires.
+ * Reads `globalThis.__svelteDirectEngine.getTelemetry()` and checks for full-tree
+ * sweeps, Yoga budget overruns, layout-prop animations, pool pressure, occluded
+ * active work, and eager hidden subtrees.
  */
 
 import { getDirectEngineJsi } from "./jsi-transport.ts";

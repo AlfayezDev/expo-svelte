@@ -1,7 +1,6 @@
 import UIKit
 
-/// Zero-Fabric Direct Native View SPI (`DirectKind.directPlugin = 23`).
-/// Law 4: ZERO React, Fabric, or Folly imports.
+/// Direct Native View SPI (`DirectKind.directPlugin = 23`).
 public protocol DirectPluginViewFactory: AnyObject {
   func createView() -> UIView
   func applyProps(to view: UIView, ints: [Int32], floats: [Float], strings: [String])

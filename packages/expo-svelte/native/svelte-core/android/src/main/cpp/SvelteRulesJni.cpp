@@ -75,9 +75,7 @@ inline int32_t writeRegionClamped(JArrRef arr, int32_t count, const Elem *src) {
   return n;
 }
 
-// ============================================================================
-// 1. MotionGraphCore JNI (`expo.modules.svelteengine.MotionGraphCoreJni`)
-// ============================================================================
+// MotionGraphCore JNI (`expo.modules.svelteengine.MotionGraphCoreJni`)
 
 struct MotionJniHandle {
   motion::GraphState graph;
@@ -373,9 +371,7 @@ jint motionDrainFinishes(
   return copyN;
 }
 
-// ============================================================================
-// 2. ListAnchorCore JNI (`expo.modules.svelteengine.ListAnchorCoreJni`)
-// ============================================================================
+// ListAnchorCore JNI (`expo.modules.svelteengine.ListAnchorCoreJni`)
 
 struct ListAnchorJniHandle {
   list::AnchorState state;
@@ -488,9 +484,7 @@ jint listLayout(
   return packed;
 }
 
-// ============================================================================
-// 3. SwipeRowCore JNI (`expo.modules.svelteengine.SwipeRowCoreJni`)
-// ============================================================================
+// SwipeRowCore JNI (`expo.modules.svelteengine.SwipeRowCoreJni`)
 
 jint swipeShouldIntercept(
     jni::alias_ref<jclass>,
@@ -555,9 +549,7 @@ jfloat swipeStepPopScale(jni::alias_ref<jclass>, jfloat current, jfloat dtSec) {
   return swipe::stepPopScale(current, dtSec);
 }
 
-// ============================================================================
-// 4. GestureArenaCore JNI (`expo.modules.svelteengine.GestureArenaCoreJni`)
-// ============================================================================
+// GestureArenaCore JNI (`expo.modules.svelteengine.GestureArenaCoreJni`)
 
 jlong gestureCreate(jni::alias_ref<jclass>) {
   return toHandle(new gesture::SpecStore());

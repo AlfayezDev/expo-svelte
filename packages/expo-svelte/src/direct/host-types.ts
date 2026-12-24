@@ -1,7 +1,4 @@
-/**
- * Shared types, wire enum tables, and pure style/text/grid helpers for `DirectHost`.
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
- */
+/** Shared types, wire enum tables, and pure style/text/grid helpers for `DirectHost`. */
 
 import type { NativeNode } from "../renderer.ts";
 import type { HtmlDir } from "../runtime/bidi.ts";
@@ -204,7 +201,7 @@ export const PROGRESS_DEFAULT_SM_STYLE: StyleObject = Object.freeze({ width: 20,
 export const PROGRESS_DEFAULT_LG_STYLE: StyleObject = Object.freeze({ width: 36, height: 36 });
 export const EMPTY_CLAMP: { clampLines?: number; clampMode?: string } = Object.freeze({});
 
-// Wire enum codes matching `TextLayouts.kt`, `PropsEncoderViews.cpp`, and `EngineImage.kt` bit-for-bit.
+// Wire enum codes matching `TextLayouts.kt`, `CoreProps.cpp`, and `EngineImage.kt`.
 export const TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, left: 0, center: 1, right: 2, justify: 3 };
 export const INPUT_TEXT_ALIGN_CODE: Readonly<Record<string, number>> = { auto: 0, center: 1, right: 2, justify: 3, left: 4 };
 export const ELLIPSIZE_CODE: Readonly<Record<string, number>> = { tail: 0, head: 1, middle: 2, clip: 3 };
@@ -261,7 +258,7 @@ export function parseFontWeight(raw: unknown): number {
     const n = Number.parseInt(raw, 10);
     if (Number.isFinite(n)) return n;
   }
-  // 0 = "not set" (matches PropsEncoder.cpp & Props.kt:59 `frag.styled`).
+  // 0 = unset (matches CoreProps.cpp and Props.kt `frag.styled`).
   return 0;
 }
 
@@ -419,7 +416,7 @@ export function kindToHostViewName(kind: KindValue): string {
   }
 }
 
-/** Mirrors `src/fabric/host.ts:baseStyle` for HTML elements lowered with `nativeBase="..."` (zero `react-native` import). */
+/** Default native styles for HTML elements lowered with `nativeBase="..."`. */
 export function resolveNativeBaseStyle(token: string, density: number): StyleObject | null {
   switch (token) {
     case "hairline": {

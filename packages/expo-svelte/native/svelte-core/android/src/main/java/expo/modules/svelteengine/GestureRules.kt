@@ -34,7 +34,7 @@ object GestureRules {
 
   /**
    * The id an engine view of node [tag] has: none for a view that is not a node (tag <= 0).
-   * Direct Engine v2 generational tags carry bit 30 (`0x40000000..0x5FFFFFFF`); passing a non-zero
+   * Direct Engine generational tags carry bit 30 (`0x40000000..0x5FFFFFFF`); passing a non-zero
    * top byte to `View.id` causes Android's `Resources.getResourceName` (AutofillManager, IMM, A11y)
    * to treat `0x40..0x5F` as an AAPT resource package ID, logging `No package ID 40 found` and
    * throwing `Resources.NotFoundException` on every EditText update. Project Direct tags onto their

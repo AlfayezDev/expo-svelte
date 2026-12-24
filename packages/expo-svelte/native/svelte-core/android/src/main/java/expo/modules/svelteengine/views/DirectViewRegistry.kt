@@ -5,11 +5,10 @@ import android.view.View
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Zero-Fabric Direct Native View SPI (`Kind.DirectPlugin = 23`).
+ * Direct Native View SPI (`Kind.DirectPlugin = 23`).
  *
- * Allows apps and first-party native modules (maps, charts, video players, Lottie, camera)
- * to mount native Android [View]s directly inside the Expo Svelte Direct Engine tree without
- * React Native Fabric shadow nodes, `ViewManager`, or JSON prop serialization.
+ * Allows apps and native modules (maps, charts, video players, Lottie, camera) to mount
+ * Android [View]s directly inside the Direct Engine tree with flat binary props.
  */
 interface DirectPluginViewFactory {
   fun create(context: Context): View
@@ -34,7 +33,7 @@ object DirectViewRegistry {
   fun get(typeId: String): DirectPluginViewFactory? = factories[typeId]
 }
 
-/** Direct Engine container hosting a zero-Fabric native plugin view registered in [DirectViewRegistry]. */
+/** Direct Engine container hosting a native plugin view registered in [DirectViewRegistry]. */
 class EngineDirectPluginHost(context: Context) : EngineView(context) {
   private var activeType: String? = null
   private var activeFactory: DirectPluginViewFactory? = null

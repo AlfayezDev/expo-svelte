@@ -1,10 +1,9 @@
 import CoreGraphics
 import UIKit
 
-/// First-class Direct Engine 2D Canvas/Path primitive (`DirectKind.canvas = 24`).
-/// Decodes flat binary commands (`StylePropId.CanvasCommands = 93`) and renders natively via
-/// CoreGraphics with UI-thread `DirectMotionHost` scrub & reveal support (`canvasScrubX = 20`, `canvasProgress = 21`).
-/// Law 4: ZERO React, Fabric, or Folly imports.
+/// Native 2D Canvas/Path primitive (`DirectKind.canvas = 24`).
+/// Decodes flat binary commands (`StylePropId.CanvasCommands = 93`) and renders via
+/// CoreGraphics with UI-thread `DirectMotionHost` scrub and reveal support (`canvasScrubX = 20`, `canvasProgress = 21`).
 public final class DirectCanvasView: UIView, DirectNodeView {
   public let directState: DirectNodeState
 

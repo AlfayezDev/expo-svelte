@@ -3,11 +3,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Pure Objective-C umbrella-safe bridge exposing the unified C++20 core rules engines
+// Pure Objective-C umbrella-safe bridge exposing the shared C++20 core rules engines
 // (`ListAnchorCore`, `SwipeRowCore`, `MotionGraphCore`, `GestureArenaCore`, `SvelteScreensCore`)
 // directly to Swift UIKit views (`DirectListView`, `DirectSwipeRowView`, `DirectMotionHost`,
-// `DirectGestureHost`, `DirectStackView`).
-// ZERO C++, Yoga, JSI, Fabric, or Folly headers may ever be imported here.
+// `DirectGestureHost`, `DirectStackView`). Must stay free of C++, Yoga, and JSI headers.
 
 #ifndef SVELTE_DIRECT_EXPORT
 #define SVELTE_DIRECT_EXPORT __attribute__((visibility("default")))

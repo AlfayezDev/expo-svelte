@@ -1,9 +1,8 @@
 import UIKit
 
 // Pure-UIKit Direct Engine Navigation Views (Kinds 10..18).
-// Law 4: Pure UIKit navigation hierarchy with zero legacy host-view or string-grammar coupling.
 // Consumes `DirectNavProps` binary records (`110..129`) directly from `DirectEngineCore`, uses the
-// DST-verified `SvelteNavPlannerBridge` (`SvelteScreensCore.h`), and emits zero-JSON lifecycle/bar
+// DST-verified `SvelteNavPlannerBridge` (`SvelteScreensCore.h`), and emits binary lifecycle/bar
 // events directly into `DirectEventRing` via `SvelteDirectBridge.dispatchNavEvent`.
 
 // MARK: - Helpers

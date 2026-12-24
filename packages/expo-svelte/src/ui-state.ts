@@ -1,7 +1,7 @@
 /**
- * Thin native UI-thread runtime binder for `uiState`, `scrollY`/`scrollX`, `keyboardHeight`,
- * `interpolate`, `interpolateColor`, and `use:uiDrive` — backed solely by C++20 `MotionGraphCore`
- * (`motionBatch`) plus native IME `KeyboardDrive`.
+ * Native UI-thread runtime binder for `uiState`, `scrollY`/`scrollX`, `keyboardHeight`,
+ * `interpolate`, `interpolateColor`, and `use:uiDrive`, backed by C++20 `MotionGraphCore`
+ * (`motionBatch`) and native IME `KeyboardDrive`.
  */
 import {
   createMotionValue,

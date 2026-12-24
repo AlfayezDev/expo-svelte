@@ -1,7 +1,6 @@
-// Layer 3 — Real C++20 ASan + UBSan VOPR Fuzzer against live shared C++20 Direct Engine core headers.
-//
-// Directly `#include`s production headers (`rules/MotionGraphCore.h`, `rules/SvelteScreensCore.h`,
-// `NavBinaryWire.h`, `CoreStyleWire.h`, `CoreA11yWire.h`) — ZERO copies, ZERO mirrors, `-fsanitize=address,undefined`.
+// Layer 3: C++20 ASan + UBSan VOPR fuzzer against shared Direct Engine core headers
+// (`rules/MotionGraphCore.h`, `rules/SvelteScreensCore.h`, `NavBinaryWire.h`, `CoreStyleWire.h`,
+// `CoreA11yWire.h`) compiled with `-fsanitize=address,undefined`.
 
 #include <cmath>
 #include <cstdint>
@@ -91,9 +90,7 @@ struct WireSink {
   }
 };
 
-// ============================================================================
-// Suite 1: `motion` — Unified C++20 `MotionGraphCore` (`KeyframeTrack`, FLIP, ScrollOps)
-// ============================================================================
+// Suite 1 (`motion`): C++20 `MotionGraphCore` (`KeyframeTrack`, FLIP, ScrollOps)
 Report runMotion(SimRng rng, int steps, bool hunt, const std::string &probe) {
   using namespace expo::sveltecore::motion;
   Report rep{"motion", true, steps, 0xcbf29ce484222325ULL, ""};
@@ -184,9 +181,7 @@ Report runMotion(SimRng rng, int steps, bool hunt, const std::string &probe) {
   return rep;
 }
 
-// ============================================================================
-// Suite 2: `nav-wire` — Shared `NavBinaryWire.h` encode & sheet detent clamps
-// ============================================================================
+// Suite 2 (`nav-wire`): `NavBinaryWire.h` encode and sheet detent clamps
 Report runNavWire(SimRng rng, int steps, bool hunt, const std::string &probe) {
   using namespace expo::sveltecore;
   Report rep{"nav-wire", true, steps, 0xcbf29ce484222325ULL, ""};
@@ -333,9 +328,7 @@ Report runNavWire(SimRng rng, int steps, bool hunt, const std::string &probe) {
   return rep;
 }
 
-// ============================================================================
-// Suite 3: `style-wire` — Shared `CoreStyleWire.h` & `CoreA11yWire.h`
-// ============================================================================
+// Suite 3 (`style-wire`): `CoreStyleWire.h` and `CoreA11yWire.h`
 Report runStyleWire(SimRng rng, int steps) {
   using namespace expo::svelteengine::stylewire;
   using namespace expo::sveltecore;
@@ -372,9 +365,7 @@ Report runStyleWire(SimRng rng, int steps) {
   return rep;
 }
 
-// ============================================================================
-// Suite 4: `screens` — Shared `SvelteScreensCore.h` (`planStack` & `detentHeight`)
-// ============================================================================
+// Suite 4 (`screens`): `SvelteScreensCore.h` (`planStack` and `detentHeight`)
 Report runScreens(SimRng rng, int steps, bool hunt, const std::string &probe) {
   Report rep{"screens", true, steps, 0xcbf29ce484222325ULL, ""};
   for (int s = 0; s < steps; ++s) {

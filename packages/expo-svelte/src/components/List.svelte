@@ -278,8 +278,12 @@
     onLayout?.(event);
   }
 
+  function isScroller(instance: unknown): instance is Scroller {
+    return typeof instance === "object" && instance !== null && typeof (instance as { dispatchCommand?: unknown }).dispatchCommand === "function";
+  }
+
   function handleRef(instance: NativeScrollView | null) {
-    scroller = instance as unknown as Scroller | null;
+    scroller = isScroller(instance) ? instance : null;
     if (scroller && pendingScroll) {
       const send = pendingScroll;
       pendingScroll = null;
