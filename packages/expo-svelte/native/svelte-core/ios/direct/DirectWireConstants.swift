@@ -79,6 +79,29 @@ public enum DirectPointerEvents: Int32 {
   case boxOnly = 3
 }
 
+/// Bitmask indices on `DirectNodeState.motionMask`, matching C++ `MotionGraphCore` prop codes 1..19.
+public enum DirectMotionBit {
+  public static let opacity: UInt32 = 1 << 1
+  public static let tx: UInt32 = 1 << 2
+  public static let ty: UInt32 = 1 << 3
+  public static let sx: UInt32 = 1 << 4
+  public static let sy: UInt32 = 1 << 5
+  public static let rotDeg: UInt32 = 1 << 7
+  public static let bg: UInt32 = 1 << 8
+  public static let borderColor: UInt32 = 1 << 9
+  public static let radius: UInt32 = 1 << 10
+  public static let zIndex: UInt32 = 1 << 11
+  public static let width: UInt32 = 1 << 12
+  public static let height: UInt32 = 1 << 13
+  public static let top: UInt32 = 1 << 14
+  public static let originX: UInt32 = 1 << 15
+  public static let originY: UInt32 = 1 << 16
+  public static let left: UInt32 = 1 << 17
+  public static let pointerEvents: UInt32 = 1 << 18
+  public static let textColor: UInt32 = 1 << 19
+  public static let layoutMask: UInt32 = width | height | top | left
+}
+
 /// Per-view committed state stored on every Direct Engine UIKit view (O(1) access, zero associated-object hashes).
 public final class DirectNodeState {
   public var tag: Int32 = 0
@@ -122,7 +145,7 @@ public final class DirectNodeState {
   public var originY: CGFloat = 0
   public var hasNonIdentityTransform: Bool = false
 
-  // MotionGraph UI-thread overrides (bitmask of active animated properties)
+  // MotionGraph UI-thread overrides (single `motionMask` bitset keyed by `DirectMotionBit`)
   public var motionMask: UInt32 = 0
   public var motionOpacity: Float = 1
   public var motionTx: CGFloat = 0
@@ -130,55 +153,25 @@ public final class DirectNodeState {
   public var motionSx: CGFloat = 1
   public var motionSy: CGFloat = 1
   public var motionRotDeg: CGFloat = 0
-  public var motionHasBg: Bool = false
   public var motionBgArgb: Int32 = 0
-  public var motionHasBorderColor: Bool = false
   public var motionBorderColorArgb: Int32 = 0
-  public var motionHasRadius: Bool = false
   public var motionRadius: CGFloat = 0
-  public var motionHasZIndex: Bool = false
   public var motionZIndex: CGFloat = 0
-  public var motionHasPointerEvents: Bool = false
   public var motionPointerEvents: DirectPointerEvents = .auto
-  public var motionHasWidth: Bool = false
   public var motionWidth: CGFloat = 0
-  public var motionHasHeight: Bool = false
   public var motionHeight: CGFloat = 0
-  public var motionHasLeft: Bool = false
   public var motionLeft: CGFloat = 0
-  public var motionHasTop: Bool = false
   public var motionTop: CGFloat = 0
-  public var motionHasOriginX: Bool = false
   public var motionOriginX: CGFloat = 0
-  public var motionHasOriginY: Bool = false
   public var motionOriginY: CGFloat = 0
-  public var motionHasTextColor: Bool = false
   public var motionTextColorArgb: Int32 = 0
 
-  @inline(__always)
-  public var effectivePointerEvents: DirectPointerEvents {
-    motionHasPointerEvents ? motionPointerEvents : pointerEvents
-  }
-
-  @inline(__always)
-  public var effectiveX: CGFloat {
-    motionHasLeft ? motionLeft : x
-  }
-
-  @inline(__always)
-  public var effectiveY: CGFloat {
-    motionHasTop ? motionTop : y
-  }
-
-  @inline(__always)
-  public var effectiveWidth: CGFloat {
-    motionHasWidth ? motionWidth : width
-  }
-
-  @inline(__always)
-  public var effectiveHeight: CGFloat {
-    motionHasHeight ? motionHeight : height
-  }
+  @inline(__always) public func hasMotion(_ bit: UInt32) -> Bool { (motionMask & bit) != 0 }
+  @inline(__always) public var effectivePointerEvents: DirectPointerEvents { hasMotion(DirectMotionBit.pointerEvents) ? motionPointerEvents : pointerEvents }
+  @inline(__always) public var effectiveX: CGFloat { hasMotion(DirectMotionBit.left) ? motionLeft : x }
+  @inline(__always) public var effectiveY: CGFloat { hasMotion(DirectMotionBit.top) ? motionTop : y }
+  @inline(__always) public var effectiveWidth: CGFloat { hasMotion(DirectMotionBit.width) ? motionWidth : width }
+  @inline(__always) public var effectiveHeight: CGFloat { hasMotion(DirectMotionBit.height) ? motionHeight : height }
 
   // Clip / stacking / hit testing
   public var overflow: Int32 = 0
@@ -213,59 +206,21 @@ public final class DirectNodeState {
 
   /// Resets every field back to clean defaults for bounded `DirectViewPool` reuse (Mutant #26 invariant).
   public func resetForPoolReuse(tag: Int32, kind: DirectKind) {
-    self.tag = tag
-    self.kind = kind
-    exiting = false
-    exitingSlot = -1
-    x = 0; y = 0; width = 0; height = 0
-    padL = 0; padT = 0; padR = 0; padB = 0
-    displayNone = false
-    visibility = .visible
-    bgArgb = 0
-    opacity = 1
-    radii = (0, 0, 0, 0)
-    borderWidths = (0, 0, 0, 0)
-    borderColorArgb = 0
-    hasSides = false
-    borderStyle = 0
-    sideColorMask = 0
-    sideColors = (0, 0, 0, 0)
+    self.tag = tag; self.kind = kind; exiting = false; exitingSlot = -1
+    x = 0; y = 0; width = 0; height = 0; padL = 0; padT = 0; padR = 0; padB = 0
+    displayNone = false; visibility = .visible
+    bgArgb = 0; opacity = 1; radii = (0, 0, 0, 0); borderWidths = (0, 0, 0, 0)
+    borderColorArgb = 0; hasSides = false; borderStyle = 0; sideColorMask = 0; sideColors = (0, 0, 0, 0)
     tx = 0; ty = 0; sx = 1; sy = 1; rotDeg = 0
-    originXUnit = 0; originX = 0; originYUnit = 0; originY = 0
-    hasNonIdentityTransform = false
-    motionMask = 0
-    motionOpacity = 1
-    motionTx = 0; motionTy = 0; motionSx = 1; motionSy = 1; motionRotDeg = 0
-    motionHasBg = false; motionBgArgb = 0
-    motionHasBorderColor = false; motionBorderColorArgb = 0
-    motionHasRadius = false; motionRadius = 0
-    motionHasZIndex = false; motionZIndex = 0
-    motionHasPointerEvents = false; motionPointerEvents = .auto
-    motionHasWidth = false; motionWidth = 0
-    motionHasHeight = false; motionHeight = 0
-    motionHasLeft = false; motionLeft = 0
-    motionHasTop = false; motionTop = 0
-    motionHasOriginX = false; motionOriginX = 0
-    motionHasOriginY = false; motionOriginY = 0
-    motionHasTextColor = false; motionTextColorArgb = 0
-    overflow = 0
-    pointerEvents = .auto
-    hitSlop = nil
-    zIndex = 0
-    elevation = 0
-    viewFlags = 0
-    shadows = nil
-    linearGradient = nil
-    filters = nil
-    hasListItem = false
-    listRole = 0
-    listItemIndex = -1
-    listItemKey = nil
-    swipeRole = 0
-    swipeOverridesAlpha = false
-    swipeOverrideAlpha = 1
-    swipeOverridesTransform = false
-    swipeOverrideTransform = .identity
+    originXUnit = 0; originX = 0; originYUnit = 0; originY = 0; hasNonIdentityTransform = false
+    motionMask = 0; motionOpacity = 1; motionTx = 0; motionTy = 0; motionSx = 1; motionSy = 1; motionRotDeg = 0
+    motionBgArgb = 0; motionBorderColorArgb = 0; motionRadius = 0; motionZIndex = 0; motionPointerEvents = .auto
+    motionWidth = 0; motionHeight = 0; motionLeft = 0; motionTop = 0; motionOriginX = 0; motionOriginY = 0; motionTextColorArgb = 0
+    overflow = 0; pointerEvents = .auto; hitSlop = nil; zIndex = 0; elevation = 0; viewFlags = 0
+    shadows = nil; linearGradient = nil; filters = nil
+    hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = nil
+    swipeRole = 0; swipeOverridesAlpha = false; swipeOverrideAlpha = 1
+    swipeOverridesTransform = false; swipeOverrideTransform = .identity
   }
 }
 

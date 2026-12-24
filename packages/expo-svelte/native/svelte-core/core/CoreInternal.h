@@ -45,118 +45,74 @@ inline uint64_t fnv1aMix(uint64_t h, uint64_t v) noexcept {
   return h;
 }
 
+// Explicit wire-code -> Yoga enum mappers (immune to Yoga 2.x vs 3.x enum ordinal shifts such as YGJustifyAuto=0).
+template <typename E, size_t N>
+inline constexpr E enumFromCode(int32_t code, const E (&lut)[N], E fallback) noexcept {
+  return (code >= 0 && static_cast<size_t>(code) < N) ? lut[code] : fallback;
+}
+
 inline YGEdge edgeFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGEdgeLeft;
-    case 1: return YGEdgeTop;
-    case 2: return YGEdgeRight;
-    case 3: return YGEdgeBottom;
-    case 4: return YGEdgeStart;
-    case 5: return YGEdgeEnd;
-    case 6: return YGEdgeHorizontal;
-    case 7: return YGEdgeVertical;
-    default: return YGEdgeAll;
-  }
+  static constexpr YGEdge kLut[] = {
+      YGEdgeLeft, YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeStart, YGEdgeEnd, YGEdgeHorizontal, YGEdgeVertical};
+  return enumFromCode(code, kLut, YGEdgeAll);
 }
 
 inline YGGutter gutterFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGGutterColumn;
-    case 1: return YGGutterRow;
-    default: return YGGutterAll;
-  }
+  static constexpr YGGutter kLut[] = {YGGutterColumn, YGGutterRow};
+  return enumFromCode(code, kLut, YGGutterAll);
 }
 
-// Explicit wire-code -> Yoga enum mappers (immune to Yoga 2.x vs 3.x enum ordinal shifts such as YGJustifyAuto=0).
 inline YGFlexDirection flexDirFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGFlexDirectionColumnReverse;
-    case 2: return YGFlexDirectionRow;
-    case 3: return YGFlexDirectionRowReverse;
-    default: return YGFlexDirectionColumn;
-  }
+  static constexpr YGFlexDirection kLut[] = {
+      YGFlexDirectionColumn, YGFlexDirectionColumnReverse, YGFlexDirectionRow, YGFlexDirectionRowReverse};
+  return enumFromCode(code, kLut, YGFlexDirectionColumn);
 }
 
 inline YGJustify justifyFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGJustifyCenter;
-    case 2: return YGJustifyFlexEnd;
-    case 3: return YGJustifySpaceBetween;
-    case 4: return YGJustifySpaceAround;
-    case 5: return YGJustifySpaceEvenly;
-    default: return YGJustifyFlexStart;
-  }
+  static constexpr YGJustify kLut[] = {
+      YGJustifyFlexStart, YGJustifyCenter, YGJustifyFlexEnd, YGJustifySpaceBetween, YGJustifySpaceAround, YGJustifySpaceEvenly};
+  return enumFromCode(code, kLut, YGJustifyFlexStart);
 }
 
 inline YGAlign alignFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGAlignAuto;
-    case 1: return YGAlignFlexStart;
-    case 2: return YGAlignCenter;
-    case 3: return YGAlignFlexEnd;
-    case 4: return YGAlignStretch;
-    case 5: return YGAlignBaseline;
-    case 6: return YGAlignSpaceBetween;
-    case 7: return YGAlignSpaceAround;
-    case 8: return YGAlignSpaceEvenly;
-    default: return YGAlignAuto;
-  }
+  static constexpr YGAlign kLut[] = {
+      YGAlignAuto, YGAlignFlexStart, YGAlignCenter, YGAlignFlexEnd, YGAlignStretch,
+      YGAlignBaseline, YGAlignSpaceBetween, YGAlignSpaceAround, YGAlignSpaceEvenly};
+  return enumFromCode(code, kLut, YGAlignAuto);
 }
 
 inline YGWrap wrapFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGWrapWrap;
-    case 2: return YGWrapWrapReverse;
-    default: return YGWrapNoWrap;
-  }
+  static constexpr YGWrap kLut[] = {YGWrapNoWrap, YGWrapWrap, YGWrapWrapReverse};
+  return enumFromCode(code, kLut, YGWrapNoWrap);
 }
 
 inline YGPositionType positionTypeFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGPositionTypeStatic;
-    case 2: return YGPositionTypeAbsolute;
-    default: return YGPositionTypeRelative;
-  }
+  static constexpr YGPositionType kLut[] = {YGPositionTypeStatic, YGPositionTypeRelative, YGPositionTypeAbsolute};
+  return enumFromCode(code, kLut, YGPositionTypeRelative);
 }
 
 inline YGDisplay displayFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGDisplayNone;
-    case 2: return YGDisplayContents;
-    default: return YGDisplayFlex;
-  }
+  static constexpr YGDisplay kLut[] = {YGDisplayFlex, YGDisplayNone, YGDisplayContents};
+  return enumFromCode(code, kLut, YGDisplayFlex);
 }
 
 inline int32_t wireCodeFromDisplay(YGDisplay d) noexcept {
-  switch (d) {
-    case YGDisplayNone: return 1;
-    case YGDisplayContents: return 2;
-    default: return 0;
-  }
+  return d == YGDisplayNone ? 1 : (d == YGDisplayContents ? 2 : 0);
 }
 
 inline YGOverflow overflowFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGOverflowHidden;
-    case 2: return YGOverflowScroll;
-    default: return YGOverflowVisible;
-  }
+  static constexpr YGOverflow kLut[] = {YGOverflowVisible, YGOverflowHidden, YGOverflowScroll};
+  return enumFromCode(code, kLut, YGOverflowVisible);
 }
 
 inline YGDirection directionFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGDirectionLTR;
-    case 2: return YGDirectionRTL;
-    default: return YGDirectionInherit;
-  }
+  static constexpr YGDirection kLut[] = {YGDirectionInherit, YGDirectionLTR, YGDirectionRTL};
+  return enumFromCode(code, kLut, YGDirectionInherit);
 }
 
 inline MeasureMode measureModeFromYg(YGMeasureMode mode) noexcept {
-  switch (mode) {
-    case YGMeasureModeExactly: return MeasureMode::Exactly;
-    case YGMeasureModeAtMost: return MeasureMode::AtMost;
-    default: return MeasureMode::Undefined;
-  }
+  return mode == YGMeasureModeExactly ? MeasureMode::Exactly
+                                      : (mode == YGMeasureModeAtMost ? MeasureMode::AtMost : MeasureMode::Undefined);
 }
 
 struct Records {

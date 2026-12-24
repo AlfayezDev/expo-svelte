@@ -84,7 +84,6 @@ export interface NodeRecord {
   prevViewFlags: number;
   prevA11yState: number;
   prevA11yMode: number;
-  prevAuxMask: number;
   prevClearMask: number;
   prevCurrentColor: number;
   usesCurrentColorStyle: boolean;
@@ -385,18 +384,7 @@ export function sameShallowExceptKey(
 }
 
 export function sameStyleShallow(a: StyleObject | null, b: StyleObject): boolean {
-  if (a === null) return false;
-  let countA = 0;
-  for (const k in a) {
-    if (!Object.hasOwn(a, k)) continue;
-    countA++;
-    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
-  }
-  let countB = 0;
-  for (const k in b) {
-    if (Object.hasOwn(b, k)) countB++;
-  }
-  return countA === countB;
+  return sameShallowExceptKey(a, b, "");
 }
 
 const HEADING_FONT_SCALE: Readonly<Record<string, number>> = { h1: 2, h2: 1.5, h3: 1.17, h4: 1, h5: 0.83, h6: 0.67 };

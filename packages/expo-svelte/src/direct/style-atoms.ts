@@ -90,43 +90,80 @@ const DIR_CODE: Readonly<Record<string, number>> = { inherit: 0, ltr: 1, rtl: 2 
 const PE_CODE: Readonly<Record<string, number>> = { auto: 0, none: 1, "box-none": 2, "box-only": 3 };
 const BORDER_STYLE_CODE: Readonly<Record<string, number>> = { solid: 0, dashed: 1, dotted: 2 };
 
-// Edge codes matching `edgeFromCode` in `DirectEngineCore.cpp`:
-// 0=L, 1=T, 2=R, 3=B, 4=Start, 5=End, 6=Horiz, 7=Vert, 8=All
-const MARGIN_EDGES: Readonly<Record<string, number>> = {
+type StyleSpecKind = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+interface StyleSpec {
+  readonly kind: StyleSpecKind;
+  readonly propId: StylePropIdValue;
+  readonly edge: number;
+  readonly enumMap?: Readonly<Record<string, number>>;
+}
+
+// Unified single-source style specification table (drives both `encodeStyleProperty` and `emitStyleUnset` with 0 drift).
+const STYLE_SPECS: Record<string, StyleSpec> = Object.create(null);
+
+function regSpec(key: string, kind: StyleSpecKind, propId: StylePropIdValue, edge = -1, enumMap?: Readonly<Record<string, number>>): void {
+  STYLE_SPECS[key] = { kind, propId, edge, enumMap };
+}
+function regEdges(kind: StyleSpecKind, propId: StylePropIdValue, edges: Readonly<Record<string, number>>): void {
+  for (const k in edges) regSpec(k, kind, propId, edges[k]!);
+}
+
+regEdges(1, StylePropId.Margin, {
   marginLeft: 0, marginTop: 1, marginRight: 2, marginBottom: 3,
   marginStart: 4, marginEnd: 5, marginHorizontal: 6, marginVertical: 7, margin: 8,
-};
-const PADDING_EDGES: Readonly<Record<string, number>> = {
+});
+regEdges(1, StylePropId.Padding, {
   paddingLeft: 0, paddingTop: 1, paddingRight: 2, paddingBottom: 3,
   paddingStart: 4, paddingEnd: 5, paddingHorizontal: 6, paddingVertical: 7, padding: 8,
-};
-const POSITION_EDGES: Readonly<Record<string, number>> = {
+});
+regEdges(1, StylePropId.Position, {
   left: 0, top: 1, right: 2, bottom: 3, start: 4, end: 5, insetHorizontal: 6, insetVertical: 7, inset: 8,
-};
-const BORDER_WIDTH_EDGES: Readonly<Record<string, number>> = {
+});
+regEdges(1, StylePropId.Gap, { columnGap: 0, rowGap: 1, gap: 2 });
+regEdges(2, StylePropId.BorderWidth, {
   borderLeftWidth: 0, borderTopWidth: 1, borderRightWidth: 2, borderBottomWidth: 3,
   borderStartWidth: 4, borderEndWidth: 5, borderWidth: 8,
-};
-const BORDER_RADIUS_EDGES: Readonly<Record<string, number>> = {
+});
+regEdges(3, StylePropId.BorderRadiusEdge, {
   borderRadius: 0, borderTopLeftRadius: 1, borderTopRightRadius: 2, borderBottomRightRadius: 3,
   borderBottomLeftRadius: 4, borderTopStartRadius: 5, borderTopEndRadius: 6,
   borderBottomStartRadius: 7, borderBottomEndRadius: 8,
-};
-const BORDER_COLOR_EDGES: Readonly<Record<string, number>> = {
+});
+regEdges(4, StylePropId.BorderColorEdge, {
   borderColor: 0, borderLeftColor: 1, borderTopColor: 2, borderRightColor: 3,
   borderBottomColor: 4, borderStartColor: 5, borderEndColor: 6,
-};
-const GAP_GUTTERS: Readonly<Record<string, number>> = { columnGap: 0, rowGap: 1, gap: 2 };
-
-const LENGTH_PROPS: Readonly<Record<string, StylePropIdValue>> = {
-  width: StylePropId.Width,
-  height: StylePropId.Height,
-  minWidth: StylePropId.MinWidth,
-  minHeight: StylePropId.MinHeight,
-  maxWidth: StylePropId.MaxWidth,
-  maxHeight: StylePropId.MaxHeight,
-  flexBasis: StylePropId.FlexBasis,
-};
+});
+for (const [k, id] of [
+  ["width", StylePropId.Width], ["height", StylePropId.Height],
+  ["minWidth", StylePropId.MinWidth], ["minHeight", StylePropId.MinHeight],
+  ["maxWidth", StylePropId.MaxWidth], ["maxHeight", StylePropId.MaxHeight],
+  ["flexBasis", StylePropId.FlexBasis],
+] as const) regSpec(k, 0, id);
+for (const [k, id, map] of [
+  ["flexDirection", StylePropId.FlexDirection, FLEX_DIR_CODE],
+  ["justifyContent", StylePropId.JustifyContent, JUSTIFY_CODE],
+  ["alignItems", StylePropId.AlignItems, ALIGN_CODE],
+  ["alignSelf", StylePropId.AlignSelf, ALIGN_CODE],
+  ["alignContent", StylePropId.AlignContent, ALIGN_CODE],
+  ["flexWrap", StylePropId.FlexWrap, WRAP_CODE],
+  ["position", StylePropId.PositionType, POS_TYPE_CODE],
+  ["display", StylePropId.Display, DISPLAY_CODE],
+  ["overflow", StylePropId.Overflow, OVERFLOW_CODE],
+  ["direction", StylePropId.Direction, DIR_CODE],
+  ["pointerEvents", StylePropId.PointerEvents, PE_CODE],
+  ["borderStyle", StylePropId.BorderStyle, BORDER_STYLE_CODE],
+] as const) regSpec(k, 5, id, -1, map);
+for (const [k, id] of [
+  ["flex", StylePropId.Flex], ["flexGrow", StylePropId.FlexGrow],
+  ["flexShrink", StylePropId.FlexShrink], ["aspectRatio", StylePropId.AspectRatio],
+] as const) regSpec(k, 6, id);
+for (const [k, id] of [
+  ["backgroundColor", StylePropId.BackgroundColor], ["opacity", StylePropId.Opacity],
+  ["visibility", StylePropId.Opacity], ["transform", StylePropId.Transform],
+  ["transformOrigin", StylePropId.TransformOrigin], ["boxShadow", StylePropId.BoxShadow],
+  ["filter", StylePropId.Filter], ["backgroundImage", StylePropId.LinearGradient],
+  ["zIndex", StylePropId.Elevation], ["elevation", StylePropId.Elevation],
+] as const) regSpec(k, 7, id);
 
 function parseAngleRad(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
@@ -274,7 +311,7 @@ function parsePxNum(raw: unknown): number {
   return 0;
 }
 
-function splitTopLevelCommas(s: string): string[] {
+function splitTopLevel(s: string, bySpaces: boolean): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = 0;
@@ -282,8 +319,8 @@ function splitTopLevelCommas(s: string): string[] {
     const ch = s[i];
     if (ch === "(") depth++;
     else if (ch === ")") depth--;
-    else if (i === s.length || (depth === 0 && ch === ",")) {
-      const part = s.slice(start, i).trim();
+    else if (i === s.length || (depth === 0 && (bySpaces ? (ch === " " || ch === "\t" || ch === "\n") : ch === ","))) {
+      const part = bySpaces ? s.slice(start, i) : s.slice(start, i).trim();
       if (part.length > 0) out.push(part);
       start = i + 1;
     }
@@ -291,21 +328,8 @@ function splitTopLevelCommas(s: string): string[] {
   return out;
 }
 
-function splitTopLevelSpaces(s: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i <= s.length; i++) {
-    const ch = s[i];
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
-    else if (i === s.length || (depth === 0 && (ch === " " || ch === "\t" || ch === "\n"))) {
-      if (i > start) out.push(s.slice(start, i));
-      start = i + 1;
-    }
-  }
-  return out;
-}
+const splitTopLevelCommas = (s: string) => splitTopLevel(s, false);
+const splitTopLevelSpaces = (s: string) => splitTopLevel(s, true);
 
 function resolveColorOrCurrent(raw: unknown, currentColorArgb: number): number {
   if (raw === "currentColor") return currentColorArgb;
@@ -691,181 +715,46 @@ function emitEdgeColor(sink: PropSink, edge: number, val: unknown, currentColorA
   return true;
 }
 
-/** Encodes a single style key/value into `(propId, payload...)` via a single O(1) switch with zero tuple allocations. */
+/** Encodes a single style key/value into `(propId, payload...)` via `STYLE_SPECS` (O(1), 0 allocations). */
 function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyle: StyleObject, currentColorArgb = 0xff000000 | 0): boolean {
-  switch (key) {
-    // Fast skip for text-only style keys (encoded in `setTextFragments`, never box props).
-    case "color":
-    case "fontSize":
-    case "fontWeight":
-    case "fontStyle":
-    case "fontFamily":
-    case "letterSpacing":
-    case "lineHeight":
-    case "textAlign":
-    case "textDecorationLine":
-    case "textTransform":
-    case "includeFontPadding":
+  const spec = STYLE_SPECS[key];
+  if (spec === undefined) return false;
+  switch (spec.kind) {
+    case 0: return emitLengthProp(sink, spec.propId, val);
+    case 1: return emitEdgeLength(sink, spec.propId, spec.edge, val);
+    case 2: return emitEdgeFloat(sink, spec.propId, spec.edge, val);
+    case 3: return emitBorderRadius(sink, spec.edge, val);
+    case 4: return emitEdgeColor(sink, spec.edge, val, currentColorArgb);
+    case 5:
+      if (typeof val === "string" && Object.hasOwn(spec.enumMap!, val)) {
+        sink.emitSet(spec.propId); sink.putInt(spec.enumMap![val]!); return true;
+      }
       return false;
-
-    // Hot paint & layout props first.
+    case 6:
+      if (typeof val === "number" && Number.isFinite(val)) {
+        sink.emitSet(spec.propId); sink.putFloat(val); return true;
+      }
+      return false;
+    case 7:
+      break;
+  }
+  switch (key) {
     case "backgroundColor":
       if (typeof val === "string" || typeof val === "number") {
         sink.emitSet(StylePropId.BackgroundColor); sink.putInt(parseColorArgb(val)); return true;
       }
       return false;
-    case "padding": return emitEdgeLength(sink, StylePropId.Padding, 8, val);
-    case "paddingHorizontal": return emitEdgeLength(sink, StylePropId.Padding, 6, val);
-    case "paddingVertical": return emitEdgeLength(sink, StylePropId.Padding, 7, val);
-    case "paddingLeft": return emitEdgeLength(sink, StylePropId.Padding, 0, val);
-    case "paddingTop": return emitEdgeLength(sink, StylePropId.Padding, 1, val);
-    case "paddingRight": return emitEdgeLength(sink, StylePropId.Padding, 2, val);
-    case "paddingBottom": return emitEdgeLength(sink, StylePropId.Padding, 3, val);
-    case "paddingStart": return emitEdgeLength(sink, StylePropId.Padding, 4, val);
-    case "paddingEnd": return emitEdgeLength(sink, StylePropId.Padding, 5, val);
-
-    case "borderRadius": return emitBorderRadius(sink, 0, val);
-    case "borderTopLeftRadius": return emitBorderRadius(sink, 1, val);
-    case "borderTopRightRadius": return emitBorderRadius(sink, 2, val);
-    case "borderBottomRightRadius": return emitBorderRadius(sink, 3, val);
-    case "borderBottomLeftRadius": return emitBorderRadius(sink, 4, val);
-    case "borderTopStartRadius": return emitBorderRadius(sink, 5, val);
-    case "borderTopEndRadius": return emitBorderRadius(sink, 6, val);
-    case "borderBottomStartRadius": return emitBorderRadius(sink, 7, val);
-    case "borderBottomEndRadius": return emitBorderRadius(sink, 8, val);
-
-    case "width": return emitLengthProp(sink, StylePropId.Width, val);
-    case "height": return emitLengthProp(sink, StylePropId.Height, val);
-    case "minWidth": return emitLengthProp(sink, StylePropId.MinWidth, val);
-    case "minHeight": return emitLengthProp(sink, StylePropId.MinHeight, val);
-    case "maxWidth": return emitLengthProp(sink, StylePropId.MaxWidth, val);
-    case "maxHeight": return emitLengthProp(sink, StylePropId.MaxHeight, val);
-    case "flexBasis": return emitLengthProp(sink, StylePropId.FlexBasis, val);
-
-    case "margin": return emitEdgeLength(sink, StylePropId.Margin, 8, val);
-    case "marginHorizontal": return emitEdgeLength(sink, StylePropId.Margin, 6, val);
-    case "marginVertical": return emitEdgeLength(sink, StylePropId.Margin, 7, val);
-    case "marginLeft": return emitEdgeLength(sink, StylePropId.Margin, 0, val);
-    case "marginTop": return emitEdgeLength(sink, StylePropId.Margin, 1, val);
-    case "marginRight": return emitEdgeLength(sink, StylePropId.Margin, 2, val);
-    case "marginBottom": return emitEdgeLength(sink, StylePropId.Margin, 3, val);
-    case "marginStart": return emitEdgeLength(sink, StylePropId.Margin, 4, val);
-    case "marginEnd": return emitEdgeLength(sink, StylePropId.Margin, 5, val);
-
-    case "gap": return emitEdgeLength(sink, StylePropId.Gap, 2, val);
-    case "rowGap": return emitEdgeLength(sink, StylePropId.Gap, 1, val);
-    case "columnGap": return emitEdgeLength(sink, StylePropId.Gap, 0, val);
-
-    case "left": return emitEdgeLength(sink, StylePropId.Position, 0, val);
-    case "top": return emitEdgeLength(sink, StylePropId.Position, 1, val);
-    case "right": return emitEdgeLength(sink, StylePropId.Position, 2, val);
-    case "bottom": return emitEdgeLength(sink, StylePropId.Position, 3, val);
-    case "start": return emitEdgeLength(sink, StylePropId.Position, 4, val);
-    case "end": return emitEdgeLength(sink, StylePropId.Position, 5, val);
-    case "insetHorizontal": return emitEdgeLength(sink, StylePropId.Position, 6, val);
-    case "insetVertical": return emitEdgeLength(sink, StylePropId.Position, 7, val);
-    case "inset": return emitEdgeLength(sink, StylePropId.Position, 8, val);
-
-    case "borderWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 8, val);
-    case "borderLeftWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 0, val);
-    case "borderTopWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 1, val);
-    case "borderRightWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 2, val);
-    case "borderBottomWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 3, val);
-    case "borderStartWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 4, val);
-    case "borderEndWidth": return emitEdgeFloat(sink, StylePropId.BorderWidth, 5, val);
-
-    case "borderColor": return emitEdgeColor(sink, 0, val, currentColorArgb);
-    case "borderLeftColor": return emitEdgeColor(sink, 1, val, currentColorArgb);
-    case "borderTopColor": return emitEdgeColor(sink, 2, val, currentColorArgb);
-    case "borderRightColor": return emitEdgeColor(sink, 3, val, currentColorArgb);
-    case "borderBottomColor": return emitEdgeColor(sink, 4, val, currentColorArgb);
-    case "borderStartColor": return emitEdgeColor(sink, 5, val, currentColorArgb);
-    case "borderEndColor": return emitEdgeColor(sink, 6, val, currentColorArgb);
-
-    case "flexDirection":
-      if (typeof val === "string" && Object.hasOwn(FLEX_DIR_CODE, val)) {
-        sink.emitSet(StylePropId.FlexDirection); sink.putInt(FLEX_DIR_CODE[val]!); return true;
-      }
-      return false;
-    case "justifyContent":
-      if (typeof val === "string" && Object.hasOwn(JUSTIFY_CODE, val)) {
-        sink.emitSet(StylePropId.JustifyContent); sink.putInt(JUSTIFY_CODE[val]!); return true;
-      }
-      return false;
-    case "alignItems":
-      if (typeof val === "string" && Object.hasOwn(ALIGN_CODE, val)) {
-        sink.emitSet(StylePropId.AlignItems); sink.putInt(ALIGN_CODE[val]!); return true;
-      }
-      return false;
-    case "alignSelf":
-      if (typeof val === "string" && Object.hasOwn(ALIGN_CODE, val)) {
-        sink.emitSet(StylePropId.AlignSelf); sink.putInt(ALIGN_CODE[val]!); return true;
-      }
-      return false;
-    case "alignContent":
-      if (typeof val === "string" && Object.hasOwn(ALIGN_CODE, val)) {
-        sink.emitSet(StylePropId.AlignContent); sink.putInt(ALIGN_CODE[val]!); return true;
-      }
-      return false;
-    case "flexWrap":
-      if (typeof val === "string" && Object.hasOwn(WRAP_CODE, val)) {
-        sink.emitSet(StylePropId.FlexWrap); sink.putInt(WRAP_CODE[val]!); return true;
-      }
-      return false;
-    case "position":
-      if (typeof val === "string" && Object.hasOwn(POS_TYPE_CODE, val)) {
-        sink.emitSet(StylePropId.PositionType); sink.putInt(POS_TYPE_CODE[val]!); return true;
-      }
-      return false;
-    case "display":
-      if (typeof val === "string" && Object.hasOwn(DISPLAY_CODE, val)) {
-        sink.emitSet(StylePropId.Display); sink.putInt(DISPLAY_CODE[val]!); return true;
-      }
-      return false;
-    case "overflow":
-      if (typeof val === "string" && Object.hasOwn(OVERFLOW_CODE, val)) {
-        sink.emitSet(StylePropId.Overflow); sink.putInt(OVERFLOW_CODE[val]!); return true;
-      }
-      return false;
-    case "direction":
-      if (typeof val === "string" && Object.hasOwn(DIR_CODE, val)) {
-        sink.emitSet(StylePropId.Direction); sink.putInt(DIR_CODE[val]!); return true;
-      }
-      return false;
-    case "flex":
-      if (typeof val === "number" && Number.isFinite(val)) {
-        sink.emitSet(StylePropId.Flex); sink.putFloat(val); return true;
-      }
-      return false;
-    case "flexGrow":
-      if (typeof val === "number" && Number.isFinite(val)) {
-        sink.emitSet(StylePropId.FlexGrow); sink.putFloat(val); return true;
-      }
-      return false;
-    case "flexShrink":
-      if (typeof val === "number" && Number.isFinite(val)) {
-        sink.emitSet(StylePropId.FlexShrink); sink.putFloat(val); return true;
-      }
-      return false;
-    case "aspectRatio":
-      if (typeof val === "number" && Number.isFinite(val)) {
-        sink.emitSet(StylePropId.AspectRatio); sink.putFloat(val); return true;
-      }
-      return false;
     case "opacity":
       if (typeof val === "number" && Number.isFinite(val)) {
-        // Respect CSS `visibility: hidden` by clamping effective opacity to 0.
-        const eff = fullStyle.visibility === "hidden" ? 0 : val;
-        sink.emitSet(StylePropId.Opacity); sink.putFloat(eff); return true;
+        sink.emitSet(StylePropId.Opacity); sink.putFloat(fullStyle.visibility === "hidden" ? 0 : val); return true;
       }
       return false;
     case "visibility":
-      if (val === "hidden") {
-        sink.emitSet(StylePropId.Opacity); sink.putFloat(0); return true;
-      }
+      if (val === "hidden") { sink.emitSet(StylePropId.Opacity); sink.putFloat(0); return true; }
       if (val === "visible") {
-        const op = typeof fullStyle.opacity === "number" ? fullStyle.opacity : 1;
-        sink.emitSet(StylePropId.Opacity); sink.putFloat(op); return true;
+        sink.emitSet(StylePropId.Opacity);
+        sink.putFloat(typeof fullStyle.opacity === "number" ? fullStyle.opacity : 1);
+        return true;
       }
       return false;
     case "transform": {
@@ -886,12 +775,8 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
       sink.putInt(layers.length);
       for (let i = 0; i < layers.length; i++) {
         const s = layers[i]!;
-        sink.putFloat(s.offsetX);
-        sink.putFloat(s.offsetY);
-        sink.putFloat(s.blurRadius);
-        sink.putFloat(s.spreadDistance);
-        sink.putInt(s.color);
-        sink.putInt(s.inset ? 1 : 0);
+        sink.putFloat(s.offsetX); sink.putFloat(s.offsetY); sink.putFloat(s.blurRadius);
+        sink.putFloat(s.spreadDistance); sink.putInt(s.color); sink.putInt(s.inset ? 1 : 0);
       }
       return true;
     }
@@ -901,52 +786,29 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
       sink.putInt(items.length);
       for (let i = 0; i < items.length; i++) {
         const f = items[i]!;
-        sink.putInt(f.op);
-        sink.putFloat(f.a);
-        sink.putFloat(f.b);
-        sink.putFloat(f.c);
-        sink.putInt(f.color);
+        sink.putInt(f.op); sink.putFloat(f.a); sink.putFloat(f.b); sink.putFloat(f.c); sink.putInt(f.color);
       }
       return true;
     }
     case "backgroundImage": {
       const grad = parseLinearGradient(val, currentColorArgb);
       sink.emitSet(StylePropId.LinearGradient);
-      if (!grad) {
-        sink.putInt(0);
-        return true;
-      }
+      if (!grad) { sink.putInt(0); return true; }
       sink.putInt(grad.stops.length);
-      sink.putFloat(grad.x0);
-      sink.putFloat(grad.y0);
-      sink.putFloat(grad.x1);
-      sink.putFloat(grad.y1);
+      sink.putFloat(grad.x0); sink.putFloat(grad.y0); sink.putFloat(grad.x1); sink.putFloat(grad.y1);
       for (let i = 0; i < grad.stops.length; i++) {
         const s = grad.stops[i]!;
-        sink.putInt(s.color);
-        sink.putFloat(s.position);
+        sink.putInt(s.color); sink.putFloat(s.position);
       }
       return true;
     }
-    case "pointerEvents":
-      if (typeof val === "string" && Object.hasOwn(PE_CODE, val)) {
-        sink.emitSet(StylePropId.PointerEvents); sink.putInt(PE_CODE[val]!); return true;
-      }
-      return false;
     case "zIndex":
     case "elevation": {
       const z = typeof fullStyle.zIndex === "number" && Number.isFinite(fullStyle.zIndex) ? fullStyle.zIndex : 0;
       const el = typeof fullStyle.elevation === "number" && Number.isFinite(fullStyle.elevation) ? fullStyle.elevation : 0;
-      sink.emitSet(StylePropId.Elevation);
-      sink.putFloat(z);
-      sink.putFloat(el);
+      sink.emitSet(StylePropId.Elevation); sink.putFloat(z); sink.putFloat(el);
       return true;
     }
-    case "borderStyle":
-      if (typeof val === "string" && Object.hasOwn(BORDER_STYLE_CODE, val)) {
-        sink.emitSet(StylePropId.BorderStyle); sink.putInt(BORDER_STYLE_CODE[val]!); return true;
-      }
-      return false;
     default:
       return false;
   }
@@ -954,44 +816,10 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
 
 /** Emits an explicit `CMD_UNSET_PROP` when a previously-set style property disappears (`undefined` or `null`). */
 function emitStyleUnset(w: CommandWriter, tag: number, key: string): void {
-  if (Object.hasOwn(LENGTH_PROPS, key)) { w.unsetProp(tag, LENGTH_PROPS[key]!); return; }
-  if (Object.hasOwn(MARGIN_EDGES, key)) { w.unsetProp(tag, StylePropId.Margin, MARGIN_EDGES[key]!); return; }
-  if (Object.hasOwn(PADDING_EDGES, key)) { w.unsetProp(tag, StylePropId.Padding, PADDING_EDGES[key]!); return; }
-  if (Object.hasOwn(POSITION_EDGES, key)) { w.unsetProp(tag, StylePropId.Position, POSITION_EDGES[key]!); return; }
-  if (Object.hasOwn(BORDER_WIDTH_EDGES, key)) { w.unsetProp(tag, StylePropId.BorderWidth, BORDER_WIDTH_EDGES[key]!); return; }
-  if (Object.hasOwn(BORDER_RADIUS_EDGES, key)) { w.unsetProp(tag, StylePropId.BorderRadiusEdge, BORDER_RADIUS_EDGES[key]!); return; }
-  if (Object.hasOwn(BORDER_COLOR_EDGES, key)) { w.unsetProp(tag, StylePropId.BorderColorEdge, BORDER_COLOR_EDGES[key]!); return; }
-  if (Object.hasOwn(GAP_GUTTERS, key)) { w.unsetProp(tag, StylePropId.Gap, GAP_GUTTERS[key]!); return; }
-
-  switch (key) {
-    case "flex": w.unsetProp(tag, StylePropId.Flex); break;
-    case "flexGrow": w.unsetProp(tag, StylePropId.FlexGrow); break;
-    case "flexShrink": w.unsetProp(tag, StylePropId.FlexShrink); break;
-    case "aspectRatio": w.unsetProp(tag, StylePropId.AspectRatio); break;
-    case "display": w.unsetProp(tag, StylePropId.Display); break;
-    case "flexDirection": w.unsetProp(tag, StylePropId.FlexDirection); break;
-    case "justifyContent": w.unsetProp(tag, StylePropId.JustifyContent); break;
-    case "alignItems": w.unsetProp(tag, StylePropId.AlignItems); break;
-    case "alignSelf": w.unsetProp(tag, StylePropId.AlignSelf); break;
-    case "alignContent": w.unsetProp(tag, StylePropId.AlignContent); break;
-    case "flexWrap": w.unsetProp(tag, StylePropId.FlexWrap); break;
-    case "position": w.unsetProp(tag, StylePropId.PositionType); break;
-    case "overflow": w.unsetProp(tag, StylePropId.Overflow); break;
-    case "direction": w.unsetProp(tag, StylePropId.Direction); break;
-    case "backgroundColor": w.unsetProp(tag, StylePropId.BackgroundColor); break;
-    case "opacity":
-    case "visibility": w.unsetProp(tag, StylePropId.Opacity); break;
-    case "transform": w.unsetProp(tag, StylePropId.Transform); break;
-    case "transformOrigin": w.unsetProp(tag, StylePropId.TransformOrigin); break;
-    case "pointerEvents": w.unsetProp(tag, StylePropId.PointerEvents); break;
-    case "zIndex":
-    case "elevation": w.unsetProp(tag, StylePropId.Elevation); break;
-    case "borderStyle": w.unsetProp(tag, StylePropId.BorderStyle); break;
-    case "boxShadow": w.unsetProp(tag, StylePropId.BoxShadow); break;
-    case "filter": w.unsetProp(tag, StylePropId.Filter); break;
-    case "backgroundImage": w.unsetProp(tag, StylePropId.LinearGradient); break;
-    default: break;
-  }
+  const spec = STYLE_SPECS[key];
+  if (spec === undefined) return;
+  if (spec.edge >= 0) w.unsetProp(tag, spec.propId, spec.edge);
+  else w.unsetProp(tag, spec.propId);
 }
 
 /**
@@ -1139,23 +967,19 @@ export function encodeStyleDiff(
       if (!isDefinedStyleVal(prevStyle[key])) continue;
       const hasNext = Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key]);
       if (!hasNext && !atomKeys?.has(key)) {
-        const hasNextOpacity = (Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || Boolean(atomKeys?.has("opacity"));
-        const hasNextVisibility = (Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || Boolean(atomKeys?.has("visibility"));
-        const hasNextZIndex = (Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || Boolean(atomKeys?.has("zIndex"));
-        const hasNextElevation = (Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || Boolean(atomKeys?.has("elevation"));
-        if (key === "visibility" && hasNextOpacity) {
+        if (key === "visibility" && ((Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || Boolean(atomKeys?.has("opacity")))) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "opacity" && hasNextVisibility) {
+        if (key === "opacity" && ((Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || Boolean(atomKeys?.has("visibility")))) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "zIndex" && hasNextElevation) {
+        if (key === "zIndex" && ((Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || Boolean(atomKeys?.has("elevation")))) {
           forceEmitElevation = true;
           continue;
         }
-        if (key === "elevation" && hasNextZIndex) {
+        if (key === "elevation" && ((Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || Boolean(atomKeys?.has("zIndex")))) {
           forceEmitElevation = true;
           continue;
         }

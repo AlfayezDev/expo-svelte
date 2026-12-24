@@ -68,15 +68,21 @@ public enum DirectStyleApplier {
     view.layer.allowsGroupOpacity = false
     view.layer.removeAllAnimations()
     clearShadow(on: view.layer)
+    clearAccessibility(on: view, resetVisibility: true)
+  }
+
+  public static func clearAccessibility(on view: UIView, resetVisibility: Bool = false) {
     view.isAccessibilityElement = false
-    view.accessibilityElementsHidden = false
-    view.accessibilityViewIsModal = false
     view.accessibilityLabel = nil
     view.accessibilityHint = nil
     view.accessibilityValue = nil
     view.accessibilityIdentifier = nil
     view.accessibilityTraits = .none
     view.accessibilityCustomActions = nil
+    if resetVisibility {
+      view.accessibilityElementsHidden = false
+      view.accessibilityViewIsModal = false
+    }
   }
 
   public static func applyLayout(
@@ -135,7 +141,7 @@ public enum DirectStyleApplier {
 
     // Re-clamp non-DirectView cornerRadius when bounds resize (e.g. 0x0 -> pill bounds).
     if sizeChanged && !(view is DirectView) {
-      let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+      let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.hasMotion(DirectMotionBit.radius)
         ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
         : st.radii
       let rawMaxR = max(max(radii.0, radii.1), max(radii.2, radii.3))
@@ -146,7 +152,7 @@ public enum DirectStyleApplier {
 
     // Recompute pivot transform if a non-default `transformOrigin` depends on box size.
     if st.hasNonIdentityTransform &&
-      (st.originXUnit != 0 || st.originYUnit != 0 || st.motionHasOriginX || st.motionHasOriginY) {
+      (st.originXUnit != 0 || st.originYUnit != 0 || st.hasMotion(DirectMotionBit.originX) || st.hasMotion(DirectMotionBit.originY)) {
       applyEffectiveTransform(to: view)
     }
     view.directDidUpdateLayout()
@@ -220,7 +226,7 @@ public enum DirectStyleApplier {
     }
 
     // zPosition stacking
-    let effZ = st.motionHasZIndex ? st.motionZIndex : st.zIndex
+    let effZ = st.hasMotion(DirectMotionBit.zIndex) ? st.motionZIndex : st.zIndex
     if view.layer.zPosition != effZ {
       view.layer.zPosition = effZ
     }
@@ -251,11 +257,11 @@ public enum DirectStyleApplier {
       }
       return
     }
-    let tx = (st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx
-    let ty = (st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty
-    let sx = (st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx
-    let sy = (st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy
-    let rotDeg = (st.motionMask & (1 << 7)) != 0 ? st.motionRotDeg : st.rotDeg
+    let tx = st.hasMotion(DirectMotionBit.tx) ? st.motionTx : st.tx
+    let ty = st.hasMotion(DirectMotionBit.ty) ? st.motionTy : st.ty
+    let sx = st.hasMotion(DirectMotionBit.sx) ? st.motionSx : st.sx
+    let sy = st.hasMotion(DirectMotionBit.sy) ? st.motionSy : st.sy
+    let rotDeg = st.hasMotion(DirectMotionBit.rotDeg) ? st.motionRotDeg : st.rotDeg
 
     let isIdentity = (tx == 0 && ty == 0 && sx == 1 && sy == 1 && rotDeg == 0)
     st.hasNonIdentityTransform = !isIdentity
@@ -267,28 +273,12 @@ public enum DirectStyleApplier {
       return
     }
 
-    let w = st.effectiveWidth
-    let h = st.effectiveHeight
-    let ox: CGFloat
-    if st.motionHasOriginX {
-      ox = st.motionOriginX - w * 0.5
-    } else {
-      switch st.originXUnit {
-      case 1: ox = st.originX - w * 0.5
-      case 2: ox = (st.originX * 0.01 - 0.5) * w
-      default: ox = 0
-      }
-    }
-    let oy: CGFloat
-    if st.motionHasOriginY {
-      oy = st.motionOriginY - h * 0.5
-    } else {
-      switch st.originYUnit {
-      case 1: oy = st.originY - h * 0.5
-      case 2: oy = (st.originY * 0.01 - 0.5) * h
-      default: oy = 0
-      }
-    }
+    let ox = resolvePivotAxis(
+      hasMotion: st.hasMotion(DirectMotionBit.originX), motionVal: st.motionOriginX,
+      unit: st.originXUnit, val: st.originX, size: st.effectiveWidth)
+    let oy = resolvePivotAxis(
+      hasMotion: st.hasMotion(DirectMotionBit.originY), motionVal: st.motionOriginY,
+      unit: st.originYUnit, val: st.originY, size: st.effectiveHeight)
 
     let rad = rotDeg * (.pi / 180.0)
     var t = CGAffineTransform.identity
@@ -310,12 +300,28 @@ public enum DirectStyleApplier {
     view.transform = t
   }
 
+  @inline(__always)
+  private static func resolvePivotAxis(
+    hasMotion: Bool,
+    motionVal: CGFloat,
+    unit: Int32,
+    val: CGFloat,
+    size: CGFloat
+  ) -> CGFloat {
+    if hasMotion { return motionVal - size * 0.5 }
+    switch unit {
+    case 1: return val - size * 0.5
+    case 2: return (val * 0.01 - 0.5) * size
+    default: return 0
+    }
+  }
+
   /// Applies background, corner radius, borders, shadow, clipping, and gradient onto `view`.
   public static func applyBoxVisuals(to view: DirectNodeView) {
     let st = view.directState
-    let effBg = st.motionHasBg ? st.motionBgArgb : st.bgArgb
-    let effBorderColor = st.motionHasBorderColor ? st.motionBorderColorArgb : st.borderColorArgb
-    let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+    let effBg = st.hasMotion(DirectMotionBit.bg) ? st.motionBgArgb : st.bgArgb
+    let effBorderColor = st.hasMotion(DirectMotionBit.borderColor) ? st.motionBorderColorArgb : st.borderColorArgb
+    let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.hasMotion(DirectMotionBit.radius)
       ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
       : st.radii
 
@@ -324,7 +330,7 @@ public enum DirectStyleApplier {
     let hasShadow = (st.shadows?.isEmpty == false) || st.elevation > 0.1
     let wantsClip = (st.overflow == 1) // overflow: hidden
 
-    let effHasSides = st.hasSides && !st.motionHasBorderColor
+    let effHasSides = st.hasSides && !st.hasMotion(DirectMotionBit.borderColor)
     if let directView = view as? DirectView {
       directView.applyBoxDecorations(
         bgArgb: effBg,
@@ -437,12 +443,7 @@ public enum DirectStyleApplier {
           layer.shadowOpacity = alpha
           layer.shadowOffset = CGSize(width: ox, height: oy)
           layer.shadowRadius = max(0, blur * 0.5)
-          if bounds.width > 0 && bounds.height > 0 {
-            let shadowRect = bounds.insetBy(dx: -spread, dy: -spread)
-            layer.shadowPath = roundedPath(in: shadowRect, radii: radii).cgPath
-          } else {
-            layer.shadowPath = nil
-          }
+          setShadowPath(on: layer, rect: bounds, spread: spread, radii: radii)
           found = true
           break
         }
@@ -456,14 +457,24 @@ public enum DirectStyleApplier {
       layer.shadowOpacity = Float(min(0.28, 0.08 + elevation * 0.02))
       layer.shadowOffset = CGSize(width: 0, height: elevation * 0.5)
       layer.shadowRadius = elevation
-      if bounds.width > 0 && bounds.height > 0 {
-        layer.shadowPath = roundedPath(in: bounds, radii: radii).cgPath
-      } else {
-        layer.shadowPath = nil
-      }
+      setShadowPath(on: layer, rect: bounds, spread: 0, radii: radii)
       return
     }
     clearShadow(on: layer)
+  }
+
+  private static func setShadowPath(
+    on layer: CALayer,
+    rect: CGRect,
+    spread: CGFloat,
+    radii: (CGFloat, CGFloat, CGFloat, CGFloat)
+  ) {
+    if rect.width > 0 && rect.height > 0 {
+      let target = spread == 0 ? rect : rect.insetBy(dx: -spread, dy: -spread)
+      layer.shadowPath = roundedPath(in: target, radii: radii).cgPath
+    } else {
+      layer.shadowPath = nil
+    }
   }
 
   public static func clearShadow(on layer: CALayer) {
@@ -595,13 +606,7 @@ public enum DirectA11yApplier {
     if targetIsInputWrapper, let inputView = view as? DirectInputView {
       // Expose the inner native `SvelteEngineTextField` / `SvelteEngineTextView` directly to VoiceOver
       // instead of swallowing it behind the outer `DirectInputView` wrapper.
-      view.isAccessibilityElement = false
-      view.accessibilityIdentifier = nil
-      view.accessibilityLabel = nil
-      view.accessibilityHint = nil
-      view.accessibilityTraits = []
-      view.accessibilityValue = nil
-      view.accessibilityCustomActions = nil
+      DirectStyleApplier.clearAccessibility(on: view)
       inputView.syncControlAccessibility(
         isElement: p.accessible != 2,
         identifier: p.testID,

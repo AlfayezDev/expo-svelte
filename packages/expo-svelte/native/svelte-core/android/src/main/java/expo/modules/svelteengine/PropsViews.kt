@@ -150,66 +150,110 @@ class ViewProps {
   var hardwareAccelerated = false
   var visible = false
 
-  /** A record of this group was decoded since the last reset (PropSet.reset clears the group only then). */
-  var touched = false
+  /** Per-kind dirty bitmask so `PropSet.reset()` clears only the view group(s) decoded (e.g. 4 fields for ListItem instead of all 134). */
+  var touchedMask = 0
+  val touched: Boolean get() = touchedMask != 0
 
   fun reset() {
-    touched = false
-    fontSize = 14f; hasColor = false; color = 0; weight = 0; italic = false; family = null
-    letterSpacing = 0f; lineHeight = 0f; textAlign = 0; allowFontScaling = false; maxFontScale = Float.NaN
-    propText = null; propCount = 0; placeholder = null; hasPlaceholderColor = false; placeholderColor = 0
-    secure = false; multiline = false; editable = true; maxLength = -1; includeFontPadding = true
-    keyboard = 0; capitalize = 3; autoCorrect = InputRules.AUTO_CORRECT_KEEP; returnKey = 0; submitBehavior = 0
-    hasSelectionColor = false; selectionColor = 0; hasCursorColor = false; cursorColor = 0
-    autoFocus = false; selectTextOnFocus = false; caretHidden = false
-    stateText = null; stateCount = 0
-    selection = InputRules.SELECTION_KEEP; selectionStart = -1; selectionEnd = -1
-    autoComplete = null; importantForAutofill = 0; showSoftInputOnFocus = InputRules.AUTO_CORRECT_KEEP
-    onContentSizeChange = InputRules.AUTO_CORRECT_KEEP; onScroll = InputRules.AUTO_CORRECT_KEEP
-    textAlignVertical = 0; writingDirection = 0
-    switchValue = false; enabled = true; hasThumb = false; thumb = 0
-    hasTrackFalse = false; trackFalse = 0; hasTrackTrue = false; trackTrue = 0; hasTrackTint = false; trackTint = 0
-    spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0f
-    imageUri = null; imageWidth = 0f; imageHeight = 0f; imageScale = 1f; resizeMode = 0
-    hasTint = false; tint = 0; headers = null
-    imageCacheKey = null; imageRecyclingKey = null; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
-    listTotalCount = 0; listEstimatedItemPx = 96f
-    listFlags = ListAnchorCoreJni.FLAG_SHOWS_INDICATOR or ListAnchorCoreJni.FLAG_SCROLL_ENABLED
-    listPadStartPx = 0f; listPadEndPx = 0f; listOverscan = 6; listInitialIndex = -1
-    hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = null
-    swipeMode = SwipeRowCoreJni.MODE_TRAY; swipeEnabled = true
-    swipeLeftWidthPx = 0f; swipeRightWidthPx = 0f; swipeArmPx = 0f; swipeHysteresisPx = 12f
-    swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
-    swipeReduceMotion = false; swipeResetKey = null; swipeRole = 0
-    blurIntensity = 50f; blurTint = null
-    pluginSeen = false; pluginType = null; pluginInts = EMPTY_INTS; pluginFloats = EMPTY_FLOATS; pluginStrings = EMPTY_STRINGS
-    canvasSeen = false; canvasOps = EMPTY_INTS; canvasFloats = EMPTY_FLOATS
-    animationType = 0; transparent = false; statusBarTranslucent = false
-    navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
+    val m = touchedMask
+    touchedMask = 0
+    if (m and BIT_INPUT != 0) {
+      fontSize = 14f; hasColor = false; color = 0; weight = 0; italic = false; family = null
+      letterSpacing = 0f; lineHeight = 0f; textAlign = 0; allowFontScaling = false; maxFontScale = Float.NaN
+      propText = null; propCount = 0; placeholder = null; hasPlaceholderColor = false; placeholderColor = 0
+      secure = false; multiline = false; editable = true; maxLength = -1; includeFontPadding = true
+      keyboard = 0; capitalize = 3; autoCorrect = InputRules.AUTO_CORRECT_KEEP; returnKey = 0; submitBehavior = 0
+      hasSelectionColor = false; selectionColor = 0; hasCursorColor = false; cursorColor = 0
+      autoFocus = false; selectTextOnFocus = false; caretHidden = false
+      stateText = null; stateCount = 0
+      selection = InputRules.SELECTION_KEEP; selectionStart = -1; selectionEnd = -1
+      autoComplete = null; importantForAutofill = 0; showSoftInputOnFocus = InputRules.AUTO_CORRECT_KEEP
+      onContentSizeChange = InputRules.AUTO_CORRECT_KEEP; onScroll = InputRules.AUTO_CORRECT_KEEP
+      textAlignVertical = 0; writingDirection = 0
+    }
+    if (m and BIT_SWITCH != 0) {
+      switchValue = false; enabled = true; hasThumb = false; thumb = 0
+      hasTrackFalse = false; trackFalse = 0; hasTrackTrue = false; trackTrue = 0; hasTrackTint = false; trackTint = 0
+    }
+    if (m and BIT_SPINNER != 0) {
+      spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0f
+    }
+    if (m and BIT_IMAGE != 0) {
+      imageUri = null; imageWidth = 0f; imageHeight = 0f; imageScale = 1f; resizeMode = 0
+      hasTint = false; tint = 0; headers = null
+      imageCacheKey = null; imageRecyclingKey = null; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
+    }
+    if (m and BIT_LIST != 0) {
+      listTotalCount = 0; listEstimatedItemPx = 96f
+      listFlags = ListAnchorCoreJni.FLAG_SHOWS_INDICATOR or ListAnchorCoreJni.FLAG_SCROLL_ENABLED
+      listPadStartPx = 0f; listPadEndPx = 0f; listOverscan = 6; listInitialIndex = -1
+    }
+    if (m and BIT_LIST_ITEM != 0) {
+      hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = null
+    }
+    if (m and BIT_SWIPE != 0) {
+      swipeMode = SwipeRowCoreJni.MODE_TRAY; swipeEnabled = true
+      swipeLeftWidthPx = 0f; swipeRightWidthPx = 0f; swipeArmPx = 0f; swipeHysteresisPx = 12f
+      swipePullDir = -1; swipeLinearEndPx = 56f; swipeMaxPullPx = 76f; swipePullArmPx = 50f; swipePullDisarmPx = 42f
+      swipeReduceMotion = false; swipeResetKey = null
+    }
+    if (m and BIT_SWIPE_ROLE != 0) swipeRole = 0
+    if (m and BIT_BLUR != 0) { blurIntensity = 50f; blurTint = null }
+    if (m and BIT_PLUGIN != 0) {
+      pluginSeen = false; pluginType = null; pluginInts = EMPTY_INTS; pluginFloats = EMPTY_FLOATS; pluginStrings = EMPTY_STRINGS
+    }
+    if (m and BIT_CANVAS != 0) { canvasSeen = false; canvasOps = EMPTY_INTS; canvasFloats = EMPTY_FLOATS }
+    if (m and BIT_MODAL != 0) {
+      animationType = 0; transparent = false; statusBarTranslucent = false
+      navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
+    }
+  }
+
+  internal companion object {
+    const val BIT_INPUT = 1 shl 0
+    const val BIT_SWITCH = 1 shl 1
+    const val BIT_SPINNER = 1 shl 2
+    const val BIT_IMAGE = 1 shl 3
+    const val BIT_LIST = 1 shl 4
+    const val BIT_LIST_ITEM = 1 shl 5
+    const val BIT_SWIPE = 1 shl 6
+    const val BIT_SWIPE_ROLE = 1 shl 7
+    const val BIT_BLUR = 1 shl 8
+    const val BIT_PLUGIN = 1 shl 9
+    const val BIT_CANVAS = 1 shl 10
+    const val BIT_MODAL = 1 shl 11
   }
 }
 
 object PropsViews {
-  private fun f(ops: IntArray, i: Int) = Float.fromBits(ops[i])
-
   /** Decodes the record [id] (40..109) whose values start at [at]; returns the index after it. */
   fun decode(id: Int, ops: IntArray, at: Int, strings: Array<String>, v: ViewProps): Int {
     var i = at
-    v.touched = true
+    v.touchedMask = v.touchedMask or when (id) {
+      in 40..52 -> ViewProps.BIT_INPUT
+      in 60..65 -> ViewProps.BIT_SWITCH
+      in 70..73 -> ViewProps.BIT_SPINNER
+      in 80..84 -> ViewProps.BIT_IMAGE
+      87 -> ViewProps.BIT_LIST
+      88 -> ViewProps.BIT_LIST_ITEM
+      89 -> ViewProps.BIT_SWIPE
+      90 -> ViewProps.BIT_SWIPE_ROLE
+      91 -> ViewProps.BIT_BLUR
+      92 -> ViewProps.BIT_PLUGIN
+      93 -> ViewProps.BIT_CANVAS
+      100 -> ViewProps.BIT_MODAL
+      else -> throw IllegalStateException("SvelteEngine: unknown view prop id $id at ${at - 1}")
+    }
     when (id) {
       40 -> {
-        v.fontSize = f(ops, i); v.hasColor = ops[i + 1] == 1; v.color = ops[i + 2]
-        v.weight = ops[i + 3]; v.italic = ops[i + 4] == 1
-        v.family = if (ops[i + 5] >= 0) strings[ops[i + 5]] else null
-        v.letterSpacing = f(ops, i + 6); v.lineHeight = f(ops, i + 7); v.textAlign = ops[i + 8]
-        v.allowFontScaling = ops[i + 9] == 1; v.maxFontScale = f(ops, i + 10)
+        v.fontSize = wireFloat(ops, i); v.hasColor = ops[i + 1] == 1; v.color = ops[i + 2]
+        v.weight = ops[i + 3]; v.italic = ops[i + 4] == 1; v.family = wireOptStr(ops, i + 5, strings)
+        v.letterSpacing = wireFloat(ops, i + 6); v.lineHeight = wireFloat(ops, i + 7); v.textAlign = ops[i + 8]
+        v.allowFontScaling = ops[i + 9] == 1; v.maxFontScale = wireFloat(ops, i + 10)
         i += 11
       }
       41 -> { v.propText = strings[ops[i]]; v.propCount = ops[i + 1]; i += 2 }
-      42 -> {
-        v.placeholder = if (ops[i] >= 0) strings[ops[i]] else null
-        v.hasPlaceholderColor = ops[i + 1] == 1; v.placeholderColor = ops[i + 2]; i += 3
-      }
+      42 -> { v.placeholder = wireOptStr(ops, i, strings); v.hasPlaceholderColor = ops[i + 1] == 1; v.placeholderColor = ops[i + 2]; i += 3 }
       43 -> {
         v.secure = ops[i] == 1; v.multiline = ops[i + 1] == 1; v.editable = ops[i + 2] == 1
         v.maxLength = ops[i + 3]; v.includeFontPadding = ops[i + 4] == 1; i += 5
@@ -223,10 +267,7 @@ object PropsViews {
       47 -> { v.autoFocus = ops[i] == 1; v.selectTextOnFocus = ops[i + 1] == 1; v.caretHidden = ops[i + 2] == 1; i += 3 }
       48 -> { v.stateText = strings[ops[i]]; v.stateCount = ops[i + 1]; i += 2 }
       49 -> { v.selection = ops[i]; v.selectionStart = ops[i + 1]; v.selectionEnd = ops[i + 2]; i += 3 }
-      50 -> {
-        v.autoComplete = if (ops[i] >= 0) strings[ops[i]] else null
-        v.importantForAutofill = ops[i + 1]; v.showSoftInputOnFocus = ops[i + 2]; i += 3
-      }
+      50 -> { v.autoComplete = wireOptStr(ops, i, strings); v.importantForAutofill = ops[i + 1]; v.showSoftInputOnFocus = ops[i + 2]; i += 3 }
       51 -> { v.onContentSizeChange = ops[i]; v.onScroll = ops[i + 1]; i += 2 }
       52 -> { v.textAlignVertical = ops[i]; v.writingDirection = ops[i + 1]; i += 2 }
       60 -> v.switchValue = ops[i++] == 1
@@ -238,96 +279,51 @@ object PropsViews {
       70 -> v.spinnerStyle = ops[i++]
       71 -> v.animating = ops[i++] == 1
       72 -> { v.hasSpinnerColor = ops[i] == 1; v.spinnerColor = ops[i + 1]; i += 2 }
-      73 -> { v.indeterminate = ops[i] == 1; v.progress = f(ops, i + 1); i += 2 }
+      73 -> { v.indeterminate = ops[i] == 1; v.progress = wireFloat(ops, i + 1); i += 2 }
       80 -> {
-        v.imageUri = if (ops[i] >= 0) strings[ops[i]] else null
-        v.imageWidth = f(ops, i + 1); v.imageHeight = f(ops, i + 2); v.imageScale = f(ops, i + 3); i += 4
+        v.imageUri = wireOptStr(ops, i, strings)
+        v.imageWidth = wireFloat(ops, i + 1); v.imageHeight = wireFloat(ops, i + 2); v.imageScale = wireFloat(ops, i + 3); i += 4
       }
       81 -> v.resizeMode = ops[i++]
       82 -> { v.hasTint = ops[i] == 1; v.tint = ops[i + 1]; i += 2 }
-      83 -> {
-        val n = ops[i++]
-        v.headers = Array(n * 2) { k -> strings[ops[i + k]] }
-        i += n * 2
-      }
+      83 -> { val n = ops[i++]; v.headers = Array(n * 2) { k -> strings[ops[i + k]] }; i += n * 2 }
       84 -> {
-        v.imageCacheKey = if (ops[i] >= 0) strings[ops[i]] else null
-        v.imageRecyclingKey = if (ops[i + 1] >= 0) strings[ops[i + 1]] else null
-        v.imageCachePolicy = ops[i + 2]
-        v.imageDecodeFormat = ops[i + 3]
-        v.imageTransitionMs = ops[i + 4]
-        i += 5
+        v.imageCacheKey = wireOptStr(ops, i, strings); v.imageRecyclingKey = wireOptStr(ops, i + 1, strings)
+        v.imageCachePolicy = ops[i + 2]; v.imageDecodeFormat = ops[i + 3]; v.imageTransitionMs = ops[i + 4]; i += 5
       }
       87 -> {
-        v.listTotalCount = ops[i]
-        v.listEstimatedItemPx = f(ops, i + 1)
-        v.listFlags = ops[i + 2]
-        v.listPadStartPx = f(ops, i + 3)
-        v.listPadEndPx = f(ops, i + 4)
-        v.listOverscan = ops[i + 5]
-        v.listInitialIndex = ops[i + 6]
-        i += 7
+        v.listTotalCount = ops[i]; v.listEstimatedItemPx = wireFloat(ops, i + 1); v.listFlags = ops[i + 2]
+        v.listPadStartPx = wireFloat(ops, i + 3); v.listPadEndPx = wireFloat(ops, i + 4)
+        v.listOverscan = ops[i + 5]; v.listInitialIndex = ops[i + 6]; i += 7
       }
-      88 -> {
-        v.hasListItem = true
-        v.listRole = ops[i]
-        v.listItemIndex = ops[i + 1]
-        v.listItemKey = if (ops[i + 2] >= 0) strings[ops[i + 2]] else null
-        i += 3
-      }
+      88 -> { v.hasListItem = true; v.listRole = ops[i]; v.listItemIndex = ops[i + 1]; v.listItemKey = wireOptStr(ops, i + 2, strings); i += 3 }
       89 -> {
-        v.swipeMode = ops[i]
-        v.swipeEnabled = ops[i + 1] != 0
-        v.swipeLeftWidthPx = f(ops, i + 2)
-        v.swipeRightWidthPx = f(ops, i + 3)
-        v.swipeArmPx = f(ops, i + 4)
-        v.swipeHysteresisPx = f(ops, i + 5)
-        v.swipePullDir = ops[i + 6]
-        v.swipeLinearEndPx = f(ops, i + 7)
-        v.swipeMaxPullPx = f(ops, i + 8)
-        v.swipePullArmPx = f(ops, i + 9)
-        v.swipePullDisarmPx = f(ops, i + 10)
-        v.swipeReduceMotion = ops[i + 11] != 0
-        v.swipeResetKey = if (ops[i + 12] >= 0) strings[ops[i + 12]] else null
-        i += 13
+        v.swipeMode = ops[i]; v.swipeEnabled = ops[i + 1] != 0
+        v.swipeLeftWidthPx = wireFloat(ops, i + 2); v.swipeRightWidthPx = wireFloat(ops, i + 3)
+        v.swipeArmPx = wireFloat(ops, i + 4); v.swipeHysteresisPx = wireFloat(ops, i + 5)
+        v.swipePullDir = ops[i + 6]; v.swipeLinearEndPx = wireFloat(ops, i + 7); v.swipeMaxPullPx = wireFloat(ops, i + 8)
+        v.swipePullArmPx = wireFloat(ops, i + 9); v.swipePullDisarmPx = wireFloat(ops, i + 10)
+        v.swipeReduceMotion = ops[i + 11] != 0; v.swipeResetKey = wireOptStr(ops, i + 12, strings); i += 13
       }
-      90 -> {
-        v.swipeRole = ops[i++]
-      }
-      91 -> {
-        v.blurIntensity = f(ops, i)
-        v.blurTint = if (ops[i + 1] >= 0) strings[ops[i + 1]] else null
-        i += 2
-      }
+      90 -> v.swipeRole = ops[i++]
+      91 -> { v.blurIntensity = wireFloat(ops, i); v.blurTint = wireOptStr(ops, i + 1, strings); i += 2 }
       92 -> {
         v.pluginSeen = true
-        val typeIdx = ops[i++]
-        v.pluginType = if (typeIdx >= 0) strings[typeIdx] else null
-        val ic = ops[i++]
-        v.pluginInts = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS
-        i += ic
-        val fc = ops[i++]
-        v.pluginFloats = if (fc > 0) FloatArray(fc) { k -> f(ops, i + k) } else EMPTY_FLOATS
-        i += fc
-        val sc = ops[i++]
-        v.pluginStrings = if (sc > 0) Array(sc) { k -> strings[ops[i + k]] } else EMPTY_STRINGS
-        i += sc
+        v.pluginType = wireOptStr(ops, i++, strings)
+        val ic = ops[i++]; v.pluginInts = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS; i += ic
+        val fc = ops[i++]; v.pluginFloats = if (fc > 0) FloatArray(fc) { k -> wireFloat(ops, i + k) } else EMPTY_FLOATS; i += fc
+        val sc = ops[i++]; v.pluginStrings = if (sc > 0) Array(sc) { k -> strings[ops[i + k]] } else EMPTY_STRINGS; i += sc
       }
       93 -> {
         v.canvasSeen = true
-        val ic = ops[i++]
-        v.canvasOps = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS
-        i += ic
-        val fc = ops[i++]
-        v.canvasFloats = if (fc > 0) FloatArray(fc) { k -> f(ops, i + k) } else EMPTY_FLOATS
-        i += fc
+        val ic = ops[i++]; v.canvasOps = if (ic > 0) IntArray(ic) { k -> ops[i + k] } else EMPTY_INTS; i += ic
+        val fc = ops[i++]; v.canvasFloats = if (fc > 0) FloatArray(fc) { k -> wireFloat(ops, i + k) } else EMPTY_FLOATS; i += fc
       }
       100 -> {
         v.animationType = ops[i]; v.transparent = ops[i + 1] == 1; v.statusBarTranslucent = ops[i + 2] == 1
         v.navigationBarTranslucent = ops[i + 3] == 1; v.hardwareAccelerated = ops[i + 4] == 1
         v.visible = ops[i + 5] == 1; i += 6
       }
-      else -> throw IllegalStateException("SvelteEngine: unknown view prop id $id at ${at - 1}")
     }
     return i
   }

@@ -451,6 +451,9 @@ export function renderTsWireConstants(): string {
     "",
     fmtBlock("SlotState", WIRE_SLOT_STATES),
     "",
+    fmtBlock("VisibilityState", WIRE_VISIBILITY_STATES),
+    "export type VisibilityStateValue = (typeof VisibilityState)[keyof typeof VisibilityState];",
+    "",
     fmtBlock("CoreStatus", WIRE_CORE_STATUS),
     "export type CoreStatusValue = (typeof CoreStatus)[keyof typeof CoreStatus];",
     "",
@@ -524,6 +527,7 @@ function main(): void {
     WIRE_STYLE_PROPS.length * 2 +
     WIRE_VALUE_UNITS.length * 2 +
     WIRE_SLOT_STATES.length * 3 +
+    WIRE_VISIBILITY_STATES.length * 2 +
     WIRE_CORE_STATUS.length * 2 +
     WIRE_MOTION_PROPS.length * 4 +
     (WIRE_MOTION_CMDS.length + WIRE_MOTION_OPS.length + WIRE_MOTION_EASE.length + WIRE_MOTION_EXTRAP.length + WIRE_MOTION_TRACK_MASK.length + WIRE_MOTION_FILL.length) * 2 +

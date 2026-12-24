@@ -228,6 +228,18 @@ internal object BoxStyle {
     box.setBorderColor(color)
   }
 
+  /** Restores per-side border colors on a view whose box is a [BoxDrawable] without allocating temp arrays. */
+  fun setEngineBorderColors(view: View, box: BoxDrawable, st: NodeState, colors: IntArray) {
+    st.borderColor = st.baseBorderColor
+    colors.copyInto(st.engineColors)
+    val density = view.resources.displayMetrics.density
+    for (k in 0..3) {
+      widthsDp[k] = st.border[k] / density
+      radiiDp[k] = st.radii[k] / density
+    }
+    box.set(st.bg, colors, widthsDp, radiiDp, st.engineStyle)
+  }
+
   fun setEngineRadii(view: View, box: BoxDrawable, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
     val r = st.radii
     r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
@@ -282,12 +294,7 @@ internal object BoxStyle {
     val r = st.radii
     r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
     r.copyInto(st.boxRadii)
-    val density = view.resources.displayMetrics.density
-    val corners = StyleRules.corners(st.boxRtl)
-    for (k in 0..3) {
-      val radius = if (r[k] > 0f) LengthPercentage(r[k] / density, LengthPercentageType.POINT) else null
-      BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.valueOf(corners[k]), radius)
-    }
+    writeRadii(view, st.boxRtl, view.resources.displayMetrics.density, r)
     // The clip to the view's outline (a view that is not an `EngineView`) and the shadow of `elevation` follow the corners: the outline is asked for again.
     view.invalidateOutline()
   }

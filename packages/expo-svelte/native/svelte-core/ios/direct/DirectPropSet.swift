@@ -45,7 +45,21 @@ public final class DirectTextFragment {
 
 /// Decoded accessibility records (16..19, 25, 26).
 public final class DirectA11yProps {
-  public var touched = false
+  public var touchedMask: UInt16 = 0
+  public var touched: Bool { touchedMask != 0 }
+
+  public static let bitInput: UInt16 = 1 << 0
+  public static let bitSwitch: UInt16 = 1 << 1
+  public static let bitSpinner: UInt16 = 1 << 2
+  public static let bitImage: UInt16 = 1 << 3
+  public static let bitList: UInt16 = 1 << 4
+  public static let bitListItem: UInt16 = 1 << 5
+  public static let bitSwipe: UInt16 = 1 << 6
+  public static let bitSwipeRole: UInt16 = 1 << 7
+  public static let bitBlur: UInt16 = 1 << 8
+  public static let bitPlugin: UInt16 = 1 << 9
+  public static let bitCanvas: UInt16 = 1 << 10
+  public static let bitModal: UInt16 = 1 << 11
   public var hasState = false
   public var state: Int32 = 0
   public var valueMask: Int32 = 0
@@ -78,7 +92,21 @@ public final class DirectA11yProps {
 
 /// Decoded style records (140..144: boxShadow, borderSides, transformOrigin, filter, linearGradient).
 public final class DirectStyleProps {
-  public var touched = false
+  public var touchedMask: UInt16 = 0
+  public var touched: Bool { touchedMask != 0 }
+
+  public static let bitInput: UInt16 = 1 << 0
+  public static let bitSwitch: UInt16 = 1 << 1
+  public static let bitSpinner: UInt16 = 1 << 2
+  public static let bitImage: UInt16 = 1 << 3
+  public static let bitList: UInt16 = 1 << 4
+  public static let bitListItem: UInt16 = 1 << 5
+  public static let bitSwipe: UInt16 = 1 << 6
+  public static let bitSwipeRole: UInt16 = 1 << 7
+  public static let bitBlur: UInt16 = 1 << 8
+  public static let bitPlugin: UInt16 = 1 << 9
+  public static let bitCanvas: UInt16 = 1 << 10
+  public static let bitModal: UInt16 = 1 << 11
   public var shadows: [Int32]? = nil
   public var filters: [Int32]? = nil
   public var linearGradient: [Int32]? = nil
@@ -109,7 +137,21 @@ public final class DirectStyleProps {
 
 /// Decoded view-kind-specific props (Records 40..100: Input, Switch, Spinner, Image, List, SwipeRow, Blur, Modal).
 public final class DirectViewKindProps {
-  public var touched = false
+  public var touchedMask: UInt16 = 0
+  public var touched: Bool { touchedMask != 0 }
+
+  public static let bitInput: UInt16 = 1 << 0
+  public static let bitSwitch: UInt16 = 1 << 1
+  public static let bitSpinner: UInt16 = 1 << 2
+  public static let bitImage: UInt16 = 1 << 3
+  public static let bitList: UInt16 = 1 << 4
+  public static let bitListItem: UInt16 = 1 << 5
+  public static let bitSwipe: UInt16 = 1 << 6
+  public static let bitSwipeRole: UInt16 = 1 << 7
+  public static let bitBlur: UInt16 = 1 << 8
+  public static let bitPlugin: UInt16 = 1 << 9
+  public static let bitCanvas: UInt16 = 1 << 10
+  public static let bitModal: UInt16 = 1 << 11
 
   // TextInput 40..52
   public var fontSize: Float = 14
@@ -252,48 +294,78 @@ public final class DirectViewKindProps {
   public var visible = false
 
   public func reset() {
-    touched = false
-    fontSize = 14; hasColor = false; color = 0; weight = 0; italic = false; family = nil
-    letterSpacing = 0; lineHeight = 0; textAlign = 0; allowFontScaling = false; maxFontScale = .nan
-    propText = nil; propCount = 0; placeholder = nil; hasPlaceholderColor = false; placeholderColor = 0
-    secure = false; multiline = false; editable = true; maxLength = -1; includeFontPadding = true
-    keyboard = 0; capitalize = 3; autoCorrect = -1; returnKey = 0; submitBehavior = 0
-    hasSelectionColor = false; selectionColor = 0; hasCursorColor = false; cursorColor = 0
-    autoFocus = false; selectTextOnFocus = false; caretHidden = false
-    stateText = nil; stateCount = 0; selectionCode = -1; selectionStart = -1; selectionEnd = -1
-    autoComplete = nil; importantForAutofill = 0; showSoftInputOnFocus = -1
-    onContentSizeChange = -1; onScroll = -1; textAlignVertical = 0; writingDirection = 0
-
-    switchValue = false; switchEnabled = true; hasThumb = false; thumb = 0
-    hasTrackFalse = false; trackFalse = 0; hasTrackTrue = false; trackTrue = 0; hasTrackTint = false; trackTint = 0
-
-    spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0
-
-    imageUri = nil; imageWidth = 0; imageHeight = 0; imageScale = 1; resizeMode = 0
-    hasTint = false; tint = 0; headers = nil
-    imageCacheKey = nil; imageRecyclingKey = nil; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
-
-    hasListConfig = false; listTotalCount = 0; listEstimatedItemPt = 96; listFlags = (1 << 3) | (1 << 4)
-    listPadStartPt = 0; listPadEndPt = 0; listOverscan = 6; listInitialIndex = -1
-    hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = nil
-
-    hasSwipeConfig = false; swipeMode = 0; swipeEnabled = true
-    swipeLeftWidthPt = 0; swipeRightWidthPt = 0; swipeArmPt = 0; swipeHysteresisPt = 12
-    swipePullDir = -1; swipeLinearEndPt = 56; swipeMaxPullPt = 76; swipePullArmPt = 50; swipePullDisarmPt = 42
-    swipeReduceMotion = false; swipeResetKey = nil; hasSwipeRole = false; swipeRole = 0
-
-    blurSeen = false; blurIntensity = 50; blurTint = nil
-    pluginSeen = false; pluginType = nil; pluginInts.removeAll(keepingCapacity: true)
-    pluginFloats.removeAll(keepingCapacity: true); pluginStrings.removeAll(keepingCapacity: true)
-    canvasSeen = false; canvasOps.removeAll(keepingCapacity: true); canvasFloats.removeAll(keepingCapacity: true)
-    modalSeen = false; animationType = 0; transparent = false
-    statusBarTranslucent = false; navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
+    let m = touchedMask
+    touchedMask = 0
+    if (m & Self.bitInput) != 0 {
+      fontSize = 14; hasColor = false; color = 0; weight = 0; italic = false; family = nil
+      letterSpacing = 0; lineHeight = 0; textAlign = 0; allowFontScaling = false; maxFontScale = .nan
+      propText = nil; propCount = 0; placeholder = nil; hasPlaceholderColor = false; placeholderColor = 0
+      secure = false; multiline = false; editable = true; maxLength = -1; includeFontPadding = true
+      keyboard = 0; capitalize = 3; autoCorrect = -1; returnKey = 0; submitBehavior = 0
+      hasSelectionColor = false; selectionColor = 0; hasCursorColor = false; cursorColor = 0
+      autoFocus = false; selectTextOnFocus = false; caretHidden = false
+      stateText = nil; stateCount = 0; selectionCode = -1; selectionStart = -1; selectionEnd = -1
+      autoComplete = nil; importantForAutofill = 0; showSoftInputOnFocus = -1
+      onContentSizeChange = -1; onScroll = -1; textAlignVertical = 0; writingDirection = 0
+    }
+    if (m & Self.bitSwitch) != 0 {
+      switchValue = false; switchEnabled = true; hasThumb = false; thumb = 0
+      hasTrackFalse = false; trackFalse = 0; hasTrackTrue = false; trackTrue = 0; hasTrackTint = false; trackTint = 0
+    }
+    if (m & Self.bitSpinner) != 0 {
+      spinnerStyle = 0; animating = true; hasSpinnerColor = false; spinnerColor = 0; indeterminate = false; progress = 0
+    }
+    if (m & Self.bitImage) != 0 {
+      imageUri = nil; imageWidth = 0; imageHeight = 0; imageScale = 1; resizeMode = 0
+      hasTint = false; tint = 0; headers = nil
+      imageCacheKey = nil; imageRecyclingKey = nil; imageCachePolicy = 0; imageDecodeFormat = 0; imageTransitionMs = 0
+    }
+    if (m & Self.bitList) != 0 {
+      hasListConfig = false; listTotalCount = 0; listEstimatedItemPt = 96; listFlags = (1 << 3) | (1 << 4)
+      listPadStartPt = 0; listPadEndPt = 0; listOverscan = 6; listInitialIndex = -1
+    }
+    if (m & Self.bitListItem) != 0 {
+      hasListItem = false; listRole = 0; listItemIndex = -1; listItemKey = nil
+    }
+    if (m & Self.bitSwipe) != 0 {
+      hasSwipeConfig = false; swipeMode = 0; swipeEnabled = true
+      swipeLeftWidthPt = 0; swipeRightWidthPt = 0; swipeArmPt = 0; swipeHysteresisPt = 12
+      swipePullDir = -1; swipeLinearEndPt = 56; swipeMaxPullPt = 76; swipePullArmPt = 50; swipePullDisarmPt = 42
+      swipeReduceMotion = false; swipeResetKey = nil
+    }
+    if (m & Self.bitSwipeRole) != 0 { hasSwipeRole = false; swipeRole = 0 }
+    if (m & Self.bitBlur) != 0 { blurSeen = false; blurIntensity = 50; blurTint = nil }
+    if (m & Self.bitPlugin) != 0 {
+      pluginSeen = false; pluginType = nil; pluginInts.removeAll(keepingCapacity: true)
+      pluginFloats.removeAll(keepingCapacity: true); pluginStrings.removeAll(keepingCapacity: true)
+    }
+    if (m & Self.bitCanvas) != 0 {
+      canvasSeen = false; canvasOps.removeAll(keepingCapacity: true); canvasFloats.removeAll(keepingCapacity: true)
+    }
+    if (m & Self.bitModal) != 0 {
+      modalSeen = false; animationType = 0; transparent = false
+      statusBarTranslucent = false; navigationBarTranslucent = false; hardwareAccelerated = false; visible = false
+    }
   }
 }
 
 /// Decoded navigation records (110..129: Screen, Header, HeaderSlot, Sheet, Tabs, Tab, Bars, Toolbar, ToolbarItem).
 public final class DirectNavProps {
-  public var touched = false
+  public var touchedMask: UInt16 = 0
+  public var touched: Bool { touchedMask != 0 }
+
+  public static let bitInput: UInt16 = 1 << 0
+  public static let bitSwitch: UInt16 = 1 << 1
+  public static let bitSpinner: UInt16 = 1 << 2
+  public static let bitImage: UInt16 = 1 << 3
+  public static let bitList: UInt16 = 1 << 4
+  public static let bitListItem: UInt16 = 1 << 5
+  public static let bitSwipe: UInt16 = 1 << 6
+  public static let bitSwipeRole: UInt16 = 1 << 7
+  public static let bitBlur: UInt16 = 1 << 8
+  public static let bitPlugin: UInt16 = 1 << 9
+  public static let bitCanvas: UInt16 = 1 << 10
+  public static let bitModal: UInt16 = 1 << 11
 
   // Record 110: Screen
   public var seen = false
@@ -384,20 +456,31 @@ public final class DirectNavProps {
 
   public func reset() {
     touched = false
-    seen = false; activityState = 2; presentation = 0; gestureEnabled = true; animation = 0; backDismissal = true
-    sheetSeen = false; detents.removeAll(keepingCapacity: true); initialDetent = 0; grabber = true; dismissible = true; backdropNone = false
-    barsSeen = false; statusStyle = 0; statusHidden = false; hasNavColor = false; navColor = 0; navStyle = 0
-    headerSeen = false; headerFlags = 0; title = nil; subtitle = nil; backTitle = nil
-    hasTint = false; tint = 0; hasBackground = false; background = 0; slotMask = 0
-    slotSeen = false; slot = 0; searchSeen = false; placeholder = nil; searchValue = nil; searchCount = 0
-    tabsSeen = false; selectedIndex = 0; selectCount = 0; hasTabTint = false; tabTint = 0
-    hasInactiveTint = false; inactiveTint = 0; hasTabBackground = false; tabBackground = 0; labelsHidden = false
-    tabSeen = false; tabKey = nil; tabTitle = nil; iconUri = nil; selectedIconUri = nil; iconIsView = false
-    badgeKind = 0; badgeText = nil; tabDisabled = false
-    toolbarSeen = false; toolbarFlags = 0; hasToolbarTint = false; toolbarTint = 0
-    hasToolbarBackground = false; toolbarBackground = 0; toolbarSlots = 0
-    itemSeen = false; itemKey = nil; itemTitle = nil; itemIconUri = nil; itemIconIsView = false
-    itemBadgeKind = 0; itemBadgeText = nil; itemDisabled = false; itemSpacer = false
+    if seen { seen = false; activityState = 2; presentation = 0; gestureEnabled = true; animation = 0; backDismissal = true }
+    if sheetSeen { sheetSeen = false; detents.removeAll(keepingCapacity: true); initialDetent = 0; grabber = true; dismissible = true; backdropNone = false }
+    if barsSeen { barsSeen = false; statusStyle = 0; statusHidden = false; hasNavColor = false; navColor = 0; navStyle = 0 }
+    if headerSeen || slotMask != 0 {
+      headerSeen = false; headerFlags = 0; title = nil; subtitle = nil; backTitle = nil
+      hasTint = false; tint = 0; hasBackground = false; background = 0; slotMask = 0
+    }
+    if slotSeen { slotSeen = false; slot = 0 }
+    if searchSeen { searchSeen = false; placeholder = nil; searchValue = nil; searchCount = 0 }
+    if tabsSeen {
+      tabsSeen = false; selectedIndex = 0; selectCount = 0; hasTabTint = false; tabTint = 0
+      hasInactiveTint = false; inactiveTint = 0; hasTabBackground = false; tabBackground = 0; labelsHidden = false
+    }
+    if tabSeen {
+      tabSeen = false; tabKey = nil; tabTitle = nil; iconUri = nil; selectedIconUri = nil; iconIsView = false
+      badgeKind = 0; badgeText = nil; tabDisabled = false
+    }
+    if toolbarSeen {
+      toolbarSeen = false; toolbarFlags = 0; hasToolbarTint = false; toolbarTint = 0
+      hasToolbarBackground = false; toolbarBackground = 0; toolbarSlots = 0
+    }
+    if itemSeen {
+      itemSeen = false; itemKey = nil; itemTitle = nil; itemIconUri = nil; itemIconIsView = false
+      itemBadgeKind = 0; itemBadgeText = nil; itemDisabled = false; itemSpacer = false
+    }
   }
 }
 
@@ -486,6 +569,27 @@ public final class DirectPropSet {
     }
   }
 
+  private struct OpReader {
+    let ops: [Int32]
+    let strings: [String]
+    var i: Int
+    @inline(__always) var end: Int { ops.count }
+    @inline(__always) func has(_ k: Int) -> Bool { i + k <= ops.count }
+    @inline(__always) mutating func int() -> Int32 { defer { i += 1 }; return ops[i] }
+    @inline(__always) mutating func bool() -> Bool { int() == 1 }
+    @inline(__always) mutating func float() -> Float { Float(bitPattern: UInt32(bitPattern: int())) }
+    @inline(__always) mutating func str() -> String? {
+      let si = Int(int())
+      return (si >= 0 && si < strings.count) ? strings[si] : nil
+    }
+    @inline(__always) mutating func color(_ hasOut: inout Bool, _ argbOut: inout Int32) {
+      hasOut = bool(); argbOut = int()
+    }
+    @inline(__always) mutating func slice(_ count: Int) -> [Int32] {
+      let out = Array(ops[i..<(i + count)]); i += count; return out
+    }
+  }
+
   /// Decodes `recordCount` records starting at `start` from `ops` into `self`; returns the index after the last record.
   public func decode(
     ops: [Int32],
@@ -494,457 +598,300 @@ public final class DirectPropSet {
     strings: [String],
     objects: [Any]
   ) -> Int {
-    let n = ops.count
-    var i = start
-    @inline(__always) func f(_ idx: Int) -> Float { Float(bitPattern: UInt32(bitPattern: ops[idx])) }
-    @inline(__always) func str(_ idx: Int) -> String? {
-      let si = Int(ops[idx])
-      return (si >= 0 && si < strings.count) ? strings[si] : nil
-    }
+    var r = OpReader(ops: ops, strings: strings, i: start)
 
     for _ in 0..<recordCount {
-      guard i < n else { return n }
-      let id = ops[i]
-      i += 1
+      guard r.has(1) else { return r.end }
+      let id = r.int()
       if id >= 30 && id <= 39 { scrollTouched = true }
 
       switch id {
-      case 1: guard i < n else { return n }; bg = ops[i]; i += 1
-      case 2: guard i < n else { return n }; opacity = f(i); i += 1
-      case 3:
-        guard i + 4 <= n else { return n }
-        radii = (f(i), f(i + 1), f(i + 2), f(i + 3)); i += 4
-      case 4:
-        guard i + 4 <= n else { return n }
-        border = (f(i), f(i + 1), f(i + 2), f(i + 3)); i += 4
-      case 5: guard i < n else { return n }; borderColor = ops[i]; i += 1
-      case 6:
-        guard i + 5 <= n else { return n }
-        transform = (f(i), f(i + 1), f(i + 2), f(i + 3), f(i + 4)); i += 5
-      case 7: guard i < n else { return n }; overflow = ops[i]; i += 1
-      case 8: guard i < n else { return n }; pointer = ops[i]; i += 1
-      case 9:
-        guard i + 2 <= n else { return n }
-        zIndex = f(i); elevation = f(i + 1); i += 2
-      case 10: guard i < n else { return n }; testID = str(i); i += 1
-      case 11: guard i < n else { return n }; label = str(i); i += 1
-      case 12: guard i < n else { return n }; accessible = ops[i]; i += 1
-      case 13: guard i < n else { return n }; role = str(i); i += 1
-      case 14:
-        guard i + 4 <= n else { return n }
-        hitSlop = (f(i), f(i + 1), f(i + 2), f(i + 3)); i += 4
-      case 15: guard i < n else { return n }; viewFlags = ops[i]; i += 1
+      case 1: guard r.has(1) else { return r.end }; bg = r.int()
+      case 2: guard r.has(1) else { return r.end }; opacity = r.float()
+      case 3: guard r.has(4) else { return r.end }; radii = (r.float(), r.float(), r.float(), r.float())
+      case 4: guard r.has(4) else { return r.end }; border = (r.float(), r.float(), r.float(), r.float())
+      case 5: guard r.has(1) else { return r.end }; borderColor = r.int()
+      case 6: guard r.has(5) else { return r.end }; transform = (r.float(), r.float(), r.float(), r.float(), r.float())
+      case 7: guard r.has(1) else { return r.end }; overflow = r.int()
+      case 8: guard r.has(1) else { return r.end }; pointer = r.int()
+      case 9: guard r.has(2) else { return r.end }; zIndex = r.float(); elevation = r.float()
+      case 10: guard r.has(1) else { return r.end }; testID = r.str()
+      case 11: guard r.has(1) else { return r.end }; label = r.str()
+      case 12: guard r.has(1) else { return r.end }; accessible = r.int()
+      case 13: guard r.has(1) else { return r.end }; role = r.str()
+      case 14: guard r.has(4) else { return r.end }; hitSlop = (r.float(), r.float(), r.float(), r.float())
+      case 15: guard r.has(1) else { return r.end }; viewFlags = r.int()
 
       // Accessibility records (16..19, 25, 26)
-      case 16:
-        guard i < n else { return n }
-        a11y.touched = true; a11y.hasState = true; a11y.state = ops[i]; i += 1
+      case 16: guard r.has(1) else { return r.end }; a11y.touched = true; a11y.hasState = true; a11y.state = r.int()
       case 17:
-        guard i < n else { return n }
+        guard r.has(1) else { return r.end }
         a11y.touched = true
-        let mask = ops[i]; i += 1
-        a11y.valueMask = mask
-        if (mask & 1) != 0 { guard i < n else { return n }; a11y.min = ops[i]; i += 1 }
-        if (mask & 2) != 0 { guard i < n else { return n }; a11y.max = ops[i]; i += 1 }
-        if (mask & 4) != 0 { guard i < n else { return n }; a11y.now = ops[i]; i += 1 }
-        if (mask & 8) != 0 { guard i < n else { return n }; a11y.valueText = str(i); i += 1 }
-      case 18:
-        guard i < n else { return n }
-        a11y.touched = true; a11y.hint = str(i); i += 1
+        let mask = r.int(); a11y.valueMask = mask
+        if (mask & 1) != 0 { guard r.has(1) else { return r.end }; a11y.min = r.int() }
+        if (mask & 2) != 0 { guard r.has(1) else { return r.end }; a11y.max = r.int() }
+        if (mask & 4) != 0 { guard r.has(1) else { return r.end }; a11y.now = r.int() }
+        if (mask & 8) != 0 { guard r.has(1) else { return r.end }; a11y.valueText = r.str() }
+      case 18: guard r.has(1) else { return r.end }; a11y.touched = true; a11y.hint = r.str()
       case 19:
-        guard i < n else { return n }
+        guard r.has(1) else { return r.end }
         a11y.touched = true
-        let cnt = Int(ops[i]); i += 1
-        guard cnt >= 0, i + cnt * 2 <= n else { return n }
+        let cnt = Int(r.int())
+        guard cnt >= 0, r.has(cnt * 2) else { return r.end }
         a11y.actionNames.removeAll(keepingCapacity: true)
         a11y.actionLabels.removeAll(keepingCapacity: true)
-        for _ in 0..<cnt {
-          a11y.actionNames.append(str(i) ?? "")
-          a11y.actionLabels.append(str(i + 1))
-          i += 2
-        }
-      case 25:
-        guard i < n else { return n }
-        a11y.touched = true; a11y.mode = ops[i]; i += 1
-      case 26:
-        guard i < n else { return n }
-        a11y.touched = true; a11y.role = ops[i]; i += 1
+        for _ in 0..<cnt { a11y.actionNames.append(r.str() ?? ""); a11y.actionLabels.append(r.str()) }
+      case 25: guard r.has(1) else { return r.end }; a11y.touched = true; a11y.mode = r.int()
+      case 26: guard r.has(1) else { return r.end }; a11y.touched = true; a11y.role = r.int()
 
       // Text records (20..24, 27)
-      case 20:
-        guard i + 3 <= n else { return n }
-        textSeen = true; align = ops[i]; maxLines = ops[i + 1]; ellipsize = ops[i + 2]; i += 3
+      case 20: guard r.has(3) else { return r.end }; textSeen = true; align = r.int(); maxLines = r.int(); ellipsize = r.int()
       case 21:
-        guard i + 8 <= n else { return n }
+        guard r.has(8) else { return r.end }
         textSeen = true
         fragments.append(DirectTextFragment(
-          text: str(i) ?? "",
-          sizePt: f(i + 1),
-          color: ops[i + 2],
-          weight: ops[i + 3],
-          italic: ops[i + 4] == 1,
-          family: str(i + 5),
-          letterSpacingPt: f(i + 6),
-          lineHeightPt: f(i + 7)
-        ))
-        i += 8
+          text: r.str() ?? "", sizePt: r.float(), color: r.int(), weight: r.int(),
+          italic: r.bool(), family: r.str(), letterSpacingPt: r.float(), lineHeightPt: r.float()))
       case 22:
-        guard i < n else { return n }
+        guard r.has(1) else { return r.end }
         textSeen = true
-        let objIdx = Int(ops[i]); i += 1
-        if objIdx >= 0 && objIdx < objects.count {
-          prepared = objects[objIdx] as? SveltePreparedText
-        }
+        let objIdx = Int(r.int())
+        if objIdx >= 0 && objIdx < objects.count { prepared = objects[objIdx] as? SveltePreparedText }
       case 23:
-        guard i + 7 <= n else { return n }
+        guard r.has(7) else { return r.end }
         textSeen = true
-        breakStrategy = ops[i]; includeFontPadding = ops[i + 1] == 1; hyphenation = ops[i + 2]
-        fit = ops[i + 3] == 1; minFontSize = f(i + 4); vAlign = ops[i + 5]; rtl = ops[i + 6] == 1
-        i += 7
+        breakStrategy = r.int(); includeFontPadding = r.bool(); hyphenation = r.int()
+        fit = r.bool(); minFontSize = r.float(); vAlign = r.int(); rtl = r.bool()
       case 24:
-        guard i + 9 <= n else { return n }
+        guard r.has(9) else { return r.end }
         if let fr = fragments.last {
-          fr.flags = ops[i]; fr.transform = ops[i + 1]; fr.background = ops[i + 2]; fr.opacity = f(i + 3)
-          fr.shadowDx = f(i + 4); fr.shadowDy = f(i + 5); fr.shadowRadius = f(i + 6); fr.shadowColor = ops[i + 7]
-          fr.variant = ops[i + 8]
-        }
-        i += 9
+          fr.flags = r.int(); fr.transform = r.int(); fr.background = r.int(); fr.opacity = r.float()
+          fr.shadowDx = r.float(); fr.shadowDy = r.float(); fr.shadowRadius = r.float(); fr.shadowColor = r.int(); fr.variant = r.int()
+        } else { r.i += 9 }
       case 27:
-        guard i + 2 <= n else { return n }
-        if let fr = fragments.last {
-          fr.targetTag = ops[i]
-          fr.isLink = (ops[i + 1] & 1) != 0
-        }
-        i += 2
+        guard r.has(2) else { return r.end }
+        if let fr = fragments.last { fr.targetTag = r.int(); fr.isLink = (r.int() & 1) != 0 } else { r.i += 2 }
 
       // Scroll records (30..39)
-      case 30: guard i < n else { return n }; horizontal = ops[i] != 0; i += 1
-      case 31: guard i < n else { return n }; showsIndicator = ops[i] != 0; i += 1
-      case 32: guard i < n else { return n }; scrollEnabled = ops[i] != 0; i += 1
-      case 33: guard i < n else { return n }; scrollThrottle = f(i); i += 1
-      case 34:
-        guard i + 2 <= n else { return n }
-        contentOffsetX = f(i); contentOffsetY = f(i + 1); i += 2
+      case 30: guard r.has(1) else { return r.end }; horizontal = r.int() != 0
+      case 31: guard r.has(1) else { return r.end }; showsIndicator = r.int() != 0
+      case 32: guard r.has(1) else { return r.end }; scrollEnabled = r.int() != 0
+      case 33: guard r.has(1) else { return r.end }; scrollThrottle = r.float()
+      case 34: guard r.has(2) else { return r.end }; contentOffsetX = r.float(); contentOffsetY = r.float()
       case 35:
-        guard i + 6 <= n else { return n }
-        paging = ops[i] == 1; snapInterval = f(i + 1); snapAlignment = ops[i + 2]
-        disableIntervalMomentum = ops[i + 3] == 1; snapToStart = ops[i + 4] == 1; snapToEnd = ops[i + 5] == 1
-        i += 6
+        guard r.has(6) else { return r.end }
+        paging = r.bool(); snapInterval = r.float(); snapAlignment = r.int()
+        disableIntervalMomentum = r.bool(); snapToStart = r.bool(); snapToEnd = r.bool()
       case 36:
-        guard i < n else { return n }
-        let cnt = Int(ops[i]); i += 1
-        guard cnt >= 0, i + cnt <= n else { return n }
+        guard r.has(1) else { return r.end }
+        let cnt = Int(r.int())
+        guard cnt >= 0, r.has(cnt) else { return r.end }
         var arr = [Float](); arr.reserveCapacity(cnt)
-        for k in 0..<cnt { arr.append(f(i + k)) }
+        for _ in 0..<cnt { arr.append(r.float()) }
         snapOffsets = arr
-        i += cnt
-      case 37: guard i < n else { return n }; decelerationRate = f(i); i += 1
-      case 38: guard i < n else { return n }; keyboardDismiss = ops[i]; i += 1
-      case 39: guard i < n else { return n }; overScroll = ops[i]; i += 1
+      case 37: guard r.has(1) else { return r.end }; decelerationRate = r.float()
+      case 38: guard r.has(1) else { return r.end }; keyboardDismiss = r.int()
+      case 39: guard r.has(1) else { return r.end }; overScroll = r.int()
 
-      // View-kind records (40..100)
-      case 40...109:
-        i = decodeViewRecord(id: id, ops: ops, at: i, strings: strings)
-
-      // Navigation records (110..129)
-      case 110...139:
-        i = decodeNavRecord(id: id, ops: ops, at: i, strings: strings)
-
-      // Style records (140..144)
-      case 140...149:
-        i = decodeStyleRecord(id: id, ops: ops, at: i)
-
+      case 40...109: if !decodeViewRecord(id: id, r: &r) { return r.end }
+      case 110...139: if !decodeNavRecord(id: id, r: &r) { return r.end }
+      case 140...149: if !decodeStyleRecord(id: id, r: &r) { return r.end }
       default:
         assertionFailure("DirectPropSet: unknown prop record id \(id)")
-        return n
+        return r.end
       }
     }
-    return i
+    return r.i
   }
 
-  private func decodeViewRecord(id: Int32, ops: [Int32], at: Int, strings: [String]) -> Int {
-    let n = ops.count
-    var i = at
-    views.touched = true
-    @inline(__always) func f(_ idx: Int) -> Float { Float(bitPattern: UInt32(bitPattern: ops[idx])) }
-    @inline(__always) func str(_ idx: Int) -> String? {
-      let si = Int(ops[idx])
-      return (si >= 0 && si < strings.count) ? strings[si] : nil
+  private func decodeViewRecord(id: Int32, r: inout OpReader) -> Bool {
+    switch id {
+    case 40...52: views.touchedMask |= DirectViewKindProps.bitInput
+    case 60...65: views.touchedMask |= DirectViewKindProps.bitSwitch
+    case 70...73: views.touchedMask |= DirectViewKindProps.bitSpinner
+    case 80...84: views.touchedMask |= DirectViewKindProps.bitImage
+    case 87: views.touchedMask |= DirectViewKindProps.bitList
+    case 88: views.touchedMask |= DirectViewKindProps.bitListItem
+    case 89: views.touchedMask |= DirectViewKindProps.bitSwipe
+    case 90: views.touchedMask |= DirectViewKindProps.bitSwipeRole
+    case 91: views.touchedMask |= DirectViewKindProps.bitBlur
+    case 92: views.touchedMask |= DirectViewKindProps.bitPlugin
+    case 93: views.touchedMask |= DirectViewKindProps.bitCanvas
+    case 100: views.touchedMask |= DirectViewKindProps.bitModal
+    default: assertionFailure("DirectPropSet: unknown view prop id \(id)"); return false
     }
 
     switch id {
     case 40:
-      guard i + 11 <= n else { return n }
-      views.fontSize = f(i); views.hasColor = ops[i + 1] == 1; views.color = ops[i + 2]
-      views.weight = ops[i + 3]; views.italic = ops[i + 4] == 1; views.family = str(i + 5)
-      views.letterSpacing = f(i + 6); views.lineHeight = f(i + 7); views.textAlign = ops[i + 8]
-      views.allowFontScaling = ops[i + 9] == 1; views.maxFontScale = f(i + 10)
-      i += 11
-    case 41:
-      guard i + 2 <= n else { return n }
-      views.propText = str(i); views.propCount = ops[i + 1]; i += 2
-    case 42:
-      guard i + 3 <= n else { return n }
-      views.placeholder = str(i); views.hasPlaceholderColor = ops[i + 1] == 1; views.placeholderColor = ops[i + 2]; i += 3
+      guard r.has(11) else { return false }
+      views.fontSize = r.float(); r.color(&views.hasColor, &views.color)
+      views.weight = r.int(); views.italic = r.bool(); views.family = r.str()
+      views.letterSpacing = r.float(); views.lineHeight = r.float(); views.textAlign = r.int()
+      views.allowFontScaling = r.bool(); views.maxFontScale = r.float()
+    case 41: guard r.has(2) else { return false }; views.propText = r.str(); views.propCount = r.int()
+    case 42: guard r.has(3) else { return false }; views.placeholder = r.str(); r.color(&views.hasPlaceholderColor, &views.placeholderColor)
     case 43:
-      guard i + 5 <= n else { return n }
-      views.secure = ops[i] == 1; views.multiline = ops[i + 1] == 1; views.editable = ops[i + 2] == 1
-      views.maxLength = ops[i + 3]; views.includeFontPadding = ops[i + 4] == 1; i += 5
-    case 44:
-      guard i + 3 <= n else { return n }
-      views.keyboard = ops[i]; views.capitalize = ops[i + 1]; views.autoCorrect = ops[i + 2]; i += 3
-    case 45:
-      guard i + 2 <= n else { return n }
-      views.returnKey = ops[i]; views.submitBehavior = ops[i + 1]; i += 2
-    case 46:
-      guard i + 4 <= n else { return n }
-      views.hasSelectionColor = ops[i] == 1; views.selectionColor = ops[i + 1]
-      views.hasCursorColor = ops[i + 2] == 1; views.cursorColor = ops[i + 3]; i += 4
-    case 47:
-      guard i + 3 <= n else { return n }
-      views.autoFocus = ops[i] == 1; views.selectTextOnFocus = ops[i + 1] == 1; views.caretHidden = ops[i + 2] == 1; i += 3
-    case 48:
-      guard i + 2 <= n else { return n }
-      views.stateText = str(i); views.stateCount = ops[i + 1]; i += 2
-    case 49:
-      guard i + 3 <= n else { return n }
-      views.selectionCode = ops[i]; views.selectionStart = ops[i + 1]; views.selectionEnd = ops[i + 2]; i += 3
-    case 50:
-      guard i + 3 <= n else { return n }
-      views.autoComplete = str(i); views.importantForAutofill = ops[i + 1]; views.showSoftInputOnFocus = ops[i + 2]; i += 3
-    case 51:
-      guard i + 2 <= n else { return n }
-      views.onContentSizeChange = ops[i]; views.onScroll = ops[i + 1]; i += 2
-    case 52:
-      guard i + 2 <= n else { return n }
-      views.textAlignVertical = ops[i]; views.writingDirection = ops[i + 1]; i += 2
-    case 60: guard i < n else { return n }; views.switchValue = ops[i] == 1; i += 1
-    case 61: guard i < n else { return n }; views.switchEnabled = ops[i] == 1; i += 1
-    case 62: guard i + 2 <= n else { return n }; views.hasThumb = ops[i] == 1; views.thumb = ops[i + 1]; i += 2
-    case 63: guard i + 2 <= n else { return n }; views.hasTrackFalse = ops[i] == 1; views.trackFalse = ops[i + 1]; i += 2
-    case 64: guard i + 2 <= n else { return n }; views.hasTrackTrue = ops[i] == 1; views.trackTrue = ops[i + 1]; i += 2
-    case 65: guard i + 2 <= n else { return n }; views.hasTrackTint = ops[i] == 1; views.trackTint = ops[i + 1]; i += 2
-    case 70: guard i < n else { return n }; views.spinnerStyle = ops[i]; i += 1
-    case 71: guard i < n else { return n }; views.animating = ops[i] == 1; i += 1
-    case 72: guard i + 2 <= n else { return n }; views.hasSpinnerColor = ops[i] == 1; views.spinnerColor = ops[i + 1]; i += 2
-    case 73: guard i + 2 <= n else { return n }; views.indeterminate = ops[i] == 1; views.progress = f(i + 1); i += 2
-    case 80:
-      guard i + 4 <= n else { return n }
-      views.imageUri = str(i); views.imageWidth = f(i + 1); views.imageHeight = f(i + 2); views.imageScale = f(i + 3); i += 4
-    case 81: guard i < n else { return n }; views.resizeMode = ops[i]; i += 1
-    case 82: guard i + 2 <= n else { return n }; views.hasTint = ops[i] == 1; views.tint = ops[i + 1]; i += 2
+      guard r.has(5) else { return false }
+      views.secure = r.bool(); views.multiline = r.bool(); views.editable = r.bool()
+      views.maxLength = r.int(); views.includeFontPadding = r.bool()
+    case 44: guard r.has(3) else { return false }; views.keyboard = r.int(); views.capitalize = r.int(); views.autoCorrect = r.int()
+    case 45: guard r.has(2) else { return false }; views.returnKey = r.int(); views.submitBehavior = r.int()
+    case 46: guard r.has(4) else { return false }; r.color(&views.hasSelectionColor, &views.selectionColor); r.color(&views.hasCursorColor, &views.cursorColor)
+    case 47: guard r.has(3) else { return false }; views.autoFocus = r.bool(); views.selectTextOnFocus = r.bool(); views.caretHidden = r.bool()
+    case 48: guard r.has(2) else { return false }; views.stateText = r.str(); views.stateCount = r.int()
+    case 49: guard r.has(3) else { return false }; views.selectionCode = r.int(); views.selectionStart = r.int(); views.selectionEnd = r.int()
+    case 50: guard r.has(3) else { return false }; views.autoComplete = r.str(); views.importantForAutofill = r.int(); views.showSoftInputOnFocus = r.int()
+    case 51: guard r.has(2) else { return false }; views.onContentSizeChange = r.int(); views.onScroll = r.int()
+    case 52: guard r.has(2) else { return false }; views.textAlignVertical = r.int(); views.writingDirection = r.int()
+    case 60: guard r.has(1) else { return false }; views.switchValue = r.bool()
+    case 61: guard r.has(1) else { return false }; views.switchEnabled = r.bool()
+    case 62: guard r.has(2) else { return false }; r.color(&views.hasThumb, &views.thumb)
+    case 63: guard r.has(2) else { return false }; r.color(&views.hasTrackFalse, &views.trackFalse)
+    case 64: guard r.has(2) else { return false }; r.color(&views.hasTrackTrue, &views.trackTrue)
+    case 65: guard r.has(2) else { return false }; r.color(&views.hasTrackTint, &views.trackTint)
+    case 70: guard r.has(1) else { return false }; views.spinnerStyle = r.int()
+    case 71: guard r.has(1) else { return false }; views.animating = r.bool()
+    case 72: guard r.has(2) else { return false }; r.color(&views.hasSpinnerColor, &views.spinnerColor)
+    case 73: guard r.has(2) else { return false }; views.indeterminate = r.bool(); views.progress = r.float()
+    case 80: guard r.has(4) else { return false }; views.imageUri = r.str(); views.imageWidth = r.float(); views.imageHeight = r.float(); views.imageScale = r.float()
+    case 81: guard r.has(1) else { return false }; views.resizeMode = r.int()
+    case 82: guard r.has(2) else { return false }; r.color(&views.hasTint, &views.tint)
     case 83:
-      guard i < n else { return n }
-      let cnt = Int(ops[i]); i += 1
-      guard cnt >= 0, i + cnt * 2 <= n else { return n }
+      guard r.has(1) else { return false }
+      let cnt = Int(r.int())
+      guard cnt >= 0, r.has(cnt * 2) else { return false }
       var h = [String](); h.reserveCapacity(cnt * 2)
-      for k in 0..<(cnt * 2) { h.append(str(i + k) ?? "") }
+      for _ in 0..<(cnt * 2) { h.append(r.str() ?? "") }
       views.headers = h
-      i += cnt * 2
     case 84:
-      guard i + 5 <= n else { return n }
-      views.imageCacheKey = str(i); views.imageRecyclingKey = str(i + 1)
-      views.imageCachePolicy = ops[i + 2]; views.imageDecodeFormat = ops[i + 3]; views.imageTransitionMs = ops[i + 4]
-      i += 5
+      guard r.has(5) else { return false }
+      views.imageCacheKey = r.str(); views.imageRecyclingKey = r.str()
+      views.imageCachePolicy = r.int(); views.imageDecodeFormat = r.int(); views.imageTransitionMs = r.int()
     case 87:
-      guard i + 7 <= n else { return n }
-      views.hasListConfig = true
-      views.listTotalCount = ops[i]; views.listEstimatedItemPt = f(i + 1); views.listFlags = ops[i + 2]
-      views.listPadStartPt = f(i + 3); views.listPadEndPt = f(i + 4); views.listOverscan = ops[i + 5]; views.listInitialIndex = ops[i + 6]
-      i += 7
+      guard r.has(7) else { return false }
+      views.hasListConfig = true; views.listTotalCount = r.int(); views.listEstimatedItemPt = r.float(); views.listFlags = r.int()
+      views.listPadStartPt = r.float(); views.listPadEndPt = r.float(); views.listOverscan = r.int(); views.listInitialIndex = r.int()
     case 88:
-      guard i + 3 <= n else { return n }
-      views.hasListItem = true; views.listRole = ops[i]; views.listItemIndex = ops[i + 1]; views.listItemKey = str(i + 2)
-      i += 3
+      guard r.has(3) else { return false }
+      views.hasListItem = true; views.listRole = r.int(); views.listItemIndex = r.int(); views.listItemKey = r.str()
     case 89:
-      guard i + 13 <= n else { return n }
-      views.hasSwipeConfig = true
-      views.swipeMode = ops[i]; views.swipeEnabled = ops[i + 1] != 0
-      views.swipeLeftWidthPt = f(i + 2); views.swipeRightWidthPt = f(i + 3); views.swipeArmPt = f(i + 4)
-      views.swipeHysteresisPt = f(i + 5); views.swipePullDir = ops[i + 6]
-      views.swipeLinearEndPt = f(i + 7); views.swipeMaxPullPt = f(i + 8)
-      views.swipePullArmPt = f(i + 9); views.swipePullDisarmPt = f(i + 10)
-      views.swipeReduceMotion = ops[i + 11] != 0; views.swipeResetKey = str(i + 12)
-      i += 13
-    case 90:
-      guard i < n else { return n }
-      views.hasSwipeRole = true; views.swipeRole = ops[i]; i += 1
-    case 91:
-      guard i + 2 <= n else { return n }
-      views.blurSeen = true; views.blurIntensity = f(i); views.blurTint = str(i + 1); i += 2
+      guard r.has(13) else { return false }
+      views.hasSwipeConfig = true; views.swipeMode = r.int(); views.swipeEnabled = r.int() != 0
+      views.swipeLeftWidthPt = r.float(); views.swipeRightWidthPt = r.float(); views.swipeArmPt = r.float()
+      views.swipeHysteresisPt = r.float(); views.swipePullDir = r.int()
+      views.swipeLinearEndPt = r.float(); views.swipeMaxPullPt = r.float()
+      views.swipePullArmPt = r.float(); views.swipePullDisarmPt = r.float()
+      views.swipeReduceMotion = r.int() != 0; views.swipeResetKey = r.str()
+    case 90: guard r.has(1) else { return false }; views.hasSwipeRole = true; views.swipeRole = r.int()
+    case 91: guard r.has(2) else { return false }; views.blurSeen = true; views.blurIntensity = r.float(); views.blurTint = r.str()
     case 92:
-      guard i + 2 <= n else { return n }
-      views.pluginSeen = true
-      views.pluginType = str(i); i += 1
-      let ic = Int(ops[i]); i += 1
-      guard ic >= 0, i + ic < n else { return n }
-      views.pluginInts.removeAll(keepingCapacity: true)
-      for k in 0..<ic { views.pluginInts.append(ops[i + k]) }
-      i += ic
-      let fc = Int(ops[i]); i += 1
-      guard fc >= 0, i + fc < n else { return n }
-      views.pluginFloats.removeAll(keepingCapacity: true)
-      for k in 0..<fc { views.pluginFloats.append(f(i + k)) }
-      i += fc
-      let sc = Int(ops[i]); i += 1
-      guard sc >= 0, i + sc <= n else { return n }
-      views.pluginStrings.removeAll(keepingCapacity: true)
-      for k in 0..<sc { views.pluginStrings.append(str(i + k) ?? "") }
-      i += sc
+      guard r.has(2) else { return false }
+      views.pluginSeen = true; views.pluginType = r.str()
+      let ic = Int(r.int()); guard ic >= 0, r.has(ic + 1) else { return false }
+      views.pluginInts.removeAll(keepingCapacity: true); for _ in 0..<ic { views.pluginInts.append(r.int()) }
+      let fc = Int(r.int()); guard fc >= 0, r.has(fc + 1) else { return false }
+      views.pluginFloats.removeAll(keepingCapacity: true); for _ in 0..<fc { views.pluginFloats.append(r.float()) }
+      let sc = Int(r.int()); guard sc >= 0, r.has(sc) else { return false }
+      views.pluginStrings.removeAll(keepingCapacity: true); for _ in 0..<sc { views.pluginStrings.append(r.str() ?? "") }
     case 93:
-      guard i + 1 <= n else { return n }
+      guard r.has(1) else { return false }
       views.canvasSeen = true
-      let ic = Int(ops[i]); i += 1
-      guard ic >= 0, i + ic < n else { return n }
-      views.canvasOps.removeAll(keepingCapacity: true)
-      for k in 0..<ic { views.canvasOps.append(ops[i + k]) }
-      i += ic
-      let fc = Int(ops[i]); i += 1
-      guard fc >= 0, i + fc <= n else { return n }
-      views.canvasFloats.removeAll(keepingCapacity: true)
-      for k in 0..<fc { views.canvasFloats.append(f(i + k)) }
-      i += fc
+      let ic = Int(r.int()); guard ic >= 0, r.has(ic + 1) else { return false }
+      views.canvasOps.removeAll(keepingCapacity: true); for _ in 0..<ic { views.canvasOps.append(r.int()) }
+      let fc = Int(r.int()); guard fc >= 0, r.has(fc) else { return false }
+      views.canvasFloats.removeAll(keepingCapacity: true); for _ in 0..<fc { views.canvasFloats.append(r.float()) }
     case 100:
-      guard i + 6 <= n else { return n }
-      views.modalSeen = true
-      views.animationType = ops[i]; views.transparent = ops[i + 1] == 1
-      views.statusBarTranslucent = ops[i + 2] == 1; views.navigationBarTranslucent = ops[i + 3] == 1
-      views.hardwareAccelerated = ops[i + 4] == 1; views.visible = ops[i + 5] == 1
-      i += 6
-    default:
-      assertionFailure("DirectPropSet: unknown view prop id \(id)")
-      return n
+      guard r.has(6) else { return false }
+      views.modalSeen = true; views.animationType = r.int(); views.transparent = r.bool()
+      views.statusBarTranslucent = r.bool(); views.navigationBarTranslucent = r.bool()
+      views.hardwareAccelerated = r.bool(); views.visible = r.bool()
+    default: return false
     }
-    return i
+    return true
   }
 
-  private func decodeNavRecord(id: Int32, ops: [Int32], at: Int, strings: [String]) -> Int {
-    let n = ops.count
-    var i = at
+  private func decodeNavRecord(id: Int32, r: inout OpReader) -> Bool {
     nav.touched = true
-    @inline(__always) func f(_ idx: Int) -> Float { Float(bitPattern: UInt32(bitPattern: ops[idx])) }
-    @inline(__always) func str(_ idx: Int) -> String? {
-      let si = Int(ops[idx])
-      return (si >= 0 && si < strings.count) ? strings[si] : nil
-    }
-
     switch id {
     case 110:
-      guard i + 5 <= n else { return n }
-      nav.seen = true; nav.activityState = ops[i]; nav.presentation = ops[i + 1]
-      nav.gestureEnabled = ops[i + 2] == 1; nav.animation = ops[i + 3]; nav.backDismissal = ops[i + 4] == 1
-      i += 5
+      guard r.has(5) else { return false }
+      nav.seen = true; nav.activityState = r.int(); nav.presentation = r.int()
+      nav.gestureEnabled = r.bool(); nav.animation = r.int(); nav.backDismissal = r.bool()
     case 120:
-      guard i + 8 <= n else { return n }
-      nav.headerSeen = true; nav.headerFlags = ops[i]
-      nav.title = str(i + 1); nav.subtitle = str(i + 2); nav.backTitle = str(i + 3)
-      nav.hasTint = ops[i + 4] == 1; nav.tint = ops[i + 5]
-      nav.hasBackground = ops[i + 6] == 1; nav.background = ops[i + 7]
-      i += 8
-    case 121:
-      guard i < n else { return n }
-      nav.slotMask = ops[i]; i += 1
+      guard r.has(8) else { return false }
+      nav.headerSeen = true; nav.headerFlags = r.int()
+      nav.title = r.str(); nav.subtitle = r.str(); nav.backTitle = r.str()
+      r.color(&nav.hasTint, &nav.tint); r.color(&nav.hasBackground, &nav.background)
+    case 121: guard r.has(1) else { return false }; nav.slotMask = r.int()
     case 122:
-      guard i < n else { return n }
+      guard r.has(1) else { return false }
       nav.sheetSeen = true
-      let cnt = Int(ops[i]); i += 1
-      guard cnt >= 0, i + cnt + 4 <= n else { return n }
-      nav.detents.removeAll(keepingCapacity: true)
-      for k in 0..<cnt { nav.detents.append(f(i + k)) }
-      i += cnt
-      nav.initialDetent = ops[i]; nav.grabber = ops[i + 1] == 1
-      nav.dismissible = ops[i + 2] == 1; nav.backdropNone = ops[i + 3] == 1
-      i += 4
+      let cnt = Int(r.int()); guard cnt >= 0, r.has(cnt + 4) else { return false }
+      nav.detents.removeAll(keepingCapacity: true); for _ in 0..<cnt { nav.detents.append(r.float()) }
+      nav.initialDetent = r.int(); nav.grabber = r.bool(); nav.dismissible = r.bool(); nav.backdropNone = r.bool()
     case 123:
-      guard i + 9 <= n else { return n }
-      nav.tabsSeen = true; nav.selectedIndex = ops[i]; nav.selectCount = ops[i + 1]
-      nav.hasTabTint = ops[i + 2] == 1; nav.tabTint = ops[i + 3]
-      nav.hasInactiveTint = ops[i + 4] == 1; nav.inactiveTint = ops[i + 5]
-      nav.hasTabBackground = ops[i + 6] == 1; nav.tabBackground = ops[i + 7]
-      nav.labelsHidden = ops[i + 8] == 1
-      i += 9
+      guard r.has(9) else { return false }
+      nav.tabsSeen = true; nav.selectedIndex = r.int(); nav.selectCount = r.int()
+      r.color(&nav.hasTabTint, &nav.tabTint); r.color(&nav.hasInactiveTint, &nav.inactiveTint)
+      r.color(&nav.hasTabBackground, &nav.tabBackground); nav.labelsHidden = r.bool()
     case 124:
-      guard i + 8 <= n else { return n }
-      nav.tabSeen = true; nav.tabKey = str(i); nav.tabTitle = str(i + 1)
-      nav.iconUri = str(i + 2); nav.selectedIconUri = str(i + 3)
-      nav.iconIsView = ops[i + 4] == 1; nav.badgeKind = ops[i + 5]; nav.badgeText = str(i + 6); nav.tabDisabled = ops[i + 7] == 1
-      i += 8
+      guard r.has(8) else { return false }
+      nav.tabSeen = true; nav.tabKey = r.str(); nav.tabTitle = r.str()
+      nav.iconUri = r.str(); nav.selectedIconUri = r.str()
+      nav.iconIsView = r.bool(); nav.badgeKind = r.int(); nav.badgeText = r.str(); nav.tabDisabled = r.bool()
     case 125:
-      guard i + 5 <= n else { return n }
-      nav.barsSeen = true; nav.statusStyle = ops[i]; nav.statusHidden = ops[i + 1] == 1
-      nav.hasNavColor = ops[i + 2] == 1; nav.navColor = ops[i + 3]; nav.navStyle = ops[i + 4]
-      i += 5
-    case 126:
-      guard i < n else { return n }
-      nav.slotSeen = true; nav.slot = ops[i]; i += 1
-    case 127:
-      guard i + 3 <= n else { return n }
-      nav.searchSeen = true; nav.placeholder = str(i); nav.searchValue = str(i + 1); nav.searchCount = ops[i + 2]
-      i += 3
+      guard r.has(5) else { return false }
+      nav.barsSeen = true; nav.statusStyle = r.int(); nav.statusHidden = r.bool()
+      r.color(&nav.hasNavColor, &nav.navColor); nav.navStyle = r.int()
+    case 126: guard r.has(1) else { return false }; nav.slotSeen = true; nav.slot = r.int()
+    case 127: guard r.has(3) else { return false }; nav.searchSeen = true; nav.placeholder = r.str(); nav.searchValue = r.str(); nav.searchCount = r.int()
     case 128:
-      guard i + 6 <= n else { return n }
-      nav.toolbarSeen = true; nav.toolbarFlags = ops[i]
-      nav.hasToolbarTint = ops[i + 1] == 1; nav.toolbarTint = ops[i + 2]
-      nav.hasToolbarBackground = ops[i + 3] == 1; nav.toolbarBackground = ops[i + 4]
-      nav.toolbarSlots = ops[i + 5]
-      i += 6
+      guard r.has(6) else { return false }
+      nav.toolbarSeen = true; nav.toolbarFlags = r.int()
+      r.color(&nav.hasToolbarTint, &nav.toolbarTint); r.color(&nav.hasToolbarBackground, &nav.toolbarBackground); nav.toolbarSlots = r.int()
     case 129:
-      guard i + 8 <= n else { return n }
-      nav.itemSeen = true; nav.itemKey = str(i); nav.itemTitle = str(i + 1)
-      nav.itemIconUri = str(i + 2); nav.itemIconIsView = ops[i + 3] == 1
-      nav.itemBadgeKind = ops[i + 4]; nav.itemBadgeText = str(i + 5)
-      nav.itemDisabled = ops[i + 6] == 1; nav.itemSpacer = ops[i + 7] == 1
-      i += 8
+      guard r.has(8) else { return false }
+      nav.itemSeen = true; nav.itemKey = r.str(); nav.itemTitle = r.str(); nav.itemIconUri = r.str()
+      nav.itemIconIsView = r.bool(); nav.itemBadgeKind = r.int(); nav.itemBadgeText = r.str()
+      nav.itemDisabled = r.bool(); nav.itemSpacer = r.bool()
     default:
       assertionFailure("DirectPropSet: unknown nav prop id \(id)")
-      return n
+      return false
     }
-    return i
+    return true
   }
 
-  private func decodeStyleRecord(id: Int32, ops: [Int32], at: Int) -> Int {
-    let n = ops.count
-    var i = at
+  private func decodeStyleRecord(id: Int32, r: inout OpReader) -> Bool {
     style.touched = true
-    @inline(__always) func f(_ idx: Int) -> Float { Float(bitPattern: UInt32(bitPattern: ops[idx])) }
-
     switch id {
     case 140:
-      guard i < n else { return n }
-      let cnt = Int(ops[i]); i += 1
-      let span = cnt * 6
-      guard cnt >= 0, i + span <= n else { return n }
-      style.shadows = Array(ops[i..<(i + span)])
-      i += span
+      guard r.has(1) else { return false }
+      let cnt = Int(r.int()); let span = cnt * 6
+      guard cnt >= 0, r.has(span) else { return false }
+      style.shadows = r.slice(span)
     case 141:
-      guard i + 6 <= n else { return n }
-      style.hasSides = true; style.borderStyle = ops[i]; style.sideMask = ops[i + 1]
-      style.sideColors = (ops[i + 2], ops[i + 3], ops[i + 4], ops[i + 5])
-      i += 6
+      guard r.has(6) else { return false }
+      style.hasSides = true; style.borderStyle = r.int(); style.sideMask = r.int()
+      style.sideColors = (r.int(), r.int(), r.int(), r.int())
     case 142:
-      guard i + 4 <= n else { return n }
-      style.originXUnit = ops[i]; style.originX = f(i + 1)
-      style.originYUnit = ops[i + 2]; style.originY = f(i + 3)
-      i += 4
+      guard r.has(4) else { return false }
+      style.originXUnit = r.int(); style.originX = r.float(); style.originYUnit = r.int(); style.originY = r.float()
     case 143:
-      guard i < n else { return n }
-      let cnt = Int(ops[i]); i += 1
-      let span = cnt * 5
-      guard cnt >= 0, i + span <= n else { return n }
-      style.filters = Array(ops[i..<(i + span)])
-      i += span
+      guard r.has(1) else { return false }
+      let cnt = Int(r.int()); let span = cnt * 5
+      guard cnt >= 0, r.has(span) else { return false }
+      style.filters = r.slice(span)
     case 144:
-      guard i < n else { return n }
-      let cnt = Int(ops[i]); i += 1
-      guard cnt >= 2 && cnt <= 16 else { return n }
+      guard r.has(1) else { return false }
+      let cnt = Int(r.int())
+      guard cnt >= 2 && cnt <= 16 else { return false }
       let span = 4 + cnt * 2
-      guard i + span <= n else { return n }
-      style.linearGradient = Array(ops[i..<(i + span)])
-      i += span
+      guard r.has(span) else { return false }
+      style.linearGradient = r.slice(span)
     default:
       assertionFailure("DirectPropSet: unknown style record id \(id)")
-      return n
+      return false
     }
-    return i
+    return true
   }
 }

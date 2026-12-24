@@ -208,82 +208,51 @@ public final class DirectMotionHost: NSObject {
       let w = writesPtr[i]
       switch w.propCode {
       case 1: // opacity
-        st.motionMask |= (1 << 1)
+        st.motionMask |= DirectMotionBit.opacity
         st.motionOpacity = w.floatValue
         if !st.swipeOverridesAlpha {
           view.alpha = CGFloat(max(0, min(1, w.floatValue)))
         }
       case 2: // tx
-        st.motionMask |= (1 << 2)
-        st.motionTx = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.tx; st.motionTx = CGFloat(w.floatValue); touchedTransform = true
       case 3: // ty
-        st.motionMask |= (1 << 3)
-        st.motionTy = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.ty; st.motionTy = CGFloat(w.floatValue); touchedTransform = true
       case 4: // sx
-        st.motionMask |= (1 << 4)
-        st.motionSx = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.sx; st.motionSx = CGFloat(w.floatValue); touchedTransform = true
       case 5: // sy
-        st.motionMask |= (1 << 5)
-        st.motionSy = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.sy; st.motionSy = CGFloat(w.floatValue); touchedTransform = true
       case 6: // uniform scale
-        st.motionMask |= (1 << 4) | (1 << 5)
-        st.motionSx = CGFloat(w.floatValue)
-        st.motionSy = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.sx | DirectMotionBit.sy
+        st.motionSx = CGFloat(w.floatValue); st.motionSy = CGFloat(w.floatValue); touchedTransform = true
       case 7: // rotDeg
-        st.motionMask |= (1 << 7)
-        st.motionRotDeg = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.rotDeg; st.motionRotDeg = CGFloat(w.floatValue); touchedTransform = true
       case 8: // bgColor
-        st.motionHasBg = true
-        st.motionBgArgb = w.colorArgb
-        touchedBox = true
+        st.motionMask |= DirectMotionBit.bg; st.motionBgArgb = w.colorArgb; touchedBox = true
       case 9: // borderColor
-        st.motionHasBorderColor = true
-        st.motionBorderColorArgb = w.colorArgb
-        touchedBox = true
+        st.motionMask |= DirectMotionBit.borderColor; st.motionBorderColorArgb = w.colorArgb; touchedBox = true
       case 10: // borderRadius
-        st.motionHasRadius = true
-        st.motionRadius = CGFloat(max(0, w.floatValue))
-        touchedBox = true
+        st.motionMask |= DirectMotionBit.radius; st.motionRadius = CGFloat(max(0, w.floatValue)); touchedBox = true
       case 11: // zIndex
-        st.motionHasZIndex = true
-        st.motionZIndex = CGFloat(w.floatValue)
+        st.motionMask |= DirectMotionBit.zIndex; st.motionZIndex = CGFloat(w.floatValue)
         view.layer.zPosition = st.motionZIndex
       case 12: // width
-        st.motionHasWidth = true
-        st.motionWidth = CGFloat(max(0, w.floatValue))
-        touchedLayout = true
+        st.motionMask |= DirectMotionBit.width; st.motionWidth = CGFloat(max(0, w.floatValue)); touchedLayout = true
       case 13: // height
-        st.motionHasHeight = true
-        st.motionHeight = CGFloat(max(0, w.floatValue))
-        touchedLayout = true
+        st.motionMask |= DirectMotionBit.height; st.motionHeight = CGFloat(max(0, w.floatValue)); touchedLayout = true
       case 14: // top
-        st.motionHasTop = true
-        st.motionTop = CGFloat(w.floatValue)
-        touchedLayout = true
+        st.motionMask |= DirectMotionBit.top; st.motionTop = CGFloat(w.floatValue); touchedLayout = true
       case 15: // originX (pt)
-        st.motionHasOriginX = true
-        st.motionOriginX = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.originX; st.motionOriginX = CGFloat(w.floatValue); touchedTransform = true
       case 16: // originY (pt)
-        st.motionHasOriginY = true
-        st.motionOriginY = CGFloat(w.floatValue)
-        touchedTransform = true
+        st.motionMask |= DirectMotionBit.originY; st.motionOriginY = CGFloat(w.floatValue); touchedTransform = true
       case 17: // left
-        st.motionHasLeft = true
-        st.motionLeft = CGFloat(w.floatValue)
-        touchedLayout = true
+        st.motionMask |= DirectMotionBit.left; st.motionLeft = CGFloat(w.floatValue); touchedLayout = true
       case 18: // pointerEvents (0=auto, 1=none, 2=box-none, 3=box-only — matches MotionGraph.kt & DirectPointerEvents!)
         let code = max(0, min(3, Int32(w.floatValue.rounded())))
-        st.motionHasPointerEvents = true
+        st.motionMask |= DirectMotionBit.pointerEvents
         st.motionPointerEvents = DirectPointerEvents(rawValue: code) ?? .auto
       case 19: // textColor
-        st.motionHasTextColor = true
+        st.motionMask |= DirectMotionBit.textColor
         st.motionTextColorArgb = w.colorArgb
         if let tv = view as? DirectTextView {
           tv.setMotionTextColor(w.colorArgb)
@@ -308,10 +277,10 @@ public final class DirectMotionHost: NSObject {
     }
     if touchedTransform {
       DirectStyleApplier.applyEffectiveTransform(to: view)
-      let tx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
-      let ty = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
-      let sx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
-      let sy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
+      let tx = Float(st.hasMotion(DirectMotionBit.tx) ? st.motionTx : st.tx)
+      let ty = Float(st.hasMotion(DirectMotionBit.ty) ? st.motionTy : st.ty)
+      let sx = Float(st.hasMotion(DirectMotionBit.sx) ? st.motionSx : st.sx)
+      let sy = Float(st.hasMotion(DirectMotionBit.sy) ? st.motionSy : st.sy)
       SvelteDirectBridge.setAnimatedTransformForTag(tag, txPt: tx, tyPt: ty, scaleX: sx, scaleY: sy)
     }
     if touchedBox {
@@ -323,21 +292,9 @@ public final class DirectMotionHost: NSObject {
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
     guard let view = lookupView(tag) else { return }
     let st = view.directState
-    let hadLayout = st.motionHasWidth || st.motionHasHeight || st.motionHasLeft || st.motionHasTop
-    let hadTextColor = st.motionHasTextColor
+    let hadLayout = (st.motionMask & DirectMotionBit.layoutMask) != 0
+    let hadTextColor = st.hasMotion(DirectMotionBit.textColor)
     st.motionMask = 0
-    st.motionHasBg = false
-    st.motionHasBorderColor = false
-    st.motionHasRadius = false
-    st.motionHasZIndex = false
-    st.motionHasPointerEvents = false
-    st.motionHasWidth = false
-    st.motionHasHeight = false
-    st.motionHasLeft = false
-    st.motionHasTop = false
-    st.motionHasOriginX = false
-    st.motionHasOriginY = false
-    st.motionHasTextColor = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if !st.swipeOverridesAlpha {

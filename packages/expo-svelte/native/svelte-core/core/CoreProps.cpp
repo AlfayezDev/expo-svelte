@@ -64,6 +64,104 @@ CoreStatus DirectEngineCore::applyPropStream(
   return res;
 }
 
+namespace {
+
+inline std::optional<float> &borderWidthField(EdgePropsAux &e, int32_t edge) noexcept {
+  switch (edge) {
+    case 0: return e.borderL;
+    case 1: return e.borderT;
+    case 2: return e.borderR;
+    case 3: return e.borderB;
+    case 4: return e.borderStart;
+    case 5: return e.borderEnd;
+    default: return e.borderAll;
+  }
+}
+
+inline std::optional<float> &borderRadiusField(EdgePropsAux &e, int32_t edge) noexcept {
+  switch (edge) {
+    case 1: return e.radiusTL;
+    case 2: return e.radiusTR;
+    case 3: return e.radiusBR;
+    case 4: return e.radiusBL;
+    case 5: return e.radiusTS;
+    case 6: return e.radiusTE;
+    case 7: return e.radiusBS;
+    default: return e.radiusBE;
+  }
+}
+
+inline std::optional<int32_t> &borderColorField(EdgePropsAux &e, int32_t edge) noexcept {
+  switch (edge) {
+    case 1: return e.borderColorL;
+    case 2: return e.borderColorT;
+    case 3: return e.borderColorR;
+    case 4: return e.borderColorB;
+    case 5: return e.borderColorStart;
+    case 6: return e.borderColorEnd;
+    default: return e.borderColorAll;
+  }
+}
+
+inline bool readOptColor(const int32_t *ops, uint32_t &cursor, uint32_t end, bool &has, int32_t &argb) noexcept {
+  int32_t flag = 0;
+  if (!readInt(ops, cursor, end, flag) || !readInt(ops, cursor, end, argb)) return false;
+  has = flag != 0;
+  return true;
+}
+
+inline void putOptString(OutBatch &out, const std::string &s) {
+  out.putInt(s.empty() ? -1 : out.addString(s));
+}
+
+inline float finiteGt(float v, float lo, float fallback) noexcept {
+  return (std::isfinite(v) && v > lo) ? v : fallback;
+}
+
+inline float finiteGe(float v, float lo, float fallback) noexcept {
+  return (std::isfinite(v) && v >= lo) ? v : fallback;
+}
+
+inline bool readSliceBounds(
+    const int32_t *ops,
+    uint32_t &cursor,
+    uint32_t end,
+    uint32_t maxCount,
+    uint32_t &outStart,
+    int32_t &outCount) noexcept {
+  if (!readInt(ops, cursor, end, outCount) || outCount < 0 ||
+      static_cast<uint32_t>(outCount) > maxCount ||
+      cursor + static_cast<uint32_t>(outCount) > end) {
+    return false;
+  }
+  outStart = cursor;
+  cursor += static_cast<uint32_t>(outCount);
+  return true;
+}
+
+inline void copyIntsAndSanitizedFloats(
+    const int32_t *ops,
+    uint32_t intStart,
+    int32_t intCount,
+    uint32_t floatStart,
+    int32_t floatCount,
+    std::vector<int32_t> &dstInts,
+    std::vector<float> &dstFloats) {
+  dstInts.assign(ops + intStart, ops + intStart + intCount);
+  dstFloats.resize(static_cast<size_t>(floatCount));
+  for (int32_t k = 0; k < floatCount; ++k) {
+    dstFloats[static_cast<size_t>(k)] = sanitizeFloat(bitsToFloat(ops[floatStart + static_cast<uint32_t>(k)]));
+  }
+}
+
+template <typename T>
+inline const T &slabOrDefault(uint16_t slab, const SlabPool<T> &pool) noexcept {
+  static const T kDefault{};
+  return slab != kNoSlab ? pool.at(slab) : kDefault;
+}
+
+}  // namespace
+
 CoreStatus DirectEngineCore::applySingleProp(
     uint16_t slot,
     int32_t propId,
@@ -78,9 +176,11 @@ CoreStatus DirectEngineCore::applySingleProp(
   const Kind kind = arena_.kindOf(slot);
   p.setPropsTouched(true);
 
+  auto markMeasureDirty = [&]() noexcept {
+    if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+  };
   auto applyLength = [&](auto setPt, auto setPct, auto setAuto, uint8_t explicitBit) -> CoreStatus {
-    int32_t unit = 0;
-    float val = 0.f;
+    int32_t unit = 0; float val = 0.f;
     if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
     if (explicitBit != 0u) {
       const bool isExp = (unit == kUnitPoint || unit == kUnitPercent);
@@ -93,7 +193,6 @@ CoreStatus DirectEngineCore::applySingleProp(
     else setPt(yg, YGUndefined);
     return CoreStatus::Ok;
   };
-
   auto applyBoundLength = [&](auto setPt, auto setPct) -> CoreStatus {
     int32_t unit = 0; float val = 0.f;
     if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
@@ -104,71 +203,74 @@ CoreStatus DirectEngineCore::applySingleProp(
     }
     return CoreStatus::Ok;
   };
+  auto applyYgEnum = [&](auto setFn, auto mapFn) -> CoreStatus {
+    int32_t v = 0;
+    if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
+    if (yg) setFn(yg, mapFn(v));
+    return CoreStatus::Ok;
+  };
+  auto applyYgFloat = [&](auto setFn) -> CoreStatus {
+    float v = 0.f;
+    if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
+    if (yg) setFn(yg, v);
+    return CoreStatus::Ok;
+  };
+  auto applyYgEdge = [&](auto mapFn, auto setPt, auto setPct, auto setAuto) -> CoreStatus {
+    int32_t edge = 0, unit = 0; float val = 0.f;
+    if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
+      return CoreStatus::TruncatedCommand;
+    if (yg) {
+      const auto e = mapFn(edge);
+      if (unit == kUnitPoint) setPt(yg, e, val);
+      else if (unit == kUnitPercent) setPct(yg, e, val);
+      else if (unit == kUnitAuto) setAuto(yg, e);
+      else setPt(yg, e, YGUndefined);
+    }
+    return CoreStatus::Ok;
+  };
+  auto noAutoEdge = [](YGNodeRef, auto) {};
+  auto readA11yStr = [&](std::string A11yAux::*field) -> CoreStatus {
+    if (!readStringIdx(ops, cursor, end, strings, stringCount, ensureA11yAux(slot).*field))
+      return CoreStatus::TruncatedCommand;
+    aux_[slot].propsDirty = true;
+    return CoreStatus::Ok;
+  };
+  auto readKindInt = [&](Kind expect, auto assignFn) -> CoreStatus {
+    int32_t v = 0;
+    if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
+    if (kind == expect) { assignFn(v); aux_[slot].propsDirty = true; }
+    return CoreStatus::Ok;
+  };
+  auto readKindFloat = [&](Kind expect, auto assignFn) -> CoreStatus {
+    float v = 0.f;
+    if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
+    if (kind == expect) { assignFn(v); aux_[slot].propsDirty = true; }
+    return CoreStatus::Ok;
+  };
+  auto readKindColor = [&](Kind expect, auto assignFn) -> CoreStatus {
+    bool has = false; int32_t c = 0;
+    if (!readOptColor(ops, cursor, end, has, c)) return CoreStatus::TruncatedCommand;
+    if (kind == expect) { assignFn(has, c); aux_[slot].propsDirty = true; }
+    return CoreStatus::Ok;
+  };
 
   switch (propId) {
     // Yoga layout props
-    case kStyleWidth:
-      return applyLength(YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto, NodeProps::kFlagHasExplicitWidth);
-    case kStyleHeight:
-      return applyLength(YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto, NodeProps::kFlagHasExplicitHeight);
-    case kStyleMinWidth:
-      return applyBoundLength(YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent);
-    case kStyleMinHeight:
-      return applyBoundLength(YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent);
-    case kStyleMaxWidth:
-      return applyBoundLength(YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent);
-    case kStyleMaxHeight:
-      return applyBoundLength(YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent);
-    case kStyleFlexBasis:
-      return applyLength(YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto, 0u);
-    case kStyleFlexDirection: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexDirection(yg, flexDirFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleJustifyContent: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetJustifyContent(yg, justifyFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignItems: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignItems(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignSelf: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignSelf(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignContent: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignContent(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexWrap: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexWrap(yg, wrapFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStylePositionType: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPositionType(yg, positionTypeFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleDisplay: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDisplay(yg, displayFromCode(v));
-      return CoreStatus::Ok;
-    }
+    case kStyleWidth: return applyLength(YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto, NodeProps::kFlagHasExplicitWidth);
+    case kStyleHeight: return applyLength(YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto, NodeProps::kFlagHasExplicitHeight);
+    case kStyleMinWidth: return applyBoundLength(YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent);
+    case kStyleMinHeight: return applyBoundLength(YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent);
+    case kStyleMaxWidth: return applyBoundLength(YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent);
+    case kStyleMaxHeight: return applyBoundLength(YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent);
+    case kStyleFlexBasis: return applyLength(YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto, 0u);
+    case kStyleFlexDirection: return applyYgEnum(YGNodeStyleSetFlexDirection, flexDirFromCode);
+    case kStyleJustifyContent: return applyYgEnum(YGNodeStyleSetJustifyContent, justifyFromCode);
+    case kStyleAlignItems: return applyYgEnum(YGNodeStyleSetAlignItems, alignFromCode);
+    case kStyleAlignSelf: return applyYgEnum(YGNodeStyleSetAlignSelf, alignFromCode);
+    case kStyleAlignContent: return applyYgEnum(YGNodeStyleSetAlignContent, alignFromCode);
+    case kStyleFlexWrap: return applyYgEnum(YGNodeStyleSetFlexWrap, wrapFromCode);
+    case kStylePositionType: return applyYgEnum(YGNodeStyleSetPositionType, positionTypeFromCode);
+    case kStyleDisplay: return applyYgEnum(YGNodeStyleSetDisplay, displayFromCode);
     case kStyleOverflow: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
@@ -189,165 +291,65 @@ CoreStatus DirectEngineCore::applySingleProp(
       }
       return CoreStatus::Ok;
     }
-    case kStyleFlex: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlex(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexGrow: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexGrow(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexShrink: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexShrink(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleAspectRatio: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAspectRatio(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleMargin: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetMargin(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, val);
-        else if (unit == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
-        else YGNodeStyleSetMargin(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-    case kStylePadding: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetPadding(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, val);
-        else YGNodeStyleSetPadding(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-    case kStylePosition: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetPosition(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, val);
-        else YGNodeStyleSetPosition(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
+    case kStyleFlex: return applyYgFloat(YGNodeStyleSetFlex);
+    case kStyleFlexGrow: return applyYgFloat(YGNodeStyleSetFlexGrow);
+    case kStyleFlexShrink: return applyYgFloat(YGNodeStyleSetFlexShrink);
+    case kStyleAspectRatio: return applyYgFloat(YGNodeStyleSetAspectRatio);
+    case kStyleMargin: return applyYgEdge(edgeFromCode, YGNodeStyleSetMargin, YGNodeStyleSetMarginPercent, YGNodeStyleSetMarginAuto);
+    case kStylePadding: return applyYgEdge(edgeFromCode, YGNodeStyleSetPadding, YGNodeStyleSetPaddingPercent, noAutoEdge);
+    case kStylePosition: return applyYgEdge(edgeFromCode, YGNodeStyleSetPosition, YGNodeStyleSetPositionPercent, noAutoEdge);
+    case kStyleGap: return applyYgEdge(gutterFromCode, YGNodeStyleSetGap, YGNodeStyleSetGapPercent, noAutoEdge);
     case kStyleBorderWidth: {
       int32_t edge = 0; float val = 0.f;
       if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-      auto &e = ensureEdgeAux(slot);
-      switch (edge) {
-        case 0: e.borderL = val; break;
-        case 1: e.borderT = val; break;
-        case 2: e.borderR = val; break;
-        case 3: e.borderB = val; break;
-        case 4: e.borderStart = val; break;
-        case 5: e.borderEnd = val; break;
-        default: e.borderAll = val; break;
-      }
+      borderWidthField(ensureEdgeAux(slot), edge) = val;
       syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kStyleGap: {
-      int32_t gutter = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, gutter) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGGutter g = gutterFromCode(gutter);
-        if (unit == kUnitPoint) YGNodeStyleSetGap(yg, g, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, val);
-        else YGNodeStyleSetGap(yg, g, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
 
     // Common paint props
-    case kPropBackgroundColor: {
+    case kPropBackgroundColor:
       if (!readInt(ops, cursor, end, p.backgroundColor)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
-    case kPropOpacity: {
+    case kPropOpacity:
       if (!readFloat(ops, cursor, end, p.opacity)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
     case kPropBorderRadiusEdge:
     case kPropBorderRadiusPercent: {
       int32_t edge = 0; float val = 0.f;
       if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-      const bool isPct = (propId == kPropBorderRadiusPercent);
       const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
-      if (isPct) p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask | (1u << bit));
-      else p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
-      if (edge >= 1 && edge <= 8) {
-        auto &e = ensureEdgeAux(slot);
-        switch (edge) {
-          case 1: e.radiusTL = val; break;
-          case 2: e.radiusTR = val; break;
-          case 3: e.radiusBR = val; break;
-          case 4: e.radiusBL = val; break;
-          case 5: e.radiusTS = val; break;
-          case 6: e.radiusTE = val; break;
-          case 7: e.radiusBS = val; break;
-          case 8: e.radiusBE = val; break;
-        }
-      } else {
-        p.radiusAll = val;
-      }
+      p.radiusPercentMask = static_cast<uint16_t>(
+          propId == kPropBorderRadiusPercent ? (p.radiusPercentMask | (1u << bit)) : (p.radiusPercentMask & ~(1u << bit)));
+      if (bit != 0u) borderRadiusField(ensureEdgeAux(slot), edge) = val;
+      else p.radiusAll = val;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
     case kPropBorderColorEdge: {
       int32_t edge = 0, argb = 0;
       if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, argb)) return CoreStatus::TruncatedCommand;
-      auto &e = ensureEdgeAux(slot);
-      switch (edge) {
-        case 1: e.borderColorL = argb; break;
-        case 2: e.borderColorT = argb; break;
-        case 3: e.borderColorR = argb; break;
-        case 4: e.borderColorB = argb; break;
-        case 5: e.borderColorStart = argb; break;
-        case 6: e.borderColorEnd = argb; break;
-        default: e.borderColorAll = argb; break;
-      }
+      borderColorField(ensureEdgeAux(slot), edge) = argb;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
     case kPropBorderStyle: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.borderStyle = static_cast<uint8_t>(v < 0 ? 0 : (v > 2 ? 2 : v));
+      p.borderStyle = static_cast<uint8_t>(std::clamp(v, 0, 2));
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropTransform: {
+    case kPropTransform:
       if (!readFloat(ops, cursor, end, p.txDp) || !readFloat(ops, cursor, end, p.tyDp) ||
           !readFloat(ops, cursor, end, p.sx) || !readFloat(ops, cursor, end, p.sy) ||
           !readFloat(ops, cursor, end, p.rotDeg))
         return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
     case kPropTransformOrigin: {
       auto &d = ensureDecorAux(slot);
       if (!readInt(ops, cursor, end, d.transformOrigin.xUnit) || !readFloat(ops, cursor, end, d.transformOrigin.x) ||
@@ -359,29 +361,18 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropPointerEvents: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.pointerEvents = static_cast<uint8_t>(v < 0 ? 0 : (v > 3 ? 0 : v));
+      p.pointerEvents = static_cast<uint8_t>((v >= 0 && v <= 3) ? v : 0);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropElevation: {
+    case kPropElevation:
       if (!readFloat(ops, cursor, end, p.zIndex) || !readFloat(ops, cursor, end, p.elevationDp))
         return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
-    case kPropTestId: {
-      auto &ax = ensureA11yAux(slot);
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, ax.testId)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropAccessibilityLabel: {
-      auto &ax = ensureA11yAux(slot);
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, ax.accessibilityLabel))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
+    case kPropTestId: return readA11yStr(&A11yAux::testId);
+    case kPropAccessibilityLabel: return readA11yStr(&A11yAux::accessibilityLabel);
+    case kPropAccessibilityRole: return readA11yStr(&A11yAux::accessibilityRole);
     case kPropAccessible: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
@@ -390,25 +381,16 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropAccessibilityRole: {
-      auto &ax = ensureA11yAux(slot);
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, ax.accessibilityRole))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropHitSlop: {
+    case kPropHitSlop:
       if (!readFloat(ops, cursor, end, p.hitSlopL) || !readFloat(ops, cursor, end, p.hitSlopT) ||
           !readFloat(ops, cursor, end, p.hitSlopR) || !readFloat(ops, cursor, end, p.hitSlopB))
         return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
-    case kPropViewFlags: {
+    case kPropViewFlags:
       if (!readInt(ops, cursor, end, p.viewFlags)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
     case kPropA11yState: {
       int32_t bits = 0;
       if (!readInt(ops, cursor, end, bits)) return CoreStatus::TruncatedCommand;
@@ -423,8 +405,8 @@ CoreStatus DirectEngineCore::applySingleProp(
       return CoreStatus::Ok;
     }
     case kPropA11yHint: {
-      auto &ax = ensureA11yAux(slot);
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, ax.a11y.hint)) return CoreStatus::TruncatedCommand;
+      if (!readStringIdx(ops, cursor, end, strings, stringCount, ensureA11yAux(slot).a11y.hint))
+        return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -445,21 +427,15 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropA11yActions: {
       int32_t n = 0;
       if (!readInt(ops, cursor, end, n) || n < 0 || n > a11y::kMaxActions) return CoreStatus::TruncatedCommand;
-      auto &ax = ensureA11yAux(slot);
-      ax.a11y.actions.clear();
-      ax.a11y.actions.reserve(static_cast<size_t>(n));
+      auto &acts = ensureA11yAux(slot).a11y.actions;
+      acts.clear();
+      acts.reserve(static_cast<size_t>(n));
       for (int32_t i = 0; i < n; ++i) {
         a11y::Action act{};
-        int32_t labelIdx = -1;
         if (!readStringIdx(ops, cursor, end, strings, stringCount, act.name) ||
-            !readInt(ops, cursor, end, labelIdx))
+            !readStringIdx(ops, cursor, end, strings, stringCount, act.hasLabel, act.label))
           return CoreStatus::TruncatedCommand;
-        if (labelIdx >= 0) {
-          if (static_cast<uint32_t>(labelIdx) >= stringCount) return CoreStatus::TruncatedCommand;
-          act.hasLabel = true;
-          act.label = strings[static_cast<uint32_t>(labelIdx)];
-        }
-        ax.a11y.actions.push_back(std::move(act));
+        acts.push_back(std::move(act));
       }
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
@@ -467,34 +443,29 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropA11yMode: {
       int32_t mode = 0;
       if (!readInt(ops, cursor, end, mode)) return CoreStatus::TruncatedCommand;
-      auto &ax = ensureA11yAux(slot);
-      ax.a11y.liveRegion = static_cast<a11y::LiveRegion>(mode & 3);
-      ax.a11y.important = static_cast<a11y::Important>((mode >> 2) & 3);
-      ax.a11y.viewIsModal = ((mode >> 4) & 1) != 0;
+      auto &a = ensureA11yAux(slot).a11y;
+      a.liveRegion = static_cast<a11y::LiveRegion>(mode & 3);
+      a.important = static_cast<a11y::Important>((mode >> 2) & 3);
+      a.viewIsModal = ((mode >> 4) & 1) != 0;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropA11yRole: {
-      auto &ax = ensureA11yAux(slot);
-      if (!readInt(ops, cursor, end, ax.a11y.roleOrdinal)) return CoreStatus::TruncatedCommand;
+    case kPropA11yRole:
+      if (!readInt(ops, cursor, end, ensureA11yAux(slot).a11y.roleOrdinal)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    }
     case kPropBoxShadow: {
       int32_t n = 0;
       if (!readInt(ops, cursor, end, n) || n < 0 || n > 32) return CoreStatus::TruncatedCommand;
-      auto &d = ensureDecorAux(slot);
-      d.shadows.resize(static_cast<size_t>(n));
+      auto &sh = ensureDecorAux(slot).shadows;
+      sh.resize(static_cast<size_t>(n));
       for (int32_t i = 0; i < n; ++i) {
         int32_t inset = 0;
-        if (!readFloat(ops, cursor, end, d.shadows[i].offsetX) ||
-            !readFloat(ops, cursor, end, d.shadows[i].offsetY) ||
-            !readFloat(ops, cursor, end, d.shadows[i].blurRadius) ||
-            !readFloat(ops, cursor, end, d.shadows[i].spreadDistance) ||
-            !readInt(ops, cursor, end, d.shadows[i].color) ||
-            !readInt(ops, cursor, end, inset))
+        if (!readFloat(ops, cursor, end, sh[i].offsetX) || !readFloat(ops, cursor, end, sh[i].offsetY) ||
+            !readFloat(ops, cursor, end, sh[i].blurRadius) || !readFloat(ops, cursor, end, sh[i].spreadDistance) ||
+            !readInt(ops, cursor, end, sh[i].color) || !readInt(ops, cursor, end, inset))
           return CoreStatus::TruncatedCommand;
-        d.shadows[i].inset = inset != 0;
+        sh[i].inset = inset != 0;
       }
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
@@ -502,14 +473,12 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropFilter: {
       int32_t n = 0;
       if (!readInt(ops, cursor, end, n) || n < 0 || n > 32) return CoreStatus::TruncatedCommand;
-      auto &d = ensureDecorAux(slot);
-      d.filters.resize(static_cast<size_t>(n));
+      auto &fl = ensureDecorAux(slot).filters;
+      fl.resize(static_cast<size_t>(n));
       for (int32_t i = 0; i < n; ++i) {
-        if (!readInt(ops, cursor, end, d.filters[i].op) ||
-            !readFloat(ops, cursor, end, d.filters[i].a) ||
-            !readFloat(ops, cursor, end, d.filters[i].b) ||
-            !readFloat(ops, cursor, end, d.filters[i].c) ||
-            !readInt(ops, cursor, end, d.filters[i].color))
+        if (!readInt(ops, cursor, end, fl[i].op) || !readFloat(ops, cursor, end, fl[i].a) ||
+            !readFloat(ops, cursor, end, fl[i].b) || !readFloat(ops, cursor, end, fl[i].c) ||
+            !readInt(ops, cursor, end, fl[i].color))
           return CoreStatus::TruncatedCommand;
       }
       aux_[slot].propsDirty = true;
@@ -517,9 +486,8 @@ CoreStatus DirectEngineCore::applySingleProp(
     }
     case kPropLinearGradient: {
       int32_t n = 0;
-      if (!readInt(ops, cursor, end, n) || n < 0 || n > expo::svelteengine::stylewire::kMaxGradientStops) {
+      if (!readInt(ops, cursor, end, n) || n < 0 || n > expo::svelteengine::stylewire::kMaxGradientStops)
         return CoreStatus::TruncatedCommand;
-      }
       if (n < 2) {
         // Explicit empty/cleared gradient (count == 0 skips geometry payload; count == 1 invalid).
         if (n == 1) return CoreStatus::TruncatedCommand;
@@ -530,21 +498,14 @@ CoreStatus DirectEngineCore::applySingleProp(
       expo::svelteengine::stylewire::LinearGradient g{};
       g.count = n;
       if (!readFloat(ops, cursor, end, g.x0) || !readFloat(ops, cursor, end, g.y0) ||
-          !readFloat(ops, cursor, end, g.x1) || !readFloat(ops, cursor, end, g.y1)) {
+          !readFloat(ops, cursor, end, g.x1) || !readFloat(ops, cursor, end, g.y1))
         return CoreStatus::TruncatedCommand;
-      }
-      g.x0 = sanitizeFloat(g.x0);
-      g.y0 = sanitizeFloat(g.y0);
-      g.x1 = sanitizeFloat(g.x1);
-      g.y1 = sanitizeFloat(g.y1);
+      g.x0 = sanitizeFloat(g.x0); g.y0 = sanitizeFloat(g.y0);
+      g.x1 = sanitizeFloat(g.x1); g.y1 = sanitizeFloat(g.y1);
       for (int32_t i = 0; i < n; ++i) {
-        if (!readInt(ops, cursor, end, g.stops[i].color) || !readFloat(ops, cursor, end, g.stops[i].position)) {
+        if (!readInt(ops, cursor, end, g.stops[i].color) || !readFloat(ops, cursor, end, g.stops[i].position))
           return CoreStatus::TruncatedCommand;
-        }
-        float pos = sanitizeFloat(g.stops[i].position);
-        if (pos < 0.f) pos = 0.f;
-        if (pos > 1.f) pos = 1.f;
-        g.stops[i].position = pos;
+        g.stops[i].position = std::clamp(sanitizeFloat(g.stops[i].position), 0.f, 1.f);
       }
       auto &d = ensureDecorAux(slot);
       d.linearGradient = g;
@@ -554,176 +515,108 @@ CoreStatus DirectEngineCore::applySingleProp(
     }
 
     // Scroll props
-    case kPropScrollHorizontal: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).horizontal = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropScrollIndicator: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).showsIndicator = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropScrollEnabled: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).scrollEnabled = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropScrollThrottle: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).eventThrottle = v; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
+    case kPropScrollHorizontal: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).horizontal = v != 0; });
+    case kPropScrollIndicator: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).showsIndicator = v != 0; });
+    case kPropScrollEnabled: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).scrollEnabled = v != 0; });
+    case kPropScrollThrottle: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).eventThrottle = v; });
+    case kPropScrollDeceleration: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).decelerationRate = v; });
+    case kPropScrollKeyboardDismiss: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).keyboardDismissMode = v; });
+    case kPropScrollOverScroll: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).overScrollMode = v; });
     case kPropScrollContentOffset: {
       float ox = 0.f, oy = 0.f;
-      if (!readFloat(ops, cursor, end, ox) || !readFloat(ops, cursor, end, oy))
-        return CoreStatus::TruncatedCommand;
+      if (!readFloat(ops, cursor, end, ox) || !readFloat(ops, cursor, end, oy)) return CoreStatus::TruncatedCommand;
       if (kind == kScroll) {
         auto &sc = ensureScrollState(slot);
-        sc.contentOffsetX = ox;
-        sc.contentOffsetY = oy;
+        sc.contentOffsetX = ox; sc.contentOffsetY = oy;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropScrollSnap: {
-      int32_t paging = 0, align = 0, disMom = 0, sStart = 1, sEnd = 1;
-      float interval = 0.f;
+      int32_t paging = 0, align = 0, disMom = 0, sStart = 1, sEnd = 1; float interval = 0.f;
       if (!readInt(ops, cursor, end, paging) || !readFloat(ops, cursor, end, interval) ||
           !readInt(ops, cursor, end, align) || !readInt(ops, cursor, end, disMom) ||
           !readInt(ops, cursor, end, sStart) || !readInt(ops, cursor, end, sEnd))
         return CoreStatus::TruncatedCommand;
       if (kind == kScroll) {
         auto &sc = ensureScrollState(slot);
-        sc.pagingEnabled = paging != 0;
-        sc.snapToInterval = interval;
-        sc.snapToAlignment = align;
-        sc.disableIntervalMomentum = disMom != 0;
-        sc.snapToStart = sStart != 0;
-        sc.snapToEnd = sEnd != 0;
+        sc.pagingEnabled = paging != 0; sc.snapToInterval = interval; sc.snapToAlignment = align;
+        sc.disableIntervalMomentum = disMom != 0; sc.snapToStart = sStart != 0; sc.snapToEnd = sEnd != 0;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropScrollSnapOffsets: {
-      int32_t count = 0;
-      if (!readInt(ops, cursor, end, count) || count < 0 || count > 256) return CoreStatus::TruncatedCommand;
+      uint32_t start = 0; int32_t count = 0;
+      if (!readSliceBounds(ops, cursor, end, 256u, start, count)) return CoreStatus::TruncatedCommand;
       if (kind == kScroll) {
-        auto &sc = ensureScrollState(slot);
-        sc.snapToOffsets.resize(static_cast<size_t>(count));
-        for (int32_t i = 0; i < count; ++i) {
-          if (!readFloat(ops, cursor, end, sc.snapToOffsets[static_cast<size_t>(i)]))
-            return CoreStatus::TruncatedCommand;
-        }
+        auto &dst = ensureScrollState(slot).snapToOffsets;
+        dst.resize(static_cast<size_t>(count));
+        for (int32_t i = 0; i < count; ++i) dst[static_cast<size_t>(i)] = bitsToFloat(ops[start + static_cast<uint32_t>(i)]);
         aux_[slot].propsDirty = true;
-      } else {
-        for (int32_t i = 0; i < count; ++i) {
-          float sink = 0.f;
-          if (!readFloat(ops, cursor, end, sink)) return CoreStatus::TruncatedCommand;
-        }
       }
       return CoreStatus::Ok;
     }
-    case kPropScrollDeceleration: {
-      float v = 0.998f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).decelerationRate = v; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropScrollKeyboardDismiss: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).keyboardDismissMode = v; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropScrollOverScroll: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kScroll) { ensureScrollState(slot).overScrollMode = v; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
 
-    // View-kind props (Input, Switch, Spinner, Image, Modal)
+    // View-kind props (Input, Switch, Spinner, Image, List, Swipe, Blur, Plugin, Canvas, Modal)
     case kPropInputTextProp: {
       std::string txt; int32_t ec = 0;
       if (!readStringIdx(ops, cursor, end, strings, stringCount, txt) || !readInt(ops, cursor, end, ec))
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.text = std::move(txt);
-        inp.mostRecentEventCount = ec;
-        aux_[slot].propsDirty = true;
-        aux_[slot].stateDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+        inp.text = std::move(txt); inp.mostRecentEventCount = ec;
+        aux_[slot].propsDirty = true; aux_[slot].stateDirty = true;
+        markMeasureDirty();
       }
       return CoreStatus::Ok;
     }
     case kPropInputTextStyle: {
-      int32_t hasColor = 0, color = 0, fw = 0, italic = 0, align = 0, allowScale = 1;
+      bool hasColor = false;
+      int32_t color = 0, fw = 0, italic = 0, align = 0, allowScale = 1;
       float fs = 14.f, ls = 0.f, lh = 0.f, maxMult = std::numeric_limits<float>::quiet_NaN();
       std::string fam;
-      if (!readFloat(ops, cursor, end, fs) ||
-          !readInt(ops, cursor, end, hasColor) || !readInt(ops, cursor, end, color) ||
+      if (!readFloat(ops, cursor, end, fs) || !readOptColor(ops, cursor, end, hasColor, color) ||
           !readInt(ops, cursor, end, fw) || !readInt(ops, cursor, end, italic) ||
           !readStringIdx(ops, cursor, end, strings, stringCount, fam) ||
-          !readFloat(ops, cursor, end, ls) ||
-          !readFloat(ops, cursor, end, lh) ||
-          !readInt(ops, cursor, end, align) ||
-          !readInt(ops, cursor, end, allowScale) ||
+          !readFloat(ops, cursor, end, ls) || !readFloat(ops, cursor, end, lh) ||
+          !readInt(ops, cursor, end, align) || !readInt(ops, cursor, end, allowScale) ||
           !readFloat(ops, cursor, end, maxMult))
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.fontSizeDp = fs;
-        inp.hasColor = hasColor != 0;
-        inp.color = color;
-        inp.fontWeight = fw;
-        inp.italic = italic != 0;
-        inp.fontFamily = std::move(fam);
-        inp.letterSpacingDp = ls;
-        inp.lineHeightDp = lh;
-        inp.textAlign = align;
-        inp.allowFontScaling = allowScale != 0;
+        inp.fontSizeDp = fs; inp.hasColor = hasColor; inp.color = color; inp.fontWeight = fw;
+        inp.italic = italic != 0; inp.fontFamily = std::move(fam); inp.letterSpacingDp = ls;
+        inp.lineHeightDp = lh; inp.textAlign = align; inp.allowFontScaling = allowScale != 0;
         inp.maxFontSizeMultiplier = maxMult;
         aux_[slot].propsDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+        markMeasureDirty();
       }
       return CoreStatus::Ok;
     }
     case kPropInputPlaceholder: {
-      std::string ph; int32_t hasColor = 0, color = 0;
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, ph) ||
-          !readInt(ops, cursor, end, hasColor) || !readInt(ops, cursor, end, color))
+      std::string ph; bool hasColor = false; int32_t color = 0;
+      if (!readStringIdx(ops, cursor, end, strings, stringCount, ph) || !readOptColor(ops, cursor, end, hasColor, color))
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.placeholder = std::move(ph);
-        inp.hasPlaceholderColor = hasColor != 0;
-        inp.placeholderColor = color;
+        inp.placeholder = std::move(ph); inp.hasPlaceholderColor = hasColor; inp.placeholderColor = color;
         aux_[slot].propsDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+        markMeasureDirty();
       }
       return CoreStatus::Ok;
     }
     case kPropInputBehavior: {
       int32_t sec = 0, multi = 0, edit = 1, maxLen = -1, pad = 1;
-      if (!readInt(ops, cursor, end, sec) || !readInt(ops, cursor, end, multi) ||
-          !readInt(ops, cursor, end, edit) || !readInt(ops, cursor, end, maxLen) ||
-          !readInt(ops, cursor, end, pad))
+      if (!readInt(ops, cursor, end, sec) || !readInt(ops, cursor, end, multi) || !readInt(ops, cursor, end, edit) ||
+          !readInt(ops, cursor, end, maxLen) || !readInt(ops, cursor, end, pad))
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.secure = sec != 0;
-        inp.multiline = multi != 0;
-        inp.editable = edit != 0;
-        inp.maxLength = maxLen;
-        inp.includeFontPadding = pad != 0;
+        inp.secure = sec != 0; inp.multiline = multi != 0; inp.editable = edit != 0;
+        inp.maxLength = maxLen; inp.includeFontPadding = pad != 0;
         aux_[slot].propsDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+        markMeasureDirty();
       }
       return CoreStatus::Ok;
     }
@@ -733,36 +626,29 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.keyboardType = kb;
-        inp.autoCapitalize = ac;
-        inp.autoCorrect = cor;
+        inp.keyboardType = kb; inp.autoCapitalize = ac; inp.autoCorrect = cor;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropInputReturnKey: {
       int32_t rk = 0, sb = 0;
-      if (!readInt(ops, cursor, end, rk) || !readInt(ops, cursor, end, sb))
-        return CoreStatus::TruncatedCommand;
+      if (!readInt(ops, cursor, end, rk) || !readInt(ops, cursor, end, sb)) return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.returnKeyType = rk;
-        inp.submitBehavior = sb;
+        inp.returnKeyType = rk; inp.submitBehavior = sb;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropInputColors: {
-      int32_t hasSel = 0, selC = 0, hasCur = 0, curC = 0;
-      if (!readInt(ops, cursor, end, hasSel) || !readInt(ops, cursor, end, selC) ||
-          !readInt(ops, cursor, end, hasCur) || !readInt(ops, cursor, end, curC))
+      bool hasSel = false, hasCur = false; int32_t selC = 0, curC = 0;
+      if (!readOptColor(ops, cursor, end, hasSel, selC) || !readOptColor(ops, cursor, end, hasCur, curC))
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.hasSelectionColor = hasSel != 0;
-        inp.selectionColor = selC;
-        inp.hasCursorColor = hasCur != 0;
-        inp.cursorColor = curC;
+        inp.hasSelectionColor = hasSel; inp.selectionColor = selC;
+        inp.hasCursorColor = hasCur; inp.cursorColor = curC;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -773,9 +659,7 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.autoFocus = af != 0;
-        inp.selectTextOnFocus = sof != 0;
-        inp.caretHidden = ch != 0;
+        inp.autoFocus = af != 0; inp.selectTextOnFocus = sof != 0; inp.caretHidden = ch != 0;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -786,9 +670,7 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.selectionCode = sc;
-        inp.selectionStart = ss;
-        inp.selectionEnd = se;
+        inp.selectionCode = sc; inp.selectionStart = ss; inp.selectionEnd = se;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -800,99 +682,48 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.autoComplete = std::move(ac);
-        inp.importantForAutofill = imp;
-        inp.showSoftInputOnFocus = soft;
+        inp.autoComplete = std::move(ac); inp.importantForAutofill = imp; inp.showSoftInputOnFocus = soft;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropInputEvents: {
       int32_t csc = -1, scc = -1;
-      if (!readInt(ops, cursor, end, csc) || !readInt(ops, cursor, end, scc))
-        return CoreStatus::TruncatedCommand;
+      if (!readInt(ops, cursor, end, csc) || !readInt(ops, cursor, end, scc)) return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.onContentSizeChangeCode = csc;
-        inp.onScrollCode = scc;
+        inp.onContentSizeChangeCode = csc; inp.onScrollCode = scc;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropInputAlignment: {
       int32_t tav = 0, wd = 0;
-      if (!readInt(ops, cursor, end, tav) || !readInt(ops, cursor, end, wd))
-        return CoreStatus::TruncatedCommand;
+      if (!readInt(ops, cursor, end, tav) || !readInt(ops, cursor, end, wd)) return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.textAlignVertical = tav;
-        inp.writingDirection = wd;
+        inp.textAlignVertical = tav; inp.writingDirection = wd;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
-    case kPropSwitchValue: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { ensureSwitchState(slot).value = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchEnabled: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { ensureSwitchState(slot).enabled = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchThumb: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { auto &s = ensureSwitchState(slot); s.hasThumb = has != 0; s.thumbColor = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackFalse: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { auto &s = ensureSwitchState(slot); s.hasTrackFalse = has != 0; s.trackFalse = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackTrue: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { auto &s = ensureSwitchState(slot); s.hasTrackTrue = has != 0; s.trackTrue = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackTint: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c)) return CoreStatus::TruncatedCommand;
-      if (kind == kSwitch) { auto &s = ensureSwitchState(slot); s.hasTrackTint = has != 0; s.trackTint = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerStyle: {
-      int32_t sc = 0;
-      if (!readInt(ops, cursor, end, sc)) return CoreStatus::TruncatedCommand;
-      if (kind == kProgress) {
-        ensureSpinnerState(slot).styleCode = sc;
-        aux_[slot].propsDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      }
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerAnimating: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (kind == kProgress) { ensureSpinnerState(slot).animating = v != 0; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerColor: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c)) return CoreStatus::TruncatedCommand;
-      if (kind == kProgress) { auto &sp = ensureSpinnerState(slot); sp.hasColor = has != 0; sp.color = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
+    case kPropSwitchValue: return readKindInt(kSwitch, [&](int32_t v) { ensureSwitchState(slot).value = v != 0; });
+    case kPropSwitchEnabled: return readKindInt(kSwitch, [&](int32_t v) { ensureSwitchState(slot).enabled = v != 0; });
+    case kPropSwitchThumb: return readKindColor(kSwitch, [&](bool h, int32_t c) { auto &s = ensureSwitchState(slot); s.hasThumb = h; s.thumbColor = c; });
+    case kPropSwitchTrackFalse: return readKindColor(kSwitch, [&](bool h, int32_t c) { auto &s = ensureSwitchState(slot); s.hasTrackFalse = h; s.trackFalse = c; });
+    case kPropSwitchTrackTrue: return readKindColor(kSwitch, [&](bool h, int32_t c) { auto &s = ensureSwitchState(slot); s.hasTrackTrue = h; s.trackTrue = c; });
+    case kPropSwitchTrackTint: return readKindColor(kSwitch, [&](bool h, int32_t c) { auto &s = ensureSwitchState(slot); s.hasTrackTint = h; s.trackTint = c; });
+    case kPropSpinnerStyle: return readKindInt(kProgress, [&](int32_t sc) { ensureSpinnerState(slot).styleCode = sc; markMeasureDirty(); });
+    case kPropSpinnerAnimating: return readKindInt(kProgress, [&](int32_t v) { ensureSpinnerState(slot).animating = v != 0; });
+    case kPropSpinnerColor: return readKindColor(kProgress, [&](bool h, int32_t c) { auto &sp = ensureSpinnerState(slot); sp.hasColor = h; sp.color = c; });
     case kPropSpinnerProgress: {
       int32_t indet = 1; float prog = 0.f;
       if (!readInt(ops, cursor, end, indet) || !readFloat(ops, cursor, end, prog)) return CoreStatus::TruncatedCommand;
-      if (kind == kProgress) { auto &sp = ensureSpinnerState(slot); sp.indeterminate = indet != 0; sp.progress = prog; aux_[slot].propsDirty = true; }
+      if (kind == kProgress) {
+        auto &sp = ensureSpinnerState(slot);
+        sp.indeterminate = indet != 0; sp.progress = prog;
+        aux_[slot].propsDirty = true;
+      }
       return CoreStatus::Ok;
     }
     case kPropImageSource: {
@@ -902,70 +733,41 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kImage) {
         auto &im = ensureImageState(slot);
-        im.uri = std::move(uri);
-        im.widthDp = w;
-        im.heightDp = h;
-        im.scale = sc;
+        im.uri = std::move(uri); im.widthDp = w; im.heightDp = h; im.scale = sc;
         aux_[slot].propsDirty = true;
-        if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
+        markMeasureDirty();
       }
       return CoreStatus::Ok;
     }
-    case kPropImageResizeMode: {
-      int32_t rm = 0;
-      if (!readInt(ops, cursor, end, rm)) return CoreStatus::TruncatedCommand;
-      if (kind == kImage) { ensureImageState(slot).resizeMode = rm; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
-    case kPropImageTint: {
-      int32_t has = 0, c = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, c))
-        return CoreStatus::TruncatedCommand;
-      if (kind == kImage) { auto &im = ensureImageState(slot); im.hasTint = has != 0; im.tintColor = c; aux_[slot].propsDirty = true; }
-      return CoreStatus::Ok;
-    }
+    case kPropImageResizeMode: return readKindInt(kImage, [&](int32_t rm) { ensureImageState(slot).resizeMode = rm; });
+    case kPropImageTint: return readKindColor(kImage, [&](bool h, int32_t c) { auto &im = ensureImageState(slot); im.hasTint = h; im.tintColor = c; });
     case kPropImageHeaders: {
       int32_t count = 0;
       if (!readInt(ops, cursor, end, count) || count < 0 || count > 64) return CoreStatus::TruncatedCommand;
-      if (kind == kImage) {
-        auto &im = ensureImageState(slot);
-        im.headers.clear();
-        im.headers.reserve(static_cast<size_t>(count));
-        for (int32_t i = 0; i < count; ++i) {
-          std::string k, v;
-          if (!readStringIdx(ops, cursor, end, strings, stringCount, k) ||
-              !readStringIdx(ops, cursor, end, strings, stringCount, v))
-            return CoreStatus::TruncatedCommand;
-          im.headers.emplace_back(std::move(k), std::move(v));
-        }
-        aux_[slot].propsDirty = true;
-      } else {
-        for (int32_t i = 0; i < count; ++i) {
-          std::string k, v;
-          if (!readStringIdx(ops, cursor, end, strings, stringCount, k) ||
-              !readStringIdx(ops, cursor, end, strings, stringCount, v))
-            return CoreStatus::TruncatedCommand;
-        }
+      auto *dst = (kind == kImage) ? &ensureImageState(slot).headers : nullptr;
+      if (dst) { dst->clear(); dst->reserve(static_cast<size_t>(count)); }
+      for (int32_t i = 0; i < count; ++i) {
+        std::string k, v;
+        if (!readStringIdx(ops, cursor, end, strings, stringCount, k) ||
+            !readStringIdx(ops, cursor, end, strings, stringCount, v))
+          return CoreStatus::TruncatedCommand;
+        if (dst) dst->emplace_back(std::move(k), std::move(v));
       }
+      if (dst) aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
     case kPropImageOptions: {
-      std::string ck, rk;
-      int32_t policy = 0, format = 0, transMs = 0;
+      std::string ck, rk; int32_t policy = 0, format = 0, transMs = 0;
       if (!readStringIdx(ops, cursor, end, strings, stringCount, ck) ||
           !readStringIdx(ops, cursor, end, strings, stringCount, rk) ||
-          !readInt(ops, cursor, end, policy) ||
-          !readInt(ops, cursor, end, format) ||
-          !readInt(ops, cursor, end, transMs)) {
+          !readInt(ops, cursor, end, policy) || !readInt(ops, cursor, end, format) || !readInt(ops, cursor, end, transMs))
         return CoreStatus::TruncatedCommand;
-      }
       if (kind == kImage) {
         auto &im = ensureImageState(slot);
-        im.cacheKey = std::move(ck);
-        im.recyclingKey = std::move(rk);
+        im.cacheKey = std::move(ck); im.recyclingKey = std::move(rk);
         im.cachePolicy = (policy >= 0 && policy <= 3) ? policy : 0;
         im.decodeFormat = (format == 1) ? 1 : 0;
-        im.transitionMs = transMs > 0 ? (transMs > 10000 ? 10000 : transMs) : 0;
+        im.transitionMs = std::clamp(transMs, 0, 10000);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -973,80 +775,57 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropListConfig: {
       int32_t totalCount = 0, flags = 0, overscan = 6, initialIndex = -1;
       float estDp = 96.f, padStartDp = 0.f, padEndDp = 0.f;
-      if (!readInt(ops, cursor, end, totalCount) ||
-          !readFloat(ops, cursor, end, estDp) ||
-          !readInt(ops, cursor, end, flags) ||
-          !readFloat(ops, cursor, end, padStartDp) ||
-          !readFloat(ops, cursor, end, padEndDp) ||
-          !readInt(ops, cursor, end, overscan) ||
-          !readInt(ops, cursor, end, initialIndex)) {
+      if (!readInt(ops, cursor, end, totalCount) || !readFloat(ops, cursor, end, estDp) ||
+          !readInt(ops, cursor, end, flags) || !readFloat(ops, cursor, end, padStartDp) ||
+          !readFloat(ops, cursor, end, padEndDp) || !readInt(ops, cursor, end, overscan) ||
+          !readInt(ops, cursor, end, initialIndex))
         return CoreStatus::TruncatedCommand;
-      }
       if (kind == kList) {
         auto &ls = ensureListState(slot);
-        ls.totalCount = totalCount > 0 ? totalCount : 0;
-        ls.estimatedItemDp = (std::isfinite(estDp) && estDp >= 1.f) ? estDp : 96.f;
+        ls.totalCount = std::max(totalCount, 0);
+        ls.estimatedItemDp = finiteGe(estDp, 1.f, 96.f);
         ls.flags = flags;
-        ls.padStartDp = std::isfinite(padStartDp) ? padStartDp : 0.f;
-        ls.padEndDp = std::isfinite(padEndDp) ? padEndDp : 0.f;
-        ls.overscan = overscan < 2 ? 2 : (overscan > 64 ? 64 : overscan);
+        ls.padStartDp = sanitizeFloat(padStartDp);
+        ls.padEndDp = sanitizeFloat(padEndDp);
+        ls.overscan = std::clamp(overscan, 2, 64);
         ls.initialIndex = initialIndex;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropListItem: {
-      int32_t role = 0, itemIdx = -1;
-      std::string key;
-      if (!readInt(ops, cursor, end, role) ||
-          !readInt(ops, cursor, end, itemIdx) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, key)) {
+      int32_t role = 0, itemIdx = -1; std::string key;
+      if (!readInt(ops, cursor, end, role) || !readInt(ops, cursor, end, itemIdx) ||
+          !readStringIdx(ops, cursor, end, strings, stringCount, key))
         return CoreStatus::TruncatedCommand;
-      }
       p.setHasListItem(true);
       p.listRole = static_cast<uint8_t>((role >= 0 && role <= 3) ? role : 0);
       p.listItemIndex = itemIdx;
-      if (!key.empty() || p.a11ySlab != kNoSlab) {
-        ensureA11yAux(slot).listItemKey = std::move(key);
-      }
+      if (!key.empty() || p.a11ySlab != kNoSlab) ensureA11yAux(slot).listItemKey = std::move(key);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
     case kPropSwipeConfig: {
       int32_t mode = 0, enabled = 1, pullDir = -1, reduceMotion = 0;
-      float leftW = 0.f, rightW = 0.f, arm = 0.f, hyst = 12.f;
-      float linEnd = 56.f, maxPull = 76.f, pullArm = 50.f, pullDisarm = 42.f;
+      float leftW = 0.f, rightW = 0.f, arm = 0.f, hyst = 12.f, linEnd = 56.f, maxPull = 76.f, pullArm = 50.f, pullDisarm = 42.f;
       std::string resetKey;
-      if (!readInt(ops, cursor, end, mode) ||
-          !readInt(ops, cursor, end, enabled) ||
-          !readFloat(ops, cursor, end, leftW) ||
-          !readFloat(ops, cursor, end, rightW) ||
-          !readFloat(ops, cursor, end, arm) ||
-          !readFloat(ops, cursor, end, hyst) ||
-          !readInt(ops, cursor, end, pullDir) ||
-          !readFloat(ops, cursor, end, linEnd) ||
-          !readFloat(ops, cursor, end, maxPull) ||
-          !readFloat(ops, cursor, end, pullArm) ||
-          !readFloat(ops, cursor, end, pullDisarm) ||
-          !readInt(ops, cursor, end, reduceMotion) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, resetKey)) {
+      if (!readInt(ops, cursor, end, mode) || !readInt(ops, cursor, end, enabled) ||
+          !readFloat(ops, cursor, end, leftW) || !readFloat(ops, cursor, end, rightW) ||
+          !readFloat(ops, cursor, end, arm) || !readFloat(ops, cursor, end, hyst) ||
+          !readInt(ops, cursor, end, pullDir) || !readFloat(ops, cursor, end, linEnd) ||
+          !readFloat(ops, cursor, end, maxPull) || !readFloat(ops, cursor, end, pullArm) ||
+          !readFloat(ops, cursor, end, pullDisarm) || !readInt(ops, cursor, end, reduceMotion) ||
+          !readStringIdx(ops, cursor, end, strings, stringCount, resetKey))
         return CoreStatus::TruncatedCommand;
-      }
       if (kind == kSwipeRow) {
         auto &sw = ensureSwipeState(slot);
-        sw.mode = mode == 1 ? 1 : 0;
-        sw.enabled = enabled != 0;
-        sw.leftWidthDp = std::isfinite(leftW) && leftW > 0.f ? leftW : 0.f;
-        sw.rightWidthDp = std::isfinite(rightW) && rightW > 0.f ? rightW : 0.f;
-        sw.armDp = std::isfinite(arm) && arm > 0.f ? arm : 0.f;
-        sw.hysteresisDp = std::isfinite(hyst) && hyst >= 0.f ? hyst : 12.f;
+        sw.mode = mode == 1 ? 1 : 0; sw.enabled = enabled != 0;
+        sw.leftWidthDp = finiteGt(leftW, 0.f, 0.f); sw.rightWidthDp = finiteGt(rightW, 0.f, 0.f);
+        sw.armDp = finiteGt(arm, 0.f, 0.f); sw.hysteresisDp = finiteGe(hyst, 0.f, 12.f);
         sw.pullDir = pullDir >= 0 ? 1 : -1;
-        sw.linearEndDp = std::isfinite(linEnd) && linEnd > 0.f ? linEnd : 56.f;
-        sw.maxPullDp = std::isfinite(maxPull) && maxPull > 0.f ? maxPull : 76.f;
-        sw.pullArmDp = std::isfinite(pullArm) && pullArm > 0.f ? pullArm : 50.f;
-        sw.pullDisarmDp = std::isfinite(pullDisarm) && pullDisarm >= 0.f ? pullDisarm : 42.f;
-        sw.reduceMotion = reduceMotion != 0;
-        sw.resetKey = std::move(resetKey);
+        sw.linearEndDp = finiteGt(linEnd, 0.f, 56.f); sw.maxPullDp = finiteGt(maxPull, 0.f, 76.f);
+        sw.pullArmDp = finiteGt(pullArm, 0.f, 50.f); sw.pullDisarmDp = finiteGe(pullDisarm, 0.f, 42.f);
+        sw.reduceMotion = reduceMotion != 0; sw.resetKey = std::move(resetKey);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -1059,60 +838,35 @@ CoreStatus DirectEngineCore::applySingleProp(
       return CoreStatus::Ok;
     }
     case kPropBlurConfig: {
-      float intensity = 50.f;
-      std::string tint;
-      if (!readFloat(ops, cursor, end, intensity) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, tint))
+      float intensity = 50.f; std::string tint;
+      if (!readFloat(ops, cursor, end, intensity) || !readStringIdx(ops, cursor, end, strings, stringCount, tint))
         return CoreStatus::TruncatedCommand;
-      if (!std::isfinite(intensity)) intensity = 50.f;
-      if (intensity < 0.f) intensity = 0.f;
-      if (intensity > 100.f) intensity = 100.f;
+      intensity = std::clamp(std::isfinite(intensity) ? intensity : 50.f, 0.f, 100.f);
       if (kind == kBlur) {
         auto &bl = ensureBlurState(slot);
-        bl.intensity = intensity;
-        bl.tint = std::move(tint);
+        bl.intensity = intensity; bl.tint = std::move(tint);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropPluginProps: {
       std::string pluginType;
-      int32_t intCount = 0;
+      uint32_t intStart = 0, floatStart = 0;
+      int32_t intCount = 0, floatCount = 0, strCount = 0;
       if (!readStringIdx(ops, cursor, end, strings, stringCount, pluginType) ||
-          !readInt(ops, cursor, end, intCount) || intCount < 0 ||
-          static_cast<uint32_t>(intCount) > kMaxPluginInts)
-        return CoreStatus::TruncatedCommand;
-      if (cursor + static_cast<uint32_t>(intCount) > end) return CoreStatus::TruncatedCommand;
-      const uint32_t intStart = cursor;
-      cursor += static_cast<uint32_t>(intCount);
-      int32_t floatCount = 0;
-      if (!readInt(ops, cursor, end, floatCount) || floatCount < 0 ||
-          static_cast<uint32_t>(floatCount) > kMaxPluginFloats ||
-          cursor + static_cast<uint32_t>(floatCount) > end)
-        return CoreStatus::TruncatedCommand;
-      const uint32_t floatStart = cursor;
-      cursor += static_cast<uint32_t>(floatCount);
-      int32_t strCount = 0;
-      if (!readInt(ops, cursor, end, strCount) || strCount < 0 ||
-          static_cast<uint32_t>(strCount) > kMaxPluginStrings ||
-          cursor + static_cast<uint32_t>(strCount) > end)
+          !readSliceBounds(ops, cursor, end, kMaxPluginInts, intStart, intCount) ||
+          !readSliceBounds(ops, cursor, end, kMaxPluginFloats, floatStart, floatCount) ||
+          !readInt(ops, cursor, end, strCount) || strCount < 0 ||
+          static_cast<uint32_t>(strCount) > kMaxPluginStrings || cursor + static_cast<uint32_t>(strCount) > end)
         return CoreStatus::TruncatedCommand;
       if (kind == kDirectPlugin) {
         auto &pl = ensurePluginState(slot);
         pl.pluginType = std::move(pluginType);
-        pl.ints.resize(static_cast<size_t>(intCount));
-        for (int32_t k = 0; k < intCount; ++k) pl.ints[static_cast<size_t>(k)] = ops[intStart + static_cast<uint32_t>(k)];
-        pl.floats.resize(static_cast<size_t>(floatCount));
-        for (int32_t k = 0; k < floatCount; ++k) {
-          float fv = 0.f;
-          std::memcpy(&fv, &ops[floatStart + static_cast<uint32_t>(k)], sizeof(float));
-          pl.floats[static_cast<size_t>(k)] = sanitizeFloat(fv);
-        }
+        copyIntsAndSanitizedFloats(ops, intStart, intCount, floatStart, floatCount, pl.ints, pl.floats);
         pl.strings.resize(static_cast<size_t>(strCount));
         for (int32_t k = 0; k < strCount; ++k) {
-          if (!readStringIdx(ops, cursor, end, strings, stringCount, pl.strings[static_cast<size_t>(k)])) {
+          if (!readStringIdx(ops, cursor, end, strings, stringCount, pl.strings[static_cast<size_t>(k)]))
             return CoreStatus::TruncatedCommand;
-          }
         }
         aux_[slot].propsDirty = true;
       } else {
@@ -1121,48 +875,27 @@ CoreStatus DirectEngineCore::applySingleProp(
       return CoreStatus::Ok;
     }
     case kPropCanvasCommands: {
-      int32_t intCount = 0;
-      if (!readInt(ops, cursor, end, intCount) || intCount < 0 ||
-          static_cast<uint32_t>(intCount) > kMaxCanvasInts ||
-          cursor + static_cast<uint32_t>(intCount) > end)
+      uint32_t intStart = 0, floatStart = 0;
+      int32_t intCount = 0, floatCount = 0;
+      if (!readSliceBounds(ops, cursor, end, kMaxCanvasInts, intStart, intCount) ||
+          !readSliceBounds(ops, cursor, end, kMaxCanvasFloats, floatStart, floatCount))
         return CoreStatus::TruncatedCommand;
-      const uint32_t intStart = cursor;
-      cursor += static_cast<uint32_t>(intCount);
-      int32_t floatCount = 0;
-      if (!readInt(ops, cursor, end, floatCount) || floatCount < 0 ||
-          static_cast<uint32_t>(floatCount) > kMaxCanvasFloats ||
-          cursor + static_cast<uint32_t>(floatCount) > end)
-        return CoreStatus::TruncatedCommand;
-      const uint32_t floatStart = cursor;
-      cursor += static_cast<uint32_t>(floatCount);
       if (kind == kCanvas) {
         auto &cv = ensureCanvasState(slot);
-        cv.ops.resize(static_cast<size_t>(intCount));
-        for (int32_t k = 0; k < intCount; ++k) cv.ops[static_cast<size_t>(k)] = ops[intStart + static_cast<uint32_t>(k)];
-        cv.floats.resize(static_cast<size_t>(floatCount));
-        for (int32_t k = 0; k < floatCount; ++k) {
-          float fv = 0.f;
-          std::memcpy(&fv, &ops[floatStart + static_cast<uint32_t>(k)], sizeof(float));
-          cv.floats[static_cast<size_t>(k)] = sanitizeFloat(fv);
-        }
+        copyIntsAndSanitizedFloats(ops, intStart, intCount, floatStart, floatCount, cv.ops, cv.floats);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
     }
     case kPropModalProps: {
       int32_t anim = 0, tr = 0, sb = 0, nb = 0, hw = 0, vis = 1;
-      if (!readInt(ops, cursor, end, anim) || !readInt(ops, cursor, end, tr) ||
-          !readInt(ops, cursor, end, sb) || !readInt(ops, cursor, end, nb) ||
-          !readInt(ops, cursor, end, hw) || !readInt(ops, cursor, end, vis))
+      if (!readInt(ops, cursor, end, anim) || !readInt(ops, cursor, end, tr) || !readInt(ops, cursor, end, sb) ||
+          !readInt(ops, cursor, end, nb) || !readInt(ops, cursor, end, hw) || !readInt(ops, cursor, end, vis))
         return CoreStatus::TruncatedCommand;
       if (kind == kModal) {
         auto &m = ensureModalState(slot);
-        m.animationType = anim;
-        m.transparent = tr != 0;
-        m.statusBarTranslucent = sb != 0;
-        m.navigationBarTranslucent = nb != 0;
-        m.hardwareAccelerated = hw != 0;
-        m.visible = vis != 0;
+        m.animationType = anim; m.transparent = tr != 0; m.statusBarTranslucent = sb != 0;
+        m.navigationBarTranslucent = nb != 0; m.hardwareAccelerated = hw != 0; m.visible = vis != 0;
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -1180,396 +913,138 @@ CoreStatus DirectEngineCore::unsetSingleProp(
     uint32_t end) {
   YGNodeRef yg = ygNodes_[slot];
   NodeProps &p = props_[slot];
+  const Kind kind = arena_.kindOf(slot);
   p.setPropsTouched(true);
   const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
   const bool rtl = surf ? surf->rtl : false;
 
+  auto unsetYgEdge = [&](auto mapFn, auto setFn) -> CoreStatus {
+    int32_t code = 0;
+    if (!readInt(ops, cursor, end, code)) return CoreStatus::TruncatedCommand;
+    if (yg) setFn(yg, mapFn(code), YGUndefined);
+    return CoreStatus::Ok;
+  };
+  auto withKind = [&](Kind expect, auto &pool, auto fn) {
+    if (kind == expect && p.kindSlab != kNoSlab) fn(pool.at(p.kindSlab));
+  };
+  auto withA11y = [&](auto fn) { if (p.a11ySlab != kNoSlab) fn(a11yPool_.at(p.a11ySlab)); };
+  auto withDecor = [&](auto fn) { if (p.decorSlab != kNoSlab) fn(decorPool_.at(p.decorSlab)); };
+
   switch (propId) {
-    case kStyleWidth:
-      p.setHasExplicitWidth(false);
-      if (yg) YGNodeStyleSetWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleHeight:
-      p.setHasExplicitHeight(false);
-      if (yg) YGNodeStyleSetHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMinWidth:
-      if (yg) YGNodeStyleSetMinWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMinHeight:
-      if (yg) YGNodeStyleSetMinHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMaxWidth:
-      if (yg) YGNodeStyleSetMaxWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMaxHeight:
-      if (yg) YGNodeStyleSetMaxHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexBasis:
-      if (yg) YGNodeStyleSetFlexBasisAuto(yg);
-      return CoreStatus::Ok;
-    case kStyleFlex:
-      if (yg) YGNodeStyleSetFlex(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexGrow:
-      if (yg) YGNodeStyleSetFlexGrow(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexShrink:
-      if (yg) YGNodeStyleSetFlexShrink(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleAspectRatio:
-      if (yg) YGNodeStyleSetAspectRatio(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleDisplay:
-      if (yg) YGNodeStyleSetDisplay(yg, YGDisplayFlex);
-      return CoreStatus::Ok;
-    case kStyleFlexDirection:
-      if (yg) YGNodeStyleSetFlexDirection(yg, YGFlexDirectionColumn);
-      return CoreStatus::Ok;
-    case kStyleJustifyContent:
-      if (yg) YGNodeStyleSetJustifyContent(yg, YGJustifyFlexStart);
-      return CoreStatus::Ok;
-    case kStyleAlignItems:
-      if (yg) YGNodeStyleSetAlignItems(yg, YGAlignStretch);
-      return CoreStatus::Ok;
-    case kStyleAlignSelf:
-      if (yg) YGNodeStyleSetAlignSelf(yg, YGAlignAuto);
-      return CoreStatus::Ok;
-    case kStyleAlignContent:
-      if (yg) YGNodeStyleSetAlignContent(yg, YGAlignFlexStart);
-      return CoreStatus::Ok;
-    case kStyleFlexWrap:
-      if (yg) YGNodeStyleSetFlexWrap(yg, YGWrapNoWrap);
-      return CoreStatus::Ok;
-    case kStylePositionType:
-      if (yg) YGNodeStyleSetPositionType(yg, YGPositionTypeRelative);
-      return CoreStatus::Ok;
-    case kStyleOverflow: {
-      const Kind kind = arena_.kindOf(slot);
-      if (kind == kScroll) {
-        p.setClipsToBounds(true);
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowScroll);
-      } else if (kind == kList) {
-        p.setClipsToBounds(true);
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowHidden);
-      } else {
-        p.setClipsToBounds(false);
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowVisible);
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
+    // Yoga-only unsets (return directly without marking paint propsDirty).
+    case kStyleWidth: p.setHasExplicitWidth(false); if (yg) YGNodeStyleSetWidth(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleHeight: p.setHasExplicitHeight(false); if (yg) YGNodeStyleSetHeight(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleMinWidth: if (yg) YGNodeStyleSetMinWidth(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleMinHeight: if (yg) YGNodeStyleSetMinHeight(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleMaxWidth: if (yg) YGNodeStyleSetMaxWidth(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleMaxHeight: if (yg) YGNodeStyleSetMaxHeight(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleFlexBasis: if (yg) YGNodeStyleSetFlexBasisAuto(yg); return CoreStatus::Ok;
+    case kStyleFlex: if (yg) YGNodeStyleSetFlex(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleFlexGrow: if (yg) YGNodeStyleSetFlexGrow(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleFlexShrink: if (yg) YGNodeStyleSetFlexShrink(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleAspectRatio: if (yg) YGNodeStyleSetAspectRatio(yg, YGUndefined); return CoreStatus::Ok;
+    case kStyleDisplay: if (yg) YGNodeStyleSetDisplay(yg, YGDisplayFlex); return CoreStatus::Ok;
+    case kStyleFlexDirection: if (yg) YGNodeStyleSetFlexDirection(yg, YGFlexDirectionColumn); return CoreStatus::Ok;
+    case kStyleJustifyContent: if (yg) YGNodeStyleSetJustifyContent(yg, YGJustifyFlexStart); return CoreStatus::Ok;
+    case kStyleAlignItems: if (yg) YGNodeStyleSetAlignItems(yg, YGAlignStretch); return CoreStatus::Ok;
+    case kStyleAlignSelf: if (yg) YGNodeStyleSetAlignSelf(yg, YGAlignAuto); return CoreStatus::Ok;
+    case kStyleAlignContent: if (yg) YGNodeStyleSetAlignContent(yg, YGAlignFlexStart); return CoreStatus::Ok;
+    case kStyleFlexWrap: if (yg) YGNodeStyleSetFlexWrap(yg, YGWrapNoWrap); return CoreStatus::Ok;
+    case kStylePositionType: if (yg) YGNodeStyleSetPositionType(yg, YGPositionTypeRelative); return CoreStatus::Ok;
     case kStyleDirection:
       if (yg && YGNodeStyleGetDirection(yg) != YGDirectionInherit) {
         YGNodeStyleSetDirection(yg, YGDirectionInherit);
         markSubtreeDirectionDirty(slot, rtl);
       }
       return CoreStatus::Ok;
-    case kStyleMargin: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetMargin(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kStylePadding: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPadding(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kStylePosition: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPosition(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
+    case kStyleMargin: return unsetYgEdge(edgeFromCode, YGNodeStyleSetMargin);
+    case kStylePadding: return unsetYgEdge(edgeFromCode, YGNodeStyleSetPadding);
+    case kStylePosition: return unsetYgEdge(edgeFromCode, YGNodeStyleSetPosition);
+    case kStyleGap: return unsetYgEdge(gutterFromCode, YGNodeStyleSetGap);
+
+    // Paint & kind unsets (all break to mark propsDirty = true).
+    case kStyleOverflow: {
+      const bool clip = (kind == kScroll || kind == kList);
+      p.setClipsToBounds(clip);
+      if (yg) YGNodeStyleSetOverflow(yg, kind == kScroll ? YGOverflowScroll : (kind == kList ? YGOverflowHidden : YGOverflowVisible));
+      break;
     }
     case kStyleBorderWidth: {
       int32_t edge = 8;
       if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (p.edgeSlab != kNoSlab) {
-        auto &e = edgePool_.at(p.edgeSlab);
-        switch (edge) {
-          case 0: e.borderL.reset(); break;
-          case 1: e.borderT.reset(); break;
-          case 2: e.borderR.reset(); break;
-          case 3: e.borderB.reset(); break;
-          case 4: e.borderStart.reset(); break;
-          case 5: e.borderEnd.reset(); break;
-          default: e.borderAll.reset(); break;
-        }
-      }
+      if (p.edgeSlab != kNoSlab) borderWidthField(edgePool_.at(p.edgeSlab), edge).reset();
       syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+      break;
     }
-    case kStyleGap: {
-      int32_t gutter = 2;
-      if (!readInt(ops, cursor, end, gutter)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetGap(yg, gutterFromCode(gutter), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kPropBackgroundColor:
-      p.backgroundColor = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropOpacity:
-      p.opacity = 1.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+    case kPropBackgroundColor: p.backgroundColor = 0; break;
+    case kPropOpacity: p.opacity = 1.f; break;
     case kPropBorderRadiusEdge:
     case kPropBorderRadiusPercent: {
       int32_t edge = 0;
       if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
       const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
       p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
-      if (edge >= 1 && edge <= 8) {
-        if (p.edgeSlab != kNoSlab) {
-          auto &e = edgePool_.at(p.edgeSlab);
-          switch (edge) {
-            case 1: e.radiusTL.reset(); break;
-            case 2: e.radiusTR.reset(); break;
-            case 3: e.radiusBR.reset(); break;
-            case 4: e.radiusBL.reset(); break;
-            case 5: e.radiusTS.reset(); break;
-            case 6: e.radiusTE.reset(); break;
-            case 7: e.radiusBS.reset(); break;
-            case 8: e.radiusBE.reset(); break;
-          }
-        }
-      } else {
-        p.radiusAll = 0.f;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+      if (bit != 0u) { if (p.edgeSlab != kNoSlab) borderRadiusField(edgePool_.at(p.edgeSlab), edge).reset(); }
+      else p.radiusAll = 0.f;
+      break;
     }
     case kPropBorderColorEdge: {
       int32_t edge = 0;
       if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (p.edgeSlab != kNoSlab) {
-        auto &e = edgePool_.at(p.edgeSlab);
-        switch (edge) {
-          case 1: e.borderColorL.reset(); break;
-          case 2: e.borderColorT.reset(); break;
-          case 3: e.borderColorR.reset(); break;
-          case 4: e.borderColorB.reset(); break;
-          case 5: e.borderColorStart.reset(); break;
-          case 6: e.borderColorEnd.reset(); break;
-          default: e.borderColorAll.reset(); break;
-        }
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+      if (p.edgeSlab != kNoSlab) borderColorField(edgePool_.at(p.edgeSlab), edge).reset();
+      break;
     }
-    case kPropBorderStyle:
-      p.borderStyle = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropTransform:
-      p.txDp = 0.f; p.tyDp = 0.f; p.sx = 1.f; p.sy = 1.f; p.rotDeg = 0.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropTransformOrigin:
-      if (p.decorSlab != kNoSlab) decorPool_.at(p.decorSlab).transformOrigin = {};
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropBoxShadow:
-      if (p.decorSlab != kNoSlab) decorPool_.at(p.decorSlab).shadows.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropFilter:
-      if (p.decorSlab != kNoSlab) decorPool_.at(p.decorSlab).filters.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropLinearGradient:
-      if (p.decorSlab != kNoSlab) decorPool_.at(p.decorSlab).hasLinearGradient = false;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropElevation:
-      p.zIndex = 0.f; p.elevationDp = 0.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropPointerEvents:
-      p.pointerEvents = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+    case kPropBorderStyle: p.borderStyle = 0; break;
+    case kPropTransform: p.txDp = 0.f; p.tyDp = 0.f; p.sx = 1.f; p.sy = 1.f; p.rotDeg = 0.f; break;
+    case kPropTransformOrigin: withDecor([](DecorAux &d) { d.transformOrigin = {}; }); break;
+    case kPropBoxShadow: withDecor([](DecorAux &d) { d.shadows.clear(); }); break;
+    case kPropFilter: withDecor([](DecorAux &d) { d.filters.clear(); }); break;
+    case kPropLinearGradient: withDecor([](DecorAux &d) { d.hasLinearGradient = false; }); break;
+    case kPropElevation: p.zIndex = 0.f; p.elevationDp = 0.f; break;
+    case kPropPointerEvents: p.pointerEvents = 0; break;
     case kPropListItem:
-      p.setHasListItem(false);
-      p.listRole = 0;
-      p.listItemIndex = -1;
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).listItemKey.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwipeRole:
-      p.swipeRole = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropBlurConfig:
-      if (arena_.kindOf(slot) == kBlur && p.kindSlab != kNoSlab) blurPool_.at(p.kindSlab).resetForReuse();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropPluginProps:
-      if (arena_.kindOf(slot) == kDirectPlugin && p.kindSlab != kNoSlab) pluginPool_.at(p.kindSlab).resetForReuse();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropCanvasCommands:
-      if (arena_.kindOf(slot) == kCanvas && p.kindSlab != kNoSlab) canvasPool_.at(p.kindSlab).resetForReuse();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yValue:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.value = a11y::Value{};
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yActions:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.actions.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollSnapOffsets:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).snapToOffsets.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropTestId:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).testId.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropAccessibilityLabel:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).accessibilityLabel.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropAccessible:
-      p.setAccessibleMode(0u);
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropAccessibilityRole:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).accessibilityRole.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yRole:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.roleOrdinal = -1;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yHint:
-      if (p.a11ySlab != kNoSlab) a11yPool_.at(p.a11ySlab).a11y.hint.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollThrottle:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).eventThrottle = 0.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollContentOffset:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) {
-        auto &sc = scrollPool_.at(p.kindSlab);
-        sc.contentOffsetX = 0.f;
-        sc.contentOffsetY = 0.f;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+      p.setHasListItem(false); p.listRole = 0; p.listItemIndex = -1;
+      withA11y([](A11yAux &a) { a.listItemKey.clear(); });
+      break;
+    case kPropSwipeRole: p.swipeRole = 0; break;
+    case kPropBlurConfig: withKind(kBlur, blurPool_, [](BlurState &b) { b.resetForReuse(); }); break;
+    case kPropPluginProps: withKind(kDirectPlugin, pluginPool_, [](PluginState &pl) { pl.resetForReuse(); }); break;
+    case kPropCanvasCommands: withKind(kCanvas, canvasPool_, [](CanvasState &cv) { cv.resetForReuse(); }); break;
+    case kPropA11yValue: withA11y([](A11yAux &a) { a.a11y.value = a11y::Value{}; }); break;
+    case kPropA11yActions: withA11y([](A11yAux &a) { a.a11y.actions.clear(); }); break;
+    case kPropTestId: withA11y([](A11yAux &a) { a.testId.clear(); }); break;
+    case kPropAccessibilityLabel: withA11y([](A11yAux &a) { a.accessibilityLabel.clear(); }); break;
+    case kPropAccessible: p.setAccessibleMode(0u); break;
+    case kPropAccessibilityRole: withA11y([](A11yAux &a) { a.accessibilityRole.clear(); }); break;
+    case kPropA11yRole: withA11y([](A11yAux &a) { a.a11y.roleOrdinal = -1; }); break;
+    case kPropA11yHint: withA11y([](A11yAux &a) { a.a11y.hint.clear(); }); break;
+    case kPropScrollSnapOffsets: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.snapToOffsets.clear(); }); break;
+    case kPropScrollThrottle: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.eventThrottle = 0.f; }); break;
+    case kPropScrollContentOffset: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.contentOffsetX = 0.f; sc.contentOffsetY = 0.f; }); break;
     case kPropScrollSnap:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) {
-        auto &sc = scrollPool_.at(p.kindSlab);
-        sc.pagingEnabled = false;
-        sc.snapToInterval = 0.f;
-        sc.snapToAlignment = 0;
-        sc.disableIntervalMomentum = false;
-        sc.snapToStart = true;
-        sc.snapToEnd = true;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollDeceleration:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).decelerationRate = 0.998f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollKeyboardDismiss:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).keyboardDismissMode = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollOverScroll:
-      if (arena_.kindOf(slot) == kScroll && p.kindSlab != kNoSlab) scrollPool_.at(p.kindSlab).overScrollMode = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropInputColors:
-      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
-        auto &in = inputPool_.at(p.kindSlab);
-        in.hasSelectionColor = false;
-        in.selectionColor = 0;
-        in.hasCursorColor = false;
-        in.cursorColor = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropInputSelection:
-      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
-        auto &in = inputPool_.at(p.kindSlab);
-        in.selectionCode = -1;
-        in.selectionStart = -1;
-        in.selectionEnd = -1;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropInputAutofill:
-      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
-        auto &in = inputPool_.at(p.kindSlab);
-        in.autoComplete.clear();
-        in.importantForAutofill = 0;
-        in.showSoftInputOnFocus = -1;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropInputAlignment:
-      if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
-        auto &in = inputPool_.at(p.kindSlab);
-        in.textAlignVertical = 0;
-        in.writingDirection = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwitchThumb:
-      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
-        auto &sw = switchPool_.at(p.kindSlab);
-        sw.hasThumb = false;
-        sw.thumbColor = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwitchTrackFalse:
-      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
-        auto &sw = switchPool_.at(p.kindSlab);
-        sw.hasTrackFalse = false;
-        sw.trackFalse = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwitchTrackTrue:
-      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
-        auto &sw = switchPool_.at(p.kindSlab);
-        sw.hasTrackTrue = false;
-        sw.trackTrue = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwitchTrackTint:
-      if (arena_.kindOf(slot) == kSwitch && p.kindSlab != kNoSlab) {
-        auto &sw = switchPool_.at(p.kindSlab);
-        sw.hasTrackTint = false;
-        sw.trackTint = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSpinnerColor:
-      if (arena_.kindOf(slot) == kProgress && p.kindSlab != kNoSlab) {
-        auto &sp = spinnerPool_.at(p.kindSlab);
-        sp.hasColor = false;
-        sp.color = 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropImageResizeMode:
-      if (arena_.kindOf(slot) == kImage && p.kindSlab != kNoSlab) imagePool_.at(p.kindSlab).resizeMode = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
+      withKind(kScroll, scrollPool_, [](ScrollState &sc) {
+        sc.pagingEnabled = false; sc.snapToInterval = 0.f; sc.snapToAlignment = 0;
+        sc.disableIntervalMomentum = false; sc.snapToStart = true; sc.snapToEnd = true;
+      });
+      break;
+    case kPropScrollDeceleration: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.decelerationRate = 0.998f; }); break;
+    case kPropScrollKeyboardDismiss: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.keyboardDismissMode = 0; }); break;
+    case kPropScrollOverScroll: withKind(kScroll, scrollPool_, [](ScrollState &sc) { sc.overScrollMode = 0; }); break;
+    case kPropInputColors: withKind(kInput, inputPool_, [](InputState &in) { in.hasSelectionColor = false; in.selectionColor = 0; in.hasCursorColor = false; in.cursorColor = 0; }); break;
+    case kPropInputSelection: withKind(kInput, inputPool_, [](InputState &in) { in.selectionCode = -1; in.selectionStart = -1; in.selectionEnd = -1; }); break;
+    case kPropInputAutofill: withKind(kInput, inputPool_, [](InputState &in) { in.autoComplete.clear(); in.importantForAutofill = 0; in.showSoftInputOnFocus = -1; }); break;
+    case kPropInputAlignment: withKind(kInput, inputPool_, [](InputState &in) { in.textAlignVertical = 0; in.writingDirection = 0; }); break;
+    case kPropSwitchThumb: withKind(kSwitch, switchPool_, [](SwitchState &sw) { sw.hasThumb = false; sw.thumbColor = 0; }); break;
+    case kPropSwitchTrackFalse: withKind(kSwitch, switchPool_, [](SwitchState &sw) { sw.hasTrackFalse = false; sw.trackFalse = 0; }); break;
+    case kPropSwitchTrackTrue: withKind(kSwitch, switchPool_, [](SwitchState &sw) { sw.hasTrackTrue = false; sw.trackTrue = 0; }); break;
+    case kPropSwitchTrackTint: withKind(kSwitch, switchPool_, [](SwitchState &sw) { sw.hasTrackTint = false; sw.trackTint = 0; }); break;
+    case kPropSpinnerColor: withKind(kProgress, spinnerPool_, [](SpinnerState &sp) { sp.hasColor = false; sp.color = 0; }); break;
+    case kPropImageResizeMode: withKind(kImage, imagePool_, [](ImageState &im) { im.resizeMode = 0; }); break;
     default:
       return CoreStatus::InvalidOpcode;
   }
+  aux_[slot].propsDirty = true;
+  return CoreStatus::Ok;
 }
 
 CoreStatus DirectEngineCore::execCommands(
@@ -1587,13 +1062,16 @@ CoreStatus DirectEngineCore::execCommands(
     int32_t op = 0;
     if (!readInt(cmds, cursor, cmdCount, op)) return CoreStatus::TruncatedCommand;
     switch (op) {
-      case kCmdCreateSurface: {
+      case kCmdCreateSurface:
+      case kCmdSetSurfaceConfig: {
         int32_t sid = 0, rtl = 0; float w = 0.f, h = 0.f, d = 1.f, fs = 1.f;
         if (!readInt(cmds, cursor, cmdCount, sid) || !readFloat(cmds, cursor, cmdCount, w) ||
             !readFloat(cmds, cursor, cmdCount, h) || !readFloat(cmds, cursor, cmdCount, d) ||
             !readFloat(cmds, cursor, cmdCount, fs) || !readInt(cmds, cursor, cmdCount, rtl))
           return CoreStatus::TruncatedCommand;
-        const CoreStatus st = createSurface(sid, w, h, d, fs, rtl != 0);
+        const CoreStatus st = (op == kCmdCreateSurface)
+            ? createSurface(sid, w, h, d, fs, rtl != 0)
+            : setSurfaceConfig(sid, w, h, d, fs, rtl != 0);
         if (st != CoreStatus::Ok) return st;
         break;
       }
@@ -1601,16 +1079,6 @@ CoreStatus DirectEngineCore::execCommands(
         int32_t sid = 0;
         if (!readInt(cmds, cursor, cmdCount, sid)) return CoreStatus::TruncatedCommand;
         const CoreStatus st = destroySurface(sid, outBatch);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetSurfaceConfig: {
-        int32_t sid = 0, rtl = 0; float w = 0.f, h = 0.f, d = 1.f, fs = 1.f;
-        if (!readInt(cmds, cursor, cmdCount, sid) || !readFloat(cmds, cursor, cmdCount, w) ||
-            !readFloat(cmds, cursor, cmdCount, h) || !readFloat(cmds, cursor, cmdCount, d) ||
-            !readFloat(cmds, cursor, cmdCount, fs) || !readInt(cmds, cursor, cmdCount, rtl))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = setSurfaceConfig(sid, w, h, d, fs, rtl != 0);
         if (st != CoreStatus::Ok) return st;
         break;
       }
@@ -1960,262 +1428,135 @@ void DirectEngineCore::encodePropsForSlot(
   const EdgePropsAux *e = p.edgeSlab != kNoSlab ? &edgePool_.at(p.edgeSlab) : nullptr;
   const DecorAux *d = p.decorSlab != kNoSlab ? &decorPool_.at(p.decorSlab) : nullptr;
   const A11yAux *ax = p.a11ySlab != kNoSlab ? &a11yPool_.at(p.a11ySlab) : nullptr;
-
-  constexpr uint32_t kEmitBg = 1u << 0;
-  constexpr uint32_t kEmitOpacity = 1u << 1;
-  constexpr uint32_t kEmitRadius = 1u << 2;
-  constexpr uint32_t kEmitBorderW = 1u << 3;
-  constexpr uint32_t kEmitBorderC = 1u << 4;
-  constexpr uint32_t kEmitTransform = 1u << 5;
-  constexpr uint32_t kEmitOverflow = 1u << 6;
-  constexpr uint32_t kEmitPointerEvents = 1u << 7;
-  constexpr uint32_t kEmitElevation = 1u << 8;
-
-  if (p.backgroundColor != 0 || (emitted & kEmitBg)) {
-    r.begin(kRecBackgroundColor);
-    out.putInt(p.backgroundColor);
-    if (p.backgroundColor != 0) emitted |= kEmitBg;
-    else emitted &= ~kEmitBg;
-  }
-
-  if (p.opacity != 1.f || (emitted & kEmitOpacity)) {
-    r.begin(kRecOpacity);
-    out.putFloat(sanitizeFloat(p.opacity));
-    if (p.opacity != 1.f) emitted |= kEmitOpacity;
-    else emitted &= ~kEmitOpacity;
-  }
-
   const bool nodeRtl = resolveNodeRtl(slot, rtl);
-  const bool hasRad = p.radiusAll != 0.f || (e && (e->radiusTL.has_value() || e->radiusTR.has_value() ||
-      e->radiusBR.has_value() || e->radiusBL.has_value() || e->radiusTS.has_value() ||
-      e->radiusTE.has_value() || e->radiusBS.has_value() || e->radiusBE.has_value()));
-  if (hasRad || (emitted & kEmitRadius)) {
+
+  auto emitTracked = [&](uint32_t bit, bool active, int32_t recId, auto &&body) {
+    if (!active && (emitted & bit) == 0u) return;
+    r.begin(recId);
+    body();
+    emitted = active ? (emitted | bit) : (emitted & ~bit);
+  };
+  auto putScaled = [&](float v) { out.putFloat(sanitizeFloat(v * scale)); };
+
+  emitTracked(1u << 0, p.backgroundColor != 0, kRecBackgroundColor, [&] { out.putInt(p.backgroundColor); });
+  emitTracked(1u << 1, p.opacity != 1.f, kRecOpacity, [&] { out.putFloat(sanitizeFloat(p.opacity)); });
+
+  const bool hasRad = p.radiusAll != 0.f || (e && (e->radiusTL || e->radiusTR || e->radiusBR || e->radiusBL ||
+      e->radiusTS || e->radiusTE || e->radiusBS || e->radiusBE));
+  emitTracked(1u << 2, hasRad, kRecBorderRadius, [&] {
     YGNodeRef yg = ygNodes_[slot];
     const float wDp = yg ? sanitizeFloat(YGNodeLayoutGetWidth(yg)) : 0.f;
     const float hDp = yg ? sanitizeFloat(YGNodeLayoutGetHeight(yg)) : 0.f;
     float radii[4] = {};
     resolveBorderRadii(p, e, nodeRtl, wDp, hDp, radii);
-    r.begin(kRecBorderRadius);
-    for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(radii[i] * scale));
-    if (hasRad) emitted |= kEmitRadius;
-    else emitted &= ~kEmitRadius;
-  }
+    for (float rv : radii) putScaled(rv);
+  });
 
-  const bool hasBW = e && (e->borderAll.has_value() || e->borderL.has_value() || e->borderT.has_value() ||
-      e->borderR.has_value() || e->borderB.has_value() || e->borderStart.has_value() || e->borderEnd.has_value());
-  if (hasBW || (emitted & kEmitBorderW)) {
+  const bool hasBW = e && (e->borderAll || e->borderL || e->borderT || e->borderR || e->borderB || e->borderStart || e->borderEnd);
+  emitTracked(1u << 3, hasBW, kRecBorderWidth, [&] {
     float widths[4] = {};
     resolveBorderWidths(e, nodeRtl, widths);
-    r.begin(kRecBorderWidth);
-    for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(widths[i] * scale));
-    if (hasBW) emitted |= kEmitBorderW;
-    else emitted &= ~kEmitBorderW;
-  }
+    for (float wv : widths) putScaled(wv);
+  });
 
-  const bool hasBC = p.borderStyle != 0 || (e && (e->borderColorAll.has_value() || e->borderColorL.has_value() ||
-      e->borderColorT.has_value() || e->borderColorR.has_value() || e->borderColorB.has_value() ||
-      e->borderColorStart.has_value() || e->borderColorEnd.has_value()));
-  if (hasBC || (emitted & kEmitBorderC)) {
+  const bool hasBC = p.borderStyle != 0 || (e && (e->borderColorAll || e->borderColorL || e->borderColorT ||
+      e->borderColorR || e->borderColorB || e->borderColorStart || e->borderColorEnd));
+  emitTracked(1u << 4, hasBC, kRecBorderColor, [&] {
     const auto sides = resolveBorderSides(p, e, nodeRtl);
-    r.begin(kRecBorderColor);
     out.putInt(expo::svelteengine::stylewire::uniformColor(sides));
     expo::svelteengine::stylewire::encodeSides(r, sides);
-    if (hasBC) emitted |= kEmitBorderC;
-    else emitted &= ~kEmitBorderC;
-  }
+  });
 
   const bool hasTx = p.txDp != 0.f || p.tyDp != 0.f || p.sx != 1.f || p.sy != 1.f || p.rotDeg != 0.f;
-  if (hasTx || (emitted & kEmitTransform)) {
-    r.begin(kRecTransform);
-    out.putFloat(sanitizeFloat(p.txDp * scale));
-    out.putFloat(sanitizeFloat(p.tyDp * scale));
-    out.putFloat(p.sx);
-    out.putFloat(p.sy);
-    out.putFloat(sanitizeFloat(p.rotDeg));
-    if (hasTx) emitted |= kEmitTransform;
-    else emitted &= ~kEmitTransform;
-  }
+  emitTracked(1u << 5, hasTx, kRecTransform, [&] {
+    putScaled(p.txDp); putScaled(p.tyDp); out.putFloat(p.sx); out.putFloat(p.sy); out.putFloat(sanitizeFloat(p.rotDeg));
+  });
 
   if (d) {
     if (d->transformOrigin.xUnit != 0 || d->transformOrigin.yUnit != 0) {
-      expo::svelteengine::stylewire::Origin scaledOrigin = d->transformOrigin;
+      auto scaledOrigin = d->transformOrigin;
       if (scaledOrigin.xUnit == 1) scaledOrigin.x = sanitizeFloat(scaledOrigin.x * scale);
       if (scaledOrigin.yUnit == 1) scaledOrigin.y = sanitizeFloat(scaledOrigin.y * scale);
       expo::svelteengine::stylewire::encodeOrigin(r, scaledOrigin);
     }
-    if (!d->shadows.empty()) {
-      expo::svelteengine::stylewire::encodeShadows(r, d->shadows.data(), static_cast<int32_t>(d->shadows.size()));
-    }
-    if (!d->filters.empty()) {
-      expo::svelteengine::stylewire::encodeFilters(r, d->filters.data(), static_cast<int32_t>(d->filters.size()));
-    }
-    if (d->hasLinearGradient) {
-      expo::svelteengine::stylewire::encodeLinearGradient(r, d->linearGradient);
-    }
+    if (!d->shadows.empty()) expo::svelteengine::stylewire::encodeShadows(r, d->shadows.data(), static_cast<int32_t>(d->shadows.size()));
+    if (!d->filters.empty()) expo::svelteengine::stylewire::encodeFilters(r, d->filters.data(), static_cast<int32_t>(d->filters.size()));
+    if (d->hasLinearGradient) expo::svelteengine::stylewire::encodeLinearGradient(r, d->linearGradient);
   }
 
-  if (p.clipsToBounds() || (emitted & kEmitOverflow)) {
-    r.begin(kRecOverflow);
-    out.putInt(p.clipsToBounds() ? 1 : 0);
-    if (p.clipsToBounds()) emitted |= kEmitOverflow;
-    else emitted &= ~kEmitOverflow;
-  }
+  emitTracked(1u << 6, p.clipsToBounds(), kRecOverflow, [&] { out.putInt(p.clipsToBounds() ? 1 : 0); });
+  emitTracked(1u << 7, p.pointerEvents != 0, kRecPointerEvents, [&] { out.putInt(p.pointerEvents); });
+  emitTracked(1u << 8, p.zIndex != 0.f || p.elevationDp != 0.f, kRecElevation, [&] {
+    out.putFloat(sanitizeFloat(p.zIndex)); putScaled(p.elevationDp);
+  });
 
-  if (p.pointerEvents != 0 || (emitted & kEmitPointerEvents)) {
-    r.begin(kRecPointerEvents);
-    out.putInt(p.pointerEvents);
-    if (p.pointerEvents != 0) emitted |= kEmitPointerEvents;
-    else emitted &= ~kEmitPointerEvents;
-  }
-
-  if (p.zIndex != 0.f || p.elevationDp != 0.f || (emitted & kEmitElevation)) {
-    r.begin(kRecElevation);
-    out.putFloat(sanitizeFloat(p.zIndex));
-    out.putFloat(sanitizeFloat(p.elevationDp * scale));
-    if (p.zIndex != 0.f || p.elevationDp != 0.f) emitted |= kEmitElevation;
-    else emitted &= ~kEmitElevation;
-  }
   if (p.hitSlopL != 0.f || p.hitSlopT != 0.f || p.hitSlopR != 0.f || p.hitSlopB != 0.f) {
     r.begin(kRecHitSlop);
-    out.putFloat(sanitizeFloat(p.hitSlopL * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopT * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopR * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopB * scale));
+    putScaled(p.hitSlopL); putScaled(p.hitSlopT); putScaled(p.hitSlopR); putScaled(p.hitSlopB);
   }
-  if (p.accessibleMode() != 0u) {
-    r.begin(kRecAccessible);
-    out.putInt(static_cast<int32_t>(p.accessibleMode()));
-  }
-  if (p.viewFlags != 0) {
-    r.begin(kRecViewFlags);
-    out.putInt(p.viewFlags);
-  }
+  if (p.accessibleMode() != 0u) { r.begin(kRecAccessible); out.putInt(static_cast<int32_t>(p.accessibleMode())); }
+  if (p.viewFlags != 0) { r.begin(kRecViewFlags); out.putInt(p.viewFlags); }
   if (ax) {
-    if (!ax->accessibilityRole.empty()) {
-      r.begin(kRecAccessibilityRole);
-      out.putInt(out.addString(ax->accessibilityRole));
-    }
+    if (!ax->accessibilityRole.empty()) { r.begin(kRecAccessibilityRole); out.putInt(out.addString(ax->accessibilityRole)); }
     a11y::encode(r, ax->a11y);
-    if (!ax->testId.empty()) {
-      r.begin(kRecTestId);
-      out.putInt(out.addString(ax->testId));
-    }
-    if (!ax->accessibilityLabel.empty()) {
-      r.begin(kRecAccessibilityLabel);
-      out.putInt(out.addString(ax->accessibilityLabel));
-    }
+    if (!ax->testId.empty()) { r.begin(kRecTestId); out.putInt(out.addString(ax->testId)); }
+    if (!ax->accessibilityLabel.empty()) { r.begin(kRecAccessibilityLabel); out.putInt(out.addString(ax->accessibilityLabel)); }
   }
   if (p.hasListItem()) {
     r.begin(kPropListItem);
-    out.putInt(p.listRole);
-    out.putInt(p.listItemIndex);
-    const bool hasKey = ax && !ax->listItemKey.empty();
-    out.putInt(hasKey ? out.addString(ax->listItemKey) : -1);
+    out.putInt(p.listRole); out.putInt(p.listItemIndex);
+    out.putInt((ax && !ax->listItemKey.empty()) ? out.addString(ax->listItemKey) : -1);
   }
-  if (p.swipeRole != 0) {
-    r.begin(kPropSwipeRole);
-    out.putInt(p.swipeRole);
-  }
+  if (p.swipeRole != 0) { r.begin(kPropSwipeRole); out.putInt(p.swipeRole); }
 
   if (kind == kText && aux_[slot].textSlab != kNoSlab) {
     const auto &ts = textPool_.at(aux_[slot].textSlab).spec;
-    const int32_t paraRtl =
-        ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (resolveNodeRtl(slot, rtl) ? 1 : 0);
-    encodeTextRecords(
-        r, ts, arena_.tagOf(slot), aux_[slot].lastPreparedHandle, paraRtl, scale, fontScale, includeTextFragments);
+    const int32_t paraRtl = ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (nodeRtl ? 1 : 0);
+    encodeTextRecords(r, ts, arena_.tagOf(slot), aux_[slot].lastPreparedHandle, paraRtl, scale, fontScale, includeTextFragments);
   } else if (kind == kScroll) {
-    static const ScrollState kDefaultScroll{};
-    const auto &sc = p.kindSlab != kNoSlab ? scrollPool_.at(p.kindSlab) : kDefaultScroll;
-    r.begin(kRecHorizontal);
-    out.putInt(sc.horizontal ? 1 : 0);
-    r.begin(kRecShowsScrollIndicator);
-    out.putInt(sc.showsIndicator ? 1 : 0);
-    r.begin(kRecScrollEnabled);
-    out.putInt(sc.scrollEnabled ? 1 : 0);
-    r.begin(kRecScrollEventThrottle);
-    out.putFloat(sanitizeFloat(sc.eventThrottle));
+    const auto &sc = slabOrDefault(p.kindSlab, scrollPool_);
+    r.begin(kRecHorizontal); out.putInt(sc.horizontal ? 1 : 0);
+    r.begin(kRecShowsScrollIndicator); out.putInt(sc.showsIndicator ? 1 : 0);
+    r.begin(kRecScrollEnabled); out.putInt(sc.scrollEnabled ? 1 : 0);
+    r.begin(kRecScrollEventThrottle); out.putFloat(sanitizeFloat(sc.eventThrottle));
     if (sc.contentOffsetX != 0.f || sc.contentOffsetY != 0.f) {
-      r.begin(kRecScrollContentOffset);
-      out.putFloat(sanitizeFloat(sc.contentOffsetX * scale));
-      out.putFloat(sanitizeFloat(sc.contentOffsetY * scale));
+      r.begin(kRecScrollContentOffset); putScaled(sc.contentOffsetX); putScaled(sc.contentOffsetY);
     }
     r.begin(kRecScrollSnap);
-    out.putInt(sc.pagingEnabled ? 1 : 0);
-    out.putFloat(sanitizeFloat(sc.snapToInterval * scale));
-    out.putInt(sc.snapToAlignment);
-    out.putInt(sc.disableIntervalMomentum ? 1 : 0);
-    out.putInt(sc.snapToStart ? 1 : 0);
-    out.putInt(sc.snapToEnd ? 1 : 0);
+    out.putInt(sc.pagingEnabled ? 1 : 0); putScaled(sc.snapToInterval); out.putInt(sc.snapToAlignment);
+    out.putInt(sc.disableIntervalMomentum ? 1 : 0); out.putInt(sc.snapToStart ? 1 : 0); out.putInt(sc.snapToEnd ? 1 : 0);
     if (!sc.snapToOffsets.empty()) {
       r.begin(kRecScrollSnapOffsets);
       out.putInt(static_cast<int32_t>(sc.snapToOffsets.size()));
-      for (float off : sc.snapToOffsets) out.putFloat(sanitizeFloat(off * scale));
+      for (float off : sc.snapToOffsets) putScaled(off);
     }
-    r.begin(kRecScrollDecelerationRate);
-    out.putFloat(sanitizeFloat(sc.decelerationRate));
-    r.begin(kRecScrollKeyboardDismiss);
-    out.putInt(sc.keyboardDismissMode);
-    r.begin(kRecScrollOverScroll);
-    out.putInt(sc.overScrollMode);
+    r.begin(kRecScrollDecelerationRate); out.putFloat(sanitizeFloat(sc.decelerationRate));
+    r.begin(kRecScrollKeyboardDismiss); out.putInt(sc.keyboardDismissMode);
+    r.begin(kRecScrollOverScroll); out.putInt(sc.overScrollMode);
   } else if (kind == kInput) {
-    static const InputState kDefaultInput{};
-    const auto &in = p.kindSlab != kNoSlab ? inputPool_.at(p.kindSlab) : kDefaultInput;
+    const auto &in = slabOrDefault(p.kindSlab, inputPool_);
     r.begin(kPropInputTextStyle);
-    out.putFloat(sanitizeFloat(in.fontSizeDp * scale));
-    optColorToBatch(out, in.hasColor, in.color);
-    out.putInt(in.fontWeight);
-    out.putInt(in.italic ? 1 : 0);
-    out.putInt(in.fontFamily.empty() ? -1 : out.addString(in.fontFamily));
-    out.putFloat(sanitizeFloat(in.letterSpacingDp * scale));
-    out.putFloat(sanitizeFloat(in.lineHeightDp * scale));
-    out.putInt(in.textAlign);
-    out.putInt(in.allowFontScaling ? 1 : 0);
-    out.putFloat(in.maxFontSizeMultiplier);
-    r.begin(kPropInputTextProp);
-    out.putInt(out.addString(in.text));
-    out.putInt(in.mostRecentEventCount);
-    r.begin(kPropInputPlaceholder);
-    out.putInt(in.placeholder.empty() ? -1 : out.addString(in.placeholder));
-    optColorToBatch(out, in.hasPlaceholderColor, in.placeholderColor);
+    putScaled(in.fontSizeDp); optColorToBatch(out, in.hasColor, in.color); out.putInt(in.fontWeight);
+    out.putInt(in.italic ? 1 : 0); putOptString(out, in.fontFamily);
+    putScaled(in.letterSpacingDp); putScaled(in.lineHeightDp);
+    out.putInt(in.textAlign); out.putInt(in.allowFontScaling ? 1 : 0); out.putFloat(in.maxFontSizeMultiplier);
+    r.begin(kPropInputTextProp); out.putInt(out.addString(in.text)); out.putInt(in.mostRecentEventCount);
+    r.begin(kPropInputPlaceholder); putOptString(out, in.placeholder); optColorToBatch(out, in.hasPlaceholderColor, in.placeholderColor);
     r.begin(kPropInputBehavior);
-    out.putInt(in.secure ? 1 : 0);
-    out.putInt(in.multiline ? 1 : 0);
-    out.putInt(in.editable ? 1 : 0);
-    out.putInt(in.maxLength);
-    out.putInt(in.includeFontPadding ? 1 : 0);
-    r.begin(kPropInputKeyboard);
-    out.putInt(in.keyboardType);
-    out.putInt(in.autoCapitalize);
-    out.putInt(in.autoCorrect);
-    r.begin(kPropInputReturnKey);
-    out.putInt(in.returnKeyType);
-    out.putInt(in.submitBehavior);
-    r.begin(kPropInputColors);
-    optColorToBatch(out, in.hasSelectionColor, in.selectionColor);
-    optColorToBatch(out, in.hasCursorColor, in.cursorColor);
-    r.begin(kPropInputFocusFlags);
-    out.putInt(in.autoFocus ? 1 : 0);
-    out.putInt(in.selectTextOnFocus ? 1 : 0);
-    out.putInt(in.caretHidden ? 1 : 0);
-    r.begin(kPropInputSelection);
-    out.putInt(in.selectionCode);
-    out.putInt(in.selectionStart);
-    out.putInt(in.selectionEnd);
-    r.begin(kPropInputAutofill);
-    out.putInt(in.autoComplete.empty() ? -1 : out.addString(in.autoComplete));
-    out.putInt(in.importantForAutofill);
-    out.putInt(in.showSoftInputOnFocus);
-    r.begin(kPropInputEvents);
-    out.putInt(in.onContentSizeChangeCode);
-    out.putInt(in.onScrollCode);
+    out.putInt(in.secure ? 1 : 0); out.putInt(in.multiline ? 1 : 0); out.putInt(in.editable ? 1 : 0);
+    out.putInt(in.maxLength); out.putInt(in.includeFontPadding ? 1 : 0);
+    r.begin(kPropInputKeyboard); out.putInt(in.keyboardType); out.putInt(in.autoCapitalize); out.putInt(in.autoCorrect);
+    r.begin(kPropInputReturnKey); out.putInt(in.returnKeyType); out.putInt(in.submitBehavior);
+    r.begin(kPropInputColors); optColorToBatch(out, in.hasSelectionColor, in.selectionColor); optColorToBatch(out, in.hasCursorColor, in.cursorColor);
+    r.begin(kPropInputFocusFlags); out.putInt(in.autoFocus ? 1 : 0); out.putInt(in.selectTextOnFocus ? 1 : 0); out.putInt(in.caretHidden ? 1 : 0);
+    r.begin(kPropInputSelection); out.putInt(in.selectionCode); out.putInt(in.selectionStart); out.putInt(in.selectionEnd);
+    r.begin(kPropInputAutofill); putOptString(out, in.autoComplete); out.putInt(in.importantForAutofill); out.putInt(in.showSoftInputOnFocus);
+    r.begin(kPropInputEvents); out.putInt(in.onContentSizeChangeCode); out.putInt(in.onScrollCode);
     if (in.textAlignVertical != 0 || in.writingDirection != 0) {
-      r.begin(kPropInputAlignment);
-      out.putInt(in.textAlignVertical);
-      out.putInt(in.writingDirection);
+      r.begin(kPropInputAlignment); out.putInt(in.textAlignVertical); out.putInt(in.writingDirection);
     }
   } else if (kind == kSwitch) {
-    static const SwitchState kDefaultSwitch{};
-    const auto &sw = p.kindSlab != kNoSlab ? switchPool_.at(p.kindSlab) : kDefaultSwitch;
+    const auto &sw = slabOrDefault(p.kindSlab, switchPool_);
     r.begin(kPropSwitchValue); out.putInt(sw.value ? 1 : 0);
     r.begin(kPropSwitchEnabled); out.putInt(sw.enabled ? 1 : 0);
     r.begin(kPropSwitchThumb); optColorToBatch(out, sw.hasThumb, sw.thumbColor);
@@ -2223,88 +1564,51 @@ void DirectEngineCore::encodePropsForSlot(
     r.begin(kPropSwitchTrackTrue); optColorToBatch(out, sw.hasTrackTrue, sw.trackTrue);
     r.begin(kPropSwitchTrackTint); optColorToBatch(out, sw.hasTrackTint, sw.trackTint);
   } else if (kind == kProgress) {
-    static const SpinnerState kDefaultSpinner{};
-    const auto &sp = p.kindSlab != kNoSlab ? spinnerPool_.at(p.kindSlab) : kDefaultSpinner;
+    const auto &sp = slabOrDefault(p.kindSlab, spinnerPool_);
     r.begin(kPropSpinnerStyle); out.putInt(sp.styleCode);
     r.begin(kPropSpinnerAnimating); out.putInt(sp.animating ? 1 : 0);
     r.begin(kPropSpinnerColor); optColorToBatch(out, sp.hasColor, sp.color);
     r.begin(kPropSpinnerProgress); out.putInt(sp.indeterminate ? 1 : 0); out.putFloat(sp.progress);
   } else if (kind == kImage) {
-    static const ImageState kDefaultImage{};
-    const auto &im = p.kindSlab != kNoSlab ? imagePool_.at(p.kindSlab) : kDefaultImage;
-    r.begin(kPropImageSource);
-    out.putInt(im.uri.empty() ? -1 : out.addString(im.uri));
-    out.putFloat(im.widthDp);
-    out.putFloat(im.heightDp);
-    out.putFloat(im.scale);
+    const auto &im = slabOrDefault(p.kindSlab, imagePool_);
+    r.begin(kPropImageSource); putOptString(out, im.uri); out.putFloat(im.widthDp); out.putFloat(im.heightDp); out.putFloat(im.scale);
     r.begin(kPropImageResizeMode); out.putInt(im.resizeMode);
     r.begin(kPropImageTint); optColorToBatch(out, im.hasTint, im.tintColor);
     if (!im.headers.empty()) {
       r.begin(kPropImageHeaders);
       out.putInt(static_cast<int32_t>(im.headers.size()));
-      for (const auto &kv : im.headers) {
-        out.putInt(out.addString(kv.first));
-        out.putInt(out.addString(kv.second));
-      }
+      for (const auto &kv : im.headers) { out.putInt(out.addString(kv.first)); out.putInt(out.addString(kv.second)); }
     }
-    if (!im.cacheKey.empty() || !im.recyclingKey.empty() || im.cachePolicy != 0 ||
-        im.decodeFormat != 0 || im.transitionMs != 0) {
+    if (!im.cacheKey.empty() || !im.recyclingKey.empty() || im.cachePolicy != 0 || im.decodeFormat != 0 || im.transitionMs != 0) {
       r.begin(kPropImageOptions);
-      out.putInt(im.cacheKey.empty() ? -1 : out.addString(im.cacheKey));
-      out.putInt(im.recyclingKey.empty() ? -1 : out.addString(im.recyclingKey));
-      out.putInt(im.cachePolicy);
-      out.putInt(im.decodeFormat);
-      out.putInt(im.transitionMs);
+      putOptString(out, im.cacheKey); putOptString(out, im.recyclingKey);
+      out.putInt(im.cachePolicy); out.putInt(im.decodeFormat); out.putInt(im.transitionMs);
     }
   } else if (kind == kModal) {
-    static const ModalState kDefaultModal{};
-    const auto &m = p.kindSlab != kNoSlab ? modalPool_.at(p.kindSlab) : kDefaultModal;
+    const auto &m = slabOrDefault(p.kindSlab, modalPool_);
     r.begin(kPropModalProps);
-    out.putInt(m.animationType);
-    out.putInt(m.transparent ? 1 : 0);
-    out.putInt(m.statusBarTranslucent ? 1 : 0);
-    out.putInt(m.navigationBarTranslucent ? 1 : 0);
-    out.putInt(m.hardwareAccelerated ? 1 : 0);
-    out.putInt(m.visible ? 1 : 0);
+    out.putInt(m.animationType); out.putInt(m.transparent ? 1 : 0); out.putInt(m.statusBarTranslucent ? 1 : 0);
+    out.putInt(m.navigationBarTranslucent ? 1 : 0); out.putInt(m.hardwareAccelerated ? 1 : 0); out.putInt(m.visible ? 1 : 0);
   } else if (kind == kList) {
-    static const ListState kDefaultList{};
-    const auto &ls = p.kindSlab != kNoSlab ? listPool_.at(p.kindSlab) : kDefaultList;
+    const auto &ls = slabOrDefault(p.kindSlab, listPool_);
     r.begin(kPropListConfig);
-    out.putInt(ls.totalCount);
-    out.putFloat(sanitizeFloat(ls.estimatedItemDp * scale));
-    out.putInt(ls.flags);
-    out.putFloat(sanitizeFloat(ls.padStartDp * scale));
-    out.putFloat(sanitizeFloat(ls.padEndDp * scale));
-    out.putInt(ls.overscan);
-    out.putInt(ls.initialIndex);
+    out.putInt(ls.totalCount); putScaled(ls.estimatedItemDp); out.putInt(ls.flags);
+    putScaled(ls.padStartDp); putScaled(ls.padEndDp); out.putInt(ls.overscan); out.putInt(ls.initialIndex);
   } else if (kind == kSwipeRow) {
-    static const SwipeState kDefaultSwipe{};
-    const auto &sw = p.kindSlab != kNoSlab ? swipePool_.at(p.kindSlab) : kDefaultSwipe;
+    const auto &sw = slabOrDefault(p.kindSlab, swipePool_);
     r.begin(kPropSwipeConfig);
-    out.putInt(sw.mode);
-    out.putInt(sw.enabled ? 1 : 0);
-    out.putFloat(sanitizeFloat(sw.leftWidthDp * scale));
-    out.putFloat(sanitizeFloat(sw.rightWidthDp * scale));
-    out.putFloat(sanitizeFloat(sw.armDp * scale));
-    out.putFloat(sanitizeFloat(sw.hysteresisDp * scale));
+    out.putInt(sw.mode); out.putInt(sw.enabled ? 1 : 0);
+    putScaled(sw.leftWidthDp); putScaled(sw.rightWidthDp); putScaled(sw.armDp); putScaled(sw.hysteresisDp);
     out.putInt(sw.pullDir);
-    out.putFloat(sanitizeFloat(sw.linearEndDp * scale));
-    out.putFloat(sanitizeFloat(sw.maxPullDp * scale));
-    out.putFloat(sanitizeFloat(sw.pullArmDp * scale));
-    out.putFloat(sanitizeFloat(sw.pullDisarmDp * scale));
-    out.putInt(sw.reduceMotion ? 1 : 0);
-    out.putInt(sw.resetKey.empty() ? -1 : out.addString(sw.resetKey));
+    putScaled(sw.linearEndDp); putScaled(sw.maxPullDp); putScaled(sw.pullArmDp); putScaled(sw.pullDisarmDp);
+    out.putInt(sw.reduceMotion ? 1 : 0); putOptString(out, sw.resetKey);
   } else if (kind == kBlur) {
-    static const BlurState kDefaultBlur{};
-    const auto &bl = p.kindSlab != kNoSlab ? blurPool_.at(p.kindSlab) : kDefaultBlur;
-    r.begin(kPropBlurConfig);
-    out.putFloat(sanitizeFloat(bl.intensity));
-    out.putInt(bl.tint.empty() ? -1 : out.addString(bl.tint));
+    const auto &bl = slabOrDefault(p.kindSlab, blurPool_);
+    r.begin(kPropBlurConfig); out.putFloat(sanitizeFloat(bl.intensity)); putOptString(out, bl.tint);
   } else if (kind == kDirectPlugin) {
-    static const PluginState kDefaultPlugin{};
-    const auto &pl = p.kindSlab != kNoSlab ? pluginPool_.at(p.kindSlab) : kDefaultPlugin;
+    const auto &pl = slabOrDefault(p.kindSlab, pluginPool_);
     r.begin(kPropPluginProps);
-    out.putInt(pl.pluginType.empty() ? -1 : out.addString(pl.pluginType));
+    putOptString(out, pl.pluginType);
     out.putInt(static_cast<int32_t>(pl.ints.size()));
     for (int32_t v : pl.ints) out.putInt(v);
     out.putInt(static_cast<int32_t>(pl.floats.size()));
@@ -2312,8 +1616,7 @@ void DirectEngineCore::encodePropsForSlot(
     out.putInt(static_cast<int32_t>(pl.strings.size()));
     for (const auto &sv : pl.strings) out.putInt(out.addString(sv));
   } else if (kind == kCanvas) {
-    static const CanvasState kDefaultCanvas{};
-    const auto &cv = p.kindSlab != kNoSlab ? canvasPool_.at(p.kindSlab) : kDefaultCanvas;
+    const auto &cv = slabOrDefault(p.kindSlab, canvasPool_);
     r.begin(kPropCanvasCommands);
     out.putInt(static_cast<int32_t>(cv.ops.size()));
     for (int32_t v : cv.ops) out.putInt(v);
@@ -2374,8 +1677,7 @@ void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float sc
     encodeTextRecords(
         r, ts, arena_.tagOf(slot), aux_[slot].lastPreparedHandle, paraRtl, scale, fontScale, true);
   } else if (kind == kInput) {
-    static const InputState kDefaultInput{};
-    const auto &inp = props_[slot].kindSlab != kNoSlab ? inputPool_.at(props_[slot].kindSlab) : kDefaultInput;
+    const auto &inp = slabOrDefault(props_[slot].kindSlab, inputPool_);
     r.begin(kRecInputState);
     out.putInt(out.addString(inp.text));
     out.putInt(inp.mostRecentEventCount);

@@ -1287,7 +1287,6 @@ export class DirectHost {
         prevViewFlags: 0,
         prevA11yState: 0,
         prevA11yMode: 0,
-        prevAuxMask: 0,
         prevClearMask: 0,
         prevCurrentColor: 0,
         usesCurrentColorStyle: false,
