@@ -148,7 +148,7 @@ if (command === "build") {
   const watcher = watch(resolve(root, "src/routes"), { recursive: true }, (_event, file) => {
     if (file && /(?:^|[/\\])\+?(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
       syncing = syncing.then(() => syncNative(root)).catch((error) => {
-        console.error(error);
+        if (!(error instanceof Error && error.name === "CompileError")) console.error(error);
       });
     }
   });

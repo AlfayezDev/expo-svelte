@@ -132,7 +132,10 @@ if (command === "build") {
   let syncing = Promise.resolve();
   const watcher = watch(resolve(root, "src/routes"), { recursive: true }, (_event, file) => {
     if (file && /(?:^|[/\\])\+?(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
-      syncing = syncing.then(() => syncNative(root)).catch((error: unknown) => { console.error(error); });
+      syncing = syncing.then(() => syncNative(root)).catch((error: unknown) => {
+        // The server reports what the compiler does not accept, here and in the app.
+        if (!(error instanceof Error && error.name === "CompileError")) console.error(error);
+      });
     }
   });
   const { startNativeDevServer } = await import("./vite-native/bundler.ts");
