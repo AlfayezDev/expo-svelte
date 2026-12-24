@@ -273,7 +273,7 @@ A phone on USB needs a tunnel to the dev server port: `adb reverse tcp:8081 tcp:
 pnpm exec expo-svelte build --platform android|ios
 ```
 
-Bundles the app's JavaScript for release, as Hermes bytecode, without building the native app. The output goes to `.expo-svelte/dist/<platform>/`: `index.hbc`, its source map `index.hbc.map`, and the `assets/` folder. `--platform` defaults to `android`.
+Bundles the app's JavaScript for release, as Hermes bytecode, without building the native app. The output goes to `.expo-svelte/dist/<platform>/`: `index.hbc` for Android or `main.jsbundle` for iOS, its source map (the same name with `.map`), and the `assets/` folder. `--platform` defaults to `android`.
 
 A release build made with Gradle or Xcode bundles the JavaScript itself, so you don't need this command for that. Use it to look at the bundle, or to check that it builds.
 
