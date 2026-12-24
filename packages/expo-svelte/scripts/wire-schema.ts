@@ -1,13 +1,7 @@
 /**
- * Single canonical schema for Direct Svelte Engine wire opcodes, view kinds,
+ * Canonical schema for Direct Svelte Engine wire opcodes, view kinds,
  * property IDs, state-machine values, handle bit layout, and static capacities.
- *
- * Verified across 5 target files in 4 languages by `scripts/gen-wire.ts --check`:
- *   1. `src/direct/wire-constants.ts` (TypeScript)
- *   2. `native/svelte-core/core/WireConstants.h` (C++20)
- *   3. `native/svelte-core/core/DirectEngineCore.h` (C++20 StylePropId + ValueUnit)
- *   4. `native/svelte-core/android/src/main/java/expo/modules/svelteengine/core/DirectHandle.kt` (Kotlin)
- *   5. `native/svelte-core/ios/direct/DirectWireConstants.swift` (Swift)
+ * Verified across TS, C++20, Kotlin, and Swift by `scripts/gen-wire.ts --check`.
  */
 
 export interface WireEntry {

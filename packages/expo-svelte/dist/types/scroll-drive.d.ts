@@ -53,9 +53,6 @@ export type ScrollDriveHandle = {
     readonly native: boolean;
     dispose(): void;
 };
-/** Legacy wire id constants preserved for external type/tooling compatibility. */
-export declare const SCROLL_PROP_IDS: Readonly<Record<ScrollDriveProperty | ScrollDriveColorProperty, number>>;
-export declare const SCROLL_EXTRAP_IDS: Readonly<Record<ScrollExtrapolate, number>>;
 /** Reference evaluator matching `MotionGraphCore::interpolateFloat`. */
 export { evalUiInterpolate as evalScrollInterpolate };
 /** Pure JS reference evaluator matching `MotionGraphCore::evalScrollSticky`. */

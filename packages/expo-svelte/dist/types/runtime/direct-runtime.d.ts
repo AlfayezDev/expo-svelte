@@ -1,7 +1,7 @@
 /**
  * Live runtime controller for the Direct Svelte Engine.
  *
- * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`, `engineAnimate`)
+ * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`)
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional pluggable `ForeignSlotAdapter`.
  */

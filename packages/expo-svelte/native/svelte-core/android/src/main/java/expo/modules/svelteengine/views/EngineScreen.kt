@@ -106,9 +106,7 @@ open class EngineScreen(context: Context) : EngineView(context) {
       alpha = 1f
     }
     applyA11y()
-    var p = parent
-    while (p != null && p !is EngineRoot) p = p.parent
-    (p as? EngineRoot)?.notifySubtreeVisibility(
+    engineRoot()?.notifySubtreeVisibility(
       this,
       if (hidden) DirectHandle.VIS_OCCLUDED else DirectHandle.VIS_VISIBLE,
     )

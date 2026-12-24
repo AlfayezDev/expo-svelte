@@ -9,9 +9,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
-#include <exception>
 #include <limits>
-#include <type_traits>
 
 namespace expo::sveltecore::detail {
 
@@ -129,13 +127,6 @@ struct Records {
   void putFloat(float v) { batch.putFloat(v); }
   int32_t addString(const std::string &s) { return batch.addString(s); }
   void finish() { batch.ops[countSlot] = count; }
-};
-
-struct NavSinkAdapter {
-  OutBatch &batch;
-  void putInt(int32_t v) { batch.putInt(v); }
-  void putFloat(float v) { batch.putFloat(v); }
-  int32_t addString(const std::string &s) { return batch.addString(s); }
 };
 
 inline void optColorToBatch(OutBatch &b, bool set, int32_t argb) {

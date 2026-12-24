@@ -29,9 +29,22 @@ public final class DirectImageCache {
   public func clearDisk(completion: @escaping (Bool) -> Void) {
     decodeQueue.async { [diskDir] in
       let fm = FileManager.default
-      try? fm.removeItem(at: diskDir)
-      try? fm.createDirectory(at: diskDir, withIntermediateDirectories: true)
-      DispatchQueue.main.async { completion(true) }
+      var ok = true
+      if fm.fileExists(atPath: diskDir.path) {
+        do {
+          try fm.removeItem(at: diskDir)
+        } catch {
+          ok = false
+        }
+      }
+      if ok {
+        do {
+          try fm.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        } catch {
+          ok = false
+        }
+      }
+      DispatchQueue.main.async { completion(ok) }
     }
   }
 

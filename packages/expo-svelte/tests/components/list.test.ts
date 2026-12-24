@@ -3,9 +3,14 @@ import { resolve } from "node:path";
 import type { NativeNode } from "../../src/renderer.ts";
 import { load as loadBundle, src } from "../support/bundle.ts";
 
+type ListBundle = {
+  root: NativeNode;
+  start: (props: Record<string, unknown>) => Record<string, unknown>;
+  tick: () => Promise<void>;
+};
+
 /** `<List>` mounted directly on the renderer (`<native-list>` single path): built once, evaluated afresh per test. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- fixture bundle loaded dynamically
-const load = (fixture = "list-fixture.svelte") => loadBundle<any>({
+const load = (fixture = "list-fixture.svelte") => loadBundle<ListBundle>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures", fixture))};
     import renderer, {NativeNode} from ${JSON.stringify(src("renderer.ts"))};
     import {mount,tick} from 'svelte';

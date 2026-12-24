@@ -486,7 +486,7 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 
 	test("the lab's files written in HTML lower and compile as the app's files do, with nothing to warn about: the screen and its route", async () => {
 		const [{ componentOptions, lowersHtml }, { lowerPrimitives }, { compile }] = await Promise.all([
-			import(pathToFileURL(join(library, "src/compile-options.ts")).href) as Promise<{ componentOptions(path: string): Record<string, unknown>; lowersHtml(path: string): boolean }>,
+			import(pathToFileURL(join(library, "src/compile-options.ts")).href) as Promise<{ componentOptions(path: string): Parameters<typeof import("svelte/compiler").compile>[1]; lowersHtml(path: string): boolean }>,
 			import(pathToFileURL(join(library, "src/lower.ts")).href) as Promise<{ lowerPrimitives(source: string, options: { filename: string; html: boolean; warn: (message: string) => void }): string }>,
 			import("svelte/compiler"),
 		]);
@@ -497,7 +497,7 @@ describe("the transition checks on the host: the real table, lowering, Svelte's 
 			const lowered = lowerPrimitives(readFileSync(path, "utf8"), { filename: path, html: true, warn: (message) => warnings.push(message) });
 			expect([file, warnings]).toEqual([file, []]);
 			expect([file, /<(?:div|p|ul|li|button)[\s>]/.test(lowered.replace(/<script[\s\S]*?<\/script>/, ""))]).toEqual([file, false]);
-			expect(() => compile(lowered, componentOptions(path) as never)).not.toThrow();
+			expect(() => compile(lowered, componentOptions(path))).not.toThrow();
 		}
 	}, 120_000);
 });

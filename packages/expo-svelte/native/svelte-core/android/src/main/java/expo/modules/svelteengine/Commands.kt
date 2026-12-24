@@ -252,10 +252,6 @@ object Commands {
     }
   }
 
-  /**
-   * Decomposes a transform into translate/scale/rotate (see SPEC prop 6). Operations are accumulated, so the result
-   * is exact for the common single-purpose transforms but not for order-dependent mixes. Also takes a 16-number matrix.
-   */
   /** `transformOrigin` (`[x, y, z]` after JavaScript's `processTransformOrigin`: a number is dp, `"50%"` a percentage) into [style]'s origin; null puts it back to the centre. */
   private fun origin(v: Any?, density: Float, style: StyleRecords) {
     val values = FloatArray(2)
@@ -272,6 +268,10 @@ object Commands {
     style.originXUnit = xUnit; style.originX = values[0]; style.originYUnit = yUnit; style.originY = values[1]
   }
 
+  /**
+   * Decomposes a transform into translate/scale/rotate (see SPEC prop 6). Operations are accumulated, so the result
+   * is exact for the common single-purpose transforms but not for order-dependent mixes. Also takes a 16-number matrix.
+   */
   private fun transform(v: Any?, density: Float, out: FloatArray) {
     out[0] = 0f; out[1] = 0f; out[2] = 1f; out[3] = 1f; out[4] = 0f
     val list = v as? List<*> ?: return

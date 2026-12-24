@@ -191,30 +191,25 @@ class DirectEngineJsiHostObject final
           [self, frameOnly](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
             if (!self->sink_.isEpochValid()) return jsi::Value::null();
             if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
-            try {
-              const int32_t tag = static_cast<int32_t>(args[0].asNumber());
-              LayoutRect r{};
-              bool ok = false;
-              {
-                std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
-                if (frameOnly) {
-                  ok = self->sink_.core().getLayoutFrame(tag, r);
-                } else {
-                  const bool includeTransform = (count >= 2 && args[1].isBool()) ? args[1].getBool() : true;
-                  ok = self->sink_.core().getBoundingClientRect(tag, includeTransform, r);
-                }
+            const int32_t tag = static_cast<int32_t>(args[0].asNumber());
+            LayoutRect r{};
+            bool ok = false;
+            {
+              std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
+              if (frameOnly) {
+                ok = self->sink_.core().getLayoutFrame(tag, r);
+              } else {
+                const bool includeTransform = (count >= 2 && args[1].isBool()) ? args[1].getBool() : true;
+                ok = self->sink_.core().getBoundingClientRect(tag, includeTransform, r);
               }
-              if (!ok) return jsi::Value::null();
-              auto obj = jsi::Object(runtime);
-              obj.setProperty(runtime, "x", static_cast<double>(r.x));
-              obj.setProperty(runtime, "y", static_cast<double>(r.y));
-              obj.setProperty(runtime, "width", static_cast<double>(r.width));
-              obj.setProperty(runtime, "height", static_cast<double>(r.height));
-              return obj;
-            } catch (const std::exception &ex) {
-              self->sink_.logError("layout readback", ex.what());
-              return jsi::Value::null();
             }
+            if (!ok) return jsi::Value::null();
+            auto obj = jsi::Object(runtime);
+            obj.setProperty(runtime, "x", static_cast<double>(r.x));
+            obj.setProperty(runtime, "y", static_cast<double>(r.y));
+            obj.setProperty(runtime, "width", static_cast<double>(r.width));
+            obj.setProperty(runtime, "height", static_cast<double>(r.height));
+            return obj;
           });
     }
 

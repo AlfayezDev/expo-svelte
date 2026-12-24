@@ -15,7 +15,7 @@
 namespace expo::sveltecore::ios {
 
 // Thread-safe CoreText measurer runnable off the main thread (JS thread during Yoga layout).
-// Keys its 256-slot single-fragment cache on `(scale, fontScale, contentSizeCategoryToken, rtl, ...)`
+// Keys its 512-entry 2-way LRU single-fragment cache on `(scale, fontScale, contentSizeCategoryToken, rtl, ...)`
 // and retains immutable `SveltePreparedText` objects per commit batch so `DirectTextView` paints
 // the exact `CTFramesetter`/`CTFrame` measured by Yoga.
 class IosHostMeasurer final : public HostMeasurer {

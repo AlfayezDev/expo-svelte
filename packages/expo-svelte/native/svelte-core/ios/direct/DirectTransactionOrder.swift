@@ -114,7 +114,7 @@ public final class DirectTransactionOrder {
   }
 
   private func drainOnMain(respectBudget: Bool) {
-    // Adversarial #9: ProMotion 120 Hz budget cap (4 ms) so unheld bursts never starve touch/scroll frames;
+    // ProMotion 120 Hz budget cap (4 ms) so unheld bursts do not starve touch/scroll frames;
     // atomic `releaseMounts` drains all bracketed items in a single main-thread message.
     let deadline = respectBudget ? (CACurrentMediaTime() + 0.004) : Double.greatestFiniteMagnitude
     var executed = 0

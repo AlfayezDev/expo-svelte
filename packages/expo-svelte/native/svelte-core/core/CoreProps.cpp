@@ -1220,11 +1220,8 @@ CoreStatus DirectEngineCore::execCommands(
         }
         nav::NavSpec spec;
         spec.kind = static_cast<Kind>(navKind);
-        auto readOptColor = [&](nav::OptColor &c) -> bool {
-          int32_t has = 0;
-          if (!readInt(cmds, cursor, cmdCount, has) || !readInt(cmds, cursor, cmdCount, c.argb)) return false;
-          c.set = has != 0;
-          return true;
+        auto readNavColor = [&](nav::OptColor &c) -> bool {
+          return readOptColor(cmds, cursor, cmdCount, c.set, c.argb);
         };
         switch (spec.kind) {
           case kScreen: {
@@ -1253,7 +1250,7 @@ CoreStatus DirectEngineCore::execCommands(
             if (sc.hasSystemBars) {
               if (!readInt(cmds, cursor, cmdCount, sc.statusBarStyle) ||
                   !readInt(cmds, cursor, cmdCount, sc.statusBarHidden) ||
-                  !readOptColor(sc.navBarColor) ||
+                  !readNavColor(sc.navBarColor) ||
                   !readInt(cmds, cursor, cmdCount, sc.navBarStyle)) {
                 return CoreStatus::TruncatedCommand;
               }
@@ -1266,7 +1263,7 @@ CoreStatus DirectEngineCore::execCommands(
                 !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasTitle, h.title) ||
                 !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasSubtitle, h.subtitle) ||
                 !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasBackTitle, h.backTitle) ||
-                !readOptColor(h.tintColor) || !readOptColor(h.bgColor) ||
+                !readNavColor(h.tintColor) || !readNavColor(h.bgColor) ||
                 !readInt(cmds, cursor, cmdCount, h.slotMask)) {
               return CoreStatus::TruncatedCommand;
             }
@@ -1289,8 +1286,8 @@ CoreStatus DirectEngineCore::execCommands(
             auto &t = spec.tabs;
             if (!readInt(cmds, cursor, cmdCount, t.selectedIndex) ||
                 !readInt(cmds, cursor, cmdCount, t.selectCount) ||
-                !readOptColor(t.tintColor) || !readOptColor(t.inactiveTintColor) ||
-                !readOptColor(t.bgColor) || !readInt(cmds, cursor, cmdCount, t.hideLabels)) {
+                !readNavColor(t.tintColor) || !readNavColor(t.inactiveTintColor) ||
+                !readNavColor(t.bgColor) || !readInt(cmds, cursor, cmdCount, t.hideLabels)) {
               return CoreStatus::TruncatedCommand;
             }
             break;
@@ -1314,7 +1311,7 @@ CoreStatus DirectEngineCore::execCommands(
           case kToolbar: {
             auto &bar = spec.toolbar;
             if (!readInt(cmds, cursor, cmdCount, bar.flags) ||
-                !readOptColor(bar.tintColor) || !readOptColor(bar.bgColor) ||
+                !readNavColor(bar.tintColor) || !readNavColor(bar.bgColor) ||
                 !readInt(cmds, cursor, cmdCount, bar.slotMask)) {
               return CoreStatus::TruncatedCommand;
             }
@@ -1623,22 +1620,21 @@ void DirectEngineCore::encodePropsForSlot(
     out.putInt(static_cast<int32_t>(cv.floats.size()));
     for (float fv : cv.floats) out.putFloat(sanitizeFloat(fv));
   } else if (isNavKind(kind) && aux_[slot].navSlab != kNoSlab) {
-    NavSinkAdapter sink{out};
     const auto &ns = navPool_.at(aux_[slot].navSlab);
     if (dstMutant_ == 5 && kind == kScreen) {
       // Mutant #5: skew activityState/initialDetent clamp parity across NavBinaryWire.
       nav::NavSpec skewed = ns;
       skewed.screen.activityState = (skewed.screen.activityState + 1) % 3;
-      r.count += nav::encodeNavRecords(sink, skewed);
+      r.count += nav::encodeNavRecords(out, skewed);
     } else {
-      r.count += nav::encodeNavRecords(sink, ns);
+      r.count += nav::encodeNavRecords(out, ns);
     }
   }
   r.finish();
 }
 
 void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
-  if (!measurer_ || measurer_ == &defaultMeasurer_ || arena_.kindOf(slot) != kText ||
+  if (measurer_ == &defaultMeasurer_ || arena_.kindOf(slot) != kText ||
       aux_[slot].textSlab == kNoSlab || aux_[slot].lastPreparedHandle >= 0) {
     return;
   }

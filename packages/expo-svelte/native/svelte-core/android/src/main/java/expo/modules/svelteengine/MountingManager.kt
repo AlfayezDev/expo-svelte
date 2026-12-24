@@ -295,9 +295,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   /** Tears down main-thread state, unregisters component callbacks, and detaches [root] on module reload/destroy. */
   fun destroy() {
-    try {
-      appContext.unregisterComponentCallbacks(componentCallbacks)
-    } catch (_: Throwable) {}
+    appContext.unregisterComponentCallbacks(componentCallbacks)
     handler.removeCallbacksAndMessages(null)
     for (slot in 0 until directViews.size) {
       when (val v = directViews[slot]) {
@@ -327,14 +325,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private var firstMountApplied = false
   val hasMountedOnce: Boolean get() = firstMountApplied
 
-  /** Displays the persisted native startup chrome shell while Hermes boots, until the first Fabric commit arrives. Main thread only. */
+  /** Displays the persisted native startup chrome shell while Hermes boots, until the first commit arrives. Main thread only. */
   fun maybeShowStartupChrome() {
     if (firstMountApplied || StartupChrome.isOverlayShowing()) return
     val spec = StartupChrome.load(appContext)
     if (StartupChromeRules.shouldShow(spec, firstMountApplied)) root.showStartupChrome(spec)
   }
 
-  /** The mounted view for a React or Direct tag (main thread only), or null. Used by Commands. */
+  /** The mounted view for a Direct tag (main thread only), or null. Used by Commands. */
   fun viewFor(tag: Int): View? = getView(tag)
 
   // Counters behind [stats].
@@ -355,8 +353,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     "replayedWrites" to 0,
     "expiredWrites" to 0,
     "overflowWrites" to 0,
-    "visualBatches" to 0,
-    "visualViews" to 0,
     "earlyPending" to 0,
   )
 
@@ -552,22 +548,18 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
                 view.destroy()
               }
               val held = pool.release(view)
-              if (DirectHandle.isDirectTag(tag)) {
-                val slot = DirectHandle.slotOf(tag)
-                if (held || view.isAttachedToWindow) {
-                  val node = (view as? EngineNode)?.node
-                  if (node != null) {
-                    node.exitingSlot = slot
-                    heldDirectViews.add(view)
-                  } else {
-                    enqueueReclaimedSlot(slot)
-                  }
-                  scheduleSweep()
+              val slot = DirectHandle.slotOf(tag)
+              if (held || view.isAttachedToWindow) {
+                val node = (view as? EngineNode)?.node
+                if (node != null) {
+                  node.exitingSlot = slot
+                  heldDirectViews.add(view)
                 } else {
                   enqueueReclaimedSlot(slot)
                 }
-              } else if (held) {
                 scheduleSweep()
+              } else {
+                enqueueReclaimedSlot(slot)
               }
             } else if (DirectHandle.isDirectTag(tag)) {
               enqueueReclaimedSlot(DirectHandle.slotOf(tag))
@@ -582,7 +574,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val parent = if (parentTag == surfaceId) root else getView(parentTag) as? ViewGroup
             if (child != null && parent != null) {
               (child.parent as? ViewGroup)?.removeView(child)
-              // Fabric inserts top-down: the screen arrives before its subtree. Attaching it at the end of the batch
+              // Commits insert top-down: the screen arrives before its subtree. Attaching it at the end of the batch
               // lets the subtree be built, measured and laid out detached, and starts the transition on a finished tree.
               if (parent is EngineStack && child is EngineScreen) pendingScreens.add(PendingScreen(parent, child, index))
               else {
@@ -615,7 +607,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             p.reset()
             i = Props.decode(ops, i, n, strings, objects, p)
             decodeNs += System.nanoTime() - d0
-            getView(tag)?.let { applyProps(it, kind, p, false) }
+            getView(tag)?.let { applyProps(it, p, false) }
             update++
           }
           OP_UPDATE_LAYOUT -> {
@@ -634,7 +626,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             decodeNs += System.nanoTime() - d0
             val v = getView(tag)
             if (v is EngineText && kind == KIND_TEXT) {
-              v.spec = Props.textSpecFrom(p)
+              v.spec = p.takeTextSpec()
               v.node.reanimated?.let { rs ->
                 val tm = rs.mask and DirectReanimatedState.MASK_TEXT_COLOR
                 if (tm != 0) rs.applyMask(v, v.node, tm)
@@ -817,18 +809,18 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (view.isSaveEnabled) view.isSaveEnabled = false
     viewsCreated++
     putView(tag, view)
-    applyProps(view, kind, p, true)
+    applyProps(view, p, true)
     keyboard.viewCreated(tag)
     motion.viewCreated(tag)
     if (view is ForeignSlotView) foreign?.created(tag, view)
   }
 
-  private fun applyProps(view: View, kind: Int, p: PropSet, create: Boolean) {
+  private fun applyProps(view: View, p: PropSet, create: Boolean) {
     val node = (view as EngineNode).node
     Props.applyCommon(view, node, p, create)
     when (view) {
       is EngineText -> if (create || p.textSeen) {
-        val spec = Props.textSpecFrom(p)
+        val spec = p.takeTextSpec()
         // A props-only update (no state in the transaction) keeps the content of the last state.
         val old = view.spec
         if (old != null && spec.fragments == null && spec.prepared == null) {

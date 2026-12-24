@@ -10,6 +10,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace expo::sveltecore {
@@ -69,13 +70,13 @@ class SlabPool {
 
   T &at(uint16_t idx) noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
-    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) return overflowFallback_;
+    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) std::abort();
     return items_[idx];
   }
 
   const T &at(uint16_t idx) const noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
-    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) return overflowFallback_;
+    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) std::abort();
     return items_[idx];
   }
 
@@ -84,7 +85,6 @@ class SlabPool {
   }
 
   uint32_t liveCount() const noexcept { return liveCount_; }
-  size_t capacity() const noexcept { return items_.size(); }
 
   void resetAll() noexcept {
     freeList_.clear();
@@ -102,11 +102,6 @@ class SlabPool {
       freeList_.push_back(idx);
     }
     liveCount_ = 0u;
-    if constexpr (HasResetForReuse<T>) {
-      overflowFallback_.resetForReuse();
-    } else {
-      overflowFallback_ = T{};
-    }
   }
 
   void assertInvariants() const {
@@ -133,7 +128,6 @@ class SlabPool {
   std::vector<uint16_t> freeList_;
   std::vector<uint8_t> alive_;
   uint32_t liveCount_ = 0u;
-  T overflowFallback_{};
 };
 
 }  // namespace expo::sveltecore

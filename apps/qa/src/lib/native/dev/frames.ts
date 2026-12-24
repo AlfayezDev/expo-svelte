@@ -10,17 +10,15 @@ export type FrameSummary = {
   p50: number; p95: number; p99: number; max: number; droppedPct: number; smooth: boolean;
 };
 type NativeFrameMonitor = {
-  startFrameMonitor?: () => Promise<void>;
-  stopFrameMonitor?: () => Promise<FrameStats>;
+  startFrameMonitor: () => Promise<void>;
+  stopFrameMonitor: () => Promise<FrameStats>;
 };
 function nativeMonitor(): NativeFrameMonitor | null {
-  try {
-    const androidMod = requireOptionalNativeModule<NativeFrameMonitor>("SvelteQaPixels");
-    if (androidMod?.startFrameMonitor && androidMod?.stopFrameMonitor) return androidMod;
-    const iosMod = requireOptionalNativeModule<NativeFrameMonitor>("SvelteQA");
-    if (iosMod?.startFrameMonitor && iosMod?.stopFrameMonitor) return iosMod;
-  } catch {
-    // Non-native host test environment.
+  for (const name of ["SvelteQaPixels", "SvelteQA"]) {
+    const mod = requireOptionalNativeModule<Partial<NativeFrameMonitor>>(name);
+    if (mod?.startFrameMonitor && mod?.stopFrameMonitor) {
+      return { startFrameMonitor: mod.startFrameMonitor, stopFrameMonitor: mod.stopFrameMonitor };
+    }
   }
   return null;
 }
@@ -81,11 +79,11 @@ function stop(): FrameStats {
 /** Samples every UI-thread animation frame from now until `stopFrameMonitor`. */
 export const startFrameMonitor = (): Promise<void> => {
   const native = nativeMonitor();
-  return native?.startFrameMonitor ? native.startFrameMonitor() : Promise.resolve(start(Date.now()));
+  return native ? native.startFrameMonitor() : Promise.resolve(start(Date.now()));
 };
 export const stopFrameMonitor = (): Promise<FrameStats> => {
   const native = nativeMonitor();
-  return native?.stopFrameMonitor ? native.stopFrameMonitor() : Promise.resolve(stop());
+  return native ? native.stopFrameMonitor() : Promise.resolve(stop());
 };
 
 function quantile(histogram: number[], count: number, q: number): number {

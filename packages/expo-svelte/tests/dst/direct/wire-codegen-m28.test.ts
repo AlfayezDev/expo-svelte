@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { WIRE_TARGET_PATHS, verifyWireParity } from "../../../scripts/gen-wire.ts";
 
 const PKG_ROOT = resolve(import.meta.dirname, "../../..");
@@ -12,8 +12,6 @@ function makeTempWireCopy(): string {
     const src = resolve(PKG_ROOT, rel);
     const dst = resolve(dir, rel);
     cpSync(src, dst, { recursive: true });
-    // Ensure parent dir exists (cpSync creates it, dirname imported for clarity)
-    void dirname(dst);
   }
   return dir;
 }

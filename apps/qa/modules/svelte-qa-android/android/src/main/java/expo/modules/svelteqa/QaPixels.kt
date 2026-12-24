@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Base64
 import android.view.Choreographer
 import expo.modules.kotlin.Promise
@@ -36,18 +35,20 @@ class SvelteQaPixelsModule : Module() {
   private var fmMax = 0.0
   private val fmHistogram = IntArray(201)
 
+  private fun recordDelta(deltaMs: Double) {
+    if (deltaMs <= 0.0) return
+    fmCount++
+    if (deltaMs > fmMax) fmMax = deltaMs
+    val bucket = min(200, ceil(deltaMs).toInt().coerceAtLeast(0))
+    fmHistogram[bucket]++
+  }
+
   private val frameCallback = object : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
       if (!fmActive) return
       val nowMs = System.currentTimeMillis()
       if (fmLastNs > 0L) {
-        val deltaMs = (frameTimeNanos - fmLastNs) / 1_000_000.0
-        if (deltaMs > 0.0) {
-          fmCount++
-          if (deltaMs > fmMax) fmMax = deltaMs
-          val bucket = min(200, ceil(deltaMs).toInt().coerceAtLeast(0))
-          fmHistogram[bucket]++
-        }
+        recordDelta((frameTimeNanos - fmLastNs) / 1_000_000.0)
       }
       if (fmFirstFrame == 0L) fmFirstFrame = nowMs
       fmLastFrame = nowMs
@@ -78,7 +79,7 @@ class SvelteQaPixelsModule : Module() {
         fmStarted = System.currentTimeMillis()
         fmFirstFrame = 0L
         fmLastFrame = 0L
-        fmLastNs = SystemClock.uptimeMillis() * 1_000_000L
+        fmLastNs = System.nanoTime()
         fmCount = 0
         fmMax = 0.0
         fmHistogram.fill(0)
@@ -99,13 +100,7 @@ class SvelteQaPixelsModule : Module() {
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         val stopped = System.currentTimeMillis()
         if (wasActive && fmLastFrame > 0L) {
-          val tailMs = (stopped - fmLastFrame).toDouble()
-          if (tailMs > 0.0) {
-            fmCount++
-            if (tailMs > fmMax) fmMax = tailMs
-            val bucket = min(200, ceil(tailMs).toInt().coerceAtLeast(0))
-            fmHistogram[bucket]++
-          }
+          recordDelta((stopped - fmLastFrame).toDouble())
         }
         promise.resolve(
           mapOf(

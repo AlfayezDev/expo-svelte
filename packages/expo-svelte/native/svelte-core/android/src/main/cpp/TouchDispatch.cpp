@@ -14,7 +14,7 @@ constexpr jint kMaxPointers = 32;
 enum TouchType : jint { kStart = 0, kMove = 1, kEnd = 2, kCancel = 3 };
 }  // namespace
 
-// Multi-pointer touch dispatch routed directly into `DirectEventRing` (0 Fabric / 0 JSON / 0 heap allocs).
+// Multi-pointer touch dispatch routed into `DirectEventRing`.
 void SvelteEngineNative::dispatchTouch(
     jint surfaceId,
     jint type,

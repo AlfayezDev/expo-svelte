@@ -14,8 +14,8 @@ import kotlin.math.roundToInt
 /**
  * What follows the keyboard, driven by the IME's own animation (SPEC.md, "Keyboard motion"). `Insets` hands it each frame of a keyboard animation on the main thread,
  * from `WindowInsetsAnimationCompat.Callback.onProgress`, the frame the window itself moves in, and it writes what moves with the keyboard there: the views of
- * `KeyboardStickyView` (a translation), the scroll views of `KeyboardChatScrollView` and `KeyboardAwareScrollView` (their offset), and the Reanimated
- * shared values behind `createKeyboardMotion()` (a synchronous call into the UI runtime, which runs its mappers at once). Nothing of it goes through JavaScript, so a busy
+ * `KeyboardStickyView` (a translation), the scroll views of `KeyboardChatScrollView` and `KeyboardAwareScrollView` (their offset), and `MotionGraph`
+ * keyboard listeners via `onMotionFrame` (a synchronous main-thread callback). Nothing goes through JavaScript, so a busy
  * JavaScript thread does not hold the keyboard's followers back; JavaScript only registers a view once, by tag, and the registration is dropped when the view is gone.
  */
 class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBottom: () -> Int) : KeyboardSink {
@@ -148,10 +148,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** The keyboard is about to move to [target] px (0 when it is going away): the root insets hold its end state. */
   override fun start(target: Int) {
-    startFollowers(target)
-  }
-
-  private fun startFollowers(target: Int) {
     moving = true
     this.target = target
     if (target > 0) {
@@ -164,10 +160,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** One frame of the animation, [px] high. */
   override fun progress(px: Int) {
-    moveFollowers(px)
-  }
-
-  private fun moveFollowers(px: Int) {
     height = px
     progress = KeyboardRules.progress(px.toDouble(), persistent.toDouble())
     if (persistent > 0) for (sticky in stickies.values) if (sticky.avoid) sticky.overlap = overlapOf(sticky, persistent)
@@ -179,10 +171,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** The keyboard has stopped at [px]. */
   override fun end(px: Int) {
-    endFollowers(px)
-  }
-
-  private fun endFollowers(px: Int) {
     moving = false
     height = px
     progress = if (px == 0) 0.0 else 1.0
@@ -202,15 +190,14 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   /**
    * The keyboard changed its height with no animation (another keyboard, a layout): the new height at once. A keyboard that was up and is up goes through [resize]: what
    * is lifted goes by the difference, not by the whole new height again. Otherwise (the keyboard comes or goes with no animation) what it moves goes through a start, a
-   * frame and an end, as an animation of no length. What hears the frames is told that the height changed ([KeyboardChannel.settle]), not that the keyboard started to close
-   * and opened again.
+   * frame and an end, as an animation of no length.
    */
   override fun settle(px: Int) {
     if (moving || px == height) return
     if (KeyboardSteps.resizes(height, px)) resize(px) else {
-      startFollowers(px)
-      moveFollowers(px)
-      endFollowers(px)
+      start(px)
+      progress(px)
+      end(px)
     }
   }
 

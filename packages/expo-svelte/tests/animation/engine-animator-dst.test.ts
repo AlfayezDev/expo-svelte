@@ -253,7 +253,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
           });
         },
       }],
-      cacheKey: "phase2-engine-animator-dst-v2",
+      cacheKey: "engine-animator-dst",
     });
 
     const installed = host.install({ __fakeEngine: fakeEngine });
@@ -266,9 +266,9 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
 
     const instance = mod.startSurface(11, mod.App, {}) as {
       refs: () => {
-        scrollRef: { tag: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
-        boxRef: { tag: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
-        dynRef: { tag: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
+        scrollRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
+        boxRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
+        dynRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
       };
       setShowDyn: (v: boolean) => void;
       bindScrollDrive: typeof import("../../src/scroll-drive.ts").bindScrollDrive;
@@ -306,7 +306,6 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       derivedOps,
       releasedNodes,
       getBoxNode,
-      reanimatedLoads: () => 0,
       counts: () => ({ heldCount, releaseCount }),
     };
   }
@@ -325,7 +324,6 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       const r0 = boxNode.getBoundingClientRect();
       expect(r0.x).toBe(10);
       expect(r0.y).toBe(20);
-      expect(h.reanimatedLoads()).toBe(0);
       expect(h.mod.fabricStats().animationLoaded).toBe(false);
 
       let finished = false;
@@ -338,7 +336,6 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       );
       anim.onfinish = () => { finished = true; };
 
-      expect(h.reanimatedLoads()).toBe(0);
       expect(h.mod.fabricStats().animationLoaded).toBe(false);
       expect(h.animStarts.length).toBe(1);
       expect(h.animStarts[0]!.tag).toBe(boxRef!.tag);
@@ -353,7 +350,6 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
 
       const rMid = boxNode.getBoundingClientRect();
       expect(rMid.y).toBeLessThan(20);
-      expect(h.reanimatedLoads()).toBe(0);
 
       h.host.emit(h.animStarts[0]!.id, "motionFinish", { id: h.animStarts[0]!.id, seq: 1, finished: true, value: 1 });
       expect(finished).toBe(true);
@@ -363,7 +359,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       expect(h.animCancels).toEqual([{ id: h.animStarts[0]!.id, tag: boxRef!.tag }]);
       expect(boxNode.getAnimations().length).toBe(0);
 
-      expect(h.instance.armNativeFlip(boxRef as never, 220, "cubicOut")).toBe(true);
+      expect(h.instance.armNativeFlip(boxRef!, 220, "cubicOut")).toBe(true);
       expect(h.flipArms).toEqual([{ tag: boxRef!.tag, durationMs: 220, easing: 1 }]);
 
       h.mod.stopSurface(11);
@@ -380,11 +376,11 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       expect(boxRef).not.toBeNull();
 
       const crossings: boolean[] = [];
-      const handle = h.instance.bindScrollDrive(scrollRef as never, [
-        h.instance.scrollInterpolate(boxRef as never, "opacity", [0, 120], [1, 0]),
-        h.instance.scrollColor(boxRef as never, "backgroundColor", [0, 100], ["#00000000", "#ff0000ff"]),
-        h.instance.scrollSticky(boxRef as never, 50, 300),
-        h.instance.scrollHide(boxRef as never, 56, { threshold: 10, hideUp: true }),
+      const handle = h.instance.bindScrollDrive(scrollRef!, [
+        h.instance.scrollInterpolate(boxRef!, "opacity", [0, 120], [1, 0]),
+        h.instance.scrollColor(boxRef!, "backgroundColor", [0, 100], ["#00000000", "#ff0000ff"]),
+        h.instance.scrollSticky(boxRef!, 50, 300),
+        h.instance.scrollHide(boxRef!, 56, { threshold: 10, hideUp: true }),
         h.instance.scrollThreshold(100, (above) => crossings.push(above), { hysteresis: 8 }),
       ]);
       await Promise.resolve();
@@ -409,17 +405,16 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       h.host.emit(threshId, "motionFinish", { id: threshId, seq: THRESHOLD_SEQ, finished: true, value: 120 });
       expect(crossings).toEqual([true, false]);
 
-      expect(h.reanimatedLoads()).toBe(0);
       h.mod.stopSurface(11);
     } finally {
       h.installed.restore();
     }
   });
 
-  test("dynamic {#if} use:uiDrive and deferred onTagReady bindScrollDrive attach cleanly after flush", async () => {
+  test("dynamic {#if} use:uiDrive and deferred onTagReady bindScrollDrive attach after flush", async () => {
     const h = await mountHarness();
     try {
-      // 1. Dynamically mount {#if showDyn} node with use:uiDrive after initial boot.
+      // Dynamically mount {#if showDyn} node with use:uiDrive after initial boot.
       h.instance.setShowDyn(true);
       await Promise.resolve();
       await Promise.resolve();
@@ -429,7 +424,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       expect(dynRef!.tag).toBeGreaterThan(0);
       expect(h.propBinds.some((b) => b.targetTag === dynRef!.tag)).toBe(true);
 
-      // 2. Deferred bindScrollDrive with uncommitted onTagReady handles attaches when ready.
+      // Deferred bindScrollDrive with uncommitted onTagReady handles attaches when ready.
       let readyScroll: ((tag: number) => void) | null = null;
       let readyTarget: ((tag: number) => void) | null = null;
       const deferredScroll = {
@@ -448,8 +443,8 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       };
       const beforeScrolls = h.scrollLinks.length;
       const beforeBinds = h.propBinds.length;
-      const sd = h.instance.bindScrollDrive(deferredScroll as never, [
-        h.instance.scrollInterpolate(deferredTarget as never, "opacity", [0, 100], [1, 0]),
+      const sd = h.instance.bindScrollDrive(deferredScroll, [
+        h.instance.scrollInterpolate(deferredTarget, "opacity", [0, 100], [1, 0]),
       ]);
       expect(sd.native).toBe(true);
       await Promise.resolve();

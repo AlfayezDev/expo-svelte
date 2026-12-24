@@ -2,11 +2,9 @@ import QuartzCore
 import UIKit
 
 /// Direct Engine scroll view (`Kind::kScroll`), named `SvelteEngineScrollView` for QA parity.
-///
-/// Hard Invariants (Adversarial #2 / Mutant #11):
-/// - `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly).
-/// - Depth-counted `suppressScrollDelegateDepth` (NEVER a boolean!), preventing nested
-///   contentSize / prepend adjustments from firing re-entrant `scrollViewDidScroll`.
+/// `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly), and
+/// `suppressScrollDelegateDepth` is depth-counted so nested contentSize/prepend adjustments
+/// do not fire re-entrant `scrollViewDidScroll`.
 @objc(SvelteEngineScrollView)
 public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegate {
   public let directState: DirectNodeState
@@ -384,7 +382,7 @@ public final class DirectListView: DirectScrollView {
       placedScratch.withUnsafeMutableBufferPointer { pPtr in
         anchor.layout(
           withViewport: viewport,
-          mountedItems: mPtr.baseAddress ?? UnsafePointer<SvelteMountedListItem>(bitPattern: 1)!,
+          mountedItems: mPtr.baseAddress,
           mountedCount: Int32(mountedScratch.count),
           scrollDelta: scrollDelta,
           velocityPtPerS: velocity,
@@ -409,7 +407,7 @@ public final class DirectListView: DirectScrollView {
       }
     }
 
-    // Place each mounted row strictly via `bounds.size + center` (Mutant #12) and sync live offsets to C++ core.
+    // Place each mounted row via `bounds.size + center` and sync live offsets to C++ core.
     offsetTagsScratch.removeAll(keepingCapacity: true)
     offsetXScratch.removeAll(keepingCapacity: true)
     offsetYScratch.removeAll(keepingCapacity: true)
@@ -516,12 +514,9 @@ public final class DirectListView: DirectScrollView {
   }
 }
 
-/// Native UI-thread SwipeRow (`Kind::kSwipeRow`) powered by C++20 `SwipeRowCore` (`SvelteSwipeRowBridge`).
-///
-/// Features:
-/// - Coordinates fail-before-active with `UINavigationController.interactivePopGestureRecognizer` (Adversarial #3).
-/// - Runs spring settle on ProMotion `.common` (`NSRunLoopCommonModes`) `CADisplayLink` (Mutant #15).
-/// - Triggers `UIImpactFeedbackGenerator` haptics on arm/disarm and emits zero-JSON `SwipeEvent`.
+/// Native UI-thread SwipeRow (`Kind::kSwipeRow`) backed by C++20 `SwipeRowCore` (`SvelteSwipeRowBridge`).
+/// Coordinates fail-before-active with `UINavigationController.interactivePopGestureRecognizer`,
+/// runs spring settle on `.common` `CADisplayLink`, and triggers haptics on arm/disarm.
 public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecognizerDelegate {
   public let directState: DirectNodeState
 
@@ -605,7 +600,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
         st.swipeOverridesTransform = false
         st.swipeOverrideTransform = .identity
         st.swipeOverridesAlpha = false
-        let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+        let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
         subview.alpha = CGFloat(max(0, min(1, effOpacity)))
         DirectStyleApplier.applyEffectiveTransform(to: node)
       }
@@ -619,10 +614,6 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
   }
 
   public func directDidUpdateLayout() {
-    applyVisuals()
-  }
-
-  public func refreshSwipeChildVisuals() {
     applyVisuals()
   }
 
@@ -670,16 +661,9 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
 
   public func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
-    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-  ) -> Bool {
-    false
-  }
-
-  public func gestureRecognizer(
-    _ gestureRecognizer: UIGestureRecognizer,
     shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
   ) -> Bool {
-    // Adversarial #3: yield edge interactive-pop to UINavigationController in LTR & RTL!
+    // Yield edge interactive-pop to UINavigationController in LTR and RTL.
     if let nav = nearestNavController(), otherGestureRecognizer === nav.interactivePopGestureRecognizer {
       return true
     }
@@ -769,7 +753,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     if #available(iOS 15.0, *) {
       link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     }
-    // Hard Invariant (Mutant #15): ALWAYS attach to `.common` (`NSRunLoopCommonModes`)!
+    // Attach to `.common` (`NSRunLoopCommonModes`) so spring settle continues during scroll tracking.
     link.add(to: .main, forMode: .common)
     lastTickSec = CACurrentMediaTime()
     displayLink = link
@@ -797,7 +781,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     }
   }
 
-  private func applyVisuals() {
+  public func applyVisuals() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -809,7 +793,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
       case 0: // content
         if st.swipeOverridesAlpha {
           st.swipeOverridesAlpha = false
-          let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+          let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
           sub.alpha = CGFloat(max(0, min(1, effOpacity)))
         }
         if offsetPt != 0 {

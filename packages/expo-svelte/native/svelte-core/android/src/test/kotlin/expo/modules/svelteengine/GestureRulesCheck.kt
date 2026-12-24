@@ -75,7 +75,7 @@ fun main(args: Array<String>) {
   check("EngineInput drops pointerEvents=none in dispatchTouchEvent", engineInput.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1"))
   check("EngineSwitch drops pointerEvents=none in dispatchTouchEvent", engineSwitch.contains("override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1"))
 
-  // Ids: a legacy node's view has its tag as its id; Direct v2 generational tags (`0x40xxxxxx`) project onto their
+  // Ids: plain node tags pass through as view IDs; Direct generational tags (`0x40xxxxxx`) project onto their
   // unique 1-based slot in the dynamic `0x00xxxxxx` range so Android AssetManager never treats `0x40` as a package ID.
   equal("tag 2", GestureRules.viewId(2), 2)
   equal("tag 4096", GestureRules.viewId(4096), 4096)

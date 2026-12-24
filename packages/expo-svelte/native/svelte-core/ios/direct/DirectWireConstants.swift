@@ -1,7 +1,6 @@
 import UIKit
 
 /// Canonical wire opcodes, view kinds, and generational handle helpers matching `WireConstants.h`.
-/// Law 4: ZERO React, Fabric, or Folly references.
 public enum DirectKind: Int32 {
   case skip = 0
   case view = 1
@@ -204,7 +203,7 @@ public final class DirectNodeState {
     self.kind = kind
   }
 
-  /// Resets every field back to clean defaults for bounded `DirectViewPool` reuse (Mutant #26 invariant).
+  /// Resets every field back to defaults before returning the view to the pool.
   public func resetForPoolReuse(tag: Int32, kind: DirectKind) {
     self.tag = tag; self.kind = kind; exiting = false; exitingSlot = -1
     x = 0; y = 0; width = 0; height = 0; padL = 0; padT = 0; padR = 0; padB = 0
@@ -224,19 +223,18 @@ public final class DirectNodeState {
   }
 }
 
-/// Protocol conformed to by all 21 Direct Engine UIKit views so `DirectMountingManager`
-/// never allocates Objective-C associated objects or traverses view trees.
+/// Protocol conformed to by all Direct Engine UIKit views so `DirectMountingManager`
+/// avoids Objective-C associated objects and view-tree traversals.
 public protocol DirectNodeView: UIView {
   var directState: DirectNodeState { get }
-  /// The actual container subview where Direct children are inserted/removed.
-  /// - `DirectBlurView` returns `effectView.contentView` (Mutant #14 invariant).
-  /// - `DirectView` returns its inner `clipContainerView` when dual shadow+clip is active (Mutant #18 invariant).
+  /// Container subview where children are inserted/removed (`effectView.contentView` on `DirectBlurView`,
+  /// inner `clipContainerView` on `DirectView` when dual shadow+clip is active).
   var directChildContainer: UIView { get }
   /// Called after layout (`bounds.size + center`) updates so shadow paths, gradients, and masks stay in sync.
   func directDidUpdateLayout()
-  /// Called when the node enters `EXITING` or is removed from the tree so timers/animators/observers stop cleanly.
+  /// Called when the node exits or is removed from the tree so timers, animators, and observers stop.
   func directWillUnmount()
-  /// Resets all visual, layer, accessibility, and view-specific state before entering `DirectViewPool` (Mutant #26).
+  /// Resets visual, layer, accessibility, and view-specific state before entering the view pool.
   func prepareForDirectPoolReuse()
 }
 

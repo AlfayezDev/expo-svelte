@@ -276,7 +276,6 @@ export function isTransparentNode(node: NativeNode): boolean {
 
 export function resolveKindForElement(node: NativeNode): KindValue {
   if (Object.hasOwn(KIND_BY_TAG, node.name)) return KIND_BY_TAG[node.name]!;
-  // Any non-`native-*` custom foreign element defaults to Foreign if foreignViewName present, else View.
   if (typeof node.getProp("foreignViewName") === "string" || typeof node.getProp("viewName") === "string") {
     return Kind.Foreign;
   }

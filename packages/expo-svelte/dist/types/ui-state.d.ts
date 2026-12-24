@@ -5,10 +5,7 @@ export type UiDriveAttachment = {
     readonly resolvedAll: boolean;
     dispose(): void;
 };
-/**
- * Attaches extracted UI-thread signal entries onto `targetTag` via `MotionGraphCore`.
- * Works identically across Android and iOS with zero legacy visual batches.
- */
+/** Attaches extracted UI-thread signal entries onto `targetTag` via `MotionGraphCore`. */
 export declare function attachUiEntries(targetTag: number, entries: readonly UiStyleEntry[]): UiDriveAttachment;
 /** Attaches declarative UI-thread styles onto a mounted view handle or numeric tag. */
 export declare function attachUiDrive(target: UiTargetRef, spec: UiStyleSpec): UiDriveAttachment;

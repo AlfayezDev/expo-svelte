@@ -2417,9 +2417,9 @@ void testFableAuditCoreInvariants() {
   std::printf("PASS  direct:fable-audit-core (resetAll reload, destroySurface pendingDeletes, reclaimSlotsFiltering, ring string overflow, display/overflow snapshot, fontScale round-trip)\n");
 }
 
-// Zero-allocation baseline and Mutant M19: measures steady-state prop + layout commit
-// allocations on a reused OutBatch and verifies ScopedAllocGuard catches a per-commit vector copy.
-void testPhase0ZeroAllocHarnessAndMutant19() {
+// Zero-allocation steady-state check: verifies paint commits and recycled core churn
+// allocate 0 bytes on a reused OutBatch while bounding upstream Yoga layout allocations.
+void testZeroAllocSteadyState() {
   DirectEngineCore core;
   assert(core.createSurface(70, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
   auto root = core.createNode(70, kView);
@@ -2532,36 +2532,15 @@ void testPhase0ZeroAllocHarnessAndMutant19() {
 
 // Compact 80B NodeProps, Kind/Aux SlabPool ABA and dirty-field bleed,
 // owner-cascading reclaim (`EXITING` race), surface cascade, and Mutants M20..M22.
-void testPhase1UnifiedLifetimesAndMutants20to22() {
+void testUnifiedLifetimesAndMutants20to22() {
   static_assert(sizeof(NodeProps) <= 96, "NodeProps must remain <= 96 B");
   static_assert(std::is_trivially_destructible_v<NodeProps>);
   static_assert(std::is_trivially_copyable_v<NodeProps>);
 
-  // 1. 200-seed kind-pool ABA & dirty-field bleed fuzz across recycled slots.
+  // 200-seed kind-pool ABA & dirty-field bleed fuzz across recycled slots.
   {
     const Kind kinds[] = {kView, kText, kInput, kList, kSwipeRow, kImage, kScroll, kBlur};
     constexpr uint32_t kKindN = static_cast<uint32_t>(std::size(kinds));
-
-    // Reference clean OP_CREATE payload per kind for exact wire parity check.
-    std::vector<std::vector<int32_t>> cleanOps(kKindN);
-    for (uint32_t ki = 0; ki < kKindN; ++ki) {
-      DirectEngineCore ref;
-      assert(ref.createSurface(1, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
-      auto root = ref.createNode(1, kView);
-      auto n = ref.createNode(1, kinds[ki]);
-      assert(ref.setSurfaceRoot(1, root.handle.tag) == CoreStatus::Ok);
-      assert(ref.setChildren(root.handle.tag, &n.handle.tag, 1) == CoreStatus::Ok);
-      OutBatch b;
-      assert(ref.commit(1, 1, b) == CoreStatus::Ok);
-      // Extract prop payload immediately after OP_CREATE for `n.handle.tag`.
-      for (size_t i = 0; i + 3 < b.ops.size(); ++i) {
-        if (b.ops[i] == kOpCreate && b.ops[i + 1] == n.handle.tag) {
-          cleanOps[ki].assign(b.ops.begin() + static_cast<ptrdiff_t>(i + 2), b.ops.end());
-          break;
-        }
-      }
-      assert(ref.destroySurface(1) == CoreStatus::Ok);
-    }
 
     DirectEngineCore core;
     assert(core.createSurface(71, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -2641,55 +2620,34 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     core.assertInvariants();
   }
 
-  // Mutant M20: skipping reset on ListPool / DecorPool recycle bleeds dirty state.
+  // Mutant M20: skipping reset on DecorPool recycle bleeds prior gradient into the recycled slab.
   {
     DirectEngineCore m20;
     m20.setDstMutant(20);
     assert(m20.createSurface(72, 360.f, 640.f, 1.f, 1.f, false) == CoreStatus::Ok);
     auto root = m20.createNode(72, kView);
-    auto l1 = m20.createNode(72, kList);
-    assert(m20.setSurfaceRoot(72, root.handle.tag) == CoreStatus::Ok);
-    assert(m20.setChildren(root.handle.tag, &l1.handle.tag, 1) == CoreStatus::Ok);
-    const int32_t lc[] = {kCmdSetProp, l1.handle.tag, kPropListConfig, 50, fbits(80.f), 0x18, fbits(48.f), fbits(0.f), 6, -1};
-    assert(m20.execCommands(lc, static_cast<uint32_t>(std::size(lc)), nullptr, 0) == CoreStatus::Ok);
-    OutBatch b;
-    assert(m20.commit(72, 1, b) == CoreStatus::Ok);
-    assert(m20.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
-    assert(m20.deleteNode(l1.handle.tag, l1.handle.gen) == CoreStatus::Ok);
-    assert(m20.commit(72, 2, b) == CoreStatus::Ok);
-    const uint16_t s = l1.handle.slot;
-    assert(m20.reclaimSlots(&s, 1) == CoreStatus::Ok);
-
-    // Next kList gets recycled slab index 0; setting an unrelated prop exposes bled padStartDp=48.f.
-    auto l2 = m20.createNode(72, kList);
-    assert(m20.setChildren(root.handle.tag, &l2.handle.tag, 1) == CoreStatus::Ok);
-    const int32_t gradCmd[] = {
-        kCmdSetProp, root.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
-        static_cast<int32_t>(0xFF123456), fbits(0.f), static_cast<int32_t>(0xFF654321), fbits(1.f),
-    };
-    assert(m20.execCommands(gradCmd, static_cast<uint32_t>(std::size(gradCmd)), nullptr, 0) == CoreStatus::Ok);
-    // Delete and reclaim a decor-bearing node then recycle its DecorAux slab by setting only transformOrigin.
     auto d1 = m20.createNode(72, kView);
-    const int32_t kids2[] = {l2.handle.tag, d1.handle.tag};
-    assert(m20.setChildren(root.handle.tag, kids2, 2) == CoreStatus::Ok);
+    assert(m20.setSurfaceRoot(72, root.handle.tag) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, &d1.handle.tag, 1) == CoreStatus::Ok);
     const int32_t d1Grad[] = {
         kCmdSetProp, d1.handle.tag, kPropLinearGradient, 2, fbits(0.f), fbits(0.f), fbits(1.f), fbits(1.f),
         static_cast<int32_t>(0xFFABCDEF), fbits(0.f), static_cast<int32_t>(0xFF001122), fbits(1.f),
     };
     assert(m20.execCommands(d1Grad, static_cast<uint32_t>(std::size(d1Grad)), nullptr, 0) == CoreStatus::Ok);
-    assert(m20.commit(72, 3, b) == CoreStatus::Ok);
-    assert(m20.setChildren(root.handle.tag, &l2.handle.tag, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(m20.commit(72, 1, b) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
     assert(m20.deleteNode(d1.handle.tag, d1.handle.gen) == CoreStatus::Ok);
-    assert(m20.commit(72, 4, b) == CoreStatus::Ok);
+    assert(m20.commit(72, 2, b) == CoreStatus::Ok);
     const uint16_t d1s = d1.handle.slot;
     assert(m20.reclaimSlots(&d1s, 1) == CoreStatus::Ok);
 
+    // Next node recycles DecorAux slab 0; setting only transformOrigin exposes the bled gradient.
     auto d2 = m20.createNode(72, kView);
-    const int32_t kids3[] = {l2.handle.tag, d2.handle.tag};
-    assert(m20.setChildren(root.handle.tag, kids3, 2) == CoreStatus::Ok);
+    assert(m20.setChildren(root.handle.tag, &d2.handle.tag, 1) == CoreStatus::Ok);
     const int32_t d2Origin[] = {kCmdSetProp, d2.handle.tag, kPropTransformOrigin, 2, fbits(50.f), 2, fbits(50.f)};
     assert(m20.execCommands(d2Origin, static_cast<uint32_t>(std::size(d2Origin)), nullptr, 0) == CoreStatus::Ok);
-    assert(m20.commit(72, 5, b) == CoreStatus::Ok);
+    assert(m20.commit(72, 3, b) == CoreStatus::Ok);
     bool leakedGradientCaught = false;
     for (size_t i = 0; i + 6 < b.ops.size(); ++i) {
       if (b.ops[i] == 144 && b.ops[i + 6] == static_cast<int32_t>(0xFFABCDEF)) {
@@ -2701,7 +2659,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(m20.destroySurface(72) == CoreStatus::Ok);
   }
 
-  // 3. Owner-slot teardown race (`EXITING` view + active MotionNode + active Gesture) + Mutant M21.
+  // Owner-slot teardown race (`EXITING` view + active MotionNode + active Gesture) + Mutant M21.
   {
     DirectEngineCore core;
     expo::sveltecore::motion::GraphState motion;
@@ -2757,7 +2715,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(m21.destroySurface(74) == CoreStatus::Ok);
   }
 
-  // 4. Surface unmount cascade under 100 active animations + 50 gestures + rich slabs + Mutant M22.
+  // Surface unmount cascade under 100 active animations + 50 gestures + rich slabs + Mutant M22.
   {
     auto runSurfaceCascade = [](uint32_t mutantId, int32_t &outGesturesLeft) {
       DirectEngineCore core;
@@ -2811,7 +2769,7 @@ void testPhase1UnifiedLifetimesAndMutants20to22() {
     assert(mutantGesturesLeft == 50);  // Mutant M22 leak caught deterministically.
   }
 
-  std::printf("PASS  direct:phase1-unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutants M20..M22)\n",
+  std::printf("PASS  direct:unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutants M20..M22)\n",
               sizeof(NodeProps));
 }
 
@@ -2855,7 +2813,7 @@ void testTextMeasureCacheAndLookaheadM29() {
     return p;
   };
 
-  // 1. Clean 2-way LRU hit + Dynamic Type / RTL / categoryToken invalidation + concurrent lookahead warming.
+  // Clean 2-way LRU hit + Dynamic Type / RTL / categoryToken invalidation + concurrent lookahead warming.
   CountingMeasurer inner;
   CachedHostMeasurer cached(inner);
 
@@ -2881,7 +2839,7 @@ void testTextMeasureCacheAndLookaheadM29() {
   (void)cached.measureText(arabic, 280.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.5f, false);
   assert(inner.calls.load() == 4u);
 
-  // 2. Concurrent off-main-thread lookahead pre-measurement of 32 upcoming list rows (race-free under ASan+UBSan).
+  // Concurrent off-main-thread lookahead pre-measurement of 32 upcoming list rows (race-free under ASan+UBSan).
   std::vector<ParagraphSpec> lookaheadSpecs;
   lookaheadSpecs.reserve(32u);
   for (int i = 0; i < 32; ++i) {
@@ -2922,11 +2880,11 @@ void testTextMeasureCacheAndLookaheadM29() {
   assert(m29Inner.calls.load() == 1u);
   assert(m29Stale.widthDp == m29Base.widthDp && m29Stale.heightDp == m29Base.heightDp);
 
-  std::printf("PASS  direct:phase5-text-cache-lookahead-m29 (512-slot 2-way LRU + 32/32 off-main lookahead hits + DynamicType/RTL invalidation + Mutant M29 caught)\n");
+  std::printf("PASS  direct:text-cache-lookahead-m29 (512-slot 2-way LRU + 32/32 off-main lookahead hits + DynamicType/RTL invalidation + Mutant M29 caught)\n");
 }
 
-void testSiblingBugUnsetAndDensityInvariants() {
-  // 1. Tri-state kPropAccessible (1=true -> 2=false -> unset=0) + 22 unsetSingleProp cases + NodeProps size unchanged (80B).
+void testPropUnsetAndDensityInvariants() {
+  // Tri-state kPropAccessible (1=true -> 2=false -> unset=0) + 22 unsetSingleProp cases + NodeProps size unchanged (80B).
   {
     static_assert(sizeof(NodeProps) <= 80u, "Tri-state accessible must not grow NodeProps beyond 80B");
     DirectEngineCore core;
@@ -3001,7 +2959,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(core.yogaAllocatedCount() == 0);
   }
 
-  // 2. iOS (`emitPixels=false`) keeps minimumFontSizePx unscaled (`10.0pt` even on `@3x` display).
+  // iOS (`emitPixels=false`) keeps minimumFontSizePx unscaled (`10.0pt` even on `@3x` display).
   {
     DirectEngineCore iosCore;
     iosCore.setEmitPixels(false);
@@ -3031,7 +2989,7 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(iosCore.yogaAllocatedCount() == 0);
   }
 
-  // 3. Dynamic kStyleDirection flip re-emits descendant text paraRtl + logical borders; applyAnimatedLayout rejects 33rd override; TextMeasureCache keys baseWritingDirection.
+  // Dynamic kStyleDirection flip re-emits descendant text paraRtl + logical borders; applyAnimatedLayout rejects 33rd override; TextMeasureCache keys baseWritingDirection.
   {
     DirectEngineCore core;
     assert(core.createSurface(3, 390.f, 844.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -3117,11 +3075,11 @@ void testSiblingBugUnsetAndDensityInvariants() {
     assert(core.yogaAllocatedCount() == 0);
   }
 
-  std::printf("PASS  direct:sibling-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize, dir-flip, anim-cap, BiDi cache)\n");
+  std::printf("PASS  direct:prop-unset-and-density (tri-state accessible, 22 unsetSingleProp, Android 3x vs iOS 1x minFontSize, dir-flip, anim-cap, BiDi cache)\n");
 }
 
 // Large-scale adversarial benchmarks with tail-first (max/p99/p95/p50) telemetry and zero-alloc proof.
-void testScalePerfBenchmarksV3() {
+void testScalePerfBenchmarks() {
   auto percentileUs = [](std::vector<uint32_t> samples, double pct) -> uint32_t {
     if (samples.empty()) return 0u;
     std::sort(samples.begin(), samples.end());
@@ -3300,17 +3258,17 @@ void testScalePerfBenchmarksV3() {
     }
 
     std::printf(
-        "BENCH v3:1000-node-text   max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 roots=%u paintOnly=%u\n",
+        "BENCH 1000-node-text   max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 roots=%u paintOnly=%u\n",
         percentileUs(textCommitUs, 1.0), percentileUs(textCommitUs, 0.99),
         percentileUs(textCommitUs, 0.95), percentileUs(textCommitUs, 0.50),
         lastVisitedText, lastRootsText, lastPaintOnly);
     std::printf(
-        "BENCH v3:1000-node-paint  max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 allocs=%llu\n",
+        "BENCH 1000-node-paint  max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 allocs=%llu\n",
         percentileUs(paintCommitUs, 1.0), percentileUs(paintCommitUs, 0.99),
         percentileUs(paintCommitUs, 0.95), percentileUs(paintCommitUs, 0.50),
         lastVisitedPaint, static_cast<unsigned long long>(paintAllocs));
     std::printf(
-        "BENCH v3:1000-node-bound  max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 boundariesHit=%u\n",
+        "BENCH 1000-node-bound  max=%uus p99=%uus p95=%uus p50=%uus visited=%u/1001 boundariesHit=%u\n",
         percentileUs(boundaryCommitUs, 1.0), percentileUs(boundaryCommitUs, 0.99),
         percentileUs(boundaryCommitUs, 0.95), percentileUs(boundaryCommitUs, 0.50),
         lastBoundaryVisited, lastBoundaryHits);
@@ -3364,7 +3322,7 @@ void testScalePerfBenchmarksV3() {
     assert(mt.layoutPropWrites >= 10u);
     assert(mt.overflowDrops == 0u);
     std::printf(
-        "BENCH v3:motion-16-spring max=%uus p99=%uus p95=%uus p50=%uus nodes=%u/%u binds=%u/%u layoutWrites=%u\n",
+        "BENCH motion-16-spring max=%uus p99=%uus p95=%uus p50=%uus nodes=%u/%u binds=%u/%u layoutWrites=%u\n",
         percentileUs(stepUs, 1.0), percentileUs(stepUs, 0.99),
         percentileUs(stepUs, 0.95), percentileUs(stepUs, 0.50),
         mt.nodesUsed, mt.nodesCapacity, mt.bindingsUsed, mt.bindingsCapacity, mt.layoutPropWrites);
@@ -3427,7 +3385,7 @@ void testScalePerfBenchmarksV3() {
     assert(culled == 500u);
     assert(core.lastCommitTelemetry().emittedOps < 256u);
     std::printf(
-        "BENCH v3:500-collapsed    commitUs=%u emittedOps=%u opCreates=%u lazyCulled=%u\n",
+        "BENCH 500-collapsed    commitUs=%u emittedOps=%u opCreates=%u lazyCulled=%u\n",
         core.lastCommitTelemetry().totalCommitUs, core.lastCommitTelemetry().emittedOps,
         createOps, culled);
 
@@ -3523,7 +3481,7 @@ void testScalePerfBenchmarksV3() {
       flipUs.push_back(core.lastCommitTelemetry().totalCommitUs);
     }
     std::printf(
-        "BENCH v3:rtl-font-flip    max=%uus p99=%uus p95=%uus p50=%uus textMeasures=%u\n",
+        "BENCH rtl-font-flip    max=%uus p99=%uus p95=%uus p50=%uus textMeasures=%u\n",
         percentileUs(flipUs, 1.0), percentileUs(flipUs, 0.99),
         percentileUs(flipUs, 0.95), percentileUs(flipUs, 0.50),
         core.lastCommitTelemetry().textMeasures);
@@ -3531,10 +3489,10 @@ void testScalePerfBenchmarksV3() {
     assert(core.yogaAllocatedCount() == 0);
   }
 
-  std::printf("PASS  direct:v3-scale-perf-benchmarks (4 adversarial benchmarks + zero-alloc telemetry verified)\n");
+  std::printf("PASS  direct:scale-perf-benchmarks (4 adversarial benchmarks + zero-alloc telemetry verified)\n");
 }
 
-void testPhaseDDirectPluginAndCanvas() {
+void testDirectPluginAndCanvas() {
   DirectEngineCore core;
   assert(core.createSurface(20, 412.f, 915.f, 2.625f, 1.f, false) == CoreStatus::Ok);
   auto root = core.createNode(20, kView);
@@ -3609,14 +3567,13 @@ void testPhaseDDirectPluginAndCanvas() {
   core.assertInvariants();
   assert(core.liveKindSlabCount() == 0u);
   assert(core.yogaAllocatedCount() == 0u);
-  std::printf("PASS  direct:phase-d-plugin-and-canvas (kDirectPlugin + kCanvas flat binary SPI + assertInvariants + O(dirty) + 0 leaks)\n");
+  std::printf("PASS  direct:plugin-and-canvas (kDirectPlugin + kCanvas flat binary SPI + assertInvariants + O(dirty) + 0 leaks)\n");
 }
 
-// Audit regressions: reclaimSlotsFiltering preservation, RelayoutBoundary culled-node
-// skipping and nesting deduplication, cross-surface dirty-slot isolation, OOB slot rejection,
-// and iOS point-mode (`emitPixels=false`) chaos swarm.
-void testAuditCoreBugRegressionsAndIosPointSwarm() {
-  // 1. reclaimSlotsFiltering appends without clearing immediateReclaimedSlots_.
+// Reclaim-append preservation, RelayoutBoundary culled-node skipping and nesting
+// deduplication, cross-surface dirty-slot isolation, OOB slot rejection, and iOS point-mode swarm.
+void testBoundaryReclaimIsolationAndIosPointSwarm() {
+  // reclaimSlotsFiltering appends without clearing immediateReclaimedSlots_.
   {
     DirectEngineCore core;
     assert(core.createSurface(30, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
@@ -3625,9 +3582,8 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     auto hiddenBox = core.createNode(30, kView);
     auto culledLeaf = core.createNode(30, kView);
     assert(core.setSurfaceRoot(30, root.handle.tag) == CoreStatus::Ok);
-    const int32_t hideCmd[3] = {kCmdSetProp, hiddenBox.handle.tag, kStyleDisplay};
-    const int32_t hideFull[4] = {hideCmd[0], hideCmd[1], hideCmd[2], 1 /*none*/};
-    assert(core.execCommands(hideFull, 4, nullptr, 0) == CoreStatus::Ok);
+    const int32_t hideCmd[4] = {kCmdSetProp, hiddenBox.handle.tag, kStyleDisplay, 1 /*none*/};
+    assert(core.execCommands(hideCmd, 4, nullptr, 0) == CoreStatus::Ok);
     const int32_t rk[2] = {visibleChild.handle.tag, hiddenBox.handle.tag};
     assert(core.setChildren(root.handle.tag, rk, 2) == CoreStatus::Ok);
     assert(core.setChildren(hiddenBox.handle.tag, &culledLeaf.handle.tag, 1) == CoreStatus::Ok);
@@ -3652,7 +3608,7 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     core.assertInvariants();
   }
 
-  // 2. RelayoutBoundary skips uncreated culled children AND deduplicates nested boundaries (0.000 dp parity).
+  // RelayoutBoundary skips uncreated culled children and deduplicates nested boundaries (0.000 dp parity).
   {
     DirectEngineCore core;
     assert(core.createSurface(31, 400.f, 800.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -3709,7 +3665,7 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     core.assertInvariants();
   }
 
-  // 3. Cross-surface stale dirty-slot reuse + kCmdReclaimSlots OOB rejection.
+  // Cross-surface stale dirty-slot reuse and kCmdReclaimSlots OOB rejection.
   {
     DirectEngineCore core;
     assert(core.createSurface(40, 390.f, 844.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -3750,7 +3706,7 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     core.assertInvariants();
   }
 
-  // 4. Real iOS point-mode (`emitPixels=false`) 25-seed chaos swarm replacing fake SimUIKitBackend.
+  // iOS point-mode (`emitPixels=false`) 25-seed chaos swarm.
   auto runIosPtSeed = [](uint64_t seed) -> uint64_t {
     SplitMix64 rng(seed);
     DirectEngineCore core;
@@ -3805,7 +3761,7 @@ void testAuditCoreBugRegressionsAndIosPointSwarm() {
     if (s <= 5) assert(d1 == runIosPtSeed(0x10500000ULL + s));
     iosXor ^= d1;
   }
-  std::printf("PASS  direct:audit-regressions-and-ios-pt-swarm (reclaim-append + boundary-culled/nested + xsurf + OOB + 25-seed iOS pt digest=0x%016llx)\n",
+  std::printf("PASS  direct:reclaim-boundary-ios-pt-swarm (reclaim-append + boundary-culled/nested + xsurf + OOB + 25-seed iOS pt digest=0x%016llx)\n",
               static_cast<unsigned long long>(iosXor));
 }
 
@@ -3871,13 +3827,13 @@ int main(int argc, char **argv) {
   testPhase0ACoreHardening();
   testScrollViewFlexGrowCenteringAndOverflow();
   testFableAuditCoreInvariants();
-  testPhase0ZeroAllocHarnessAndMutant19();
-  testPhase1UnifiedLifetimesAndMutants20to22();
+  testZeroAllocSteadyState();
+  testUnifiedLifetimesAndMutants20to22();
   testTextMeasureCacheAndLookaheadM29();
-  testSiblingBugUnsetAndDensityInvariants();
-  testScalePerfBenchmarksV3();
-  testPhaseDDirectPluginAndCanvas();
-  testAuditCoreBugRegressionsAndIosPointSwarm();
+  testPropUnsetAndDensityInvariants();
+  testScalePerfBenchmarks();
+  testDirectPluginAndCanvas();
+  testBoundaryReclaimIsolationAndIosPointSwarm();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

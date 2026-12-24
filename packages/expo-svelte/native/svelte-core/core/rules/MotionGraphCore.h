@@ -834,12 +834,6 @@ class GraphState {
     return bCnt > 0u && pausedHitScratch[id] == bCnt;
   }
 
-  bool isNodePaused(int32_t id) const noexcept {
-    if (pausedTagCount == 0 || dstMutant == 33 || !hasNodeSlot(id)) return false;
-    buildPausedNodeSummary();
-    return isNodePausedSummary(id);
-  }
-
   int32_t runnableWorkCount() const noexcept {
     if (pausedTagCount == 0 || dstMutant == 33) return totalActiveWorkCount();
     buildPausedNodeSummary();
@@ -1189,47 +1183,13 @@ class GraphState {
     }
   }
 
-  int32_t unbindPropReturningTag(int32_t bindingId) noexcept {
-    int32_t tag = 0;
-    bool changed = false;
-    for (int32_t i = 0; i < bindingCount; ++i) {
-      if (bindings[i].active && bindings[i].bindingId == bindingId) {
-        tag = bindings[i].targetTag;
-        bindings[i].active = false;
-        changed = true;
-      }
-    }
-    if (changed) compactBindings();
-    return tag;
-  }
-
-  bool markTagSurvivingBindingsDirty(int32_t targetTag) noexcept {
-    if (targetTag <= 0) return false;
-    bool hasSurviving = false;
-    for (int32_t i = 0; i < bindingCount; ++i) {
-      const auto &b = bindings[i];
-      if (b.active && b.targetTag == targetTag && hasNodeSlot(b.valueId)) {
-        nodes[b.valueId].dirty = true;
-        hasSurviving = true;
-      }
-    }
-    for (int32_t i = 0; i < trackCount; ++i) {
-      if (tracks[i].active && tracks[i].targetTag == targetTag) {
-        tracks[i].dirty = true;
-        hasSurviving = true;
-      }
-    }
-    return hasSurviving;
-  }
-
   bool setNodeOwner(int32_t id, int32_t ownerTag) noexcept {
     if (!hasNodeSlot(id) || nodes[id].kind == kKindFree) return false;
     nodes[id].ownerTag = ownerTag;
     return true;
   }
 
-  // Owner-cascading slot teardown: releases every motion node owned by `ownerTag` and unbinds all
-  // prop bindings targeting `ownerTag` in one pass.
+  // Releases motion nodes owned by `ownerTag` and unbinds all bindings/tracks/arms targeting it.
   int32_t releaseOwnedByTag(int32_t ownerTag) noexcept {
     if (ownerTag == 0) return 0;
     int32_t removed = 0;
@@ -1245,13 +1205,7 @@ class GraphState {
     return removed;
   }
 
-  int32_t liveNodeCount() const noexcept {
-    int32_t count = 0;
-    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
-      if (nodes[id].kind != kKindFree) ++count;
-    }
-    return count;
-  }
+  int32_t liveNodeCount() const noexcept { return static_cast<int32_t>(liveNodesCount); }
 
   int32_t liveBindingCount() const noexcept { return bindingCount; }
 
@@ -1301,15 +1255,18 @@ class GraphState {
     return true;
   }
 
-  void unbindProp(int32_t bindingId) noexcept {
+  int32_t unbindProp(int32_t bindingId) noexcept {
+    int32_t tag = 0;
     bool changed = false;
     for (int32_t i = 0; i < bindingCount; ++i) {
       if (bindings[i].active && bindings[i].bindingId == bindingId) {
+        tag = bindings[i].targetTag;
         bindings[i].active = false;
         changed = true;
       }
     }
     if (changed) compactBindings();
+    return tag;
   }
 
   bool bindTextFormat(
@@ -1391,7 +1348,6 @@ class GraphState {
     return false;
   }
 
-  // Applies a keyboard frame across all live keyboard links and evaluates the graph if any changed.
   bool applyKeyboardFrame(float heightDp, float progress) noexcept {
     if (keyboardLinkCount <= 0) return false;
     bool dirty = false;
@@ -1547,7 +1503,7 @@ class GraphState {
     if (mask == 0 || !std::isfinite(delayMs) || delayMs < 0.f || !std::isfinite(durationMs) || durationMs < 0.f) {
       return false;
     }
-    // Validate pointers, track capacity, and float/color pools before mutating or replacing any existing track.
+    // Fail before mutating an existing track.
     int32_t needFloats = 0;
     int32_t needColors = 0;
     if ((mask & kTrackOpacity) != 0) { if (!opacities) return false; needFloats += frames; }
@@ -1573,7 +1529,7 @@ class GraphState {
     }
     if (static_cast<int32_t>(dirtyTags.size()) < kMaxTracks) dirtyTags.resize(static_cast<size_t>(kMaxTracks), 0);
     if (static_cast<int32_t>(finishes.size()) < kMaxTracks) finishes.resize(static_cast<size_t>(kMaxTracks));
-    // Replace any existing track with the same trackId cleanly (restoring dropped tracks on narrower mask: BUG-KT-03).
+    // Restore dropped track channels when replacing an existing trackId with a narrower mask.
     int32_t replacedOldMask = 0;
     for (int32_t i = trackCount - 1; i >= 0; --i) {
       if (tracks[i].trackId == trackId) {
@@ -1914,14 +1870,14 @@ class GraphState {
         }
         case kCmdUnbindPropRestore: {
           if (ii + 1u > iLen) return fx;
-          const int32_t tag = unbindPropReturningTag(ints[ii++]);
+          const int32_t tag = unbindProp(ints[ii++]);
           if (tag > 0) {
             bool seen = false;
             for (int32_t u = 0; u < fx.unboundTagCount; ++u) {
               if (fx.unboundTags[u] == tag) { seen = true; break; }
             }
             if (!seen && fx.unboundTagCount < 64) fx.unboundTags[fx.unboundTagCount++] = tag;
-            if (markTagSurvivingBindingsDirty(tag)) fx.needsEval = true;
+            if (markRemainingTracksDirty(tag)) fx.needsEval = true;
           }
           break;
         }
@@ -2446,15 +2402,22 @@ class GraphState {
     if (restoredTagCount < kMaxTracks) restoredTags[restoredTagCount++] = tag;
   }
 
-  void markRemainingTracksDirty(int32_t tag) noexcept {
+  bool markRemainingTracksDirty(int32_t tag) noexcept {
+    if (tag <= 0) return false;
+    bool hasSurviving = false;
     for (int32_t i = 0; i < trackCount; ++i) {
-      if (tracks[i].active && tracks[i].targetTag == tag) tracks[i].dirty = true;
+      if (tracks[i].active && tracks[i].targetTag == tag) {
+        tracks[i].dirty = true;
+        hasSurviving = true;
+      }
     }
     for (int32_t i = 0; i < bindingCount; ++i) {
       if (bindings[i].active && bindings[i].targetTag == tag && hasNodeSlot(bindings[i].valueId)) {
         nodes[bindings[i].valueId].dirty = true;
+        hasSurviving = true;
       }
     }
+    return hasSurviving;
   }
 
   void removeTrackAt(int32_t idx) noexcept {

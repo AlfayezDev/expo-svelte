@@ -207,7 +207,7 @@ export class DirectHost {
     this.dstMutant = mutantId | 0;
   }
 
-  /** Audits the slot-indexed `SlotRecord[]` arena directly for leak detection (Mutant M27). */
+  /** Audits the slot-indexed `slotRecords` arena for leak detection (Mutant M27). */
   auditSlotArena(): { liveRecords: number; liveImplicit: number; nonNullSlots: number } {
     let nonNullSlots = 0;
     for (let i = 0; i < this.slotRecords.length; i++) {
@@ -1020,7 +1020,6 @@ export class DirectHost {
       }
     }
 
-    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`, then reclaim acked slots.
     this.syncForeignAndReclaim(surfaceId, res, true);
 
     // Mark newly committed virtual spans live.
@@ -1048,7 +1047,7 @@ export class DirectHost {
       for (let i = 0; i < ready.length; i++) ready[i]!();
     }
 
-    // Run post-flush bridge hooks (Reanimated mapper attachment, RNGH commit/sweep, etc.).
+    // Run post-flush hooks (deferred `uiStyle`/`uiDrive` attachment, interactive state updates).
     this.ctx.hooks?.onPostFlush?.(surfaceId, pendingRemoval.length > 0);
 
     // Fire `StartupChrome` / `onFirstCommit` once per surface.
@@ -1391,7 +1390,6 @@ export class DirectHost {
     rec.lastBaseInherited = inherited;
     rec.subtreeDirty = false;
 
-    // Resolve merged attributes + optional bridge hooks (interactive state styles, Reanimated, RNGH).
     const ownProps = isFragmentSurfaceRoot ? EMPTY_ATTRS : node.peekProps();
     const rawAttrs = isFragmentSurfaceRoot ? EMPTY_ATTRS : resolveNodeAttrs(ownProps, surf.config.density);
     const attrs =

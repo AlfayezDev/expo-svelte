@@ -36,7 +36,7 @@ function auditPolyfillsSource(source: string): string[] {
   return issues;
 }
 
-describe("Boot trim and lazy polyfills gate (Mutant M31)", () => {
+describe("Boot trim and lazy polyfills gate", () => {
   test("init.ts omits duplicate setUpXHR/parseErrorStack/HMRClientProdShim and polyfills.ts keeps IDB/storage/crypto lazy", () => {
     const initSrc = readFileSync(resolve(PKG_ROOT, "src/init.ts"), "utf8");
     const polySrc = readFileSync(resolve(PKG_ROOT, "src/polyfills.ts"), "utf8");
@@ -68,11 +68,8 @@ describe("Boot trim and lazy polyfills gate (Mutant M31)", () => {
 
     try {
       for (const name of ["crypto", "localStorage", "sessionStorage", "indexedDB", "IDBKeyRange"] as const) {
-        try {
-          delete g[name];
-        } catch {
-          // non-configurable on some runtimes
-        }
+        const desc = Object.getOwnPropertyDescriptor(globalThis, name);
+        if (!desc || desc.configurable) delete g[name];
       }
       g.window = {};
       g.__bootEvalLog = [] as string[];
@@ -107,17 +104,15 @@ describe("Boot trim and lazy polyfills gate (Mutant M31)", () => {
     } finally {
       delete g.__bootEvalLog;
       for (const [n, desc] of saved) {
-        try {
-          if (desc) Object.defineProperty(globalThis, n, desc);
-          else delete g[n];
-        } catch {
-          // ignore non-configurable host builtins like globalThis.crypto in Bun
-        }
+        const current = Object.getOwnPropertyDescriptor(globalThis, n);
+        if (current && !current.configurable) continue;
+        if (desc) Object.defineProperty(globalThis, n, desc);
+        else delete g[n];
       }
     }
   });
 
-  test("Mutant M31: restoring eager setUpXHR or eager indexed-db import is caught deterministically", () => {
+  test("restoring eager setUpXHR or eager indexed-db import is caught deterministically", () => {
     const initSrc = readFileSync(resolve(PKG_ROOT, "src/init.ts"), "utf8");
     const polySrc = readFileSync(resolve(PKG_ROOT, "src/polyfills.ts"), "utf8");
 

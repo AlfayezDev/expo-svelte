@@ -48,8 +48,8 @@ inline void unpackFloatPair(jlong packed, float &outW, float &outH) noexcept {
 }
 
 // Thread-safe JNI measurer routing Yoga `kText` measurement to `TextLayouts.measureDirectSingle(...)`
-// (zero-array scalar fast path for single-fragment text) or `measureDirect(...)` (multi-fragment),
-// with a 256-slot C++ direct-mapped cache eliminating duplicate Yoga flex double-measurement JNI calls.
+// (scalar fast path for single-fragment text) or `measureDirect(...)` (multi-fragment),
+// backed by a 512-entry 2-way LRU cache to skip duplicate Yoga measurement JNI calls.
 class AndroidHostMeasurer final : public HostMeasurer {
  public:
   void beginBatch() noexcept {

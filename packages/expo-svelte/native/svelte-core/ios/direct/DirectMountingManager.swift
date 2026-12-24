@@ -2,15 +2,9 @@ import Foundation
 import UIKit
 
 /// Main-thread UIKit mounting engine for the Direct Svelte Engine on iOS (parity with Android `MountingManager.kt`).
-///
-/// Law 3 & Law 5 invariants:
-/// - O(1) generational slot table (`directViews`, `directTags`) matching `NodeArena`.
-/// - Explicit `EXITING` pinning for dismissing modals/screens (`heldDirectSlots`) before returning
-///   reclaimed slot indices to `DirectEngineCore` (`drainReclaimedDirectSlots`).
-/// - Strict `bounds.size + center` layout (NEVER `.frame` under transform).
-/// - Strict `directChildContainer` subview routing (`DirectBlurView` -> `effectView.contentView`,
-///   dual shadow+clip `DirectView` -> `clipContainer`).
-/// - Law 4: Pure UIKit + CoreText + C++20 core (zero legacy RN host view/surface dependencies).
+/// Uses an O(1) generational slot table, pins dismissing modals/screens before returning reclaimed
+/// slots to `DirectEngineCore`, applies layout via `bounds.size + center` (never `.frame` under
+/// transform), and routes subviews through `directChildContainer`.
 public final class DirectMountingManager {
   public static let shared = DirectMountingManager()
 
@@ -206,9 +200,9 @@ public final class DirectMountingManager {
       for idx in 0..<self.directViews.count {
         if let v = self.directViews[idx] {
           if let pluginHost = v as? DirectPluginHostView {
-      pluginHost.onDestroy()
-    }
-    v.directWillUnmount()
+            pluginHost.onDestroy()
+          }
+          v.directWillUnmount()
           v.removeFromSuperview()
           self.directViews[idx] = nil
           self.directTags[idx] = 0
@@ -397,7 +391,7 @@ public final class DirectMountingManager {
     }
   }
 
-  // MARK: - View Factory (All 21 Kinds)
+  // MARK: - View Factory
 
   private func makeView(tag: Int32, kind: DirectKind) -> DirectNodeView {
     switch kind {
@@ -485,7 +479,7 @@ public final class DirectMountingManager {
       let prevRole = view.directState.swipeRole
       view.directState.swipeRole = props.views.swipeRole
       if prevRole != props.views.swipeRole, let swipe = view.superview as? DirectSwipeRowView {
-        swipe.refreshSwipeChildVisuals()
+        swipe.applyVisuals()
       }
     } else if view.directState.swipeRole != 0 {
       view.directState.swipeRole = 0
@@ -493,14 +487,14 @@ public final class DirectMountingManager {
         view.directState.swipeOverridesAlpha = false
         view.directState.swipeOverridesTransform = false
         view.directState.swipeOverrideTransform = .identity
-        let effOpacity = (view.directState.motionMask & (1 << 1)) != 0
+        let effOpacity = view.directState.hasMotion(DirectMotionBit.opacity)
           ? view.directState.motionOpacity
           : view.directState.opacity
         view.alpha = CGFloat(max(0, min(1, effOpacity)))
         DirectStyleApplier.applyEffectiveTransform(to: view)
       }
       if let swipe = view.superview as? DirectSwipeRowView {
-        swipe.refreshSwipeChildVisuals()
+        swipe.applyVisuals()
       }
     }
 
@@ -645,7 +639,7 @@ public final class DirectMountingManager {
       return
     }
 
-    // Standard UIView hierarchy routed through `directChildContainer` (Mutant #14 & #18 safe!)
+    // Standard UIView hierarchy routed through `directChildContainer`.
     let container = parent.directChildContainer
     if child.superview !== container {
       child.removeFromSuperview()
@@ -711,10 +705,10 @@ public final class DirectMountingManager {
 
     let slot = Int32(DirectHandle.slotOf(tag))
     v.directState.exiting = true
-    // Mutant #16: hide EXITING view immediately from VoiceOver.
+    // Hide exiting view immediately from VoiceOver.
     v.accessibilityElementsHidden = true
 
-    // Mutant #13: pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes.
+    // Pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes.
     if let modal = v as? DirectModalView, modal.needsExitPinning {
       modal.directState.exitingSlot = slot
       heldViews.append(modal)
@@ -739,9 +733,7 @@ public final class DirectMountingManager {
     v.directWillUnmount()
     v.removeFromSuperview()
     tryPoolView(v)
-    if DirectHandle.isDirectTag(tag) {
-      enqueueReclaim(slot: slot)
-    }
+    enqueueReclaim(slot: slot)
   }
 
   private func tryPoolView(_ v: DirectNodeView) {

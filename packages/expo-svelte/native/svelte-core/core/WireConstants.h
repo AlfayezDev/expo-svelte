@@ -226,7 +226,7 @@ static_assert(!isVirtualSpanTag(static_cast<int32_t>(0x60000000u)) && !isVirtual
               "zero or odd virtual span tags must be rejected");
 static_assert(!isVirtualSpanTag(packDirectTag(0, 1)), "direct tags must not look like virtual span tags");
 
-// Explicit 5-state slot lifetime machine & auxiliary subsystem bitmask
+// 4-state core slot lifetime machine (`Exiting` is native-host-only) and auxiliary subsystem bitmask.
 enum class SlotState : uint8_t {
   Free = 0,
   Allocated = 1,

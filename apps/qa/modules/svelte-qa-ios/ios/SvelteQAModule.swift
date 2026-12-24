@@ -30,6 +30,14 @@ private final class QAFrameMonitor: NSObject {
     link = dl
   }
 
+  private func recordDelta(_ deltaMs: Double) {
+    guard deltaMs > 0.0 else { return }
+    count += 1
+    if deltaMs > maxMs { maxMs = deltaMs }
+    let bucket = min(200, max(0, Int(ceil(deltaMs))))
+    histogram[bucket] += 1
+  }
+
   @discardableResult
   func stop() -> [String: Any] {
     let wasActive = active
@@ -38,13 +46,7 @@ private final class QAFrameMonitor: NSObject {
     link = nil
     let stopped = Date().timeIntervalSince1970 * 1000.0
     if wasActive && lastFrame > 0.0 {
-      let tail = stopped - lastFrame
-      if tail > 0.0 {
-        count += 1
-        if tail > maxMs { maxMs = tail }
-        let bucket = min(200, max(0, Int(ceil(tail))))
-        histogram[bucket] += 1
-      }
+      recordDelta(stopped - lastFrame)
     }
     return [
       "started": started,
@@ -62,13 +64,7 @@ private final class QAFrameMonitor: NSObject {
     let nowMs = Date().timeIntervalSince1970 * 1000.0
     let ts = dl.timestamp
     if lastTs > 0.0 {
-      let deltaMs = (ts - lastTs) * 1000.0
-      if deltaMs > 0.0 {
-        count += 1
-        if deltaMs > maxMs { maxMs = deltaMs }
-        let bucket = min(200, max(0, Int(ceil(deltaMs))))
-        histogram[bucket] += 1
-      }
+      recordDelta((ts - lastTs) * 1000.0)
     }
     if firstFrame == 0.0 { firstFrame = nowMs }
     lastFrame = nowMs

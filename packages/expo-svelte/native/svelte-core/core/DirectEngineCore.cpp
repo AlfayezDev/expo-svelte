@@ -78,122 +78,6 @@ void DirectEngineCore::drainYgNodePool() {
   ygNodePool_.clear();
 }
 
-EdgePropsAux &DirectEngineCore::ensureEdgeAux(uint16_t slot) {
-  auto &idx = props_[slot].edgeSlab;
-  if (idx == kNoSlab) idx = edgePool_.alloc();
-  assert(idx != kNoSlab);
-  return edgePool_.at(idx);
-}
-
-DecorAux &DirectEngineCore::ensureDecorAux(uint16_t slot) {
-  auto &idx = props_[slot].decorSlab;
-  if (idx == kNoSlab) idx = decorPool_.alloc();
-  assert(idx != kNoSlab);
-  return decorPool_.at(idx);
-}
-
-A11yAux &DirectEngineCore::ensureA11yAux(uint16_t slot) {
-  auto &idx = props_[slot].a11ySlab;
-  if (idx == kNoSlab) idx = a11yPool_.alloc();
-  assert(idx != kNoSlab);
-  return a11yPool_.at(idx);
-}
-
-ScrollState &DirectEngineCore::ensureScrollState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kScroll);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = scrollPool_.alloc();
-  assert(idx != kNoSlab);
-  return scrollPool_.at(idx);
-}
-
-InputState &DirectEngineCore::ensureInputState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kInput);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = inputPool_.alloc();
-  assert(idx != kNoSlab);
-  return inputPool_.at(idx);
-}
-
-SwitchState &DirectEngineCore::ensureSwitchState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kSwitch);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = switchPool_.alloc();
-  assert(idx != kNoSlab);
-  return switchPool_.at(idx);
-}
-
-SpinnerState &DirectEngineCore::ensureSpinnerState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kProgress);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = spinnerPool_.alloc();
-  assert(idx != kNoSlab);
-  return spinnerPool_.at(idx);
-}
-
-ImageState &DirectEngineCore::ensureImageState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kImage);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = imagePool_.alloc();
-  assert(idx != kNoSlab);
-  return imagePool_.at(idx);
-}
-
-ModalState &DirectEngineCore::ensureModalState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kModal);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = modalPool_.alloc();
-  assert(idx != kNoSlab);
-  return modalPool_.at(idx);
-}
-
-ListState &DirectEngineCore::ensureListState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kList);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = listPool_.alloc();
-  assert(idx != kNoSlab);
-  return listPool_.at(idx);
-}
-
-SwipeState &DirectEngineCore::ensureSwipeState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kSwipeRow);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = swipePool_.alloc();
-  assert(idx != kNoSlab);
-  return swipePool_.at(idx);
-}
-
-BlurState &DirectEngineCore::ensureBlurState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kBlur);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = blurPool_.alloc();
-  assert(idx != kNoSlab);
-  return blurPool_.at(idx);
-}
-
-PluginState &DirectEngineCore::ensurePluginState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kDirectPlugin);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = pluginPool_.alloc();
-  assert(idx != kNoSlab);
-  return pluginPool_.at(idx);
-}
-
-CanvasState &DirectEngineCore::ensureCanvasState(uint16_t slot) {
-  assert(arena_.kindOf(slot) == kCanvas);
-  auto &idx = props_[slot].kindSlab;
-  if (idx == kNoSlab) idx = canvasPool_.alloc();
-  assert(idx != kNoSlab);
-  return canvasPool_.at(idx);
-}
-
-DirectEngineCore::OverrideBucket &DirectEngineCore::ensureOverrideBucket(uint16_t slot) {
-  auto &idx = aux_[slot].overrideSlab;
-  if (idx == kNoSlab) idx = overridePool_.alloc();
-  assert(idx != kNoSlab);
-  return overridePool_.at(idx);
-}
-
 void DirectEngineCore::releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept {
   auto &p = props_[slot];
   auto &a = aux_[slot];
@@ -292,9 +176,11 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
-    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
-    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
-    if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
+    scrollOffsetTag_[slot] = 0;
+    scrollOffsetX_[slot] = 0.f;
+    scrollOffsetY_[slot] = 0.f;
+    animTransformTag_[slot] = 0;
+    listPlacedTag_[slot] = 0;
   }
 
   YGNodeRef node = allocYgNode();
@@ -314,20 +200,12 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeStyleSetOverflow(node, YGOverflowScroll);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
-    std::lock_guard<std::mutex> lock(scrollMutex_);
-    scrollOffsetTag_[slot] = 0;
-    scrollOffsetX_[slot] = 0.f;
-    scrollOffsetY_[slot] = 0.f;
   }
   if (kind == kList) {
     props_[slot].setClipsToBounds(true);
     YGNodeStyleSetOverflow(node, YGOverflowHidden);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
-    std::lock_guard<std::mutex> lock(scrollMutex_);
-    scrollOffsetTag_[slot] = 0;
-    scrollOffsetX_[slot] = 0.f;
-    scrollOffsetY_[slot] = 0.f;
   }
   if (kind == kModal) {
     // Modal placeholder sits at 0x0 in main tree; its children live in a detached modal Yoga root.
@@ -362,9 +240,9 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   releaseSlotSlabs(slot, arena_.kindOf(slot));
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
-    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
-    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
-    if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
+    scrollOffsetTag_[slot] = 0;
+    animTransformTag_[slot] = 0;
+    listPlacedTag_[slot] = 0;
   }
   props_[slot] = NodeProps{};
   if (!preserveCommittedChildren) {
@@ -715,31 +593,22 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
 
 void DirectEngineCore::resetAll() noexcept {
   const uint32_t cap = arena_.capacity();
-  // Pass 1: detach all Yoga children before freeing so no node holds a dangling parent/child ref.
+  // Detach all Yoga children before freeing so no node holds a dangling parent/child ref.
   for (uint32_t s = 0; s < cap; ++s) {
-    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
-      YGNodeRemoveAllChildren(ygNodes_[s]);
-    }
-    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
-      YGNodeRemoveAllChildren(modalRootYg_[s]);
-    }
+    if (ygNodes_[s] != nullptr) YGNodeRemoveAllChildren(ygNodes_[s]);
+    if (modalRootYg_[s] != nullptr) YGNodeRemoveAllChildren(modalRootYg_[s]);
   }
-  // Pass 2: free Yoga nodes and wipe per-slot storage.
   for (uint32_t s = 0; s < cap; ++s) {
-    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
+    if (ygNodes_[s] != nullptr) {
       freeYgNode(ygNodes_[s]);
       ygNodes_[s] = nullptr;
     }
-    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
+    if (modalRootYg_[s] != nullptr) {
       freeYgNode(modalRootYg_[s]);
       modalRootYg_[s] = nullptr;
     }
-    if (s < aux_.size()) {
-      aux_[s] = SlotAux{};
-    }
-    if (s < props_.size()) {
-      props_[s] = NodeProps{};
-    }
+    aux_[s] = SlotAux{};
+    props_[s] = NodeProps{};
   }
   edgePool_.resetAll();
   decorPool_.resetAll();
@@ -803,7 +672,6 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   const bool ok = fullGen == 0 ? arena_.resolveTag(tag, slot) : arena_.resolveHandle(tag, fullGen, slot);
   if (!ok) return CoreStatus::StaleGeneration;
 
-  // If this node was the surface root, clear `rootSlot`.
   const uint8_t surfIdx = arena_.surfaceIdxOf(slot);
   markSurfaceStructuralDirty(surfIdx);
   int32_t ownerSid = -1;

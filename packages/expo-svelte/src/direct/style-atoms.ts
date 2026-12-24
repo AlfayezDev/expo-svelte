@@ -725,11 +725,13 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
     case 2: return emitEdgeFloat(sink, spec.propId, spec.edge, val);
     case 3: return emitBorderRadius(sink, spec.edge, val);
     case 4: return emitEdgeColor(sink, spec.edge, val, currentColorArgb);
-    case 5:
-      if (typeof val === "string" && Object.hasOwn(spec.enumMap!, val)) {
-        sink.emitSet(spec.propId); sink.putInt(spec.enumMap![val]!); return true;
+    case 5: {
+      const enumMap = spec.enumMap;
+      if (enumMap && typeof val === "string" && Object.hasOwn(enumMap, val)) {
+        sink.emitSet(spec.propId); sink.putInt(enumMap[val]!); return true;
       }
       return false;
+    }
     case 6:
       if (typeof val === "number" && Number.isFinite(val)) {
         sink.emitSet(spec.propId); sink.putFloat(val); return true;
@@ -949,10 +951,10 @@ export function encodeStyleDiff(
   currentColorArgb = 0xff000000 | 0,
   currentColorChanged = false,
 ): void {
-  const atomApplied = nextAtomId !== null && nextAtomId !== prevAtomId;
-  const atomKeys = atomApplied && pool ? pool.getAtom(nextAtomId!)?.propKeys : undefined;
-  if (atomApplied) {
-    w.applyAtom(tag, nextAtomId!);
+  const appliedAtomId = nextAtomId !== null && nextAtomId !== prevAtomId ? nextAtomId : null;
+  const atomKeys = appliedAtomId !== null && pool ? pool.getAtom(appliedAtomId)?.propKeys : undefined;
+  if (appliedAtomId !== null) {
+    w.applyAtom(tag, appliedAtomId);
   }
 
   // Unset keys removed OR explicitly transitioned to `undefined`/`null` on single-object fast-path styles.
@@ -967,19 +969,19 @@ export function encodeStyleDiff(
       if (!isDefinedStyleVal(prevStyle[key])) continue;
       const hasNext = Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key]);
       if (!hasNext && !atomKeys?.has(key)) {
-        if (key === "visibility" && ((Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || Boolean(atomKeys?.has("opacity")))) {
+        if (key === "visibility" && ((Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || atomKeys?.has("opacity"))) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "opacity" && ((Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || Boolean(atomKeys?.has("visibility")))) {
+        if (key === "opacity" && ((Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || atomKeys?.has("visibility"))) {
           forceEmitOpacity = true;
           continue;
         }
-        if (key === "zIndex" && ((Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || Boolean(atomKeys?.has("elevation")))) {
+        if (key === "zIndex" && ((Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || atomKeys?.has("elevation"))) {
           forceEmitElevation = true;
           continue;
         }
-        if (key === "elevation" && ((Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || Boolean(atomKeys?.has("zIndex")))) {
+        if (key === "elevation" && ((Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || atomKeys?.has("zIndex"))) {
           forceEmitElevation = true;
           continue;
         }
@@ -1000,12 +1002,12 @@ export function encodeStyleDiff(
       const forceSibling =
         (forceEmitOpacity && (key === "opacity" || key === "visibility")) ||
         (forceEmitElevation && (key === "zIndex" || key === "elevation")) ||
-        (usesCurrentColor && (currentColorChanged || (atomApplied && currentColorArgb !== (0xff000000 | 0))));
+        (usesCurrentColor && (currentColorChanged || (appliedAtomId !== null && currentColorArgb !== (0xff000000 | 0))));
       // If the atom just wrote this exact key and there's no override difference, skip redundant emit.
-      if (!forceSibling && atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(nextAtomId!)?.[key], nextVal)) {
+      if (!forceSibling && appliedAtomId !== null && atomKeys?.has(key) && pool && Object.is(pool.decodeAtom(appliedAtomId)?.[key], nextVal)) {
         continue;
       }
-      if (!forceSibling && !atomApplied && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
+      if (!forceSibling && appliedAtomId === null && prevStyle && Object.hasOwn(prevStyle, key) && Object.is(prevStyle[key], nextVal)) {
         continue;
       }
       if ((key === "zIndex" || key === "elevation") && elevationEmitted) continue;

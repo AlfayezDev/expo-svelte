@@ -12,7 +12,9 @@
     motionBindText,
     motionClamp,
     motionInterp,
+    Pressable,
     resetEngineTelemetry,
+    SafeAreaView,
     Screen,
     ScrollView,
     Text,
@@ -28,6 +30,7 @@
   const CHART_PAD_X = 12;
   const SLIDER_W = 300;
   const YEARS = 30;
+  const POSITIVE = "#22a06b";
 
   const totalSeries: [number, number][] = [];
   const principalSeries: [number, number][] = [];
@@ -40,34 +43,31 @@
     principalSeries.push([x, CHART_H - 14 - Math.min(1, principal / maxVal) * (CHART_H - 28)]);
   }
 
-  function buildChartCommands() {
+  const chartCommands = $derived.by(() => {
+    const gridColor = theme.dark ? "#ffffff14" : "#191b1e14";
+    const hairlineColor = theme.muted;
     const b = createCanvasCommands();
     for (let g = 1; g <= 3; g++) {
       const y = (CHART_H / 4) * g;
-      b.beginPath().moveTo(CHART_PAD_X, y).lineTo(CHART_W - CHART_PAD_X, y).stroke("#94a3b828", 1, false);
+      b.beginPath().moveTo(CHART_PAD_X, y).lineTo(CHART_W - CHART_PAD_X, y).stroke(gridColor, 1, false);
     }
     b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
     for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
     b.lineTo(CHART_W - CHART_PAD_X, CHART_H).lineTo(CHART_PAD_X, CHART_H).closePath()
-      .fillLinearGradient("#10b98155", "#10b98105", 0, 12, 0, CHART_H);
+      .fillLinearGradient("#22a06b38", "#22a06b00", 0, 12, 0, CHART_H);
     b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
     for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
-    b.stroke("#10b981", 2.5, true);
+    b.stroke(POSITIVE, 2.25, true);
 
     b.beginPath().moveTo(principalSeries[0]![0], principalSeries[0]![1]);
     for (let i = 1; i < principalSeries.length; i++) b.lineTo(principalSeries[i]![0], principalSeries[i]![1]);
-    b.lineTo(CHART_W - CHART_PAD_X, CHART_H).lineTo(CHART_PAD_X, CHART_H).closePath()
-      .fillLinearGradient("#3b82f640", "#3b82f605", 0, 40, 0, CHART_H);
-    b.beginPath().moveTo(principalSeries[0]![0], principalSeries[0]![1]);
-    for (let i = 1; i < principalSeries.length; i++) b.lineTo(principalSeries[i]![0], principalSeries[i]![1]);
-    b.stroke("#3b82f6", 2, true);
+    b.stroke(hairlineColor, 1.5, true);
 
-    b.scrubSeries(totalSeries, { lineColor: "#94a3b8aa", dotColor: "#10b981", dotRadius: 5.5, strokeWidth: 1.5 });
-    b.scrubSeries(principalSeries, { lineColor: "#94a3b8aa", dotColor: "#3b82f6", dotRadius: 4.5, strokeWidth: 1.5 });
+    b.scrubSeries(totalSeries, { lineColor: hairlineColor, dotColor: POSITIVE, dotRadius: 5, strokeWidth: 1 });
+    b.scrubSeries(principalSeries, { lineColor: hairlineColor, dotColor: theme.foreground, dotRadius: 3.5, strokeWidth: 1 });
     return b.build();
-  }
+  });
 
-  const chartCommands = buildChartCommands();
   const collapsedItems = Array.from({ length: 500 }, (_, i) => i + 1);
 
   let accordionOpen = $state(false);
@@ -202,108 +202,127 @@
 </script>
 
 {#if nativeLabEnabled}
-<Screen title="Scale Perf Lab">
-  <ScrollView testID="scale-perf.scroll" style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={{ padding: 16, gap: 14 }}>
-    <View style={{ backgroundColor: theme.surface, borderRadius: 14, padding: 12, gap: 6 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+<Screen title="Scale perf lab" style={{ backgroundColor: theme.background }}>
+  <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
+    <ScrollView testID="scale-perf.scroll" style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={{ padding: 16, gap: 14, direction: theme.direction }}>
+      <View style={{ backgroundColor: theme.surface, borderRadius: 12, borderWidth: 1, borderColor: theme.border }}>
+        <View style={{ padding: 14, gap: 6 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View
+                ref={(h) => { orbRef = asMotionTarget(h); }}
+                testID="scale-perf.orb"
+                style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: POSITIVE }}
+              />
+              <Text ref={(h) => { valYearRef = asMotionTarget(h); }} testID="scale-perf.year" style={{ width: 96, height: 20, color: theme.muted, fontSize: 13, fontVariant: ["tabular-nums"] }}>Year 20</Text>
+            </View>
+            <Text ref={(h) => { valYieldRef = asMotionTarget(h); }} testID="scale-perf.yield" style={{ width: 100, height: 20, color: POSITIVE, fontSize: 13, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }}>+128.8%</Text>
+          </View>
+          <Text ref={(h) => { valTotalRef = asMotionTarget(h); }} testID="scale-perf.total" style={{ width: 280, height: 30, color: theme.foreground, fontSize: 24, fontWeight: "600", fontVariant: ["tabular-nums"] }}>2,390,000 SAR</Text>
+          <Text ref={(h) => { valArabicRef = asMotionTarget(h); }} testID="scale-perf.arabic" style={{ width: 280, height: 22, color: theme.muted, fontSize: 15, fontVariant: ["tabular-nums"] }}>٢٬٣٩٠٬٠٠٠ ر.س</Text>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 2 }}>
+            <Text ref={(h) => { valPrincipalRef = asMotionTarget(h); }} testID="scale-perf.principal" style={{ width: 150, height: 20, color: theme.muted, fontSize: 13, fontVariant: ["tabular-nums"] }}>635,000 SAR</Text>
+            <Text ref={(h) => { valMonthlyRef = asMotionTarget(h); }} testID="scale-perf.monthly" style={{ width: 150, height: 20, color: theme.foreground, fontSize: 13, textAlign: "right", fontVariant: ["tabular-nums"] }}>5,500 SAR/mo</Text>
+          </View>
+        </View>
+
+        <View style={{ height: 1, backgroundColor: theme.border }} />
+
+        <View style={{ padding: 12, alignItems: "center" }}>
+          <native-canvas
+            nativeProps={{
+              testID: "scale-perf.chart",
+              canvasCommands: chartCommands,
+              style: { width: CHART_W, height: CHART_H, backgroundColor: "transparent" },
+              ref: (h: unknown) => { chartRef = asMotionTarget(h); },
+            }}
+          ></native-canvas>
+        </View>
+
+        <View style={{ height: 1, backgroundColor: theme.border }} />
+
+        <View style={{ padding: 14, gap: 8 }}>
+          <Text style={{ color: theme.muted, fontSize: 12 }}>Monthly contribution</Text>
           <View
-            ref={(h) => { orbRef = asMotionTarget(h); }}
-            testID="scale-perf.orb"
-            style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: "#10b981" }}
-          />
-          <Text ref={(h) => { valYearRef = asMotionTarget(h); }} testID="scale-perf.year" style={{ width: 96, height: 20, color: theme.muted, fontSize: 13 }}>Year 20</Text>
+            ref={(h) => { sliderTrackRef = asMotionTarget(h); }}
+            testID="scale-perf.slider"
+            style={{ width: SLIDER_W + 28, height: 36, justifyContent: "center" }}
+          >
+            <View style={{ width: SLIDER_W + 28, height: 4, borderRadius: 2, backgroundColor: theme.border }} />
+            <View
+              ref={(h) => { sliderThumbRef = asMotionTarget(h); }}
+              style={{ position: "absolute", left: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: theme.accent }}
+            />
+          </View>
         </View>
-        <Text ref={(h) => { valYieldRef = asMotionTarget(h); }} testID="scale-perf.yield" style={{ width: 100, height: 20, color: "#10b981", fontSize: 13, fontWeight: "700", textAlign: "right" }}>+128.8%</Text>
       </View>
-      <Text ref={(h) => { valTotalRef = asMotionTarget(h); }} testID="scale-perf.total" style={{ width: 280, height: 30, color: theme.foreground, fontSize: 24, fontWeight: "700" }}>2,390,000 SAR</Text>
-      <Text ref={(h) => { valArabicRef = asMotionTarget(h); }} testID="scale-perf.arabic" style={{ width: 280, height: 22, color: theme.muted, fontSize: 15 }}>٢٬٣٩٠٬٠٠٠ ر.س</Text>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-        <Text ref={(h) => { valPrincipalRef = asMotionTarget(h); }} testID="scale-perf.principal" style={{ width: 150, height: 20, color: "#3b82f6", fontSize: 13 }}>635,000 SAR</Text>
-        <Text ref={(h) => { valMonthlyRef = asMotionTarget(h); }} testID="scale-perf.monthly" style={{ width: 150, height: 20, color: theme.foreground, fontSize: 13, textAlign: "right" }}>5,500 SAR/mo</Text>
+
+      <View style={{ gap: 8 }}>
+        <Button label="Refresh Telemetry" onPress={refreshTelemetry} />
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <Button label={`Paint Burst (${paintTick})`} variant="secondary" onPress={runFixedBoxPaintBurst} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button label={modalOpen ? "Close Occlusion Modal" : "Open Occlusion Modal"} variant="secondary" onPress={() => { modalOpen = !modalOpen; setTimeout(refreshTelemetry, 120); }} />
+          </View>
+        </View>
+        <Button label={accordionOpen ? "Collapse 500 Nodes" : "Expand 500 Culled Nodes"} variant="secondary" onPress={() => { accordionOpen = !accordionOpen; setTimeout(refreshTelemetry, 80); }} />
       </View>
-    </View>
 
-    <View style={{ backgroundColor: theme.surface, borderRadius: 14, padding: 12, gap: 8 }}>
-      <Text style={{ color: theme.muted, fontSize: 12 }}>Drag chart to scrub</Text>
-      <native-canvas
-        nativeProps={{
-          testID: "scale-perf.chart",
-          canvasCommands: chartCommands,
-          style: { width: CHART_W, height: CHART_H, backgroundColor: "transparent" },
-          ref: (h: unknown) => { chartRef = asMotionTarget(h); },
-        }}
-      ></native-canvas>
-    </View>
-
-    <View style={{ backgroundColor: theme.surface, borderRadius: 14, padding: 12, gap: 10 }}>
-      <Text style={{ color: theme.muted, fontSize: 12 }}>Monthly contribution</Text>
-      <View
-        ref={(h) => { sliderTrackRef = asMotionTarget(h); }}
-        testID="scale-perf.slider"
-        style={{ width: SLIDER_W + 28, height: 36, justifyContent: "center" }}
+      <Pressable
+        onPressIn={() => { lazyPress?.pressIn(); }}
+        onPressOut={() => { lazyPress?.pressOut(); }}
+        onPress={runFixedBoxPaintBurst}
       >
-        <View style={{ width: SLIDER_W + 28, height: 6, borderRadius: 3, backgroundColor: "#94a3b844" }} />
         <View
-          ref={(h) => { sliderThumbRef = asMotionTarget(h); }}
-          style={{ position: "absolute", left: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: "#10b981" }}
-        />
-      </View>
-    </View>
-
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Button label="Refresh Telemetry" onPress={refreshTelemetry} />
-      <Button label={`Paint Burst (${paintTick})`} variant="secondary" onPress={runFixedBoxPaintBurst} />
-      <Button label={modalOpen ? "Close Occlusion Modal" : "Open Occlusion Modal"} variant="secondary" onPress={() => { modalOpen = !modalOpen; setTimeout(refreshTelemetry, 120); }} />
-      <Button label={accordionOpen ? "Collapse 500 Nodes" : "Expand 500 Culled Nodes"} variant="secondary" onPress={() => { accordionOpen = !accordionOpen; setTimeout(refreshTelemetry, 80); }} />
-    </View>
-
-    <View
-      ref={(h) => { lazyBtnRef = asMotionTarget(h); }}
-      testID="scale-perf.lazy-btn"
-      style={{ backgroundColor: "#10b98122", borderRadius: 12, padding: 12, alignItems: "center" }}
-    >
-      <Text style={{ width: 260, height: 20, color: theme.foreground, fontSize: 13, textAlign: "center" }}>
-        Paint tick #{paintTick}
-      </Text>
-    </View>
-
-    <View testID="scale-perf.hud" style={{ backgroundColor: theme.surface, borderRadius: 14, padding: 12, gap: 4 }}>
-      <Text style={{ color: theme.foreground, fontSize: 13, fontWeight: "700" }}>Engine telemetry</Text>
-      {#if telemetry}
-        <Text style={{ color: theme.muted, fontSize: 12 }}>
-          Commit #{telemetry.commit.commitSeq}: visited={telemetry.commit.visitedSlots}/{telemetry.commit.liveSlots} roots={telemetry.commit.layoutRootsRun} bounds={telemetry.commit.layoutBoundariesHit} paintOnly={telemetry.commit.paintOnlyTextUpdates} culled={telemetry.commit.lazyCulledSlots}
-        </Text>
-        <Text style={{ color: theme.muted, fontSize: 12 }}>
-          Commit us: total={telemetry.commit.totalCommitUs} max={telemetry.commit.maxCommitUs} yoga={telemetry.commit.yogaUs} ops={telemetry.commit.emittedOps}
-        </Text>
-        {#if telemetry.motion}
-          <Text style={{ color: theme.muted, fontSize: 12 }}>
-            Motion: nodes={telemetry.motion.nodesUsed}/{telemetry.motion.nodesCapacity} binds={telemetry.motion.bindingsUsed}/{telemetry.motion.bindingsCapacity} textBinds={telemetry.motion.textBindingsUsed} occludedPaused={telemetry.motion.occludedPausedAnims} layoutWrites={telemetry.motion.layoutPropWrites}
+          ref={(h) => { lazyBtnRef = asMotionTarget(h); }}
+          testID="scale-perf.lazy-btn"
+          style={{ backgroundColor: theme.surface, borderRadius: 12, borderWidth: 1, borderColor: theme.border, padding: 12, alignItems: "center" }}
+        >
+          <Text style={{ width: 260, height: 20, color: theme.foreground, fontSize: 13, textAlign: "center", fontVariant: ["tabular-nums"] }}>
+            Paint tick #{paintTick}
           </Text>
-        {/if}
-      {:else}
-        <Text style={{ color: theme.muted, fontSize: 12 }}>Tap Refresh Telemetry to read engine counters.</Text>
-      {/if}
-    </View>
-
-    <View testID="scale-perf.accordion" style={{ display: accordionOpen ? "flex" : "none", gap: 4 }}>
-      {#each collapsedItems as item (item)}
-        <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 6, backgroundColor: theme.surface, justifyContent: "center" }}>
-          <Text style={{ width: 240, height: 18, color: theme.foreground, fontSize: 12 }}>Row #{item}</Text>
         </View>
-      {/each}
-    </View>
+      </Pressable>
 
-    <Modal visible={modalOpen} transparent={false} animationType="fade" onRequestClose={() => { modalOpen = false; }}>
-      <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: "center", alignItems: "center", padding: 24, gap: 16 }}>
-        <Text style={{ color: theme.foreground, fontSize: 20, fontWeight: "700" }}>Occlusion modal</Text>
-        <Text style={{ color: theme.muted, fontSize: 14, textAlign: "center" }}>
-          The pulsing indicator behind this modal is marked occluded so its native animation pauses while covered.
-        </Text>
-        <Button label="Dismiss Modal" onPress={() => { modalOpen = false; setTimeout(refreshTelemetry, 120); }} />
+      <View testID="scale-perf.hud" style={{ backgroundColor: theme.surface, borderRadius: 12, borderWidth: 1, borderColor: theme.border, padding: 14, gap: 4 }}>
+        <Text style={{ color: theme.foreground, fontSize: 13, fontWeight: "600" }}>Engine telemetry</Text>
+        {#if telemetry}
+          <Text style={{ color: theme.muted, fontSize: 11, fontFamily: "JetBrainsMono-Regular", fontVariant: ["tabular-nums"] }}>
+            Commit #{telemetry.commit.commitSeq}: visited={telemetry.commit.visitedSlots}/{telemetry.commit.liveSlots} roots={telemetry.commit.layoutRootsRun} bounds={telemetry.commit.layoutBoundariesHit} paintOnly={telemetry.commit.paintOnlyTextUpdates} culled={telemetry.commit.lazyCulledSlots}
+          </Text>
+          <Text style={{ color: theme.muted, fontSize: 11, fontFamily: "JetBrainsMono-Regular", fontVariant: ["tabular-nums"] }}>
+            Commit us: total={telemetry.commit.totalCommitUs} max={telemetry.commit.maxCommitUs} yoga={telemetry.commit.yogaUs} ops={telemetry.commit.emittedOps}
+          </Text>
+          {#if telemetry.motion}
+            <Text style={{ color: theme.muted, fontSize: 11, fontFamily: "JetBrainsMono-Regular", fontVariant: ["tabular-nums"] }}>
+              Motion: nodes={telemetry.motion.nodesUsed}/{telemetry.motion.nodesCapacity} binds={telemetry.motion.bindingsUsed}/{telemetry.motion.bindingsCapacity} textBinds={telemetry.motion.textBindingsUsed} occludedPaused={telemetry.motion.occludedPausedAnims} layoutWrites={telemetry.motion.layoutPropWrites}
+            </Text>
+          {/if}
+        {:else}
+          <Text style={{ color: theme.muted, fontSize: 12 }}>Waiting for telemetry…</Text>
+        {/if}
       </View>
-    </Modal>
-  </ScrollView>
+
+      <View testID="scale-perf.accordion" style={{ display: accordionOpen ? "flex" : "none", gap: 4 }}>
+        {#each collapsedItems as item (item)}
+          <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, justifyContent: "center" }}>
+            <Text style={{ width: 240, height: 18, color: theme.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>Row #{item}</Text>
+          </View>
+        {/each}
+      </View>
+
+      <Modal visible={modalOpen} transparent={false} animationType="fade" onRequestClose={() => { modalOpen = false; }}>
+        <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: "center", alignItems: "center", padding: 24, gap: 16 }}>
+          <Text style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Occlusion modal</Text>
+          <Text style={{ color: theme.muted, fontSize: 14, textAlign: "center" }}>
+            Covering the screen marks the indicator occluded and pauses its native animation.
+          </Text>
+          <Button label="Dismiss Modal" onPress={() => { modalOpen = false; setTimeout(refreshTelemetry, 120); }} />
+        </View>
+      </Modal>
+    </ScrollView>
+  </SafeAreaView>
 </Screen>
 {/if}

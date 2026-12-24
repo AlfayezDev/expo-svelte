@@ -659,7 +659,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     dragging = true
     lastAxis = axisPos
     parent?.requestDisallowInterceptTouchEvent(true)
-    findEngineRoot()?.cancelActiveTouch()
+    engineRoot()?.cancelActiveTouch()
     EngineSwipeRow.closeActiveExcept(null)
     if (keyboardDismiss) {
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)

@@ -18,10 +18,8 @@ import { bindScrollDrive, scrollColor, scrollInterpolate, type ScrollDriveBindin
 import {
   UI_SIGNAL_BRAND,
   extractUiStyle,
+  type UiAnimateOptions,
   type UiDriveKey,
-  type UiInterpolatedColor,
-  type UiInterpolatedNumber,
-  type UiKeyboardSignal,
   type UiScrollSignal,
   type UiStateSignal,
   type UiStyleEntry,
@@ -76,10 +74,7 @@ export type UiDriveAttachment = {
   dispose(): void;
 };
 
-/**
- * Attaches extracted UI-thread signal entries onto `targetTag` via `MotionGraphCore`.
- * Works identically across Android and iOS with zero legacy visual batches.
- */
+/** Attaches extracted UI-thread signal entries onto `targetTag` via `MotionGraphCore`. */
 export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntry[]): UiDriveAttachment {
   if (targetTag <= 0 || entries.length === 0) {
     return { native: false, resolvedAll: entries.length === 0, dispose() {} };
@@ -131,11 +126,9 @@ export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntr
 
   for (let i = 0; i < entries.length; i++) {
     const { property, signal } = entries[i]!;
-    const kind = signal[UI_SIGNAL_BRAND];
 
-    if (kind === "keyboard") {
-      const kb = signal as UiKeyboardSignal;
-      const ok = driveKeyboard(targetTag, "follow", [kb.closedOffset, kb.openedOffset, kb.enabled]);
+    if (signal[UI_SIGNAL_BRAND] === "keyboard") {
+      const ok = driveKeyboard(targetTag, "follow", [signal.closedOffset, signal.openedOffset, signal.enabled]);
       if (ok) {
         nativeAttached = true;
         disposers.push(() => { driveKeyboard(targetTag, "release"); });
@@ -143,43 +136,41 @@ export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntr
       continue;
     }
 
-    if (kind === "scroll") {
-      const sc = signal as UiScrollSignal;
+    if (signal[UI_SIGNAL_BRAND] === "scroll") {
       if (property === "backgroundColor" || property === "borderColor") continue;
       const props = property === "scale" ? (["scaleX", "scaleY"] as const) : ([property] as const);
       for (const p of props) {
-        pushScroll(sc, scrollInterpolate(targetTag, p, [0, 1], [0, 1], { axis: sc.axis, extrapolate: "identity" }));
+        pushScroll(signal, scrollInterpolate(targetTag, p, [0, 1], [0, 1], { axis: signal.axis, extrapolate: "identity" }));
       }
       continue;
     }
 
-    if (kind === "interpolate") {
-      const interp = signal as UiInterpolatedNumber;
-      if (interp.source[UI_SIGNAL_BRAND] === "scroll") {
+    if (signal[UI_SIGNAL_BRAND] === "interpolate") {
+      if (signal.source[UI_SIGNAL_BRAND] === "scroll") {
         if (property === "backgroundColor" || property === "borderColor") continue;
-        const sc = interp.source;
+        const sc = signal.source;
         const props = property === "scale" ? (["scaleX", "scaleY"] as const) : ([property] as const);
         for (const p of props) {
           pushScroll(
             sc,
-            scrollInterpolate(targetTag, p, interp.inputRange, interp.outputRange, {
+            scrollInterpolate(targetTag, p, signal.inputRange, signal.outputRange, {
               axis: sc.axis,
-              extrapolateLeft: interp.extrapolateLeft,
-              extrapolateRight: interp.extrapolateRight,
+              extrapolateLeft: signal.extrapolateLeft,
+              extrapolateRight: signal.extrapolateRight,
             }),
           );
         }
         continue;
       }
       if (!hasMotion || property === "backgroundColor" || property === "borderColor") continue;
-      const mv = motionForNumericState(interp.source);
+      const mv = motionForNumericState(signal.source);
       const handle = motionBind(targetTag, {
         [property]: {
           source: mv,
-          input: interp.inputRange,
-          output: interp.outputRange,
-          extrapolateLeft: interp.extrapolateLeft,
-          extrapolateRight: interp.extrapolateRight,
+          input: signal.inputRange,
+          output: signal.outputRange,
+          extrapolateLeft: signal.extrapolateLeft,
+          extrapolateRight: signal.extrapolateRight,
         },
       } as MotionBindingsMap);
       if (handle.native) {
@@ -189,20 +180,19 @@ export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntr
       continue;
     }
 
-    if (kind === "interpolateColor") {
-      const interp = signal as UiInterpolatedColor;
+    if (signal[UI_SIGNAL_BRAND] === "interpolateColor") {
       if (property !== "backgroundColor" && property !== "borderColor") continue;
-      if (interp.source[UI_SIGNAL_BRAND] === "scroll") {
+      if (signal.source[UI_SIGNAL_BRAND] === "scroll") {
         pushScroll(
-          interp.source,
-          scrollColor(targetTag, property, interp.inputRange, interp.outputRange, { axis: interp.source.axis }),
+          signal.source,
+          scrollColor(targetTag, property, signal.inputRange, signal.outputRange, { axis: signal.source.axis }),
         );
         continue;
       }
       if (!hasMotion) continue;
-      const mv = motionForNumericState(interp.source);
+      const mv = motionForNumericState(signal.source);
       const handle = motionBind(targetTag, {
-        [property]: { source: mv, input: interp.inputRange, colors: interp.outputRange },
+        [property]: { source: mv, input: signal.inputRange, colors: signal.outputRange },
       });
       if (handle.native) {
         nativeAttached = true;
@@ -211,20 +201,20 @@ export function attachUiEntries(targetTag: number, entries: readonly UiStyleEntr
       continue;
     }
 
-    if (kind === "state" && hasMotion) {
-      const st = signal as UiStateSignal<number | string>;
+    if (signal[UI_SIGNAL_BRAND] === "state" && hasMotion) {
+      const st = signal;
       if (property === "backgroundColor" || property === "borderColor") {
         const t = createMotionValue(0);
         let curArgb = parseColorArgb(st.value);
         let bound = motionBind(targetTag, { [property]: { source: t, input: [0, 1], colors: [curArgb, curArgb] } });
         const unsub = st.subscribe({
-          onValue(v) {
+          onValue(v: string | number) {
             curArgb = parseColorArgb(v);
             bound.dispose(false);
             t.set(0);
             bound = motionBind(targetTag, { [property]: { source: t, input: [0, 1], colors: [curArgb, curArgb] } });
           },
-          onAnimate(from, to, opts) {
+          onAnimate(from: string | number, to: string | number, opts: Required<UiAnimateOptions>) {
             const c0 = parseColorArgb(from);
             const c1 = parseColorArgb(to);
             curArgb = c1;

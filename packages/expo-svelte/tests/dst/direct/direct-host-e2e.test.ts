@@ -1610,7 +1610,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		}
 	});
 
-	test('Sibling-bug regression invariants: single-object undefined unset, 22 prop-encoder clears, tri-state accessible, currentColor refresh, motion cancel/unbind-restore/kb-unbind & gesture mirror parity', () => {
+	test('prop unset, tri-state accessible, currentColor refresh, motion cancel/unbind-restore/kb-unbind, and gesture mirror parity', () => {
 		// Single-object style={{ prop: undefined }} emits UnsetProp cleanly.
 		const cwStyle = new CommandWriter(128);
 		encodeStyleDiff(
@@ -1632,7 +1632,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(unsetIds.has(StylePropId.Opacity)).toBe(true);
 		expect(unsetIds.has(StylePropId.BorderRadiusEdge)).toBe(true);
 
-		// 2. Prop-encoder clear-to-default + tri-state accessible (true=1 -> false=2 -> unset) + currentColor refresh on Kind.View.
+		// Prop-encoder clear-to-default + tri-state accessible (true=1 -> false=2 -> unset) + currentColor refresh on Kind.View.
 		const batches: number[][] = [];
 		const transport: DirectCoreTransport = {
 			submitBatch(batch) {
@@ -1734,7 +1734,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(sawThemeRefreshedBorderColor).toBe(true);
 		host.stopSurface(61);
 
-		// 3. Motion: cancel() preserves mid-flight finish value via cancelledSeq; dispose(true) emits UNBIND_PROP_RESTORE (20);
+		// Motion: cancel() preserves mid-flight finish value via cancelledSeq; dispose(true) emits UNBIND_PROP_RESTORE (20);
 		//    motionBindKeyboard cleanup emits UNBIND_KEYBOARD (19); rubber-band & pinch focal mirrors match C++ core.
 		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
 		resetMotionJsStateForTest();
@@ -1853,7 +1853,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		expect(batches[0]![0]).toBe(CmdOp.SetSurfaceConfig);
 		expect(batches[0]).toContain(CmdOp.Commit);
 
-		// 2. Native surfaceConfig RTL change marks nodes dirty + commits; subsequent duplicate setDirection(true) is idempotent.
+		// Native surfaceConfig RTL change marks nodes dirty + commits; subsequent duplicate setDirection(true) is idempotent.
 		batches.length = 0;
 		host.setSurfaceConfig(71, { rtl: true });
 		host.setDirection(true);
@@ -1866,7 +1866,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		host.stopSurface(71);
 	});
 
-	test('Pre-merge hardening: cancel()->set() ignores stale cancel finish, currentColor atom override, rubber clamp parity', () => {
+	test('motion cancel->set staleness guard, currentColor atom override, rubber clamp parity, transformOrigin, setNativeProps, and Press clickable bit', () => {
 		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
 		resetMotionJsStateForTest();
 		resetGestureJsStateForTest();
@@ -1889,7 +1889,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect(mv.value).toBe(42);
 			mv.dispose();
 
-			// 2. currentColor atom override emits resolved non-black color on first commit & matches lowercase currentcolor.
+			// currentColor atom override emits resolved non-black color on first commit & matches lowercase currentcolor.
 			expect(styleUsesCurrentColor({ borderColor: 'currentcolor' })).toBe(true);
 			const pool = new DirectStyleAtomPool();
 			const atom = pool.bake({ borderColor: 'currentColor', borderWidth: 1 });
@@ -1904,7 +1904,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 			expect(sawResolvedColor).toBe(true);
 
-			// 3. Gesture rubber-band JS mirror clamps rubberFactor=0 to 0.05 matching C++ GestureArenaCore.
+			// Gesture rubber-band JS mirror clamps rubberFactor=0 to 0.05 matching C++ GestureArenaCore.
 			const rv = createMotionValue(0);
 			const pan = attachPanGesture(710, {
 				driveY: { value: rv, mode: 'rubber', scale: 1, min: 0, max: 500, rubberLinearEnd: 20, rubberFactor: 0 },
@@ -1915,7 +1915,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			pan.dispose();
 			rv.dispose();
 
-			// 4. CSS transformOrigin vertical-first keywords ("top left", "bottom right", "top") encode X/Y axes accurately.
+			// CSS transformOrigin vertical-first keywords ("top left", "bottom right", "top") encode X/Y axes accurately.
 			const cwOrigin = new CommandWriter(64);
 			encodeStyleDiff(cwOrigin, 301, null, { transformOrigin: 'bottom right' }, null, null);
 			const originOps = Array.from(cwOrigin.snapshot().cmds.subarray(0, cwOrigin.snapshot().cmdCount));
@@ -1934,7 +1934,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 			expect(sawBottomRight).toBe(true);
 
-			// 5. DirectHost handle.setNativeProps normalizes CSS boxShadow & transformOrigin strings for native Commands.kt.
+			// DirectHost handle.setNativeProps normalizes CSS boxShadow & transformOrigin strings for native Commands.kt.
 			const capturedNativeProps: Array<Record<string, unknown>> = [];
 			const npHost = new DirectHost(
 				createHostContext({
@@ -1958,7 +1958,7 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			expect(capturedNativeProps[0]!.transformOrigin).toEqual(['0%', '0%', 0]);
 			npHost.stopSurface(72);
 
-			// 6. Capitalized Svelte 5 `Press` / `LongPress` listeners set `ViewFlags.clickable` (bit 4) for VoiceOver/TalkBack.
+			// Capitalized Svelte 5 `Press` / `LongPress` listeners set `ViewFlags.clickable` (bit 4) for VoiceOver/TalkBack.
 			const pressOps: number[] = [];
 			const pressHost = new DirectHost(
 				createHostContext({

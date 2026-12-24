@@ -7,7 +7,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import com.facebook.react.bridge.ReactContext
-import com.facebook.react.modules.i18nmanager.I18nUtil
 import com.facebook.react.uimanager.RootView
 import expo.modules.svelteengine.ClaimArbiter
 import expo.modules.svelteengine.ClaimOutcome
@@ -41,25 +40,18 @@ internal interface NativeClaim {
  * `ReactSurfaceView` underneath never sees them. A gesture that starts elsewhere is not touched at all.
  *
  * Modal layers ([ModalLayer]) are the last children, one per visible modal in the order they were shown, each as big as
- * the root. They come after every node of the Fabric tree, so the mutation stream's insert indexes (which count the nodes
+ * the root. They come after every node of the engine tree, so the mutation stream's insert indexes (which count the nodes
  * only) never land behind one, and they are hit tested, drawn and heard by accessibility first. A gesture that starts on
  * a layer's own area (not on one of its engine views) is claimed and reported to nobody.
  *
- * Gestures (SPEC.md, "Gestures", Android contract): the root is a React Native `RootView`, which is what the gesture
- * handler's root helper looks for above the view it wraps, and its id is [GestureRules.ROOT_ID]. Until `enableGestures`
- * installs the helper ([gestures]) nothing of the library is touched. With it, every touch event goes to JavaScript first
- * (as React Native's root view does), then through the library's orchestrator, and the children get it only when no handler
- * has taken the gesture over.
+ * Gestures are routed through [nativeGestures] (`EngineGestureHost`) before falling through to pointer dispatch.
  */
 class EngineRoot(context: Context) : FrameLayout(context), RootView {
   var native: SvelteEngineNative? = null
   var surfaceId = 0
   private val density = resources.displayMetrics.density
 
-  /**
-   * Direct Engine surface geometry/config callback (replaces `ReactSurfaceView.onMeasure` when Direct Core
-   * drives Yoga layout on the JS thread without Fabric).
-   */
+  /** Reports surface geometry, density, font scale, and layout direction changes to DirectEngineCore. */
   var onSurfaceSizeChanged: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, fontScale: Float, rtl: Boolean) -> Unit)? = null
 
   /** Engine-owned 2-bit visibility/occlusion hook wired by [MountingManager] to pause MotionGraph + Foreign slots. */
@@ -486,13 +478,4 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     const val TYPE_END = 2
     const val TYPE_CANCEL = 3
   }
-}
-
-internal fun View.findEngineRoot(): EngineRoot? {
-  var p = parent
-  while (p != null) {
-    if (p is EngineRoot) return p
-    p = p.parent
-  }
-  return null
 }

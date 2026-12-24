@@ -605,10 +605,6 @@ struct NodeProps {
 
   bool clipsToBounds() const noexcept { return (flags & kFlagClipsToBounds) != 0u; }
   void setClipsToBounds(bool v) noexcept { flags = v ? (flags | kFlagClipsToBounds) : (flags & ~kFlagClipsToBounds); }
-  bool accessible() const noexcept { return (flags & kFlagAccessible) != 0u; }
-  void setAccessible(bool v) noexcept {
-    flags = v ? ((flags | kFlagAccessible) & ~kFlagAccessibleFalse) : (flags & ~kFlagAccessible);
-  }
   uint8_t accessibleMode() const noexcept {
     if ((flags & kFlagAccessible) != 0u) return 1u;
     if ((flags & kFlagAccessibleFalse) != 0u) return 2u;
@@ -698,7 +694,6 @@ class DirectEngineCore {
   }
   // Owner-cascading rule engine hooks (Tier 2 lifetime teardown on `reclaimSlots` / `destroySurface`).
   void attachMotionCore(motion::GraphState *motion) noexcept { motionCore_ = motion; }
-  const motion::GraphState *motionCore() const noexcept { return motionCore_; }
   void attachGestureCore(gesture::SpecStore *gesture) noexcept { gestureCore_ = gesture; }
   uint32_t liveKindSlabCount() const noexcept {
     return scrollPool_.liveCount() + inputPool_.liveCount() + switchPool_.liveCount() +
@@ -852,13 +847,10 @@ class DirectEngineCore {
     }
 
     void resetAll() noexcept {
+      clearForCommit();
       structuralDirty = true;
       layoutDirty = true;
       fullLayoutDirty = true;
-      dirtySlots.clear();
-      layoutDirtySlots.clear();
-      preparedTextSlots.clear();
-      pendingPaintOnlyTextUpdates = 0u;
     }
   };
 
@@ -873,22 +865,34 @@ class DirectEngineCore {
     void resetForReuse() noexcept { ops.clear(); }
   };
 
-  // Lazy slab accessors (allocate on first write; return static defaults on read when unset).
-  EdgePropsAux &ensureEdgeAux(uint16_t slot);
-  DecorAux &ensureDecorAux(uint16_t slot);
-  A11yAux &ensureA11yAux(uint16_t slot);
-  ScrollState &ensureScrollState(uint16_t slot);
-  InputState &ensureInputState(uint16_t slot);
-  SwitchState &ensureSwitchState(uint16_t slot);
-  SpinnerState &ensureSpinnerState(uint16_t slot);
-  ImageState &ensureImageState(uint16_t slot);
-  ModalState &ensureModalState(uint16_t slot);
-  ListState &ensureListState(uint16_t slot);
-  SwipeState &ensureSwipeState(uint16_t slot);
-  BlurState &ensureBlurState(uint16_t slot);
-  PluginState &ensurePluginState(uint16_t slot);
-  CanvasState &ensureCanvasState(uint16_t slot);
-  OverrideBucket &ensureOverrideBucket(uint16_t slot);
+  template <typename T>
+  T &ensureSlab(uint16_t &idx, SlabPool<T> &pool) {
+    if (idx == kNoSlab) idx = pool.alloc();
+    assert(idx != kNoSlab);
+    return pool.at(idx);
+  }
+
+  template <Kind K, typename T>
+  T &ensureKindSlab(uint16_t slot, SlabPool<T> &pool) {
+    assert(arena_.kindOf(slot) == K);
+    return ensureSlab(props_[slot].kindSlab, pool);
+  }
+
+  EdgePropsAux &ensureEdgeAux(uint16_t slot) { return ensureSlab(props_[slot].edgeSlab, edgePool_); }
+  DecorAux &ensureDecorAux(uint16_t slot) { return ensureSlab(props_[slot].decorSlab, decorPool_); }
+  A11yAux &ensureA11yAux(uint16_t slot) { return ensureSlab(props_[slot].a11ySlab, a11yPool_); }
+  ScrollState &ensureScrollState(uint16_t slot) { return ensureKindSlab<kScroll>(slot, scrollPool_); }
+  InputState &ensureInputState(uint16_t slot) { return ensureKindSlab<kInput>(slot, inputPool_); }
+  SwitchState &ensureSwitchState(uint16_t slot) { return ensureKindSlab<kSwitch>(slot, switchPool_); }
+  SpinnerState &ensureSpinnerState(uint16_t slot) { return ensureKindSlab<kProgress>(slot, spinnerPool_); }
+  ImageState &ensureImageState(uint16_t slot) { return ensureKindSlab<kImage>(slot, imagePool_); }
+  ModalState &ensureModalState(uint16_t slot) { return ensureKindSlab<kModal>(slot, modalPool_); }
+  ListState &ensureListState(uint16_t slot) { return ensureKindSlab<kList>(slot, listPool_); }
+  SwipeState &ensureSwipeState(uint16_t slot) { return ensureKindSlab<kSwipeRow>(slot, swipePool_); }
+  BlurState &ensureBlurState(uint16_t slot) { return ensureKindSlab<kBlur>(slot, blurPool_); }
+  PluginState &ensurePluginState(uint16_t slot) { return ensureKindSlab<kDirectPlugin>(slot, pluginPool_); }
+  CanvasState &ensureCanvasState(uint16_t slot) { return ensureKindSlab<kCanvas>(slot, canvasPool_); }
+  OverrideBucket &ensureOverrideBucket(uint16_t slot) { return ensureSlab(aux_[slot].overrideSlab, overridePool_); }
   void releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept;
   void cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept;
 

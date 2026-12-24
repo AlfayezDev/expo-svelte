@@ -386,13 +386,13 @@
 </script>
 
 {#if nativeLabEnabled}
-<Page title="Mobile development lab" description="Svelte on Hermes · real native views · Reanimated UI runtime">
+<Page title="Mobile development lab" description="Svelte on Hermes · real native views · Direct Engine UI runtime">
   <Text style={titleStyle} accessibilityLiveRegion="polite">{checks.length ? `${passed} functional checks passed · ${failed} failed` : "Ready to test"}</Text>
   {#each checks.filter((check) => !check.passed) as failure, index (`${index}:${failure.name}`)}
     <Text style={{ color: theme.danger, fontSize: 15 }}>FAIL · {failure.name}{failure.detail ? ` · ${failure.detail}` : ""}</Text>
   {/each}
   <Button label={running ? "Running checks…" : "Run all checks"} onPress={runChecks} disabled={running} />
-  <Button label="Scale Perf Lab" variant="secondary" onPress={() => router.goto("/__dev/scale-perf")} disabled={running} />
+  <Button label="Scale perf lab" variant="secondary" onPress={() => router.goto("/__dev/scale-perf")} disabled={running} />
   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
     {#each (["checks", "binding", "rows", "async", "animation", "stress"] as const) as item (item)}
       <Button label={item} variant={panel === item ? "primary" : "secondary"} onPress={() => { panel = item; }} disabled={running} />

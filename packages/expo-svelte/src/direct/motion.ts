@@ -670,12 +670,12 @@ export function motionAbs(source: MotionNode): MotionDerived {
   return createDerivedNode(MOTION_OP_ABS, source.id, 0, 0, 0);
 }
 
-/** Derived sticky-pin scroll offset matching `ScrollRules.stickyOffset`. */
+/** Derived sticky-pin scroll offset (`MotionGraphCore::evalScrollSticky`). */
 export function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived {
   return createDerivedNode(MOTION_OP_SCROLL_STICKY, source.id, 0, startDp, endDp ?? Number.NaN);
 }
 
-/** Derived hide-on-scroll header/bar offset matching `ScrollRules.stepHide`. */
+/** Derived hide-on-scroll header/bar offset (`MotionGraphCore::kOpScrollHide`). */
 export function motionScrollHide(
   source: MotionNode,
   heightDp: number,
@@ -958,24 +958,27 @@ export function motionBindText(
   const decimals = Math.max(0, Math.min(6, Math.trunc(options.decimals ?? 0)));
   let flags = 0;
   if (options.grouping !== false) flags |= MOTION_TEXT_FMT_GROUPING;
-  if (options.arabicDigits === true) flags |= MOTION_TEXT_FMT_ARABIC_DIGITS;
-  if (options.plusSign === true) flags |= MOTION_TEXT_FMT_PLUS_SIGN;
+  if (options.arabicDigits) flags |= MOTION_TEXT_FMT_ARABIC_DIGITS;
+  if (options.plusSign) flags |= MOTION_TEXT_FMT_PLUS_SIGN;
+  const minOpt = options.min;
+  const maxOpt = options.max;
   const hasClamp =
-    typeof options.min === "number" &&
-    Number.isFinite(options.min) &&
-    typeof options.max === "number" &&
-    Number.isFinite(options.max);
+    typeof minOpt === "number" &&
+    Number.isFinite(minOpt) &&
+    typeof maxOpt === "number" &&
+    Number.isFinite(maxOpt);
   if (hasClamp) flags |= MOTION_TEXT_FMT_CLAMP;
-  const hasStep = typeof options.step === "number" && Number.isFinite(options.step) && options.step > 0;
+  const stepOpt = options.step;
+  const hasStep = typeof stepOpt === "number" && Number.isFinite(stepOpt) && stepOpt > 0;
   if (hasStep) flags |= MOTION_TEXT_FMT_STEP;
 
-  const groupChar = options.groupingChar && options.groupingChar.length > 0 ? options.groupingChar.charCodeAt(0) & 0x7f : 44; // ','
-  const decChar = options.decimalChar && options.decimalChar.length > 0 ? options.decimalChar.charCodeAt(0) & 0x7f : 46; // '.'
+  const groupChar = options.groupingChar ? options.groupingChar.charCodeAt(0) & 0x7f : 44;
+  const decChar = options.decimalChar ? options.decimalChar.charCodeAt(0) & 0x7f : 46;
   const scale = typeof options.scale === "number" && Number.isFinite(options.scale) ? options.scale : 1;
   const offset = typeof options.offset === "number" && Number.isFinite(options.offset) ? options.offset : 0;
-  const minVal = hasClamp ? options.min! : 0;
-  const maxVal = hasClamp ? options.max! : 0;
-  const stepVal = hasStep ? options.step! : 0;
+  const minVal = hasClamp ? minOpt : 0;
+  const maxVal = hasClamp ? maxOpt : 0;
+  const stepVal = hasStep ? stepOpt : 0;
   const prefixBytes = options.prefix ? encodeUtf8BytesCapped(options.prefix, 24) : [];
   const suffixBytes = options.suffix ? encodeUtf8BytesCapped(options.suffix, 24) : [];
 
@@ -1080,9 +1083,8 @@ export interface LazyMotionPressHandle {
 }
 
 /**
- * Demand-allocated press-scale feedback helper: allocates **0** `MotionValue` nodes and **0** native
- * bindings while idle, lazily attaching on `pressIn()` and releasing cleanly after `pressOut()` settles.
- * Prevents 100s of idle buttons on large screens from saturating MotionGraph node/binding pools.
+ * Demand-allocated press-scale feedback helper: allocates 0 `MotionValue` nodes and 0 native
+ * bindings while idle, attaching on `pressIn()` and releasing after `pressOut()` settles.
  */
 export function createLazyMotionPress(
   target: MotionTargetRef,

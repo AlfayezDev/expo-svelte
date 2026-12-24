@@ -50,7 +50,7 @@ export declare class DirectHost {
     get waitingRefOpCount(): number;
     /** Fault-injection hook for DST anti-theatre mutants (0 = normal, 27 = skip slot-record clear on release). */
     setDstMutant(mutantId: number): void;
-    /** Audits the slot-indexed `SlotRecord[]` arena directly for leak detection (Mutant M27). */
+    /** Audits the slot-indexed `slotRecords` arena for leak detection (Mutant M27). */
     auditSlotArena(): {
         liveRecords: number;
         liveImplicit: number;

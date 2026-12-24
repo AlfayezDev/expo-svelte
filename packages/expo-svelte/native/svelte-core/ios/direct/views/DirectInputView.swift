@@ -44,10 +44,8 @@ public final class SvelteEngineTextView: UITextView {
 }
 
 /// Direct Engine text input host (`Kind::kInput`).
-///
-/// Enforces Mutant #17 (Arabic/CJK IME protection):
-/// - NEVER overwrites `.text` from a JS prop/state echo while `markedTextRange != nil`!
-/// - Tracks monotonic `nativeEventCount` so stale JS echoes are ignored.
+/// Preserves active Arabic/CJK IME composition (`markedTextRange != nil`) and tracks monotonic
+/// `nativeEventCount` so stale JS echoes are ignored.
 public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate, UITextViewDelegate {
   public let directState: DirectNodeState
 
@@ -289,7 +287,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     }
   }
 
-  // MARK: - Mutant #17 IME Guard
+  // MARK: - IME Echo Guard
 
   private func applyEchoProtectedText(
     to input: UITextInput & UIView,
@@ -298,7 +296,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     stateText: String?,
     stateCount: Int32
   ) {
-    // Hard Invariant (Mutant #17): NEVER overwrite `.text` while an Arabic/CJK IME composition is active!
+    // Do not overwrite `.text` while an Arabic/CJK IME composition is active.
     guard input.markedTextRange == nil else { return }
 
     let chosenText: String?

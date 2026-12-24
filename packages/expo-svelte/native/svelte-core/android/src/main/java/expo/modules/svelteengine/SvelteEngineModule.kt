@@ -354,24 +354,19 @@ class SvelteEngineModule : Module() {
   }
 
   private fun attachRoot(reactContext: ReactApplicationContext, root: EngineRoot) {
-    val attach = Runnable {
+    onMain {
       val activity = appContext.currentActivity ?: reactContext.currentActivity
       val content = activity?.findViewById<ViewGroup>(android.R.id.content)
       if (content == null) {
         android.util.Log.w("SvelteEngine", "no activity content view, overlay not attached")
-        return@Runnable
+        return@onMain
       }
       val parent = root.parent as? ViewGroup
-      if (parent === content) return@Runnable
+      if (parent === content) return@onMain
       // The previous Activity's content view (it was recreated): the overlay and its views leave it.
       parent?.removeView(root)
       content.addView(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
       if (parent != null) android.util.Log.i("SvelteEngine", "overlay moved to the recreated Activity")
-    }
-    if (Looper.myLooper() == Looper.getMainLooper()) {
-      attach.run()
-    } else {
-      Handler(Looper.getMainLooper()).post(attach)
     }
   }
 }

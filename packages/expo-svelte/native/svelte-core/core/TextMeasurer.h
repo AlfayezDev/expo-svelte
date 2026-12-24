@@ -276,7 +276,7 @@ class DeterministicHostMeasurer final : public HostMeasurer {
 // Shared platform-neutral 2-way set-associative / LRU text measurement cache (`256 x 2 = 512` slots).
 // Keyed on text, font, typographic attributes, BiDi/RTL, constraints, density, fontScale, and
 // platform Dynamic Type / categoryToken so Android (`AndroidHostMeasurer`) and iOS (`IosHostMeasurer`)
-// share ONE thread-safe zero-alloc-on-hit cache instead of duplicating FNV-1a tables.
+// share one thread-safe zero-alloc-on-hit cache.
 struct TextMeasureKey {
   std::string_view text;
   std::string_view fontFamily;
@@ -519,10 +519,6 @@ class TextMeasureCache {
   uint64_t hits() const noexcept {
     std::lock_guard<std::mutex> lock(mu_);
     return hits_;
-  }
-  uint64_t misses() const noexcept {
-    std::lock_guard<std::mutex> lock(mu_);
-    return misses_;
   }
 
  private:

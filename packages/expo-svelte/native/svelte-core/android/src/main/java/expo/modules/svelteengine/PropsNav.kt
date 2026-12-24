@@ -204,7 +204,7 @@ object PropsNav {
   }
 }
 
-/** Events of the navigation views, forwarded to the Fabric event emitters in C++ (PropsEncoderNav.cpp). */
+/** Events of the navigation views, routed into `DirectEventRing` (`InputEvents.cpp`). */
 @DoNotStrip
 object NavEvents {
   /** The user dismissed the screen [tag] (back button, predictive back, edge swipe, sheet drag or scrim) and its transition finished: `topDismissed`. */

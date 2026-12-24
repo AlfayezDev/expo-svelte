@@ -206,9 +206,9 @@ export declare function motionMax(a: MotionNode, b: MotionNode): MotionDerived;
 export declare function motionClamp(source: MotionNode, minVal: number, maxVal: number): MotionDerived;
 export declare function motionStep(source: MotionNode, threshold: number, highValue?: number): MotionDerived;
 export declare function motionAbs(source: MotionNode): MotionDerived;
-/** Derived sticky-pin scroll offset matching `ScrollRules.stickyOffset`. */
+/** Derived sticky-pin scroll offset (`MotionGraphCore::evalScrollSticky`). */
 export declare function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived;
-/** Derived hide-on-scroll header/bar offset matching `ScrollRules.stepHide`. */
+/** Derived hide-on-scroll header/bar offset (`MotionGraphCore::kOpScrollHide`). */
 export declare function motionScrollHide(source: MotionNode, heightDp: number, thresholdDp?: number, hideUp?: boolean): MotionDerived;
 /** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
 export declare function motionScrollThreshold(source: MotionNode, thresholdDp: number, hysteresisDp: number, onChange: (above: boolean) => void): MotionDerived;
@@ -289,8 +289,7 @@ export interface LazyMotionPressHandle {
     dispose(): void;
 }
 /**
- * Demand-allocated press-scale feedback helper: allocates **0** `MotionValue` nodes and **0** native
- * bindings while idle, lazily attaching on `pressIn()` and releasing cleanly after `pressOut()` settles.
- * Prevents 100s of idle buttons on large screens from saturating MotionGraph node/binding pools.
+ * Demand-allocated press-scale feedback helper: allocates 0 `MotionValue` nodes and 0 native
+ * bindings while idle, attaching on `pressIn()` and releasing after `pressOut()` settles.
  */
 export declare function createLazyMotionPress(target: MotionTargetRef, options?: LazyMotionPressOptions): LazyMotionPressHandle;

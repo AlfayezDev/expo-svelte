@@ -60,13 +60,9 @@ private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestur
   }
 }
 
-/// Root container view for a Direct Svelte Engine surface on iOS (pure `UIView`).
-///
-/// Responsibilities:
-/// - Tracks size/scale/Dynamic Type/RTL transitions (including `0x0 -> >0` cold activation, Adversarial #15)
-///   and emits atomic `SurfaceConfig` into `DirectEventRing`.
-/// - Dispatches raw multi-touch streams directly into `DirectEventRing` (`SvelteDirectBridge.dispatchTouch`)
-///   so `Pressability` & `createResponder` receive zero-JSON touch payloads directly from UIKit.
+/// Root container view for a Direct Svelte Engine surface on iOS.
+/// Tracks size/scale/Dynamic Type/RTL transitions (including `0x0 -> >0` cold activation) into
+/// `DirectEventRing` and dispatches raw multi-touch streams via `SvelteDirectBridge.dispatchTouch`.
 public final class DirectRootView: UIView {
   public var surfaceId: Int32 = 1
   public weak var gestureHost: DirectGestureHost?
@@ -540,7 +536,6 @@ public final class DirectView: UIView, DirectNodeView {
     let bgColor: UIColor = bgAlpha > 0 ? uiColorFromArgb(lastBgArgb) : .clear
     let rawMaxR = max(max(lastRadii.0, lastRadii.1), max(lastRadii.2, lastRadii.3))
     let maxR = DirectStyleApplier.clampedCornerRadius(rawMaxR, in: b.size)
-    let needsDual = (clipContainer != nil)
 
     // Sync inner clip container geometry when dual shadow+clip is active.
     if let inner = clipContainer {
@@ -586,7 +581,7 @@ public final class DirectView: UIView, DirectNodeView {
       }
     }
 
-    // Shadow always lives on outer `self.layer` (never clipped when `needsDual` is true!).
+    // Shadow stays on outer `self.layer` so clipping on `clipContainer` does not crop it.
     if lastHasShadow {
       DirectStyleApplier.applyShadowToLayer(
         layer, shadows: lastShadows, elevation: lastElevation, bounds: b, radii: lastRadii)
@@ -680,7 +675,6 @@ public final class DirectView: UIView, DirectNodeView {
         colors: (cL, cT, cR, cB)
       )
     }
-    _ = needsDual
   }
 
   private func clearEdgeBorderLayers() {

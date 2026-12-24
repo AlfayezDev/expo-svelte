@@ -1,9 +1,4 @@
-/**
- * Direct Engine commit and motion telemetry snapshots plus dev perf tripwires.
- * Reads `globalThis.__svelteDirectEngine.getTelemetry()` and checks for full-tree
- * sweeps, Yoga budget overruns, layout-prop animations, pool pressure, occluded
- * active work, and eager hidden subtrees.
- */
+/** Direct Engine commit/motion telemetry snapshots and dev perf tripwires. */
 export interface DirectCommitTelemetry {
     readonly commitSeq: number;
     readonly totalCommits: number;

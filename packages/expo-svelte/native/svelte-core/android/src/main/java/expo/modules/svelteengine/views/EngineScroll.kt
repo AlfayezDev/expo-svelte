@@ -172,7 +172,9 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     return try {
       val f = scrollerField(view.javaClass.superclass ?: return null) ?: return null
       f.get(view) as? OverScroller
-    } catch (_: Throwable) {
+    } catch (_: ReflectiveOperationException) {
+      null
+    } catch (_: SecurityException) {
       null
     }
   }
@@ -542,7 +544,9 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
     fun scrollerField(cls: Class<*>): java.lang.reflect.Field? = scrollerFields.getOrPut(cls) {
       try {
         cls.getDeclaredField("mScroller").also { it.isAccessible = true }
-      } catch (_: Throwable) {
+      } catch (_: ReflectiveOperationException) {
+        null
+      } catch (_: SecurityException) {
         null
       }
     }

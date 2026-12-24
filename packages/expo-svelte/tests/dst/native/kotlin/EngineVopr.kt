@@ -128,7 +128,7 @@ object EngineVopr {
     var decodedOk = 0
 
     for (step in 1..steps) {
-      // 1. StartupChromeRules.format -> parse roundtrip.
+      // StartupChromeRules.format -> parse roundtrip.
       val spec = StartupChromeRules.Spec(
         bgColor = 0xFFFFFFFF.toInt(),
         headerBg = 0xFF111827.toInt(),
@@ -141,7 +141,7 @@ object EngineVopr {
       checkInv(parsed != null && parsed.headerTitle == "Inbox-$step", "StartupChromeRules roundtrip failed")
       if (parsed != null) decodedOk++
 
-      // 2. Fuzz A11yRecords & StyleRecords fail-closed decode on arbitrary payloads.
+      // Fuzz A11yRecords & StyleRecords fail-closed decode on arbitrary payloads.
       val len = rng.int(0, 8)
       val arr = IntArray(len) { rng.int(-3, 20) }
       A11yRecords().decode(A11yRecords.ACTIONS, arr, 0, emptyArray())

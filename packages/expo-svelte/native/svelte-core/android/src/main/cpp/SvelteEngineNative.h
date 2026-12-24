@@ -6,7 +6,7 @@
 
 namespace expo::svelteengine {
 
-// Java: expo.modules.svelteengine.SvelteEngineNative (Direct Svelte Engine only — zero Fabric).
+// Java: expo.modules.svelteengine.SvelteEngineNative
 class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative> {
  public:
   static constexpr auto kJavaDescriptor = "Lexpo/modules/svelteengine/SvelteEngineNative;";

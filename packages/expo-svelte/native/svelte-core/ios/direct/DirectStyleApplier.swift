@@ -46,8 +46,7 @@ public enum DirectStyleApplier {
     return (cL, cT, cR, cB)
   }
 
-  /// Applies committed Yoga layout in points using strictly `bounds.size` + `center`.
-  /// Resets all shared UIView/CALayer/VoiceOver state to clean defaults before returning a view to `DirectViewPool`.
+  /// Resets shared UIView/CALayer/VoiceOver state to defaults before returning a view to the pool.
   public static func resetBaseViewForPoolReuse(_ view: UIView) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -85,6 +84,7 @@ public enum DirectStyleApplier {
     }
   }
 
+  /// Applies committed Yoga layout in points using `bounds.size` and `center`.
   public static func applyLayout(
     to view: DirectNodeView,
     x: CGFloat,
@@ -124,7 +124,7 @@ public enum DirectStyleApplier {
       view.isHidden = wantHidden
     }
 
-    // Hard Invariant (Mutant #12): ALWAYS update `bounds.size` + `center`, NEVER `view.frame`!
+    // Update `bounds.size` + `center`, never `view.frame` (transforms break `.frame`).
     // Preserve `bounds.origin` so `UIScrollView` / `DirectListView` contentOffset is never clobbered.
     let origin = view.bounds.origin
     let effW = max(0, st.effectiveWidth)
@@ -218,7 +218,7 @@ public enum DirectStyleApplier {
         view.alpha = st.swipeOverrideAlpha
       }
     } else {
-      let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+      let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
       let clampedAlpha = CGFloat(max(0, min(1, effOpacity)))
       if view.alpha != clampedAlpha {
         view.alpha = clampedAlpha
@@ -243,7 +243,6 @@ public enum DirectStyleApplier {
     // Box visuals (background, corners, borders, shadow, dual shadow+clip, gradient)
     applyBoxVisuals(to: view)
 
-    // VoiceOver Accessibility (Mutant #16)
     DirectA11yApplier.apply(to: view, props: p)
   }
 
@@ -510,9 +509,9 @@ public enum DirectStyleApplier {
   }
 }
 
-/// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`).
-/// Enforces Mutant #16 invariants: leaf-only `isAccessibilityElement` (unless `accessible == 1`),
-/// `accessibilityElementsHidden = true` on `EXITING` views, and full ARIA role/state/value/actions.
+/// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`):
+/// leaf-only `isAccessibilityElement` (unless `accessible == 1`), `accessibilityElementsHidden = true`
+/// on exiting views, and ARIA role/state/value/actions.
 public enum DirectA11yApplier {
   /// `facebook::react::Role` ordinals carried by Record 26 (matches `A11yRules.ARIA_ROLES` 1:1).
   private static let ariaRoles: [String] = [
@@ -531,12 +530,12 @@ public enum DirectA11yApplier {
       return
     }
 
-    // Leaf-only `isAccessibilityElement`: containers NEVER swallow child buttons unless `accessible == 1`.
+    // Leaf-only `isAccessibilityElement`: containers do not swallow child buttons unless `accessible == 1`.
     let isLeafKind = (st.kind == .text || st.kind == .input || st.kind == .switchControl)
     let targetIsInputWrapper = (st.kind == .input && view is DirectInputView)
 
     // Traits from Record 26 ARIA `role` (takes precedence, matching Android `A11yRules.resolveRole`)
-    // or legacy string `accessibilityRole` + clickable bit + state bits.
+    // or string `accessibilityRole` + clickable bit + state bits.
     var traits: UIAccessibilityTraits = []
     let resolvedRole: String? = {
       let ord = Int(p.a11y.role)

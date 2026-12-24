@@ -1,7 +1,7 @@
 /**
  * Live runtime controller for the Direct Svelte Engine.
  *
- * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`, `engineAnimate`)
+ * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`)
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional pluggable `ForeignSlotAdapter`.
  */
@@ -277,7 +277,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const engineMod = options.engineModule ?? null;
   const foreignAdapter = options.foreignAdapter ?? null;
 
-  // Unified slot-indexed JS runtime state arena (replaces 7 separate WeakMap/WeakSet/Map side-tables).
+  // Slot-indexed JS runtime state arena.
   // Slotless virtual nested `<Text>` spans (`0x60000002+`) fall back to a tiny WeakMap only when pressed.
   const runtimeSlots: Array<RuntimeSlotState | undefined> = [];
   const virtualPressabilities = new WeakMap<NativeNode, Pressability>();
@@ -366,8 +366,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         st.interactiveFlags = 0;
       }
 
-      // Extract declarative `uiStyle` (`scrollY`/`scrollX`/`keyboardHeight`/`uiState`) and `use:uiDrive` (`nativeUiDrive`) entries.
-      // Read from raw `node.peekProps()` because `mergeHostProps` already stripped `UiSignal` values into `staticStyle`!
+      // Read from raw `node.peekProps()` because `mergeHostProps` strips `UiSignal` values into `staticStyle`.
       const rawProps = node.peekProps();
       const rawUiDrive = rawProps.nativeUiDrive;
       const rawUiStyle =
@@ -376,7 +375,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         (rawProps.nativeProps && typeof rawProps.nativeProps === "object"
           ? (rawProps.nativeProps as Record<string, unknown>).style
           : undefined);
-      if (kind !== Kind.Foreign && slot >= 0 && (st?.uiEntries !== null && st?.uiEntries !== undefined || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
+      if (kind !== Kind.Foreign && slot >= 0 && (st?.uiEntries != null || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
         const extracted = hasUiSignal(rawUiStyle) ? extractUiStyle(rawUiStyle) : null;
         const driveExtracted = rawUiDrive !== undefined ? extractUiStyle(rawUiDrive) : null;
         const combinedEntries = [

@@ -1,7 +1,4 @@
-/**
- * Wire property encoder for common, accessibility, scroll, input, switch, spinner,
- * image, list, swipe-row, blur, and modal props (`DirectHost -> CommandWriter`).
- */
+/** Encodes common and per-kind DirectHost view props into CommandWriter. */
 
 import type { normalizeNavSpec } from "../nav-spec.ts";
 import { resolveSourceObject } from "../renderer.ts";
@@ -131,7 +128,7 @@ const KBIT_6 = 1 << 17;
 const KBIT_7 = 1 << 18;
 
 export function encodeCommonAndKindProps(
-  writer: CommandWriter,
+  w: CommandWriter,
   ctx: DirectHostContext,
   rec: NodeRecord,
   attrs: Readonly<Record<string, unknown>>,
@@ -139,7 +136,6 @@ export function encodeCommonAndKindProps(
   inherited: TextInheritedStyle,
   navSpec: ReturnType<typeof normalizeNavSpec>,
 ): void {
-  const w = writer;
   const tag = rec.tag;
   let clearMask = rec.prevClearMask;
 
@@ -198,8 +194,8 @@ export function encodeCommonAndKindProps(
   const rawActions = Array.isArray(attrs.accessibilityActions) ? attrs.accessibilityActions : null;
   if (rawActions) {
     for (let i = 0; i < rawActions.length && actionCount < 32; i++) {
-      const item = rawActions[i];
-      if (item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string") actionCount++;
+      const action = rawActions[i];
+      if (action && typeof action === "object" && typeof (action as { name?: unknown }).name === "string") actionCount++;
     }
   }
   if (actionCount > 0 && rawActions) {
@@ -208,9 +204,9 @@ export function encodeCommonAndKindProps(
     w.putInt(actionCount);
     let emitted = 0;
     for (let i = 0; i < rawActions.length && emitted < actionCount; i++) {
-      const item = rawActions[i];
-      if (item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string") {
-        const a = item as { name: string; label?: unknown };
+      const action = rawActions[i];
+      if (action && typeof action === "object" && typeof (action as { name?: unknown }).name === "string") {
+        const a = action as { name: string; label?: unknown };
         w.putInt(w.addString(a.name));
         w.putInt(typeof a.label === "string" ? w.addString(a.label) : -1);
         emitted++;
@@ -283,7 +279,6 @@ export function encodeCommonAndKindProps(
     w.putFloat(hl); w.putFloat(ht); w.putFloat(hr); w.putFloat(hb);
   }
 
-  // Navigation binary record (replaces URI string `nativeID` encoding).
   if (navSpec) {
     rec.prevClearMask = clearMask;
     writeNavRecordCommand(w, tag, navSpec);
@@ -442,12 +437,12 @@ export function encodeCommonAndKindProps(
       w.putFloat(inherited.maxFontSizeMultiplier > 0 ? inherited.maxFontSizeMultiplier : Number.NaN);
 
       const rawPhColor = attrs.placeholderTextColor ?? style.placeholderTextColor;
-      const hasPhText = typeof attrs.placeholder === "string";
+      const phText = typeof attrs.placeholder === "string" ? attrs.placeholder : null;
       const hasPhColor = isColorVal(rawPhColor);
-      if (hasPhText || hasPhColor) {
+      if (phText !== null || hasPhColor) {
         clearMask |= KBIT_0;
         w.beginSetProp(tag, StylePropId.InputPlaceholder);
-        w.putInt(hasPhText ? w.addString(attrs.placeholder as string) : -1);
+        w.putInt(phText !== null ? w.addString(phText) : -1);
         w.putInt(hasPhColor ? 1 : 0);
         w.putInt(hasPhColor ? parseColorArgb(rawPhColor) : 0);
       } else if ((clearMask & KBIT_0) !== 0) {
@@ -476,15 +471,15 @@ export function encodeCommonAndKindProps(
       const defaultSubmitBehavior = attrs.multiline === true ? 3 : 2;
       w.putInt(typeof attrs.submitBehavior === "string" ? (SUBMIT_BEHAVIOR_CODE[attrs.submitBehavior] ?? defaultSubmitBehavior) : defaultSubmitBehavior);
 
-      const hasSelC = isColorVal(attrs.selectionColor);
-      const hasCurC = isColorVal(attrs.cursorColor);
-      if (hasSelC || hasCurC) {
+      const selColor = isColorVal(attrs.selectionColor) ? attrs.selectionColor : null;
+      const curColor = isColorVal(attrs.cursorColor) ? attrs.cursorColor : null;
+      if (selColor !== null || curColor !== null) {
         clearMask |= KBIT_2;
         w.beginSetProp(tag, StylePropId.InputColors);
-        w.putInt(hasSelC ? 1 : 0);
-        w.putInt(hasSelC ? parseColorArgb(attrs.selectionColor as string | number) : 0);
-        w.putInt(hasCurC ? 1 : 0);
-        w.putInt(hasCurC ? parseColorArgb(attrs.cursorColor as string | number) : 0);
+        w.putInt(selColor !== null ? 1 : 0);
+        w.putInt(selColor !== null ? parseColorArgb(selColor) : 0);
+        w.putInt(curColor !== null ? 1 : 0);
+        w.putInt(curColor !== null ? parseColorArgb(curColor) : 0);
       } else if ((clearMask & KBIT_2) !== 0) {
         clearMask &= ~KBIT_2;
         w.unsetProp(tag, StylePropId.InputColors);
@@ -750,35 +745,41 @@ export function encodeCommonAndKindProps(
         | { readonly pluginType?: string; readonly ints?: readonly number[]; readonly floats?: readonly number[]; readonly strings?: readonly string[] }
         | undefined;
       const typeId = typeof payload?.pluginType === "string" ? payload.pluginType : typeof attrs.pluginType === "string" ? attrs.pluginType : "";
-      const ints = Array.isArray(payload?.ints) ? payload.ints : null;
-      const floats = Array.isArray(payload?.floats) ? payload.floats : null;
-      const strings = Array.isArray(payload?.strings) ? payload.strings : null;
-      const nInts = ints ? Math.min(ints.length, 64) : 0;
-      const nFloats = floats ? Math.min(floats.length, 64) : 0;
-      const nStrings = strings ? Math.min(strings.length, 32) : 0;
+      const ints = Array.isArray(payload?.ints) ? payload.ints : [];
+      const floats = Array.isArray(payload?.floats) ? payload.floats : [];
+      const strings = Array.isArray(payload?.strings) ? payload.strings : [];
+      const nInts = Math.min(ints.length, 64);
+      const nFloats = Math.min(floats.length, 64);
+      const nStrings = Math.min(strings.length, 32);
       w.beginSetProp(tag, StylePropId.PluginProps);
       w.putInt(typeId.length > 0 ? w.addString(typeId) : -1);
       w.putInt(nInts);
-      for (let i = 0; i < nInts; i++) w.putInt(ints![i]! | 0);
+      for (let i = 0; i < nInts; i++) w.putInt((ints[i] ?? 0) | 0);
       w.putInt(nFloats);
-      for (let i = 0; i < nFloats; i++) w.putFloat(Number.isFinite(floats![i]) ? floats![i]! : 0);
+      for (let i = 0; i < nFloats; i++) {
+        const v = floats[i];
+        w.putFloat(typeof v === "number" && Number.isFinite(v) ? v : 0);
+      }
       w.putInt(nStrings);
-      for (let i = 0; i < nStrings; i++) w.putInt(w.addString(String(strings![i] ?? "")));
+      for (let i = 0; i < nStrings; i++) w.putInt(w.addString(String(strings[i] ?? "")));
       break;
     }
     case Kind.Canvas: {
       const cmdList = attrs.canvasCommands as
         | { readonly ops?: readonly number[]; readonly floats?: readonly number[] }
         | undefined;
-      const ops = Array.isArray(cmdList?.ops) ? cmdList.ops : null;
-      const floats = Array.isArray(cmdList?.floats) ? cmdList.floats : null;
-      const nOps = ops ? Math.min(ops.length, 4096) : 0;
-      const nFloats = floats ? Math.min(floats.length, 8192) : 0;
+      const ops = Array.isArray(cmdList?.ops) ? cmdList.ops : [];
+      const floats = Array.isArray(cmdList?.floats) ? cmdList.floats : [];
+      const nOps = Math.min(ops.length, 4096);
+      const nFloats = Math.min(floats.length, 8192);
       w.beginSetProp(tag, StylePropId.CanvasCommands);
       w.putInt(nOps);
-      for (let i = 0; i < nOps; i++) w.putInt(ops![i]! | 0);
+      for (let i = 0; i < nOps; i++) w.putInt((ops[i] ?? 0) | 0);
       w.putInt(nFloats);
-      for (let i = 0; i < nFloats; i++) w.putFloat(Number.isFinite(floats![i]) ? floats![i]! : 0);
+      for (let i = 0; i < nFloats; i++) {
+        const v = floats[i];
+        w.putFloat(typeof v === "number" && Number.isFinite(v) ? v : 0);
+      }
       break;
     }
     default:

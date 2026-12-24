@@ -2,7 +2,7 @@
 
 // Platform-neutral C++20 session state and DirectEventRecord dispatch helpers
 // shared by Android (`android/src/main/cpp/*`) and iOS (`ios/direct/DirectEngineJsi.mm`).
-// Must stay free of JSI, JNI, ObjC, and Yoga headers.
+// Must stay free of JSI, JNI, and ObjC headers.
 //
 // Lock order:
 //   - `coreMutex` (Level 1): JS-thread confined; never held across platform callbacks.
@@ -10,7 +10,6 @@
 
 #include "DirectEngineCore.h"
 #include "DirectEventRing.h"
-#include "WireConstants.h"
 
 #include <algorithm>
 #include <atomic>

@@ -60,7 +60,7 @@ type EngineAnimState = {
 
 const nodeStates = new WeakMap<NativeNode, EngineAnimState>();
 const activeById = new Map<number, EnginePlayback>();
-// Track IDs live strictly >= MOTION_MAX_NODES (512) so `DirectEventRing` `MotionFinish` routes them cleanly.
+// Track IDs stay >= MOTION_MAX_NODES so `DirectEventRing` `MotionFinish` separates them from value nodes.
 let nextTrackId = MOTION_MAX_NODES * 2;
 let finishHandlerWired = false;
 
@@ -221,12 +221,6 @@ function packSpecCore(spec: Spec, allowSubset: boolean): PackedTracks | null {
  */
 export const packEngineSpec = (spec: Spec): PackedTracks | null => packSpecCore(spec, false);
 
-/**
- * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`): extracts
- * supported paint tracks and approximates a vertical `height` track with top-anchored `scaleY`+`translateY`.
- */
-const packEngineSpecPaintSubset = (spec: Spec): PackedTracks | null => packSpecCore(spec, true);
-
 const now = () => performance.now();
 
 class EnginePlayback implements NativeAnimation {
@@ -327,7 +321,8 @@ export function tryEngineAnimate(
     if (spec.total <= 0) return new InstantAnimation();
     return new EnginePlayback(node, tag, 0, spec, false);
   }
-  const packed = packEngineSpec(spec) ?? packEngineSpecPaintSubset(spec);
+  // Fallback to paint-subset packing for layout-bearing transitions (e.g. `transition:slide`).
+  const packed = packEngineSpec(spec) ?? packSpecCore(spec, true);
   if (!packed || tag <= 0) return null;
 
   const fill = spec.forwards && spec.backwards ? MOTION_FILL_BOTH

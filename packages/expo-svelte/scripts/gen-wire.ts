@@ -221,7 +221,7 @@ function checkEntries(
     const sym = entry[nameKey];
     if (!sym) continue;
     expectedNames.add(sym);
-    const actual = parsed.has(sym) ? parsed.get(sym)! : null;
+    const actual = parsed.get(sym) ?? null;
     if (actual !== entry.value) {
       mismatches.push({ file, section, symbol: sym, expected: entry.value, actual });
     }
@@ -243,7 +243,7 @@ function checkConst(
   symbol: string,
   expected: number,
 ): void {
-  const actual = parsed.has(symbol) ? parsed.get(symbol)! : null;
+  const actual = parsed.get(symbol) ?? null;
   if (actual !== expected) {
     mismatches.push({ file, section, symbol, expected, actual });
   }
@@ -270,7 +270,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   const swiftSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swift), "utf8");
   const swiftMotionSrc = readFileSync(resolve(pkgRoot, WIRE_TARGET_PATHS.swiftMotion), "utf8");
 
-  // 1. TypeScript `src/direct/wire-constants.ts`
+  // TypeScript `src/direct/wire-constants.ts`
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "Kind", parseTsObjectMap(tsSrc, "Kind"), WIRE_KINDS, "name");
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "CmdOp", parseTsObjectMap(tsSrc, "CmdOp"), WIRE_CMD_OPS, "name");
   checkEntries(mismatches, WIRE_TARGET_PATHS.ts, "StylePropId", parseTsObjectMap(tsSrc, "StylePropId"), WIRE_STYLE_PROPS, "name");
@@ -297,7 +297,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
     checkConst(mismatches, WIRE_TARGET_PATHS.ts, "HandleConstants", tsConsts, key, WIRE_HANDLE_CONSTANTS[key]);
   }
 
-  // 2. C++20 `native/svelte-core/core/WireConstants.h`
+  // C++20 `native/svelte-core/core/WireConstants.h`
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "Kind", parseCppEnumMap(cppWireSrc, "Kind"), WIRE_KINDS, "cppName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "MountOp", parseCppEnumMap(cppWireSrc, "MountOp"), WIRE_MOUNT_OPS, "cppName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppWire, "CmdOp", parseCppEnumMap(cppWireSrc, "CmdOp"), WIRE_CMD_OPS, "cppName");
@@ -319,11 +319,11 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkConst(mismatches, WIRE_TARGET_PATHS.cppWire, "HandleConstants", cppConsts, "kMaxAtomsInPool", WIRE_HANDLE_CONSTANTS.MAX_ATOMS_IN_POOL);
   checkConst(mismatches, WIRE_TARGET_PATHS.cppWire, "HandleConstants", cppConsts, "kMaxTextFragmentsPerNode", WIRE_HANDLE_CONSTANTS.MAX_TEXT_FRAGMENTS_PER_NODE);
 
-  // 3. C++20 `native/svelte-core/core/DirectEngineCore.h`
+  // C++20 `native/svelte-core/core/DirectEngineCore.h`
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppCore, "StylePropId", parseCppEnumMap(cppCoreSrc, "StylePropId"), WIRE_STYLE_PROPS, "cppName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppCore, "ValueUnit", parseCppEnumMap(cppCoreSrc, "ValueUnit"), WIRE_VALUE_UNITS, "cppName");
 
-  // 4. Kotlin `DirectHandle.kt`
+  // Kotlin `DirectHandle.kt`
   const ktConsts = parseKtConsts(ktSrc);
   checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "Kind", ktConsts, WIRE_KINDS, "ktName", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.kt, "MountOp", ktConsts, WIRE_MOUNT_OPS, "ktName", false);
@@ -338,7 +338,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkConst(mismatches, WIRE_TARGET_PATHS.kt, "HandleConstants", ktConsts, "INITIAL_SLOT_CAPACITY", WIRE_HANDLE_CONSTANTS.INITIAL_SLOT_CAPACITY);
   checkConst(mismatches, WIRE_TARGET_PATHS.kt, "HandleConstants", ktConsts, "MAX_SLOTS", WIRE_HANDLE_CONSTANTS.MAX_SLOTS);
 
-  // 5. Swift `DirectWireConstants.swift`
+  // Swift `DirectWireConstants.swift`
   checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectKind", parseSwiftEnumMap(swiftSrc, "DirectKind"), WIRE_KINDS, "swiftName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectMountOp", parseSwiftEnumMap(swiftSrc, "DirectMountOp"), WIRE_MOUNT_OPS, "swiftName");
   checkEntries(mismatches, WIRE_TARGET_PATHS.swift, "DirectVisibility", parseSwiftEnumMap(swiftSrc, "DirectVisibility"), WIRE_VISIBILITY_STATES, "swiftName");
@@ -346,7 +346,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "minTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MIN);
   checkConst(mismatches, WIRE_TARGET_PATHS.swift, "DirectHandle", swiftHandle, "maxTag", WIRE_HANDLE_CONSTANTS.DIRECT_TAG_MAX);
 
-  // 6. MotionGraph property codes & wire opcodes across TS / C++20 / Kotlin / Swift
+  // MotionGraph property codes & wire opcodes across TS / C++20 / Kotlin / Swift
   const tsMotionConsts = parseTsTopConsts(tsMotionSrc);
   const cppMotionConsts = parseCppConstexprs(cppMotionSrc);
   checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MOTION_PROP_CODES", parseTsObjectMap(tsMotionSrc, "MOTION_PROP_CODES"), WIRE_MOTION_PROPS, "name");
@@ -366,7 +366,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.tsMotion, "MotionFill", tsMotionConsts, WIRE_MOTION_FILL, "name", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppMotion, "MotionFill", cppMotionConsts, WIRE_MOTION_FILL, "cppName", false);
 
-  // 7. GestureArena opcodes, types, phases, flags & drive modes across TS / C++20 / Kotlin
+  // GestureArena opcodes, types, phases, flags & drive modes across TS / C++20 / Kotlin
   const tsGestureConsts = parseTsTopConsts(tsGestureSrc);
   const cppGestureConsts = parseCppConstexprs(cppGestureSrc);
   const ktGestureConsts = parseKtConsts(ktGestureSrc);
@@ -383,7 +383,7 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.tsGesture, "GestureDriveModes", tsGestureConsts, WIRE_GESTURE_DRIVE_MODES, "name", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppGesture, "GestureDriveModes", cppGestureConsts, WIRE_GESTURE_DRIVE_MODES, "cppName", false);
 
-  // 8. ListAnchorCore & SwipeRowCore parity across C++20 / Kotlin
+  // ListAnchorCore & SwipeRowCore parity across C++20 / Kotlin
   const cppListConsts = parseCppConstexprs(cppListSrc);
   const ktListConsts = parseKtConsts(ktListSrc);
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppList, "ListRoles", cppListConsts, WIRE_LIST_ROLES, "cppName", false);
@@ -404,16 +404,13 @@ export function verifyWireParity(pkgRoot: string): WireMismatch[] {
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppSwipe, "SwipeEvents", cppSwipeConsts, WIRE_SWIPE_EVENTS, "cppName", false);
   checkEntries(mismatches, WIRE_TARGET_PATHS.ktSwipe, "SwipeEvents", ktSwipeConsts, WIRE_SWIPE_EVENTS, "ktName", false);
 
-  // 9. DirectEventKind parity in `DirectEventRing.h`
+  // DirectEventKind parity in `DirectEventRing.h`
   checkEntries(mismatches, WIRE_TARGET_PATHS.cppEventRing, "DirectEventKind", parseCppEnumMap(cppEventRingSrc, "DirectEventKind"), WIRE_EVENT_KINDS, "cppName");
 
   return mismatches;
 }
 
-/**
- * Generates canonical `DirectHandle.kt` and `src/direct/wire-constants.ts` sections
- * for `--write` synchronization from `scripts/wire-schema.ts`.
- */
+/** Renders `src/direct/wire-constants.ts` from `scripts/wire-schema.ts` for `--write`. */
 export function renderTsWireConstants(): string {
   const fmtBlock = (name: string, entries: readonly WireEntry[]) =>
     `export const ${name} = {\n${entries.map((e) => `  ${e.name}: ${e.value},`).join("\n")}\n} as const;`;
@@ -466,7 +463,7 @@ export function renderTsWireConstants(): string {
     "",
     `export const INITIAL_SLOT_CAPACITY = ${WIRE_HANDLE_CONSTANTS.INITIAL_SLOT_CAPACITY};`,
     `export const MAX_SLOTS = ${WIRE_HANDLE_CONSTANTS.MAX_SLOTS};`,
-    `export const MAX_COMMAND_INTS_PER_BATCH = 1 << 20;`,
+    `export const MAX_COMMAND_INTS_PER_BATCH = ${WIRE_HANDLE_CONSTANTS.MAX_COMMAND_INTS_PER_BATCH};`,
     `export const MAX_STRINGS_PER_BATCH = ${WIRE_HANDLE_CONSTANTS.MAX_STRINGS_PER_BATCH};`,
     `export const MAX_ATOMS_IN_POOL = ${WIRE_HANDLE_CONSTANTS.MAX_ATOMS_IN_POOL};`,
     `export const MAX_TEXT_FRAGMENTS_PER_NODE = ${WIRE_HANDLE_CONSTANTS.MAX_TEXT_FRAGMENTS_PER_NODE};`,

@@ -274,7 +274,7 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
           bst.swipeOverridesVisibility = true
           bst.swipeOverridesAlpha = true
           bst.swipeOverridesTransform = true
-          expo.modules.svelteengine.Props.applyPivot(badge, bst)
+          Props.applyPivot(badge, bst)
           bst.transformed = scale != 1f || nudgePx != 0f || rotationDeg != 0f
         }
         if (badge.visibility != wantVis) badge.visibility = wantVis
@@ -371,9 +371,9 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
         rejected = false
         tapToCloseArmed = (mode == SwipeRowCoreJni.MODE_TRAY && latchedSide != 0 && !isPointInOpenTray(ev.x))
         if (tapToCloseArmed) {
-          // Cancel Pressable and RNGH handlers immediately on DOWN so tapping the slid-away foreground closes the tray without opening the row.
+          // Cancel Pressable and gesture host handlers immediately on DOWN so tapping the slid-away foreground closes the tray without opening the row.
           parent?.requestDisallowInterceptTouchEvent(true)
-          findEngineRoot()?.cancelActiveTouch()
+          engineRoot()?.cancelActiveTouch()
         }
         recycleTracker()
         tracker = VelocityTracker.obtain().also { it.addMovement(ev) }
@@ -418,7 +418,7 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
         activePointerId = MotionEvent.INVALID_POINTER_ID
         recycleTracker()
         if (shouldTapClose) {
-          findEngineRoot()?.cancelActiveTouch()
+          engineRoot()?.cancelActiveTouch()
           close(animated = true)
           return true
         }
@@ -503,7 +503,7 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
           finishDrag(cancelled)
         } else if (tapToCloseArmed && !cancelled) {
           tapToCloseArmed = false
-          findEngineRoot()?.cancelActiveTouch()
+          engineRoot()?.cancelActiveTouch()
           close(animated = true)
         }
         activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -521,7 +521,7 @@ class EngineSwipeRow(context: Context) : EngineView(context), NativeClaim {
     downX = curX
     dragStartOffsetPx = offsetPx
     parent?.requestDisallowInterceptTouchEvent(true)
-    findEngineRoot()?.cancelActiveTouch()
+    engineRoot()?.cancelActiveTouch()
     if (mode == SwipeRowCoreJni.MODE_TRAY) {
       closeActiveExcept(this)
     }

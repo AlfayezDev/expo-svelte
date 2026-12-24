@@ -28,7 +28,7 @@ void detachDirectEngineMountingManager(
 // Emits a coalesced `MountingManager.onDirectWake()` outside `eventRingMutex` (L0).
 void emitDirectWake() noexcept;
 
-// Process-global session adapter exposing `core`, `eventRing`, and lock-hierarchy mutexes
+// Process-global session adapter exposing `core` and `pushEvent`
 // for `expo::sveltecore::bridge::dispatch*` helpers in `SvelteEngineNative`/`InputEvents`/`TouchDispatch`.
 expo::sveltecore::DirectEngineCore &directCoreSingleton() noexcept;
 void pushDirectEvent(const expo::sveltecore::DirectEventRecord &ev, const std::string *strPayload = nullptr);

@@ -65,10 +65,8 @@ export interface DirectResolvedAsset {
 }
 export interface DirectHostHooks {
     /**
-     * Optional bridge transform invoked on an element's merged props before Direct style/prop encoding.
-     * Used by `src/fabric-bridge/direct-runtime.ts` to integrate interactive state styles, Reanimated
-     * (`animatedStyle`/`animatedProps`/CSS animations/layout animations), and RNGH gestures while
-     * keeping `src/direct/` 100% air-gapped.
+     * Optional transform invoked on an element's merged props before Direct style/prop encoding.
+     * Used by `src/runtime/direct-runtime.ts` for interactive pseudo-state styles and `uiStyle`/`uiDrive`.
      */
     prepareProps?(node: unknown, tag: number, kind: KindValue, attrs: Readonly<Record<string, unknown>>, isNew: boolean): Readonly<Record<string, unknown>>;
     /** Called right after `DirectHost.flushSurface` commits a batch to native `DirectEngineCore`. */

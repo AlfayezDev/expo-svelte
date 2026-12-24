@@ -1,14 +1,10 @@
 import QuartzCore
 import UIKit
 
-/// UI-thread MotionGraph host backed by unified C++20 `MotionGraphCore` (`SvelteMotionGraphBridge`).
-///
-/// Replaces `SvelteMotionRules.swift` (1,133 LOC) and `UIWindow.viewWithTag` DFS:
-/// - O(1) view lookup via `DirectMountingManager.view(forTag:)`.
-/// - ProMotion 60..120 Hz `CADisplayLink` scheduled strictly in `.common` (`NSRunLoopCommonModes`, Mutant #15).
-/// - All UIKit/CALayer writes wrapped in `CATransaction.setDisableActions(true)`.
-/// - Mirrors live animated transforms back into `DirectEngineCore` via leaf-locked `setAnimatedTransform`.
-/// - Pushes discrete `MotionFinish` directly into `DirectEventRing` (`SvelteDirectBridge.dispatchMotionFinish`).
+/// UI-thread MotionGraph host backed by C++20 `MotionGraphCore` (`SvelteMotionGraphBridge`).
+/// Uses O(1) view lookup via `DirectMountingManager.view(forTag:)`, runs its `CADisplayLink`
+/// in `.common` (`NSRunLoopCommonModes`), disables implicit CALayer actions, mirrors live
+/// transforms back into `DirectEngineCore`, and pushes `MotionFinish` into `DirectEventRing`.
 public final class DirectMotionHost: NSObject {
   private let graph = SvelteMotionGraphBridge()
   private let lookupView: (Int32) -> DirectNodeView?
@@ -135,7 +131,7 @@ public final class DirectMotionHost: NSObject {
         if #available(iOS 15.0, *) {
           link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         }
-        // Hard Invariant (Mutant #15): `.common` (`NSRunLoopCommonModes`) keeps animations live during scroll!
+        // `.common` (`NSRunLoopCommonModes`) keeps animations live during scroll tracking.
         link.add(to: .main, forMode: .common)
         lastTimestamp = CACurrentMediaTime()
         displayLink = link

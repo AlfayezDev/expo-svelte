@@ -391,22 +391,22 @@ void testSwipeRowCore() {
               static_cast<unsigned long long>(sw1));
 }
 
-void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
+void testMotionTracksFlipAndScrollOps() {
   using namespace motion;
 
-  // 1. Premultiplied-alpha ARGB blend (transparent -> red at t=0.5 is 50%-alpha pure red, not muddy grey).
+  // Premultiplied-alpha ARGB blend (transparent -> red at t=0.5 is 50%-alpha pure red, not muddy grey).
   const int32_t midRed = blendArgb(0x00000000, static_cast<int32_t>(0xFFFF0000u), 0.5f);
   assert(((static_cast<uint32_t>(midRed) >> 16) & 0xFFu) == 255u);
   assert(((static_cast<uint32_t>(midRed) >> 24) & 0xFFu) >= 127u &&
          ((static_cast<uint32_t>(midRed) >> 24) & 0xFFu) <= 128u);
 
-  // 2. Dual-side extrapolation including identity (`ScrollRules` parity).
+  // Dual-side extrapolation including identity.
   const float ins2[2] = {0.f, 100.f};
   const float outs2[2] = {10.f, 20.f};
   assert(std::fabs(interpolateFloat(-25.f, ins2, outs2, 2, packExtrap(kExtrapIdentity, kExtrapExtend)) - (-25.f)) < 1e-4f);
   assert(std::fabs(interpolateFloat(200.f, ins2, outs2, 2, packExtrap(kExtrapIdentity, kExtrapExtend)) - 30.f) < 1e-4f);
 
-  // 3. KeyframeTrack wire batch + pool compaction + FILL_FORWARDS cancel restore + Mutant M23.
+  // KeyframeTrack wire batch + pool compaction + FILL_FORWARDS cancel restore + Mutant M23.
   {
     GraphState g;
     const int32_t tag = 0x40020042;
@@ -458,7 +458,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(m23.collectRestoredTags() == 0);  // Caught Mutant M23.
   }
 
-  // 4. Single-commit native FLIP + mid-flight interruption composition + base restore on finish.
+  // Single-commit native FLIP + mid-flight interruption composition + base restore on finish.
   {
     GraphState g;
     const int32_t tag = 0x40020090;
@@ -489,7 +489,7 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(g.collectRestoredTags() == 1 && g.restoredTags[0] == tag);
   }
 
-  // 5. ScrollSticky, ScrollHide, ScrollThreshold + 10,000-step randomized scroll scrub + Mutant M24.
+  // ScrollSticky, ScrollHide, ScrollThreshold + 10,000-step randomized scroll scrub + Mutant M24.
   {
     auto runScrollScrub = [](uint64_t seed) -> uint64_t {
       SplitMix64 rng(seed);
@@ -554,13 +554,13 @@ void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
     assert(m24.nodes[4].value == 0.f);  // Caught Mutant M24 chattering above threshold.
   }
 
-  std::printf("PASS  rules:phase2-tracks-flip-scroll (KeyframeTrack + FLIP + ScrollSticky/Hide/Threshold + 10k scrub + Mutants M23..M24)\n");
+  std::printf("PASS  rules:tracks-flip-scroll (KeyframeTrack + FLIP + ScrollSticky/Hide/Threshold + 10k scrub + Mutants M23..M24)\n");
 }
 
 void testRulesJniPackAndMutantM25() {
   using namespace jni_pack;
 
-  // 1. ListAnchorCore packed ABI round-trip + Mutant M25 (swapped reqStart/reqEnd).
+  // ListAnchorCore packed ABI round-trip + Mutant M25 (swapped reqStart/reqEnd).
   {
     list::AnchorState st;
     st.totalCount = 120;
@@ -606,7 +606,7 @@ void testRulesJniPackAndMutantM25() {
     assert(badInts[3] > badInts[4]);
   }
 
-  // 2. UTF-8 multi-byte FNV-1a 64-bit key hashing parity (Arabic + emoji + ASCII, never returns 0 for non-empty).
+  // UTF-8 multi-byte FNV-1a 64-bit key hashing parity (Arabic + emoji + ASCII, never returns 0 for non-empty).
   {
     assert(list::hashItemKey("") == 0ULL);
     const uint64_t hAscii = list::hashItemKey("msg-42");
@@ -616,7 +616,7 @@ void testRulesJniPackAndMutantM25() {
     assert(hAscii != hArabic && hArabic != hEmoji);
   }
 
-  // 3. SwipeRowCore packed ABI round-trip.
+  // SwipeRowCore packed ABI round-trip.
   {
     int32_t relInts[kSwipeReleaseInts]{};
     const auto rel = swipe::resolveRelease(-120.f, 0.f, 3.f, swipe::kModeTray, 210.f, 210.f, 0, -1, false);
@@ -635,7 +635,7 @@ void testRulesJniPackAndMutantM25() {
            bgFloats[2] == bv.nudge && bgFloats[3] == bv.rotationDeg);
   }
 
-  // 4. GestureArenaCore packed metadata & pan-drive bitmask round-trip.
+  // GestureArenaCore packed metadata & pan-drive bitmask round-trip.
   {
     gesture::SpecStore store;
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -670,7 +670,7 @@ void testRulesJniPackAndMutantM25() {
   std::printf("PASS  rules:jni-pack-abi (List + Swipe + Gesture + UTF-8 key hash + Mutant M25 caught)\n");
 }
 
-void testSiblingBugMotionAndGestureInvariants() {
+void testMotionUnbindAndGestureArmInvariants() {
   using namespace motion;
   using namespace jni_pack;
 
@@ -695,7 +695,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(dirtyCount == 1 && g.dirtyTags[0] == 0x40020100);
   }
 
-  // 2. kCmdUnbindKeyboard removes matching link and sets keyboardLinksChanged.
+  // kCmdUnbindKeyboard removes matching link and sets keyboardLinksChanged.
   {
     GraphState g;
     assert(g.createValue(1, 0.f));
@@ -708,7 +708,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(fx2.keyboardLinksChanged && g.keyboardLinkCount == 0);
   }
 
-  // 3. Releasing >32 non-scroll nodes followed by releasing a scroll-bound node never overflows removedScrollValues.
+  // Releasing >32 non-scroll nodes followed by releasing a scroll-bound node never overflows removedScrollValues.
   {
     GraphState g;
     for (int32_t id = 1; id <= 45; ++id) assert(g.createValue(id, 0.f));
@@ -727,7 +727,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(!g.scrollBound[45]);
   }
 
-  // 4. releaseNode(id) purges queued finishes for that node so recycled IDs never fire stale finishes.
+  // releaseNode(id) purges queued finishes for that node so recycled IDs never fire stale finishes.
   {
     GraphState g;
     assert(g.createValue(7, 0.f));
@@ -740,7 +740,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(g.finishCount == 0);
   }
 
-  // 5. RulesJniPack evalGesturePanDrivePacked arms on |vTy| when driveTxId == 0 (matches iOS).
+  // RulesJniPack evalGesturePanDrivePacked arms on |vTy| when driveTxId == 0 (matches iOS).
   {
     gesture::SpecStore store;
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -763,7 +763,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert((bits & kGesturePanBitArmChanged) != 0 && pdInts[2] == 1 && pdInts[3] == 22);
   }
 
-  // 6. Immediate zero-duration fill-none keyframe track alongside a running track must not steal activeTrackCount.
+  // Immediate zero-duration fill-none keyframe track alongside a running track must not steal activeTrackCount.
   {
     GraphState g;
     const float ops[2] = {0.f, 1.f};
@@ -773,7 +773,7 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(g.activeTrackCount == 1 && g.hasActiveWork());
   }
 
-  // 7. releaseNode reports keyboardLinksChanged; releaseOwnedByTag reports removedScrollValues and blocks setValueIfLive resurrection.
+  // releaseNode reports keyboardLinksChanged; releaseOwnedByTag reports removedScrollValues and blocks setValueIfLive resurrection.
   {
     GraphState g;
     const int32_t setup[] = {
@@ -795,17 +795,17 @@ void testSiblingBugMotionAndGestureInvariants() {
     assert(fx1.removedScrollValueCount == 1 && fx1.removedScrollValues[0] == 12);
   }
 
-  std::printf("PASS  rules:sibling-invariants (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm, zero-dur track count, owner scroll/kb cleanup)\n");
+  std::printf("PASS  rules:motion-unbind-gesture-arm (UnbindPropRestore, UnbindKeyboard, scrollBound>32, releaseNode finish purge, Y-only pan arm, zero-dur track count, owner scroll/kb cleanup)\n");
 }
 
-void testPhaseBTextFormatBindings() {
+void testTextFormatBindings() {
   using namespace expo::sveltecore::motion;
   GraphState g;
   assert(g.createValue(1, 125430.5f));
   assert(g.createValue(2, -42.5f));
   assert(g.createValue(3, 12345.f));
 
-  // 1. Direct C++ formatting: currency, negative percent, plus sign, step, clamp, NaN, Arabic-Indic digits.
+  // Direct C++ formatting: currency, negative percent, plus sign, step, clamp, NaN, Arabic-Indic digits.
   assert(g.bindTextFormat(
       10, 5001, 1, 2, kTextFmtGrouping, ',', '.', 1.f, 0.f, 0.f, 0.f, 0.f,
       "", 0, " SAR", 4));
@@ -842,7 +842,7 @@ void testPhaseBTextFormatBindings() {
   const int32_t n2 = g.collectDirtyTextWrites(writes, 8);
   assert(n2 == 1 && std::strcmp(writes[0].utf8, "0.00 SAR") == 0);
 
-  // 2. Binary wire round-trip (`kCmdBindTextFormat` + `kCmdUnbindTextFormat`):
+  // Binary wire round-trip (`kCmdBindTextFormat` + `kCmdUnbindTextFormat`):
   const int32_t preWord = static_cast<int32_t>('$');  // "$" (1 byte)
   const int32_t sufWord = static_cast<int32_t>(' ') | (static_cast<int32_t>('U') << 8) |
                           (static_cast<int32_t>('S') << 16) | (static_cast<int32_t>('D') << 24);
@@ -867,14 +867,14 @@ void testPhaseBTextFormatBindings() {
   g.releaseNode(3);
   assert(g.telemetry().textBindingsUsed == 0u);
 
-  std::printf("PASS  rules:phase-b-text-format-bindings (currency/percent/Arabic-Indic/step/clamp/NaN/dedupe/wire/cleanup)\n");
+  std::printf("PASS  rules:text-format-bindings (currency/percent/Arabic-Indic/step/clamp/NaN/dedupe/wire/cleanup)\n");
 }
 
-void testPhaseCOcclusionAndDemandPools() {
+void testOcclusionAndDemandPools() {
   using namespace expo::sveltecore::motion;
   GraphState g;
 
-  // 1. Demand-allocated pool growth past legacy 512/1024 caps up to 1,200 nodes & 2,400 bindings.
+  // Demand-allocated pool growth past legacy 512/1024 caps up to 1,200 nodes & 2,400 bindings.
   for (int32_t i = 1; i <= 1200; ++i) {
     assert(g.createValue(i, static_cast<float>(i)));
     const int32_t tag = 0x40020000 + (i << 1);
@@ -890,7 +890,7 @@ void testPhaseCOcclusionAndDemandPools() {
   assert(g.readValue(1200) == 1200.f);
   assert(g.readValue(2040) == 0.f);  // Safe out-of-range read beyond demand-allocated size.
 
-  // 2. Occlusion auto-pause: zero ticks / zero clock jump while occluded, seamless resume on Visible.
+  // Occlusion auto-pause: zero ticks and zero clock jump while occluded, resumes from paused state on Visible.
   GraphState occ;
   const int32_t tagA = 0x40020100;
   const int32_t tagB = 0x40020102;
@@ -999,20 +999,20 @@ void testPhaseCOcclusionAndDemandPools() {
     assert(std::isfinite(lr.scrollOffset) && std::isfinite(lr.contentExtent));
   }
 
-  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow + NaN safety)\n");
+  std::printf("PASS  rules:occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow + NaN safety)\n");
 }
 
 }  // namespace
 
 int main() {
   testMotionGraphCore();
-  testPhase2UnifiedMotionTracksFlipAndScrollOps();
+  testMotionTracksFlipAndScrollOps();
   testGestureArenaCore();
   testListAnchorCore();
   testSwipeRowCore();
   testRulesJniPackAndMutantM25();
-  testSiblingBugMotionAndGestureInvariants();
-  testPhaseBTextFormatBindings();
-  testPhaseCOcclusionAndDemandPools();
+  testMotionUnbindAndGestureArmInvariants();
+  testTextFormatBindings();
+  testOcclusionAndDemandPools();
   return 0;
 }

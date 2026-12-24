@@ -127,9 +127,9 @@ UIFont *buildFont(float sizePt, int32_t weight, bool italic, const std::string &
                  [famStr caseInsensitiveCompare:@"sans-serif"] == NSOrderedSame) {
         base = [UIFont systemFontOfSize:clampedSize weight:uiWeight];
       } else {
-        // 1) Try exact PostScript / expo-font registered name first (e.g. "Geist-SemiBold", "ReadexPro-Medium").
-        //    `+[UIFont fontWithDescriptor:size:]` silently substitutes Helvetica Regular for unknown family names,
-        //    so we MUST check `fontWithName:` and verify `fontNamesForFamilyName:` before using a family descriptor.
+        // Try exact PostScript / expo-font registered name first (e.g. "Geist-SemiBold", "ReadexPro-Medium").
+        // `+[UIFont fontWithDescriptor:size:]` silently substitutes Helvetica Regular for unknown family names,
+        // so check `fontWithName:` and verify `fontNamesForFamilyName:` before using a family descriptor.
         UIFont *named = [UIFont fontWithName:famStr size:clampedSize];
         if (named != nil) {
           base = named;

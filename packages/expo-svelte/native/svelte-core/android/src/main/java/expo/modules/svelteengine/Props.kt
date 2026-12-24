@@ -89,13 +89,13 @@ class TextSpec {
 internal fun wireFloat(ops: IntArray, i: Int) = Float.fromBits(ops[i])
 internal fun wireOptStr(ops: IntArray, i: Int, strings: Array<String>): String? = if (ops[i] >= 0) strings[ops[i]] else null
 
-/** Scratch holder for one decoded prop record list; reused across calls. */
-/** Record 15 bits (see PropsEncoder.cpp kViewFlags). */
+/** Record 15 bits (see WireConstants.h). */
 internal const val VIEW_FLAG_OFFSCREEN_ALPHA = 1
 internal const val VIEW_FLAG_HARDWARE_TEXTURE = 2
 /** The node listens for `click` (a Pressable): clickable for accessibility services, see [A11y.setClickable]. */
 internal const val VIEW_FLAG_CLICKABLE = 4
 
+/** Scratch holder for one decoded prop record list; reused across calls. */
 class PropSet {
   var bg = 0
   var opacity = 1f
@@ -515,8 +515,6 @@ object Props {
     if (view.elevation != elevation) view.elevation = elevation
     (view.parent as? EngineView)?.stackingChanged(wasStacked, zIndex != 0f || elevation != 0f)
   }
-
-  fun textSpecFrom(p: PropSet): TextSpec = p.takeTextSpec()
 }
 
 private class RoundedOutline(private val st: NodeState) : ViewOutlineProvider() {

@@ -232,7 +232,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     SvelteDirectBridge.dispatchNavEvent(forTag: screen.directState.tag, kind: 0, intArg: 1, f0: 0, f1: 0, key: nil)
   }
 
-  // MARK: - UINavigationControllerDelegate & Interactive Pop Cancel Recovery (Adversarial #3)
+  // MARK: - UINavigationControllerDelegate & Interactive Pop Cancel Recovery
 
   public func navigationController(
     _ navigationController: UINavigationController,
@@ -242,7 +242,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     if let toScreen = (viewController as? DirectScreenController)?.screenView {
       toScreen.applyBarConfiguration(to: navigationController, animated: animated)
     }
-    // Adversarial #3: observe interactive-pop cancellation so aborted back-swipe restores live state!
+    // Observe interactive-pop cancellation so an aborted back-swipe restores live state.
     if let coordinator = navigationController.transitionCoordinator {
       let fromScreen = (coordinator.viewController(forKey: .from) as? DirectScreenController)?.screenView
       coordinator.notifyWhenInteractionChanges { [weak fromScreen] context in
@@ -1006,7 +1006,7 @@ public final class DirectTabIconView: UIView, DirectNodeView {
   }
 }
 
-// MARK: - Kinds 17 & 18: SvelteToolbarDirectView & SvelteToolbarDirectItemView (matched by `/SvelteToolbar/` in `a11y.ts`!)
+// MARK: - Kinds 17 & 18: SvelteToolbarDirectView & SvelteToolbarDirectItemView (matched by `/SvelteToolbar/` in `a11y.ts`)
 
 @objc(SvelteToolbarCenterView)
 private final class SvelteToolbarCenterView: UIView {

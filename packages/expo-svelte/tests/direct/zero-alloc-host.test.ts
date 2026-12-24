@@ -107,7 +107,7 @@ describe("DirectHost zero-alloc hot paths (lazy hostState and frozen style defau
       expect(Object.isFrozen(spinnerLargeBuilt.props.style)).toBe(true);
       expect(spinnerLargeBuilt.props.style).toBe(spinnerLargeBuilt2.props.style);
 
-      // Verify wire bytes emitted default flexGrow=1, flexShrink=1 on unstyled scroll (Mutant M30 invariant).
+      // Verify wire bytes emitted default flexGrow=1, flexShrink=1 on unstyled scroll.
       const nodes = testHost.nodes(1);
       const unstyledWire = nodes.find((n) => n.tag === (unstyledScroll.hostState as { tag: number }).tag);
       expect(unstyledWire?.style.flexGrow).toBe(1);

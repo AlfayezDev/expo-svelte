@@ -49,15 +49,6 @@ public final class DirectCanvasView: UIView, DirectNodeView {
     }
   }
 
-  private static func colorFromArgb(_ argb: Int32) -> UIColor {
-    let u = UInt32(bitPattern: argb)
-    let a = CGFloat((u >> 24) & 0xFF) / 255.0
-    let r = CGFloat((u >> 16) & 0xFF) / 255.0
-    let g = CGFloat((u >> 8) & 0xFF) / 255.0
-    let b = CGFloat(u & 0xFF) / 255.0
-    return UIColor(red: r, green: g, blue: b, alpha: a)
-  }
-
   public func applyCommands(ops: [Int32], floats: [Float]) {
     commands.removeAll(keepingCapacity: true)
     scrubSeries.removeAll(keepingCapacity: true)
@@ -96,12 +87,12 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         guard oi + 1 <= oLen else { break parseLoop }
         let argb = ops[oi]; oi += 1
         if let copy = currentPath.copy() {
-          commands.append(.fillSolid(copy, Self.colorFromArgb(argb).cgColor))
+          commands.append(.fillSolid(copy, uiColorFromArgb(argb).cgColor))
         }
       case 7: // FILL_LINEAR_GRADIENT
         guard oi + 2 <= oLen, fi + 4 <= fLen else { break parseLoop }
-        let c0 = Self.colorFromArgb(ops[oi]).cgColor
-        let c1 = Self.colorFromArgb(ops[oi + 1]).cgColor
+        let c0 = uiColorFromArgb(ops[oi]).cgColor
+        let c1 = uiColorFromArgb(ops[oi + 1]).cgColor
         oi += 2
         let p0 = CGPoint(x: CGFloat(floats[fi]), y: CGFloat(floats[fi + 1]))
         let p1 = CGPoint(x: CGFloat(floats[fi + 2]), y: CGFloat(floats[fi + 3]))
@@ -118,7 +109,7 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         let sw = max(0.5, CGFloat(floats[fi]))
         fi += 1
         if let copy = currentPath.copy() {
-          commands.append(.stroke(copy, Self.colorFromArgb(argb).cgColor, sw, (capJoin & 1) != 0))
+          commands.append(.stroke(copy, uiColorFromArgb(argb).cgColor, sw, (capJoin & 1) != 0))
         }
       case 9: // RECT
         guard oi + 2 <= oLen, fi + 5 <= fLen else { break parseLoop }
@@ -134,7 +125,7 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         let rx = CGFloat(floats[fi + 4])
         fi += 5
         let path = rx > 0 ? UIBezierPath(roundedRect: r, cornerRadius: rx).cgPath : CGPath(rect: r, transform: nil)
-        commands.append(.rect(path, Self.colorFromArgb(argb).cgColor, mode != 0))
+        commands.append(.rect(path, uiColorFromArgb(argb).cgColor, mode != 0))
       case 10: // CIRCLE
         guard oi + 2 <= oLen, fi + 4 <= fLen else { break parseLoop }
         let argb = ops[oi]
@@ -145,12 +136,12 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         let sw = max(0.5, CGFloat(floats[fi + 3]))
         fi += 4
         let ellipse = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        commands.append(.circle(ellipse, Self.colorFromArgb(argb).cgColor, mode != 0, sw))
+        commands.append(.circle(ellipse, uiColorFromArgb(argb).cgColor, mode != 0, sw))
       case 11: // SCRUB_SERIES
         guard oi + 3 <= oLen, fi + 2 <= fLen else { break parseLoop }
         let count = Int(ops[oi])
-        let lineCol = Self.colorFromArgb(ops[oi + 1]).cgColor
-        let dotUiCol = Self.colorFromArgb(ops[oi + 2])
+        let lineCol = uiColorFromArgb(ops[oi + 1]).cgColor
+        let dotUiCol = uiColorFromArgb(ops[oi + 2])
         oi += 3
         let dotR = max(2.0, CGFloat(floats[fi]))
         let lineW = max(1.0, CGFloat(floats[fi + 1]))

@@ -48,13 +48,13 @@ object ForeignSlotRegistry {
       val bridge = ctor.newInstance() as ForeignSlotBridge
       factory = { ctor.newInstance() as ForeignSlotBridge }
       bridge
-    } catch (_: Throwable) {
+    } catch (_: ClassNotFoundException) {
       null
     }
   }
 }
 
-/** Synthetic tap/drag helpers for QA lab tests on [EngineRoot] (moved out of `ForeignViews`). */
+/** Synthetic tap/drag helpers for QA lab tests on [EngineRoot]. */
 object LabTouch {
   private const val TAP_HOLD_MS = 80L
 

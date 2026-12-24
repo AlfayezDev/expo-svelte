@@ -4,7 +4,7 @@ Galaxy A16 (or any ADB Android device) tail-first and simpleperf hardware perf g
 
 Reports tail metrics first (`max`, `p99` / 1% low, `p95`, then `p50`) from per-frame
 `dumpsys gfxinfo <pkg> framestats` nanosecond timestamps, plus `Input max`, idle CPU %,
-and optional on-device `simpleperf` CPU hotspot reporting.
+and optional on-device `simpleperf` task-clock CPU stats.
 
 Usage:
   python3 scripts/a16-perf-gate.py --device R58Y90KNGRP --package dev.alfayez.exposvelte.qa \
@@ -75,7 +75,7 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
     """Parses exact per-frame nanosecond CSV rows from `dumpsys gfxinfo <pkg> framestats`."""
     frame_ms: list[float] = []
     input_ms: list[float] = []
-    meta: dict[str, Any] = {"dropped_flagged": 0, "dropped_outliers": 0}
+    meta: dict[str, Any] = {"dropped_flagged": 0, "dropped_outliers": 0, "dropped_malformed": 0}
 
     for m_key, pat in [
         ("total_frames", r"Total frames rendered:\s*(\d+)"),
@@ -122,6 +122,7 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
                 if 0.0 <= inp_ms <= 1000.0:
                     input_ms.append(inp_ms)
         except (ValueError, IndexError):
+            meta["dropped_malformed"] += 1
             continue
     return frame_ms, input_ms, meta
 
@@ -185,7 +186,7 @@ def main() -> int:
     ap.add_argument("--device", default="R58Y90KNGRP", help="ADB serial (default: Galaxy A16 R58Y90KNGRP)")
     ap.add_argument("--package", required=True, help="Android applicationId")
     ap.add_argument("--activity", default="", help="Optional explicit activity (pkg/.MainActivity)")
-    ap.add_argument("--url", default="", help="Optional deep link URI (e.g. exposvelteqa://__dev/scale-perf)")
+    ap.add_argument("--url", default="", help="Optional deep link URI (e.g. expo-svelte-qa:///__dev/scale-perf)")
     ap.add_argument("--compile-aot", action="store_true", help="Run cmd package compile -m speed before measuring")
     ap.add_argument("--scrub", action="store_true", help="Drive horizontal scrub + scroll gesture workload")
     ap.add_argument("--swipes", type=int, default=8, help="Number of gesture sweeps during workload")
@@ -232,8 +233,8 @@ def main() -> int:
     adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10, check=True)
 
     if args.scrub:
-        y_chart = int(h_px * 0.45)
-        y_slider = int(h_px * 0.58)
+        y_chart = int(h_px * 0.38)
+        y_slider = int(h_px * 0.52)
         x_lo = int(w_px * 0.15)
         x_hi = int(w_px * 0.85)
         for i in range(args.swipes):
@@ -334,7 +335,7 @@ def main() -> int:
         if failures:
             print("GATE FAIL  : " + "; ".join(failures), file=sys.stderr)
             return 1
-        print("GATE PASS  : all tail-first (max/p99/p95), input, idle, and sample-completeness gates met.")
+        print("GATE PASS  : tail (max/p99/p95), input, idle, and sample-count limits passed.")
     return 0
 
 

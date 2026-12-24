@@ -108,10 +108,12 @@ public final class DirectTextView: UIView, DirectNodeView {
     }
     if motionFormattedAttr?.string == text { return }
     let baseAttr = prepared?.attributedString ?? fallbackAttributed
-    var attrs: [NSAttributedString.Key: Any] =
-      (baseAttr != nil && baseAttr!.length > 0)
-        ? baseAttr!.attributes(at: 0, effectiveRange: nil)
-        : [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.label]
+    var attrs: [NSAttributedString.Key: Any]
+    if let baseAttr, baseAttr.length > 0 {
+      attrs = baseAttr.attributes(at: 0, effectiveRange: nil)
+    } else {
+      attrs = [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.label]
+    }
     if let colorArgb = motionTextColorArgb {
       attrs[.foregroundColor] = uiColorFromArgb(colorArgb)
     }

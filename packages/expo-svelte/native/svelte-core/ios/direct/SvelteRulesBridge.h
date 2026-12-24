@@ -63,7 +63,7 @@ SVELTE_DIRECT_EXPORT
 - (void)clearCaches;
 
 - (SvelteListLayoutSummary)layoutWithViewport:(float)viewport
-                                 mountedItems:(const SvelteMountedListItem *)mounted
+                                 mountedItems:(nullable const SvelteMountedListItem *)mounted
                                  mountedCount:(int32_t)mountedCount
                                   scrollDelta:(float)scrollDelta
                                velocityPtPerS:(float)velocityPtPerS

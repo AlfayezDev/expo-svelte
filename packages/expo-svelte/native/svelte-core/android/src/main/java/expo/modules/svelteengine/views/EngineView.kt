@@ -21,11 +21,12 @@ import expo.modules.svelteengine.BoxDrawable
 import expo.modules.svelteengine.ClipRules
 import expo.modules.svelteengine.PaddingBoxClip
 import expo.modules.svelteengine.StackRules
+import expo.modules.svelteengine.TextSpec
 
 /**
- * Active UI-thread Reanimated / Direct CSS override layer on a Direct Engine view (`NodeState.reanimated`).
+ * Active UI-thread `MotionGraph` override layer on a Direct Engine view (`NodeState.reanimated`).
  * Persists across concurrent JS commits (`Props.applyCommon` calls [reapply] after updating committed base fields)
- * and restores committed base state cleanly on [restore] when the animation detaches.
+ * and restores committed base state on [restore] when the animation detaches.
  */
 class DirectReanimatedState {
   var mask = 0
@@ -41,10 +42,10 @@ class DirectReanimatedState {
   var leftPx = 0; var topPx = 0; var widthPx = 0; var heightPx = 0
   private var savedInputTextColor = false
   private var baseInputTextColor = 0
-  private var baseFragSpec: expo.modules.svelteengine.TextSpec? = null
+  private var baseFragSpec: TextSpec? = null
   private var baseFragColors: IntArray? = null
 
-  internal fun onTextSpecReused(old: expo.modules.svelteengine.TextSpec, next: expo.modules.svelteengine.TextSpec) {
+  internal fun onTextSpecReused(old: TextSpec, next: TextSpec) {
     if (baseFragSpec === old) baseFragSpec = next
   }
 
@@ -117,7 +118,8 @@ class DirectReanimatedState {
           val spec = view.spec
           val frags = spec?.fragments
           if (spec != null && frags != null && frags.isNotEmpty()) {
-            if (baseFragSpec !== spec || baseFragColors == null || baseFragColors!!.size != frags.size) {
+            val cols = baseFragColors
+            if (baseFragSpec !== spec || cols == null || cols.size != frags.size) {
               baseFragSpec = spec
               baseFragColors = IntArray(frags.size) { frags[it].color }
             }
@@ -527,7 +529,7 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   }
 
   // `pointerEvents`: none excludes this view and its entire subtree from Android's native touch dispatch (matching HitTest
-  // and ReactViewGroup — otherwise a hidden `pointerEvents="none"` overlay above another screen/tab swallows native EditText
+  // and ReactViewGroup; otherwise a hidden `pointerEvents="none"` overlay above another screen/tab swallows native EditText
   // and ScrollView touches in `EngineRoot -> super.dispatchTouchEvent`). box-only intercepts before children and consumes;
   // box-none lets children handle touches and returns false on itself.
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean = node.pointer != 1 && super.dispatchTouchEvent(ev)

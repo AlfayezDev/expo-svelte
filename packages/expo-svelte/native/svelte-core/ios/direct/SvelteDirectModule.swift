@@ -55,10 +55,10 @@ public final class SvelteDirectModule: Module {
       }
     }
 
-    Function("install") { [weak self] (_ reanimatedReady: Bool?) -> Bool in
+    Function("install") { [weak self] (_ reanimatedReady: Bool?) throws -> Bool in
       guard let self else { return false }
       if self.installed { return true }
-      guard let runtime = try? self.appContext?.runtime else {
+      guard let runtime = try self.appContext?.runtime else {
         return false
       }
       let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, UInt, UnsafePointer<Float>?, UInt) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in

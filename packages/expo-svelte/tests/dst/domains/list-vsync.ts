@@ -35,7 +35,7 @@ function getListBundleCode(): Promise<string> {
       export const start = (props) => mount(Fixture, { target: root, renderer, props });
       export { tick };`,
     converters: false,
-    cacheKey: "dst-real-list-v2-native",
+    cacheKey: "dst-native-list",
   }).then((b) => b.code);
   return cachedListBundle;
 }

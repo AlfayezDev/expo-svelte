@@ -3,7 +3,7 @@
  * Direct Native View SPI binary payload packer (`Kind.DirectPlugin = 23`).
  */
 
-import { parseColorArgb } from "../runtime/color-parse.ts";
+import { parseColorRgba } from "../runtime/color-parse.ts";
 
 export const CANVAS_OP_BEGIN_PATH = 1;
 export const CANVAS_OP_MOVE_TO = 2;
@@ -39,8 +39,8 @@ export interface DirectPluginPayload {
 function resolveArgb(color: string | number, fallback: number): number {
   if (typeof color === "number" && Number.isFinite(color)) return color | 0;
   if (typeof color === "string") {
-    const parsed = parseColorArgb(color);
-    if (parsed !== null) return parsed | 0;
+    const rgba = parseColorRgba(color);
+    if (rgba !== undefined) return (((rgba << 24) | (rgba >>> 8)) >>> 0) | 0;
   }
   return fallback | 0;
 }

@@ -1,9 +1,4 @@
-/**
- * Direct Engine commit and motion telemetry snapshots plus dev perf tripwires.
- * Reads `globalThis.__svelteDirectEngine.getTelemetry()` and checks for full-tree
- * sweeps, Yoga budget overruns, layout-prop animations, pool pressure, occluded
- * active work, and eager hidden subtrees.
- */
+/** Direct Engine commit/motion telemetry snapshots and dev perf tripwires. */
 
 import { getDirectEngineJsi } from "./jsi-transport.ts";
 
@@ -174,22 +169,24 @@ export function evaluatePerfTripwires(
     }
   }
 
-  if ((snapshot.occludedActiveViews ?? 0) > 0) {
+  const occludedActive = snapshot.occludedActiveViews ?? 0;
+  if (occludedActive > 0) {
     violations.push({
       code: "OCCLUDED_ACTIVE_WORK",
       severity: "warn",
-      message: `${snapshot.occludedActiveViews} occluded view(s)/surface(s) remain actively ticking while covered`,
-      value: snapshot.occludedActiveViews!,
+      message: `${occludedActive} occluded view(s)/surface(s) remain actively ticking while covered`,
+      value: occludedActive,
       threshold: 0,
     });
   }
 
-  if ((snapshot.hiddenEagerSlots ?? 0) > maxEagerHidden) {
+  const hiddenEager = snapshot.hiddenEagerSlots ?? 0;
+  if (hiddenEager > maxEagerHidden) {
     violations.push({
       code: "EAGER_HIDDEN_SUBTREE",
       severity: "warn",
-      message: `${snapshot.hiddenEagerSlots} hidden/collapsed slot(s) materialized eagerly (> ${maxEagerHidden}); prefer display:none lazy culling or conditional mount`,
-      value: snapshot.hiddenEagerSlots!,
+      message: `${hiddenEager} hidden/collapsed slot(s) materialized eagerly (> ${maxEagerHidden}); prefer display:none lazy culling or conditional mount`,
+      value: hiddenEager,
       threshold: maxEagerHidden,
     });
   }

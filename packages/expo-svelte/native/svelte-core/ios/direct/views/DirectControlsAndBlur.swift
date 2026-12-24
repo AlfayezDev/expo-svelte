@@ -90,14 +90,11 @@ public final class DirectSpinnerView: UIActivityIndicatorView, DirectNodeView {
   }
 }
 
-/// Direct Engine blur view (`Kind::kBlur`), reusing pure-UIKit `SvelteBlurEffectDriver` & `SvelteBlurTint`.
-///
-/// Hard Invariant (Adversarial #6 / Mutant #14):
-/// - All Direct children are inserted/removed strictly inside `effectView.contentView` via `directChildContainer`
-///   (NEVER directly onto `UIVisualEffectView.subviews`, which holds private backdrop views!).
-/// - Outer `DirectBlurView` holds `clipsToBounds` / `cornerRadius` and updates `effectView` via `bounds` + `center`.
-/// - Paused `UIViewPropertyAnimator` is safely stopped/finished in `detach()` / `deinit` and rebuilt on
-///   foreground return and dark/light `traitCollectionDidChange`.
+/// Direct Engine blur view (`Kind::kBlur`), reusing `SvelteBlurEffectDriver` and `SvelteBlurTint`.
+/// Children mount into `effectView.contentView` via `directChildContainer` rather than directly
+/// onto `UIVisualEffectView.subviews` (which holds private backdrop views). Outer `DirectBlurView`
+/// holds `clipsToBounds`/`cornerRadius`, and the paused `UIViewPropertyAnimator` rebuilds on
+/// foreground return and trait changes.
 public final class DirectBlurView: UIView, DirectNodeView {
   public let directState: DirectNodeState
   private let effectView: UIVisualEffectView
@@ -186,14 +183,9 @@ public final class DirectBlurView: UIView, DirectNodeView {
   }
 }
 
-/// Direct Engine modal (`Kind::kModal`) with explicit `Idle -> Presenting -> Presented -> Dismissing` FSM.
-///
-/// Hard Invariants (Adversarial #5 & #10 / Mutants #13 & #16):
-/// - Pins the Direct slot in `SlotState::Exiting` while presenting/dismissing until UIKit dismissal finishes
-///   (cancelling cleanly if `visible: true -> false` occurs mid-`Presenting`!).
-/// - Sets `accessibilityViewIsModal = true` on the presented modal container so VoiceOver traps focus
-///   inside the modal and never leaks to background screens.
-/// - Emits `ModalShow`, `ModalDismiss`, `ModalRequestClose`, and `ModalSize` directly into `DirectEventRing`.
+/// Direct Engine modal (`Kind::kModal`) with an `Idle -> Presenting -> Presented -> Dismissing` FSM.
+/// Pins the Direct slot while presenting or dismissing until UIKit dismissal finishes, traps VoiceOver
+/// focus via `accessibilityViewIsModal = true`, and emits modal lifecycle events into `DirectEventRing`.
 public final class DirectModalView: UIView, DirectNodeView {
   public enum ModalState: UInt8 {
     case idle = 0
@@ -234,7 +226,7 @@ public final class DirectModalView: UIView, DirectNodeView {
     contentHost
   }
 
-  /// True when the modal is mid-presentation or mid-dismissal and its Direct slot MUST remain pinned.
+  /// True while the modal is presenting or dismissing and its Direct slot must remain pinned.
   public var needsExitPinning: Bool {
     modalState == .presenting || modalState == .presented || modalState == .dismissing
   }
@@ -255,7 +247,7 @@ public final class DirectModalView: UIView, DirectNodeView {
     }
   }
 
-  /// Called by `DirectMountingManager` on `OP_DELETE`: pins slot until dismissal completes (Mutant #13).
+  /// Called by `DirectMountingManager` on `OP_DELETE`; pins the slot until dismissal completes.
   public func beginDeleteDismissal(onComplete: @escaping () -> Void) {
     pendingDelete = true
     wantsVisible = false
@@ -344,7 +336,7 @@ public final class DirectModalView: UIView, DirectNodeView {
       presenter.present(vc, animated: animated) { [weak self] in
         guard let self else { return }
         if !self.wantsVisible || self.pendingDelete {
-          // Hidden mid-`Presenting` (Adversarial #5): dismiss cleanly immediately!
+          // Hidden mid-`Presenting`: dismiss immediately.
           self.modalState = .presented
           self.syncPresentation()
           return

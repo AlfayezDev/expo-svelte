@@ -3,7 +3,7 @@ package expo.modules.svelteengine
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 
-/** fbjni hybrid holder for the Direct Svelte Engine C++20 core (zero Fabric). */
+/** fbjni hybrid holder for the Direct Svelte Engine C++20 core. */
 @DoNotStrip
 class SvelteEngineNative(mountingManager: MountingManager) {
   @DoNotStrip

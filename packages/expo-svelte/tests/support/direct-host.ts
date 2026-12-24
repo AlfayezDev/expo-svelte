@@ -656,7 +656,7 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
       case StylePropId.SwipeRole: pr.swipeRole = readInt(); return CoreStatus.Ok;
       case StylePropId.BlurConfig: { pr.intensity = readF(); pr.tint = readStr(readInt(), strings); return CoreStatus.Ok; }
       case StylePropId.PluginProps: {
-        const pluginType = readStr(readInt(), strings) ?? "";
+        const pluginType = readStr(readInt(), strings);
         const ic = readInt();
         const ints: number[] = [];
         for (let k = 0; k < ic; k++) ints.push(readInt());
@@ -665,7 +665,7 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
         for (let k = 0; k < fc; k++) floats.push(readF());
         const sc = readInt();
         const strs: string[] = [];
-        for (let k = 0; k < sc; k++) strs.push(readStr(readInt(), strings) ?? "");
+        for (let k = 0; k < sc; k++) strs.push(readStr(readInt(), strings));
         pr.pluginProps = { pluginType, ints, floats, strings: strs };
         return CoreStatus.Ok;
       }
