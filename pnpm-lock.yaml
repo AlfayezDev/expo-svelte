@@ -530,8 +530,8 @@ importers:
         specifier: 1.1.11
         version: 1.1.11(expo@59.0.1)(react-native-nitro-modules@0.37.2(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1))(react-native-quick-base64@3.0.3(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
       vite-native:
-        specifier: github:AlfayezDev/vite-native#8a8aaf051c0a1b1e7a2518e048e4f33e61df4309
-        version: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/8a8aaf051c0a1b1e7a2518e048e4f33e61df4309(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        specifier: github:AlfayezDev/vite-native#5704ff9066c90981344a356334d4dacbbe1b4c72
+        version: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       whatwg-fetch:
         specifier: ^3.6.20
         version: 3.6.20
@@ -730,10 +730,6 @@ packages:
 
   '@babel/helper-string-parser@7.29.17':
     resolution: {integrity: sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ==}
-    engines: {node: '>=6.9.0'}
-
-  '@babel/helper-validator-identifier@7.29.17':
-    resolution: {integrity: sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q==}
     engines: {node: '>=6.9.0'}
 
   '@babel/helper-validator-identifier@7.29.20':
@@ -5114,8 +5110,8 @@ packages:
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
 
-  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/8a8aaf051c0a1b1e7a2518e048e4f33e61df4309:
-    resolution: {gitHosted: true, integrity: sha512-pJKT38VTSMPfyBdWga9eC92EUeYqWMBdbHkmalPNONcnnI2K7wlZIv3tAtIgErdGAChEnBSRV4/iLajL3YXxmQ==, tarball: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/8a8aaf051c0a1b1e7a2518e048e4f33e61df4309}
+  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72:
+    resolution: {gitHosted: true, integrity: sha512-ypgXGU1E3MeYQ+qtmIZ+CqE3PBrVjGAFjPR35PYSHRzdk8r8VS+CAauauWmufa3DKBTqDujPFRsxmvtAfCV8ug==, tarball: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72}
     version: 0.1.0
     engines: {node: '>=22.0.0'}
     hasBin: true
@@ -5474,8 +5470,6 @@ snapshots:
   '@babel/helper-string-parser@7.29.14': {}
 
   '@babel/helper-string-parser@7.29.17': {}
-
-  '@babel/helper-validator-identifier@7.29.17': {}
 
   '@babel/helper-validator-identifier@7.29.20': {}
 
@@ -5840,7 +5834,7 @@ snapshots:
   '@babel/types@7.29.18':
     dependencies:
       '@babel/helper-string-parser': 7.29.17
-      '@babel/helper-validator-identifier': 7.29.17
+      '@babel/helper-validator-identifier': 7.29.20
 
   '@babel/types@7.29.8':
     dependencies:
@@ -6235,7 +6229,7 @@ snapshots:
 
   '@expo/json-file@11.2.1':
     dependencies:
-      '@babel/code-frame': 7.29.7
+      '@babel/code-frame': 7.29.20
       json5: 2.2.3
     optional: true
 
@@ -6395,7 +6389,7 @@ snapshots:
 
   '@expo/require-utils@58.0.6(supports-color@8.1.1)(typescript@6.0.3)':
     dependencies:
-      '@babel/code-frame': 7.29.7
+      '@babel/code-frame': 7.29.20
       '@babel/core': 7.29.7(supports-color@8.1.1)
       '@babel/plugin-transform-modules-commonjs': 7.29.14(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
     optionalDependencies:
@@ -9321,7 +9315,7 @@ snapshots:
 
   metro@0.87.3(supports-color@8.1.1):
     dependencies:
-      '@babel/code-frame': 7.29.7
+      '@babel/code-frame': 7.29.20
       '@babel/core': 7.29.7(supports-color@8.1.1)
       '@babel/generator': 7.29.14
       '@babel/parser': 7.29.14
@@ -10363,7 +10357,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/8a8aaf051c0a1b1e7a2518e048e4f33e61df4309(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)):
+  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)):
     dependencies:
       '@babel/code-frame': 7.29.20
       '@babel/parser': 7.29.8
