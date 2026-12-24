@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { expoEnvironment } from "../../src/build.ts";
 import { componentOptions, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesOption } from "../../src/compile-options.ts";
-import { resolveNativeOptions } from "../../src/vite-native/options.ts";
+import { resolveSvelteOptions } from "../../src/vite-native/options.ts";
 
 /**
  * What the runes-mode default (`compiler/runes-default.test.ts`) does outside the compiler: the Vite plugin's web target hands SvelteKit the option and vite-plugin-svelte applies it
@@ -39,8 +39,8 @@ describe("the native Vite options and environment", () => {
   test("runes defaults to true and respects explicit false / EXPO_SVELTE_RUNES", () => {
     delete process.env[RUNES_ENVIRONMENT_VARIABLE];
     expect(runesDefaultEnabled()).toBe(true);
-    expect(resolveNativeOptions({ root, platform: "android" }).runes).toBe(true);
-    expect(resolveNativeOptions({ root, platform: "android", runes: false }).runes).toBe(false);
+    expect(resolveSvelteOptions({ root }).runes).toBe(true);
+    expect(resolveSvelteOptions({ root, runes: false }).runes).toBe(false);
     process.env[RUNES_ENVIRONMENT_VARIABLE] = "0";
     expect(runesDefaultEnabled()).toBe(false);
     expect(runesOption(app)).toBeUndefined();

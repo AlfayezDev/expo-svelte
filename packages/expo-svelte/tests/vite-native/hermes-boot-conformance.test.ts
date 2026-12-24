@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { buildNativeBundle } from "../../src/vite-native/hermes.ts";
+import { buildNativeBundle } from "../../src/vite-native/bundler.ts";
 
 const qaRoot = resolve(import.meta.dirname, "../../../../examples/minimal");
 

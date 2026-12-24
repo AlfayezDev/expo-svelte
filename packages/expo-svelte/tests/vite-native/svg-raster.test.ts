@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import type { Plugin } from "esbuild";
 import { convertCss } from "../../src/css/convert.ts";
-import { discoverAsset, readImageDimensions } from "../../src/vite-native/assets.ts";
 import {
   extractStaticMonochromeIcon,
   parseSvgPath,
@@ -101,7 +100,6 @@ describe("build-time monochrome SVG icon rasterizer (#162)", () => {
     const { png, pixelWidth, pixelHeight } = rasterizeMonochromeIcon(icon, 72);
     expect(pixelWidth).toBe(72);
     expect(pixelHeight).toBe(72);
-    expect(readImageDimensions(Buffer.from(png), ".png")).toEqual({ width: 72, height: 72 });
 
     const decoded = decodeRgbaPng(png);
     expect(decoded.width).toBe(72);
@@ -239,12 +237,10 @@ const iconNode = [["path", { "d": "m9 18 6-6-6-6" }]];
     expect(second!.hash).toBe(first!.hash);
     expect(statSync(second!.assetPath).mtimeMs).toBe(mtime1);
 
-    // Verify `discoverAsset` picks up `@3x.png` with logical 24×24 dimensions!
-    const discovered = discoverAsset(first!.assetPath, dir, "ios");
-    expect(discovered).toBeDefined();
-    expect(discovered!.scales).toEqual([3]);
-    expect(discovered!.width).toBe(24);
-    expect(discovered!.height).toBe(24);
+    // 72 pixels in a `@3x` file are 24 in the layout.
+    expect(first!.assetPath).toEndWith("@3x.png");
+    const { width, height } = decodeRgbaPng(readFileSync(first!.assetPath));
+    expect([width, height]).toEqual([72, 72]);
   });
 
   test("rewrites @lucide/svelte barrel imports into direct subpath imports while keeping non-icon and inline type exports untouched", () => {

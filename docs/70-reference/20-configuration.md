@@ -69,7 +69,7 @@ Consumer apps need no pnpm patches:
 
 ## vite.config.ts
 
-Expo Svelte bundles natively with Vite 8 (Rolldown + Hermes) with no `metro.config.cjs` or `babel.config.js` required. AST parsing, TypeScript stripping, and ES2018 async-generator lowering run in Rust via Rolldown's bundled Oxc bridge; Babel runs only for Flow sources, React Native codegen, Worklets, and Hermes loop block-scoping. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
+Expo Svelte bundles native apps with Vite 8 through [`vite-native`](https://github.com/AlfayezDev/vite-native), so you need no `metro.config.cjs` or `babel.config.js`. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
 
 ```ts
 /// file: vite.config.ts

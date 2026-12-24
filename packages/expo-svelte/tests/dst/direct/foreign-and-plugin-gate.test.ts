@@ -4,11 +4,11 @@
  *     passive touch forwarding, live `expoViewHandle.nativeTag` getter, disjoint Fabric tags),
  *     T3/T4 cohesive `F_FOREIGN` subtree islands with 0 `registryLeaks`.
  *   - Opt-in `fabric: false` Android plugin gate (`linkVendored`, `splitLinks`, `applyHeadlessSettings`,
- *     and `createNativeTransformPlugins` worklets pass gating).
+ *     and no worklets transform).
  */
 
 import { describe, test, expect } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,8 +30,7 @@ import {
 } from '../../../../expo-svelte-foreign/src/bridge/foreign-slot-adapter.ts';
 import type { HostHandle } from '../../../src/runtime/host.ts';
 import { applyHeadlessSettings } from '../../../src/expo.ts';
-import { createNativeTransformPlugins } from '../../../src/vite-native/transform.ts';
-import { resolveNativeOptions } from '../../../src/vite-native/options.ts';
+import { svelteTransforms } from '../../support/svelte-transforms.ts';
 import { bundle, evaluate } from '../../support/bundle.ts';
 
 function el(name: string, props: Record<string, unknown> = {}, children: NativeNode[] = []): NativeNode {
@@ -547,20 +546,14 @@ describe('Direct-Only Core Plugin Gate (zero Fabric / Reanimated / Worklets in c
 		expect(out).not.toContain('react-native-gesture-handler');
 	});
 
-	test('createNativeTransformPlugins omits Reanimated worklets plugin on BOTH Android and iOS', () => {
+	test('compiles without a Reanimated worklets transform', () => {
 		const tmp = mkdtempSync(join(tmpdir(), 'expo-svelte-fabric-gate-'));
 		try {
-			const android = createNativeTransformPlugins(
-				resolveNativeOptions({ root: tmp, platform: 'android' }),
-			);
-			const ios = createNativeTransformPlugins(
-				resolveNativeOptions({ root: tmp, platform: 'ios' }),
-			);
-
-			expect(android.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(false);
-			expect(ios.plugins.some((p) => p.name === 'expo-svelte:transform-worklets')).toBe(false);
+			mkdirSync(join(tmp, 'node_modules'));
+			expect(svelteTransforms(tmp).map((plugin) => plugin.name).filter((name) => /worklet|reanimated/.test(name))).toEqual([]);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	});
+
 });

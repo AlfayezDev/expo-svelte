@@ -3,8 +3,8 @@
  * (`react-native-xcode.sh`), powered by Vite 8 / Rolldown + `hermesc`.
  */
 import { resolve } from "node:path";
-import type { NativePlatform } from "../native-resolution.ts";
-import { buildNativeBundle } from "./hermes.ts";
+import type { NativePlatform } from "vite-native/adapter";
+import { buildNativeBundle } from "./bundler.ts";
 
 function readFlagValue(args: readonly string[], name: string): string | undefined {
   for (let i = 0; i < args.length; i++) {

@@ -1,12 +1,10 @@
 /**
- * Lightweight React Native callable `HMRClient` for the `expo-svelte` Vite 8 dev server (zero `metro-runtime`).
- *
- * Registered under `HMRClient` in `init.ts` when running in Vite dev mode. Connects over WebSocket to Vite's
- * `/__expo_svelte_hmr` endpoint, evaluates incremental module patches via Hermes `globalEvalWithSourceUrl`,
- * invokes `__es_apply(...)` (re-evaluating invalidated modules up to the entry -> `remountSurfaces()` while keeping
- * `hmrState()` navigation intact), shows Svelte compile errors via `ErrorScreen.svelte`, and forwards `console.*`
- * logs to Vite's terminal.
+ * The `HMRClient` that native code calls in development (`init.ts` registers it), for the server of `vite-native`. It gives
+ * changed modules to the bundle's runtime (`__vn_apply`), which runs the modules above them again up to the entry. That calls
+ * `remountSurfaces()` and keeps the navigation state (`hmrState()`). It also shows compile errors in `ErrorScreen.svelte` and
+ * sends `console.*` to the terminal.
  */
+import type { DevRuntimeApplyFn, HmrPatchModule, HmrServerMessage, LogLevel } from "vite-native/protocol";
 import { TurboModuleRegistry } from "./react-native-lite.ts";
 
 // Lazy: `init.ts` registers `HMRClient` before `polyfills.ts` runs `expo/src/winter`.
@@ -16,22 +14,10 @@ const loadHmr = () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- intentionally lazy to keep `init.ts` free of Svelte/host imports
   require("./hmr.ts") as typeof import("./hmr.ts");
 
-type LogLevel = "trace" | "info" | "warn" | "error" | "log" | "group" | "groupCollapsed" | "groupEnd" | "debug";
-
-type PatchModule = {
-  id: string;
-  code: string;
-  deps: Record<string, string>;
-};
-
-type ServerMessage =
-  | { type: "connected" }
-  | { type: "update"; modules: PatchModule[]; invalidated: string[]; elapsedMs?: number }
-  | { type: "error"; message: string; filename?: string; line?: number; column?: number; frame?: string }
-  | { type: "reload" };
+type Update = Pick<Extract<HmrServerMessage, { type: "update" }>, "modules" | "changedIds" | "inverseDeps">;
 
 type DevRuntimeGlobals = {
-  __es_apply?: (modules: PatchModule[], invalidated: string[]) => boolean;
+  __vn_apply?: DevRuntimeApplyFn;
   WebSocket?: new (url: string) => {
     readyState: number;
     onopen: (() => void) | null;
@@ -46,7 +32,7 @@ type DevRuntimeGlobals = {
 let socket: ReturnType<NonNullable<DevRuntimeGlobals["WebSocket"]>["prototype"]["constructor"]> | null = null;
 let enabled = true;
 let connected = false;
-const pendingUpdates: Array<{ modules: PatchModule[]; invalidated: string[] }> = [];
+const pendingUpdates: Update[] = [];
 const pendingLogs: Array<[LogLevel, ReadonlyArray<unknown>]> = [];
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let socketUrl: string | null = null;
@@ -79,14 +65,17 @@ function flushLogs(): void {
   }
 }
 
-function applyPatch(modules: PatchModule[], invalidated: string[]): void {
-  const apply = (globalThis as unknown as DevRuntimeGlobals).__es_apply;
+function applyUpdate({ modules, changedIds, inverseDeps }: Update): void {
+  const apply = (globalThis as unknown as DevRuntimeGlobals).__vn_apply;
   if (!apply) {
     loadHmr().remountSurfaces();
     return;
   }
   try {
-    const accepted = apply(modules, invalidated);
+    // The server names each version of a module, so that errors in it point to the right lines.
+    const origin = socketUrl?.replace(/^ws/, "http").replace(/\/__vite_native_hmr.*$/, "") ?? "";
+    const named = modules.map((module): HmrPatchModule => (module.url ? { ...module, url: origin + module.url } : module));
+    const accepted = apply(named, changedIds, inverseDeps);
     if (!accepted) {
       const devSettings = TurboModuleRegistry.get("DevSettings") as { reload?: () => void } | null;
       devSettings?.reload?.();
@@ -109,9 +98,9 @@ function connect(): void {
     };
     ws.onmessage = (event) => {
       if (typeof event.data !== "string") return;
-      let msg: ServerMessage;
+      let msg: HmrServerMessage;
       try {
-        msg = JSON.parse(event.data) as ServerMessage;
+        msg = JSON.parse(event.data) as HmrServerMessage;
       } catch {
         return;
       }
@@ -127,11 +116,8 @@ function connect(): void {
         return;
       }
       if (msg.type === "update") {
-        if (!enabled) {
-          pendingUpdates.push({ modules: msg.modules, invalidated: msg.invalidated });
-          return;
-        }
-        applyPatch(msg.modules, msg.invalidated);
+        if (enabled) applyUpdate(msg);
+        else pendingUpdates.push(msg);
       }
     };
     ws.onerror = () => {
@@ -155,10 +141,7 @@ function connect(): void {
 const ViteHMRClient = {
   enable(): void {
     enabled = true;
-    if (pendingUpdates.length > 0) {
-      const queued = pendingUpdates.splice(0, pendingUpdates.length);
-      for (const patch of queued) applyPatch(patch.modules, patch.invalidated);
-    }
+    for (const update of pendingUpdates.splice(0)) applyUpdate(update);
   },
 
   disable(): void {
@@ -189,7 +172,7 @@ const ViteHMRClient = {
     enabled = isEnabled;
     const wsScheme = scheme === "https" ? "wss" : "ws";
     const portSuffix = port !== "" && port !== undefined && port !== null ? `:${port}` : "";
-    socketUrl = `${wsScheme}://${host}${portSuffix}/__expo_svelte_hmr?platform=${encodeURIComponent(platform)}`;
+    socketUrl = `${wsScheme}://${host}${portSuffix}/__vite_native_hmr?platform=${encodeURIComponent(platform)}`;
     connect();
   },
 };

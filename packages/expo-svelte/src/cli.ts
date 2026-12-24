@@ -111,7 +111,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer: { close(): Promise<void> } | undefined;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./vite-native/dev-server.ts");
+    const { startNativeDevServer } = await import("./vite-native/bundler.ts");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -135,7 +135,7 @@ if (command === "build") {
       syncing = syncing.then(() => syncNative(root)).catch((error: unknown) => { console.error(error); });
     }
   });
-  const { startNativeDevServer } = await import("./vite-native/dev-server.ts");
+  const { startNativeDevServer } = await import("./vite-native/bundler.ts");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

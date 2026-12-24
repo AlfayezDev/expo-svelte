@@ -203,6 +203,39 @@ var init_route_tree = __esm({
   }
 });
 
+// src/svelte-error.ts
+function frameOf(source, line, column) {
+  const lines = source.split("\n").map((text) => text.replace(/\r$/, ""));
+  const last = Math.min(lines.length, line + 2);
+  const width = String(last).length;
+  const frame = [];
+  for (let at = Math.max(1, line - 2); at <= last; at++) {
+    const text = lines[at - 1] ?? "";
+    frame.push(`${at === line ? ">" : " "} ${String(at).padStart(width)} | ${text}`);
+    if (at === line) frame.push(`  ${" ".repeat(width)} | ${text.slice(0, column).replace(/[^\t]/g, " ")}^`);
+  }
+  return frame.join("\n");
+}
+function formatSvelteError(error, filename, source, locate = (line, column) => ({ line, column })) {
+  if (!(error instanceof Error) || error.name !== "CompileError") return error;
+  const { start, code } = error;
+  const at = start ? locate(start.line, start.column) : void 0;
+  const header = at ? `${filename}:${at.line}:${at.column + 1}: ${error.message}` : `${filename}: ${error.message}`;
+  const frame = at ? frameOf(source, at.line, at.column) : void 0;
+  const fullMessage = frame ? `${header}
+${frame}` : header;
+  return Object.assign(new Error(fullMessage), {
+    name: error.name,
+    ...code === void 0 ? {} : { code },
+    ...at ? { loc: { file: filename, line: at.line, column: at.column }, frame } : {}
+  });
+}
+var init_svelte_error = __esm({
+  "src/svelte-error.ts"() {
+    "use strict";
+  }
+});
+
 // src/variant.ts
 var DEFAULT_VARIANT, variantName, labIncludedFor, routesTableFile;
 var init_variant = __esm({
@@ -263,7 +296,14 @@ function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
     const isPage = isMobilePageFile(name);
     const isLayout = isMobileLayoutFile(name);
     if (!isPage && !isLayout) continue;
-    const ast = parse((0, import_node_fs2.readFileSync)((0, import_node_path2.resolve)(routesRoot, path), "utf8"), { modern: true, filename: path });
+    const file = (0, import_node_path2.resolve)(routesRoot, path);
+    const source = (0, import_node_fs2.readFileSync)(file, "utf8");
+    let ast;
+    try {
+      ast = parse(source, { modern: true, filename: path });
+    } catch (error) {
+      throw formatSvelteError(error, file, source);
+    }
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true]) === true;
     if (labOnly && path === name && isLayout) throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
@@ -472,6 +512,7 @@ var init_build = __esm({
     import_node_path2 = require("node:path");
     init_package_root();
     init_route_tree();
+    init_svelte_error();
     init_variant();
     require2 = (0, import_node_module.createRequire)(__importMetaUrl);
     posix = (path) => path.split(import_node_path2.sep).join("/");

@@ -17,6 +17,36 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { relative, resolve, sep } from "node:path";
+
+// src/svelte-error.ts
+function frameOf(source, line, column) {
+  const lines = source.split("\n").map((text) => text.replace(/\r$/, ""));
+  const last = Math.min(lines.length, line + 2);
+  const width = String(last).length;
+  const frame = [];
+  for (let at = Math.max(1, line - 2); at <= last; at++) {
+    const text = lines[at - 1] ?? "";
+    frame.push(`${at === line ? ">" : " "} ${String(at).padStart(width)} | ${text}`);
+    if (at === line) frame.push(`  ${" ".repeat(width)} | ${text.slice(0, column).replace(/[^\t]/g, " ")}^`);
+  }
+  return frame.join("\n");
+}
+function formatSvelteError(error, filename, source, locate = (line, column) => ({ line, column })) {
+  if (!(error instanceof Error) || error.name !== "CompileError") return error;
+  const { start, code } = error;
+  const at = start ? locate(start.line, start.column) : void 0;
+  const header = at ? `${filename}:${at.line}:${at.column + 1}: ${error.message}` : `${filename}: ${error.message}`;
+  const frame = at ? frameOf(source, at.line, at.column) : void 0;
+  const fullMessage = frame ? `${header}
+${frame}` : header;
+  return Object.assign(new Error(fullMessage), {
+    name: error.name,
+    ...code === void 0 ? {} : { code },
+    ...at ? { loc: { file: filename, line: at.line, column: at.column }, frame } : {}
+  });
+}
+
+// src/build.ts
 var require2 = createRequire(import.meta.url);
 var posix = (path) => path.split(sep).join("/");
 function exportedLiteral(ast, file, name, values) {
@@ -70,7 +100,14 @@ function routeFilesSync(routesRoot, { lab = labIncluded() } = {}) {
     const isPage = isMobilePageFile(name);
     const isLayout = isMobileLayoutFile(name);
     if (!isPage && !isLayout) continue;
-    const ast = parse(readFileSync(resolve(routesRoot, path), "utf8"), { modern: true, filename: path });
+    const file = resolve(routesRoot, path);
+    const source = readFileSync(file, "utf8");
+    let ast;
+    try {
+      ast = parse(source, { modern: true, filename: path });
+    } catch (error) {
+      throw formatSvelteError(error, file, source);
+    }
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true]) === true;
     if (labOnly && path === name && isLayout) throw new Error(`${path}: the root layout is the app shell and cannot be lab-only`);
@@ -287,8 +324,8 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./hermes-R2XQHLU5.js");
-  const { flattenPluginOptions } = await import("./options-VA2LQPLT.js");
+  const { buildNativeBundle } = await import("./bundler-S7VC5O6J.js");
+  const { flattenPluginOptions } = await import("./options-PCELCNUI.js");
   const plugins = options.nativePlugins !== void 0 ? await flattenPluginOptions(options.nativePlugins) : void 0;
   const result = await buildNativeBundle({
     root,
@@ -321,6 +358,7 @@ async function exportNative(root, platform, options = {}) {
 }
 
 export {
+  formatSvelteError,
   findRootLayoutFile,
   routeFilesSync,
   serializeRouteTree,

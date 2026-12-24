@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startNativeDevServer } from "../../src/vite-native/dev-server.ts";
-import { buildNativeBundle } from "../../src/vite-native/hermes.ts";
-import { loadUserViteNativeConfig, partitionNativePlugins } from "../../src/vite-native/options.ts";
+import { buildNativeBundle, startNativeDevServer } from "../../src/vite-native/bundler.ts";
+import { loadUserConfig } from "../../src/vite-native/options.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const pkgRoot = resolve(import.meta.dirname, "../..");
@@ -79,29 +78,11 @@ export default {
 }
 
 describe("expoSvelte({ nativePlugins }) forwarding", () => {
-  test("partitionNativePlugins honors apply and enforce order", () => {
-    const pre = { name: "p-pre", enforce: "pre" as const };
-    const normal = { name: "p-normal" };
-    const post = { name: "p-post", enforce: "post" as const };
-    const serveOnly = { name: "p-serve", apply: "serve" as const };
-    const buildOnly = { name: "p-build", apply: "build" as const };
-
-    const dev = partitionNativePlugins([post, buildOnly, normal, serveOnly, pre], "serve");
-    expect(dev.pre.map((p) => p.name)).toEqual(["p-pre"]);
-    expect(dev.normal.map((p) => p.name)).toEqual(["p-normal", "p-serve"]);
-    expect(dev.post.map((p) => p.name)).toEqual(["p-post"]);
-
-    const prod = partitionNativePlugins([post, buildOnly, normal, serveOnly, pre], "build");
-    expect(prod.pre.map((p) => p.name)).toEqual(["p-pre"]);
-    expect(prod.normal.map((p) => p.name)).toEqual(["p-build", "p-normal"]);
-    expect(prod.post.map((p) => p.name)).toEqual(["p-post"]);
-  });
-
   test("forwards nativePlugins from vite.config.ts into Rolldown bundle and dev server with addWatchFile HMR", async () => {
     const { root, companionFile, manifestFile } = createFixtureWithNativePlugin();
     let srv: Awaited<ReturnType<typeof startNativeDevServer>> | undefined;
     try {
-      const loaded = await loadUserViteNativeConfig(root, "build");
+      const loaded = await loadUserConfig(root, "build");
       expect(loaded.nativePlugins.map((p) => p.name)).toEqual(["fixture-stdb"]);
 
       const built = await buildNativeBundle({
@@ -127,18 +108,20 @@ describe("expoSvelte({ nativePlugins }) forwarding", () => {
       const devJs = await res.text();
       expect(devJs).toContain("SCHEMA_V1");
 
+      // The test reports the changes itself.
+      await srv.server.watcher.close();
       const bundler = srv.bundlerFor("android");
       writeFileSync(companionFile, "SCHEMA_V2");
-      const patch = await bundler.handleFileChange(companionFile);
+      const patch = await bundler.handleFileEvent("change", companionFile);
       expect(patch).not.toBeNull();
       expect(patch?.modules.some((m) => m.id === manifestFile && m.code.includes("SCHEMA_V2"))).toBe(true);
 
       // Failed recompile must preserve watchDeps so the subsequent recovery save still triggers HMR.
       writeFileSync(companionFile, "BROKEN");
-      await expect(bundler.handleFileChange(companionFile)).rejects.toThrow("Simulated stdb compile failure");
+      await expect(bundler.handleFileEvent("change", companionFile)).rejects.toThrow("Simulated stdb compile failure");
 
       writeFileSync(companionFile, "SCHEMA_V3_RECOVERED");
-      const recovery = await bundler.handleFileChange(companionFile);
+      const recovery = await bundler.handleFileEvent("change", companionFile);
       expect(recovery).not.toBeNull();
       expect(recovery?.modules.some((m) => m.id === manifestFile && m.code.includes("SCHEMA_V3_RECOVERED"))).toBe(true);
     } finally {
