@@ -123,13 +123,6 @@ class BoxDrawable : Drawable() {
     if (setRadiiQuietly(radii)) { needUpdatePath = true; invalidateSelf() }
   }
 
-  fun setBorderWidths(widths: FloatArray) {
-    if (widthsDp.contentEquals(widths)) return
-    widths.copyInto(widthsDp)
-    needUpdatePath = true
-    invalidateSelf()
-  }
-
   private fun setRadiiQuietly(radii: FloatArray): Boolean {
     if (radiiDp.contentEquals(radii)) return false
     radii.copyInto(radiiDp)

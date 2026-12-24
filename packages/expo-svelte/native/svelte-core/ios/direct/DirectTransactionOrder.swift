@@ -58,9 +58,17 @@ public final class DirectTransactionOrder {
   }
 
   public func releaseMounts() {
+    releaseHold(all: false)
+  }
+
+  public func releaseAll() {
+    releaseHold(all: true)
+  }
+
+  private func releaseHold(all: Bool) {
     var shouldSchedule = false
     lock.lock()
-    if holdDepth > 0 { holdDepth -= 1 }
+    holdDepth = all ? 0 : max(0, holdDepth - 1)
     if holdDepth == 0 {
       holdTimerWorkItem?.cancel()
       holdTimerWorkItem = nil
@@ -74,29 +82,6 @@ public final class DirectTransactionOrder {
     if shouldSchedule {
       if Thread.isMainThread {
         // Released from main thread: drain atomically in one turn so bracketed ops land on the same frame.
-        drainOnMain(respectBudget: false)
-      } else {
-        DispatchQueue.main.async { [weak self] in
-          self?.drainOnMain(respectBudget: false)
-        }
-      }
-    }
-  }
-
-  public func releaseAll() {
-    var shouldSchedule = false
-    lock.lock()
-    holdTimerWorkItem?.cancel()
-    holdTimerWorkItem = nil
-    holdDepth = 0
-    if head < queue.count && !drainScheduled {
-      drainScheduled = true
-      shouldSchedule = true
-    }
-    lock.unlock()
-
-    if shouldSchedule {
-      if Thread.isMainThread {
         drainOnMain(respectBudget: false)
       } else {
         DispatchQueue.main.async { [weak self] in

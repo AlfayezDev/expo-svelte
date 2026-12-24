@@ -1,49 +1,6 @@
 import Foundation
 import UIKit
 
-/// Pluggable sink protocol implemented by `DirectMountingManager`.
-/// Keeps `SvelteDirectModule` decoupled from UIKit view details during bootstrap and teardown.
-public protocol SvelteDirectMountingSink: AnyObject {
-  func onTransaction(
-    surfaceId: Int32,
-    ops: [Int32],
-    strings: [String],
-    preparedObjects: [Any]
-  )
-  func drainReclaimedDirectSlots() -> [NSNumber]
-  func submitMotionBatch(ints: [Int32], floats: [Float])
-  func submitGestureBatch(ints: [Int32], floats: [Float])
-  func holdMounts()
-  func releaseMounts()
-  func dispatchCommand(tag: Int32, name: String, args: [Any])
-  func measure(tag: Int32) -> [String: Double]?
-  func invalidate()
-}
-
-/// Process-global registry allowing `DirectMountingManager` (and XCTest harnesses) to attach
-/// a mounting sink to `SvelteDirectModule`.
-public final class SvelteDirectSinkRegistry {
-  public static let shared = SvelteDirectSinkRegistry()
-
-  private let lock = NSLock()
-  private weak var sink: SvelteDirectMountingSink?
-
-  private init() {}
-
-  public func register(_ newSink: SvelteDirectMountingSink?) {
-    lock.lock()
-    sink = newSink
-    lock.unlock()
-  }
-
-  public func current() -> SvelteDirectMountingSink? {
-    lock.lock()
-    let value = sink
-    lock.unlock()
-    return value
-  }
-}
-
 /// Main-thread UIKit mounting engine for the Direct Svelte Engine on iOS (parity with Android `MountingManager.kt`).
 ///
 /// Law 3 & Law 5 invariants:
@@ -54,7 +11,7 @@ public final class SvelteDirectSinkRegistry {
 /// - Strict `directChildContainer` subview routing (`DirectBlurView` -> `effectView.contentView`,
 ///   dual shadow+clip `DirectView` -> `clipContainer`).
 /// - Law 4: Pure UIKit + CoreText + C++20 core (zero legacy RN host view/surface dependencies).
-public final class DirectMountingManager: SvelteDirectMountingSink {
+public final class DirectMountingManager {
   public static let shared = DirectMountingManager()
 
   public let rootView = DirectRootView(frame: .zero)
@@ -180,7 +137,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     ]
   }
 
-  // MARK: - SvelteDirectMountingSink
+  // MARK: - Bridge Entry Points
 
   public func onTransaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any]) {
     transactionOrder.enqueue(.transaction(
@@ -271,17 +228,6 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     }
     if Thread.isMainThread { cleanup() }
     else { DispatchQueue.main.async(execute: cleanup) }
-  }
-
-  /// Synchronously executes a transaction on the main thread (used directly by XCTest / Simulator host checks).
-  public func applyTransactionSynchronouslyOnMain(
-    surfaceId: Int32,
-    ops: [Int32],
-    strings: [String],
-    preparedObjects: [Any]
-  ) {
-    precondition(Thread.isMainThread, "applyTransactionSynchronouslyOnMain must run on main thread")
-    applyTransaction(surfaceId: surfaceId, ops: ops, strings: strings, preparedObjects: preparedObjects)
   }
 
   // MARK: - Causal Queue Execution (Main Thread)

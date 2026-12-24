@@ -12,22 +12,6 @@ public final class SvelteDirectModule: Module {
   private var destroyed = false
   private var contentSizeObserver: NSObjectProtocol?
 
-  /// Returns `true` when the Direct Svelte Engine is enabled on iOS (default `true`; opt-out via
-  /// launch argument `-svelteDirect 0` / `-svelteDirect false` or Info.plist `ExpoSvelteDirectEngine = false`
-  /// for Phase 3 A/B lab comparison against the legacy Fabric baseline).
-  public static func isDirectEnabled() -> Bool {
-    let args = ProcessInfo.processInfo.arguments
-    if let idx = args.firstIndex(of: "-svelteDirect"), idx + 1 < args.count {
-      let val = args[idx + 1].lowercased()
-      if val == "0" || val == "false" || val == "no" { return false }
-      if val == "1" || val == "true" || val == "yes" { return true }
-    }
-    if let plistVal = Bundle.main.object(forInfoDictionaryKey: "ExpoSvelteDirectEngine") as? Bool {
-      return plistVal
-    }
-    return true
-  }
-
   public func definition() -> ModuleDefinition {
     Name("SvelteDirect")
 
@@ -36,9 +20,6 @@ public final class SvelteDirectModule: Module {
     OnCreate { [weak self] in
       DispatchQueue.main.async { [weak self] in
         guard let self, !self.destroyed else { return }
-        if SvelteDirectSinkRegistry.shared.current() == nil {
-          SvelteDirectSinkRegistry.shared.register(DirectMountingManager.shared)
-        }
         DirectMountingManager.shared.onFirstCommit = { _ in
           SvelteStartupChromeOverlay.shared.dismiss()
           // Pure Direct Engine mounts zero Fabric shadow nodes, so RCTSurface never posts
@@ -58,7 +39,7 @@ public final class SvelteDirectModule: Module {
       guard let self else { return }
       self.installed = false
       SvelteDirectBridge.invalidate()
-      SvelteDirectSinkRegistry.shared.current()?.invalidate()
+      DirectMountingManager.shared.invalidate()
       let teardownObserver = { [weak self] in
         guard let self else { return }
         self.destroyed = true
@@ -76,25 +57,24 @@ public final class SvelteDirectModule: Module {
 
     Function("install") { [weak self] (_ reanimatedReady: Bool?) -> Bool in
       guard let self else { return false }
-      guard SvelteDirectModule.isDirectEnabled() else { return false }
       if self.installed { return true }
       guard let runtime = try? self.appContext?.runtime else {
         return false
       }
       let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, Int, UnsafePointer<Float>?, Int) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in
-        guard let sink = SvelteDirectSinkRegistry.shared.current(), intCount > 0 else { return }
+        guard intCount > 0 else { return }
         let ints = Array(UnsafeBufferPointer(start: intsPtr, count: Int(intCount)))
         let floats = floatCount > 0 ? Array(UnsafeBufferPointer(start: floatsPtr, count: Int(floatCount))) : []
-        if isMotion { sink.submitMotionBatch(ints: ints, floats: floats) }
-        else { sink.submitGestureBatch(ints: ints, floats: floats) }
+        if isMotion { DirectMountingManager.shared.submitMotionBatch(ints: ints, floats: floats) }
+        else { DirectMountingManager.shared.submitGestureBatch(ints: ints, floats: floats) }
       }
       let ok = runtime.withUnsafePointee { rawRuntime -> Bool in
         SvelteDirectBridge.install(
           withRawRuntime: rawRuntime,
           onTransaction: { surfaceId, opsPtr, opCount, strings, preparedObjects in
-            guard let sink = SvelteDirectSinkRegistry.shared.current(), opCount > 0 else { return }
+            guard opCount > 0 else { return }
             let ops = Array(UnsafeBufferPointer(start: opsPtr, count: Int(opCount)))
-            sink.onTransaction(
+            DirectMountingManager.shared.onTransaction(
               surfaceId: surfaceId,
               ops: ops,
               strings: strings,
@@ -102,7 +82,7 @@ public final class SvelteDirectModule: Module {
             )
           },
           onDrainReclaimed: {
-            SvelteDirectSinkRegistry.shared.current()?.drainReclaimedDirectSlots() ?? []
+            DirectMountingManager.shared.drainReclaimedDirectSlots()
           },
           onWake: { [weak self] in
             self?.sendEvent("directWake", [:])
@@ -119,27 +99,16 @@ public final class SvelteDirectModule: Module {
       return ok
     }
 
-    Function("isInstalled") { () -> Bool in
-      self.installed
-    }
-
-    Function("holdMounts") {
-      SvelteDirectSinkRegistry.shared.current()?.holdMounts()
-    }
-
-    Function("releaseMounts") {
-      SvelteDirectSinkRegistry.shared.current()?.releaseMounts()
-    }
+    Function("holdMounts") { DirectMountingManager.shared.holdMounts() }
+    Function("releaseMounts") { DirectMountingManager.shared.releaseMounts() }
 
     Function("dispatchCommand") { (tag: Int, name: String, args: [Any]) -> Bool in
-      guard let sink = SvelteDirectSinkRegistry.shared.current() else { return false }
-      sink.dispatchCommand(tag: Int32(tag), name: name, args: args)
+      DirectMountingManager.shared.dispatchCommand(tag: Int32(tag), name: name, args: args)
       return true
     }
 
     Function("measure") { (tag: Int) -> [String: Double]? in
-      guard let sink = SvelteDirectSinkRegistry.shared.current() else { return nil }
-      return sink.measure(tag: Int32(tag))
+      DirectMountingManager.shared.measure(tag: Int32(tag))
     }
 
     Function("stats") { () -> [String: Int] in

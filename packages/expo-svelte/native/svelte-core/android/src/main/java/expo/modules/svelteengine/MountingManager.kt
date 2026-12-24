@@ -312,7 +312,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     motion.destroy()
     gestureHost.destroy()
     foreign?.uninstall()
-    disableGestures()
     pool.clear()
     root.removeAllViews()
     (root.parent as? ViewGroup)?.removeView(root)
@@ -337,33 +336,6 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   /** The mounted view for a React or Direct tag (main thread only), or null. Used by Commands. */
   fun viewFor(tag: Int): View? = getView(tag)
-
-  /**
-   * Installs react-native-gesture-handler's root helper on [root] (SPEC.md, "Gestures", Android contract item 4); true once
-   * it is installed (also when it already was), false when the library is not in the app. Nothing of the library loads
-   * before the first call, so an app that never uses a gesture pays nothing. Main thread only.
-   */
-  fun enableGestures(): Boolean {
-    if (root.gestures != null) return true
-    return try {
-      root.gestures = EngineGestures.install(viewContext() as ThemedReactContext, root)
-      true
-    } catch (e: NoClassDefFoundError) {
-      Log.w("SvelteEngine", "gestures not available: ${e.message}")
-      false
-    }
-  }
-
-  /** Takes the root helper off again (the module is being destroyed); the library's module may be gone already. */
-  fun disableGestures() {
-    val installed = root.gestures ?: return
-    root.gestures = null
-    try {
-      installed.tearDown()
-    } catch (e: Exception) {
-      Log.w("SvelteEngine", "gesture handler root teardown: ${e.javaClass.simpleName}: ${e.message}")
-    }
-  }
 
   // Counters behind [stats].
   private var viewsCreated = 0
@@ -664,14 +636,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             if (v is EngineText && kind == KIND_TEXT) {
               v.spec = Props.textSpecFrom(p)
               v.node.reanimated?.let { rs ->
-                val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+                val tm = rs.mask and DirectReanimatedState.MASK_TEXT_COLOR
                 if (tm != 0) rs.applyMask(v, v.node, tm)
               }
               markDirty(v)
             } else if (v is EngineInput && kind == KIND_INPUT) {
               v.applyState(p.views)
               v.node.reanimated?.let { rs ->
-                val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+                val tm = rs.mask and DirectReanimatedState.MASK_TEXT_COLOR
                 if (tm != 0) rs.applyMask(v, v.node, tm)
               }
             }
@@ -906,7 +878,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
     if (view is EngineText || view is EngineInput) {
       node.reanimated?.let { rs ->
-        val tm = rs.mask and (DirectReanimatedState.MASK_TEXT_COLOR or DirectReanimatedState.MASK_FONT_SIZE)
+        val tm = rs.mask and DirectReanimatedState.MASK_TEXT_COLOR
         if (tm != 0) rs.applyMask(view, node, tm)
       }
     }

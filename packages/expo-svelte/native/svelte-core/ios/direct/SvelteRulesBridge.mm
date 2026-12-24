@@ -293,10 +293,6 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
   (void)_graph.applyKeyboardFrame(heightPt, progress);
 }
 
-- (void)unbindTag:(int32_t)tag {
-  _graph.unbindTag(tag);
-}
-
 - (void)releaseOwnedByTag:(int32_t)tag {
   (void)_graph.releaseOwnedByTag(tag);
 }

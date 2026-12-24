@@ -111,6 +111,8 @@ export declare class DirectHost {
     reclaimSlots(slots: readonly number[]): void;
     /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
     dispatchNativeEvent(tag: number, eventName: string, payload?: Record<string, unknown>): boolean;
+    private invokeHandler;
+    private maybeUpdateGridWidth;
     /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
     getBoundingClientRect(node: NativeNode): DirectRect;
     /** Press region measurement walking past nested text spans and zero-view `native-slot` wrappers. */
@@ -129,12 +131,14 @@ export declare class DirectHost {
     handleForNode(node: NativeNode): DirectHostHandle;
     /** Delivers a deferred `DirectHostHandle` immediately when `ref` is assigned before the first flush (`onMount`). */
     deliverEarlyRef(node: NativeNode): void;
+    private syncForeignAndReclaim;
     /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
     setModalSize(tag: number, widthDp: number, heightDp: number): void;
     /** Flushes all dirty surfaces synchronously. */
     flushAll(): void;
     /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch (O(dirty)). */
     flushSurface(surfaceId: number): void;
+    private releaseVirtualSpan;
     private clearInlineSpans;
     private releaseRemovedSpans;
     private syncSpanRef;
@@ -152,8 +156,8 @@ export declare class DirectHost {
     /** Resets JS surface bookkeeping & destroys core surface on failed/thrown flush so next flush remounts cleanly. */
     private recoverSurfaceAfterFlushFailure;
     private reconcileElement;
-    private isInlineRunItem;
-    private isHiddenInlineItem;
+    /** Classifies a child inside a container: `0` normal block/element, `1` inline run item, `2` hidden inline (`display: none`). */
+    private classifyInlineItem;
     private reconcileContainerChildren;
     private flattenChildren;
     private deriveTextStyle;

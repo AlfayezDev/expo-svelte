@@ -14,7 +14,6 @@ import {
   createDefaultDirectHostContext,
   dispatchMotionFinishEvent,
   dispatchNativeGestureEvent,
-  getDirectEngineJsi,
   getMotionBackend,
   isDirectTag,
   slotOf,
@@ -805,16 +804,4 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       }
     },
   };
-}
-
-/**
- * Checks whether native `SvelteEngineModule` / `SvelteDirectModule` installed `globalThis.__svelteDirectEngine`.
- */
-export function maybeInstallDirectRuntime(
-  engineModule: DirectEngineModuleLike | null,
-  options: Omit<DirectRuntimeOptions, "jsi" | "engineModule"> = {},
-): DirectRuntimeController | null {
-  const jsi = getDirectEngineJsi();
-  if (!jsi) return null;
-  return createDirectRuntime({ ...options, jsi, engineModule });
 }

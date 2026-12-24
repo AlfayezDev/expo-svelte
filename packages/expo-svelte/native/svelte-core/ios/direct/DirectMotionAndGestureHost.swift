@@ -104,10 +104,10 @@ public final class DirectMotionHost: NSObject {
   }
 
   public func onViewDeleted(tag: Int32) {
-    restoreViewOverrides(tag: tag)
     graph.releaseOwned(byTag: tag)
     scrollLinks.removeValue(forKey: tag)
     SvelteDirectBridge.clearAnimatedTransform(forTag: tag)
+    flushFinishes()
   }
 
   public func setTagVisibility(tag: Int32, visibility: Int32) {
@@ -405,10 +405,10 @@ public final class DirectMotionHost: NSObject {
   ) {
     guard graph.hasFlipArms, oldW > 0, oldH > 0 else { return }
     let st = view.directState
-    let curTx = Float((st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx)
-    let curTy = Float((st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty)
-    let curSx = Float((st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx)
-    let curSy = Float((st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy)
+    let curTx = Float(st.hasMotion(DirectMotionBit.tx) ? st.motionTx : st.tx)
+    let curTy = Float(st.hasMotion(DirectMotionBit.ty) ? st.motionTy : st.ty)
+    let curSx = Float(st.hasMotion(DirectMotionBit.sx) ? st.motionSx : st.sx)
+    let curSy = Float(st.hasMotion(DirectMotionBit.sy) ? st.motionSy : st.sy)
     if graph.onLayoutChanged(
       forTag: tag,
       oldL: Float(oldX), oldT: Float(oldY), oldW: Float(oldW), oldH: Float(oldH),

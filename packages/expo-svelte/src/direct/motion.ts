@@ -431,6 +431,41 @@ export function createMotionValue(initial: number): MotionValue {
     });
   }
 
+  const setFinish = (seq: number, onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void) => {
+    cancelledSeq = 0;
+    activeSeq = seq;
+    if (onFinish) finishCallbacks.set(id, { seq, cb: onFinish });
+    else finishCallbacks.delete(id);
+  };
+  const pushTiming = (seq: number, toValue: number, opts: MotionTimingOptions | undefined, isSeqStep: boolean) => {
+    const [easeCode, bx1, by1, bx2, by2] = encodeEasing(opts?.easing);
+    const delay = Math.max(0, Math.round(opts?.delay ?? 0));
+    const dur = opts?.duration ?? 250;
+    if (isSeqStep) {
+      pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_TIMING, easeCode, delay);
+      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2, 0);
+    } else {
+      pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, delay);
+      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2);
+    }
+  };
+  const pushSpring = (seq: number, toValue: number, opts: MotionSpringOptions | undefined, isSeqStep: boolean) => {
+    const clamp = opts?.overshootClamping ? 1 : 0;
+    const stiffness = opts?.stiffness ?? 260;
+    const damping = opts?.damping ?? 28;
+    const mass = opts?.mass ?? 1;
+    const rDisp = opts?.restDisplacementThreshold ?? 0.01;
+    const rSpeed = opts?.restSpeedThreshold ?? 0.01;
+    if (isSeqStep) {
+      pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_SPRING, clamp, 0);
+      pendingFloats.push(toValue, stiffness, damping, mass, rDisp, rSpeed, 0);
+    } else {
+      // Pass NaN when caller omits velocity so native MotionGraph inherits live velocity on spring interruption.
+      pendingInts.push(MOTION_CMD_SPRING, id, seq, clamp);
+      pendingFloats.push(toValue, stiffness, damping, mass, opts?.velocity ?? Number.NaN, rDisp, rSpeed);
+    }
+  };
+
   const mv: MotionValue = {
     get id() {
       return id;
@@ -454,128 +489,65 @@ export function createMotionValue(initial: number): MotionValue {
     },
     timing(toValue: number, options?: MotionTimingOptions) {
       if (disposed || !Number.isFinite(toValue)) return;
-      const dur = options?.duration ?? 250;
-      const delay = Math.max(0, Math.round(options?.delay ?? 0));
-      const [easeCode, bx1, by1, bx2, by2] = encodeEasing(options?.easing);
+      cur = toValue;
       if (id <= 0 || !hasNativeMotion()) {
-        cur = toValue;
         cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
-      cancelledSeq = 0;
-      activeSeq = seq;
-      if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
-      cur = toValue;
-      pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, delay);
-      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2);
+      setFinish(seq, options?.onFinish);
+      pushTiming(seq, toValue, options, false);
       scheduleFlush();
     },
     spring(toValue: number, options?: MotionSpringOptions) {
       if (disposed || !Number.isFinite(toValue)) return;
-      const stiffness = options?.stiffness ?? 260;
-      const damping = options?.damping ?? 28;
-      const mass = options?.mass ?? 1;
-      // Pass NaN when caller omits velocity so native MotionGraph inherits live velocity on spring interruption.
-      const velocity = options?.velocity ?? Number.NaN;
-      const clamp = options?.overshootClamping ? 1 : 0;
-      const rDisp = options?.restDisplacementThreshold ?? 0.01;
-      const rSpeed = options?.restSpeedThreshold ?? 0.01;
+      cur = toValue;
       if (id <= 0 || !hasNativeMotion()) {
-        cur = toValue;
         cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
-      cancelledSeq = 0;
-      activeSeq = seq;
-      if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
-      cur = toValue;
-      pendingInts.push(MOTION_CMD_SPRING, id, seq, clamp);
-      pendingFloats.push(toValue, stiffness, damping, mass, velocity, rDisp, rSpeed);
+      setFinish(seq, options?.onFinish);
+      pushSpring(seq, toValue, options, false);
       scheduleFlush();
     },
     decay(options: MotionDecayOptions) {
       if (disposed) return;
-      const vel = options.velocity;
-      const decel = options.deceleration ?? 0.998;
-      const cMin = options.clamp ? options.clamp[0] : Number.NEGATIVE_INFINITY;
-      const cMax = options.clamp ? options.clamp[1] : Number.POSITIVE_INFINITY;
       if (id <= 0 || !hasNativeMotion()) {
         cancelledSeq = 0;
         options.onFinish?.(true, cur);
         return;
       }
       const seq = nextSeq++;
-      cancelledSeq = 0;
-      activeSeq = seq;
-      if (options.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
+      setFinish(seq, options.onFinish);
       pendingInts.push(MOTION_CMD_DECAY, id, seq);
-      pendingFloats.push(vel, decel, cMin, cMax);
+      pendingFloats.push(
+        options.velocity,
+        options.deceleration ?? 0.998,
+        options.clamp ? options.clamp[0] : Number.NEGATIVE_INFINITY,
+        options.clamp ? options.clamp[1] : Number.POSITIVE_INFINITY,
+      );
       scheduleFlush();
     },
     sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void) {
       if (disposed || steps.length === 0) return;
       if (id <= 0 || !hasNativeMotion()) {
-        const last = steps[steps.length - 1]!;
-        cur = last.toValue;
+        cur = steps[steps.length - 1]!.toValue;
         onFinish?.(true, cur);
         return;
       }
       const count = Math.min(steps.length, 5);
-      const first = steps[0]!;
-      let lastSeq: number;
-      if (first.kind === "timing") {
-        const seq = nextSeq++;
-        lastSeq = seq;
-        const [easeCode, bx1, by1, bx2, by2] = encodeEasing(first.easing);
-        pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, Math.max(0, Math.round(first.delay ?? 0)));
-        pendingFloats.push(first.toValue, first.duration ?? 250, bx1, by1, bx2, by2);
-      } else {
-        const seq = nextSeq++;
-        lastSeq = seq;
-        pendingInts.push(MOTION_CMD_SPRING, id, seq, first.overshootClamping ? 1 : 0);
-        pendingFloats.push(
-          first.toValue,
-          first.stiffness ?? 260,
-          first.damping ?? 28,
-          first.mass ?? 1,
-          Number.NaN,
-          first.restDisplacementThreshold ?? 0.01,
-          first.restSpeedThreshold ?? 0.01,
-        );
-      }
-      for (let i = 1; i < count; i++) {
+      let lastSeq = activeSeq;
+      for (let i = 0; i < count; i++) {
         const st = steps[i]!;
-        const seq = nextSeq++;
-        lastSeq = seq;
-        if (st.kind === "timing") {
-          const [easeCode, bx1, by1, bx2, by2] = encodeEasing(st.easing);
-          pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_TIMING, easeCode, Math.max(0, Math.round(st.delay ?? 0)));
-          pendingFloats.push(st.toValue, st.duration ?? 250, bx1, by1, bx2, by2, 0);
-        } else {
-          pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_SPRING, st.overshootClamping ? 1 : 0, 0);
-          pendingFloats.push(
-            st.toValue,
-            st.stiffness ?? 260,
-            st.damping ?? 28,
-            st.mass ?? 1,
-            st.restDisplacementThreshold ?? 0.01,
-            st.restSpeedThreshold ?? 0.01,
-            0,
-          );
-        }
+        lastSeq = nextSeq++;
+        if (st.kind === "timing") pushTiming(lastSeq, st.toValue, st, i > 0);
+        else pushSpring(lastSeq, st.toValue, st, i > 0);
       }
       cur = steps[count - 1]!.toValue;
-      cancelledSeq = 0;
-      activeSeq = lastSeq;
-      if (onFinish) finishCallbacks.set(id, { seq: lastSeq, cb: onFinish });
-      else finishCallbacks.delete(id);
+      setFinish(lastSeq, onFinish);
       scheduleFlush();
     },
     cancel() {
@@ -723,13 +695,6 @@ export function motionScrollThreshold(
   const node = createDerivedNode(MOTION_OP_SCROLL_THRESHOLD, source.id, 0, thresholdDp, hysteresisDp);
   if (node.id > 0) thresholdCallbacks.set(node.id, onChange);
   return node;
-}
-
-/** Associates a motion node with an owning view tag for automatic teardown on slot reclaim. */
-export function motionSetNodeOwner(node: MotionNode, ownerTag: number): void {
-  if (node.id <= 0 || ownerTag <= 0) return;
-  pendingInts.push(MOTION_CMD_SET_NODE_OWNER, node.id, ownerTag);
-  scheduleFlush();
 }
 
 export interface MotionKeyframeTracks {

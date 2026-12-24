@@ -30,8 +30,6 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
   private var lastFrameNanos = 0L
 
   // Pre-allocated zero-alloc JNI scratch buffers (allocated once per MotionGraph instance)
-  private val scratchFloats = FloatArray(16)
-  private val scratchInts = IntArray(8)
   private val batchMeta = IntArray(5)
   private val batchScrollInts = IntArray(128 * 4)
   private val batchScrollFloats = FloatArray(128)
@@ -361,128 +359,49 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     val view = viewFor(tag) ?: return
     val node = (view as? EngineNode)?.node ?: return
     val d = view.resources.displayMetrics.density.let { if (it > 0f) it else 1f }
-    val invD = 1f / d
-
-    var mask = 0
-    var txDp = 0f
-    var tyDp = 0f
-    var sx = 1f
-    var sy = 1f
-    var rotDeg = 0f
-    var opacity = 1f
-    var bg = 0
-    var borderCol = 0
-    var textCol = 0
-    var pointer = 0
-    var radiusDp = -1f
-    var zIndex = 0f
-    var originX = 0f
-    var originY = 0f
-    var originXUnit = 0
-    var originYUnit = 0
-
+    var rs: DirectReanimatedState? = node.reanimated
+    fun ensureRs(): DirectReanimatedState = rs ?: DirectReanimatedState().also { rs = it; node.reanimated = it }
+    var paintMask = 0
     var layoutMask = 0
-    var nextL = 0
-    var nextT = 0
-    var nextW = 0
-    var nextH = 0
 
     for (i in startIdx until endIdx) {
       val propCode = dirtyWriteInts[i * 3 + 1]
       val colorArgb = dirtyWriteInts[i * 3 + 2]
       val fVal = dirtyWriteFloats[i]
       when (propCode) {
-        MotionGraphCoreJni.PROP_OPACITY -> {
-          opacity = fVal.coerceIn(0f, 1f)
-          mask = mask or DirectReanimatedState.MASK_OPACITY
-        }
-        MotionGraphCoreJni.PROP_TX -> {
-          txDp = fVal
-          mask = mask or DirectReanimatedState.MASK_TX
-        }
-        MotionGraphCoreJni.PROP_TY -> {
-          tyDp = fVal
-          mask = mask or DirectReanimatedState.MASK_TY
-        }
-        MotionGraphCoreJni.PROP_SX -> {
-          sx = fVal
-          mask = mask or DirectReanimatedState.MASK_SX
-        }
-        MotionGraphCoreJni.PROP_SY -> {
-          sy = fVal
-          mask = mask or DirectReanimatedState.MASK_SY
-        }
-        MotionGraphCoreJni.PROP_SCALE -> {
-          sx = fVal; sy = fVal
-          mask = mask or DirectReanimatedState.MASK_SX or DirectReanimatedState.MASK_SY
-        }
-        MotionGraphCoreJni.PROP_ROT -> {
-          rotDeg = fVal
-          mask = mask or DirectReanimatedState.MASK_ROT
-        }
-        MotionGraphCoreJni.PROP_BG_COLOR -> {
-          bg = colorArgb
-          mask = mask or DirectReanimatedState.MASK_BG
-        }
-        MotionGraphCoreJni.PROP_BORDER_COLOR -> {
-          borderCol = colorArgb
-          mask = mask or DirectReanimatedState.MASK_BORDER_COLOR
-        }
+        MotionGraphCoreJni.PROP_OPACITY -> { ensureRs().opacity = fVal.coerceIn(0f, 1f); paintMask = paintMask or DirectReanimatedState.MASK_OPACITY }
+        MotionGraphCoreJni.PROP_TX -> { ensureRs().txDp = fVal; paintMask = paintMask or DirectReanimatedState.MASK_TX }
+        MotionGraphCoreJni.PROP_TY -> { ensureRs().tyDp = fVal; paintMask = paintMask or DirectReanimatedState.MASK_TY }
+        MotionGraphCoreJni.PROP_SX -> { ensureRs().sx = fVal; paintMask = paintMask or DirectReanimatedState.MASK_SX }
+        MotionGraphCoreJni.PROP_SY -> { ensureRs().sy = fVal; paintMask = paintMask or DirectReanimatedState.MASK_SY }
+        MotionGraphCoreJni.PROP_SCALE -> { val r = ensureRs(); r.sx = fVal; r.sy = fVal; paintMask = paintMask or DirectReanimatedState.MASK_SX or DirectReanimatedState.MASK_SY }
+        MotionGraphCoreJni.PROP_ROT -> { ensureRs().rotDeg = fVal; paintMask = paintMask or DirectReanimatedState.MASK_ROT }
+        MotionGraphCoreJni.PROP_BG_COLOR -> { ensureRs().bg = colorArgb; paintMask = paintMask or DirectReanimatedState.MASK_BG }
+        MotionGraphCoreJni.PROP_BORDER_COLOR -> { ensureRs().borderColor = colorArgb; paintMask = paintMask or DirectReanimatedState.MASK_BORDER_COLOR }
         MotionGraphCoreJni.PROP_BORDER_RADIUS -> {
-          radiusDp = max(0f, fVal)
-          mask = mask or DirectReanimatedState.MASK_RADIUS
+          val rad = max(0f, fVal)
+          ensureRs().radiiDp.fill(rad)
+          paintMask = paintMask or DirectReanimatedState.MASK_RADIUS
         }
-        MotionGraphCoreJni.PROP_Z_INDEX -> {
-          zIndex = fVal
-          mask = mask or DirectReanimatedState.MASK_ZINDEX
-        }
-        MotionGraphCoreJni.PROP_ORIGIN_X -> {
-          originX = fVal
-          originXUnit = 1 // dp
-          mask = mask or DirectReanimatedState.MASK_ORIGIN_X
-        }
-        MotionGraphCoreJni.PROP_ORIGIN_Y -> {
-          originY = fVal
-          originYUnit = 1 // dp
-          mask = mask or DirectReanimatedState.MASK_ORIGIN_Y
-        }
-        MotionGraphCoreJni.PROP_WIDTH -> {
-          nextW = max(0, (fVal * d).roundToInt())
-          layoutMask = layoutMask or DirectReanimatedState.MASK_WIDTH
-        }
-        MotionGraphCoreJni.PROP_HEIGHT -> {
-          nextH = max(0, (fVal * d).roundToInt())
-          layoutMask = layoutMask or DirectReanimatedState.MASK_HEIGHT
-        }
-        MotionGraphCoreJni.PROP_TOP -> {
-          nextT = (fVal * d).roundToInt()
-          layoutMask = layoutMask or DirectReanimatedState.MASK_TOP
-        }
-        MotionGraphCoreJni.PROP_LEFT -> {
-          nextL = (fVal * d).roundToInt()
-          layoutMask = layoutMask or DirectReanimatedState.MASK_LEFT
-        }
-        MotionGraphCoreJni.PROP_POINTER_EVENTS -> {
-          pointer = fVal.roundToInt().coerceIn(0, 3)
-          mask = mask or DirectReanimatedState.MASK_POINTER
-        }
-        MotionGraphCoreJni.PROP_TEXT_COLOR -> {
-          textCol = colorArgb
-          mask = mask or DirectReanimatedState.MASK_TEXT_COLOR
-        }
-        MotionGraphCoreJni.PROP_CANVAS_SCRUB_X -> {
-          (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionScrubX(fVal)
-        }
-        MotionGraphCoreJni.PROP_CANVAS_PROGRESS -> {
-          (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionProgress(fVal)
-        }
+        MotionGraphCoreJni.PROP_Z_INDEX -> { ensureRs().zIndex = fVal; paintMask = paintMask or DirectReanimatedState.MASK_ZINDEX }
+        MotionGraphCoreJni.PROP_ORIGIN_X -> { val r = ensureRs(); r.originX = fVal; r.originXUnit = 1; paintMask = paintMask or DirectReanimatedState.MASK_ORIGIN_X }
+        MotionGraphCoreJni.PROP_ORIGIN_Y -> { val r = ensureRs(); r.originY = fVal; r.originYUnit = 1; paintMask = paintMask or DirectReanimatedState.MASK_ORIGIN_Y }
+        MotionGraphCoreJni.PROP_WIDTH -> { ensureRs().widthPx = max(0, (fVal * d).roundToInt()); layoutMask = layoutMask or DirectReanimatedState.MASK_WIDTH }
+        MotionGraphCoreJni.PROP_HEIGHT -> { ensureRs().heightPx = max(0, (fVal * d).roundToInt()); layoutMask = layoutMask or DirectReanimatedState.MASK_HEIGHT }
+        MotionGraphCoreJni.PROP_TOP -> { ensureRs().topPx = (fVal * d).roundToInt(); layoutMask = layoutMask or DirectReanimatedState.MASK_TOP }
+        MotionGraphCoreJni.PROP_LEFT -> { ensureRs().leftPx = (fVal * d).roundToInt(); layoutMask = layoutMask or DirectReanimatedState.MASK_LEFT }
+        MotionGraphCoreJni.PROP_POINTER_EVENTS -> { ensureRs().pointer = fVal.roundToInt().coerceIn(0, 3); paintMask = paintMask or DirectReanimatedState.MASK_POINTER }
+        MotionGraphCoreJni.PROP_TEXT_COLOR -> { ensureRs().textColor = colorArgb; paintMask = paintMask or DirectReanimatedState.MASK_TEXT_COLOR }
+        MotionGraphCoreJni.PROP_CANVAS_SCRUB_X -> (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionScrubX(fVal)
+        MotionGraphCoreJni.PROP_CANVAS_PROGRESS -> (view as? expo.modules.svelteengine.views.EngineCanvas)?.setMotionProgress(fVal)
       }
     }
 
+    val state = rs ?: return
+    state.mask = state.mask or paintMask or layoutMask
+
     if (layoutMask != 0) {
-      val rs = node.reanimated ?: DirectReanimatedState().also { node.reanimated = it }
-      rs.mergeLayout(layoutMask, nextL, nextT, nextW, nextH)
-      val layoutChanged = rs.syncEffectiveLayout(node)
+      val layoutChanged = state.syncEffectiveLayout(node)
       if (node.hasFrame && (layoutChanged || view.left != node.l || view.top != node.t || view.right != node.r || view.bottom != node.b)) {
         val parent = view.parent
         val effW = max(0, node.w)
@@ -492,8 +411,8 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
             expo.modules.svelteengine.views.Frames.layoutContent(parent as android.view.ViewGroup)
           }
           parent is EngineList -> {
-            val curL = if (rs.mask and DirectReanimatedState.MASK_LEFT != 0) node.l else view.left
-            val curT = if (rs.mask and DirectReanimatedState.MASK_TOP != 0) node.t else view.top
+            val curL = if (state.mask and DirectReanimatedState.MASK_LEFT != 0) node.l else view.left
+            val curT = if (state.mask and DirectReanimatedState.MASK_TOP != 0) node.t else view.top
             view.measure(MeasureSpec.makeMeasureSpec(effW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(effH, MeasureSpec.EXACTLY))
             view.layout(curL, curT, curL + effW, curT + effH)
           }
@@ -509,29 +428,8 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       }
     }
 
-    if (mask != 0) {
-      scratchFloats[0] = opacity
-      scratchFloats[1] = txDp
-      scratchFloats[2] = tyDp
-      scratchFloats[3] = sx
-      scratchFloats[4] = sy
-      scratchFloats[5] = rotDeg
-      scratchFloats[6] = radiusDp
-      scratchFloats[7] = radiusDp
-      scratchFloats[8] = radiusDp
-      scratchFloats[9] = radiusDp
-      scratchFloats[10] = zIndex
-      scratchFloats[12] = originX
-      scratchFloats[13] = originY
-      scratchInts[0] = bg
-      scratchInts[1] = borderCol
-      scratchInts[2] = pointer
-      scratchInts[4] = textCol
-      scratchInts[5] = originXUnit
-      scratchInts[6] = originYUnit
-      val rs = node.reanimated ?: DirectReanimatedState().also { node.reanimated = it }
-      rs.merge(mask, scratchFloats, scratchInts)
-      rs.applyMask(view, node, mask)
+    if (paintMask != 0) {
+      state.applyMask(view, node, paintMask)
     }
   }
 

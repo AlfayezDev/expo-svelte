@@ -21,7 +21,6 @@ import expo.modules.svelteengine.BoxDrawable
 import expo.modules.svelteengine.ClipRules
 import expo.modules.svelteengine.PaddingBoxClip
 import expo.modules.svelteengine.StackRules
-import expo.modules.svelteengine.VIEW_FLAG_HARDWARE_TEXTURE
 
 /**
  * Active UI-thread Reanimated / Direct CSS override layer on a Direct Engine view (`NodeState.reanimated`).
@@ -37,23 +36,13 @@ class DirectReanimatedState {
   val radiiDp = floatArrayOf(-1f, -1f, -1f, -1f)
   var borderColor = 0
   var zIndex = 0f
-  var elevationDp = 0f
   var pointer = 0
-  var hwTexture = false
   var textColor = 0
-  var fontSizeDp = 0f
-  var borderWidthDp = 0f
-  var leftPx = 0
-  var topPx = 0
-  var widthPx = 0
-  var heightPx = 0
-  private var savedBorderWidths = false
-  private val baseBorderWidths = FloatArray(4)
+  var leftPx = 0; var topPx = 0; var widthPx = 0; var heightPx = 0
   private var savedInputTextColor = false
   private var baseInputTextColor = 0
   private var baseFragSpec: expo.modules.svelteengine.TextSpec? = null
   private var baseFragColors: IntArray? = null
-  private var baseFragSizes: FloatArray? = null
 
   internal fun onTextSpecReused(old: expo.modules.svelteengine.TextSpec, next: expo.modules.svelteengine.TextSpec) {
     if (baseFragSpec === old) baseFragSpec = next
@@ -64,42 +53,6 @@ class DirectReanimatedState {
       baseInputTextColor = color
       savedInputTextColor = true
     }
-  }
-
-  fun merge(addMask: Int, floats: FloatArray, ints: IntArray) {
-    mask = mask or addMask
-    if (addMask and MASK_OPACITY != 0) opacity = floats[0]
-    if (addMask and MASK_TX != 0) txDp = floats[1]
-    if (addMask and MASK_TY != 0) tyDp = floats[2]
-    if (addMask and MASK_SX != 0) sx = floats[3]
-    if (addMask and MASK_SY != 0) sy = floats[4]
-    if (addMask and MASK_ROT != 0) rotDeg = floats[5]
-    if (addMask and MASK_ORIGIN_X != 0) {
-      originXUnit = ints[5]; originX = floats[12]
-    }
-    if (addMask and MASK_ORIGIN_Y != 0) {
-      originYUnit = ints[6]; originY = floats[13]
-    }
-    if (addMask and MASK_BG != 0) bg = ints[0]
-    if (addMask and MASK_RADIUS != 0) {
-      for (k in 0..3) if (floats[6 + k] >= 0f) radiiDp[k] = floats[6 + k]
-    }
-    if (addMask and MASK_BORDER_COLOR != 0) borderColor = ints[1]
-    if (addMask and MASK_ZINDEX != 0) zIndex = floats[10]
-    if (addMask and MASK_ELEVATION != 0) elevationDp = floats[11]
-    if (addMask and MASK_POINTER != 0) pointer = ints[2]
-    if (addMask and MASK_HW_TEXTURE != 0) hwTexture = ints[3] != 0
-    if (addMask and MASK_TEXT_COLOR != 0) textColor = ints[4]
-    if (addMask and MASK_FONT_SIZE != 0) fontSizeDp = floats[14]
-    if (addMask and MASK_BORDER_WIDTH != 0) borderWidthDp = floats[15]
-  }
-
-  fun mergeLayout(addMask: Int, l: Int, t: Int, w: Int, h: Int) {
-    mask = mask or (addMask and MASK_LAYOUT)
-    if (addMask and MASK_LEFT != 0) leftPx = l
-    if (addMask and MASK_TOP != 0) topPx = t
-    if (addMask and MASK_WIDTH != 0) widthPx = w
-    if (addMask and MASK_HEIGHT != 0) heightPx = h
   }
 
   /** Recomputes effective `st.l/t/r/b` from committed Yoga `baseL/T/R/B` + active layout overrides. */
@@ -140,9 +93,7 @@ class DirectReanimatedState {
       val effRot = if (mask and MASK_ROT != 0) rotDeg else st.baseRot
       Props.setTransform(view, st, effTx, effTy, effSx, effSy, effRot)
     }
-    if (m and MASK_BG != 0) {
-      Props.writeBackground(view, st, bg)
-    }
+    if (m and MASK_BG != 0) Props.writeBackground(view, st, bg)
     if (m and MASK_RADIUS != 0) {
       val tl = if (radiiDp[0] >= 0f) radiiDp[0] * density else st.radii[0]
       val tr = if (radiiDp[1] >= 0f) radiiDp[1] * density else st.radii[1]
@@ -150,39 +101,17 @@ class DirectReanimatedState {
       val bl = if (radiiDp[3] >= 0f) radiiDp[3] * density else st.radii[3]
       Props.writeRadii(view, st, tl, tr, br, bl)
     }
-    if (m and MASK_BORDER_COLOR != 0) {
-      Props.writeBorderColor(view, st, borderColor)
-    }
-    if (m and MASK_BORDER_WIDTH != 0) {
-      if (!savedBorderWidths) {
-        st.border.copyInto(baseBorderWidths)
-        savedBorderWidths = true
-      }
-      val bwPx = (borderWidthDp * density).coerceAtLeast(0f)
-      Props.writeBorderWidths(view, st, bwPx, bwPx, bwPx, bwPx)
-    }
-    if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) {
-      val effZ = if (mask and MASK_ZINDEX != 0) zIndex else st.baseZIndex
-      val effE = if (mask and MASK_ELEVATION != 0) elevationDp * density else st.baseElevation
-      Props.setStacking(view, st, effZ, effE)
-    }
-    if (m and MASK_POINTER != 0) {
-      st.pointer = pointer
-    }
-    if (m and MASK_HW_TEXTURE != 0 && view !is EngineScreen && st.filterLayerPaint == null) {
-      val type = if (hwTexture) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-      if (view.layerType != type) view.setLayerType(type, null)
-    }
-    if (m and (MASK_TEXT_COLOR or MASK_FONT_SIZE) != 0) {
+    if (m and MASK_BORDER_COLOR != 0) Props.writeBorderColor(view, st, borderColor)
+    if (m and MASK_ZINDEX != 0) Props.setStacking(view, st, zIndex, st.baseElevation)
+    if (m and MASK_POINTER != 0) st.pointer = pointer
+    if (m and MASK_TEXT_COLOR != 0) {
       when (view) {
         is EngineInput -> {
-          if (m and MASK_TEXT_COLOR != 0) {
-            if (!savedInputTextColor) {
-              baseInputTextColor = view.currentTextColor
-              savedInputTextColor = true
-            }
-            if (view.currentTextColor != textColor) view.setTextColor(textColor)
+          if (!savedInputTextColor) {
+            baseInputTextColor = view.currentTextColor
+            savedInputTextColor = true
           }
+          if (view.currentTextColor != textColor) view.setTextColor(textColor)
         }
         is EngineText -> {
           val spec = view.spec
@@ -191,16 +120,12 @@ class DirectReanimatedState {
             if (baseFragSpec !== spec || baseFragColors == null || baseFragColors!!.size != frags.size) {
               baseFragSpec = spec
               baseFragColors = IntArray(frags.size) { frags[it].color }
-              baseFragSizes = FloatArray(frags.size) { frags[it].size }
             }
             var changed = false
-            val sizePx = if (mask and MASK_FONT_SIZE != 0) fontSizeDp * density else -1f
             for (i in 0 until frags.size) {
               val f = frags[i]
-              val nc = if (mask and MASK_TEXT_COLOR != 0) textColor else f.color
-              val ns = if (sizePx > 0f) sizePx else f.size
-              if (nc != f.color || ns != f.size) {
-                frags[i] = f.restyled(ns, nc)
+              if (textColor != f.color) {
+                frags[i] = f.restyled(f.size, textColor)
                 changed = true
               }
             }
@@ -222,26 +147,16 @@ class DirectReanimatedState {
     val m = mask
     mask = 0
     if (m and MASK_OPACITY != 0 && view !is EngineScreen && !st.swipeOverridesAlpha) view.alpha = st.baseOpacity
-    if (m and MASK_ORIGIN != 0) {
-      Props.setOrigin(view, st, st.baseOriginXUnit, st.baseOriginX, st.baseOriginYUnit, st.baseOriginY)
-    }
+    if (m and MASK_ORIGIN != 0) Props.setOrigin(view, st, st.baseOriginXUnit, st.baseOriginX, st.baseOriginYUnit, st.baseOriginY)
     if (m and MASK_TRANSFORM != 0 && view !is EngineScreen && !st.swipeOverridesTransform) {
       Props.setTransform(view, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
     }
     if (m and MASK_BG != 0) Props.writeBackground(view, st, st.baseBg)
     if (m and MASK_RADIUS != 0) Props.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
     if (m and MASK_BORDER_COLOR != 0) Props.restoreBorderColor(view, st)
-    if (m and MASK_BORDER_WIDTH != 0 && savedBorderWidths) {
-      Props.writeBorderWidths(view, st, baseBorderWidths[0], baseBorderWidths[1], baseBorderWidths[2], baseBorderWidths[3])
-      savedBorderWidths = false
-    }
-    if (m and (MASK_ZINDEX or MASK_ELEVATION) != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
+    if (m and MASK_ZINDEX != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
     if (m and MASK_POINTER != 0) st.pointer = st.basePointer
-    if (m and MASK_HW_TEXTURE != 0 && view !is EngineScreen && st.filterLayerPaint == null) {
-      val type = if (st.baseViewFlags and VIEW_FLAG_HARDWARE_TEXTURE != 0) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-      if (view.layerType != type) view.setLayerType(type, null)
-    }
-    if (m and (MASK_TEXT_COLOR or MASK_FONT_SIZE) != 0) {
+    if (m and MASK_TEXT_COLOR != 0) {
       when (view) {
         is EngineInput -> if (savedInputTextColor) {
           view.setTextColor(baseInputTextColor)
@@ -251,13 +166,12 @@ class DirectReanimatedState {
           val spec = view.spec
           val frags = spec?.fragments
           val cols = baseFragColors
-          val szs = baseFragSizes
-          if (spec != null && frags != null && cols != null && szs != null && cols.size == frags.size) {
+          if (spec != null && frags != null && cols != null && cols.size == frags.size) {
             var changed = false
             for (i in 0 until frags.size) {
               val f = frags[i]
-              if (f.color != cols[i] || f.size != szs[i]) {
-                frags[i] = f.restyled(szs[i], cols[i])
+              if (f.color != cols[i]) {
+                frags[i] = f.restyled(f.size, cols[i])
                 changed = true
               }
             }
@@ -268,7 +182,6 @@ class DirectReanimatedState {
           }
           baseFragSpec = null
           baseFragColors = null
-          baseFragSizes = null
         }
       }
     }
@@ -303,12 +216,8 @@ class DirectReanimatedState {
     const val MASK_RADIUS = 1 shl 4
     const val MASK_BORDER_COLOR = 1 shl 5
     const val MASK_ZINDEX = 1 shl 6
-    const val MASK_ELEVATION = 1 shl 7
     const val MASK_POINTER = 1 shl 8
-    const val MASK_HW_TEXTURE = 1 shl 9
     const val MASK_TEXT_COLOR = 1 shl 10
-    const val MASK_FONT_SIZE = 1 shl 11
-    const val MASK_BORDER_WIDTH = 1 shl 12
     const val MASK_LEFT = 1 shl 13
     const val MASK_TOP = 1 shl 14
     const val MASK_WIDTH = 1 shl 15

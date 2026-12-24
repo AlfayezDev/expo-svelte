@@ -130,7 +130,6 @@ const KBIT_4 = 1 << 15;
 const KBIT_5 = 1 << 16;
 const KBIT_6 = 1 << 17;
 const KBIT_7 = 1 << 18;
-const KBIT_8 = 1 << 19;
 
 export function encodeCommonAndKindProps(
   writer: CommandWriter,
@@ -628,14 +627,16 @@ export function encodeCommonAndKindProps(
       }
 
       // Zero-alloc 2-pass count + write for image HTTP headers.
-      const rawHeaders =
+      const rawHeadersObj =
         typeof resolved === "object" && resolved !== null && "headers" in resolved
           ? resolved.headers
           : typeof rawSrc === "object" && rawSrc !== null && "headers" in rawSrc
-            ? (rawSrc as { headers?: Record<string, string> }).headers
+            ? (rawSrc as { headers?: unknown }).headers
             : undefined;
+      const rawHeaders =
+        rawHeadersObj && typeof rawHeadersObj === "object" ? (rawHeadersObj as Record<string, unknown>) : undefined;
       let headerCount = 0;
-      if (rawHeaders && typeof rawHeaders === "object") {
+      if (rawHeaders) {
         for (const hk in rawHeaders) {
           if (Object.hasOwn(rawHeaders, hk) && typeof rawHeaders[hk] === "string") headerCount++;
         }
@@ -645,9 +646,10 @@ export function encodeCommonAndKindProps(
         w.beginSetProp(tag, StylePropId.ImageHeaders);
         w.putInt(headerCount);
         for (const hk in rawHeaders) {
-          if (Object.hasOwn(rawHeaders, hk) && typeof rawHeaders[hk] === "string") {
+          const hv = Object.hasOwn(rawHeaders, hk) ? rawHeaders[hk] : undefined;
+          if (typeof hv === "string") {
             w.putInt(w.addString(hk));
-            w.putInt(w.addString(rawHeaders[hk]!));
+            w.putInt(w.addString(hv));
           }
         }
       } else if ((clearMask & KBIT_2) !== 0) {

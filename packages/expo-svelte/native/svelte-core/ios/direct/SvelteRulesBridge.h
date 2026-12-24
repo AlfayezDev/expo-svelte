@@ -211,7 +211,6 @@ SVELTE_DIRECT_EXPORT
 - (BOOL)setValue:(float)value forNodeId:(int32_t)nodeId;
 - (float)valueForNodeId:(int32_t)nodeId;
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress;
-- (void)unbindTag:(int32_t)tag;
 - (void)releaseOwnedByTag:(int32_t)tag;
 - (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility;
 - (void)clear;

@@ -111,21 +111,12 @@ class SvelteEngineModule : Module() {
         val tracker = Insets(manager.root, manager.keyboard) { sendEvent("insets", it) }
         insets = tracker
         tracker.install()
-        if (lab.gesturesAtStart) manager.enableGestures()
       }
       true
     }
 
-    // Installs react-native-gesture-handler's root helper on the overlay (SPEC.md, "Gestures", Android contract item 4):
-    // called by the gesture host before its first `attachGestureHandler`, so an app that never uses a gesture loads none of
-    // the library. True once installed (also when it already was); false when the library is not in the app or the engine is
-    // not installed. Throws when the library's module is not registered with React Native, or when the main thread did not
-    // answer within 5 s (the install still runs when it gets to it, and a second call finds it done).
-    Function("enableGestures") {
-      val manager = mountingManager ?: return@Function false
-      onMainBlocking(5000) { manager.enableGestures() }
-        ?: throw IllegalStateException("SvelteEngine.enableGestures: the main thread did not answer within 5 s")
-    }
+    // Legacy RNGH compatibility hook (Direct Engine uses native `EngineGestureHost` with zero RNGH).
+    Function("enableGestures") { false }
 
     // The commits JavaScript makes next belong together (a layout read needs one, the first frames of an animation are the next): the engine applies them in one message, so no
     // frame shows the first alone (`MountingManager.holdMounts`, SPEC.md "Transaction order"). Released by `releaseMounts`, or by itself after 100 ms.

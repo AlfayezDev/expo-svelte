@@ -17,7 +17,7 @@ export type PackedTracks = {
  * keyframe tracks into flat numeric arrays. Rejects layout keys, unsupported ops, `%` translates,
  * or custom `transformOrigin`.
  */
-export declare function packEngineSpec(spec: Spec): PackedTracks | null;
+export declare const packEngineSpec: (spec: Spec) => PackedTracks | null;
 /**
  * Runs `element.animate(keyframes, options)` natively on C++20 `MotionGraphCore` (`KeyframeTrack`)
  * across both Android (`Choreographer`) and iOS (`CADisplayLink`).

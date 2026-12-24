@@ -80,6 +80,84 @@ import {
 export { resolveFontFamilyForText };
 export type { DirectHostHandle, DirectResizeListener, DirectSurfaceConfig };
 
+function toRefCallback(rawRef: unknown): ((h: DirectHostHandle | null) => void) | null {
+  if (typeof rawRef === "function") return rawRef as (h: DirectHostHandle | null) => void;
+  if (rawRef !== null && typeof rawRef === "object" && "current" in rawRef) {
+    return (h: DirectHostHandle | null) => {
+      (rawRef as { current: DirectHostHandle | null }).current = h;
+    };
+  }
+  return null;
+}
+
+function resolveNodeAttrs(ownProps: Readonly<Record<string, unknown>>, density: number): Readonly<Record<string, unknown>> {
+  return typeof ownProps.nativeBase === "string"
+    ? mergeHostProps({ ...ownProps, nativeBase: resolveNativeBaseStyle(ownProps.nativeBase, density) })
+    : peekMergedHostProps(ownProps);
+}
+
+function resolveTextBidiPrefix(
+  attrs: Readonly<Record<string, unknown>>,
+  style: StyleObject,
+  inherited: TextInheritedStyle,
+  fullText: string,
+): string | undefined {
+  const styleWD: HtmlDir | undefined =
+    style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
+  const declaredDir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? inherited.dir;
+  const resolvedDir: "ltr" | "rtl" | undefined =
+    declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : declaredDir;
+  return resolvedDir !== undefined ? paragraphBidiPrefix(fullText, resolvedDir) : undefined;
+}
+
+function resolveParagraphMaxLines(
+  attrs: Readonly<Record<string, unknown>>,
+  rec: NodeRecord,
+  aboveClamp: { clampLines?: number; clampMode?: string },
+): number {
+  return typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
+    ? attrs.numberOfLines | 0
+    : (rec.clampLines ?? aboveClamp.clampLines ?? 0);
+}
+
+function resolveParagraphEllipsize(
+  attrs: Readonly<Record<string, unknown>>,
+  rec: NodeRecord,
+  aboveClamp: { clampLines?: number; clampMode?: string },
+  maxLines: number,
+): number {
+  const raw =
+    typeof attrs.ellipsizeMode === "string"
+      ? attrs.ellipsizeMode
+      : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
+  return raw ? (ELLIPSIZE_CODE[raw] ?? 0) : 0;
+}
+
+function makeTextFragment(
+  text: string,
+  inherited: TextInheritedStyle,
+  targetTag: number,
+  backgroundColor?: number,
+): EncodedTextFragment {
+  return {
+    text,
+    fontSizeDp: inherited.fontSizeDp,
+    color: inherited.color,
+    fontWeight: inherited.fontWeight,
+    italic: inherited.italic,
+    fontFamily: resolveFontFamilyForText(inherited.fontFamily, text),
+    letterSpacingDp: inherited.letterSpacingDp,
+    lineHeightDp: inherited.lineHeightDp,
+    allowFontScaling: inherited.allowFontScaling,
+    maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
+    flags: inherited.textFlags,
+    transform: inherited.textTransform,
+    targetTag,
+    isLink: false,
+    ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+  };
+}
+
 /**
  * Pure-Svelte Direct Engine Host (`DirectHost`).
  * Owns surface trees, maps `NativeNode` mutations to packed `CommandWriter` batches,
@@ -594,21 +672,14 @@ export class DirectHost {
     }
     const eventObj = { nativeEvent: payload, target: node, currentTarget: node };
     const attrs = mergeHostProps(node.peekProps());
-    let handled = false;
-    const directProp = attrs[eventName] ?? attrs[onPropName] ?? node.getProp(eventName) ?? node.getProp(onPropName);
-    if (typeof directProp === "function") {
-      (directProp as (e: unknown) => void)(eventObj);
-      handled = true;
-    } else if (node.listeners.has(lower)) {
-      node.dispatcher(lower)(eventObj);
-      handled = true;
-    } else if (node.listeners.has(cap)) {
-      node.dispatcher(cap)(eventObj);
-      handled = true;
-    } else if (node.listeners.has(stripped)) {
-      node.dispatcher(stripped)(eventObj);
-      handled = true;
-    }
+    let handled = this.invokeHandler(
+      node,
+      attrs[eventName] ?? attrs[onPropName] ?? node.getProp(eventName) ?? node.getProp(onPropName),
+      lower,
+      cap,
+      stripped,
+      eventObj,
+    );
     if (lower === "layout" && rec) {
       const lay = payload.layout && typeof payload.layout === "object"
         ? (payload.layout as { x?: unknown; y?: unknown; width?: unknown; height?: unknown })
@@ -620,11 +691,7 @@ export class DirectHost {
           width: lay.width,
           height: lay.height,
         };
-        if (rec.gridCtx && rec.gridCtx.colGap > 0 && rect.width > 0 && Math.abs(rect.width - rec.gridWidth) >= 0.5) {
-          rec.gridWidth = rect.width;
-          rec.propsDirty = true;
-          this.markDirty(rec);
-        }
+        this.maybeUpdateGridWidth(rec, rect.width);
         const listeners = this.resizeListeners.get(node);
         if (listeners && listeners.size > 0) {
           const prev = rec.lastRect;
@@ -637,34 +704,51 @@ export class DirectHost {
       }
     }
     if (isChange) {
-      if (typeof payload.text === "string") {
-        const changeText = attrs.onChangeText ?? node.getProp("onChangeText");
-        if (typeof changeText === "function") {
-          (changeText as (t: string) => void)(payload.text);
-          handled = true;
-        } else if (node.listeners.has("ChangeText")) {
-          node.dispatcher("ChangeText")(payload.text);
-          handled = true;
-        } else if (node.listeners.has("changeText")) {
-          node.dispatcher("changeText")(payload.text);
-          handled = true;
-        }
+      if (typeof payload.text === "string" &&
+          this.invokeHandler(node, attrs.onChangeText ?? node.getProp("onChangeText"), "ChangeText", "changeText", null, payload.text)) {
+        handled = true;
       }
-      if (typeof payload.value === "boolean") {
-        const valueChange = attrs.onValueChange ?? node.getProp("onValueChange");
-        if (typeof valueChange === "function") {
-          (valueChange as (v: boolean) => void)(payload.value);
-          handled = true;
-        } else if (node.listeners.has("ValueChange")) {
-          node.dispatcher("ValueChange")(payload.value);
-          handled = true;
-        } else if (node.listeners.has("valueChange")) {
-          node.dispatcher("valueChange")(payload.value);
-          handled = true;
-        }
+      if (typeof payload.value === "boolean" &&
+          this.invokeHandler(node, attrs.onValueChange ?? node.getProp("onValueChange"), "ValueChange", "valueChange", null, payload.value)) {
+        handled = true;
       }
     }
     return handled;
+  }
+
+  private invokeHandler(
+    node: NativeNode,
+    directFn: unknown,
+    l1: string,
+    l2: string,
+    l3: string | null,
+    arg: unknown,
+  ): boolean {
+    if (typeof directFn === "function") {
+      (directFn as (x: unknown) => void)(arg);
+      return true;
+    }
+    if (node.listeners.has(l1)) {
+      node.dispatcher(l1)(arg);
+      return true;
+    }
+    if (node.listeners.has(l2)) {
+      node.dispatcher(l2)(arg);
+      return true;
+    }
+    if (l3 !== null && node.listeners.has(l3)) {
+      node.dispatcher(l3)(arg);
+      return true;
+    }
+    return false;
+  }
+
+  private maybeUpdateGridWidth(rec: NodeRecord, width: number): void {
+    if (rec.gridCtx && rec.gridCtx.colGap > 0 && width > 0 && Math.abs(width - rec.gridWidth) >= 0.5) {
+      rec.gridWidth = width;
+      rec.propsDirty = true;
+      this.markDirty(rec);
+    }
   }
 
   /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
@@ -751,19 +835,36 @@ export class DirectHost {
     const prevFn = this.earlyRefFn.get(node);
     if (prevFn) this.invokeRef(prevFn, null);
     this.earlyRefRaw.set(node, rawRef);
-    const nextRef: ((h: DirectHostHandle | null) => void) | null =
-      typeof rawRef === "function"
-        ? (rawRef as (h: DirectHostHandle | null) => void)
-        : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
-          ? (h: DirectHostHandle | null) => {
-              (rawRef as { current: DirectHostHandle | null }).current = h;
-            }
-          : null;
+    const nextRef = toRefCallback(rawRef);
     if (nextRef) {
       this.earlyRefFn.set(node, nextRef);
       this.invokeRef(nextRef, this.handleForNode(node));
     } else {
       this.earlyRefFn.delete(node);
+    }
+  }
+
+  private syncForeignAndReclaim(
+    surfaceId: number,
+    res: ReturnType<DirectHostContext["transport"]["submitBatch"]>,
+    alwaysFlushForeign: boolean,
+  ): void {
+    const foreign = this.ctx.foreignAdapter;
+    if (foreign && (alwaysFlushForeign || res.foreignFrames)) {
+      if (res.foreignFrames) {
+        for (const f of res.foreignFrames) {
+          foreign.resizeSlot(f.slotTag, {
+            widthPx: f.widthPx,
+            heightPx: f.heightPx,
+            widthDp: f.widthDp,
+            heightDp: f.heightDp,
+          });
+        }
+      }
+      foreign.flushForeign?.(surfaceId);
+    }
+    if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
+      this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
     }
   }
 
@@ -780,20 +881,7 @@ export class DirectHost {
     this.writer.commit(surf.surfaceId, seq);
     const res = this.ctx.transport.submitBatch(this.writer.snapshot());
     if (res.status === CoreStatus.Ok) {
-      if (res.foreignFrames && this.ctx.foreignAdapter) {
-        for (const f of res.foreignFrames) {
-          this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
-            widthPx: f.widthPx,
-            heightPx: f.heightPx,
-            widthDp: f.widthDp,
-            heightDp: f.heightDp,
-          });
-        }
-        this.ctx.foreignAdapter.flushForeign?.(surf.surfaceId);
-      }
-      if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
-        this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
-      }
+      this.syncForeignAndReclaim(surf.surfaceId, res, false);
       this.notifyLayoutHandlers(surf.surfaceId);
       this.notifyResizeObservers();
     }
@@ -932,25 +1020,8 @@ export class DirectHost {
       }
     }
 
-    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`, then commit once.
-    if (this.ctx.foreignAdapter) {
-      if (res.foreignFrames) {
-        for (const f of res.foreignFrames) {
-          this.ctx.foreignAdapter.resizeSlot(f.slotTag, {
-            widthPx: f.widthPx,
-            heightPx: f.heightPx,
-            widthDp: f.widthDp,
-            heightDp: f.heightDp,
-          });
-        }
-      }
-      this.ctx.foreignAdapter.flushForeign?.(surfaceId);
-    }
-
-    // Reclaim any synchronously acked slots.
-    if (res.reclaimedSlots && res.reclaimedSlots.length > 0) {
-      this.ctx.allocator.reclaimSlots(res.reclaimedSlots);
-    }
+    // Sync any foreign slot frames computed by Yoga into the optional `ForeignSlotAdapter`, then reclaim acked slots.
+    this.syncForeignAndReclaim(surfaceId, res, true);
 
     // Mark newly committed virtual spans live.
     for (let i = 0; i < newlyCommittedSpans.length; i++) {
@@ -991,26 +1062,28 @@ export class DirectHost {
     this.notifyResizeObservers();
   }
 
+  private releaseVirtualSpan(spanNode: NativeNode, owner: NodeRecord): void {
+    if (this.nodeMap.has(spanNode) || this.virtualSpanOwner.get(spanNode) !== owner) return;
+    this.virtualSpanOwner.delete(spanNode);
+    const refRec = this.spanActiveRefs.get(spanNode);
+    if (refRec) {
+      this.spanActiveRefs.delete(spanNode);
+      if (refRec.fn) this.invokeRef(refRec.fn, null);
+    }
+    const stag = this.virtualSpanTagByNode.get(spanNode);
+    if (stag !== undefined) {
+      this.virtualSpanNodeByTag.delete(stag);
+      this.virtualSpanTagByNode.delete(spanNode);
+      this.ctx.hooks?.onNodeUnmounted?.(spanNode, stag);
+    }
+    this.committedVirtualSpans.delete(spanNode);
+    this.purgePendingRefOps(spanNode);
+  }
+
   private clearInlineSpans(rec: NodeRecord): void {
     if (rec.inlineSpanNodes) {
       for (let k = 0; k < rec.inlineSpanNodes.length; k++) {
-        const spanNode = rec.inlineSpanNodes[k]!;
-        if (!this.nodeMap.has(spanNode) && this.virtualSpanOwner.get(spanNode) === rec) {
-          this.virtualSpanOwner.delete(spanNode);
-          const refRec = this.spanActiveRefs.get(spanNode);
-          if (refRec) {
-            this.spanActiveRefs.delete(spanNode);
-            if (refRec.fn) this.invokeRef(refRec.fn, null);
-          }
-          const stag = this.virtualSpanTagByNode.get(spanNode);
-          if (stag !== undefined) {
-            this.virtualSpanNodeByTag.delete(stag);
-            this.virtualSpanTagByNode.delete(spanNode);
-            this.ctx.hooks?.onNodeUnmounted?.(spanNode, stag);
-          }
-          this.committedVirtualSpans.delete(spanNode);
-          this.purgePendingRefOps(spanNode);
-        }
+        this.releaseVirtualSpan(rec.inlineSpanNodes[k]!, rec);
       }
       rec.inlineSpanNodes = null;
     }
@@ -1032,22 +1105,7 @@ export class DirectHost {
     for (let k = 0; k < prevNodes.length; k++) {
       const oldSpan = prevNodes[k]!;
       if (nextSet && nextSet.has(oldSpan)) continue;
-      if (this.nodeMap.has(oldSpan)) continue;
-      if (this.virtualSpanOwner.get(oldSpan) !== owner) continue;
-      this.virtualSpanOwner.delete(oldSpan);
-      const refRec = this.spanActiveRefs.get(oldSpan);
-      if (refRec) {
-        this.spanActiveRefs.delete(oldSpan);
-        if (refRec.fn) this.invokeRef(refRec.fn, null);
-      }
-      const stag = this.virtualSpanTagByNode.get(oldSpan);
-      if (stag !== undefined) {
-        this.virtualSpanNodeByTag.delete(stag);
-        this.virtualSpanTagByNode.delete(oldSpan);
-        this.ctx.hooks?.onNodeUnmounted?.(oldSpan, stag);
-      }
-      this.committedVirtualSpans.delete(oldSpan);
-      this.purgePendingRefOps(oldSpan);
+      this.releaseVirtualSpan(oldSpan, owner);
     }
   }
 
@@ -1073,14 +1131,7 @@ export class DirectHost {
     const prevRaw = existing?.raw ?? null;
     if (rawRef === prevRaw) return;
     if (existing?.fn) this.invokeRef(existing.fn, null);
-    const nextFn: ((h: DirectHostHandle | null) => void) | null =
-      typeof rawRef === "function"
-        ? (rawRef as (h: DirectHostHandle | null) => void)
-        : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
-          ? (h: DirectHostHandle | null) => {
-              (rawRef as { current: DirectHostHandle | null }).current = h;
-            }
-          : null;
+    const nextFn = toRefCallback(rawRef);
     if (nextFn) {
       this.spanActiveRefs.set(spanNode, { raw: rawRef, fn: nextFn });
       this.invokeRef(nextFn, this.handleForNode(spanNode));
@@ -1152,7 +1203,7 @@ export class DirectHost {
 
   /** Climbs past zero-view `native-slot` wrappers to inherit `clampLines` / `clampMode`. */
   private inheritedClampAbove(node: NativeNode): { clampLines?: number; clampMode?: string } {
-    if (this.clampNodeCount === 0) return {};
+    if (this.clampNodeCount === 0) return EMPTY_CLAMP;
     let cur = node.parent;
     while (cur) {
       if (isTransparentNode(cur)) {
@@ -1165,7 +1216,7 @@ export class DirectHost {
       }
       break;
     }
-    return {};
+    return EMPTY_CLAMP;
   }
 
   private hasNonTextElementChild(node: NativeNode): boolean {
@@ -1342,11 +1393,7 @@ export class DirectHost {
 
     // Resolve merged attributes + optional bridge hooks (interactive state styles, Reanimated, RNGH).
     const ownProps = isFragmentSurfaceRoot ? EMPTY_ATTRS : node.peekProps();
-    const rawAttrs = isFragmentSurfaceRoot
-      ? EMPTY_ATTRS
-      : typeof ownProps.nativeBase === "string"
-        ? mergeHostProps({ ...ownProps, nativeBase: resolveNativeBaseStyle(ownProps.nativeBase, surf.config.density) })
-        : peekMergedHostProps(ownProps);
+    const rawAttrs = isFragmentSurfaceRoot ? EMPTY_ATTRS : resolveNodeAttrs(ownProps, surf.config.density);
     const attrs =
       !isFragmentSurfaceRoot && this.ctx.hooks?.prepareProps
         ? this.ctx.hooks.prepareProps(node, rec.tag, rec.kind, rawAttrs, !rec.committedOnCore)
@@ -1626,43 +1673,29 @@ export class DirectHost {
       rec.activeRef = this.earlyRefFn.get(node) ?? null;
       this.earlyRefRaw.delete(node);
       this.earlyRefFn.delete(node);
-    } else if (rec.activeRefRaw === null && this.spanActiveRefs.has(node)) {
-      // Transitioning virtual span -> standalone `Kind.Text` changes the underlying tag:
-      // detach old span ref (`ref(null)`), clear virtual span tag, and attach the new standalone handle.
-      const prevSpan = this.spanActiveRefs.get(node)!;
-      this.spanActiveRefs.delete(node);
-      this.virtualSpanOwner.delete(node);
-      const oldSpanTag = this.virtualSpanTagByNode.get(node);
-      if (oldSpanTag !== undefined) {
-        this.virtualSpanNodeByTag.delete(oldSpanTag);
-        this.virtualSpanTagByNode.delete(node);
+    } else {
+      const fromVirtualSpan = rec.activeRefRaw === null && this.spanActiveRefs.has(node);
+      if (fromVirtualSpan) {
+        // Transitioning virtual span -> standalone `Kind.Text` changes the underlying tag:
+        // detach old span ref (`ref(null)`), clear virtual span tag, and attach the new standalone handle.
+        const prevSpan = this.spanActiveRefs.get(node)!;
+        this.spanActiveRefs.delete(node);
+        this.virtualSpanOwner.delete(node);
+        const oldSpanTag = this.virtualSpanTagByNode.get(node);
+        if (oldSpanTag !== undefined) {
+          this.virtualSpanNodeByTag.delete(oldSpanTag);
+          this.virtualSpanTagByNode.delete(node);
+        }
+        this.committedVirtualSpans.delete(node);
+        if (prevSpan.fn) this.invokeRef(prevSpan.fn, null);
       }
-      this.committedVirtualSpans.delete(node);
-      if (prevSpan.fn) this.invokeRef(prevSpan.fn, null);
-      rec.activeRefRaw = rawRef;
-      const nextRef: ((h: DirectHostHandle | null) => void) | null =
-        typeof rawRef === "function"
-          ? (rawRef as (h: DirectHostHandle | null) => void)
-          : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
-            ? (h: DirectHostHandle | null) => {
-                (rawRef as { current: DirectHostHandle | null }).current = h;
-              }
-            : null;
-      rec.activeRef = nextRef;
-      if (nextRef) this.invokeRef(nextRef, this.handleFor(rec));
-    } else if (rawRef !== rec.activeRefRaw) {
-      if (rec.activeRef) this.invokeRef(rec.activeRef, null);
-      rec.activeRefRaw = rawRef;
-      const nextRef: ((h: DirectHostHandle | null) => void) | null =
-        typeof rawRef === "function"
-          ? (rawRef as (h: DirectHostHandle | null) => void)
-          : rawRef !== null && typeof rawRef === "object" && "current" in rawRef
-            ? (h: DirectHostHandle | null) => {
-                (rawRef as { current: DirectHostHandle | null }).current = h;
-              }
-            : null;
-      rec.activeRef = nextRef;
-      if (nextRef) this.invokeRef(nextRef, this.handleFor(rec));
+      if (fromVirtualSpan || rawRef !== rec.activeRefRaw) {
+        if (!fromVirtualSpan && rec.activeRef) this.invokeRef(rec.activeRef, null);
+        rec.activeRefRaw = rawRef;
+        const nextRef = toRefCallback(rawRef);
+        rec.activeRef = nextRef;
+        if (nextRef) this.invokeRef(nextRef, this.handleFor(rec));
+      }
     }
 
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
@@ -1779,31 +1812,17 @@ export class DirectHost {
     return rec;
   }
 
-  private isInlineRunItem(node: NativeNode, isHtmlBlock: boolean, density: number): boolean {
-    if (node.kind === "text") return true;
-    if (!isHtmlBlock || node.kind !== "element" || node.name !== "native-text") return false;
-    if (this.hasNonTextElementChild(node)) return false;
+  /** Classifies a child inside a container: `0` normal block/element, `1` inline run item, `2` hidden inline (`display: none`). */
+  private classifyInlineItem(node: NativeNode, isHtmlBlock: boolean, density: number): 0 | 1 | 2 {
+    if (node.kind === "text") return 1;
+    if (!isHtmlBlock || node.kind !== "element" || node.name !== "native-text") return 0;
+    if (this.hasNonTextElementChild(node)) return 0;
     const own = node.peekProps();
-    if (own.nativeHtml !== "inline") return false;
-    const attrs =
-      typeof own.nativeBase === "string"
-        ? mergeHostProps({ ...own, nativeBase: resolveNativeBaseStyle(own.nativeBase, density) })
-        : peekMergedHostProps(own);
+    if (own.nativeHtml !== "inline") return 0;
+    const attrs = resolveNodeAttrs(own, density);
     const st = flattenStyle([attrs.style, node.dom?.inline]);
-    return isInlineLevel(st);
-  }
-
-  private isHiddenInlineItem(node: NativeNode, isHtmlBlock: boolean, density: number): boolean {
-    if (!isHtmlBlock || node.kind !== "element" || node.name !== "native-text") return false;
-    if (this.hasNonTextElementChild(node)) return false;
-    const own = node.peekProps();
-    if (own.nativeHtml !== "inline") return false;
-    const attrs =
-      typeof own.nativeBase === "string"
-        ? mergeHostProps({ ...own, nativeBase: resolveNativeBaseStyle(own.nativeBase, density) })
-        : peekMergedHostProps(own);
-    const st = flattenStyle([attrs.style, node.dom?.inline]);
-    return isHidden(st);
+    if (isHidden(st)) return 2;
+    return isInlineLevel(st) ? 1 : 0;
   }
 
   private reconcileContainerChildren(
@@ -1829,6 +1848,22 @@ export class DirectHost {
 
     const density = surf.config.density;
     const outTags: number[] = [];
+    const pushReconciled = (el: NativeNode): void => {
+      const childRec = this.reconcileElement(
+        surf,
+        el,
+        inherited,
+        baseInherited,
+        newlyCreated,
+        newlyCommittedSpans,
+        pendingRemoval,
+        parentGrid,
+      );
+      if (childRec) {
+        outChildRecords.push(childRec);
+        outTags.push(childRec.tag);
+      }
+    };
     let runCursor = 0;
     let i = 0;
     while (i < flatItems.length) {
@@ -1849,23 +1884,22 @@ export class DirectHost {
         i++;
         continue;
       }
-      if (this.isInlineRunItem(child, isHtmlBlock, density) || this.isHiddenInlineItem(child, isHtmlBlock, density)) {
+      let itemKind = this.classifyInlineItem(child, isHtmlBlock, density);
+      if (itemKind !== 0) {
         // Gather contiguous bare text and inline `<native-text>` items into one implicit `Kind.Text` run (`buildRun`).
         // Hidden inline elements (`display: none`) do not split the surrounding line: they mount beside the run.
         const runItems: NativeNode[] = [];
         const hiddenInline: NativeNode[] = [];
-        while (i < flatItems.length) {
+        while (true) {
           const cur = flatItems[i]!;
-          if (cur.kind === "text" && !allowBareText) break;
-          if (this.isHiddenInlineItem(cur, isHtmlBlock, density)) {
-            hiddenInline.push(cur);
-            i++;
-          } else if (this.isInlineRunItem(cur, isHtmlBlock, density)) {
-            runItems.push(cur);
-            i++;
-          } else {
-            break;
-          }
+          if (itemKind === 2) hiddenInline.push(cur);
+          else runItems.push(cur);
+          i++;
+          if (i >= flatItems.length) break;
+          const next = flatItems[i]!;
+          if (next.kind === "text" && !allowBareText) break;
+          itemKind = this.classifyInlineItem(next, isHtmlBlock, density);
+          if (itemKind === 0) break;
         }
         let from = 0;
         let to = runItems.length;
@@ -1874,21 +1908,7 @@ export class DirectHost {
 
         if (from < to) {
           if (to - from === 1 && runItems[from]!.kind === "element") {
-            const onlyEl = runItems[from]!;
-            const childRec = this.reconcileElement(
-              surf,
-              onlyEl,
-              inherited,
-              baseInherited,
-              newlyCreated,
-              newlyCommittedSpans,
-              pendingRemoval,
-              parentGrid,
-            );
-            if (childRec) {
-              outChildRecords.push(childRec);
-              outTags.push(childRec.tag);
-            }
+            pushReconciled(runItems[from]!);
           } else {
             let run = parentRec.implicitRunTags[runCursor];
             if (!run) {
@@ -1909,38 +1929,20 @@ export class DirectHost {
                 if (k === from) txt = txt.trimStart();
                 if (k === to - 1) txt = txt.trimEnd();
                 if (txt.length === 0) continue;
-                fragments.push({
-                  text: txt,
-                  fontSizeDp: inherited.fontSizeDp,
-                  color: inherited.color,
-                  fontWeight: inherited.fontWeight,
-                  italic: inherited.italic,
-                  fontFamily: resolveFontFamilyForText(inherited.fontFamily, txt),
-                  letterSpacingDp: inherited.letterSpacingDp,
-                  lineHeightDp: inherited.lineHeightDp,
-                  allowFontScaling: inherited.allowFontScaling,
-                  maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
-                  flags: inherited.textFlags,
-                  transform: inherited.textTransform,
-                  targetTag: run.tag,
-                  isLink: false,
-                });
+                fragments.push(makeTextFragment(txt, inherited, run.tag));
               } else {
                 this.collectInlineSpan(item, parentRec, inherited, density, newlyCommittedSpans, fragments);
               }
             }
             if (fragments.length > 0) {
               const fullText = fragments.length === 1 ? fragments[0]!.text : fragments.map((f) => f.text).join("");
-              const clamp = { clampLines: parentRec.clampLines, clampMode: parentRec.clampMode };
-              const dir: "ltr" | "rtl" | undefined =
-                inherited.dir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : inherited.dir;
-              const prefix = dir !== undefined ? paragraphBidiPrefix(fullText, dir) : undefined;
+              const prefix = resolveTextBidiPrefix(EMPTY_ATTRS, EMPTY_STYLE, inherited, fullText);
               if (prefix) {
                 const first = fragments[0]!;
                 fragments[0] = { ...first, text: `${prefix}${first.text}` };
               }
-              const maxLines = clamp.clampLines ?? 0;
-              const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[clamp.clampMode ?? "tail"] ?? 0) : 0;
+              const maxLines = parentRec.clampLines ?? 0;
+              const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[parentRec.clampMode ?? "tail"] ?? 0) : 0;
 
               this.writer.setTextFragments(run.tag, {
                 alignment: 0,
@@ -1960,37 +1962,11 @@ export class DirectHost {
           }
         }
         for (let hIdx = 0; hIdx < hiddenInline.length; hIdx++) {
-          const childRec = this.reconcileElement(
-            surf,
-            hiddenInline[hIdx]!,
-            inherited,
-            baseInherited,
-            newlyCreated,
-            newlyCommittedSpans,
-            pendingRemoval,
-            parentGrid,
-          );
-          if (childRec) {
-            outChildRecords.push(childRec);
-            outTags.push(childRec.tag);
-          }
+          pushReconciled(hiddenInline[hIdx]!);
         }
       } else {
         i++;
-        const childRec = this.reconcileElement(
-          surf,
-          child,
-          inherited,
-          baseInherited,
-          newlyCreated,
-          newlyCommittedSpans,
-          pendingRemoval,
-          parentGrid,
-        );
-        if (childRec) {
-          outChildRecords.push(childRec);
-          outTags.push(childRec.tag);
-        }
+        pushReconciled(child);
       }
     }
 
@@ -2131,26 +2107,11 @@ export class DirectHost {
       this.releaseRemovedSpans(rec, prevSpanNodes, null);
       const rawText = first.textValue;
       if (rawText.length > 0) {
-        const aboveClamp = this.clampNodeCount > 0 ? this.inheritedClampAbove(node) : EMPTY_CLAMP;
-        const maxLines =
-          typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
-            ? attrs.numberOfLines | 0
-            : (rec.clampLines ?? aboveClamp.clampLines ?? 0);
-        const ellipsizeRaw =
-          typeof attrs.ellipsizeMode === "string"
-            ? attrs.ellipsizeMode
-            : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
-        const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 0) : 0;
-        const styleWD: HtmlDir | undefined =
-          style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
-        const declaredDir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? inherited.dir;
-        const resolvedDir: "ltr" | "rtl" | undefined =
-          declaredDir === "auto" ? (detectFirstStrongDir(rawText) ?? "ltr") : declaredDir;
-        let textOut = rawText;
-        if (resolvedDir !== undefined) {
-          const prefix = paragraphBidiPrefix(rawText, resolvedDir);
-          if (prefix) textOut = `${prefix}${rawText}`;
-        }
+        const aboveClamp = this.inheritedClampAbove(node);
+        const maxLines = resolveParagraphMaxLines(attrs, rec, aboveClamp);
+        const ellipsize = resolveParagraphEllipsize(attrs, rec, aboveClamp, maxLines);
+        const prefix = resolveTextBidiPrefix(attrs, style, inherited, rawText);
+        const textOut = prefix ? `${prefix}${rawText}` : rawText;
         const align = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0;
         const fam = inherited.fontFamily ? resolveFontFamilyForText(inherited.fontFamily, textOut) : undefined;
         this.writer.setTextSingleFragment(
@@ -2162,7 +2123,7 @@ export class DirectHost {
           attrs.adjustsFontSizeToFit === true,
           typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
           // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
-          // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
+          // `resolveTextBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
           -1,
           textOut,
           inherited.fontSizeDp,
@@ -2200,30 +2161,13 @@ export class DirectHost {
 
     // Clamp inheritance walks past zero-view `native-slot` wrappers.
     const aboveClamp = this.inheritedClampAbove(node);
-    const maxLines =
-      typeof attrs.numberOfLines === "number" && attrs.numberOfLines > 0
-        ? attrs.numberOfLines | 0
-        : (rec.clampLines ?? aboveClamp.clampLines ?? 0);
-    const ellipsizeRaw =
-      typeof attrs.ellipsizeMode === "string"
-        ? attrs.ellipsizeMode
-        : (rec.clampMode ?? aboveClamp.clampMode ?? (maxLines > 0 ? "tail" : undefined));
-    const ellipsize = ellipsizeRaw ? (ELLIPSIZE_CODE[ellipsizeRaw] ?? 0) : 0;
+    const maxLines = resolveParagraphMaxLines(attrs, rec, aboveClamp);
+    const ellipsize = resolveParagraphEllipsize(attrs, rec, aboveClamp, maxLines);
 
     // Resolve paragraph BiDi direction + Android prefix mark when needed (zero array alloc for 1-fragment text).
-    const fullText =
-      fragments.length === 0
-        ? ""
-        : fragments.length === 1
-          ? fragments[0]!.text
-          : fragments.map((f) => f.text).join("");
-    const styleWD: HtmlDir | undefined =
-      style.writingDirection === "ltr" || style.writingDirection === "rtl" ? style.writingDirection : undefined;
-    const declaredDir = normalizeHtmlDir(attrs.dir) ?? styleWD ?? inherited.dir;
-    const resolvedDir: "ltr" | "rtl" | undefined =
-      declaredDir === "auto" ? (detectFirstStrongDir(fullText) ?? "ltr") : declaredDir;
-    if (fragments.length > 0 && resolvedDir !== undefined) {
-      const prefix = paragraphBidiPrefix(fullText, resolvedDir);
+    if (fragments.length > 0) {
+      const fullText = fragments.length === 1 ? fragments[0]!.text : fragments.map((f) => f.text).join("");
+      const prefix = resolveTextBidiPrefix(attrs, style, inherited, fullText);
       if (prefix) {
         const first = fragments[0]!;
         fragments[0] = { ...first, text: `${prefix}${first.text}` };
@@ -2242,7 +2186,7 @@ export class DirectHost {
       minimumFontSizePx: typeof attrs.minimumFontScale === "number" ? attrs.minimumFontScale * inherited.fontSizeDp : Number.NaN,
       textAlignVertical: 0,
       // Keep -1 (inherit Yoga layoutDirection) for Android `TextLayoutManager.isRTL` alignment parity;
-      // `paragraphBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
+      // `resolveTextBidiPrefix` above supplies the leading RLM/LRM mark for ICU UBiDi & FIRSTSTRONG_LTR.
       baseWritingDirection: -1,
       fragments,
     };
@@ -2256,11 +2200,7 @@ export class DirectHost {
     newlyCommittedSpans: NativeNode[],
     out: EncodedTextFragment[],
   ): void {
-    const ownProps = ch.peekProps();
-    const attrs =
-      typeof ownProps.nativeBase === "string"
-        ? mergeHostProps({ ...ownProps, nativeBase: resolveNativeBaseStyle(ownProps.nativeBase, density) })
-        : peekMergedHostProps(ownProps);
+    const attrs = resolveNodeAttrs(ch.peekProps(), density);
     const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
     const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
     const spanBg =
@@ -2323,23 +2263,7 @@ export class DirectHost {
       if (ch.kind === "text") {
         if (ch.textValue.length === 0) continue;
         const txt = nestedSpan && inherited.dir ? wrapInlineBidi(ch.textValue, inherited.dir) : ch.textValue;
-        out.push({
-          text: txt,
-          fontSizeDp: inherited.fontSizeDp,
-          color: inherited.color,
-          fontWeight: inherited.fontWeight,
-          italic: inherited.italic,
-          fontFamily: resolveFontFamilyForText(inherited.fontFamily, txt),
-          letterSpacingDp: inherited.letterSpacingDp,
-          lineHeightDp: inherited.lineHeightDp,
-          allowFontScaling: inherited.allowFontScaling,
-          maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
-          flags: inherited.textFlags,
-          transform: inherited.textTransform,
-          targetTag: paragraphTag,
-          isLink: false,
-          ...(backgroundColor !== undefined ? { backgroundColor } : {}),
-        });
+        out.push(makeTextFragment(txt, inherited, paragraphTag, backgroundColor));
       } else if (isTransparentNode(ch)) {
         this.collectTextFragments(ch, owner, paragraphTag, inherited, nestedSpan, density, newlyCommittedSpans, out, backgroundColor);
       } else if (ch.kind === "element" && ch.name === "native-text") {
@@ -2580,21 +2504,11 @@ export class DirectHost {
         return;
       }
       rec.lastLayoutRect = rect;
-      if (rec.gridCtx && rec.gridCtx.colGap > 0 && rect.width > 0 && Math.abs(rect.width - rec.gridWidth) >= 0.5) {
-        rec.gridWidth = rect.width;
-        rec.propsDirty = true;
-        this.markDirty(rec);
-      }
+      this.maybeUpdateGridWidth(rec, rect.width);
       const node = rec.node;
       const eventObj = { nativeEvent: { layout: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }, target: node, currentTarget: node };
       const attrs = peekMergedHostProps(node.peekProps());
-      if (typeof attrs.onLayout === "function") {
-        (attrs.onLayout as (e: unknown) => void)(eventObj);
-      } else if (node.listeners.has("Layout")) {
-        node.dispatcher("Layout")(eventObj);
-      } else if (node.listeners.has("layout")) {
-        node.dispatcher("layout")(eventObj);
-      }
+      this.invokeHandler(node, attrs.onLayout, "Layout", "layout", null, eventObj);
     };
     if (count === 1) {
       for (const rec of this.layoutNodes) dispatchOne(rec);

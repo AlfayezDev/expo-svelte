@@ -53,7 +53,3 @@ export interface DirectRuntimeController {
 }
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
 export declare function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntimeController;
-/**
- * Checks whether native `SvelteEngineModule` / `SvelteDirectModule` installed `globalThis.__svelteDirectEngine`.
- */
-export declare function maybeInstallDirectRuntime(engineModule: DirectEngineModuleLike | null, options?: Omit<DirectRuntimeOptions, "jsi" | "engineModule">): DirectRuntimeController | null;

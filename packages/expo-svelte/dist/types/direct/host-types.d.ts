@@ -79,7 +79,6 @@ export interface NodeRecord {
     prevViewFlags: number;
     prevA11yState: number;
     prevA11yMode: number;
-    prevAuxMask: number;
     prevClearMask: number;
     prevCurrentColor: number;
     usesCurrentColorStyle: boolean;

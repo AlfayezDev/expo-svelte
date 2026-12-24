@@ -212,8 +212,6 @@ export declare function motionScrollSticky(source: MotionNode, startDp: number, 
 export declare function motionScrollHide(source: MotionNode, heightDp: number, thresholdDp?: number, hideUp?: boolean): MotionDerived;
 /** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
 export declare function motionScrollThreshold(source: MotionNode, thresholdDp: number, hysteresisDp: number, onChange: (above: boolean) => void): MotionDerived;
-/** Associates a motion node with an owning view tag for automatic teardown on slot reclaim. */
-export declare function motionSetNodeOwner(node: MotionNode, ownerTag: number): void;
 export interface MotionKeyframeTracks {
     readonly opacities?: readonly number[] | null;
     readonly transforms?: readonly number[] | null;

@@ -128,71 +128,11 @@ function packTransformFrames(
   return transforms;
 }
 
-/**
- * Checks whether `spec` can run natively on `MotionGraphCore` (`KeyframeTrack`) and packs its
- * keyframe tracks into flat numeric arrays. Rejects layout keys, unsupported ops, `%` translates,
- * or custom `transformOrigin`.
- */
-export function packEngineSpec(spec: Spec): PackedTracks | null {
-  if (spec.discrete.length > 0 || spec.transforms !== null) return null;
+function packSpecCore(spec: Spec, allowSubset: boolean): PackedTracks | null {
   if (spec.frames <= 0 || spec.frames > MAX_KEYFRAMES) return null;
-  if (spec.keys.includes("transformOrigin")) return null;
-
-  let trackMask = 0;
-  let opacities: number[] | null = null;
-  let radii: number[] | null = null;
-  let bgs: number[] | null = null;
-  let borderColors: number[] | null = null;
-  let transforms: number[] | null = null;
-
-  for (let i = 0; i < spec.scalars.length; i++) {
-    const s = spec.scalars[i]!;
-    if (s.unit !== "") return null;
-    if (s.key === "opacity") {
-      trackMask |= MOTION_TRACK_OPACITY;
-      opacities = [...s.values];
-    } else if (s.key === "borderRadius") {
-      trackMask |= MOTION_TRACK_RADIUS;
-      radii = [...s.values];
-    } else {
-      return null;
-    }
+  if (!allowSubset && (spec.discrete.length > 0 || spec.transforms !== null || spec.keys.includes("transformOrigin"))) {
+    return null;
   }
-
-  for (let i = 0; i < spec.colours.length; i++) {
-    const c = spec.colours[i]!;
-    const packed = c.values.map(rgbaToArgbInt);
-    if (c.key === "backgroundColor") {
-      trackMask |= MOTION_TRACK_BG;
-      bgs = packed;
-    } else if (c.key === "borderColor") {
-      trackMask |= MOTION_TRACK_BORDER_COLOR;
-      borderColors = packed;
-    } else {
-      return null;
-    }
-  }
-
-  if (spec.ops !== null && spec.transform !== null) {
-    for (let i = 0; i < spec.ops.length; i++) {
-      const op = spec.ops[i]!;
-      if (!SUPPORTED_TRANSFORM_OPS.has(op.name)) return null;
-      if (op.unit !== "" && op.unit !== "deg") return null;
-    }
-    trackMask |= MOTION_TRACK_TRANSFORM;
-    transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
-  }
-
-  if (trackMask === 0) return null;
-  return { trackMask, frames: spec.frames, opacities, transforms, bgs, radii, borderColors };
-}
-
-/**
- * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`): extracts
- * supported paint tracks and approximates a vertical `height` track with top-anchored `scaleY`+`translateY`.
- */
-function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
-  if (spec.frames <= 0 || spec.frames > MAX_KEYFRAMES) return null;
 
   let trackMask = 0;
   let opacities: number[] | null = null;
@@ -204,15 +144,20 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
 
   for (let i = 0; i < spec.scalars.length; i++) {
     const s = spec.scalars[i]!;
-    if (s.unit !== "") continue;
+    if (s.unit !== "") {
+      if (allowSubset) continue;
+      return null;
+    }
     if (s.key === "opacity") {
       trackMask |= MOTION_TRACK_OPACITY;
       opacities = [...s.values];
     } else if (s.key === "borderRadius") {
       trackMask |= MOTION_TRACK_RADIUS;
       radii = [...s.values];
-    } else if (s.key === "height") {
+    } else if (allowSubset && s.key === "height") {
       heightTrack = s.values;
+    } else if (!allowSubset) {
+      return null;
     }
   }
 
@@ -225,6 +170,8 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
     } else if (c.key === "borderColor") {
       trackMask |= MOTION_TRACK_BORDER_COLOR;
       borderColors = packed;
+    } else if (!allowSubset) {
+      return null;
     }
   }
 
@@ -237,11 +184,13 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
         break;
       }
     }
-    if (supported) {
+    if (!supported) {
+      if (!allowSubset) return null;
+    } else {
       trackMask |= MOTION_TRACK_TRANSFORM;
       transforms = packTransformFrames(spec.frames, spec.ops, spec.transform);
     }
-  } else if (heightTrack !== null) {
+  } else if (allowSubset && heightTrack !== null) {
     let maxH = 0;
     for (let i = 0; i < heightTrack.length; i++) {
       if (heightTrack[i]! > maxH) maxH = heightTrack[i]!;
@@ -251,13 +200,11 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
       transforms = new Array<number>(spec.frames * 5);
       for (let f = 0; f < spec.frames; f++) {
         const h = Math.max(0, heightTrack[f] ?? 0);
-        const sy = Math.max(0.01, h / maxH);
-        const ty = -(maxH - h) / 2;
         const base = f * 5;
         transforms[base] = 0;
-        transforms[base + 1] = ty;
+        transforms[base + 1] = -(maxH - h) / 2;
         transforms[base + 2] = 1;
-        transforms[base + 3] = sy;
+        transforms[base + 3] = Math.max(0.01, h / maxH);
         transforms[base + 4] = 0;
       }
     }
@@ -266,6 +213,19 @@ function packEngineSpecPaintSubset(spec: Spec): PackedTracks | null {
   if (trackMask === 0) return null;
   return { trackMask, frames: spec.frames, opacities, transforms, bgs, radii, borderColors };
 }
+
+/**
+ * Checks whether `spec` can run natively on `MotionGraphCore` (`KeyframeTrack`) and packs its
+ * keyframe tracks into flat numeric arrays. Rejects layout keys, unsupported ops, `%` translates,
+ * or custom `transformOrigin`.
+ */
+export const packEngineSpec = (spec: Spec): PackedTracks | null => packSpecCore(spec, false);
+
+/**
+ * Fallback packer for layout-bearing Svelte transitions (such as `transition:slide`): extracts
+ * supported paint tracks and approximates a vertical `height` track with top-anchored `scaleY`+`translateY`.
+ */
+const packEngineSpecPaintSubset = (spec: Spec): PackedTracks | null => packSpecCore(spec, true);
 
 const now = () => performance.now();
 

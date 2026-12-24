@@ -455,14 +455,6 @@ object Props {
     writeBorderColor(view, st, st.baseBorderColor)
   }
 
-  internal fun writeBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
-    val w = st.border
-    if (w[0] == l && w[1] == t && w[2] == r && w[3] == b) return
-    st.engineBox?.let { return BoxStyle.setEngineBorderWidths(view, it, st, l, t, r, b) }
-    if (st.boxStyle) return BoxStyle.setBorderWidths(view, st, l, t, r, b)
-    w[0] = l; w[1] = t; w[2] = r; w[3] = b
-  }
-
   /** Corner radii in px: top-left, top-right, bottom-right, bottom-left. */
   internal fun writeRadii(view: View, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
     val r = st.radii
