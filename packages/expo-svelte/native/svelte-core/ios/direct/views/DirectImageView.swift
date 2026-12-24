@@ -27,7 +27,7 @@ public final class DirectImageCache {
   }
 
   public func clearDisk(completion: @escaping (Bool) -> Void) {
-    decodeQueue.async { [diskDir] in
+    decodeQueue.async(flags: .barrier) { [diskDir] in
       let fm = FileManager.default
       var ok = true
       if fm.fileExists(atPath: diskDir.path) {
@@ -37,12 +37,10 @@ public final class DirectImageCache {
           ok = false
         }
       }
-      if ok {
-        do {
-          try fm.createDirectory(at: diskDir, withIntermediateDirectories: true)
-        } catch {
-          ok = false
-        }
+      do {
+        try fm.createDirectory(at: diskDir, withIntermediateDirectories: true)
+      } catch {
+        ok = false
       }
       DispatchQueue.main.async { completion(ok) }
     }
@@ -148,7 +146,12 @@ public final class DirectImageCache {
           return
         }
         if allowDisk {
-          try? data.write(to: diskFile, options: .atomic)
+          self.decodeQueue.async { [diskDir = self.diskDir] in
+            if !FileManager.default.fileExists(atPath: diskDir.path) {
+              try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+            }
+            try? data.write(to: diskFile, options: .atomic)
+          }
         }
         if allowMem { self.storeInMemory(img, forKey: memKey) }
         DispatchQueue.main.async { completion(img, nil) }
@@ -205,6 +208,9 @@ public final class DirectImageView: UIImageView, DirectNodeView {
   private var currentRecyclingKey: String?
   private var currentTintArgb: Int32?
   private var currentTransitionMs: Int32 = 0
+  private var currentSourceW: CGFloat = 0
+  private var currentSourceH: CGFloat = 0
+  private var deferredLayoutLoad = false
   private var loadGeneration: UInt64 = 0
 
   public init(tag: Int32) {
@@ -237,15 +243,18 @@ public final class DirectImageView: UIImageView, DirectNodeView {
       }
     }
 
+    var didClearForRecycle = false
     if v.imageRecyclingKey != currentRecyclingKey {
       currentRecyclingKey = v.imageRecyclingKey
       if v.imageRecyclingKey != nil {
         image = nil
+        didClearForRecycle = true
       }
     }
 
     let nextUri = v.imageUri
-    if nextUri == currentUri &&
+    if !didClearForRecycle &&
+       nextUri == currentUri &&
        v.headers == currentHeaders &&
        v.imageCacheKey == currentCacheKey &&
        v.imageCachePolicy == currentCachePolicy {
@@ -255,27 +264,47 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     currentHeaders = v.headers
     currentCacheKey = v.imageCacheKey
     currentCachePolicy = v.imageCachePolicy
+    currentSourceW = CGFloat(v.imageWidth)
+    currentSourceH = CGFloat(v.imageHeight)
+    deferredLayoutLoad = false
     loadGeneration &+= 1
-    let gen = loadGeneration
 
     guard let uri = nextUri, !uri.isEmpty else {
       image = nil
       return
     }
 
+    // Defer remote decode until OP_UPDATE_LAYOUT supplies real bounds so we downsample instead of decoding full-res bitmaps.
+    let knownDimPt = max(directState.width, directState.height, currentSourceW, currentSourceH)
+    if knownDimPt <= 0 && (uri.hasPrefix("http://") || uri.hasPrefix("https://")) {
+      deferredLayoutLoad = true
+      return
+    }
+    startImageLoad(uri: uri, gen: loadGeneration)
+  }
+
+  public func directDidUpdateLayout() {
+    if deferredLayoutLoad, let uri = currentUri, !uri.isEmpty,
+       max(directState.width, directState.height) > 0 {
+      deferredLayoutLoad = false
+      startImageLoad(uri: uri, gen: loadGeneration)
+    }
+  }
+
+  private func startImageLoad(uri: String, gen: UInt64) {
     let tag = directState.tag
     SvelteDirectBridge.dispatchImageEvent(forTag: tag, kind: 0, width: 0, height: 0, stringPayload: nil)
 
     let scale = max(1.0, window?.screen.scale ?? UIScreen.main.scale)
-    let maxDimPt = max(directState.width, directState.height, CGFloat(v.imageWidth), CGFloat(v.imageHeight))
+    let maxDimPt = max(directState.width, directState.height, currentSourceW, currentSourceH)
     let maxPx = maxDimPt > 0 ? Int(ceil(maxDimPt * scale)) : 0
 
     DirectImageCache.shared.load(
       uri: uri,
       targetMaxPixel: maxPx,
-      headers: v.headers,
-      cacheKey: v.imageCacheKey,
-      cachePolicy: v.imageCachePolicy
+      headers: currentHeaders,
+      cacheKey: currentCacheKey,
+      cachePolicy: currentCachePolicy
     ) { [weak self] loaded, errorMessage in
       guard let self, self.loadGeneration == gen else { return }
       if let loaded {
@@ -328,6 +357,9 @@ public final class DirectImageView: UIImageView, DirectNodeView {
     currentRecyclingKey = nil
     currentTintArgb = nil
     currentTransitionMs = 0
+    currentSourceW = 0
+    currentSourceH = 0
+    deferredLayoutLoad = false
     DirectStyleApplier.resetBaseViewForPoolReuse(self)
     clipsToBounds = true
     contentMode = .scaleAspectFill

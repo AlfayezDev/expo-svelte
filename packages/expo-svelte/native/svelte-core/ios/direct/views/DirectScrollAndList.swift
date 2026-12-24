@@ -77,7 +77,8 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
   public func prepareForDirectPoolReuse() {
     onScrollDidChange = nil
-    for child in subviews { child.removeFromSuperview() }
+    // Remove only Direct node children so UIKit's private scroll indicator subviews remain intact.
+    for child in subviews where child is DirectNodeView { child.removeFromSuperview() }
     horizontal = false
     scrollThrottleMs = 0
     lastScrollEmitMs = 0
@@ -87,6 +88,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     snapOffsets = nil
     appliedInitialOffset = false
     DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    clipsToBounds = true
     isScrollEnabled = true
     isPagingEnabled = false
     showsHorizontalScrollIndicator = false
@@ -579,7 +581,9 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     pullDisarmPt = v.swipePullDisarmPt
     reduceMotion = v.swipeReduceMotion
     panRecognizer.isEnabled = enabled
-    if v.swipeResetKey != resetKey {
+    if !enabled && (latchedSide != 0 || offsetPt != 0) {
+      snapClosed(animated: false)
+    } else if v.swipeResetKey != resetKey {
       resetKey = v.swipeResetKey
       snapClosed(animated: false)
     } else {

@@ -111,6 +111,8 @@ enum class EventPushOutcome : uint8_t {
   Coalesced = 2,
   // Invalid tag rejected fail-closed.
   InvalidTag = 3,
+  // Event dropped because bounded string pool remained full even after compaction.
+  Dropped = 4,
 };
 
 inline bool isCoalescableEventKind(DirectEventKind k) noexcept {
@@ -172,6 +174,10 @@ class DirectEventRing {
       for (uint32_t rev = 0u; rev < count_; ++rev) {
         const uint32_t idx = (head_ + count_ - 1u - rev) & kDirectEventRingMask;
         DirectEventRecord &cur = ring_[idx];
+        // Multi-touch TouchStart/TouchEnd/TouchCancel on any tag blocks coalescing TouchMove across it.
+        if (dstMutant_ != 2u && ev.kind == DirectEventKind::TouchMove && isTouchLifecycleBarrier(cur.kind)) {
+          break;
+        }
         if (cur.tag != ev.tag) continue;
         if (cur.kind == ev.kind && (ev.kind != DirectEventKind::GestureUpdate || cur.i0 == ev.i0)) {
           if (strPayload != nullptr) {
@@ -180,6 +186,7 @@ class DirectEventRing {
               ev.strIndex = cur.strIndex;
             } else {
               ev.strIndex = appendString(*strPayload);
+              if (ev.strIndex < 0) return EventPushOutcome::Dropped;
             }
           }
           cur = ev;
@@ -209,6 +216,10 @@ class DirectEventRing {
 
     if (strPayload != nullptr) {
       ev.strIndex = appendString(*strPayload);
+      if (ev.strIndex < 0) {
+        assertInvariants();
+        return EventPushOutcome::Dropped;
+      }
     }
 
     const uint32_t tail = (head_ + count_) & kDirectEventRingMask;
@@ -298,7 +309,24 @@ class DirectEventRing {
     return out;
   }
 
+  void compactStrings() {
+    std::vector<std::string> compacted;
+    compacted.reserve(std::min<size_t>(strings_.size(), kMaxDirectEventStrings));
+    for (uint32_t i = 0u; i < count_; ++i) {
+      DirectEventRecord &e = ring_[(head_ + i) & kDirectEventRingMask];
+      if (e.strIndex >= 0 && static_cast<uint32_t>(e.strIndex) < strings_.size()) {
+        const int32_t nextIdx = static_cast<int32_t>(compacted.size());
+        compacted.push_back(std::move(strings_[static_cast<uint32_t>(e.strIndex)]));
+        e.strIndex = nextIdx;
+      }
+    }
+    strings_.swap(compacted);
+  }
+
   int32_t appendString(const std::string &s) {
+    if (strings_.size() >= kMaxDirectEventStrings) {
+      compactStrings();
+    }
     if (strings_.size() >= kMaxDirectEventStrings) {
       // Fail closed without clobbering an earlier queued event's string payload.
       ++droppedCount_;

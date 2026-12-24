@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
@@ -507,11 +508,13 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     textSelectHandleRight?.setTintList(tint)
   }
 
-  /** React Native's ReactEditText.maybeSetText: never replaces text the user has edited since [eventCount]. */
+  /** React Native's ReactEditText.maybeSetText: never replaces text the user has edited since [eventCount] or while IME composition is active. */
   fun maybeSetText(newText: String, eventCount: Int) {
     if (eventCount < nativeEventCount) return
     val current = text?.toString() ?: ""
     if (current == newText) return
+    // Preserve active Arabic/CJK IME composing text unless explicitly clearing to empty.
+    if (newText.isNotEmpty() && BaseInputConnection.getComposingSpanStart(editableText) >= 0) return
     val start = selectionStart
     settingText = true
     try {

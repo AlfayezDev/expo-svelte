@@ -48,7 +48,9 @@ object ForeignSlotRegistry {
       val bridge = ctor.newInstance() as ForeignSlotBridge
       factory = { ctor.newInstance() as ForeignSlotBridge }
       bridge
-    } catch (_: ClassNotFoundException) {
+    } catch (_: ReflectiveOperationException) {
+      null
+    } catch (_: LinkageError) {
       null
     }
   }

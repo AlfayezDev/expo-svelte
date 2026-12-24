@@ -104,6 +104,16 @@ class SlabPool {
     liveCount_ = 0u;
   }
 
+  void shrinkOnReset() noexcept {
+    items_.clear();
+    items_.shrink_to_fit();
+    freeList_.clear();
+    freeList_.shrink_to_fit();
+    alive_.clear();
+    alive_.shrink_to_fit();
+    liveCount_ = 0u;
+  }
+
   void assertInvariants() const {
     assert(items_.size() == alive_.size());
     assert(liveCount_ + freeList_.size() == items_.size());

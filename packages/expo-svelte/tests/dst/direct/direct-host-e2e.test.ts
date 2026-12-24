@@ -20,6 +20,8 @@ import * as readline from 'node:readline';
 
 import { NativeNode } from '../../../src/renderer.ts';
 import { CommandWriter } from '../../../src/direct/command-wire.ts';
+import { CANVAS_MAX_FLOATS, CANVAS_OP_SCRUB_SERIES, createCanvasCommands } from '../../../src/direct/canvas.ts';
+import { createLazyMotionPress, MOTION_CMD_BIND_TEXT_FORMAT, motionBindText } from '../../../src/direct/motion.ts';
 import { encodeStyleDiff, styleUsesCurrentColor } from '../../../src/direct/style-atoms.ts';
 import type { DirectCoreTransport } from '../../../src/direct/host-context.ts';
 import {
@@ -1983,6 +1985,209 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 			expect(sawClickable).toBe(true);
 			pressHost.stopSurface(73);
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('adversarial DirectHost, style-atoms, prop-encoder, motion & canvas regressions', () => {
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			// 1. Pass-through ancestor (`native-slot`) marks native parent `childrenDirty` when descendant changes Kind (`p` text -> view).
+			const kindBatches: number[][] = [];
+			const kindHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: (slice) => {
+							kindBatches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+							return { status: CoreStatus.Ok };
+						},
+					},
+				}),
+			);
+			const pEl = el('native-text', {}, [txt('plain text')]);
+			const slot = el('native-slot', {}, [pEl]);
+			const outer = el('native-view', {}, [slot]);
+			kindHost.startSurface(81, outer, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const oldTag = kindHost.tagOf(pEl)!;
+			const outerTag = kindHost.tagOf(outer)!;
+			expect(oldTag).toBeGreaterThan(0);
+			kindBatches.length = 0;
+			// Add a non-text child to `<native-text>` so its native Kind flips from Kind.Text to Kind.View.
+			appendChild(pEl, el('native-view', { style: { width: 10, height: 10 } }));
+			kindHost.onInvalidate(pEl, 'children');
+			kindHost.flushSurface(81);
+			const newTag = kindHost.tagOf(pEl)!;
+			expect(newTag).not.toBe(oldTag);
+			const flatKindOps = kindBatches.flat();
+			let sawOuterUpdatedChildren = false;
+			for (let i = 0; i + 3 < flatKindOps.length; i++) {
+				if (flatKindOps[i] === CmdOp.SetChildren && flatKindOps[i + 1] === outerTag && flatKindOps[i + 3] === newTag) {
+					sawOuterUpdatedChildren = true;
+				}
+			}
+			expect(sawOuterUpdatedChildren).toBe(true);
+			kindHost.stopSurface(81);
+
+			// 2. Uncontrolled `<TextInput defaultValue="abc">` does NOT re-emit InputTextProp on unrelated prop update after user input.
+			const inputBatches: number[][] = [];
+			const inputHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: (slice) => {
+							inputBatches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+							return { status: CoreStatus.Ok };
+						},
+					},
+				}),
+			);
+			const inp = el('native-input', { defaultValue: 'abc', maxLength: Number.NaN });
+			const inpRoot = el('native-view', {}, [inp]);
+			inputHost.startSurface(82, inpRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const inpTag = inputHost.tagOf(inp)!;
+			// Simulate user typing into uncontrolled input (`change` event bumps `inputEventCount`).
+			inputHost.dispatchNativeEvent(inpTag, 'change', { text: 'abcdef', eventCount: 4 });
+			inputBatches.length = 0;
+			inp.setProp('style', { opacity: 0.8 });
+			inputHost.onInvalidate(inp, 'props');
+			inputHost.flushSurface(82);
+			const inpOps = inputBatches.flat();
+			let sawInputTextReemit = false;
+			for (let i = 0; i + 2 < inpOps.length; i++) {
+				if (inpOps[i] === CmdOp.SetProp && inpOps[i + 1] === inpTag && inpOps[i + 2] === StylePropId.InputTextProp) {
+					sawInputTextReemit = true;
+				}
+			}
+			expect(sawInputTextReemit).toBe(false);
+			inputHost.stopSurface(82);
+
+			// 3. `recoverSurfaceAfterFlushFailure` releases all slots with zero SlotAllocator leak.
+			let failNextSubmit = false;
+			const recoverHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: () => ({ status: failNextSubmit ? CoreStatus.InvalidStateTransition : CoreStatus.Ok }),
+					},
+				}),
+			);
+			const recChild = el('native-view', {}, [el('native-text', {}, [txt('hi')])]);
+			const recRoot = el('native-view', {}, [recChild]);
+			recoverHost.startSurface(83, recRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const slotsBeforeFail = recoverHost.auditSlotArena().liveRecords;
+			expect(slotsBeforeFail).toBeGreaterThanOrEqual(3);
+			failNextSubmit = true;
+			recChild.setProp('style', { opacity: 0.5 });
+			recoverHost.onInvalidate(recChild, 'props');
+			expect(() => recoverHost.flushSurface(83)).toThrow();
+			expect(recoverHost.auditSlotArena().liveRecords).toBe(0);
+			expect(recoverHost.auditSlotArena().nonNullSlots).toBe(0);
+			// Recovery succeeds cleanly once core stops failing, then stopSurface leaves 0 leaks.
+			failNextSubmit = false;
+			recoverHost.flushSurface(83);
+			expect(recoverHost.auditSlotArena().liveRecords).toBeGreaterThanOrEqual(3);
+			recoverHost.stopSurface(83);
+			expect(recoverHost.auditSlotArena().liveRecords).toBe(0);
+
+			// 4. StyleAtomPool & styleUsesCurrentColor: backgroundColor, lowercase, nested filter/boxShadow, and explicit null unset.
+			expect(styleUsesCurrentColor({ backgroundColor: 'currentcolor' })).toBe(true);
+			expect(styleUsesCurrentColor({ boxShadow: [{ offsetX: 0, offsetY: 2, color: 'currentColor' }] })).toBe(true);
+			expect(styleUsesCurrentColor({ filter: [{ dropShadow: { offsetX: 0, offsetY: 2, color: 'currentcolor' } }] })).toBe(true);
+			const atomPool = new DirectStyleAtomPool();
+			const baseAtom = atomPool.bake({ backgroundColor: '#112233', opacity: 0.5 });
+			const cwNull = new CommandWriter(64);
+			encodeStyleDiff(cwNull, 401, { backgroundColor: '#112233', opacity: 0.5 }, { backgroundColor: null, opacity: 0.5 }, baseAtom.atomId, baseAtom.atomId, atomPool);
+			const nullOps = Array.from(cwNull.snapshot().cmds.subarray(0, cwNull.snapshot().cmdCount));
+			let sawBgUnset = false;
+			for (let i = 0; i + 2 < nullOps.length; i++) {
+				if (nullOps[i] === CmdOp.UnsetProp && nullOps[i + 1] === 401 && nullOps[i + 2] === StylePropId.BackgroundColor) {
+					sawBgUnset = true;
+				}
+			}
+			expect(sawBgUnset).toBe(true);
+
+			// 5. ARIA string booleans ("true"/"false") and Kind.Progress SpinnerProgress encoding.
+			const propOps: number[] = [];
+			const propHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: (slice) => {
+							for (let i = 0; i < slice.cmdCount; i++) propOps.push(slice.cmds[i]!);
+							return { status: CoreStatus.Ok };
+						},
+					},
+				}),
+			);
+			const ariaBtn = el('native-view', { 'aria-disabled': 'false', 'aria-selected': 'true' });
+			const prog = el('native-progress', { indeterminate: false, progress: 0.65 });
+			const propRoot = el('native-view', {}, [ariaBtn, prog]);
+			propHost.startSurface(84, propRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const ariaTag = propHost.tagOf(ariaBtn)!;
+			const progTag = propHost.tagOf(prog)!;
+			let ariaMask = -1;
+			let sawSpinnerProgress = false;
+			for (let i = 0; i + 3 < propOps.length; i++) {
+				if (propOps[i] === CmdOp.SetProp && propOps[i + 1] === ariaTag && propOps[i + 2] === StylePropId.A11yState) {
+					ariaMask = propOps[i + 3]!;
+				}
+				if (propOps[i] === CmdOp.SetProp && propOps[i + 1] === progTag && propOps[i + 2] === StylePropId.SpinnerProgress) {
+					sawSpinnerProgress = true;
+				}
+			}
+			expect(ariaMask & 1).toBe(0); // aria-disabled="false" must NOT set disabled bit 0
+			expect(ariaMask & 2).toBe(2); // aria-selected="true" MUST set selected bit 1
+			expect(sawSpinnerProgress).toBe(true);
+			propHost.stopSurface(84);
+
+			// 6. Motion queue preserved across transient backend disconnect + Arabic codepoints in motionBindText + lazy press getter safety.
+			const capturedMotionInts: number[][] = [];
+			const mockJsiWithMotion: GlobalDirectEngineJsi = {
+				submitBatch: () => ({ status: CoreStatus.Ok }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: (ints) => {
+					capturedMotionInts.push(Array.from(ints));
+					return true;
+				},
+			};
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = mockJsiWithMotion;
+			const queuedVal = createMotionValue(1234.5);
+			const textBind = motionBindText(777, queuedVal, { grouping: true, groupingChar: '٬', decimalChar: '٫' });
+			// Disconnect backend before microtask flush: flushMotion() must retain queued ops instead of dropping them.
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = undefined;
+			expect(flushMotion()).toBe(false);
+			expect(capturedMotionInts.length).toBe(0);
+			// Reconnect backend: next flushMotion() delivers every retained op cleanly.
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = mockJsiWithMotion;
+			expect(flushMotion()).toBe(true);
+			const flatMotion = capturedMotionInts.flat();
+			const bindIdx = flatMotion.indexOf(MOTION_CMD_BIND_TEXT_FORMAT);
+			expect(bindIdx).toBeGreaterThanOrEqual(0);
+			expect(flatMotion[bindIdx + 6]).toBe(0x066c); // '٬' Arabic thousands separator
+			expect(flatMotion[bindIdx + 7]).toBe(0x066b); // '٫' Arabic decimal separator
+			// Lazy motion press with null getter does not throw or allocate native bindings.
+			const nullLazy = createLazyMotionPress(() => null);
+			nullLazy.pressIn();
+			expect(nullLazy.active).toBe(false);
+			nullLazy.pressOut();
+			nullLazy.dispose();
+			textBind.dispose();
+			queuedVal.dispose();
+
+			// 7. CanvasCommandBuilder caps scrubSeries cleanly without splitting float pairs across CANVAS_MAX_FLOATS.
+			const hugePts: Array<readonly [number, number]> = [];
+			for (let i = 0; i < 6000; i++) hugePts.push([i, i * 2]);
+			const built = createCanvasCommands().scrubSeries(hugePts).build();
+			expect(built.ops[0]).toBe(CANVAS_OP_SCRUB_SERIES);
+			const emittedCount = built.ops[1]!;
+			expect(built.floats.length).toBeLessThanOrEqual(CANVAS_MAX_FLOATS);
+			expect(built.floats.length).toBe(2 + emittedCount * 2);
+			// Downsampled endpoints must preserve the full series domain [0 .. 5999].
+			expect(built.floats[2]).toBe(0);
+			expect(built.floats[built.floats.length - 2]).toBe(5999);
 		} finally {
 			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
 			resetMotionJsStateForTest();

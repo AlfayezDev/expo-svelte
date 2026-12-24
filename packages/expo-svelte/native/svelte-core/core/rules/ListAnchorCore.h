@@ -187,17 +187,18 @@ class AnchorState {
 
   float estimatedPrefix(int32_t index) const noexcept {
     if (index <= 0) return 0.f;
-    const float est = std::max(1.f, estimatedItem);
+    const double est = static_cast<double>(std::max(1.f, estimatedItem));
     const int32_t limit = std::min(index, totalCount);
-    const size_t arrSize = measuredByIndex_.size();
-    float sum = 0.f;
-    for (int32_t i = 0; i < limit; ++i) {
-      const float h = (static_cast<size_t>(i) < arrSize && measuredByIndex_[static_cast<size_t>(i)] > 0.f)
-          ? measuredByIndex_[static_cast<size_t>(i)]
-          : est;
-      sum += h;
+    const int32_t arrLimit = static_cast<int32_t>(std::min<size_t>(static_cast<size_t>(limit), measuredByIndex_.size()));
+    double sum = 0.0;
+    for (int32_t i = 0; i < arrLimit; ++i) {
+      const float h = measuredByIndex_[static_cast<size_t>(i)];
+      sum += (h > 0.f) ? static_cast<double>(h) : est;
     }
-    return sum;
+    if (limit > arrLimit) {
+      sum += static_cast<double>(limit - arrLimit) * est;
+    }
+    return static_cast<float>(sum);
   }
 
   float estimatedTotalRows() const noexcept { return estimatedPrefix(totalCount); }
@@ -254,15 +255,18 @@ class AnchorState {
     if (totalCount <= 0 || rowCount == 0) {
       float y = padStart;
       if (hasHeader) { placed_[placedCount++] = {header.slotIndex, y, y + headerH}; y += headerH; }
-      if (hasEmpty) {
+      if (hasEmpty && totalCount <= 0) {
         const float eh = std::max(emptyItem.size, std::max(0.f, vp - y - effectivePadEnd - footerH));
         placed_[placedCount++] = {emptyItem.slotIndex, y, y + eh};
         y += eh;
       }
       if (hasFooter) { placed_[placedCount++] = {footer.slotIndex, y, y + footerH}; y += footerH; }
       const float contentTotal = y + effectivePadEnd;
+      const int32_t clampedJump = totalCount > 0
+          ? std::max<int32_t>(0, std::min<int32_t>(pendingJumpIndex, totalCount - 1))
+          : 0;
       const int32_t target = pendingJumpIndex >= 0
-          ? pendingJumpIndex
+          ? clampedJump
           : (alignToEnd && totalCount > 0 ? totalCount - 1 : 0);
       const WindowRange req = computeRequestedWindow(target, target, totalCount, overscan, velocityUnitsPerSec);
       return LayoutResult{
@@ -427,14 +431,16 @@ class AnchorState {
     const int32_t lastVisIdx = rows_[refLastPos].itemIndex;
     WindowRange req{};
     if (pendingJumpIndex >= 0) {
-      req = computeRequestedWindow(pendingJumpIndex, pendingJumpIndex, totalCount, overscan, 0.f);
+      const int32_t clampedJump = std::max<int32_t>(0, std::min<int32_t>(pendingJumpIndex, totalCount - 1));
+      req = computeRequestedWindow(clampedJump, clampedJump, totalCount, overscan, 0.f);
     } else if (pinnedToEnd && alignToEnd && !coversBottom) {
       req = computeRequestedWindow(std::max<int32_t>(0, totalCount - 1 - overscan), totalCount - 1, totalCount, overscan, 0.f);
     } else {
       req = computeRequestedWindow(firstVisIdx, lastVisIdx, totalCount, overscan, velocityUnitsPerSec);
     }
 
-    const float consumed = scrollDelta == 0.f ? 0.f : (scrollDelta + shift);
+    // `shift` pushes content back in the opposite direction of `scrollDelta` (e.g. +50 down hits bottom -> shift = +50 -> consumed = 0).
+    const float consumed = scrollDelta == 0.f ? 0.f : (scrollDelta - shift);
     return LayoutResult{
         placed_, placedCount, scrollOffset, contentExtent,
         firstVisIdx, lastVisIdx, req.start, req.end, isAtEnd, edgeClamp, consumed};

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -397,7 +398,7 @@ inline TextMeasureKey makeSingleTextMeasureKey(
   k.transform = frag.transform;
   k.color = includeColors ? frag.color : 0;
   k.bgColor = includeColors ? frag.backgroundColor : 0;
-  k.fontVariant = includeColors ? frag.fontVariant : 0;
+  k.fontVariant = frag.fontVariant;
   k.alignment = spec.alignment;
   k.maxLines = spec.maxLines;
   k.ellipsize = spec.ellipsize;
@@ -640,9 +641,9 @@ class CachedHostMeasurer final : public HostMeasurer {
 
   explicit CachedHostMeasurer(HostMeasurer &inner) noexcept : inner_(inner) {}
 
-  void setCategoryToken(int32_t token) noexcept { categoryToken_ = token; }
+  void setCategoryToken(int32_t token) noexcept { categoryToken_.store(token, std::memory_order_relaxed); }
   void setDstMutant(uint32_t mutant) noexcept {
-    dstMutant_ = mutant;
+    dstMutant_.store(mutant, std::memory_order_relaxed);
     cache_.setDstMutant(mutant);
   }
   const TextMeasureCache<int32_t> &cache() const noexcept { return cache_; }
@@ -677,12 +678,14 @@ class CachedHostMeasurer final : public HostMeasurer {
       const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
       const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
       // Under Mutant M29, ignore fontScale when computing scaled font size for cache lookup to prove key completeness.
-      const float mult = dstMutant_ == 29u
+      const uint32_t mutant = dstMutant_.load(std::memory_order_relaxed);
+      const float mult = mutant == 29u
           ? 1.0f
           : DeterministicHostMeasurer::effectiveFontScale(safeFontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
       const TextMeasureKey key = makeSingleTextMeasureKey(
           spec, f, f.fontSizeDp * mult, f.letterSpacingDp * mult, f.lineHeightDp * mult,
-          widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl, categoryToken_, false);
+          widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl,
+          categoryToken_.load(std::memory_order_relaxed), false);
       float w = 0.f;
       float h = 0.f;
       if (cache_.lookup(key, w, h)) {
@@ -722,8 +725,8 @@ class CachedHostMeasurer final : public HostMeasurer {
  private:
   HostMeasurer &inner_;
   TextMeasureCache<int32_t> cache_{};
-  int32_t categoryToken_ = 0;
-  uint32_t dstMutant_ = 0u;
+  std::atomic<int32_t> categoryToken_{0};
+  std::atomic<uint32_t> dstMutant_{0u};
 };
 
 }  // namespace expo::sveltecore

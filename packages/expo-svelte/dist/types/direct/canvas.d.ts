@@ -13,6 +13,9 @@ export declare const CANVAS_OP_STROKE = 8;
 export declare const CANVAS_OP_RECT = 9;
 export declare const CANVAS_OP_CIRCLE = 10;
 export declare const CANVAS_OP_SCRUB_SERIES = 11;
+/** Wire caps shared with `prop-encoder.ts` and native canvas decoders; commands never split across the cap. */
+export declare const CANVAS_MAX_OPS = 4096;
+export declare const CANVAS_MAX_FLOATS = 8192;
 export interface CanvasDrawCommandList {
     readonly ops: readonly number[];
     readonly floats: readonly number[];
@@ -36,6 +39,7 @@ export interface DirectPluginPayload {
 export declare class CanvasCommandBuilder {
     private readonly ops;
     private readonly floats;
+    private canFit;
     beginPath(): this;
     moveTo(x: number, y: number): this;
     lineTo(x: number, y: number): this;

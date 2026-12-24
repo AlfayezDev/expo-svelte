@@ -331,8 +331,12 @@ function splitTopLevel(s: string, bySpaces: boolean): string[] {
 const splitTopLevelCommas = (s: string) => splitTopLevel(s, false);
 const splitTopLevelSpaces = (s: string) => splitTopLevel(s, true);
 
+function isCurrentColorKeyword(v: unknown): boolean {
+  return typeof v === "string" && v.length === 12 && v.toLowerCase() === "currentcolor";
+}
+
 function resolveColorOrCurrent(raw: unknown, currentColorArgb: number): number {
-  if (raw === "currentColor") return currentColorArgb;
+  if (isCurrentColorKeyword(raw)) return currentColorArgb;
   if (typeof raw === "string" || typeof raw === "number") return parseColorArgb(raw);
   return 0xff000000 | 0;
 }
@@ -711,7 +715,7 @@ function emitEdgeColor(sink: PropSink, edge: number, val: unknown, currentColorA
   if (val === undefined || val === null) return false;
   sink.emitSet(StylePropId.BorderColorEdge);
   sink.putInt(edge);
-  sink.putInt(val === "currentColor" ? currentColorArgb : typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
+  sink.putInt(isCurrentColorKeyword(val) ? currentColorArgb : typeof val === "string" || typeof val === "number" ? parseColorArgb(val) : 0);
   return true;
 }
 
@@ -743,7 +747,9 @@ function encodeStyleProperty(sink: PropSink, key: string, val: unknown, fullStyl
   switch (key) {
     case "backgroundColor":
       if (typeof val === "string" || typeof val === "number") {
-        sink.emitSet(StylePropId.BackgroundColor); sink.putInt(parseColorArgb(val)); return true;
+        sink.emitSet(StylePropId.BackgroundColor);
+        sink.putInt(isCurrentColorKeyword(val) ? currentColorArgb : parseColorArgb(val));
+        return true;
       }
       return false;
     case "opacity":
@@ -843,6 +849,10 @@ export class DirectStyleAtomPool {
     return this.atoms.length;
   }
 
+  get opCount(): number {
+    return this.ops.length;
+  }
+
   /** Bakes one static merged style object into an immutable Tier-1 atom ID. */
   bake(mergedStyle: StyleObject): BakedAtom {
     if (this.atoms.length >= MAX_ATOMS_IN_POOL) {
@@ -922,11 +932,29 @@ function isDefinedStyleVal(v: unknown): boolean {
   return v !== undefined && v !== null;
 }
 
+function valueContainsCurrentColor(v: unknown): boolean {
+  if (typeof v === "string") {
+    return v.length >= 12 && v.toLowerCase().includes("currentcolor");
+  }
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      if (valueContainsCurrentColor(v[i])) return true;
+    }
+    return false;
+  }
+  if (v && typeof v === "object") {
+    const rec = v as Record<string, unknown>;
+    for (const k in rec) {
+      if (Object.hasOwn(rec, k) && valueContainsCurrentColor(rec[k])) return true;
+    }
+  }
+  return false;
+}
+
 function isCurrentColorValue(key: string, v: unknown): boolean {
-  if (typeof v !== "string") return false;
-  if (v.length === 12 && v.toLowerCase() === "currentcolor") return true;
-  if ((key === "boxShadow" || key === "backgroundImage" || key === "filter") && v.toLowerCase().includes("currentcolor")) {
-    return true;
+  if (isCurrentColorKeyword(v)) return true;
+  if (key === "boxShadow" || key === "backgroundImage" || key === "filter") {
+    return valueContainsCurrentColor(v);
   }
   return false;
 }
@@ -987,6 +1015,30 @@ export function encodeStyleDiff(
         }
         emitStyleUnset(w, tag, key);
       }
+    }
+  }
+  // If an applied atom defines a key that an inline override explicitly nulled out (deleted by flattenStyle),
+  // unset it immediately after `applyAtom` so the atom's default does not stick on native.
+  if (atomKeys) {
+    for (const key of atomKeys) {
+      if (Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key])) continue;
+      if (key === "visibility" && Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) {
+        forceEmitOpacity = true;
+        continue;
+      }
+      if (key === "opacity" && Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) {
+        forceEmitOpacity = true;
+        continue;
+      }
+      if (key === "zIndex" && Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) {
+        forceEmitElevation = true;
+        continue;
+      }
+      if (key === "elevation" && Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) {
+        forceEmitElevation = true;
+        continue;
+      }
+      emitStyleUnset(w, tag, key);
     }
   }
 

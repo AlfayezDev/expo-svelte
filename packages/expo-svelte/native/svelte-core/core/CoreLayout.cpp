@@ -53,17 +53,27 @@ bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, floa
   }
   if (!std::isnan(YGNodeStyleGetAspectRatio(yg))) return false;
   if (YGNodeStyleGetDisplay(yg) != YGDisplayFlex) return false;
-  // Zero margins guarantee `YGNodeCalculateLayout(B, w, h, dir)` uses exact `(w, h)` without margin inflation.
+  // Zero margins and non-percentage padding guarantee `YGNodeCalculateLayout(B, w, h, dir)`
+  // resolves padding identically to full root layout without depending on parent ownerWidth.
   for (int e = 0; e < 9; ++e) {
     const YGValue m = YGNodeStyleGetMargin(yg, static_cast<YGEdge>(e));
     if (m.unit != YGUnitUndefined && !(m.unit == YGUnitPoint && m.value == 0.f)) return false;
+    if (YGNodeStyleGetPadding(yg, static_cast<YGEdge>(e)).unit == YGUnitPercent) return false;
   }
-  // Verify committed frame matches explicit Point dimensions within 1 physical pixel (fractional DPR rounding).
+  // Baseline alignment depends on descendant text baselines propagating upward to siblings.
+  if (YGNodeStyleGetAlignSelf(yg) == YGAlignBaseline) return false;
+  const uint32_t parentSlot = arena_.parentOf(slot);
+  if (parentSlot != kNoSlot && ygNodes_[parentSlot] != nullptr &&
+      YGNodeStyleGetAlignItems(ygNodes_[parentSlot]) == YGAlignBaseline) {
+    return false;
+  }
+  // Verify committed frame matches explicit Point dimensions within 1 physical pixel on both Android (px) and iOS (pt).
   const float committedWPx = bitsToFloat(a.committedLayout.wPxBits);
   const float committedHPx = bitsToFloat(a.committedLayout.hPxBits);
   const float expectedWPx = sanitizeFloat(w.value * scale);
   const float expectedHPx = sanitizeFloat(h.value * scale);
-  if (std::fabs(committedWPx - expectedWPx) > 1.0f || std::fabs(committedHPx - expectedHPx) > 1.0f) return false;
+  const float tolWire = emitPixels_ ? 1.0f : (1.0f / std::max(1.0f, activeDensity_));
+  if (std::fabs(committedWPx - expectedWPx) > tolWire || std::fabs(committedHPx - expectedHPx) > tolWire) return false;
 
   // Verify accumulated origin is pixel-grid-aligned so `roundLayoutResultsToPixelGrid(B, 0, 0)` matches root layout bit-for-bit.
   const float d = activeDensity_ > 0.f ? activeDensity_ : 1.f;
@@ -187,6 +197,45 @@ void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surface
 }
 
 
+void DirectEngineCore::resetPreparedTextHandles(uint8_t surfIdxU8) noexcept {
+  if (surfIdxU8 >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[surfIdxU8];
+  for (uint16_t ps : sd.preparedTextSlots) {
+    if (ps < aux_.size() && arena_.surfaceIdxOf(ps) == surfIdxU8) {
+      aux_[ps].lastPreparedHandle = -1;
+    }
+  }
+  sd.preparedTextSlots.clear();
+}
+
+bool DirectEngineCore::hasDirtyModalOnSurface(const SurfaceSlot *surf, bool configDirty) const noexcept {
+  if (activeModalCount_ == 0u || !surf) return false;
+  uint32_t hops = 0;
+  for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+       s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+    const uint16_t slot = static_cast<uint16_t>(s);
+    if (arena_.kindOf(slot) == kModal && modalRootYg_[slot] != nullptr) {
+      if (configDirty || aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool DirectEngineCore::isSlotOrAncestorDisplayNone(uint16_t slot) const noexcept {
+  uint32_t cur = slot;
+  uint32_t hops = 0;
+  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+    const uint16_t s = static_cast<uint16_t>(cur);
+    if (isDisplayNone(s)) return true;
+    if (arena_.kindOf(s) == kModal) break;  // Modals render in their own native window, independent of ancestor display:none.
+    cur = arena_.parentOf(s);
+    ++hops;
+  }
+  return false;
+}
+
 CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch) {
   const auto tCommitStart = std::chrono::steady_clock::now();
   const int32_t idx = arena_.findSurfaceIndex(surfaceId);
@@ -208,10 +257,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   uint32_t dirtySlots = 0u;
 
   const uint8_t surfIdxU8 = static_cast<uint8_t>(idx);
-  for (uint16_t ps : sd.preparedTextSlots) {
-    if (arena_.surfaceIdxOf(ps) == surfIdxU8) aux_[ps].lastPreparedHandle = -1;
-  }
-  sd.preparedTextSlots.clear();
+  resetPreparedTextHandles(surfIdxU8);
 
   // Partition pending deletes strictly by `surfaceId` in-place (preserves vector capacity, zero allocations).
   auto &surfaceDeletes = scratchSurfaceDeletes_;
@@ -233,16 +279,18 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   const bool rootReady = surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr &&
                          aux_[surf->rootSlot].committedLayout.valid;
 
+  const bool dirtyModal = hasDirtyModalOnSurface(surf, configDirty);
+
   // O(dirty) paint-only and fixed-box text fast path: touches only mutated slots without running Yoga.
   if (!configDirty && !sd.structuralDirty && !sd.layoutDirty && surfaceDeletes.empty() &&
-      rootReady && activeModalCount_ == 0u) {
+      rootReady && !dirtyModal) {
     const auto tYogaEnd = std::chrono::steady_clock::now();
     uint32_t visited = 0u;
     for (uint16_t slot : sd.dirtySlots) {
-      if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
+      if (arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
       auto &a = aux_[slot];
       a.inDirtyList = false;
-      if (!a.createdOnWire) continue;
+      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
       ++visited;
       const int32_t tag = arena_.tagOf(slot);
       const Kind kind = arena_.kindOf(slot);
@@ -274,6 +322,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
       if (mutated) ++dirtySlots;
     }
+    resetPreparedTextHandles(surfIdxU8);
     sd.clearForCommit();
     outBatch.putInt(kOpEnd);
 
@@ -322,7 +371,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     // boundary with pixel-aligned origin and no structural/config/modal changes, run Yoga only on
     // those boundary subtrees instead of `rootYg` (avoids full-tree `roundLayoutResultsToPixelGrid`).
     if (!configDirty && !sd.structuralDirty && !sd.fullLayoutDirty && surfaceDeletes.empty() &&
-        rootReady && activeModalCount_ == 0u && !sd.layoutDirtySlots.empty()) {
+        rootReady && !dirtyModal && !sd.layoutDirtySlots.empty()) {
       const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
       bool allBounded = true;
       for (uint16_t ls : sd.layoutDirtySlots) {
@@ -462,6 +511,8 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       const DfsFrame f = stack.back();
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      // Clear any saved nested-boundary origin on descendants whose parent boundary just ran Yoga.
+      aux_[f.slot].boundaryOriginValid = false;
       ordered.push_back(f.slot);
       const size_t mark = scratchKids_.size();
       for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
@@ -531,11 +582,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
     uint32_t extraVisited = 0u;
     for (uint16_t slot : sd.dirtySlots) {
-      if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
+      if (arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
       auto &a = aux_[slot];
       if (!a.inDirtyList) continue;
       a.inDirtyList = false;
-      if (!a.createdOnWire) continue;
+      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
       ++extraVisited;
       const int32_t tag = arena_.tagOf(slot);
       const Kind kind = arena_.kindOf(slot);
@@ -567,6 +618,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
       if (slotMutated) ++dirtySlots;
     }
+    resetPreparedTextHandles(surfIdxU8);
     sd.clearForCommit();
     outBatch.putInt(kOpEnd);
 
@@ -614,13 +666,15 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       const DfsFrame f = stack.back();
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-      if (f.underDisplayNone && !aux_[f.slot].createdOnWire && dstMutant_ != 32) {
+      const bool isModalNode = (arena_.kindOf(f.slot) == kModal);
+      if (f.underDisplayNone && !isModalNode && !aux_[f.slot].createdOnWire && dstMutant_ != 32) {
         ++lazyCulled;
       } else {
         ordered.push_back(f.slot);
       }
-      const bool childUnderHidden =
-          f.underDisplayNone || (arena_.kindOf(f.slot) != kModal && isDisplayNone(f.slot));
+      const bool childUnderHidden = isModalNode
+          ? false
+          : (f.underDisplayNone || isDisplayNone(f.slot));
       // Push children in reverse using reusable `scratchKids_` so pop visits in exact sibling order.
       const size_t mark = scratchKids_.size();
       for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
@@ -834,6 +888,19 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     }
   }
 
+  // Detach a replaced or cleared surface root before emitting new root OP_INSERT.
+  if (sd.committedRootSlot != kNoSlot && sd.committedRootSlot != surf->rootSlot) {
+    const uint16_t oldRoot = static_cast<uint16_t>(sd.committedRootSlot);
+    if (oldRoot < aux_.size() && aux_[oldRoot].insertedOnWire) {
+      outBatch.putInt(kOpRemove);
+      outBatch.putInt(surfaceId);
+      outBatch.putInt(arena_.tagOf(oldRoot));
+      outBatch.putInt(0);
+      aux_[oldRoot].insertedOnWire = false;
+    }
+    sd.committedRootSlot = kNoSlot;
+  }
+
   // Emit root OP_INSERT and unattached child OP_INSERTs.
   if (surf->rootSlot != kNoSlot) {
     const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
@@ -866,6 +933,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       aux_[rootSlot].propsDirty = false;
       aux_[rootSlot].stateDirty = false;
     }
+    sd.committedRootSlot = rootSlot;
   }
 
   for (uint16_t slot : ordered) {
@@ -982,6 +1050,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   for (uint16_t ds : sd.dirtySlots) {
     if (arena_.surfaceIdxOf(ds) == surfIdxU8) aux_[ds].inDirtyList = false;
   }
+  resetPreparedTextHandles(surfIdxU8);
   sd.clearForCommit();
 
   // Emit OP_DELETE strictly after all OP_REMOVEs.
@@ -1406,6 +1475,10 @@ bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const no
   if (!arena_.resolveTag(tag, slot)) return false;
   YGNodeRef yg = ygNodes_[slot];
   if (!yg) return false;
+  if (isSlotOrAncestorDisplayNone(slot)) {
+    outRect = LayoutRect{0.f, 0.f, 0.f, 0.f};
+    return true;
+  }
   outRect.x = layoutLeftDp(slot);
   outRect.y = layoutTopDp(slot);
   outRect.width = sanitizeFloat(YGNodeLayoutGetWidth(yg));
@@ -1418,6 +1491,10 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   if (!arena_.resolveTag(tag, slot)) return false;
   YGNodeRef selfYg = ygNodes_[slot];
   if (!selfYg) return false;
+  if (isSlotOrAncestorDisplayNone(slot)) {
+    outRect = LayoutRect{0.f, 0.f, 0.f, 0.f};
+    return true;
+  }
 
   float x = layoutLeftDp(slot);
   float y = layoutTopDp(slot);

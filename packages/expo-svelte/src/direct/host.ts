@@ -369,12 +369,12 @@ export class DirectHost {
   /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
   syncAtomPool(): void {
     if (this.ctx.transport.loadStyleAtomPool) {
+      this.atomPoolDirty = false;
       const st = this.ctx.transport.loadStyleAtomPool(this.atomPool.toUploadPayload());
       if (st !== CoreStatus.Ok) {
         throw new Error(`DirectHost.syncAtomPool failed with CoreStatus=${st}`);
       }
       this.atomPoolUploaded = true;
-      this.atomPoolDirty = false;
     }
   }
 
@@ -1253,14 +1253,7 @@ export class DirectHost {
     const surfaceId = surf.surfaceId;
     for (const rec of Array.from(surf.nodes)) {
       if (rec.surfaceId !== surfaceId) continue;
-      this.nodeMap.delete(rec.node);
-      this.clearSlotRecord(rec.tag);
-      for (const run of rec.implicitRunTags) {
-        this.clearSlotRecord(run.tag);
-      }
-      if (rec.scrollContent) {
-        this.clearSlotRecord(rec.scrollContent.tag);
-      }
+      this.releaseSlotRecord(rec, false);
     }
     surf.nodes.clear();
     try {
@@ -1377,13 +1370,28 @@ export class DirectHost {
       rec.subtreeDirty = false;
       const childInh = rec.lastDerivedInherited ?? inherited;
       const passGrid = rec.gridCtx ?? undefined;
+      let childReplaced = false;
       for (let i = 0; i < rec.prevChildRecords.length; i++) {
         const ch = rec.prevChildRecords[i]!;
         if (ch.propsDirty || ch.childrenDirty || ch.textDirty || ch.subtreeDirty || !ch.committedOnCore) {
-          this.reconcileElement(surf, ch.node, childInh, baseInherited, newlyCreated, newlyCommittedSpans, pendingRemoval, passGrid);
+          const nextCh = this.reconcileElement(
+            surf,
+            ch.node,
+            childInh,
+            baseInherited,
+            newlyCreated,
+            newlyCommittedSpans,
+            pendingRemoval,
+            passGrid,
+          );
+          if (nextCh !== ch) {
+            childReplaced = true;
+          }
         }
       }
-      return rec;
+      if (!childReplaced) return rec;
+      // A child changed Kind (deleted old tag, created new tag); fall through so SetChildren emits the new tag.
+      rec.childrenDirty = true;
     }
 
     const inheritedChanged = !sameTextInherited(rec.lastBaseInherited, inherited);
@@ -1433,7 +1441,8 @@ export class DirectHost {
       if (cachedId !== undefined) {
         atomId = cachedId;
       } else if (this.seenStyleRefs.has(staticObj)) {
-        if (this.atomPool.size < MAX_ATOMS_IN_POOL) {
+        // Stay comfortably below C++ StyleAtomPool's 1,048,576-int op limit so syncAtomPool never overflows.
+        if (this.atomPool.size < MAX_ATOMS_IN_POOL && this.atomPool.opCount < 900_000) {
           const keyCount = Object.keys(staticObj).length;
           if (keyCount >= 2 && keyCount <= 32) {
             const baked = this.atomPool.bake(staticObj);
@@ -1609,8 +1618,9 @@ export class DirectHost {
         : inherited;
     rec.lastDerivedInherited = nextInherited;
     const isRasterIcon = rec.kind === Kind.Image && node.getProp("nativeRasterIcon") === true;
+    const isHtmlForeign = rec.kind === Kind.Foreign && ownProps.nativeHtml === true;
     rec.usesDefaultInk =
-      !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon);
+      !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon || isHtmlForeign);
 
     // Emit style & view-kind props when dirty or newly created.
     const propsWereDirty = rec.propsDirty;
@@ -1619,7 +1629,7 @@ export class DirectHost {
       propsWereDirty ||
       !rec.committedOnCore ||
       currentColorChanged ||
-      (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon))
+      (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon || isHtmlForeign))
     ) {
       const skipSingleLineEcho =
         rec.kind === Kind.Input &&

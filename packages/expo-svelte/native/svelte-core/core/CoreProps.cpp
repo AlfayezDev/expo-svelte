@@ -1058,6 +1058,7 @@ CoreStatus DirectEngineCore::execCommands(
   }
   const auto tDecodeStart = std::chrono::steady_clock::now();
   uint32_t cursor = 0;
+  bool batchEmitted = false;
   while (cursor < cmdCount) {
     int32_t op = 0;
     if (!readInt(cmds, cursor, cmdCount, op)) return CoreStatus::TruncatedCommand;
@@ -1078,8 +1079,10 @@ CoreStatus DirectEngineCore::execCommands(
       case kCmdDestroySurface: {
         int32_t sid = 0;
         if (!readInt(cmds, cursor, cmdCount, sid)) return CoreStatus::TruncatedCommand;
+        if (outBatch && batchEmitted) return CoreStatus::InvalidStateTransition;
         const CoreStatus st = destroySurface(sid, outBatch);
         if (st != CoreStatus::Ok) return st;
+        if (outBatch) batchEmitted = true;
         break;
       }
       case kCmdCreateNode: {
@@ -1378,10 +1381,12 @@ CoreStatus DirectEngineCore::execCommands(
                 std::chrono::steady_clock::now() - tDecodeStart)
                 .count());
         if (outBatch) {
+          if (batchEmitted) return CoreStatus::InvalidStateTransition;
           const uint64_t txSeq = (static_cast<uint64_t>(static_cast<uint32_t>(txHi)) << 32) |
                                  static_cast<uint32_t>(txLo);
           const CoreStatus st = commit(sid, txSeq, *outBatch);
           if (st != CoreStatus::Ok) return st;
+          batchEmitted = true;
         }
         break;
       }
@@ -1641,6 +1646,9 @@ void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
   YGNodeRef yg = ygNodes_[slot];
   float wDp = std::numeric_limits<float>::quiet_NaN();
   MeasureMode wMode = MeasureMode::Undefined;
+  float hDp = std::numeric_limits<float>::quiet_NaN();
+  MeasureMode hMode = MeasureMode::Undefined;
+  const auto &spec = textPool_.at(aux_[slot].textSlab).spec;
   if (yg) {
     const float boxW = YGNodeLayoutGetWidth(yg);
     if (std::isfinite(boxW) && boxW > 0.f) {
@@ -1649,18 +1657,28 @@ void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
       wDp = std::max(0.f, boxW - insetH);
       wMode = MeasureMode::AtMost;
     }
+    if (spec.adjustsFontSizeToFit) {
+      const float boxH = YGNodeLayoutGetHeight(yg);
+      if (std::isfinite(boxH) && boxH > 0.f) {
+        const float insetV = YGNodeLayoutGetPadding(yg, YGEdgeTop) + YGNodeLayoutGetBorder(yg, YGEdgeTop) +
+            YGNodeLayoutGetPadding(yg, YGEdgeBottom) + YGNodeLayoutGetBorder(yg, YGEdgeBottom);
+        hDp = std::max(0.f, boxH - insetV);
+        hMode = MeasureMode::AtMost;
+      }
+    }
   }
   const bool nodeRtl = resolveNodeRtl(slot, activeRtl_);
   const MeasureResult mr = measurer_->measureText(
-      textPool_.at(aux_[slot].textSlab).spec,
+      spec,
       wDp,
       wMode,
-      std::numeric_limits<float>::quiet_NaN(),
-      MeasureMode::Undefined,
+      hDp,
+      hMode,
       activeDensity_,
       activeFontScale_,
       nodeRtl);
   aux_[slot].lastPreparedHandle = mr.preparedObjectIndex;
+  if (mr.preparedObjectIndex >= 0) recordPreparedTextSlot(slot);
 }
 
 void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const {

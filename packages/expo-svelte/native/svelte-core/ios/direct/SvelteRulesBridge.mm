@@ -348,9 +348,10 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 
 - (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block {
   const int32_t n = _graph.collectRestoredTags();
-  if (block == nil) return;
-  for (int32_t i = 0; i < n; ++i) {
-    block(_graph.restoredTags[i]);
+  if (block == nil || n <= 0) return;
+  std::vector<int32_t> snapshot(_graph.restoredTags, _graph.restoredTags + n);
+  for (int32_t tag : snapshot) {
+    block(tag);
   }
 }
 
@@ -371,10 +372,15 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 
 - (void)drainDirtyTextWritesUsingBlock:(void (^)(int32_t tag, const char *utf8, int32_t length))block {
   expo::sveltecore::motion::DirtyTextWrite buf[64]{};
-  const int32_t n = _graph.collectDirtyTextWrites(buf, 64);
-  if (block == nil) return;
-  for (int32_t i = 0; i < n; ++i) {
-    block(buf[i].targetTag, buf[i].utf8, static_cast<int32_t>(buf[i].len));
+  for (int32_t iter = 0; iter < 8; ++iter) {
+    const int32_t n = _graph.collectDirtyTextWrites(buf, 64);
+    if (n <= 0) break;
+    if (block != nil) {
+      for (int32_t i = 0; i < n; ++i) {
+        block(buf[i].targetTag, buf[i].utf8, static_cast<int32_t>(buf[i].len));
+      }
+    }
+    if (n < 64) break;
   }
 }
 

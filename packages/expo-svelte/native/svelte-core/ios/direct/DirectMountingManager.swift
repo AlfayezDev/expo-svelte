@@ -355,12 +355,10 @@ public final class DirectMountingManager {
         i += 2
         let vis = DirectVisibility(rawValue: visRaw) ?? .visible
         if let v = view(forTag: tag) {
-          v.directState.visibility = vis
-          if let pluginHost = v as? DirectPluginHostView {
-            pluginHost.notifyVisibility(vis)
-          }
+          propagateSubtreeVisibility(rootView: v, visibility: vis, visRaw: visRaw)
+        } else {
+          motionHost.setTagVisibility(tag: tag, visibility: visRaw)
         }
-        motionHost.setTagVisibility(tag: tag, visibility: visRaw)
 
       case .end:
         flushEndOfCommit(surfaceId: surfaceId)
@@ -442,12 +440,31 @@ public final class DirectMountingManager {
     }
   }
 
+  private func propagateSubtreeVisibility(rootView: DirectNodeView, visibility: DirectVisibility, visRaw: Int32) {
+    var stack: [UIView] = [rootView]
+    while let cur = stack.popLast() {
+      if let node = cur as? DirectNodeView {
+        node.directState.visibility = visibility
+        let tag = node.directState.tag
+        if tag > 0 && (cur === rootView || motionHost.hasTargetBindings(tag: tag)) {
+          motionHost.setTagVisibility(tag: tag, visibility: visRaw)
+        }
+        if let pluginHost = node as? DirectPluginHostView {
+          pluginHost.notifyVisibility(visibility)
+        }
+      }
+      for sub in cur.subviews {
+        stack.append(sub)
+      }
+    }
+  }
+
   /// Applies `OP_UPDATE_STATE` strictly to text/input state records without clobbering Layer-0 props or input config.
   private func applyStateOnly(to view: DirectNodeView, kind: DirectKind, props: DirectPropSet) {
     switch kind {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
-        tv.applyText(from: props)
+        tv.applyText(from: props, hasContent: true)
       }
     case .input:
       if let iv = view as? DirectInputView {
@@ -501,7 +518,10 @@ public final class DirectMountingManager {
     switch kind {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
-        tv.applyText(from: props)
+        // `OP_UPDATE_PROPS` sends paragraph config without fragments (`prepared == nil && fragments.isEmpty`);
+        // preserve existing attributed content unless this op carries actual text content.
+        let hasContent = props.prepared != nil || !props.fragments.isEmpty
+        tv.applyText(from: props, hasContent: hasContent)
       }
     case .scroll:
       if props.scrollTouched, let sv = view as? DirectScrollView {
@@ -707,6 +727,10 @@ public final class DirectMountingManager {
     v.directState.exiting = true
     // Hide exiting view immediately from VoiceOver.
     v.accessibilityElementsHidden = true
+    if let sv = v as? DirectScrollView { dirtyScrolls.removeAll { $0 === sv } }
+    if let lv = v as? DirectListView { dirtyLists.removeAll { $0 === lv } }
+    if let sk = v as? DirectStackView { dirtyStacks.removeAll { $0 === sk } }
+    if let tb = v as? DirectTabsView { dirtyTabs.removeAll { $0 === tb } }
 
     // Pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes.
     if let modal = v as? DirectModalView, modal.needsExitPinning {

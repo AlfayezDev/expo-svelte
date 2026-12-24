@@ -493,7 +493,9 @@ struct CanvasState {
 
   void resetForReuse() noexcept {
     ops.clear();
+    if (ops.capacity() > 512u) ops.shrink_to_fit();
     floats.clear();
+    if (floats.capacity() > 1024u) floats.shrink_to_fit();
   }
 };
 
@@ -831,6 +833,7 @@ class DirectEngineCore {
     bool structuralDirty = true;
     bool layoutDirty = true;
     bool fullLayoutDirty = true;
+    uint32_t committedRootSlot = kNoSlot;
     std::vector<uint16_t> dirtySlots;
     std::vector<uint16_t> layoutDirtySlots;
     std::vector<uint16_t> preparedTextSlots;
@@ -848,6 +851,7 @@ class DirectEngineCore {
 
     void resetAll() noexcept {
       clearForCommit();
+      committedRootSlot = kNoSlot;
       structuralDirty = true;
       layoutDirty = true;
       fullLayoutDirty = true;
@@ -930,6 +934,9 @@ class DirectEngineCore {
   void markSurfaceStructuralDirty(uint8_t surfIdx) noexcept;
   void markSlotLayoutDirty(uint16_t slot);
   void recordPreparedTextSlot(uint16_t slot);
+  void resetPreparedTextHandles(uint8_t surfIdxU8) noexcept;
+  bool hasDirtyModalOnSurface(const SurfaceSlot *surf, bool configDirty) const noexcept;
+  bool isSlotOrAncestorDisplayNone(uint16_t slot) const noexcept;
   bool isFixedBoxText(uint16_t slot) const noexcept;
   bool isDisplayNone(uint16_t slot) const noexcept;
   bool isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;

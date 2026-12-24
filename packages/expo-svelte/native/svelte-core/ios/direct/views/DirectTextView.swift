@@ -39,7 +39,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     fatalError("DirectTextView does not support NSCoder")
   }
 
-  public func applyText(from props: DirectPropSet) {
+  public func applyText(from props: DirectPropSet, hasContent: Bool = true) {
     maxLines = props.maxLines
     ellipsize = props.ellipsize
     textAlignVertical = props.vAlign
@@ -47,6 +47,11 @@ public final class DirectTextView: UIView, DirectNodeView {
     reframedSource = nil
     reframedWidth = -1
     motionColoredAttr = nil
+
+    if !hasContent {
+      setNeedsDisplay()
+      return
+    }
     motionFormattedAttr = nil
 
     if let prep = props.prepared {
@@ -279,7 +284,9 @@ public final class DirectTextView: UIView, DirectNodeView {
       effectiveEllipsize = ellipsize
       let rawLines = CTFrameGetLines(ctFrame) as NSArray
       isTruncated = (effectiveMaxLines > 0 && rawLines.count > effectiveMaxLines)
-      measuredTextH = contentBoxH
+      let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+        fs, CFRangeMake(0, 0), nil, CGSize(width: contentW, height: 100_000), nil)
+      measuredTextH = min(contentBoxH, ceil(suggested.height))
     } else if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
       attr = motionColoredAttr ?? prep.attributedString
       ctFrame = resolved.frame

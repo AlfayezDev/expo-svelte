@@ -145,12 +145,22 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
     return if (h != 0L && id > 0) MotionGraphCoreJni.readValue(h, id) else 0f
   }
 
+  fun hasTargetBindings(tag: Int): Boolean {
+    val h = handle
+    return h != 0L && tag > 0 && MotionGraphCoreJni.hasTargetBindings(h, tag)
+  }
+
   /** Updates a tag's 2-bit visibility/occlusion state (`0=Visible, 1=Offscreen, 2=Occluded, 3=Background`). */
   fun setTagVisibility(tag: Int, visibility: Int) {
     val h = handle
     if (h == 0L || tag <= 0) return
     val hasRunnable = MotionGraphCoreJni.setTagVisibility(h, tag, visibility)
-    if (hasRunnable) ensureRunning()
+    if (hasRunnable) {
+      ensureRunning()
+    } else if (running) {
+      running = false
+      Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
   }
 
   /** Called synchronously on UI thread by `KeyboardDrive` on every IME frame. */
@@ -339,8 +349,9 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
         spanStart = spanEnd
       }
     }
-    val textCount = MotionGraphCoreJni.drainDirtyTextWrites(h, dirtyTextTags, dirtyTextLens, dirtyTextBytes)
-    if (textCount > 0) {
+    for (iter in 0 until 8) {
+      val textCount = MotionGraphCoreJni.drainDirtyTextWrites(h, dirtyTextTags, dirtyTextLens, dirtyTextBytes)
+      if (textCount <= 0) break
       var off = 0
       for (i in 0 until textCount) {
         val tag = dirtyTextTags[i]
@@ -352,6 +363,7 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
           off += len
         }
       }
+      if (textCount < 64) break
     }
   }
 
@@ -435,6 +447,7 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
 
   private fun restoreViewOverrides(tag: Int) {
     val view = viewFor(tag) ?: return
+    (view as? expo.modules.svelteengine.views.EngineText)?.clearDirectFormattedText()
     (view as? expo.modules.svelteengine.views.EngineCanvas)?.resetMotionOverrides()
     val node = (view as? EngineNode)?.node ?: return
     val rs = node.reanimated ?: return

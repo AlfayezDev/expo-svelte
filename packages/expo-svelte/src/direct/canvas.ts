@@ -16,6 +16,9 @@ export const CANVAS_OP_STROKE = 8;
 export const CANVAS_OP_RECT = 9;
 export const CANVAS_OP_CIRCLE = 10;
 export const CANVAS_OP_SCRUB_SERIES = 11;
+/** Wire caps shared with `prop-encoder.ts` and native canvas decoders; commands never split across the cap. */
+export const CANVAS_MAX_OPS = 4096;
+export const CANVAS_MAX_FLOATS = 8192;
 
 export interface CanvasDrawCommandList {
   readonly ops: readonly number[];
@@ -57,24 +60,32 @@ export class CanvasCommandBuilder {
   private readonly ops: number[] = [];
   private readonly floats: number[] = [];
 
+  private canFit(opWords: number, floatWords: number): boolean {
+    return this.ops.length + opWords <= CANVAS_MAX_OPS && this.floats.length + floatWords <= CANVAS_MAX_FLOATS;
+  }
+
   beginPath(): this {
+    if (!this.canFit(1, 0)) return this;
     this.ops.push(CANVAS_OP_BEGIN_PATH);
     return this;
   }
 
   moveTo(x: number, y: number): this {
+    if (!this.canFit(1, 2)) return this;
     this.ops.push(CANVAS_OP_MOVE_TO);
     this.floats.push(finiteOrZero(x), finiteOrZero(y));
     return this;
   }
 
   lineTo(x: number, y: number): this {
+    if (!this.canFit(1, 2)) return this;
     this.ops.push(CANVAS_OP_LINE_TO);
     this.floats.push(finiteOrZero(x), finiteOrZero(y));
     return this;
   }
 
   cubicTo(cx1: number, cy1: number, cx2: number, cy2: number, x: number, y: number): this {
+    if (!this.canFit(1, 6)) return this;
     this.ops.push(CANVAS_OP_CUBIC_TO);
     this.floats.push(
       finiteOrZero(cx1),
@@ -88,11 +99,13 @@ export class CanvasCommandBuilder {
   }
 
   closePath(): this {
+    if (!this.canFit(1, 0)) return this;
     this.ops.push(CANVAS_OP_CLOSE_PATH);
     return this;
   }
 
   fill(color: string | number): this {
+    if (!this.canFit(2, 0)) return this;
     this.ops.push(CANVAS_OP_FILL_SOLID, resolveArgb(color, 0xff000000));
     return this;
   }
@@ -105,6 +118,7 @@ export class CanvasCommandBuilder {
     x1: number,
     y1: number,
   ): this {
+    if (!this.canFit(3, 4)) return this;
     this.ops.push(
       CANVAS_OP_FILL_LINEAR_GRADIENT,
       resolveArgb(startColor, 0xff000000),
@@ -115,6 +129,7 @@ export class CanvasCommandBuilder {
   }
 
   stroke(color: string | number, width = 2, roundCapJoin = true): this {
+    if (!this.canFit(3, 1)) return this;
     this.ops.push(CANVAS_OP_STROKE, resolveArgb(color, 0xff000000), roundCapJoin ? 1 : 0);
     this.floats.push(Math.max(0.5, finiteOrZero(width)));
     return this;
@@ -129,6 +144,7 @@ export class CanvasCommandBuilder {
     rx = 0,
     stroke = false,
   ): this {
+    if (!this.canFit(3, 5)) return this;
     this.ops.push(CANVAS_OP_RECT, resolveArgb(color, 0xff000000), stroke ? 1 : 0);
     this.floats.push(finiteOrZero(x), finiteOrZero(y), finiteOrZero(w), finiteOrZero(h), Math.max(0, finiteOrZero(rx)));
     return this;
@@ -142,6 +158,7 @@ export class CanvasCommandBuilder {
     stroke = false,
     strokeWidth = 1.5,
   ): this {
+    if (!this.canFit(3, 4)) return this;
     this.ops.push(CANVAS_OP_CIRCLE, resolveArgb(color, 0xff000000), stroke ? 1 : 0);
     this.floats.push(finiteOrZero(cx), finiteOrZero(cy), Math.max(0, finiteOrZero(r)), Math.max(0.5, finiteOrZero(strokeWidth)));
     return this;
@@ -153,15 +170,28 @@ export class CanvasCommandBuilder {
    */
   scrubSeries(points: readonly (readonly [number, number])[], options: CanvasScrubSeriesOptions = {}): this {
     if (points.length === 0) return this;
+    const availFloats = CANVAS_MAX_FLOATS - this.floats.length - 2;
+    const maxPoints = availFloats >= 2 ? availFloats >> 1 : 0;
+    if (maxPoints <= 0 || this.ops.length + 4 > CANVAS_MAX_OPS) return this;
+    const count = Math.min(points.length, maxPoints);
     const lineArgb = resolveArgb(options.lineColor ?? "#94a3b888", 0x8894a3b8);
     const dotArgb = resolveArgb(options.dotColor ?? "#10b981", 0xff10b981);
     const dotR = Math.max(2, finiteOrZero(options.dotRadius ?? 5));
     const sw = Math.max(1, finiteOrZero(options.strokeWidth ?? 1.25));
-    this.ops.push(CANVAS_OP_SCRUB_SERIES, points.length, lineArgb, dotArgb);
+    this.ops.push(CANVAS_OP_SCRUB_SERIES, count, lineArgb, dotArgb);
     this.floats.push(dotR, sw);
-    for (let i = 0; i < points.length; i++) {
-      const pt = points[i]!;
-      this.floats.push(finiteOrZero(pt[0]), finiteOrZero(pt[1]));
+    if (count === points.length) {
+      for (let i = 0; i < count; i++) {
+        const pt = points[i]!;
+        this.floats.push(finiteOrZero(pt[0]), finiteOrZero(pt[1]));
+      }
+    } else {
+      const denom = Math.max(1, count - 1);
+      const last = points.length - 1;
+      for (let i = 0; i < count; i++) {
+        const pt = points[Math.round((i * last) / denom)]!;
+        this.floats.push(finiteOrZero(pt[0]), finiteOrZero(pt[1]));
+      }
     }
     return this;
   }

@@ -271,7 +271,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
       val tag = (v as? EngineNode)?.node?.tag ?: 0
       if (tag > 0) {
-        motion.setTagVisibility(tag, visibility)
+        if (v === rootView || motion.hasTargetBindings(tag)) {
+          motion.setTagVisibility(tag, visibility)
+        }
         if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, visibility)
         if (v is EngineDirectPluginHost) v.notifyVisibility(visibility)
       }
@@ -528,10 +530,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             if (view is ForeignSlotView) foreign?.dropped(tag, view)
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
-              // A direct child of the persistent EngineRoot never plays an exit transition
-              // (exiting screens live inside EngineStack), so detach it immediately on OP_DELETE
-              // to prevent a zombie root from blocking touches after Activity relaunch.
-              if (view.parent === root) root.removeView(view)
+              // Detach non-exiting views immediately on OP_DELETE so a deleted view without a preceding
+              // OP_REMOVE does not remain attached and pin `heldDirectViews` indefinitely.
+              // Exiting screens inside an EngineStack stay attached until their pop transition finishes.
+              val parent = view.parent as? ViewGroup
+              if (parent != null && !(view is EngineScreen && parent is EngineStack)) {
+                parent.removeView(view)
+              }
               root.forgetPress(view)
               motion.viewDeleted(tag)
               gestureHost.viewDeleted(tag)
@@ -644,10 +649,12 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           OP_SET_VISIBILITY -> {
             val tag = ops[i++]
             val vis = ops[i++]
-            motion.setTagVisibility(tag, vis)
             val v = getView(tag)
-            if (v is ForeignSlotView) foreign?.onVisibilityChanged(tag, vis)
-            if (v is EngineDirectPluginHost) v.notifyVisibility(vis)
+            if (v != null) {
+              propagateSubtreeVisibility(v, vis)
+            } else {
+              motion.setTagVisibility(tag, vis)
+            }
           }
           OP_END -> break@loop
           else -> {

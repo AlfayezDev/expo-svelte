@@ -51,6 +51,7 @@ export declare class DirectStyleAtomPool {
     private atoms;
     private frozenStyles;
     get size(): number;
+    get opCount(): number;
     /** Bakes one static merged style object into an immutable Tier-1 atom ID. */
     bake(mergedStyle: StyleObject): BakedAtom;
     /** Lazy cold-path readback for `getComputedStyle()`, `List`, `LinearGradient`, `ExpoBlurView`, etc. */

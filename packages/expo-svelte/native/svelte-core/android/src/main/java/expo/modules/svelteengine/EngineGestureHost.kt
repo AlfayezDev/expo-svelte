@@ -108,8 +108,23 @@ class EngineGestureHost(
 
   fun viewDeleted(tag: Int) {
     val h = handle
-    if (h == 0L || specCount == 0) return
-    specCount = GestureArenaCoreJni.detachTag(h, tag)
+    if (h != 0L && specCount > 0) {
+      specCount = GestureArenaCoreJni.detachTag(h, tag)
+    }
+    var activeDeleted = false
+    for (i in 0 until candCount) {
+      val v = candViews[i]
+      if ((v as? EngineNode)?.node?.tag == tag) {
+        candFailed[i] = true
+        candViews[i] = null
+        if (i == pendingLongPressCand) cancelLongPress()
+        if (i == activeCandIndex) activeDeleted = true
+      }
+    }
+    if (activeDeleted) {
+      resetSession()
+    }
+    lastTapGestureId = 0
   }
 
   fun clear() {

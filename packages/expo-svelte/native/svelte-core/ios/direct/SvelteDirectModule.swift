@@ -39,6 +39,7 @@ public final class SvelteDirectModule: Module {
       guard let self else { return }
       self.installed = false
       SvelteDirectBridge.invalidate()
+      DirectMountingManager.shared.onFirstCommit = nil
       DirectMountingManager.shared.invalidate()
       let teardownObserver = { [weak self] in
         guard let self else { return }
@@ -55,10 +56,10 @@ public final class SvelteDirectModule: Module {
       }
     }
 
-    Function("install") { [weak self] (_ reanimatedReady: Bool?) throws -> Bool in
+    Function("install") { [weak self] (_ reanimatedReady: Bool?) -> Bool in
       guard let self else { return false }
       if self.installed { return true }
-      guard let runtime = try self.appContext?.runtime else {
+      guard let runtime = try? self.appContext?.runtime else {
         return false
       }
       let forwardRulesBatch: (Bool, UnsafePointer<Int32>?, UInt, UnsafePointer<Float>?, UInt) -> Void = { isMotion, intsPtr, intCount, floatsPtr, floatCount in

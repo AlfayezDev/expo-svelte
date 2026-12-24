@@ -125,6 +125,7 @@ class DirectEngineJsiHostObject final
                 prepared = self->sink_.afterExecLocked(st, self->scratchOutBatch_);
               }
 
+              if (!self->sink_.isEpochValid()) return makeErr(CoreStatus::SurfaceNotFound);
               self->sink_.deliverBatch(st, self->scratchOutBatch_, std::move(prepared));
 
               // Drain immediately reclaimed slots (e.g. deleted culled `display: none` nodes never sent to native)

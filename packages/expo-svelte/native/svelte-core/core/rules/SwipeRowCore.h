@@ -200,12 +200,16 @@ inline ReleaseOutcome resolveRelease(
 
   if (offset > 0.f && leftWidth > 0.5f) {
     if (velocityPerSec > fastFlick && offset >= leftWidth * 0.75f) return {0.f, 0, 1};
-    if (offset >= leftWidth * kOpenThresholdShare || velocityPerSec > latchFlick) return {leftWidth, 1, 0};
+    if (offset >= leftWidth * kOpenThresholdShare || (velocityPerSec > latchFlick && offset >= leftWidth * 0.15f)) {
+      return {leftWidth, 1, 0};
+    }
   }
   if (offset < 0.f && rightWidth > 0.5f) {
     const float mag = -offset;
     if (velocityPerSec < -fastFlick && mag >= rightWidth * 0.75f) return {0.f, 0, -1};
-    if (mag >= rightWidth * kOpenThresholdShare || velocityPerSec < -latchFlick) return {-rightWidth, -1, 0};
+    if (mag >= rightWidth * kOpenThresholdShare || (velocityPerSec < -latchFlick && mag >= rightWidth * 0.15f)) {
+      return {-rightWidth, -1, 0};
+    }
   }
   return {0.f, 0, 0};
 }

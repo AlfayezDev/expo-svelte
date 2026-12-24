@@ -555,6 +555,9 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       const CoreStatus r = arena_.reclaimSlot(slot);
       assert(r == CoreStatus::Ok);
       (void)r;
+      if (outBatch && !emitDel && immediateReclaimedSlots_.size() < kMaxSlots) {
+        immediateReclaimedSlots_.push_back(slot);
+      }
     }
   }
   // Drain any already-pending deletes belonging to this surface so slots never strand in PendingReclaim
@@ -576,6 +579,9 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
           const CoreStatus r = arena_.reclaimSlot(pd.slot);
           assert(r == CoreStatus::Ok);
           (void)r;
+          if (outBatch && immediateReclaimedSlots_.size() < kMaxSlots) {
+            immediateReclaimedSlots_.push_back(pd.slot);
+          }
         }
       } else {
         pendingDeleteQueue_[keep++] = pd;
@@ -610,23 +616,23 @@ void DirectEngineCore::resetAll() noexcept {
     aux_[s] = SlotAux{};
     props_[s] = NodeProps{};
   }
-  edgePool_.resetAll();
-  decorPool_.resetAll();
-  a11yPool_.resetAll();
-  textPool_.resetAll();
-  navPool_.resetAll();
-  overridePool_.resetAll();
-  scrollPool_.resetAll();
-  inputPool_.resetAll();
-  switchPool_.resetAll();
-  spinnerPool_.resetAll();
-  imagePool_.resetAll();
-  modalPool_.resetAll();
-  listPool_.resetAll();
-  swipePool_.resetAll();
-  blurPool_.resetAll();
-  pluginPool_.resetAll();
-  canvasPool_.resetAll();
+  edgePool_.shrinkOnReset();
+  decorPool_.shrinkOnReset();
+  a11yPool_.shrinkOnReset();
+  textPool_.shrinkOnReset();
+  navPool_.shrinkOnReset();
+  overridePool_.shrinkOnReset();
+  scrollPool_.shrinkOnReset();
+  inputPool_.shrinkOnReset();
+  switchPool_.shrinkOnReset();
+  spinnerPool_.shrinkOnReset();
+  imagePool_.shrinkOnReset();
+  modalPool_.shrinkOnReset();
+  listPool_.shrinkOnReset();
+  swipePool_.shrinkOnReset();
+  blurPool_.shrinkOnReset();
+  pluginPool_.shrinkOnReset();
+  canvasPool_.shrinkOnReset();
   if (motionCore_ != nullptr) motionCore_->clear();
   if (gestureCore_ != nullptr) gestureCore_->clear();
   resetTelemetry();
@@ -723,7 +729,10 @@ CoreStatus DirectEngineCore::setSurfaceRoot(int32_t surfaceId, int32_t rootTag) 
   if (idx < 0) return CoreStatus::SurfaceNotFound;
   auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
   if (rootTag == 0) {
-    surf->rootSlot = kNoSlot;
+    if (surf->rootSlot != kNoSlot) {
+      surf->rootSlot = kNoSlot;
+      markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
+    }
     return CoreStatus::Ok;
   }
   uint16_t slot = 0;
@@ -939,6 +948,7 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
       isFixedBoxText(slot);
   textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
   arena_.setAuxBit(slot, kAuxTextSpec);
+  aux_[slot].lastPreparedHandle = -1;
   aux_[slot].stateDirty = true;
   if (paraPropsChanged) {
     aux_[slot].propsDirty = true;

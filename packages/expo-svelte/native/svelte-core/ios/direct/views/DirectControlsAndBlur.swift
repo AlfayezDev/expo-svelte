@@ -38,6 +38,7 @@ public final class DirectSwitchView: UISwitch, DirectNodeView {
       layer.cornerRadius = bounds.height * 0.5
     } else {
       tintColor = nil
+      backgroundColor = nil
     }
   }
 
@@ -261,6 +262,14 @@ public final class DirectModalView: UIView, DirectNodeView {
       return
     }
     syncPresentation()
+    // Fail-safe reclaim if UIKit drops a concurrent present/dismiss completion block so heldViews never leaks.
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(750)) { [weak self] in
+      guard let self, self.pendingDelete, self.onFinishExit != nil else { return }
+      self.modalVC?.dismiss(animated: false, completion: nil)
+      self.modalVC = nil
+      self.modalState = .idle
+      self.finishExitIfNeeded()
+    }
   }
 
   public func directWillUnmount() {

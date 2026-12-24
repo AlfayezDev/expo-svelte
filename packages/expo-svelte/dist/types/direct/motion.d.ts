@@ -292,4 +292,4 @@ export interface LazyMotionPressHandle {
  * Demand-allocated press-scale feedback helper: allocates 0 `MotionValue` nodes and 0 native
  * bindings while idle, attaching on `pressIn()` and releasing after `pressOut()` settles.
  */
-export declare function createLazyMotionPress(target: MotionTargetRef, options?: LazyMotionPressOptions): LazyMotionPressHandle;
+export declare function createLazyMotionPress(target: MotionTargetRef | (() => MotionTargetRef), options?: LazyMotionPressOptions): LazyMotionPressHandle;

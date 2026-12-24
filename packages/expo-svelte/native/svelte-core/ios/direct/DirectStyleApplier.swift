@@ -372,7 +372,9 @@ public enum DirectStyleApplier {
       view.clipsToBounds = false
     } else {
       clearShadow(on: view.layer)
-      if !(view is UIScrollView) {
+      if let img = view as? DirectImageView {
+        img.clipsToBounds = wantsClip || img.contentMode == .scaleAspectFill
+      } else if !(view is UIScrollView) {
         view.clipsToBounds = wantsClip
       }
     }

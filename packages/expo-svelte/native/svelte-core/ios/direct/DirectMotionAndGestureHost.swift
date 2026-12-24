@@ -106,10 +106,14 @@ public final class DirectMotionHost: NSObject {
     flushFinishes()
   }
 
+  public func hasTargetBindings(tag: Int32) -> Bool {
+    graph.hasTargetBindings(forTag: tag)
+  }
+
   public func setTagVisibility(tag: Int32, visibility: Int32) {
     if graph.setTagVisibility(tag, visibility: visibility) {
       ensureRunning()
-    } else if graph.activeAnimCount <= 0 {
+    } else {
       stopDisplayLink()
     }
   }
@@ -308,6 +312,9 @@ public final class DirectMotionHost: NSObject {
       } else if let iv = view as? DirectInputView {
         iv.setMotionTextColor(nil)
       }
+    }
+    if let tv = view as? DirectTextView {
+      tv.setMotionFormattedText(nil)
     }
     if let cv = view as? DirectCanvasView {
       cv.resetMotionOverrides()

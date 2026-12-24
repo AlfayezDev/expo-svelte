@@ -21,6 +21,13 @@ import expo.modules.svelteengine.TextTold
 class EngineText(context: Context) : View(context), EngineNode {
   override val node = NodeState()
   var spec: TextSpec? = null
+    set(value) {
+      field = value
+      motionTextOverride = null
+      motionSpec = null
+    }
+  private var motionTextOverride: String? = null
+  private var motionSpec: TextSpec? = null
   var layout: Layout? = null
   /** `textAlignVertical` offset in px, added below the top padding (prepared layouts bring their own). */
   var verticalOffset = 0f
@@ -42,7 +49,7 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   /** Rebuilds the layout for the current spec and frame width. */
   fun rebuild() {
-    val s = spec
+    val s = motionSpec ?: spec
     val width = (node.w - node.padL - node.padR).toInt()
     val height = (node.h - node.padT - node.padB).toInt()
     val built = if (s == null) null else TextLayouts.build(s, width, height)
@@ -59,20 +66,44 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
   fun setDirectFormattedText(text: String) {
-    val s = spec ?: return
-    val frags = s.fragments
-    if (frags == null || frags.isEmpty()) return
-    val first = frags[0]
-    if (first.text == text && frags.size == 1 && s.prepared == null && layout != null) return
-    first.text = text
-    while (frags.size > 1) frags.removeAt(frags.size - 1)
-    s.prepared = null
+    val base = spec ?: return
+    val baseFrags = base.fragments
+    if (baseFrags == null || baseFrags.isEmpty()) return
+    if (motionTextOverride == text && motionSpec != null && layout != null) return
+    val first = baseFrags[0]
+    val cloned = TextSpec().also { m ->
+      m.align = base.align
+      m.maxLines = base.maxLines
+      m.ellipsize = base.ellipsize
+      m.breakStrategy = base.breakStrategy
+      m.includeFontPadding = base.includeFontPadding
+      m.hyphenation = base.hyphenation
+      m.fit = base.fit
+      m.minFontSize = base.minFontSize
+      m.vAlign = base.vAlign
+      m.rtl = base.rtl
+      m.fragments = ArrayList<expo.modules.svelteengine.Fragment>(1).apply {
+        add(first.restyled(first.size, first.color).also { it.text = text })
+      }
+    }
+    motionTextOverride = text
+    motionSpec = cloned
+    rebuild()
+  }
+
+  /** Clears any UI-thread `TextFormatBinding` override and restores the committed [spec]. */
+  fun clearDirectFormattedText() {
+    if (motionSpec == null && motionTextOverride == null) return
+    motionTextOverride = null
+    motionSpec = null
     rebuild()
   }
 
   /** Drops the content so the view can serve another tag ([ViewPool]). */
   fun clearForReuse() {
     spec = null
+    motionTextOverride = null
+    motionSpec = null
     layout = null
     linked = null
     verticalOffset = 0f

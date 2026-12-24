@@ -228,15 +228,22 @@ export function encodeCommonAndKindProps(
   const hasExplicitState =
     ariaDisabled !== undefined || ariaSelected !== undefined || ariaBusy !== undefined ||
     ariaChecked !== undefined || ariaExpanded !== undefined;
+  const parseAriaBool = (v: unknown): boolean | undefined =>
+    v === true || v === "true" ? true : v === false || v === "false" ? false : undefined;
+  const ariaDisabledBool = parseAriaBool(ariaDisabled);
+  const ariaSelectedBool = parseAriaBool(ariaSelected);
+  const ariaBusyBool = parseAriaBool(ariaBusy);
+  const ariaCheckedBool = parseAriaBool(ariaChecked);
+  const ariaExpandedBool = parseAriaBool(ariaExpanded);
   let stateBits = 0;
-  if (ariaDisabled === true) stateBits |= 1;
-  if (ariaSelected === true) stateBits |= 2;
-  if (ariaBusy === true) stateBits |= 4;
-  if (ariaChecked === false) stateBits |= 1 << 3;
-  else if (ariaChecked === true) stateBits |= 2 << 3;
+  if (ariaDisabledBool === true) stateBits |= 1;
+  if (ariaSelectedBool === true) stateBits |= 2;
+  if (ariaBusyBool === true) stateBits |= 4;
+  if (ariaCheckedBool === false) stateBits |= 1 << 3;
+  else if (ariaCheckedBool === true) stateBits |= 2 << 3;
   else if (ariaChecked === "mixed") stateBits |= 3 << 3;
-  if (ariaExpanded === false) stateBits |= 1 << 5;
-  else if (ariaExpanded === true) stateBits |= 2 << 5;
+  if (ariaExpandedBool === false) stateBits |= 1 << 5;
+  else if (ariaExpandedBool === true) stateBits |= 2 << 5;
   if (stateBits !== rec.prevA11yState || (!rec.committedOnCore && hasExplicitState)) {
     rec.prevA11yState = stateBits;
     w.beginSetProp(tag, StylePropId.A11yState);
@@ -248,7 +255,7 @@ export function encodeCommonAndKindProps(
     : typeof attrs.accessibilityLiveRegion === "string"
       ? (LIVE_REGION_CODE[attrs.accessibilityLiveRegion] ?? 0)
       : 0;
-  const importantA11y = attrs["aria-hidden"] === true || attrs.accessibilityElementsHidden === true
+  const importantA11y = parseAriaBool(attrs["aria-hidden"]) === true || attrs.accessibilityElementsHidden === true
     ? 3
     : typeof attrs.importantForAccessibility === "string"
       ? (IMPORTANT_A11Y_CODE[attrs.importantForAccessibility] ?? 0)
@@ -266,10 +273,10 @@ export function encodeCommonAndKindProps(
       hl = ht = hr = hb = attrs.hitSlop;
     } else if (typeof attrs.hitSlop === "object") {
       const hs = attrs.hitSlop as Record<string, unknown>;
-      hl = typeof hs.left === "number" ? hs.left : 0;
-      ht = typeof hs.top === "number" ? hs.top : 0;
-      hr = typeof hs.right === "number" ? hs.right : 0;
-      hb = typeof hs.bottom === "number" ? hs.bottom : 0;
+      hl = typeof hs.left === "number" && Number.isFinite(hs.left) ? hs.left : 0;
+      ht = typeof hs.top === "number" && Number.isFinite(hs.top) ? hs.top : 0;
+      hr = typeof hs.right === "number" && Number.isFinite(hs.right) ? hs.right : 0;
+      hb = typeof hs.bottom === "number" && Number.isFinite(hs.bottom) ? hs.bottom : 0;
     }
   }
   const hasHitSlop = hl !== 0 || ht !== 0 || hr !== 0 || hb !== 0;
@@ -347,15 +354,15 @@ export function encodeCommonAndKindProps(
         const co = attrs.contentOffset as { x?: number; y?: number };
         clearMask |= KBIT_1;
         w.beginSetProp(tag, StylePropId.ScrollContentOffset);
-        w.putFloat(typeof co.x === "number" ? co.x : 0);
-        w.putFloat(typeof co.y === "number" ? co.y : 0);
+        w.putFloat(typeof co.x === "number" && Number.isFinite(co.x) ? co.x : 0);
+        w.putFloat(typeof co.y === "number" && Number.isFinite(co.y) ? co.y : 0);
       } else if ((clearMask & KBIT_1) !== 0) {
         clearMask &= ~KBIT_1;
         w.unsetProp(tag, StylePropId.ScrollContentOffset);
       }
       if (
         attrs.pagingEnabled === true ||
-        (typeof attrs.snapToInterval === "number" && attrs.snapToInterval > 0) ||
+        (typeof attrs.snapToInterval === "number" && Number.isFinite(attrs.snapToInterval) && attrs.snapToInterval > 0) ||
         typeof attrs.snapToAlignment === "string" ||
         attrs.disableIntervalMomentum === true ||
         attrs.snapToStart === false ||
@@ -364,7 +371,7 @@ export function encodeCommonAndKindProps(
         clearMask |= KBIT_2;
         w.beginSetProp(tag, StylePropId.ScrollSnap);
         w.putInt(attrs.pagingEnabled === true ? 1 : 0);
-        w.putFloat(typeof attrs.snapToInterval === "number" ? attrs.snapToInterval : 0);
+        w.putFloat(typeof attrs.snapToInterval === "number" && Number.isFinite(attrs.snapToInterval) ? attrs.snapToInterval : 0);
         w.putInt(typeof attrs.snapToAlignment === "string" ? (SNAP_ALIGN_CODE[attrs.snapToAlignment] ?? 0) : 0);
         w.putInt(attrs.disableIntervalMomentum === true ? 1 : 0);
         w.putInt(attrs.snapToStart === false ? 0 : 1);
@@ -416,10 +423,15 @@ export function encodeCommonAndKindProps(
       break;
     }
     case Kind.Input: {
-      const textStr = typeof attrs.value === "string" ? attrs.value : typeof attrs.defaultValue === "string" ? attrs.defaultValue : "";
-      w.beginSetProp(tag, StylePropId.InputTextProp);
-      w.putInt(w.addString(textStr));
-      w.putInt(rec.inputEventCount);
+      const isControlledInput = typeof attrs.value === "string";
+      const textStr = isControlledInput ? (attrs.value as string) : typeof attrs.defaultValue === "string" ? attrs.defaultValue : "";
+      // Uncontrolled inputs emit `defaultValue` once on mount; skip re-emitting after user edits
+      // so style, placeholder, or theme re-renders never overwrite user text.
+      if (isControlledInput || !rec.committedOnCore || rec.inputEventCount === 0) {
+        w.beginSetProp(tag, StylePropId.InputTextProp);
+        w.putInt(w.addString(textStr));
+        w.putInt(rec.inputEventCount);
+      }
 
       const inputFam = inherited.fontFamily ? resolveFontFamilyForText(inherited.fontFamily, textStr || (typeof attrs.placeholder === "string" ? attrs.placeholder : "")) : undefined;
       w.beginSetProp(tag, StylePropId.InputTextStyle);
@@ -455,7 +467,7 @@ export function encodeCommonAndKindProps(
       w.putInt(attrs.secureTextEntry === true ? 1 : 0);
       w.putInt(attrs.multiline === true ? 1 : 0);
       w.putInt(attrs.editable === false || attrs.readOnly === true ? 0 : 1);
-      w.putInt(typeof attrs.maxLength === "number" ? attrs.maxLength | 0 : -1);
+      w.putInt(typeof attrs.maxLength === "number" && Number.isFinite(attrs.maxLength) && attrs.maxLength >= 0 ? attrs.maxLength | 0 : -1);
       w.putInt(style.includeFontPadding !== false ? 1 : 0);
 
       const hasAutoCorrect = typeof attrs.autoCorrect === "boolean";
@@ -579,6 +591,7 @@ export function encodeCommonAndKindProps(
       w.beginSetProp(tag, StylePropId.SpinnerAnimating);
       w.putInt(attrs.animating === false ? 0 : 1);
       clearMask = emitOptColor(w, tag, clearMask, KBIT_0, StylePropId.SpinnerColor, attrs.color);
+      clearMask = emitOptFloat(w, tag, clearMask, KBIT_1, StylePropId.SpinnerProgress, attrs.progress);
       break;
     }
     case Kind.Image: {
@@ -606,14 +619,15 @@ export function encodeCommonAndKindProps(
 
       const isRasterIcon = rec.node.getProp("nativeRasterIcon") === true;
       const rawTint = attrs.tintColor ?? style.tintColor ?? (isRasterIcon ? (attrs.color ?? style.color) : undefined);
-      if (isRasterIcon && (rawTint == null || rawTint === "currentColor")) {
+      const isTintCurrentColor = typeof rawTint === "string" && rawTint.length === 12 && rawTint.toLowerCase() === "currentcolor";
+      if (isRasterIcon && (rawTint == null || isTintCurrentColor)) {
         clearMask |= KBIT_1;
         w.beginSetProp(tag, StylePropId.ImageTint);
         w.putInt(1); w.putInt(inherited.color);
       } else if (isColorVal(rawTint)) {
         clearMask |= KBIT_1;
         w.beginSetProp(tag, StylePropId.ImageTint);
-        w.putInt(1); w.putInt(rawTint === "currentColor" ? inherited.color : parseColorArgb(rawTint));
+        w.putInt(1); w.putInt(isTintCurrentColor ? inherited.color : parseColorArgb(rawTint));
       } else if ((clearMask & KBIT_1) !== 0) {
         clearMask &= ~KBIT_1;
         w.beginSetProp(tag, StylePropId.ImageTint);

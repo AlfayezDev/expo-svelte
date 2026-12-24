@@ -21,10 +21,15 @@ function activate(): Record<FetchGlobal, unknown> | null {
   /* eslint-disable @typescript-eslint/no-require-imports -- required on first use */
   const layer = require("./index.ts") as typeof import("./index.ts");
   ours = { fetch: layer.fetch, Headers: layer.Headers, Request: layer.Request, Response: layer.Response, Blob: layer.Blob, File: layer.File, FileReader: layer.FileReader, FormData: layer.FormData };
-  (require("./url.ts") as typeof import("./url.ts")).patchObjectURLs();
-  (require("./xhr.ts") as typeof import("./xhr.ts")).patchXHRSend();
-  /* eslint-enable @typescript-eslint/no-require-imports */
-  installAbortStatics();
+  try {
+    (require("./url.ts") as typeof import("./url.ts")).patchObjectURLs();
+    (require("./xhr.ts") as typeof import("./xhr.ts")).patchXHRSend();
+    /* eslint-enable @typescript-eslint/no-require-imports */
+    installAbortStatics();
+  } catch (err) {
+    ours = undefined;
+    throw err;
+  }
   return ours;
 }
 

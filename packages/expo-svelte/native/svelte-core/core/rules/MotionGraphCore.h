@@ -31,7 +31,7 @@ constexpr int32_t kMaxTracks = 256;
 constexpr int32_t kMaxTrackFrames = 128;
 constexpr int32_t kMaxFlipArms = 256;
 constexpr int32_t kMaxTextBindings = 256;
-constexpr int32_t kMaxOccludedTags = 256;
+constexpr int32_t kMaxOccludedTags = 1024;
 constexpr int32_t kMaxTextAffixBytes = 24;
 constexpr int32_t kMaxFormattedTextBytes = 96;
 constexpr int32_t kTrackFloatPoolCap = 16384;
@@ -536,8 +536,8 @@ struct TextFormatBinding {
   int32_t valueId = 0;
   uint8_t decimals = 0;
   uint8_t flags = 0;
-  char groupingChar = ',';
-  char decimalChar = '.';
+  uint32_t groupingChar = static_cast<uint32_t>(',');
+  uint32_t decimalChar = static_cast<uint32_t>('.');
   float scale = 1.f;
   float offset = 0.f;
   float minVal = 0.f;
@@ -558,20 +558,46 @@ struct DirtyTextWrite {
   char utf8[kMaxFormattedTextBytes]{};
 };
 
+inline uint8_t clampUtf8PrefixLen(const char *s, uint8_t rawLen, uint8_t maxBytes) noexcept {
+  uint8_t len = rawLen > maxBytes ? maxBytes : rawLen;
+  if (!s || len == 0u) return 0u;
+  // Back off any trailing incomplete multibyte UTF-8 sequence when truncated.
+  if (rawLen > maxBytes) {
+    while (len > 0u && (static_cast<uint8_t>(s[len - 1u]) & 0xC0u) == 0x80u) {
+      --len;
+    }
+    if (len > 0u) {
+      const uint8_t lead = static_cast<uint8_t>(s[len - 1u]);
+      uint8_t expected = 1u;
+      if ((lead & 0xE0u) == 0xC0u) expected = 2u;
+      else if ((lead & 0xF0u) == 0xE0u) expected = 3u;
+      else if ((lead & 0xF8u) == 0xF0u) expected = 4u;
+      if (expected > 1u) --len;
+    }
+  }
+  return len;
+}
+
 // Pure, zero-allocation numeric formatter into a bounded UTF-8 stack buffer.
-// Supports thousands grouping, 0..6 decimals, step quantization, clamp, sign, prefix/suffix, and Arabic-Indic digits.
+// Supports thousands grouping (ASCII or Unicode codepoints like Arabic U+066C/U+066B),
+// 0..6 decimals, step quantization, clamp, sign, prefix/suffix, and Arabic-Indic digits.
 inline uint8_t formatMotionNumber(float rawVal, const TextFormatBinding &tb, char outBuf[kMaxFormattedTextBytes]) noexcept {
   double v = std::isfinite(rawVal) ? (static_cast<double>(rawVal) * static_cast<double>(tb.scale) + static_cast<double>(tb.offset)) : 0.0;
   if (!std::isfinite(v)) v = 0.0;
-  if ((tb.flags & kTextFmtClamp) != 0u) {
-    const double lo = static_cast<double>(std::min(tb.minVal, tb.maxVal));
-    const double hi = static_cast<double>(std::max(tb.minVal, tb.maxVal));
+  const bool hasClamp = (tb.flags & kTextFmtClamp) != 0u;
+  const double lo = hasClamp ? static_cast<double>(std::min(tb.minVal, tb.maxVal)) : 0.0;
+  const double hi = hasClamp ? static_cast<double>(std::max(tb.minVal, tb.maxVal)) : 0.0;
+  if (hasClamp) {
     if (v < lo) v = lo;
     if (v > hi) v = hi;
   }
   if ((tb.flags & kTextFmtStep) != 0u && tb.step > 0.f && std::isfinite(tb.step)) {
     const double st = static_cast<double>(tb.step);
     v = std::round(v / st) * st;
+    if (hasClamp) {
+      if (v < lo) v = lo;
+      if (v > hi) v = hi;
+    }
   }
   const uint8_t dec = tb.decimals > 6u ? 6u : tb.decimals;
   static constexpr int64_t kPow10[7] = {1, 10, 100, 1000, 10000, 100000, 1000000};
@@ -587,6 +613,28 @@ inline uint8_t formatMotionNumber(float rawVal, const TextFormatBinding &tb, cha
   constexpr uint8_t kCap = static_cast<uint8_t>(kMaxFormattedTextBytes - 1);
   auto pushByte = [&](char c) noexcept {
     if (pos < kCap) outBuf[pos++] = c;
+  };
+  auto pushCodePoint = [&](uint32_t cp) noexcept {
+    if (cp == 0u || cp > 0x10FFFFu) return;
+    if (cp < 0x80u) {
+      pushByte(static_cast<char>(cp));
+    } else if (cp < 0x800u) {
+      if (pos + 1u < kCap) {
+        outBuf[pos++] = static_cast<char>(0xC0u | (cp >> 6));
+        outBuf[pos++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+      }
+    } else if (cp < 0x10000u) {
+      if (pos + 2u < kCap) {
+        outBuf[pos++] = static_cast<char>(0xE0u | (cp >> 12));
+        outBuf[pos++] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+        outBuf[pos++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+      }
+    } else if (pos + 3u < kCap) {
+      outBuf[pos++] = static_cast<char>(0xF0u | (cp >> 18));
+      outBuf[pos++] = static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu));
+      outBuf[pos++] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+      outBuf[pos++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+    }
   };
   auto pushDigit = [&](int d) noexcept {
     if ((tb.flags & kTextFmtArabicDigits) != 0u) {
@@ -612,16 +660,16 @@ inline uint8_t formatMotionNumber(float rawVal, const TextFormatBinding &tb, cha
     rem /= 10;
   } while (rem > 0 && intCount < 20);
 
-  const bool useGroup = ((tb.flags & kTextFmtGrouping) != 0u) && (tb.groupingChar != '\0');
+  const bool useGroup = ((tb.flags & kTextFmtGrouping) != 0u) && (tb.groupingChar != 0u);
   for (int i = intCount - 1; i >= 0; --i) {
     pushDigit(static_cast<int>(intDigits[i]));
     if (useGroup && i > 0 && (i % 3) == 0) {
-      pushByte(tb.groupingChar);
+      pushCodePoint(tb.groupingChar);
     }
   }
 
   if (dec > 0u) {
-    pushByte(tb.decimalChar != '\0' ? tb.decimalChar : '.');
+    pushCodePoint(tb.decimalChar != 0u ? tb.decimalChar : static_cast<uint32_t>('.'));
     int64_t div = mult / 10;
     for (uint8_t i = 0u; i < dec; ++i) {
       const int d = static_cast<int>((fracPart / div) % 10);
@@ -789,7 +837,8 @@ class GraphState {
     return false;
   }
 
-  // Precomputes paused-binding counts per node in O(bindings + textBindings + highWater).
+  // Precomputes reachability of any consumer (`pausedBoundScratch`) and any unpaused consumer
+  // (`pausedHitScratch`) across arbitrary multi-hop and diamond derived DAGs.
   void buildPausedNodeSummary() const noexcept {
     if (pausedTagCount == 0 || dstMutant == 33 || highWaterNodeId <= 0) return;
     const int32_t n = std::min<int32_t>(highWaterNodeId, static_cast<int32_t>(pausedBoundScratch.size()) - 1);
@@ -800,29 +849,35 @@ class GraphState {
     for (int32_t i = 0; i < bindingCount; ++i) {
       const PropBinding &b = bindings[i];
       if (!b.active || b.valueId < 1 || b.valueId > n) continue;
-      ++pausedBoundScratch[b.valueId];
-      if (isTagPaused(b.targetTag)) ++pausedHitScratch[b.valueId];
+      pausedBoundScratch[b.valueId] = 1u;
+      if (!isTagPaused(b.targetTag)) pausedHitScratch[b.valueId] = 1u;
     }
     for (int32_t i = 0; i < textBindingCount; ++i) {
       const TextFormatBinding &tb = textBindings[i];
       if (!tb.active || tb.valueId < 1 || tb.valueId > n) continue;
-      ++pausedBoundScratch[tb.valueId];
-      if (isTagPaused(tb.targetTag)) ++pausedHitScratch[tb.valueId];
+      pausedBoundScratch[tb.valueId] = 1u;
+      if (!isTagPaused(tb.targetTag)) pausedHitScratch[tb.valueId] = 1u;
     }
-    for (int32_t d = 1; d <= n; ++d) {
-      if (nodes[d].kind != kKindDerived || pausedBoundScratch[d] == 0u) continue;
-      const uint16_t bCnt = pausedBoundScratch[d];
-      const uint16_t pCnt = pausedHitScratch[d];
-      const int32_t pA = nodes[d].parentA;
-      const int32_t pB = nodes[d].parentB;
-      if (pA >= 1 && pA <= n) {
-        pausedBoundScratch[pA] = static_cast<uint16_t>(pausedBoundScratch[pA] + bCnt);
-        pausedHitScratch[pA] = static_cast<uint16_t>(pausedHitScratch[pA] + pCnt);
+    for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
+      bool changed = false;
+      for (int32_t d = 1; d <= n; ++d) {
+        if (nodes[d].kind != kKindDerived || pausedBoundScratch[d] == 0u) continue;
+        const uint16_t anyC = pausedBoundScratch[d];
+        const uint16_t unpausedC = pausedHitScratch[d];
+        const int32_t parents[2] = {nodes[d].parentA, nodes[d].parentB};
+        for (int32_t p : parents) {
+          if (p < 1 || p > n) continue;
+          if (anyC != 0u && pausedBoundScratch[p] == 0u) {
+            pausedBoundScratch[p] = 1u;
+            changed = true;
+          }
+          if (unpausedC != 0u && pausedHitScratch[p] == 0u) {
+            pausedHitScratch[p] = 1u;
+            changed = true;
+          }
+        }
       }
-      if (pB >= 1 && pB <= n && pB != pA) {
-        pausedBoundScratch[pB] = static_cast<uint16_t>(pausedBoundScratch[pB] + bCnt);
-        pausedHitScratch[pB] = static_cast<uint16_t>(pausedHitScratch[pB] + pCnt);
-      }
+      if (!changed) break;
     }
   }
 
@@ -830,8 +885,7 @@ class GraphState {
     if (pausedTagCount == 0 || dstMutant == 33 || !hasNodeSlot(id)) return false;
     const Node &n = nodes[id];
     if (n.ownerTag > 0 && isTagPaused(n.ownerTag)) return true;
-    const uint16_t bCnt = pausedBoundScratch[id];
-    return bCnt > 0u && pausedHitScratch[id] == bCnt;
+    return pausedBoundScratch[id] != 0u && pausedHitScratch[id] == 0u;
   }
 
   int32_t runnableWorkCount() const noexcept {
@@ -990,9 +1044,9 @@ class GraphState {
     n.fromValue = n.value;
     n.toValue = toValue;
     n.velocity = inheritedVel;
-    n.stiffness = std::max(1.f, stiffness);
-    n.damping = std::max(0.1f, damping);
-    n.mass = std::max(0.05f, mass);
+    n.stiffness = clampf(stiffness, 1.f, 10000.f);
+    n.damping = clampf(damping, 0.1f, 2000.f);
+    n.mass = clampf(mass, 0.05f, 100.f);
     n.overshootClamping = overshootClamping;
     n.restDisp = std::max(1e-4f, restDisp);
     n.restSpeed = std::max(1e-4f, restSpeed);
@@ -1172,14 +1226,21 @@ class GraphState {
     }
     finishCount = fw;
     int32_t kw = 0;
+    bool kbChanged = false;
     for (int32_t i = 0; i < keyboardLinkCount; ++i) {
-      if (keyboardLinks[i].heightId != id && keyboardLinks[i].progressId != id) {
-        keyboardLinks[kw++] = keyboardLinks[i];
+      KeyboardLink lnk = keyboardLinks[i];
+      if (lnk.heightId == id) { lnk.heightId = 0; kbChanged = true; }
+      if (lnk.progressId == id) { lnk.progressId = 0; kbChanged = true; }
+      if (lnk.heightId != 0 || lnk.progressId != 0) {
+        keyboardLinks[kw++] = lnk;
       }
     }
-    if (kw != keyboardLinkCount) {
+    if (kbChanged) {
       keyboardLinkCount = kw;
       pendingKeyboardLinksChanged = true;
+    }
+    while (highWaterNodeId > 0 && nodes[highWaterNodeId].kind == kKindFree) {
+      --highWaterNodeId;
     }
   }
 
@@ -1275,8 +1336,8 @@ class GraphState {
       int32_t valueId,
       uint8_t decimals,
       uint8_t flags,
-      char groupingChar,
-      char decimalChar,
+      uint32_t groupingChar,
+      uint32_t decimalChar,
       float scale,
       float offset,
       float minVal,
@@ -1317,11 +1378,11 @@ class GraphState {
     tb.minVal = std::isfinite(minVal) ? minVal : 0.f;
     tb.maxVal = std::isfinite(maxVal) ? maxVal : 0.f;
     tb.step = std::isfinite(step) ? step : 0.f;
-    tb.prefixLen = prefixLen > kMaxTextAffixBytes ? kMaxTextAffixBytes : prefixLen;
+    tb.prefixLen = clampUtf8PrefixLen(prefix, prefixLen, kMaxTextAffixBytes);
     if (tb.prefixLen > 0u && prefix != nullptr) {
       std::memcpy(tb.prefix, prefix, tb.prefixLen);
     }
-    tb.suffixLen = suffixLen > kMaxTextAffixBytes ? kMaxTextAffixBytes : suffixLen;
+    tb.suffixLen = clampUtf8PrefixLen(suffix, suffixLen, kMaxTextAffixBytes);
     if (tb.suffixLen > 0u && suffix != nullptr) {
       std::memcpy(tb.suffix, suffix, tb.suffixLen);
     }
@@ -1529,15 +1590,20 @@ class GraphState {
     }
     if (static_cast<int32_t>(dirtyTags.size()) < kMaxTracks) dirtyTags.resize(static_cast<size_t>(kMaxTracks), 0);
     if (static_cast<int32_t>(finishes.size()) < kMaxTracks) finishes.resize(static_cast<size_t>(kMaxTracks));
-    // Restore dropped track channels when replacing an existing trackId with a narrower mask.
+    // Restore dropped track channels (or prior tag if trackId retargeted to a new view).
     int32_t replacedOldMask = 0;
+    int32_t replacedOldTag = 0;
     for (int32_t i = trackCount - 1; i >= 0; --i) {
       if (tracks[i].trackId == trackId) {
         replacedOldMask |= tracks[i].trackMask;
+        replacedOldTag = tracks[i].targetTag;
         removeTrackAt(i);
       }
     }
-    if ((replacedOldMask & ~mask) != 0) {
+    if (replacedOldTag > 0 && replacedOldTag != targetTag) {
+      markRestoredTag(replacedOldTag);
+      markRemainingTracksDirty(replacedOldTag);
+    } else if ((replacedOldMask & ~mask) != 0) {
       markRestoredTag(targetTag);
       markRemainingTracksDirty(targetTag);
     }
@@ -1812,6 +1878,14 @@ class GraphState {
         case kCmdReleaseNode: {
           if (ii + 1u > iLen) return fx;
           const int32_t id = ints[ii++];
+          // Strip any same-batch BindScroll for `id` so hosts never attach a link for a released node.
+          int32_t aw = 0;
+          for (int32_t a = 0; a < fx.addedScrollCount; ++a) {
+            if (fx.addedScrollLinks[a].valueId != id) {
+              fx.addedScrollLinks[aw++] = fx.addedScrollLinks[a];
+            }
+          }
+          fx.addedScrollCount = aw;
           releaseNode(id);
           if (pendingRemovedScrollCount > 0) {
             for (int32_t r = 0; r < pendingRemovedScrollCount && fx.removedScrollValueCount < kMaxScrollLinks; ++r) {
@@ -2017,8 +2091,8 @@ class GraphState {
           const int32_t valueId = ints[ii++];
           const uint8_t dec = static_cast<uint8_t>(std::max<int32_t>(0, ints[ii++]));
           const uint8_t flags = static_cast<uint8_t>(ints[ii++] & 0xFF);
-          const char groupCh = static_cast<char>(ints[ii++] & 0xFF);
-          const char decCh = static_cast<char>(ints[ii++] & 0xFF);
+          const uint32_t groupCh = static_cast<uint32_t>(std::max<int32_t>(0, ints[ii++]));
+          const uint32_t decCh = static_cast<uint32_t>(std::max<int32_t>(0, ints[ii++]));
           const int32_t rawPreLen = ints[ii++];
           const uint32_t preLen = rawPreLen > 0 ? static_cast<uint32_t>(rawPreLen) : 0u;
           const uint32_t preWords = (preLen + 3u) / 4u;
@@ -2153,114 +2227,135 @@ class GraphState {
   }
 
   void evaluateGraph() noexcept {
-    for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
-      bool changed = false;
-      for (int32_t id = 1; id <= highWaterNodeId; ++id) {
-        Node &n = nodes[id];
-        if (n.kind != kKindDerived) continue;
-        const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
-        const float b = hasNodeSlot(n.parentB) ? nodes[n.parentB].value : 0.f;
-        float nextVal = a;
-        switch (n.op) {
-          case kOpInterp: nextVal = interpolateFloat(a, n.inputs, n.outputs, n.stopCount, n.extrap); break;
-          case kOpAdd: nextVal = a + b; break;
-          case kOpSub: nextVal = a - b; break;
-          case kOpMul: nextVal = a * b; break;
-          case kOpDiv: nextVal = std::fabs(b) > 1e-6f ? (a / b) : 0.f; break;
-          case kOpMin: nextVal = std::min(a, b); break;
-          case kOpMax: nextVal = std::max(a, b); break;
-          case kOpClamp: nextVal = clampf(a, std::min(n.p0, n.p1), std::max(n.p0, n.p1)); break;
-          case kOpAffine: nextVal = a * n.p0 + n.p1; break;
-          case kOpStep: nextVal = a >= n.p0 ? n.p1 : 0.f; break;
-          case kOpAbs: nextVal = std::fabs(a); break;
-          case kOpScrollSticky: nextVal = evalScrollSticky(a, n.p0, n.p1); break;
-          case kOpScrollHide: {
-            const float h = (n.p0 > 0.f && std::isfinite(n.p0)) ? n.p0 : 0.f;
-            const float thresh = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
-            const bool hideUp = n.extrap != 0;
-            if (h == 0.f || std::isnan(a)) {
-              nextVal = 0.f;
-            } else if (!n.scrollOpInit) {
-              n.scrollOpInit = true;
-              n.hideLastScroll = a;
-              n.hideOffset = 0.f;
-              n.hideDir = 0;
-              n.hidePendingReverse = 0.f;
-              nextVal = 0.f;
-            } else if (a <= 0.f) {
-              n.hideLastScroll = a;
-              n.hideOffset = 0.f;
-              n.hideDir = -1;
-              n.hidePendingReverse = 0.f;
-              nextVal = 0.f;
-            } else {
-              const float delta = a - n.hideLastScroll;
-              n.hideLastScroll = a;
-              if (delta != 0.f) {
-                const int32_t stepDir = delta > 0.f ? 1 : -1;
-                if (thresh <= 0.f || n.hideDir == 0 || n.hideDir == stepDir) {
-                  n.hideDir = stepDir;
-                  n.hidePendingReverse = 0.f;
-                  n.hideOffset = clampf(n.hideOffset + delta, 0.f, h);
-                } else {
-                  n.hidePendingReverse += std::fabs(delta);
-                  if (n.hidePendingReverse >= thresh) {
-                    const float overshoot = n.hidePendingReverse - thresh;
-                    n.hideDir = stepDir;
-                    n.hidePendingReverse = 0.f;
-                    n.hideOffset = clampf(n.hideOffset + static_cast<float>(stepDir) * overshoot, 0.f, h);
-                  }
-                }
-              }
-              nextVal = hideUp ? -n.hideOffset : n.hideOffset;
-            }
-            break;
+    auto evalPurePasses = [&]() noexcept {
+      for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
+        bool changed = false;
+        for (int32_t id = 1; id <= highWaterNodeId; ++id) {
+          Node &n = nodes[id];
+          if (n.kind != kKindDerived || n.op == kOpScrollHide || n.op == kOpScrollThreshold) continue;
+          const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
+          const float b = hasNodeSlot(n.parentB) ? nodes[n.parentB].value : 0.f;
+          float nextVal = a;
+          switch (n.op) {
+            case kOpInterp: nextVal = interpolateFloat(a, n.inputs, n.outputs, n.stopCount, n.extrap); break;
+            case kOpAdd: nextVal = a + b; break;
+            case kOpSub: nextVal = a - b; break;
+            case kOpMul: nextVal = a * b; break;
+            case kOpDiv: nextVal = std::fabs(b) > 1e-6f ? (a / b) : 0.f; break;
+            case kOpMin: nextVal = std::min(a, b); break;
+            case kOpMax: nextVal = std::max(a, b); break;
+            case kOpClamp: nextVal = clampf(a, std::min(n.p0, n.p1), std::max(n.p0, n.p1)); break;
+            case kOpAffine: nextVal = a * n.p0 + n.p1; break;
+            case kOpStep: nextVal = a >= n.p0 ? n.p1 : 0.f; break;
+            case kOpAbs: nextVal = std::fabs(a); break;
+            case kOpScrollSticky: nextVal = evalScrollSticky(a, n.p0, n.p1); break;
+            default: break;
           }
-          case kOpScrollThreshold: {
-            if (!std::isnan(a) && !std::isnan(n.p0)) {
-              const float hyst = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
-              int32_t crossing = 0;
-              if (!n.scrollOpInit) {
-                n.scrollOpInit = true;
-                n.hideLastScroll = a;
-                n.threshAbove = (a >= n.p0);
-                if (n.threshAbove) crossing = 1;
-              } else if (a != n.hideLastScroll) {
-                n.hideLastScroll = a;
-                if (!n.threshAbove && a >= n.p0) {
-                  n.threshAbove = true;
-                  crossing = 1;
-                } else if (n.threshAbove) {
-                  // Mutant M24 inverts the hysteresis band (`+ hyst` instead of `- hyst`) so threshold chatters.
-                  const float fallLimit = (dstMutant == 24) ? (n.p0 + hyst) : (n.p0 - hyst);
-                  if (a < fallLimit) {
-                    n.threshAbove = false;
-                    crossing = -1;
-                  }
-                }
-              }
-              if (crossing != 0) {
-                pushFinish(id, kThresholdFinishSeq, crossing > 0, a);
-              }
-            }
-            nextVal = n.threshAbove ? 1.f : 0.f;
-            break;
+          const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
+          if (safe != n.value) {
+            n.value = safe;
+            n.dirty = true;
+            changed = true;
           }
-          default: break;
         }
-        const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
-        if (safe != n.value) {
-          n.value = safe;
-          n.dirty = true;
-          changed = true;
-        }
+        if (!changed) break;
       }
-      if (!changed) break;
+    };
+
+    // Converge all pure derived ops first so stateful scroll ops see final inputs and never fire bogus crossings.
+    evalPurePasses();
+
+    bool statefulChanged = false;
+    for (int32_t id = 1; id <= highWaterNodeId; ++id) {
+      Node &n = nodes[id];
+      if (n.kind != kKindDerived || (n.op != kOpScrollHide && n.op != kOpScrollThreshold)) continue;
+      const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
+      float nextVal = a;
+      if (n.op == kOpScrollHide) {
+        const float h = (n.p0 > 0.f && std::isfinite(n.p0)) ? n.p0 : 0.f;
+        const float thresh = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
+        const bool hideUp = n.extrap != 0;
+        if (h == 0.f || std::isnan(a)) {
+          nextVal = 0.f;
+        } else if (!n.scrollOpInit) {
+          n.scrollOpInit = true;
+          n.hideLastScroll = a;
+          n.hideOffset = 0.f;
+          n.hideDir = 0;
+          n.hidePendingReverse = 0.f;
+          nextVal = 0.f;
+        } else if (a <= 0.f) {
+          n.hideLastScroll = a;
+          n.hideOffset = 0.f;
+          n.hideDir = -1;
+          n.hidePendingReverse = 0.f;
+          nextVal = 0.f;
+        } else {
+          const float delta = a - n.hideLastScroll;
+          n.hideLastScroll = a;
+          if (delta != 0.f) {
+            const int32_t stepDir = delta > 0.f ? 1 : -1;
+            if (thresh <= 0.f || n.hideDir == 0 || n.hideDir == stepDir) {
+              n.hideDir = stepDir;
+              n.hidePendingReverse = 0.f;
+              n.hideOffset = clampf(n.hideOffset + delta, 0.f, h);
+            } else {
+              n.hidePendingReverse += std::fabs(delta);
+              if (n.hidePendingReverse >= thresh) {
+                const float overshoot = n.hidePendingReverse - thresh;
+                n.hideDir = stepDir;
+                n.hidePendingReverse = 0.f;
+                n.hideOffset = clampf(n.hideOffset + static_cast<float>(stepDir) * overshoot, 0.f, h);
+              }
+            }
+          }
+          nextVal = hideUp ? -n.hideOffset : n.hideOffset;
+        }
+      } else {
+        if (!std::isnan(a) && !std::isnan(n.p0)) {
+          const float hyst = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
+          int32_t crossing = 0;
+          if (!n.scrollOpInit) {
+            n.scrollOpInit = true;
+            n.hideLastScroll = a;
+            n.threshAbove = (a >= n.p0);
+            if (n.threshAbove) crossing = 1;
+          } else if (a != n.hideLastScroll) {
+            n.hideLastScroll = a;
+            if (!n.threshAbove && a >= n.p0) {
+              n.threshAbove = true;
+              crossing = 1;
+            } else if (n.threshAbove) {
+              // Mutant M24 inverts the hysteresis band (`+ hyst` instead of `- hyst`) so threshold chatters.
+              const float fallLimit = (dstMutant == 24) ? (n.p0 + hyst) : (n.p0 - hyst);
+              if (a < fallLimit) {
+                n.threshAbove = false;
+                crossing = -1;
+              }
+            }
+          }
+          if (crossing != 0) {
+            pushFinish(id, kThresholdFinishSeq, crossing > 0, a);
+          }
+        }
+        nextVal = n.threshAbove ? 1.f : 0.f;
+      }
+      const float safe = std::isfinite(nextVal) ? nextVal : 0.f;
+      if (safe != n.value) {
+        n.value = safe;
+        n.dirty = true;
+        statefulChanged = true;
+      }
     }
+    if (statefulChanged) evalPurePasses();
   }
 
   int32_t collectDirtyTags() noexcept {
     dirtyTagCount = 0;
+    const int32_t neededDirty = bindingCount + trackCount;
+    if (neededDirty > static_cast<int32_t>(dirtyTags.size())) {
+      dirtyTags.resize(static_cast<size_t>(std::min<int32_t>(neededDirty, kMaxBindings + kMaxTracks)), 0);
+    }
     const int32_t dirtyCap = static_cast<int32_t>(dirtyTags.size());
     auto pushDirty = [&](int32_t tag) noexcept {
       for (int32_t k = 0; k < dirtyTagCount; ++k) {
@@ -2540,21 +2635,28 @@ class GraphState {
   bool wouldCreateCycle(int32_t outId, int32_t depId) const noexcept {
     if (depId == 0) return false;
     if (depId == outId) return true;
-    int32_t stack[32]{};
+    int32_t stack[64]{};
+    int32_t visited[64]{};
     int32_t sp = 0;
+    int32_t visitedCount = 0;
     stack[sp++] = depId;
-    int32_t steps = 0;
-    while (sp > 0 && steps < 64) {
-      ++steps;
+    while (sp > 0) {
       const int32_t cur = stack[--sp];
       if (cur == outId) return true;
+      bool seen = false;
+      for (int32_t v = 0; v < visitedCount; ++v) {
+        if (visited[v] == cur) { seen = true; break; }
+      }
+      if (seen) continue;
+      if (visitedCount >= 64) return true;
+      visited[visitedCount++] = cur;
       if (!hasNodeSlot(cur)) continue;
       const Node &cn = nodes[cur];
       if (cn.kind != kKindDerived) continue;
-      if (cn.parentA != 0 && sp < 32) stack[sp++] = cn.parentA;
-      if (cn.parentB != 0 && sp < 32) stack[sp++] = cn.parentB;
+      if (cn.parentA != 0 && sp < 64) stack[sp++] = cn.parentA;
+      if (cn.parentB != 0 && sp < 64) stack[sp++] = cn.parentB;
     }
-    return steps >= 64;
+    return false;
   }
 
   void compactBindings() noexcept {
@@ -2605,6 +2707,7 @@ class GraphState {
         const float invM = 1.f / n.mass;
         const float startSide = target - n.fromValue;
         for (int32_t s = 0; s < subSteps; ++s) {
+          const float prevX = x;
           const float a1 = (k * (target - x) - c * v) * invM;
           const float x2 = x + 0.5f * h * v;
           const float v2 = v + 0.5f * h * a1;
@@ -2618,7 +2721,9 @@ class GraphState {
           x += (h / 6.f) * (v + 2.f * v2 + 2.f * v3 + v4);
           v += (h / 6.f) * (a1 + 2.f * a2 + 2.f * a3 + a4);
           if (n.overshootClamping) {
-            const bool crossed = (startSide > 0.f && x >= target) || (startSide < 0.f && x <= target);
+            const bool crossed = (startSide > 0.f && x >= target) ||
+                                 (startSide < 0.f && x <= target) ||
+                                 (startSide == 0.f && prevX != target && (prevX - target) * (x - target) <= 0.f);
             if (crossed) {
               n.value = target;
               n.velocity = 0.f;

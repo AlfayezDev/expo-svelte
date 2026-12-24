@@ -261,12 +261,19 @@ function scheduleFlush(): void {
 export function flushMotion(): boolean {
   flushScheduled = false;
   if (pendingInts.length === 0) return true;
+  const backend = getMotionBackend();
+  if (!backend) {
+    // Keep queued ops until the native backend installs, with a hard upper bound if running headless.
+    if (pendingInts.length > 65536) {
+      pendingInts.length = 0;
+      pendingFloats.length = 0;
+    }
+    return false;
+  }
   const ints = new Int32Array(pendingInts);
   const floats = new Float32Array(pendingFloats);
   pendingInts.length = 0;
   pendingFloats.length = 0;
-  const backend = getMotionBackend();
-  if (!backend) return false;
   return backend.motionBatch(ints, floats);
 }
 
@@ -972,8 +979,8 @@ export function motionBindText(
   const hasStep = typeof stepOpt === "number" && Number.isFinite(stepOpt) && stepOpt > 0;
   if (hasStep) flags |= MOTION_TEXT_FMT_STEP;
 
-  const groupChar = options.groupingChar ? options.groupingChar.charCodeAt(0) & 0x7f : 44;
-  const decChar = options.decimalChar ? options.decimalChar.charCodeAt(0) & 0x7f : 46;
+  const groupChar = options.groupingChar ? (options.groupingChar.codePointAt(0) ?? 44) : 44;
+  const decChar = options.decimalChar ? (options.decimalChar.codePointAt(0) ?? 46) : 46;
   const scale = typeof options.scale === "number" && Number.isFinite(options.scale) ? options.scale : 1;
   const offset = typeof options.offset === "number" && Number.isFinite(options.offset) ? options.offset : 0;
   const minVal = hasClamp ? minOpt : 0;
@@ -1087,7 +1094,7 @@ export interface LazyMotionPressHandle {
  * bindings while idle, attaching on `pressIn()` and releasing after `pressOut()` settles.
  */
 export function createLazyMotionPress(
-  target: MotionTargetRef,
+  target: MotionTargetRef | (() => MotionTargetRef),
   options: LazyMotionPressOptions = {},
 ): LazyMotionPressHandle {
   const pressedScale = options.pressedScale ?? 0.96;
@@ -1115,6 +1122,8 @@ export function createLazyMotionPress(
   const ensureAttached = (): MotionValue | null => {
     if (disposed) return null;
     if (mv) return mv;
+    const resolvedTarget = typeof target === "function" ? target() : target;
+    if (resolvedTarget === null || resolvedTarget === undefined) return null;
     mv = createMotionValue(0);
     const spec: MotionBindingsMap = {
       scale: { source: mv, input: [0, 1], output: [1, pressedScale], extrapolate: "clamp" },
@@ -1122,7 +1131,7 @@ export function createLazyMotionPress(
     if (typeof pressedOpacity === "number" && Number.isFinite(pressedOpacity)) {
       spec.opacity = { source: mv, input: [0, 1], output: [1, pressedOpacity], extrapolate: "clamp" };
     }
-    bind = motionBind(target, spec);
+    bind = motionBind(resolvedTarget, spec);
     return mv;
   };
 
