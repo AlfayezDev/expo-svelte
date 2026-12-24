@@ -5,7 +5,8 @@ import UIKit
 /// `transformOrigin`, NEVER `layer.anchorPoint`), shadows, dual shadow+clip containers, borders,
 /// gradients, and VoiceOver accessibility onto UIKit views.
 ///
-/// Hard invariants verified by `SimUIKitBackend` (Mutants #12, #16, #18):
+/// Hard UIKit invariants (enforced by layout & layer application on real iOS Simulator/device;
+/// C++ point-mode wire/layout invariants verified by `direct_core_vopr.cpp` under ASan+UBSan+LSan):
 /// - `applyLayout` NEVER touches `view.frame` (undefined UIKit behavior under non-identity transform).
 /// - All `CALayer` mutations execute inside `CATransaction.setDisableActions(true)`.
 /// - When both `boxShadow` and `overflow: hidden` are active, `DirectView` uses an outer shadow layer

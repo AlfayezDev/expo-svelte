@@ -86,15 +86,16 @@ void testMotionGraphCore() {
     assert(g.finishCount == 1 && g.finishes[0].seq == 102 && g.finishes[0].finished);
   }
 
-  // 2. 3,000-step adversarial DST with 2x bit-exact reproducibility.
+  // 2. Multi-seed adversarial DST exercising values, derived, bindings, textBindings, tracks, occlusion, and invariants.
   auto runDst = [](uint64_t seed) -> uint64_t {
     SplitMix64 rng(seed);
     GraphState g;
     int32_t seq = 1;
     for (int32_t id = 1; id <= 32; ++id) g.createValue(id, 0.f);
     for (int step = 0; step < 3000; ++step) {
-      const int32_t op = rng.range(0, 7);
+      const int32_t op = rng.range(0, 10);
       const int32_t id = rng.range(1, 48);
+      const int32_t tag = 0x40020000 + rng.range(1, 32) * 2;
       if (op == 0) {
         g.setValue(id, (rng.unit() - 0.5f) * 400.f);
       } else if (op == 1) {
@@ -113,24 +114,36 @@ void testMotionGraphCore() {
         const float outs[2] = {0.f, 1.f};
         g.defineDerived(id, rng.range(kOpInterp, kOpAbs), a, b, 0.5f, 10.f, 2, rng.range(0, 1), ins, outs);
       } else if (op == 5) {
-        g.bindProp(rng.range(1, 64), 0x40020000 + rng.range(1, 32) * 2, rng.range(1, 19),
+        g.bindProp(rng.range(1, 64), tag, rng.range(1, 21),
                    rng.range(1, 48), 0, kExtrapClamp, nullptr, nullptr, nullptr);
       } else if (op == 6) {
         g.cancel(id);
-      } else {
+      } else if (op == 7) {
         g.unbindProp(rng.range(1, 64));
+      } else if (op == 8) {
+        const float trackOp[2] = {0.2f, 1.0f};
+        (void)g.startKeyframeTrack(rng.range(1, 16), tag, 0.f, 120.f, kFillForwards, kEaseLinear,
+                                   kTrackOpacity, 2, trackOp, nullptr, nullptr, nullptr, nullptr);
+      } else if (op == 9) {
+        (void)g.setTagVisibility(tag, static_cast<uint8_t>(rng.range(0, 3)));
+      } else {
+        (void)g.bindTextFormat(rng.range(1, 16), tag, rng.range(1, 32), 2, kTextFmtGrouping,
+                               ',', '.', 1.f, 0.f, -1e6f, 1e6f, 0.f, "$", 1, " SAR", 4);
       }
       g.step(0.008f + rng.unit() * 0.025f);
       g.collectDirtyTags();
       g.clearFinishes();
+      if ((step % 50) == 0) g.assertInvariants();
       for (int32_t i = 1; i <= 48; ++i) assert(std::isfinite(g.nodes[i].value));
     }
+    g.assertInvariants();
     return g.stateDigest64();
   };
   const uint64_t d1 = runDst(0xA11CE2026ULL);
   const uint64_t d2 = runDst(0xA11CE2026ULL);
-  assert(d1 == d2);
-  std::printf("PASS  rules:motion-graph-core (analytical + cycle-reject + batch wire + 3000-step 2x digest 0x%016llx)\n",
+  const uint64_t d3 = runDst(0xA11CE2027ULL);
+  assert(d1 == d2 && d1 != d3);
+  std::printf("PASS  rules:motion-graph-core (analytical + cycle-reject + batch wire + multi-seed 3000-step 2x digest 0x%016llx)\n",
               static_cast<unsigned long long>(d1));
 }
 
@@ -175,14 +188,15 @@ void testGestureArenaCore() {
   assert(!isValidDoubleTap(100, 400, 10.f, 10.f));
   assert(std::fabs(clampPinchScale(2.f, 3.f, 1.f, 4.f) - 4.f) < 1e-5f);
 
-  // 2. 5,000-step DST over SpecStore + physics.
+  // 2. 5,000-step DST over SpecStore (Pan + Tap + LongPress + Pinch + Detach + Cap 512) + physics.
   auto runDst = [](uint64_t seed) -> uint64_t {
     SplitMix64 rng(seed);
     SpecStore s;
     uint64_t acc = 0xcbf29ce484222325ULL;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
     for (int step = 0; step < 5000; ++step) {
-      const int32_t gid = rng.range(1, 200);
-      const int32_t act = rng.range(0, 4);
+      const int32_t gid = rng.range(1, 560);
+      const int32_t act = rng.range(0, 6);
       if (act == 0) {
         const int32_t ints[] = {kCmdUpsertTap, gid, 0x40020000 + gid * 2, kFlagEnabled, rng.range(1, 2), 260};
         const float f[] = {12.f};
@@ -192,10 +206,19 @@ void testGestureArenaCore() {
         const float f[] = {1.f, 4.f};
         s.applyBatch(ints, 7, f, 2);
       } else if (act == 2) {
+        const int32_t pInts[] = {kCmdUpsertPan, gid, 0x40020000 + gid * 2, kFlagEnabled | (rng.range(0, 1) ? kFlagEdgeLeft : kFlagEdgeRight), 1, 1, kDriveRubber, 2, kDriveAddStart, 3};
+        const float pFloats[] = {8.f, nan, 12.f, nan, nan, nan, nan, -8.f, 8.f, 24.f, 1.f, 0.f, 120.f, 1.f, -200.f, 200.f, 44.f, 0.28f, 50.f, 40.f};
+        s.applyBatch(pInts, 10, pFloats, 20);
+      } else if (act == 3) {
+        const int32_t lpInts[] = {kCmdUpsertLongPress, gid, 0x40020000 + gid * 2, kFlagEnabled, 360};
+        const float lpFloats[] = {12.f};
+        s.applyBatch(lpInts, 5, lpFloats, 1);
+      } else if (act == 4) {
         const int32_t ints[] = {kCmdSetEnabled, gid, rng.range(0, 1)};
         s.applyBatch(ints, 3, nullptr, 0);
-      } else if (act == 3) {
-        s.detachGesture(gid);
+      } else if (act == 5) {
+        const int32_t ints[] = {kCmdDetach, gid};
+        s.applyBatch(ints, 2, nullptr, 0);
       } else {
         const float mapped = mapPanDrive(10.f, (rng.unit() - 0.5f) * 200.f, rng.range(0, 2), 1.f, -100.f, 100.f, 44.f, 0.28f);
         assert(mapped >= -100.f && mapped <= 100.f);
@@ -203,13 +226,15 @@ void testGestureArenaCore() {
         std::memcpy(&mb, &mapped, 4);
         acc = (acc ^ mb) * 0x100000001b3ULL;
       }
+      assert(s.specCount <= kMaxGestures);
     }
     return acc ^ s.stateDigest64();
   };
   const uint64_t d1 = runDst(0x6E570001ULL);
   const uint64_t d2 = runDst(0x6E570001ULL);
-  assert(d1 == d2);
-  std::printf("PASS  rules:gesture-arena-core (512-cap + fail-first + edge/rubber/tap/pinch + 5000-step 2x digest 0x%016llx)\n",
+  const uint64_t d3 = runDst(0x6E570002ULL);
+  assert(d1 == d2 && d1 != d3);
+  std::printf("PASS  rules:gesture-arena-core (512-cap + fail-first + Pan/Tap/LongPress/Pinch + 5000-step 2x digest 0x%016llx)\n",
               static_cast<unsigned long long>(d1));
 }
 
@@ -275,20 +300,27 @@ void testListAnchorCore() {
     for (int step = 0; step < 5000; ++step) {
       if (step % 40 == 0) st.keyboardInset = (step % 80 == 0) ? 310.f : 0.f;
       if (step % 150 == 0) st.pendingJumpIndex = rng.range(0, st.totalCount - 1);
+      if (step % 250 == 125 && st.totalCount < 800) {
+        st.totalCount += 10;
+        winStart += 10;
+        winEnd = std::min<int32_t>(st.totalCount - 1, winEnd + 10);
+      }
       int32_t cnt = 0;
-      for (int32_t idx = winStart; idx <= winEnd && cnt < 64; ++idx) {
+      for (int32_t idx = winStart; idx <= winEnd && idx < st.totalCount && cnt < 64; ++idx) {
         const uint64_t kh = static_cast<uint64_t>(idx + 1) * 0x9e3779b97f4a7c15ULL;
-        const float h = 48.f + static_cast<float>((idx * 37) % 120);
+        const float h = 48.f + static_cast<float>(((idx * 37) + (step / 500) * 11) % 120);
         buf[cnt++] = {cnt, kRoleRow, idx, kh, h};
       }
       const float delta = (rng.unit() - 0.5f) * 180.f;
       const float vel = delta * 30.f;
       const LayoutResult res = st.layout(800.f, buf, cnt, delta, vel, 2.f);
-      // Verify strictly contiguous non-overlapping placement for consecutive rows.
+      // Verify strictly contiguous non-overlapping placement + valid requested/visible windows.
       for (int32_t i = 1; i < res.placedCount; ++i) {
         assert(std::fabs(res.placed[i].start - res.placed[i - 1].end) < 1e-3f);
       }
       assert(res.scrollOffset >= 0.f && res.contentExtent >= 800.f);
+      assert(res.reqStart >= 0 && res.reqStart <= res.reqEnd && res.reqEnd < st.totalCount);
+      if (res.firstVisibleIndex >= 0) assert(res.firstVisibleIndex <= res.lastVisibleIndex);
       winStart = res.reqStart;
       winEnd = std::min<int32_t>(res.reqEnd, winStart + 59);
       acc = (acc ^ static_cast<uint64_t>(res.firstVisibleIndex + 10)) * 0x100000001b3ULL;
@@ -323,21 +355,40 @@ void testSwipeRowCore() {
   }
   assert(settled && x == 0.f && v == 0.f);
 
-  // 2. 2,000-step adversarial DST.
-  SplitMix64 rng(0x5A19E001ULL);
-  int32_t armed = 0;
-  for (int step = 0; step < 2000; ++step) {
-    const int32_t mode = step & 1;
-    const int32_t dir = (step & 2) ? 1 : -1;
-    const float off = dragOffset(0.f, (rng.unit() - 0.5f) * 300.f, mode, 84.f, 84.f, 220.f, dir, 56.f, 76.f, 1.f);
-    assert(std::isfinite(off));
-    armed = updateArmState(off, armed, mode, 84.f, 84.f, 140.f, 12.f, dir, 50.f, 42.f);
-    const ReleaseOutcome out = resolveRelease(off, (rng.unit() - 0.5f) * 2500.f, 1.f, mode, 84.f, 84.f, armed, dir, false);
-    assert(std::isfinite(out.target));
-    const PullBadgeVisual bv = pullBadgeVisual(off, dir, 50.f, 76.f, 1.f, false, stepPopScale(1.18f, 1.f / 60.f));
-    assert(bv.opacity >= 0.f && bv.opacity <= 1.f);
-  }
-  std::printf("PASS  rules:swipe-row-core (tray+pull+RTL+spring+2000-step DST)\n");
+  // 2. 2,000-step adversarial DST with RTL symmetry and 2x bit-exact digest.
+  auto runSwipeDst = [](uint64_t seed) -> uint64_t {
+    SplitMix64 rng(seed);
+    int32_t armed = 0;
+    uint64_t acc = 0xcbf29ce484222325ULL;
+    for (int step = 0; step < 2000; ++step) {
+      const int32_t mode = step & 1;
+      const int32_t dir = (step & 2) ? 1 : -1;
+      const float rawDx = (rng.unit() - 0.5f) * 300.f;
+      const float off = dragOffset(0.f, rawDx, mode, 84.f, 84.f, 220.f, dir, 56.f, 76.f, 1.f);
+      assert(std::isfinite(off));
+      if (mode == kModePull) {
+        // RTL symmetry check: mirroring dx & dir mirrors drag offset exactly.
+        const float mirrorOff = dragOffset(0.f, -rawDx, mode, 84.f, 84.f, 220.f, -dir, 56.f, 76.f, 1.f);
+        assert(std::fabs(off + mirrorOff) < 1e-3f);
+      }
+      armed = updateArmState(off, armed, mode, 84.f, 84.f, 140.f, 12.f, dir, 50.f, 42.f);
+      assert(armed >= -1 && armed <= 1);
+      const ReleaseOutcome out = resolveRelease(off, (rng.unit() - 0.5f) * 2500.f, 1.f, mode, 84.f, 84.f, armed, dir, false);
+      assert(std::isfinite(out.target));
+      const PullBadgeVisual bv = pullBadgeVisual(off, dir, 50.f, 76.f, 1.f, false, stepPopScale(1.18f, 1.f / 60.f));
+      assert(bv.opacity >= 0.f && bv.opacity <= 1.f);
+      uint32_t ob = 0u;
+      std::memcpy(&ob, &out.target, 4);
+      acc = (acc ^ ((static_cast<uint64_t>(ob) << 16) | static_cast<uint32_t>(armed + 2))) * 0x100000001b3ULL;
+    }
+    return acc;
+  };
+  const uint64_t sw1 = runSwipeDst(0x5A19E001ULL);
+  const uint64_t sw2 = runSwipeDst(0x5A19E001ULL);
+  const uint64_t sw3 = runSwipeDst(0x5A19E002ULL);
+  assert(sw1 == sw2 && sw1 != sw3);
+  std::printf("PASS  rules:swipe-row-core (tray+pull+RTL symmetry+spring+2000-step 2x digest 0x%016llx)\n",
+              static_cast<unsigned long long>(sw1));
 }
 
 void testPhase2UnifiedMotionTracksFlipAndScrollOps() {
@@ -897,7 +948,42 @@ void testPhaseCOcclusionAndDemandPools() {
     assert(m33.readValue(1) > 1.f);
   }
 
-  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + zero-jump occlusion pause + Mutant M33)\n");
+  // 4. Audit regressions: layoutPropWrites counts real dirty frames (not bindProp), and startKeyframeTrack
+  //    preserves existing track on float-pool overflow while incrementing overflowDrops.
+  {
+    GraphState auditG;
+    assert(auditG.createValue(1, 50.f));
+    assert(auditG.bindProp(1, tagA, kPropWidth, 1, 0, kExtrapClamp, nullptr, nullptr, nullptr));
+    assert(auditG.telemetry().layoutPropWrites == 0u);  // Must be 0 before any frame drains!
+    auditG.collectDirtyTags();
+    assert(auditG.telemetry().layoutPropWrites == 1u);
+    assert(auditG.startTiming(1, 1, 100.f, 100.f, kEaseLinear));
+    assert(auditG.step(0.05f));
+    auditG.collectDirtyTags();
+    assert(auditG.telemetry().layoutPropWrites == 2u);
+
+    // Track replacement under float-pool exhaustion must NOT destroy the existing trackId=99!
+    float ops2[2] = {0.f, 1.f};
+    assert(auditG.startKeyframeTrack(99, tagA, 0.f, 200.f, kFillForwards, kEaseLinear, kTrackOpacity, 2, ops2, nullptr, nullptr, nullptr, nullptr));
+    const int32_t beforeTracks = auditG.trackCount;
+    const uint32_t beforeDrops = auditG.telemetry().overflowDrops;
+    // Fill float pool nearly full using dummy tracks.
+    float bigTransforms[kMaxTrackFrames * kTransformStride]{};
+    int32_t fillerId = 1000;
+    while (auditG.trackFloatUsed + kMaxTrackFrames * kTransformStride <= kTrackFloatPoolCap && auditG.trackCount < kMaxTracks) {
+      (void)auditG.startKeyframeTrack(fillerId++, tagB, 0.f, 100.f, kFillNone, kEaseLinear, kTrackTransform, kMaxTrackFrames, nullptr, bigTransforms, nullptr, nullptr, nullptr);
+    }
+    const int32_t countBeforeOverflow = auditG.trackCount;
+    assert(!auditG.startKeyframeTrack(99, tagA, 0.f, 200.f, kFillForwards, kEaseLinear, kTrackTransform, kMaxTrackFrames, nullptr, bigTransforms, nullptr, nullptr, nullptr));
+    assert(auditG.trackCount == countBeforeOverflow && beforeTracks == 1);
+    assert(auditG.telemetry().overflowDrops > beforeDrops);
+    bool stillHas99 = false;
+    for (int32_t i = 0; i < auditG.trackCount; ++i) if (auditG.tracks[i].trackId == 99) stillHas99 = true;
+    assert(stillHas99);
+    auditG.assertInvariants();
+  }
+
+  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow)\n");
 }
 
 }  // namespace

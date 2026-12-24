@@ -300,7 +300,11 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     } catch (_: Throwable) {}
     handler.removeCallbacksAndMessages(null)
     for (slot in 0 until directViews.size) {
-      (directViews[slot] as? EngineList)?.destroy()
+      when (val v = directViews[slot]) {
+        is EngineList -> v.destroy()
+        is EngineDirectPluginHost -> v.onDestroy()
+        is EngineModal -> v.onDrop()
+      }
       directViews[slot] = null
       directTags[slot] = 0
     }

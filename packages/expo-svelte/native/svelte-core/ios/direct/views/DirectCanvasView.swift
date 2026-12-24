@@ -9,18 +9,19 @@ public final class DirectCanvasView: UIView, DirectNodeView {
   public let directState: DirectNodeState
 
   private enum DrawCmd {
-    case fillSolid(CGPath, UIColor)
+    case fillSolid(CGPath, CGColor)
     case fillGradient(CGPath, CGGradient, CGPoint, CGPoint)
-    case stroke(CGPath, UIColor, CGFloat, Bool)
-    case rect(CGRect, CGFloat, UIColor, Bool)
-    case circle(CGPoint, CGFloat, UIColor, Bool, CGFloat)
+    case stroke(CGPath, CGColor, CGFloat, Bool)
+    case rect(CGPath, CGColor, Bool)
+    case circle(CGRect, CGColor, Bool, CGFloat)
   }
 
   private struct ScrubSeries {
     let xs: [CGFloat]
     let ys: [CGFloat]
-    let lineColor: UIColor
-    let dotColor: UIColor
+    let lineColor: CGColor
+    let dotColor: CGColor
+    let haloColor: CGColor
     let dotRadius: CGFloat
     let strokeWidth: CGFloat
   }
@@ -68,22 +69,22 @@ public final class DirectCanvasView: UIView, DirectNodeView {
     let fLen = floats.count
     let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-    while oi < oLen {
+    parseLoop: while oi < oLen {
       let op = ops[oi]
       oi += 1
       switch op {
       case 1: // BEGIN_PATH
         currentPath = CGMutablePath()
       case 2: // MOVE_TO
-        guard fi + 2 <= fLen else { break }
+        guard fi + 2 <= fLen else { break parseLoop }
         currentPath.move(to: CGPoint(x: CGFloat(floats[fi]), y: CGFloat(floats[fi + 1])))
         fi += 2
       case 3: // LINE_TO
-        guard fi + 2 <= fLen else { break }
+        guard fi + 2 <= fLen else { break parseLoop }
         currentPath.addLine(to: CGPoint(x: CGFloat(floats[fi]), y: CGFloat(floats[fi + 1])))
         fi += 2
       case 4: // CUBIC_TO
-        guard fi + 6 <= fLen else { break }
+        guard fi + 6 <= fLen else { break parseLoop }
         currentPath.addCurve(
           to: CGPoint(x: CGFloat(floats[fi + 4]), y: CGFloat(floats[fi + 5])),
           control1: CGPoint(x: CGFloat(floats[fi]), y: CGFloat(floats[fi + 1])),
@@ -93,13 +94,13 @@ public final class DirectCanvasView: UIView, DirectNodeView {
       case 5: // CLOSE_PATH
         currentPath.closeSubpath()
       case 6: // FILL_SOLID
-        guard oi + 1 <= oLen else { break }
+        guard oi + 1 <= oLen else { break parseLoop }
         let argb = ops[oi]; oi += 1
         if let copy = currentPath.copy() {
-          commands.append(.fillSolid(copy, Self.colorFromArgb(argb)))
+          commands.append(.fillSolid(copy, Self.colorFromArgb(argb).cgColor))
         }
       case 7: // FILL_LINEAR_GRADIENT
-        guard oi + 2 <= oLen, fi + 4 <= fLen else { break }
+        guard oi + 2 <= oLen, fi + 4 <= fLen else { break parseLoop }
         let c0 = Self.colorFromArgb(ops[oi]).cgColor
         let c1 = Self.colorFromArgb(ops[oi + 1]).cgColor
         oi += 2
@@ -111,17 +112,17 @@ public final class DirectCanvasView: UIView, DirectNodeView {
           commands.append(.fillGradient(copy, grad, p0, p1))
         }
       case 8: // STROKE
-        guard oi + 2 <= oLen, fi + 1 <= fLen else { break }
+        guard oi + 2 <= oLen, fi + 1 <= fLen else { break parseLoop }
         let argb = ops[oi]
         let capJoin = ops[oi + 1]
         oi += 2
         let sw = max(0.5, CGFloat(floats[fi]))
         fi += 1
         if let copy = currentPath.copy() {
-          commands.append(.stroke(copy, Self.colorFromArgb(argb), sw, (capJoin & 1) != 0))
+          commands.append(.stroke(copy, Self.colorFromArgb(argb).cgColor, sw, (capJoin & 1) != 0))
         }
       case 9: // RECT
-        guard oi + 2 <= oLen, fi + 5 <= fLen else { break }
+        guard oi + 2 <= oLen, fi + 5 <= fLen else { break parseLoop }
         let argb = ops[oi]
         let mode = ops[oi + 1]
         oi += 2
@@ -133,9 +134,10 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         )
         let rx = CGFloat(floats[fi + 4])
         fi += 5
-        commands.append(.rect(r, rx, Self.colorFromArgb(argb), mode != 0))
+        let path = rx > 0 ? UIBezierPath(roundedRect: r, cornerRadius: rx).cgPath : CGPath(rect: r, transform: nil)
+        commands.append(.rect(path, Self.colorFromArgb(argb).cgColor, mode != 0))
       case 10: // CIRCLE
-        guard oi + 2 <= oLen, fi + 4 <= fLen else { break }
+        guard oi + 2 <= oLen, fi + 4 <= fLen else { break parseLoop }
         let argb = ops[oi]
         let mode = ops[oi + 1]
         oi += 2
@@ -143,17 +145,18 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         let radius = CGFloat(floats[fi + 2])
         let sw = max(0.5, CGFloat(floats[fi + 3]))
         fi += 4
-        commands.append(.circle(center, radius, Self.colorFromArgb(argb), mode != 0, sw))
+        let ellipse = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        commands.append(.circle(ellipse, Self.colorFromArgb(argb).cgColor, mode != 0, sw))
       case 11: // SCRUB_SERIES
-        guard oi + 3 <= oLen, fi + 2 <= fLen else { break }
+        guard oi + 3 <= oLen, fi + 2 <= fLen else { break parseLoop }
         let count = Int(ops[oi])
-        let lineCol = Self.colorFromArgb(ops[oi + 1])
-        let dotCol = Self.colorFromArgb(ops[oi + 2])
+        let lineCol = Self.colorFromArgb(ops[oi + 1]).cgColor
+        let dotUiCol = Self.colorFromArgb(ops[oi + 2])
         oi += 3
         let dotR = max(2.0, CGFloat(floats[fi]))
         let lineW = max(1.0, CGFloat(floats[fi + 1]))
         fi += 2
-        guard count > 0, fi + count * 2 <= fLen else { break }
+        guard count > 0, count <= (fLen - fi) / 2 else { break parseLoop }
         var xs: [CGFloat] = []
         var ys: [CGFloat] = []
         xs.reserveCapacity(count)
@@ -163,9 +166,17 @@ public final class DirectCanvasView: UIView, DirectNodeView {
           ys.append(CGFloat(floats[fi + 1]))
           fi += 2
         }
-        scrubSeries.append(ScrubSeries(xs: xs, ys: ys, lineColor: lineCol, dotColor: dotCol, dotRadius: dotR, strokeWidth: lineW))
+        scrubSeries.append(ScrubSeries(
+          xs: xs,
+          ys: ys,
+          lineColor: lineCol,
+          dotColor: dotUiCol.cgColor,
+          haloColor: dotUiCol.withAlphaComponent(0.2).cgColor,
+          dotRadius: dotR,
+          strokeWidth: lineW
+        ))
       default:
-        break
+        break parseLoop
       }
     }
     setNeedsDisplay()
@@ -209,7 +220,7 @@ public final class DirectCanvasView: UIView, DirectNodeView {
       switch cmd {
       case let .fillSolid(path, color):
         ctx.addPath(path)
-        ctx.setFillColor(color.cgColor)
+        ctx.setFillColor(color)
         ctx.fillPath()
       case let .fillGradient(path, grad, p0, p1):
         ctx.saveGState()
@@ -219,30 +230,28 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         ctx.restoreGState()
       case let .stroke(path, color, sw, round):
         ctx.addPath(path)
-        ctx.setStrokeColor(color.cgColor)
+        ctx.setStrokeColor(color)
         ctx.setLineWidth(sw)
         ctx.setLineCap(round ? .round : .butt)
         ctx.setLineJoin(round ? .round : .miter)
         ctx.strokePath()
-      case let .rect(r, rx, color, stroke):
-        let p = rx > 0 ? UIBezierPath(roundedRect: r, cornerRadius: rx).cgPath : CGPath(rect: r, transform: nil)
-        ctx.addPath(p)
+      case let .rect(path, color, stroke):
+        ctx.addPath(path)
         if stroke {
-          ctx.setStrokeColor(color.cgColor)
+          ctx.setStrokeColor(color)
           ctx.setLineWidth(1)
           ctx.strokePath()
         } else {
-          ctx.setFillColor(color.cgColor)
+          ctx.setFillColor(color)
           ctx.fillPath()
         }
-      case let .circle(c, radius, color, stroke, sw):
-        let ellipse = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
+      case let .circle(ellipse, color, stroke, sw):
         if stroke {
-          ctx.setStrokeColor(color.cgColor)
+          ctx.setStrokeColor(color)
           ctx.setLineWidth(sw)
           ctx.strokeEllipse(in: ellipse)
         } else {
-          ctx.setFillColor(color.cgColor)
+          ctx.setFillColor(color)
           ctx.fillEllipse(in: ellipse)
         }
       }
@@ -259,7 +268,7 @@ public final class DirectCanvasView: UIView, DirectNodeView {
         let targetX = firstX + (lastX - firstX) * motionScrubX
         let targetY = sampleY(xs: s.xs, ys: s.ys, targetX: targetX)
         if !drewLine {
-          ctx.setStrokeColor(s.lineColor.cgColor)
+          ctx.setStrokeColor(s.lineColor)
           ctx.setLineWidth(s.strokeWidth)
           ctx.move(to: CGPoint(x: targetX, y: 0))
           ctx.addLine(to: CGPoint(x: targetX, y: bounds.height))
@@ -267,9 +276,9 @@ public final class DirectCanvasView: UIView, DirectNodeView {
           drewLine = true
         }
         let haloR = s.dotRadius * 2.1
-        ctx.setFillColor(s.dotColor.withAlphaComponent(0.2).cgColor)
+        ctx.setFillColor(s.haloColor)
         ctx.fillEllipse(in: CGRect(x: targetX - haloR, y: targetY - haloR, width: haloR * 2, height: haloR * 2))
-        ctx.setFillColor(s.dotColor.cgColor)
+        ctx.setFillColor(s.dotColor)
         ctx.fillEllipse(in: CGRect(x: targetX - s.dotRadius, y: targetY - s.dotRadius, width: s.dotRadius * 2, height: s.dotRadius * 2))
       }
     }

@@ -98,12 +98,12 @@ describe("Phase 5 Boot Trim & Lazy Polyfills Gate (Mutant M31)", () => {
       // Boot must NOT have evaluated any of the 4 lazy polyfill modules!
       expect(g.__bootEvalLog).toEqual([]);
 
-      // First read of `IDBKeyRange` lazily loads ONLY `indexed-db.ts`.
-      if (!("IDBKeyRange" in g) || Object.getOwnPropertyDescriptor(g, "IDBKeyRange")?.get) {
-        const kr = g.IDBKeyRange as { only?: (v: number) => number };
-        expect(kr?.only?.(42)).toBe(42);
-        expect(g.__bootEvalLog).toEqual(["indexed-db"]);
-      }
+      // First read of `IDBKeyRange` MUST be backed by a lazy getter and load ONLY `indexed-db.ts` (never self-skip).
+      const idbDesc = Object.getOwnPropertyDescriptor(g, "IDBKeyRange");
+      expect(idbDesc?.get).toBeDefined();
+      const kr = g.IDBKeyRange as { only?: (v: number) => number };
+      expect(kr?.only?.(42)).toBe(42);
+      expect(g.__bootEvalLog).toEqual(["indexed-db"]);
     } finally {
       delete g.__bootEvalLog;
       for (const [n, desc] of saved) {

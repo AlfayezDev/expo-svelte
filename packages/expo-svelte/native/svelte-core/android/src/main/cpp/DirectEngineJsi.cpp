@@ -592,6 +592,10 @@ void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept {
   directCoreSingleton().updateScrollOffset(tag, xDp, yDp);
 }
 
+void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept {
+  directCoreSingleton().publishMotionTelemetry(mt);
+}
+
 void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload) {
   EventPushOutcome outcome;
   {

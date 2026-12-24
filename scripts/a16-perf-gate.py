@@ -28,7 +28,12 @@ def adb(device: str, args: list[str], timeout: int = 60, check: bool = False) ->
     if device:
         cmd += ["-s", device]
     cmd += args
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=check)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    if check and res.returncode != 0:
+        raise RuntimeError(
+            f"adb {' '.join(args)} failed (rc={res.returncode}): {(res.stderr or res.stdout).strip()}"
+        )
+    return res
 
 
 def percentile(sorted_vals: list[float], p: float) -> float:
@@ -70,7 +75,7 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
     """Parses exact per-frame nanosecond CSV rows from `dumpsys gfxinfo <pkg> framestats`."""
     frame_ms: list[float] = []
     input_ms: list[float] = []
-    meta: dict[str, Any] = {}
+    meta: dict[str, Any] = {"dropped_flagged": 0, "dropped_outliers": 0}
 
     for m_key, pat in [
         ("total_frames", r"Total frames rendered:\s*(\d+)"),
@@ -90,7 +95,8 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
             continue
         if not in_profile or not line:
             continue
-        parts = [p for p in line.split(",") if p != ""]
+        # Preserve empty CSV cells so column indices never shift if Android adds blank fields.
+        parts = line.rstrip(",").split(",")
         if parts and parts[0] == "Flags":
             col_idx = {name: i for i, name in enumerate(parts)}
             continue
@@ -99,6 +105,7 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
         try:
             flags = int(parts[col_idx.get("Flags", 0)])
             if flags != 0:
+                meta["dropped_flagged"] += 1
                 continue
             intended = int(parts[col_idx.get("IntendedVsync", 1)])
             completed = int(parts[col_idx.get("FrameCompleted", 13)])
@@ -108,6 +115,8 @@ def parse_framestats(gfx_output: str) -> tuple[list[float], list[float], dict[st
                 dt_ms = (completed - intended) / 1_000_000.0
                 if 0.1 <= dt_ms <= 5000.0:
                     frame_ms.append(dt_ms)
+                elif dt_ms > 5000.0:
+                    meta["dropped_outliers"] += 1
             if in_start > 0 and anim_start >= in_start:
                 inp_ms = (anim_start - in_start) / 1_000_000.0
                 if 0.0 <= inp_ms <= 1000.0:
@@ -159,13 +168,16 @@ def check_aot_status(device: str, package: str) -> str:
     return m.group(1) if m else "unknown"
 
 
-def run_simpleperf_stat(device: str, package: str, duration_sec: int) -> str:
+def run_simpleperf_stat(device: str, package: str, duration_sec: int) -> tuple[int, str, float | None]:
     r = adb(
         device,
         ["shell", "/system/bin/simpleperf", "stat", "--app", package, "-e", "task-clock", "--duration", str(duration_sec)],
         timeout=duration_sec + 25,
     )
-    return (r.stdout + "\n" + r.stderr).strip()
+    out = (r.stdout + "\n" + r.stderr).strip()
+    m = re.search(r"#\s*([0-9]+(?:\.[0-9]+)?)\s+cpus used", out)
+    cpus_used = float(m.group(1)) if m else None
+    return r.returncode, out, cpus_used
 
 
 def main() -> int:
@@ -177,10 +189,12 @@ def main() -> int:
     ap.add_argument("--compile-aot", action="store_true", help="Run cmd package compile -m speed before measuring")
     ap.add_argument("--scrub", action="store_true", help="Drive horizontal scrub + scroll gesture workload")
     ap.add_argument("--swipes", type=int, default=8, help="Number of gesture sweeps during workload")
-    ap.add_argument("--idle-sec", type=float, default=3.0, help="Seconds to sample idle CPU %")
+    ap.add_argument("--idle-sec", type=float, default=3.0, help="Seconds to sample idle CPU %%")
     ap.add_argument("--tap-before-idle", default="", help="Optional X,Y pixel tap before idle CPU sampling (e.g. open occlusion modal)")
     ap.add_argument("--simpleperf", type=int, default=0, help="Optional simpleperf stat duration in seconds")
     ap.add_argument("--gate", action="store_true", help="Fail non-zero if tail/input/idle gates breach")
+    ap.add_argument("--max-frame-ms", type=float, default=24.0, help="Gate max worst-frame time (ms)")
+    ap.add_argument("--max-p99-ms", type=float, default=18.5, help="Gate max 1%% low (p99) frame time (ms)")
     ap.add_argument("--max-p95-ms", type=float, default=16.67, help="Gate max p95 frame time (ms)")
     ap.add_argument("--max-input-ms", type=float, default=4.0, help="Gate max Input stage time (ms)")
     ap.add_argument("--max-idle-frames", type=int, default=0, help="Gate max rendered frames during idle/occluded window")
@@ -189,23 +203,23 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.compile_aot:
-        adb(args.device, ["shell", "cmd", "package", "compile", "-m", "speed", "-f", args.package], timeout=120)
+        adb(args.device, ["shell", "cmd", "package", "compile", "-m", "speed", "-f", args.package], timeout=120, check=True)
 
     aot_status = check_aot_status(args.device, args.package)
 
     # Wake screen & keep unlocked
-    adb(args.device, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=10)
+    adb(args.device, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=10, check=True)
     adb(args.device, ["shell", "wm", "dismiss-keyguard"], timeout=10)
 
     # Launch target route or main activity
-    adb(args.device, ["shell", "am", "force-stop", args.package], timeout=15)
+    adb(args.device, ["shell", "am", "force-stop", args.package], timeout=15, check=True)
     time.sleep(0.6)
     if args.url:
-        adb(args.device, ["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", args.url, args.package], timeout=25)
+        adb(args.device, ["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", args.url, args.package], timeout=25, check=True)
     elif args.activity:
-        adb(args.device, ["shell", "am", "start", "-W", "-n", args.activity], timeout=25)
+        adb(args.device, ["shell", "am", "start", "-W", "-n", args.activity], timeout=25, check=True)
     else:
-        adb(args.device, ["shell", "monkey", "-p", args.package, "-c", "android.intent.category.LAUNCHER", "1"], timeout=25)
+        adb(args.device, ["shell", "monkey", "-p", args.package, "-c", "android.intent.category.LAUNCHER", "1"], timeout=25, check=True)
     time.sleep(2.5)
 
     pid = get_pid(args.device, args.package)
@@ -214,12 +228,12 @@ def main() -> int:
         return 2
 
     # Get display resolution for normalized swipe coordinates
-    wm_out = adb(args.device, ["shell", "wm", "size"], timeout=10).stdout
+    wm_out = adb(args.device, ["shell", "wm", "size"], timeout=10, check=True).stdout
     m_sz = re.search(r"(\d+)x(\d+)", wm_out)
     w_px, h_px = (int(m_sz.group(1)), int(m_sz.group(2))) if m_sz else (1080, 2340)
 
     # Reset gfxinfo before workload
-    adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10)
+    adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10, check=True)
 
     if args.scrub:
         # Drive horizontal chart scrub sweeps (y ~ 45% screen) + slider sweeps (y ~ 58%) + vertical scroll flings
@@ -229,29 +243,29 @@ def main() -> int:
         x_hi = int(w_px * 0.85)
         for i in range(args.swipes):
             if i % 3 == 0:
-                adb(args.device, ["shell", "input", "swipe", str(x_lo), str(y_chart), str(x_hi), str(y_chart), "350"], timeout=15)
+                adb(args.device, ["shell", "input", "swipe", str(x_lo), str(y_chart), str(x_hi), str(y_chart), "350"], timeout=15, check=True)
             elif i % 3 == 1:
-                adb(args.device, ["shell", "input", "swipe", str(x_hi), str(y_chart), str(x_lo), str(y_chart), "350"], timeout=15)
+                adb(args.device, ["shell", "input", "swipe", str(x_hi), str(y_chart), str(x_lo), str(y_chart), "350"], timeout=15, check=True)
             else:
-                adb(args.device, ["shell", "input", "swipe", str(x_lo), str(y_slider), str(x_hi), str(y_slider), "280"], timeout=15)
+                adb(args.device, ["shell", "input", "swipe", str(x_lo), str(y_slider), str(x_hi), str(y_slider), "280"], timeout=15, check=True)
             time.sleep(0.15)
 
-    gfx_out = adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "framestats"], timeout=20).stdout
+    gfx_out = adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "framestats"], timeout=20, check=True).stdout
     frame_ms, input_ms, gfx_meta = parse_framestats(gfx_out)
     frame_summary = summarize_tail_first(frame_ms)
     input_summary = summarize_tail_first(input_ms)
 
     if args.tap_before_idle:
         tx, ty = [p.strip() for p in args.tap_before_idle.split(",", 1)]
-        adb(args.device, ["shell", "input", "tap", tx, ty], timeout=10)
+        adb(args.device, ["shell", "input", "tap", tx, ty], timeout=10, check=True)
         time.sleep(1.0)
 
-    adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10)
+    adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10, check=True)
     idle_cpu = measure_idle_cpu_pct(args.device, pid, args.idle_sec)
-    idle_gfx = adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package], timeout=15).stdout
+    idle_gfx = adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package], timeout=15, check=True).stdout
     m_idle_fr = re.search(r"Total frames rendered:\s*(\d+)", idle_gfx)
     idle_frames = int(m_idle_fr.group(1)) if m_idle_fr else -1
-    sp_out = run_simpleperf_stat(args.device, args.package, args.simpleperf) if args.simpleperf > 0 else ""
+    sp_rc, sp_out, sp_cpus_used = run_simpleperf_stat(args.device, args.package, args.simpleperf) if args.simpleperf > 0 else (0, "", None)
 
     report = {
         "device": args.device,
@@ -264,11 +278,16 @@ def main() -> int:
         "input_tail_first": input_summary,
         "idle_frames": idle_frames,
         "idle_cpu_pct": idle_cpu,
+        "simpleperf_rc": sp_rc,
+        "simpleperf_cpus_used": sp_cpus_used,
         "simpleperf_stat": sp_out,
     }
 
     print(f"=== A16 Hardware Tail-First Perf Report ({args.device} / {args.package}) ===")
-    print(f"AOT status : {aot_status} (pid={pid}, screen={w_px}x{h_px})")
+    print(
+        f"AOT status : {aot_status} (pid={pid}, screen={w_px}x{h_px}, "
+        f"dropped_flagged={gfx_meta.get('dropped_flagged', 0)}, dropped_outliers={gfx_meta.get('dropped_outliers', 0)})"
+    )
     print(
         f"Frame ms   : max={frame_summary['max_ms']} ms ({frame_summary['min_fps']} FPS) | "
         f"1% low (p99)={frame_summary['p99_ms']} ms ({frame_summary['p99_fps']} FPS) | "
@@ -277,11 +296,11 @@ def main() -> int:
     )
     print(
         f"Input ms   : max={input_summary['max_ms']} ms | p99={input_summary['p99_ms']} ms | "
-        f"p95={input_summary['p95_ms']} ms | p50={input_summary['p50_ms']} ms"
+        f"p95={input_summary['p95_ms']} ms | p50={input_summary['p50_ms']} ms [n={input_summary['count']}]"
     )
     print(f"Idle window: frames={idle_frames}, cpu={idle_cpu}% (over {args.idle_sec}s)")
     if sp_out:
-        print("--- simpleperf stat ---")
+        print(f"--- simpleperf stat (rc={sp_rc}, cpus_used={sp_cpus_used}) ---")
         for ln in sp_out.splitlines()[:18]:
             print("  " + ln)
 
@@ -291,18 +310,36 @@ def main() -> int:
 
     if args.gate:
         failures: list[str] = []
-        if frame_summary["count"] > 0 and frame_summary["p95_ms"] > args.max_p95_ms:
-            failures.append(f"p95 frame time {frame_summary['p95_ms']} ms > {args.max_p95_ms} ms")
+        # Strictly fail-closed: missing/empty telemetry or crashed app NEVER passes!
+        if args.scrub and frame_summary["count"] == 0:
+            failures.append("zero frame samples collected during --scrub workload")
+        if args.scrub and input_summary["count"] == 0:
+            failures.append("zero input samples collected during --scrub workload")
+        if gfx_meta.get("dropped_outliers", 0) > 0:
+            failures.append(f"dropped {gfx_meta['dropped_outliers']} >5000ms outlier frames (ANR/freeze)")
+        if frame_summary["count"] > 0:
+            if frame_summary["max_ms"] > args.max_frame_ms:
+                failures.append(f"max frame time {frame_summary['max_ms']} ms > {args.max_frame_ms} ms")
+            if frame_summary["p99_ms"] > args.max_p99_ms:
+                failures.append(f"1% low (p99) frame time {frame_summary['p99_ms']} ms > {args.max_p99_ms} ms")
+            if frame_summary["p95_ms"] > args.max_p95_ms:
+                failures.append(f"p95 frame time {frame_summary['p95_ms']} ms > {args.max_p95_ms} ms")
         if input_summary["count"] > 0 and input_summary["max_ms"] > args.max_input_ms:
             failures.append(f"Input max {input_summary['max_ms']} ms > {args.max_input_ms} ms")
-        if idle_frames >= 0 and idle_frames > args.max_idle_frames:
+        if idle_frames < 0:
+            failures.append("failed to parse idle_frames from dumpsys gfxinfo")
+        elif idle_frames > args.max_idle_frames:
             failures.append(f"Idle rendered frames {idle_frames} > {args.max_idle_frames}")
-        if idle_cpu >= 0.0 and idle_cpu > args.max_idle_cpu:
+        if idle_cpu < 0.0:
+            failures.append("failed to sample idle_cpu_pct from /proc/<pid>/stat (process died?)")
+        elif idle_cpu > args.max_idle_cpu:
             failures.append(f"Idle CPU {idle_cpu}% > {args.max_idle_cpu}%")
+        if args.simpleperf > 0 and sp_rc != 0:
+            failures.append(f"simpleperf stat exited non-zero (rc={sp_rc})")
         if failures:
             print("GATE FAIL  : " + "; ".join(failures), file=sys.stderr)
             return 1
-        print("GATE PASS  : all tail-first, input, and idle budgets met!")
+        print("GATE PASS  : all tail-first (max/p99/p95), input, idle, and sample-completeness gates met!")
     return 0
 
 

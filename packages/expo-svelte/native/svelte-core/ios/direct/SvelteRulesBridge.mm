@@ -1,4 +1,5 @@
 #import "SvelteRulesBridge.h"
+#include "DirectEngineJsi.h"
 
 #include "rules/SvelteScreensCore.h"
 #include "rules/GestureArenaCore.h"
@@ -240,6 +241,7 @@
       static_cast<uint32_t>(std::max<int32_t>(0, floatCount)),
       _lastKbHeightPt,
       _lastKbProgress);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
   if (handler == nil) return;
   SvelteMotionScrollLink links[expo::sveltecore::motion::kMaxScrollLinks]{};
   const int32_t linkCnt = std::min<int32_t>(fx.addedScrollCount, expo::sveltecore::motion::kMaxScrollLinks);
@@ -262,7 +264,9 @@
 }
 
 - (BOOL)stepWithDtSec:(float)dtSec {
-  return _graph.step(dtSec) ? YES : NO;
+  const bool moved = _graph.step(dtSec);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
+  return moved ? YES : NO;
 }
 
 - (void)evaluateGraph {
@@ -299,11 +303,14 @@
 
 - (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility {
   const uint8_t vis = static_cast<uint8_t>(visibility < 0 ? 0 : (visibility > 3 ? 3 : visibility));
-  return _graph.setTagVisibility(tag, vis) ? YES : NO;
+  const bool runnable = _graph.setTagVisibility(tag, vis);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
+  return runnable ? YES : NO;
 }
 
 - (void)clear {
   _graph.clear();
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
 }
 
 - (BOOL)onLayoutChangedForTag:(int32_t)tag

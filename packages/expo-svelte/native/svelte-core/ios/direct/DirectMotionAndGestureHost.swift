@@ -167,16 +167,26 @@ public final class DirectMotionHost: NSObject {
     graph.drainRestoredTags { [weak self] tag in
       self?.restoreViewOverrides(tag: tag)
     }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
+    var beganTx = false
+    let ensureTx = {
+      if !beganTx {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        beganTx = true
+      }
+    }
+    defer {
+      if beganTx { CATransaction.commit() }
+    }
 
     graph.drainDirtyTargets { [weak self] tag, writesPtr, count in
       guard let self, let view = self.lookupView(tag) else { return }
+      ensureTx()
       self.applyWrites(tag: tag, view: view, writesPtr: writesPtr, count: count)
     }
     graph.drainDirtyTextWrites { [weak self] tag, utf8Ptr, len in
       guard let self, let tv = self.lookupView(tag) as? DirectTextView else { return }
+      ensureTx()
       let bytes = UnsafeRawBufferPointer(start: utf8Ptr, count: Int(max(0, len)))
       let str = String(decoding: bytes, as: UTF8.self)
       tv.setMotionFormattedText(str)
@@ -535,6 +545,9 @@ public final class DirectGestureHost {
   }
 
   public func onViewDeleted(tag: Int32) {
+    for tap in activeTaps where tap.spec.tag == tag {
+      lastTapUp.removeValue(forKey: tap.spec.gestureId)
+    }
     _ = arena.detachTag(tag)
     activePans.removeAll { $0.spec.tag == tag }
     activeTaps.removeAll { $0.spec.tag == tag }
@@ -543,6 +556,9 @@ public final class DirectGestureHost {
     }
     activeLongPresses.removeAll { $0.spec.tag == tag }
     activePinches.removeAll { $0.spec.tag == tag }
+    if lastTapUp.count > 64 {
+      lastTapUp.removeAll(keepingCapacity: true)
+    }
   }
 
   public var onGestureActivated: (() -> Void)?

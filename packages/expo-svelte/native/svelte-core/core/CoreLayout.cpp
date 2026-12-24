@@ -207,25 +207,28 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   uint32_t layoutBoundariesHit = 0u;
   uint32_t dirtySlots = 0u;
 
-  // Clear ONLY previously prepared-text handles (`O(measured)` instead of sweeping all `surf->headSlot` nodes).
+  const uint8_t surfIdxU8 = static_cast<uint8_t>(idx);
+  // Clear ONLY previously prepared-text handles belonging to this surface (`O(measured)`).
   for (uint16_t ps : sd.preparedTextSlots) {
-    if (ps < aux_.size()) aux_[ps].lastPreparedHandle = -1;
+    if (ps < aux_.size() && arena_.surfaceIdxOf(ps) == surfIdxU8) {
+      aux_[ps].lastPreparedHandle = -1;
+    }
   }
   sd.preparedTextSlots.clear();
 
-  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation, zero allocations).
+  // Partition pending deletes strictly by `surfaceId` in-place (preserves vector capacity, zero allocations).
   auto &surfaceDeletes = scratchSurfaceDeletes_;
   surfaceDeletes.clear();
   if (!pendingDeleteQueue_.empty()) {
-    scratchRemainingDeletes_.clear();
-    for (const auto &pd : pendingDeleteQueue_) {
-      if (pd.surfaceId == surfaceId) {
-        surfaceDeletes.push_back(pd.slot);
+    size_t keep = 0;
+    for (size_t i = 0; i < pendingDeleteQueue_.size(); ++i) {
+      if (pendingDeleteQueue_[i].surfaceId == surfaceId) {
+        surfaceDeletes.push_back(pendingDeleteQueue_[i].slot);
       } else {
-        scratchRemainingDeletes_.push_back(pd);
+        pendingDeleteQueue_[keep++] = pendingDeleteQueue_[i];
       }
     }
-    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
+    pendingDeleteQueue_.resize(keep);
   }
 
   const bool configDirty = surfaceLayoutConfigDirty_[idx];
@@ -241,9 +244,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     uint32_t visited = 0u;
     for (uint16_t slot : sd.dirtySlots) {
       if (slot >= aux_.size()) continue;
+      if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
       auto &a = aux_[slot];
       a.inDirtyList = false;
-      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
+      if (!a.createdOnWire) continue;
       ++visited;
       const int32_t tag = arena_.tagOf(slot);
       const Kind kind = arena_.kindOf(slot);
@@ -327,6 +331,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
       bool allBounded = true;
       for (uint16_t ls : sd.layoutDirtySlots) {
+        if (ls >= aux_.size() || arena_.stateOf(ls) != SlotState::Live ||
+            arena_.surfaceIdxOf(ls) != surfIdxU8) {
+          continue;
+        }
         const uint32_t b = findRelayoutBoundary(ls, rootSlot, wScale);
         if (b == kNoSlot) {
           allBounded = false;
@@ -336,9 +344,39 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         for (uint32_t k = 0; k < boundaryRootCount; ++k) {
           if (boundaryRoots[k] == static_cast<uint16_t>(b)) { dup = true; break; }
         }
-        if (!dup && boundaryRootCount < kMaxBoundaryDirtySlots) {
+        if (!dup) {
+          if (boundaryRootCount >= kMaxBoundaryDirtySlots) {
+            allBounded = false;
+            break;
+          }
           boundaryRoots[boundaryRootCount++] = static_cast<uint16_t>(b);
         }
+      }
+      // Deduplicate nested boundaries: if ancestor `A` and descendant `B` are both in `boundaryRoots`,
+      // drop `B` so `A`'s Yoga pass computes `B` once with fresh parent-relative origin and zero double DFS.
+      if (allBounded && boundaryRootCount > 1u) {
+        uint32_t writeIdx = 0u;
+        for (uint32_t k = 0u; k < boundaryRootCount; ++k) {
+          const uint16_t candidate = boundaryRoots[k];
+          bool coveredByAncestor = false;
+          uint32_t cur = arena_.parentOf(candidate);
+          uint32_t hops = 0u;
+          while (cur != kNoSlot && hops <= kMaxTreeDepth) {
+            for (uint32_t j = 0u; j < boundaryRootCount; ++j) {
+              if (j != k && boundaryRoots[j] == static_cast<uint16_t>(cur)) {
+                coveredByAncestor = true;
+                break;
+              }
+            }
+            if (coveredByAncestor) break;
+            cur = arena_.parentOf(static_cast<uint16_t>(cur));
+            ++hops;
+          }
+          if (!coveredByAncestor) {
+            boundaryRoots[writeIdx++] = candidate;
+          }
+        }
+        boundaryRootCount = writeIdx;
       }
       if (allBounded && boundaryRootCount > 0u) {
         for (uint32_t k = 0; k < boundaryRootCount; ++k) {
@@ -405,9 +443,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
   const auto tYogaEnd = std::chrono::steady_clock::now();
 
-  // Clear `layoutMutated` flags for slots dirtied in this commit.
+  // Clear `layoutMutated` flags strictly for slots still owned by this surface.
   for (uint16_t ls : sd.layoutDirtySlots) {
-    if (ls < aux_.size()) aux_[ls].layoutMutated = false;
+    if (ls < aux_.size() && arena_.surfaceIdxOf(ls) == surfIdxU8) aux_[ls].layoutMutated = false;
   }
 
   // O(subtree + dirty) Boundary-Only Diff Fast Path: skip full-surface DFS and structural passes!
@@ -441,10 +479,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
       scratchKids_.resize(mark);
     }
-    // Emit props/state/layout diff for boundary descendants first, then any remaining dirtySlots outside boundaries.
+    // Emit props/state/layout diff for boundary descendants first (skipping uncreated culled nodes!),
+    // then any remaining dirtySlots outside boundaries.
     for (uint16_t slot : ordered) {
+      if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
       auto &a = aux_[slot];
       a.inDirtyList = false;
+      if (!a.createdOnWire) continue;
       const int32_t tag = arena_.tagOf(slot);
       const Kind kind = arena_.kindOf(slot);
       bool slotMutated = false;
@@ -498,10 +539,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     uint32_t extraVisited = 0u;
     for (uint16_t slot : sd.dirtySlots) {
       if (slot >= aux_.size()) continue;
+      if (arena_.stateOf(slot) != SlotState::Live || arena_.surfaceIdxOf(slot) != surfIdxU8) continue;
       auto &a = aux_[slot];
       if (!a.inDirtyList) continue;
       a.inDirtyList = false;
-      if (arena_.stateOf(slot) != SlotState::Live || !a.createdOnWire) continue;
+      if (!a.createdOnWire) continue;
       ++extraVisited;
       const int32_t tag = arena_.tagOf(slot);
       const Kind kind = arena_.kindOf(slot);
@@ -947,9 +989,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     if (slotMutated) ++dirtySlots;
   }
 
-  // Clear dirty tracking on this surface after full structural commit.
+  // Clear dirty tracking strictly for slots owned by this surface after full structural commit.
   for (uint16_t ds : sd.dirtySlots) {
-    if (ds < aux_.size()) aux_[ds].inDirtyList = false;
+    if (ds < aux_.size() && arena_.surfaceIdxOf(ds) == surfIdxU8) aux_[ds].inDirtyList = false;
   }
   sd.clearForCommit();
 
@@ -1172,7 +1214,7 @@ CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::ve
   if (animSurfIdx < kMaxSurfaces) {
     auto &asd = surfaceDirty_[animSurfIdx];
     for (uint16_t ps : asd.preparedTextSlots) {
-      if (ps < aux_.size()) aux_[ps].lastPreparedHandle = -1;
+      if (ps < aux_.size() && arena_.surfaceIdxOf(ps) == animSurfIdx) aux_[ps].lastPreparedHandle = -1;
     }
     asd.preparedTextSlots.clear();
   }
@@ -1466,24 +1508,55 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
 }
 
 uint64_t DirectEngineCore::stateDigest64() const noexcept {
+  auto fbits = [](float f) noexcept -> uint32_t {
+    uint32_t b = 0u;
+    const float norm = (f == 0.f) ? 0.f : f;
+    std::memcpy(&b, &norm, 4);
+    return b;
+  };
   uint64_t h = 0xcbf29ce484222325ULL;
   h = fnv1aMix(h, arena_.liveCount());
   h = fnv1aMix(h, arena_.allocatedCount());
   h = fnv1aMix(h, arena_.pendingReclaimCount());
   h = fnv1aMix(h, yogaAllocatedCount_);
+  h = fnv1aMix(h, (static_cast<uint64_t>(liveKindSlabCount()) << 32) | liveAuxSlabCount());
+  h = fnv1aMix(h, (static_cast<uint64_t>(pendingDeleteQueue_.size()) << 32) | immediateReclaimedSlots_.size());
+  for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
+    const auto *sf = arena_.surfaceAt(i);
+    if (!sf || !sf->active) continue;
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(sf->surfaceId)) << 32) | sf->rootSlot);
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(sf->widthDp)) << 32) | fbits(sf->heightDp));
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(sf->density)) << 32) | fbits(sf->fontScale));
+    h = fnv1aMix(h, (static_cast<uint64_t>(sf->rtl ? 1u : 0u) << 32) | sf->nodeCount);
+  }
   for (uint32_t s = 0; s < arena_.capacity(); ++s) {
     const uint16_t slot = static_cast<uint16_t>(s);
     const SlotState st = arena_.stateOf(slot);
     if (st == SlotState::Free) continue;
+    const auto &a = aux_[slot];
+    const auto &p = props_[slot];
     h = fnv1aMix(h, (static_cast<uint64_t>(slot) << 32) | arena_.genOf(slot));
     h = fnv1aMix(h, (static_cast<uint64_t>(st) << 16) | static_cast<uint32_t>(arena_.kindOf(slot)));
-    h = fnv1aMix(h, arena_.parentOf(slot));
-    const auto &lm = aux_[slot].committedLayout;
+    h = fnv1aMix(h, (static_cast<uint64_t>(arena_.parentOf(slot)) << 32) | arena_.firstChildOf(slot));
+    h = fnv1aMix(h, (static_cast<uint64_t>(arena_.nextSiblingOf(slot)) << 32) | a.committedChildren.size());
+    const uint64_t wireBits =
+        (static_cast<uint64_t>(a.visibility) << 8) | (a.createdOnWire ? 1ULL : 0ULL) |
+        (a.insertedOnWire ? 2ULL : 0ULL) | (a.pendingDeleteOnWire ? 4ULL : 0ULL) |
+        (a.hasCulledChildren ? 8ULL : 0ULL) | (static_cast<uint64_t>(a.emittedMask) << 16);
+    h = fnv1aMix(h, wireBits);
+    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(p.backgroundColor)) << 32) | fbits(p.opacity));
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(p.radiusAll)) << 32) | static_cast<uint32_t>(p.pointerEvents));
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(p.txDp)) << 32) | fbits(p.tyDp));
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(p.sx)) << 32) | fbits(p.sy));
+    h = fnv1aMix(h, (static_cast<uint64_t>(fbits(p.rotDeg)) << 32) |
+                        (static_cast<uint32_t>(p.flags) << 16) | static_cast<uint32_t>(p.kindSlab != kNoSlab ? 1u : 0u));
+    const auto &lm = a.committedLayout;
     h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.xPxBits)) << 32) | static_cast<uint32_t>(lm.yPxBits));
     h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.wPxBits)) << 32) | static_cast<uint32_t>(lm.hPxBits));
     h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padLPxBits)) << 32) | static_cast<uint32_t>(lm.padTPxBits));
     h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padRPxBits)) << 32) | static_cast<uint32_t>(lm.padBPxBits));
-    h = fnv1aMix(h, (static_cast<uint64_t>(lm.displayNone) << 1) | static_cast<uint64_t>(lm.rtl));
+    h = fnv1aMix(h, (static_cast<uint64_t>(lm.rtlScrollContent) << 2) | (static_cast<uint64_t>(lm.displayNone) << 1) |
+                        static_cast<uint64_t>(lm.rtl));
   }
   return h;
 }
@@ -1505,10 +1578,13 @@ void DirectEngineCore::assertInvariants() const {
   listPool_.assertInvariants();
   swipePool_.assertInvariants();
   blurPool_.assertInvariants();
+  pluginPool_.assertInvariants();
+  canvasPool_.assertInvariants();
 
   uint32_t expectedYoga = 0;
   uint32_t cEdge = 0, cDecor = 0, cA11y = 0, cText = 0, cNav = 0, cOv = 0;
   uint32_t cScroll = 0, cInput = 0, cSw = 0, cSpin = 0, cImg = 0, cMod = 0, cList = 0, cSwipe = 0, cBlur = 0;
+  uint32_t cPlugin = 0, cCanvas = 0;
   for (uint32_t s = 0; s < arena_.capacity(); ++s) {
     const uint16_t slot = static_cast<uint16_t>(s);
     const SlotState st = arena_.stateOf(slot);
@@ -1540,6 +1616,8 @@ void DirectEngineCore::assertInvariants() const {
           case kList: assert(listPool_.isAlive(p.kindSlab)); ++cList; break;
           case kSwipeRow: assert(swipePool_.isAlive(p.kindSlab)); ++cSwipe; break;
           case kBlur: assert(blurPool_.isAlive(p.kindSlab)); ++cBlur; break;
+          case kDirectPlugin: assert(pluginPool_.isAlive(p.kindSlab)); ++cPlugin; break;
+          case kCanvas: assert(canvasPool_.isAlive(p.kindSlab)); ++cCanvas; break;
           default: assert(false && "Live non-kind slot holds kindSlab"); break;
         }
       }
@@ -1571,10 +1649,12 @@ void DirectEngineCore::assertInvariants() const {
   assert(cList == listPool_.liveCount());
   assert(cSwipe == swipePool_.liveCount());
   assert(cBlur == blurPool_.liveCount());
+  assert(cPlugin == pluginPool_.liveCount());
+  assert(cCanvas == canvasPool_.liveCount());
   (void)expectedYoga;
   (void)cEdge; (void)cDecor; (void)cA11y; (void)cText; (void)cNav; (void)cOv;
   (void)cScroll; (void)cInput; (void)cSw; (void)cSpin; (void)cImg; (void)cMod;
-  (void)cList; (void)cSwipe; (void)cBlur;
+  (void)cList; (void)cSwipe; (void)cBlur; (void)cPlugin; (void)cCanvas;
 }
 
 }  // namespace expo::sveltecore

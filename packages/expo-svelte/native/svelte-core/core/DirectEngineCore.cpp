@@ -682,8 +682,9 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
   // Drain any already-pending deletes belonging to this surface so slots never strand in PendingReclaim
   // and live views on the surface are cleaned up when `outBatch` is emitted.
   {
-    scratchRemainingDeletes_.clear();
-    for (const auto &pd : pendingDeleteQueue_) {
+    size_t keep = 0;
+    for (size_t i = 0; i < pendingDeleteQueue_.size(); ++i) {
+      const auto &pd = pendingDeleteQueue_[i];
       if (pd.surfaceId == surfaceId) {
         const int32_t tag = arena_.tagOf(pd.slot);
         const bool pendingOnWire = aux_[pd.slot].pendingDeleteOnWire;
@@ -699,10 +700,10 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
           (void)r;
         }
       } else {
-        scratchRemainingDeletes_.push_back(pd);
+        pendingDeleteQueue_[keep++] = pd;
       }
     }
-    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
+    pendingDeleteQueue_.resize(keep);
   }
   if (outBatch) outBatch->putInt(kOpEnd);
   arena_.deactivateSurface(static_cast<uint32_t>(idx));
@@ -989,8 +990,18 @@ void DirectEngineCore::syncYogaChildrenForSlot(uint16_t slot) {
     }
   }
 
-  YGNodeRemoveAllChildren(container);
-  for (size_t i = 0; i < newN; ++i) {
+  // Preserve common prefix & remove tail with `YGNodeRemoveChild` (instead of `YGNodeRemoveAllChildren`
+  // which shrinks-to-fit Yoga's internal `children_` vector and invalidates every prefix child's layout cache).
+  size_t prefix = 0;
+  while (prefix < oldN && prefix < newN && YGNodeGetChild(container, prefix) == ygNodes_[scratchKids_[prefix]]) {
+    ++prefix;
+  }
+  if (prefix == oldN && prefix == newN) return;
+  while (YGNodeGetChildCount(container) > prefix) {
+    YGNodeRef tail = YGNodeGetChild(container, YGNodeGetChildCount(container) - 1);
+    YGNodeRemoveChild(container, tail);
+  }
+  for (size_t i = prefix; i < newN; ++i) {
     YGNodeRef childYg = ygNodes_[scratchKids_[i]];
     if (YGNodeRef oldP = YGNodeGetParent(childYg)) {
       YGNodeRemoveChild(oldP, childYg);
@@ -1126,18 +1137,20 @@ uint32_t DirectEngineCore::reclaimSlotsFiltering(
     const uint16_t *slots,
     uint32_t count,
     std::vector<uint16_t> &reclaimedOut) noexcept {
-  reclaimedOut.clear();
   if (!slots || count == 0u || count > kMaxSlots) return 0u;
-  reclaimedOut.reserve(count);
+  const size_t baseLen = reclaimedOut.size();
+  reclaimedOut.reserve(baseLen + count);
+  uint32_t added = 0u;
   for (uint32_t i = 0u; i < count; ++i) {
     const uint16_t s = slots[i];
     const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
     if (arena_.reclaimSlot(s) == CoreStatus::Ok) {
       cascadeReclaimTag(tag, /*inDestroySurface=*/false);
       reclaimedOut.push_back(s);
+      ++added;
     }
   }
-  return static_cast<uint32_t>(reclaimedOut.size());
+  return added;
 }
 
 

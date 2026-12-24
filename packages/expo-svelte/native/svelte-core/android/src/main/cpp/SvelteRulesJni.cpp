@@ -1,4 +1,5 @@
 #include "SvelteRulesJni.h"
+#include "DirectEngineJsi.h"
 
 #include <fbjni/fbjni.h>
 
@@ -174,6 +175,7 @@ jint motionApplyBatch(
     };
     outMeta->setRegion(0, jni_pack::kMotionBatchMetaInts, meta);
   }
+  publishDirectMotionTelemetry(h->graph.telemetry());
   return h->graph.runnableWorkCount();
 }
 
@@ -181,6 +183,7 @@ jint motionStep(jni::alias_ref<jclass>, jlong handle, jfloat dtSec) {
   auto *h = fromMotionHandle(handle);
   if (!h) return 0;
   (void)h->graph.step(dtSec);
+  publishDirectMotionTelemetry(h->graph.telemetry());
   return h->graph.runnableWorkCount();
 }
 
@@ -232,7 +235,10 @@ void motionViewDeleted(jni::alias_ref<jclass>, jlong handle, jint tag) {
 
 void motionClear(jni::alias_ref<jclass>, jlong handle) {
   auto *h = fromMotionHandle(handle);
-  if (h) h->graph.clear();
+  if (h) {
+    h->graph.clear();
+    publishDirectMotionTelemetry(h->graph.telemetry());
+  }
 }
 
 jboolean motionHasActiveWork(jni::alias_ref<jclass>, jlong handle) {
@@ -244,7 +250,9 @@ jboolean motionSetTagVisibility(jni::alias_ref<jclass>, jlong handle, jint tag, 
   auto *h = fromMotionHandle(handle);
   if (!h) return JNI_FALSE;
   const uint8_t vis = static_cast<uint8_t>(visibility < 0 ? 0 : (visibility > 3 ? 3 : visibility));
-  return h->graph.setTagVisibility(tag, vis) ? JNI_TRUE : JNI_FALSE;
+  const bool runnable = h->graph.setTagVisibility(tag, vis);
+  publishDirectMotionTelemetry(h->graph.telemetry());
+  return runnable ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean motionHasFlipArms(jni::alias_ref<jclass>, jlong handle) {

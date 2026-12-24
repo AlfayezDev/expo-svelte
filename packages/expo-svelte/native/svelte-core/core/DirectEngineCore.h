@@ -675,6 +675,26 @@ class DirectEngineCore {
     telemetry_ = CommitTelemetry{};
     pendingDecodeUs_ = 0u;
     commitTextMeasures_ = 0u;
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    publishedMotionTelemetry_ = motion::MotionTelemetry{};
+    hasPublishedMotionTelemetry_ = false;
+  }
+  // Thread-safe (L0 `scrollMutex_`) telemetry snapshot published by UI-thread MotionGraph hosts
+  // (Android `SvelteRulesJni.cpp` / iOS `SvelteRulesBridge.mm`) so JS `getTelemetry()` sees real data.
+  void publishMotionTelemetry(const motion::MotionTelemetry &mt) noexcept {
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    publishedMotionTelemetry_ = mt;
+    hasPublishedMotionTelemetry_ = true;
+  }
+  bool readMotionTelemetry(motion::MotionTelemetry &out) const noexcept {
+    if (motionCore_ != nullptr) {
+      out = motionCore_->telemetry();
+      return true;
+    }
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (!hasPublishedMotionTelemetry_) return false;
+    out = publishedMotionTelemetry_;
+    return true;
   }
   // Owner-cascading rule engine hooks (Tier 2 lifetime teardown on `reclaimSlots` / `destroySurface`).
   void attachMotionCore(motion::GraphState *motion) noexcept { motionCore_ = motion; }
@@ -980,7 +1000,6 @@ class DirectEngineCore {
   std::vector<uint16_t> scratchKids_;
   std::vector<uint16_t> scratchNextChildren_;
   std::vector<uint16_t> scratchSurfaceDeletes_;
-  std::vector<PendingDelete> scratchRemainingDeletes_;
   std::vector<uint16_t> scratchNewChildren_;
   std::vector<int32_t> scratchSlotToNextIdx_;
   std::vector<uint8_t> scratchKeepOld_;
@@ -1015,6 +1034,8 @@ class DirectEngineCore {
   std::vector<float> listPlacedYDp_;
 
   CommitTelemetry telemetry_{};
+  motion::MotionTelemetry publishedMotionTelemetry_{};
+  bool hasPublishedMotionTelemetry_ = false;
   uint32_t pendingDecodeUs_ = 0u;
   uint32_t commitTextMeasures_ = 0u;
   uint32_t dstMutant_ = 0;

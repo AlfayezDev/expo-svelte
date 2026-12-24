@@ -7,6 +7,7 @@
 #include <string>
 
 #include "DirectEventRing.h"
+#include "rules/MotionGraphCore.h"
 
 namespace expo::svelteengine {
 
@@ -99,5 +100,8 @@ void dispatchDirectGestureEvent(
     float localY,
     float scale,
     float absY);
+
+// Leaf-locked UI-thread MotionTelemetry snapshot published for JS `getTelemetry().motion`.
+void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept;
 
 }  // namespace expo::svelteengine

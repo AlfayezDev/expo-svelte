@@ -43,13 +43,14 @@ class EngineDirectPluginHost(context: Context) : EngineView(context) {
 
   fun applyPluginProps(typeId: String?, ints: IntArray, floats: FloatArray, strings: Array<String>) {
     val wanted = typeId?.takeIf { it.isNotEmpty() }
-    if (wanted != activeType) {
+    if (wanted != activeType || (wanted != null && pluginView == null)) {
       teardownPluginView()
-      activeType = wanted
+      activeType = null
       if (wanted != null) {
         val factory = DirectViewRegistry.get(wanted)
         if (factory != null) {
           val child = factory.create(context)
+          activeType = wanted
           activeFactory = factory
           pluginView = child
           addView(child)

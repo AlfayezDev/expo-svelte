@@ -20,6 +20,10 @@ import {
   MOTION_MAX_BINDINGS,
   MOTION_MAX_NODES,
   MOTION_PROP_CODES,
+  MOTION_TEXT_FMT_ARABIC_DIGITS,
+  MOTION_TEXT_FMT_CLAMP,
+  MOTION_TEXT_FMT_GROUPING,
+  MOTION_TEXT_FMT_STEP,
   motionBind,
   motionBindText,
   motionSetTagVisibility,
@@ -79,7 +83,7 @@ function makeCleanTelemetry(overrides: Partial<DirectEngineTelemetry> = {}): Dir
   };
 }
 
-describe("Direct Engine v3 Telemetry & Perf Tripwires", () => {
+describe("Direct Engine v3 Telemetry Tripwire Evaluator & Binary Wire Encoders", () => {
   test("clean O(dirty) snapshot produces zero violations", () => {
     const violations = evaluatePerfTripwires(makeCleanTelemetry());
     expect(violations).toEqual([]);
@@ -196,7 +200,35 @@ describe("Direct Engine v3 Telemetry & Perf Tripwires", () => {
       expect(handle.native).toBe(true);
       expect(batches.length).toBeGreaterThan(0);
       const last = batches[batches.length - 1]!;
-      expect(last.ints).toContain(MOTION_CMD_BIND_TEXT_FORMAT);
+      const cmdIdx = last.ints.indexOf(MOTION_CMD_BIND_TEXT_FORMAT);
+      expect(cmdIdx).toBeGreaterThanOrEqual(0);
+      // Layout: [cmd, bid, tag, sourceId, decimals, flags, groupChar, decChar, prefixLen, ...prefixWords, suffixLen, ...suffixWords]
+      expect(last.ints[cmdIdx + 2]).toBe(0x40020002);
+      expect(last.ints[cmdIdx + 3]).toBe(amount.id);
+      expect(last.ints[cmdIdx + 4]).toBe(2); // decimals
+      expect(last.ints[cmdIdx + 5]).toBe(
+        MOTION_TEXT_FMT_GROUPING | MOTION_TEXT_FMT_ARABIC_DIGITS | MOTION_TEXT_FMT_CLAMP | MOTION_TEXT_FMT_STEP,
+      );
+      expect(last.ints[cmdIdx + 6]).toBe(44); // ','
+      expect(last.ints[cmdIdx + 7]).toBe(46); // '.'
+
+      const unpackUtf8 = (ints: number[], start: number): { text: string; next: number } => {
+        const len = ints[start]!;
+        const words = (len + 3) >> 2;
+        const bytes = new Uint8Array(len);
+        for (let w = 0; w < words; w++) {
+          const word = ints[start + 1 + w]!;
+          for (let b = 0; b < 4; b++) {
+            const idx = w * 4 + b;
+            if (idx < len) bytes[idx] = (word >>> (b * 8)) & 0xff;
+          }
+        }
+        return { text: new TextDecoder().decode(bytes), next: start + 1 + words };
+      };
+      const prefix = unpackUtf8(last.ints, cmdIdx + 8);
+      const suffix = unpackUtf8(last.ints, prefix.next);
+      expect(prefix.text).toBe("$");
+      expect(suffix.text).toBe(" ر.س");
       expect(last.floats.slice(-5)).toEqual([1, 0, 0, 500000, 500]);
 
       handle.dispose();

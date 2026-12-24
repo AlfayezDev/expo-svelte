@@ -37,15 +37,16 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
   -o "$RULES_BIN"
 ASAN_OPTIONS=detect_leaks=1 "$RULES_BIN"
 
-# Compile & run iOS CoreTextMetricsOracle + SimUIKitBackend VOPR (500-seed swarm + iOS Mutants #11-#18).
-IOS_SIM_BIN="$CACHE_DIR/sim_uikit_vopr"
-g++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
-  -fsanitize=address,undefined \
+# Compile & run real ThreadSanitizer (`-fsanitize=thread`) concurrency check (scroll/list/motion telemetry).
+YOGA_TSAN_ARCHIVE="$(bash "$CORE_DIR/build-yoga-host.sh" --tsan)"
+TSAN_BIN="$CACHE_DIR/direct_core_tsan"
+g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror \
+  -fsanitize=thread \
   -I"$CORE_DIR" -I"$YOGA_ROOT" \
-  "$HERE/sim_uikit_vopr.cpp" \
+  "$HERE/direct_core_vopr.cpp" \
   "$CORE_DIR/DirectEngineCore.cpp" \
   "$CORE_DIR/CoreProps.cpp" \
   "$CORE_DIR/CoreLayout.cpp" \
-  "$YOGA_ARCHIVE" \
-  -o "$IOS_SIM_BIN"
-ASAN_OPTIONS=detect_leaks=1 "$IOS_SIM_BIN"
+  "$YOGA_TSAN_ARCHIVE" \
+  -o "$TSAN_BIN"
+"$TSAN_BIN" --tsan

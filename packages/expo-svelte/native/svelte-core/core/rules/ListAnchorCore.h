@@ -5,11 +5,12 @@
 //
 // TigerStyle invariants:
 // - Unit-agnostic `float` coordinates (works in exact fractional `pt` on iOS and `px` on Android).
-// - Zero per-frame heap allocations inside `layout()` (pre-allocated bounded scratch buffers).
+// - Bounded scratch buffers (`rows_`, `placed_`) for placement; `measuredByIndex_` grows on demand up to `kMaxIndexCache`.
 // - 0-shift prepend invariance via `(anchorKeyHash, anchorOffset)`.
 // - Constant-budget velocity-biased overscan (`above + below == 2 * base`).
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -438,15 +439,24 @@ class AnchorState {
   uint64_t stateDigest64() const noexcept {
     uint64_t h = 0xcbf29ce484222325ULL;
     auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
-    mix(static_cast<uint64_t>(anchorIndex));
+    auto fbits = [](float f) noexcept -> uint32_t {
+      uint32_t b = 0u;
+      const float norm = (f == 0.f) ? 0.f : f;
+      std::memcpy(&b, &norm, 4);
+      return b;
+    };
+    assert(totalCount >= 0);
+    mix((static_cast<uint64_t>(static_cast<uint32_t>(totalCount)) << 32) | static_cast<uint32_t>(anchorIndex));
     mix(anchorKeyHash);
-    uint32_t ab = 0u, sb = 0u;
-    const float ao = (anchorOffset == 0.f) ? 0.f : anchorOffset;
-    const float so = (lastScrollOffset == 0.f) ? 0.f : lastScrollOffset;
-    std::memcpy(&ab, &ao, 4);
-    std::memcpy(&sb, &so, 4);
-    mix((static_cast<uint64_t>(ab) << 32) | sb);
-    mix(static_cast<uint64_t>((pinnedToEnd ? 2u : 0u) | (initialized ? 1u : 0u)));
+    mix((static_cast<uint64_t>(fbits(anchorOffset)) << 32) | fbits(lastScrollOffset));
+    mix((static_cast<uint64_t>(static_cast<uint32_t>(pendingJumpIndex)) << 32) |
+        (static_cast<uint32_t>(pendingJumpAlign) << 4) | (pinnedToEnd ? 2u : 0u) | (initialized ? 1u : 0u));
+    mix(static_cast<uint64_t>(measuredByIndex_.size()));
+    for (size_t i = 0; i < measuredByIndex_.size(); ++i) {
+      if (measuredByIndex_[i] > 0.f) {
+        mix((static_cast<uint64_t>(i) << 32) | fbits(measuredByIndex_[i]));
+      }
+    }
     return h;
   }
 

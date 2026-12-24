@@ -128,8 +128,9 @@ class DirectEngineJsiHostObject final
               self->sink_.deliverBatch(st, self->scratchOutBatch_, std::move(prepared));
 
               // Drain immediately reclaimed slots (e.g. deleted culled `display: none` nodes never sent to native)
-              // plus platform-confirmed deleted/exited slots when pending reclaims exist.
-              std::vector<uint16_t> reclaimed;
+              // plus platform-confirmed deleted/exited slots when pending reclaims exist (reusing scratch vector).
+              auto &reclaimed = self->scratchReclaimedOut_;
+              reclaimed.clear();
               {
                 std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
                 self->sink_.core().drainImmediateReclaimedSlots(reclaimed);
@@ -278,10 +279,7 @@ class DirectEngineJsiHostObject final
             {
               std::lock_guard<std::mutex> lock(self->sink_.coreMutex());
               ct = self->sink_.core().lastCommitTelemetry();
-              if (const auto *mc = self->sink_.core().motionCore()) {
-                mt = mc->telemetry();
-                hasMotion = true;
-              }
+              hasMotion = self->sink_.core().readMotionTelemetry(mt);
             }
             auto out = jsi::Object(runtime);
             auto commitObj = jsi::Object(runtime);
@@ -351,6 +349,7 @@ class DirectEngineJsiHostObject final
   std::vector<std::string> scratchStrings_;
   OutBatch scratchOutBatch_;
   std::vector<uint16_t> scratchReclaimCandidates_;
+  std::vector<uint16_t> scratchReclaimedOut_;
   std::vector<DirectEventRecord> scratchDrainedEvents_;
   std::vector<std::string> scratchDrainedStrings_;
 };

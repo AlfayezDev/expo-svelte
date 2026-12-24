@@ -176,7 +176,7 @@ class EngineCanvas(context: Context) : EngineView(context) {
           val dotArgb = ops[oi++]
           val dotR = max(2f, floats[fi++] * d)
           val lineW = max(1f, floats[fi++] * d)
-          if (count <= 0 || fi + count * 2 > fLen) break
+          if (count <= 0 || count > (fLen - fi) / 2) break
           val xs = FloatArray(count)
           val ys = FloatArray(count)
           for (k in 0 until count) {

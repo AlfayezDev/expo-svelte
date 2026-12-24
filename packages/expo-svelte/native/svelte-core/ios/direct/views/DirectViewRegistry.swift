@@ -65,11 +65,12 @@ public final class DirectPluginHostView: UIView, DirectNodeView {
 
   public func applyPluginProps(typeId: String?, ints: [Int32], floats: [Float], strings: [String]) {
     let wanted = (typeId?.isEmpty == false) ? typeId : nil
-    if wanted != activeType {
+    if wanted != activeType || (wanted != nil && pluginView == nil) {
       teardownPluginView()
-      activeType = wanted
+      activeType = nil
       if let wanted, let factory = DirectViewRegistry.shared.factory(for: wanted) {
         let child = factory.createView()
+        activeType = wanted
         activeFactory = factory
         pluginView = child
         addSubview(child)

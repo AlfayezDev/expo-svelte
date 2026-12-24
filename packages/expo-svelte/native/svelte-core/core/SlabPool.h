@@ -1,21 +1,15 @@
 #pragma once
 
-// Generational-slot companion slab pools and linear string arena (`SlabPool.h`).
+// Generational-slot companion slab pools (`SlabPool.h`).
 // Platform-neutral C++20 — ZERO Android, UIKit, Fabric, Folly, or JSI headers.
 //
 // Tier 2 (Node-Slot Lifetime):
 //   `SlabPool<T>` backs rare per-kind, per-edge, decor, a11y, text, nav, and override state so
 //   `NodeProps` stays a trivially-destructible ~80 B POD. Pools retain internal heap capacity
 //   across slot recycles via `resetForReuse()`, driving steady-state churn allocations to zero.
-//
-// Tier 2/3 (Surface / Scratch String Arena):
-//   `LinearStringArena` packs strings into a contiguous byte buffer reset in O(1) at surface or
-//   commit boundaries without per-string `malloc`/`free`.
 
 #include <cassert>
 #include <cstdint>
-#include <cstring>
-#include <string_view>
 #include <vector>
 
 namespace expo::sveltecore {
@@ -30,7 +24,7 @@ concept HasResetForReuse = requires(T &v) {
 template <typename T, uint16_t kMaxCap = 65535u>
 class SlabPool {
  public:
-  static_assert(kMaxCap <= kNoSlab, "SlabPool kMaxCap must fit indices < kNoSlab (0xFFFF)");
+  static_assert(kMaxCap <= kNoSlab, "SlabPool kMaxCap must fit indices [0..kNoSlab-1]");
 
   uint16_t alloc() {
     if (!freeList_.empty()) {
@@ -48,6 +42,9 @@ class SlabPool {
     const uint16_t idx = static_cast<uint16_t>(items_.size());
     items_.emplace_back();
     alive_.push_back(1u);
+    if (freeList_.capacity() < items_.size()) {
+      freeList_.reserve(items_.capacity());
+    }
     ++liveCount_;
     return idx;
   }
@@ -72,13 +69,13 @@ class SlabPool {
 
   T &at(uint16_t idx) noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
-    if (idx == kNoSlab || idx >= items_.size()) return overflowFallback_;
+    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) return overflowFallback_;
     return items_[idx];
   }
 
   const T &at(uint16_t idx) const noexcept {
     assert(idx != kNoSlab && idx < items_.size() && alive_[idx] == 1u);
-    if (idx == kNoSlab || idx >= items_.size()) return overflowFallback_;
+    if (idx == kNoSlab || idx >= items_.size() || alive_[idx] == 0u) return overflowFallback_;
     return items_[idx];
   }
 
@@ -121,6 +118,13 @@ class SlabPool {
       counted += a;
     }
     assert(counted == liveCount_);
+    std::vector<uint8_t> seenFree(items_.size(), 0u);
+    for (uint16_t idx : freeList_) {
+      assert(idx < items_.size());
+      assert(alive_[idx] == 0u);
+      assert(seenFree[idx] == 0u);
+      seenFree[idx] = 1u;
+    }
     (void)counted;
   }
 
@@ -130,40 +134,6 @@ class SlabPool {
   std::vector<uint8_t> alive_;
   uint32_t liveCount_ = 0u;
   T overflowFallback_{};
-};
-
-struct StringSlice {
-  uint32_t offset = 0u;
-  uint32_t len = 0u;
-  bool empty() const noexcept { return len == 0u; }
-};
-
-class LinearStringArena {
- public:
-  StringSlice push(std::string_view sv) {
-    if (sv.empty()) return {};
-    const uint32_t off = static_cast<uint32_t>(data_.size());
-    const uint32_t len = static_cast<uint32_t>(sv.size());
-    data_.resize(static_cast<size_t>(off) + len);
-    std::memcpy(data_.data() + off, sv.data(), len);
-    return {off, len};
-  }
-
-  std::string_view view(StringSlice slice) const noexcept {
-    if (slice.len == 0u) return {};
-    assert(static_cast<size_t>(slice.offset) + slice.len <= data_.size());
-    return std::string_view(data_.data() + slice.offset, slice.len);
-  }
-
-  void reset() noexcept { data_.clear(); }
-  void releaseMemory() noexcept {
-    data_.clear();
-    data_.shrink_to_fit();
-  }
-  size_t bytesUsed() const noexcept { return data_.size(); }
-
- private:
-  std::vector<char> data_;
 };
 
 }  // namespace expo::sveltecore

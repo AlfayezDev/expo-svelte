@@ -8,8 +8,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(cd "$HERE/../../.." && pwd)"
 RN_DIR="$(node -p "require('path').dirname(require.resolve('react-native/package.json', { paths: [process.argv[1]] }))" "$PKG")"
 YOGA_ROOT="$RN_DIR/ReactCommon/yoga"
-CACHE_DIR="$PKG/tests/dst/.cache/yoga-asan"
-ARCHIVE="$CACHE_DIR/libyoga_asan.a"
+MODE="${1:-asan}"
+if [ "$MODE" = "--tsan" ]; then
+  SAN_FLAGS="-fsanitize=thread"
+  CACHE_DIR="$PKG/tests/dst/.cache/yoga-tsan"
+  ARCHIVE="$CACHE_DIR/libyoga_tsan.a"
+else
+  SAN_FLAGS="-fsanitize=address,undefined"
+  CACHE_DIR="$PKG/tests/dst/.cache/yoga-asan"
+  ARCHIVE="$CACHE_DIR/libyoga_asan.a"
+fi
 mkdir -p "$CACHE_DIR/obj"
 
 YOGA_SRCS=(
@@ -54,7 +62,7 @@ if [ "$NEEDS_BUILD" -eq 1 ]; then
     OBJS+=("$obj")
     if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
       g++ -std=c++20 -O1 -g -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
-        -fsanitize=address,undefined \
+        $SAN_FLAGS \
         -I"$YOGA_ROOT" \
         -c "$src" -o "$obj" &
     fi

@@ -174,6 +174,12 @@ class E2eHarness {
 		public readonly kt: LineWorker,
 	) {}
 
+	async ktOk(cmd: string): Promise<string> {
+		const r = await this.kt.send(cmd);
+		if (!r.startsWith('OK')) throw new Error(`kt "${cmd}" failed: ${r}`);
+		return r;
+	}
+
 	async reset(): Promise<void> {
 		const c = await this.cpp.send('RESET');
 		if (!c.startsWith('OK ')) throw new Error(`cpp RESET failed: ${c}`);
@@ -741,11 +747,11 @@ async function runSingleSeedEpisode(
 					expect(b.status).toBe(0);
 					await h.submitMount(sid, txSeq - 1, b, false);
 				} else {
-					await h.kt.send(`START_ANIM ${target.tag}`);
-					await h.kt.send(`TOUCH_DOWN ${target.tag}`);
-					await h.kt.send(`SET_INTERACTIVE ${target.tag} 1`);
+					await h.ktOk(`START_ANIM ${target.tag}`);
+					await h.ktOk(`TOUCH_DOWN ${target.tag}`);
+					await h.ktOk(`SET_INTERACTIVE ${target.tag} 1`);
 					if (rng.chance(1, 2)) {
-						await h.kt.send(`TOUCH_CANCEL ${target.tag}`);
+						await h.ktOk(`TOUCH_CANCEL ${target.tag}`);
 					}
 					cov.auxTouchCancelAndAnim++;
 				}
@@ -753,7 +759,7 @@ async function runSingleSeedEpisode(
 		} else if (op < 75) {
 			// Nested TransactionOrder HOLD / RELEASE + visual fast-path race + injected apply() throw!
 			if (holdDepth < 3 && rng.chance(2, 3)) {
-				await h.kt.send('HOLD');
+				await h.ktOk('HOLD');
 				holdDepth++;
 				if (holdDepth >= 2) cov.nestedHoldAndRelease++;
 				// Fire a visual fast-path update with higher txSeq while structural commits are held!
@@ -767,11 +773,11 @@ async function runSingleSeedEpisode(
 					cov.visualFastPathRace++;
 				}
 			} else if (holdDepth > 0) {
-				await h.kt.send('RELEASE');
+				await h.ktOk('RELEASE');
 				holdDepth--;
 			}
 			if (rng.chance(1, 3)) {
-				await h.kt.send('SUBMIT_THROW');
+				await h.ktOk('SUBMIT_THROW');
 				cov.applyThrowRecovery++;
 			}
 		} else if (op < 82) {
@@ -826,7 +832,7 @@ async function runSingleSeedEpisode(
 				const dropSid = rng.pick(activeSurfaces);
 				// Release holds and drain queue before sweeping so in-flight commits settle cleanly.
 				while (holdDepth > 0) {
-					await h.kt.send('RELEASE');
+					await h.ktOk('RELEASE');
 					holdDepth--;
 				}
 				for (;;) {
@@ -859,15 +865,18 @@ async function runSingleSeedEpisode(
 
 	// Quiesce: release all holds, pump all queued transactions, finish all EXITING screens, drain all reclaims!
 	while (holdDepth > 0) {
-		await h.kt.send('RELEASE');
+		await h.ktOk('RELEASE');
 		holdDepth--;
 	}
+	let finalPending = -1;
 	for (let guard = 0; guard < 128; guard++) {
 		const p = await h.pump(64);
 		expect(p.status).toBe('OK');
 		for (const s of p.reclaims) delayedReclaims.push(s);
+		finalPending = p.pending;
 		if (p.pending === 0) break;
 	}
+	expect(finalPending).toBe(0);
 	for (const slot of [...exitingSlots.keys()]) {
 		const rec = await h.finishExit(slot);
 		for (const s of rec) delayedReclaims.push(s);

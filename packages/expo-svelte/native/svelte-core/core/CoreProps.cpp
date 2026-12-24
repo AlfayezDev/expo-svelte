@@ -1500,7 +1500,7 @@ CoreStatus DirectEngineCore::unsetSingleProp(
     case kPropInputSelection:
       if (arena_.kindOf(slot) == kInput && p.kindSlab != kNoSlab) {
         auto &in = inputPool_.at(p.kindSlab);
-        in.selectionCode = 0;
+        in.selectionCode = -1;
         in.selectionStart = -1;
         in.selectionEnd = -1;
       }
@@ -1887,10 +1887,15 @@ CoreStatus DirectEngineCore::execCommands(
       case kCmdReclaimSlots: {
         int32_t count = 0;
         if (!readInt(cmds, cursor, cmdCount, count) || count < 0 ||
-            cursor + static_cast<uint32_t>(count) > cmdCount)
+            static_cast<uint32_t>(count) > cmdCount - cursor ||
+            static_cast<uint32_t>(count) > kMaxSlots)
           return CoreStatus::TruncatedCommand;
         for (int32_t i = 0; i < count; ++i) {
-          const uint16_t s = static_cast<uint16_t>(cmds[cursor++]);
+          const int32_t rawSlot = cmds[cursor++];
+          if (rawSlot < 0 || rawSlot >= static_cast<int32_t>(kMaxSlots)) {
+            return CoreStatus::InvalidStateTransition;
+          }
+          const uint16_t s = static_cast<uint16_t>(rawSlot);
           const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
           const CoreStatus st = arena_.reclaimSlot(s);
           if (st != CoreStatus::Ok) return st;

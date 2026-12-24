@@ -238,11 +238,13 @@ class MotionGraph(private val viewFor: (Int) -> View?) {
       if (count > 0) applyWriteSpan(tag, 0, count)
       val tn = MotionGraphCoreJni.collectTagTextWrites(h, tag, dirtyTextLens, dirtyTextBytes)
       if (tn > 0) {
-        val len = dirtyTextLens[0]
-        if (len >= 0 && len <= dirtyTextBytes.size) {
-          (viewFor(tag) as? expo.modules.svelteengine.views.EngineText)?.setDirectFormattedText(
-            String(dirtyTextBytes, 0, len, Charsets.UTF_8),
-          )
+        val tv = viewFor(tag) as? expo.modules.svelteengine.views.EngineText
+        var off = 0
+        for (k in 0 until tn) {
+          val len = dirtyTextLens[k]
+          if (len < 0 || off + len > dirtyTextBytes.size) break
+          tv?.setDirectFormattedText(String(dirtyTextBytes, off, len, Charsets.UTF_8))
+          off += len
         }
       }
     }
