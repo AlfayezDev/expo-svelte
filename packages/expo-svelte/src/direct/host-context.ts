@@ -97,6 +97,12 @@ export interface DirectHostHooks {
   onPostFlush?(surfaceId: number, hadRemovals: boolean): void;
   /** Called when a Direct node is torn down from a surface (teardownSubtree / stopSurface). */
   onNodeUnmounted?(node: unknown, tag: number): void;
+  /**
+   * Optional reactive-tracking boundary (Svelte 5 `untrack`) used around every user `ref` attach/detach
+   * callback so `$state` writes inside `ref={(h) => { el = h; }}` never throw `state_unsafe_mutation`
+   * during `BLOCK_EFFECT` teardown, error-boundary recovery, or synchronous `flushAll()`.
+   */
+  untrack?<T>(fn: () => T): T;
 }
 
 export interface DirectHostContext {

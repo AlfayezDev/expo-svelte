@@ -162,26 +162,34 @@ inline float mapPanDrive(
     float maxVal,
     float rubberLinearEndDp,
     float rubberFactor) noexcept {
+  const float safeStart = std::isfinite(startValue) ? startValue : 0.f;
+  const float safeDelta = std::isfinite(deltaDp) ? deltaDp : 0.f;
+  const float safeScale = std::isfinite(scale) ? scale : 1.f;
   float raw = 0.f;
   if (mode == kDriveAddStart) {
-    raw = startValue + deltaDp * scale;
+    raw = safeStart + safeDelta * safeScale;
   } else if (mode == kDriveRubber) {
-    const float scaled = deltaDp * scale;
+    const float scaled = safeDelta * safeScale;
     if (scaled <= 0.f) {
-      raw = startValue;
+      raw = safeStart;
     } else {
-      const float lin = std::max(1.f, rubberLinearEndDp);
-      const float rf = rubberFactor < 0.05f ? 0.05f : (rubberFactor > 1.f ? 1.f : rubberFactor);
+      const float lin = std::isfinite(rubberLinearEndDp) ? std::max(1.f, rubberLinearEndDp) : 44.f;
+      const float rfRaw = std::isfinite(rubberFactor) ? rubberFactor : 0.28f;
+      const float rf = rfRaw < 0.05f ? 0.05f : (rfRaw > 1.f ? 1.f : rfRaw);
       const float mapped = scaled <= lin ? (scaled * 0.72f) : (lin * 0.72f + (scaled - lin) * rf);
-      raw = startValue + mapped;
+      raw = safeStart + mapped;
     }
   } else {
-    raw = deltaDp * scale;
+    raw = safeDelta * safeScale;
   }
   const float lo = std::isfinite(minVal) ? minVal : -std::numeric_limits<float>::infinity();
   const float hi = std::isfinite(maxVal) ? maxVal : std::numeric_limits<float>::infinity();
   const float mn = std::min(lo, hi);
   const float mx = std::max(lo, hi);
+  if (!std::isfinite(raw)) {
+    const float fallback = safeStart < mn ? mn : (safeStart > mx ? mx : safeStart);
+    return std::isfinite(fallback) ? fallback : 0.f;
+  }
   return raw < mn ? mn : (raw > mx ? mx : raw);
 }
 
@@ -224,12 +232,16 @@ inline float clampPinchScale(
     float spanRatio,
     float minScale,
     float maxScale) noexcept {
-  const float lo = std::min(minScale, maxScale);
-  const float hi = std::max(minScale, maxScale);
+  const float safeMin = std::isfinite(minScale) ? minScale : 1.f;
+  const float safeMax = std::isfinite(maxScale) ? maxScale : 4.f;
+  const float lo = std::min(safeMin, safeMax);
+  const float hi = std::max(safeMin, safeMax);
+  const float safeStart = std::isfinite(startScale) ? startScale : lo;
   if (!std::isfinite(spanRatio) || spanRatio <= 0.f) {
-    return startScale < lo ? lo : (startScale > hi ? hi : startScale);
+    return safeStart < lo ? lo : (safeStart > hi ? hi : safeStart);
   }
-  const float s = startScale * spanRatio;
+  const float s = safeStart * spanRatio;
+  if (!std::isfinite(s)) return s > 0.f ? hi : lo;
   return s < lo ? lo : (s > hi ? hi : s);
 }
 

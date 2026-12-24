@@ -3,7 +3,7 @@ import {
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   writeReleaseAssets
-} from "./chunk-BTPJNTOT.js";
+} from "./chunk-VJGMT7JU.js";
 import {
   platformExtensions
 } from "./chunk-WVZIFN6F.js";

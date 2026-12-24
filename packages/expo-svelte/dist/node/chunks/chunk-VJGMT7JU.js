@@ -1,6 +1,6 @@
 import {
   lowerWithMap
-} from "./chunk-HWZRFXQW.js";
+} from "./chunk-M7RIJJ65.js";
 import {
   NODE_CRYPTO,
   QUICK_CRYPTO,
@@ -29,7 +29,7 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-DTTT2KAK.js";
+} from "./chunk-4KUIPGBC.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";
@@ -40,7 +40,7 @@ import {
 } from "./chunk-VV3FTVYI.js";
 import {
   buildClasses
-} from "./chunk-ZOGQX6FK.js";
+} from "./chunk-VSSSET3T.js";
 
 // src/vite-native/assets.ts
 import { createHash } from "node:crypto";

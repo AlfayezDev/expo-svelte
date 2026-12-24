@@ -11,7 +11,7 @@ var subscribe = createSubscriber((update) => {
   return () => reactiveUpdates.delete(update);
 });
 
-// src/runtime/color-convert.ts
+// src/color-convert.ts
 function indexOfTop(text, char) {
   let depth = 0;
   for (let i = 0; i < text.length; i++) {

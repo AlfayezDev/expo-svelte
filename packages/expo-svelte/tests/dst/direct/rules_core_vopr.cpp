@@ -983,7 +983,23 @@ void testPhaseCOcclusionAndDemandPools() {
     auditG.assertInvariants();
   }
 
-  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow)\n");
+  // NaN/Inf fail-closed sanitization regressions across GestureArenaCore, ListAnchorCore, and SwipeRowCore.
+  {
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+    assert(std::isfinite(gesture::mapPanDrive(10.f, nanF, gesture::kDriveRubber, 1.f, -50.f, 50.f, 44.f, 0.28f)));
+    assert(std::isfinite(gesture::mapPanDrive(nanF, infF, gesture::kDriveAddStart, 1.f, -50.f, 50.f, 44.f, 0.28f)));
+    assert(std::isfinite(gesture::clampPinchScale(nanF, nanF, 1.f, 4.f)));
+    const auto sp = swipe::stepSpring(nanF, infF, 0.f, nanF);
+    assert(std::isfinite(sp.pos) && std::isfinite(sp.vel));
+    list::AnchorState ls;
+    ls.totalCount = 10;
+    list::MountedItem m{0, list::kRoleRow, 0, 1ULL, 50.f};
+    const auto lr = ls.layout(nanF, &m, 1, nanF, infF, nanF);
+    assert(std::isfinite(lr.scrollOffset) && std::isfinite(lr.contentExtent));
+  }
+
+  std::printf("PASS  rules:phase-c-occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow + NaN safety)\n");
 }
 
 }  // namespace

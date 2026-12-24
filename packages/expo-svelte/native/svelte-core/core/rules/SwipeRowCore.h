@@ -219,21 +219,27 @@ inline SpringStep stepSpring(
     float damping = kSpringDamping,
     float epsilonPos = 0.35f,
     float epsilonVel = 5.f) noexcept {
-  const float dt = dtSec < 0.f ? 0.f : (dtSec > 0.05f ? 0.05f : dtSec);
+  const float safeTarget = std::isfinite(target) ? target : 0.f;
+  const float safePos = std::isfinite(pos) ? pos : safeTarget;
+  const float safeVel = std::isfinite(vel) ? vel : 0.f;
+  const float dt = (!std::isfinite(dtSec) || dtSec < 0.f) ? 0.f : (dtSec > 0.05f ? 0.05f : dtSec);
   if (dt == 0.f) {
-    const bool done = std::fabs(pos - target) <= epsilonPos && std::fabs(vel) <= epsilonVel;
-    return done ? SpringStep{target, 0.f, true} : SpringStep{pos, vel, false};
+    const bool done = std::fabs(safePos - safeTarget) <= epsilonPos && std::fabs(safeVel) <= epsilonVel;
+    return done ? SpringStep{safeTarget, 0.f, true} : SpringStep{safePos, safeVel, false};
   }
   const float sub = dt / 4.f;
-  float x = pos;
-  float v = vel;
+  float x = safePos;
+  float v = safeVel;
   for (int k = 0; k < 4; ++k) {
-    const float accel = -stiffness * (x - target) - damping * v;
+    const float accel = -stiffness * (x - safeTarget) - damping * v;
     v += accel * sub;
     x += v * sub;
   }
-  if (std::fabs(x - target) <= epsilonPos && std::fabs(v) <= epsilonVel) {
-    return {target, 0.f, true};
+  if (!std::isfinite(x) || !std::isfinite(v)) {
+    return {safeTarget, 0.f, true};
+  }
+  if (std::fabs(x - safeTarget) <= epsilonPos && std::fabs(v) <= epsilonVel) {
+    return {safeTarget, 0.f, true};
   }
   return {x, v, false};
 }

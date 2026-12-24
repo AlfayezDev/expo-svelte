@@ -209,7 +209,11 @@ class AnchorState {
       float scrollDelta = 0.f,
       float velocityUnitsPerSec = 0.f,
       float scaleForTolerance = 1.f) {
-    const float vp = std::max(0.f, viewport);
+    // Fail-closed NaN/Inf sanitization so hostile touch/scroll telemetry can never poison anchor state.
+    const float vp = std::isfinite(viewport) ? std::max(0.f, viewport) : 0.f;
+    scrollDelta = std::isfinite(scrollDelta) ? scrollDelta : 0.f;
+    velocityUnitsPerSec = std::isfinite(velocityUnitsPerSec) ? velocityUnitsPerSec : 0.f;
+    scaleForTolerance = (std::isfinite(scaleForTolerance) && scaleForTolerance > 0.f) ? scaleForTolerance : 1.f;
     const float effectivePadEnd = padEnd + keyboardInset;
 
     bool hasHeader = false, hasFooter = false, hasEmpty = false;

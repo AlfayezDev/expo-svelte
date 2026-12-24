@@ -442,6 +442,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         }
       }
     },
+
+    untrack,
   };
 
   const ctx = createDefaultDirectHostContext(options.jsi, foreignAdapter, {
@@ -733,7 +735,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     setInvalidationSink((node, reason) => host.onInvalidate(node, reason));
     setHostStateReader((node) => host.readHostState(node));
     setTransitionSink(acquireTransitionHold);
-    setUnlinkSink((node) => host.onUnlink(node));
+    setUnlinkSink((node) => untrack(() => host.onUnlink(node)));
     setAnimationDriver(animationDriver);
     setRefSink((node) => untrack(() => host.deliverEarlyRef(node)));
     registerHostResizeObserver((target, listener) => {

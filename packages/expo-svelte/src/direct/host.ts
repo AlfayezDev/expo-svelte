@@ -203,13 +203,20 @@ export class DirectHost {
     else this.liveSlotRecords = Math.max(0, this.liveSlotRecords - 1);
   }
 
+  /** Invokes a user `ref` attach/detach callback outside any active Svelte reaction (`state_unsafe_mutation`). */
+  private invokeRef(fn: (handle: DirectHostHandle | null) => void, handle: DirectHostHandle | null): void {
+    const u = this.ctx.hooks?.untrack;
+    if (u) u(() => fn(handle));
+    else fn(handle);
+  }
+
   /** Single unified teardown path for a `NodeRecord` (shared by `stopSurface` and `teardownSubtree`). */
   private releaseSlotRecord(rec: NodeRecord, emitDelete: boolean): void {
     if (rec.activeRef) {
       const fn = rec.activeRef;
       rec.activeRef = null;
       rec.activeRefRaw = null;
-      fn(null);
+      this.invokeRef(fn, null);
     }
     if (rec.foreignMounted) {
       this.ctx.foreignAdapter?.unmountSlot(rec.tag);
@@ -453,7 +460,7 @@ export class DirectHost {
       if (earlyFn) {
         this.earlyRefFn.delete(node);
         this.earlyRefRaw.delete(node);
-        earlyFn(null);
+        this.invokeRef(earlyFn, null);
       }
     }
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
@@ -742,7 +749,7 @@ export class DirectHost {
     const prevRaw = this.earlyRefRaw.get(node) ?? null;
     if (rawRef === prevRaw) return;
     const prevFn = this.earlyRefFn.get(node);
-    if (prevFn) prevFn(null);
+    if (prevFn) this.invokeRef(prevFn, null);
     this.earlyRefRaw.set(node, rawRef);
     const nextRef: ((h: DirectHostHandle | null) => void) | null =
       typeof rawRef === "function"
@@ -754,7 +761,7 @@ export class DirectHost {
           : null;
     if (nextRef) {
       this.earlyRefFn.set(node, nextRef);
-      nextRef(this.handleForNode(node));
+      this.invokeRef(nextRef, this.handleForNode(node));
     } else {
       this.earlyRefFn.delete(node);
     }
@@ -993,7 +1000,7 @@ export class DirectHost {
           const refRec = this.spanActiveRefs.get(spanNode);
           if (refRec) {
             this.spanActiveRefs.delete(spanNode);
-            refRec.fn?.(null);
+            if (refRec.fn) this.invokeRef(refRec.fn, null);
           }
           const stag = this.virtualSpanTagByNode.get(spanNode);
           if (stag !== undefined) {
@@ -1031,7 +1038,7 @@ export class DirectHost {
       const refRec = this.spanActiveRefs.get(oldSpan);
       if (refRec) {
         this.spanActiveRefs.delete(oldSpan);
-        refRec.fn?.(null);
+        if (refRec.fn) this.invokeRef(refRec.fn, null);
       }
       const stag = this.virtualSpanTagByNode.get(oldSpan);
       if (stag !== undefined) {
@@ -1054,7 +1061,7 @@ export class DirectHost {
         const oldFn = standalone.activeRef;
         standalone.activeRef = null;
         standalone.activeRefRaw = null;
-        oldFn(null);
+        this.invokeRef(oldFn, null);
       }
     } else if (!existing && rawRef !== null && this.earlyRefRaw.get(spanNode) === rawRef) {
       existing = { raw: rawRef, fn: this.earlyRefFn.get(spanNode) ?? null };
@@ -1065,7 +1072,7 @@ export class DirectHost {
     }
     const prevRaw = existing?.raw ?? null;
     if (rawRef === prevRaw) return;
-    if (existing?.fn) existing.fn(null);
+    if (existing?.fn) this.invokeRef(existing.fn, null);
     const nextFn: ((h: DirectHostHandle | null) => void) | null =
       typeof rawRef === "function"
         ? (rawRef as (h: DirectHostHandle | null) => void)
@@ -1076,7 +1083,7 @@ export class DirectHost {
           : null;
     if (nextFn) {
       this.spanActiveRefs.set(spanNode, { raw: rawRef, fn: nextFn });
-      nextFn(this.handleForNode(spanNode));
+      this.invokeRef(nextFn, this.handleForNode(spanNode));
     } else {
       this.spanActiveRefs.delete(spanNode);
     }
@@ -1088,7 +1095,7 @@ export class DirectHost {
       const fn = rec.activeRef;
       rec.activeRef = null;
       rec.activeRefRaw = null;
-      fn(null);
+      this.invokeRef(fn, null);
     }
     this.clearInlineSpans(rec);
     for (let i = 0; i < rec.prevChildRecords.length; i++) {
@@ -1632,7 +1639,7 @@ export class DirectHost {
         this.virtualSpanTagByNode.delete(node);
       }
       this.committedVirtualSpans.delete(node);
-      prevSpan.fn?.(null);
+      if (prevSpan.fn) this.invokeRef(prevSpan.fn, null);
       rec.activeRefRaw = rawRef;
       const nextRef: ((h: DirectHostHandle | null) => void) | null =
         typeof rawRef === "function"
@@ -1643,9 +1650,9 @@ export class DirectHost {
               }
             : null;
       rec.activeRef = nextRef;
-      if (nextRef) nextRef(this.handleFor(rec));
+      if (nextRef) this.invokeRef(nextRef, this.handleFor(rec));
     } else if (rawRef !== rec.activeRefRaw) {
-      if (rec.activeRef) rec.activeRef(null);
+      if (rec.activeRef) this.invokeRef(rec.activeRef, null);
       rec.activeRefRaw = rawRef;
       const nextRef: ((h: DirectHostHandle | null) => void) | null =
         typeof rawRef === "function"
@@ -1656,7 +1663,7 @@ export class DirectHost {
               }
             : null;
       rec.activeRef = nextRef;
-      if (nextRef) nextRef(this.handleFor(rec));
+      if (nextRef) this.invokeRef(nextRef, this.handleFor(rec));
     }
 
     // Text nodes flatten nested spans & inline text into `CMD_SET_TEXT_FRAGMENTS` (zero child Yoga nodes!).
