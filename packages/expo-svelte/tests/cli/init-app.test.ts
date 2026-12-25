@@ -68,10 +68,8 @@ describe("init in a fresh sv project", () => {
     expect(yaml.startsWith("engineStrict: true\nallowBuilds:\n  esbuild: true\n")).toBe(true);
     // pnpm hashes the name of the library's folder (which would keep `_patch_hash=<hash>`, and Android's prefab tool cannot take an "=" in a package path), and a second init leaves it.
     expect(yaml).toContain("\nvirtualStoreDirMaxLength: 60\n");
-    // Only the Metro config package override is written; consumer apps need zero patches.
     expect(yaml).toContain(`  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(yaml).not.toContain("patchedDependencies:");
-    expect(yaml).not.toContain("expo-modules-core");
     expect(existsSync(join(root, "patches/expo-svelte"))).toBe(false);
     expect(patchFiles()).toEqual([]);
   });
@@ -485,7 +483,7 @@ describe("the Metro config package follows React Native", () => {
     const root = project();
     const plan = planInit(root);
     const workspace = plan.changes.find((change) => change.path === "pnpm-workspace.yaml");
-    expect(workspace?.summary).toContain("overrides: @react-native/metro-config");
+    expect(workspace?.summary).toContain("overrides: expo-modules-core, @react-native/metro-config");
     expect(appDependencies["react-native"]).toBe(peerVersion("react-native"));
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
