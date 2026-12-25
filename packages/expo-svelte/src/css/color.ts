@@ -3,7 +3,7 @@
  * `oklch()`, the named colors and `color-mix()` in srgb, oklab and oklch. OKLab goes to sRGB through Björn Ottosson's matrices and the
  * sRGB transfer function; a colour outside the sRGB gamut is clamped per channel (what Tailwind's documented hex values are).
  */
-import { indexOfTop, splitTop } from "./parse.ts";
+import { indexOfTop, splitTop } from "./split.ts";
 
 /** Either sRGB (channels 0..1, gamma encoded) or OKLab (`L`, `a`, `b`), with an alpha. Channels may be outside their range until `toRgbString`. */
 type Color = { space: "srgb" | "oklab"; c: [number, number, number]; alpha: number };

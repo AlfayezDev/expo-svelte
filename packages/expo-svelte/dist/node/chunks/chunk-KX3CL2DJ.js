@@ -11,114 +11,7 @@ var subscribe = createSubscriber((update) => {
   return () => reactiveUpdates.delete(update);
 });
 
-// src/css/parse.ts
-function readChunk(css, from) {
-  let text = "";
-  let depth = 0;
-  let i = from;
-  let space = false;
-  while (i < css.length) {
-    const c = css[i];
-    if (c === "/" && css[i + 1] === "*") {
-      const close = css.indexOf("*/", i + 2);
-      i = close < 0 ? css.length : close + 2;
-      space = true;
-      continue;
-    }
-    if (c === "\\") {
-      if (space && text !== "") text += " ";
-      space = false;
-      text += c + (css[i + 1] ?? "");
-      i += 2;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      if (space && text !== "") text += " ";
-      space = false;
-      let j = i + 1;
-      while (j < css.length && css[j] !== c) j += css[j] === "\\" ? 2 : 1;
-      text += css.slice(i, j + 1);
-      i = j + 1;
-      continue;
-    }
-    if (depth === 0 && (c === ";" || c === "{" || c === "}")) break;
-    if (c === "(" || c === "[") depth++;
-    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
-    if (c === " " || c === "\n" || c === "	" || c === "\r" || c === "\f") {
-      space = true;
-      i++;
-      continue;
-    }
-    if (space && text !== "") text += " ";
-    space = false;
-    text += c;
-    i++;
-  }
-  return { text, end: i };
-}
-function skipBlank(css, from) {
-  let i = from;
-  while (i < css.length) {
-    const c = css[i];
-    if (c === " " || c === "\n" || c === "	" || c === "\r" || c === "\f") i++;
-    else if (c === "/" && css[i + 1] === "*") {
-      const close = css.indexOf("*/", i + 2);
-      i = close < 0 ? css.length : close + 2;
-    } else break;
-  }
-  return i;
-}
-function parseBody(css, from, nested) {
-  const items = [];
-  let i = from;
-  while (true) {
-    i = skipBlank(css, i);
-    if (i >= css.length) return { items, end: i };
-    const c = css[i];
-    if (c === "}" && nested) return { items, end: i + 1 };
-    if (c === ";" || c === "}") {
-      i++;
-      continue;
-    }
-    if (c === "@") {
-      const { text: text2, end: end2 } = readChunk(css, i + 1);
-      const space = text2.search(/[\s(]/);
-      const name = (space < 0 ? text2 : text2.slice(0, space)).toLowerCase();
-      const prelude = space < 0 ? "" : text2.slice(space).trim();
-      if (css[end2] === "{") {
-        const inner = parseBody(css, end2 + 1, true);
-        items.push({ kind: "at", name, prelude, body: inner.items });
-        i = inner.end;
-      } else {
-        items.push({ kind: "at", name, prelude, body: null });
-        i = end2 + 1;
-      }
-      continue;
-    }
-    const { text, end } = readChunk(css, i);
-    if (css[end] === "{") {
-      const inner = parseBody(css, end + 1, true);
-      items.push({ kind: "rule", selector: text, body: inner.items });
-      i = inner.end;
-      continue;
-    }
-    i = css[end] === ";" ? end + 1 : end;
-    const colon = indexOfTop(text, ":");
-    if (colon <= 0) continue;
-    const property = text.slice(0, colon).trim();
-    let value = text.slice(colon + 1).trim();
-    let important = false;
-    const bang = /\s*!\s*important\s*$/i.exec(value);
-    if (bang) {
-      important = true;
-      value = value.slice(0, bang.index);
-    }
-    items.push({ kind: "decl", property: property.startsWith("--") ? property : property.toLowerCase(), value, important });
-  }
-}
-function parseCss(css) {
-  return parseBody(css, 0, false).items;
-}
+// src/css/split.ts
 function indexOfTop(text, char) {
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
@@ -156,308 +49,6 @@ function splitTop(text, separator) {
   }
   push(text.length);
   return parts;
-}
-function readIdent(text, from) {
-  let name = "";
-  let i = from;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === "\\") {
-      const hex = /^[0-9a-fA-F]{1,6}/.exec(text.slice(i + 1, i + 7));
-      if (hex) {
-        const code = Number.parseInt(hex[0], 16);
-        name += String.fromCodePoint(code === 0 || code > 1114111 ? 65533 : code);
-        i += 1 + hex[0].length;
-        if (/\s/.test(text[i] ?? "")) i++;
-      } else {
-        name += text[i + 1] ?? "";
-        i += 2;
-      }
-    } else if (/[\w-]/.test(c) || c.charCodeAt(0) > 127) {
-      name += c;
-      i++;
-    } else break;
-  }
-  return { name, end: i };
-}
-var ROOT_QUAL_DARK_RE = /^(?:\.dark|\[data-theme=(?:"dark"|'dark'|dark)\])/;
-var ROOT_QUAL_LIGHT_RE = /^(?:\.light|\[data-theme=(?:"light"|'light'|light)\])/;
-var ROOT_QUAL_LANG_ATTR_RE = /^\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]/i;
-var ROOT_QUAL_LANG_PSEUDO_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
-function parseRootSelector(text) {
-  let rest = text;
-  let spec = 0;
-  let hasBase = false;
-  if (rest.startsWith(":root") && (rest.length === 5 || /[.[#:]/.test(rest[5]))) {
-    spec += 10;
-    rest = rest.slice(5);
-    hasBase = true;
-  } else if (rest.startsWith(":host") && (rest.length === 5 || /[.[#:]/.test(rest[5]))) {
-    spec += 10;
-    rest = rest.slice(5);
-    hasBase = true;
-  } else if (rest.startsWith("html") && (rest.length === 4 || /[.[#:]/.test(rest[4]))) {
-    spec += 1;
-    rest = rest.slice(4);
-    hasBase = true;
-  }
-  let scheme;
-  let lang;
-  let qualifiers = 0;
-  while (rest.length > 0) {
-    let m;
-    if (m = ROOT_QUAL_DARK_RE.exec(rest)) {
-      if (scheme !== void 0 && scheme !== "dark") return null;
-      scheme = "dark";
-      spec += 10;
-      qualifiers++;
-      rest = rest.slice(m[0].length);
-    } else if (m = ROOT_QUAL_LIGHT_RE.exec(rest)) {
-      if (scheme !== void 0 && scheme !== "light") return null;
-      scheme = "light";
-      spec += 10;
-      qualifiers++;
-      rest = rest.slice(m[0].length);
-    } else if ((m = ROOT_QUAL_LANG_ATTR_RE.exec(rest)) || (m = ROOT_QUAL_LANG_PSEUDO_RE.exec(rest))) {
-      const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
-      if (tag === "") return null;
-      if (lang !== void 0 && lang !== tag) return null;
-      lang = tag;
-      spec += 10;
-      qualifiers++;
-      rest = rest.slice(m[0].length);
-    } else {
-      return null;
-    }
-  }
-  if (!hasBase && qualifiers === 0) return null;
-  return { ...scheme !== void 0 ? { scheme } : {}, ...lang !== void 0 ? { lang } : {}, spec };
-}
-var ANCESTOR_DARK_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])\s+(?=\.)/;
-var ANCESTOR_LIGHT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])\s+(?=\.)/;
-var ANCESTOR_DIR_RE = /^(?::root|html|:host)?\[dir=(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))\]\s+(?=\.)/;
-var ANCESTOR_LANG_RE = /^(?:(?::root|html|:host)?\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]|(?::root|html|:host)?:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\))\s+(?=\.)/i;
-var SUFFIX_DARK_RE = /^:((?:where|is))\(\s*(?:\.dark\s*,\s*\.dark\s*\*|\.dark\s*\*\s*,\s*\.dark|\[data-theme=(?:"dark"|'dark'|dark)\](?:\s*,\s*\[data-theme=(?:"dark"|'dark'|dark)\]\s*\*)?)\s*\)/;
-var SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.light\s*\*\s*,\s*\.light|\[data-theme=(?:"light"|'light'|light)\](?:\s*,\s*\[data-theme=(?:"light"|'light'|light)\]\s*\*)?)\s*\)/;
-var SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
-var SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
-var SUFFIX_LANG_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
-var SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus-within|focus)(?![\w-])/;
-var SUFFIX_ATTR_RE = /^\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]/i;
-var SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus-within|focus)\s*\)/;
-var SUFFIX_NOT_DIR_RE = /^:not\(\s*:dir\((rtl|ltr)\)\s*\)/;
-var SUFFIX_NOT_ATTR_RE = /^:not\(\s*\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]\s*\)/i;
-var SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
-function toAttrPredicate(match, negated) {
-  const name = match[1].toLowerCase();
-  const value = match[2] ?? match[3] ?? match[4];
-  return { name, ...value !== void 0 ? { value } : {}, ...negated ? { negated } : {} };
-}
-function prefixSpecificity(prefix) {
-  if (prefix.startsWith(":root.") || prefix.startsWith(":host.") || prefix.startsWith(":root[") || prefix.startsWith(":host[") || prefix.startsWith(":root:") || prefix.startsWith(":host:")) return 20;
-  if (prefix.startsWith("html.") || prefix.startsWith("html[") || prefix.startsWith("html:")) return 11;
-  return 10;
-}
-function classifySelector(selector) {
-  const text = selector.trim();
-  const root = parseRootSelector(text);
-  if (root !== null) return { kind: "root", ...root };
-  let rest = text;
-  const when = {};
-  const attrs = [];
-  const notStates = [];
-  let placeholder = false;
-  let valid = true;
-  let spec = 0;
-  for (let i = 0; i < 3; i++) {
-    let m;
-    if (m = ANCESTOR_DARK_RE.exec(rest)) {
-      if (when.scheme && when.scheme !== "dark") {
-        valid = false;
-        break;
-      }
-      when.scheme = "dark";
-      spec += prefixSpecificity(m[0].trim());
-      rest = rest.slice(m[0].length);
-    } else if (m = ANCESTOR_LIGHT_RE.exec(rest)) {
-      if (when.scheme && when.scheme !== "light") {
-        valid = false;
-        break;
-      }
-      when.scheme = "light";
-      spec += prefixSpecificity(m[0].trim());
-      rest = rest.slice(m[0].length);
-    } else if (m = ANCESTOR_DIR_RE.exec(rest)) {
-      const dir = m[1] ?? m[2] ?? m[3];
-      if (when.dir && when.dir !== dir) {
-        valid = false;
-        break;
-      }
-      when.dir = dir;
-      spec += prefixSpecificity(m[0].trim());
-      rest = rest.slice(m[0].length);
-    } else if (m = ANCESTOR_LANG_RE.exec(rest)) {
-      const tag = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? "").trim().toLowerCase();
-      if (tag === "" || when.lang && when.lang !== tag) {
-        valid = false;
-        break;
-      }
-      when.lang = tag;
-      spec += prefixSpecificity(m[0].trim());
-      rest = rest.slice(m[0].length);
-    } else break;
-  }
-  if (valid && rest[0] === "." && rest.length > 1) {
-    const { name, end } = readIdent(rest, 1);
-    if (name !== "") {
-      spec += 10;
-      let tail = rest.slice(end);
-      while (tail.length > 0) {
-        let m;
-        if (m = SUFFIX_DARK_RE.exec(tail)) {
-          if (when.scheme && when.scheme !== "dark") {
-            valid = false;
-            break;
-          }
-          when.scheme = "dark";
-          if (m[1] === "is") spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_LIGHT_RE.exec(tail)) {
-          if (when.scheme && when.scheme !== "light") {
-            valid = false;
-            break;
-          }
-          when.scheme = "light";
-          if (m[1] === "is") spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_DIR_WRAPPER_RE.exec(tail)) {
-          const dir = m[2];
-          if (when.dir && when.dir !== dir) {
-            valid = false;
-            break;
-          }
-          when.dir = dir;
-          if (m[1] === "is") spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_DIR_RE.exec(tail)) {
-          const dir = m[1];
-          if (when.dir && when.dir !== dir) {
-            valid = false;
-            break;
-          }
-          when.dir = dir;
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_LANG_RE.exec(tail)) {
-          const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
-          if (tag === "" || when.lang && when.lang !== tag) {
-            valid = false;
-            break;
-          }
-          when.lang = tag;
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_STATE_RE.exec(tail)) {
-          const st = m[1] === "focus-visible" ? "focus" : m[1];
-          if (when.state && when.state !== st) {
-            valid = false;
-            break;
-          }
-          when.state = st;
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_ATTR_RE.exec(tail)) {
-          attrs.push(toAttrPredicate(m));
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_NOT_STATE_RE.exec(tail)) {
-          const st = m[1] === "focus-visible" ? "focus" : m[1];
-          if (!notStates.includes(st)) notStates.push(st);
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_NOT_DIR_RE.exec(tail)) {
-          const flipped = m[1] === "rtl" ? "ltr" : "rtl";
-          if (when.dir && when.dir !== flipped) {
-            valid = false;
-            break;
-          }
-          when.dir = flipped;
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_NOT_ATTR_RE.exec(tail)) {
-          attrs.push(toAttrPredicate(m, true));
-          spec += 10;
-          tail = tail.slice(m[0].length);
-        } else if (m = SUFFIX_PLACEHOLDER_RE.exec(tail)) {
-          placeholder = true;
-          spec += 1;
-          tail = tail.slice(m[0].length);
-        } else {
-          valid = false;
-          break;
-        }
-      }
-      if (valid && tail.length === 0) {
-        if (attrs.length > 0) when.attrs = attrs;
-        if (notStates.length > 0) when.notStates = notStates;
-        return {
-          kind: "class",
-          className: name,
-          spec,
-          ...Object.keys(when).length > 0 ? { when } : {},
-          ...placeholder ? { placeholder: true } : {}
-        };
-      }
-    }
-  }
-  const last = /^:is\(:where\(\.(?:group|peer)\b/.test(text);
-  return { kind: "unsupported", className: classOf(text, last), reason: describeSelector(text) };
-}
-function classOf(text, last = false) {
-  let found = null;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\\") i++;
-    else if (c === '"' || c === "'") {
-      i++;
-      while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
-    } else if (c === "[") {
-      const close = text.indexOf("]", i);
-      i = close < 0 ? text.length : close;
-    } else if (c === ".") {
-      const { name, end } = readIdent(text, i + 1);
-      if (name !== "") {
-        if (!last) return name;
-        found = name;
-      }
-      i = end;
-    }
-  }
-  return found;
-}
-function describeSelector(text) {
-  const pseudo = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\\") i++;
-    else if (c === ":") {
-      const element2 = text[i + 1] === ":";
-      const { name, end } = readIdent(text, i + (element2 ? 2 : 1));
-      pseudo.push({ element: element2, name });
-      i = end - 1;
-    }
-  }
-  const element = pseudo.find((p) => p.element);
-  if (element) return `pseudo-element ::${element.name} (selector ${text})`;
-  if (/[>~]|\s\+\s/.test(text)) return `combinator in selector ${text}`;
-  const wrappers = /* @__PURE__ */ new Set(["is", "where", "not", "has", "matches"]);
-  const named = pseudo.find((p) => !wrappers.has(p.name));
-  if (named) return `pseudo-class :${named.name} (selector ${text})`;
-  if (pseudo.length > 0) return `functional pseudo-class :${pseudo[0].name}() depends on other elements (selector ${text})`;
-  if (splitTop(text, " ").length > 1) return `combinator in selector ${text}`;
-  if (text.startsWith(".") && text.indexOf(".", 1) > 0) return `several classes in selector ${text}`;
-  if (text[0] !== ".") return `not a class selector (${text})`;
-  return `selector ${text} is not a single class`;
 }
 
 // src/css/color.ts
@@ -853,6 +444,417 @@ function convertColor(text, options = {}) {
 function colorAlpha(color) {
   const match = /^rgba\(.*,\s*([\d.]+)\)$/.exec(color);
   return match ? Number(match[1]) : 1;
+}
+
+// src/css/parse.ts
+function readChunk(css, from) {
+  let text = "";
+  let depth = 0;
+  let i = from;
+  let space = false;
+  while (i < css.length) {
+    const c = css[i];
+    if (c === "/" && css[i + 1] === "*") {
+      const close = css.indexOf("*/", i + 2);
+      i = close < 0 ? css.length : close + 2;
+      space = true;
+      continue;
+    }
+    if (c === "\\") {
+      if (space && text !== "") text += " ";
+      space = false;
+      text += c + (css[i + 1] ?? "");
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      if (space && text !== "") text += " ";
+      space = false;
+      let j = i + 1;
+      while (j < css.length && css[j] !== c) j += css[j] === "\\" ? 2 : 1;
+      text += css.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if (depth === 0 && (c === ";" || c === "{" || c === "}")) break;
+    if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+    if (c === " " || c === "\n" || c === "	" || c === "\r" || c === "\f") {
+      space = true;
+      i++;
+      continue;
+    }
+    if (space && text !== "") text += " ";
+    space = false;
+    text += c;
+    i++;
+  }
+  return { text, end: i };
+}
+function skipBlank(css, from) {
+  let i = from;
+  while (i < css.length) {
+    const c = css[i];
+    if (c === " " || c === "\n" || c === "	" || c === "\r" || c === "\f") i++;
+    else if (c === "/" && css[i + 1] === "*") {
+      const close = css.indexOf("*/", i + 2);
+      i = close < 0 ? css.length : close + 2;
+    } else break;
+  }
+  return i;
+}
+function parseBody(css, from, nested) {
+  const items = [];
+  let i = from;
+  while (true) {
+    i = skipBlank(css, i);
+    if (i >= css.length) return { items, end: i };
+    const c = css[i];
+    if (c === "}" && nested) return { items, end: i + 1 };
+    if (c === ";" || c === "}") {
+      i++;
+      continue;
+    }
+    if (c === "@") {
+      const { text: text2, end: end2 } = readChunk(css, i + 1);
+      const space = text2.search(/[\s(]/);
+      const name = (space < 0 ? text2 : text2.slice(0, space)).toLowerCase();
+      const prelude = space < 0 ? "" : text2.slice(space).trim();
+      if (css[end2] === "{") {
+        const inner = parseBody(css, end2 + 1, true);
+        items.push({ kind: "at", name, prelude, body: inner.items });
+        i = inner.end;
+      } else {
+        items.push({ kind: "at", name, prelude, body: null });
+        i = end2 + 1;
+      }
+      continue;
+    }
+    const { text, end } = readChunk(css, i);
+    if (css[end] === "{") {
+      const inner = parseBody(css, end + 1, true);
+      items.push({ kind: "rule", selector: text, body: inner.items });
+      i = inner.end;
+      continue;
+    }
+    i = css[end] === ";" ? end + 1 : end;
+    const colon = indexOfTop(text, ":");
+    if (colon <= 0) continue;
+    const property = text.slice(0, colon).trim();
+    let value = text.slice(colon + 1).trim();
+    let important = false;
+    const bang = /\s*!\s*important\s*$/i.exec(value);
+    if (bang) {
+      important = true;
+      value = value.slice(0, bang.index);
+    }
+    items.push({ kind: "decl", property: property.startsWith("--") ? property : property.toLowerCase(), value, important });
+  }
+}
+function parseCss(css) {
+  return parseBody(css, 0, false).items;
+}
+function readIdent(text, from) {
+  let name = "";
+  let i = from;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "\\") {
+      const hex = /^[0-9a-fA-F]{1,6}/.exec(text.slice(i + 1, i + 7));
+      if (hex) {
+        const code = Number.parseInt(hex[0], 16);
+        name += String.fromCodePoint(code === 0 || code > 1114111 ? 65533 : code);
+        i += 1 + hex[0].length;
+        if (/\s/.test(text[i] ?? "")) i++;
+      } else {
+        name += text[i + 1] ?? "";
+        i += 2;
+      }
+    } else if (/[\w-]/.test(c) || c.charCodeAt(0) > 127) {
+      name += c;
+      i++;
+    } else break;
+  }
+  return { name, end: i };
+}
+var ROOT_QUAL_DARK_RE = /^(?:\.dark|\[data-theme=(?:"dark"|'dark'|dark)\])/;
+var ROOT_QUAL_LIGHT_RE = /^(?:\.light|\[data-theme=(?:"light"|'light'|light)\])/;
+var ROOT_QUAL_LANG_ATTR_RE = /^\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]/i;
+var ROOT_QUAL_LANG_PSEUDO_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
+function parseRootSelector(text) {
+  let rest = text;
+  let spec = 0;
+  let hasBase = false;
+  if (rest.startsWith(":root") && (rest.length === 5 || /[.[#:]/.test(rest[5]))) {
+    spec += 10;
+    rest = rest.slice(5);
+    hasBase = true;
+  } else if (rest.startsWith(":host") && (rest.length === 5 || /[.[#:]/.test(rest[5]))) {
+    spec += 10;
+    rest = rest.slice(5);
+    hasBase = true;
+  } else if (rest.startsWith("html") && (rest.length === 4 || /[.[#:]/.test(rest[4]))) {
+    spec += 1;
+    rest = rest.slice(4);
+    hasBase = true;
+  }
+  let scheme;
+  let lang;
+  let qualifiers = 0;
+  while (rest.length > 0) {
+    let m;
+    if (m = ROOT_QUAL_DARK_RE.exec(rest)) {
+      if (scheme !== void 0 && scheme !== "dark") return null;
+      scheme = "dark";
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else if (m = ROOT_QUAL_LIGHT_RE.exec(rest)) {
+      if (scheme !== void 0 && scheme !== "light") return null;
+      scheme = "light";
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else if ((m = ROOT_QUAL_LANG_ATTR_RE.exec(rest)) || (m = ROOT_QUAL_LANG_PSEUDO_RE.exec(rest))) {
+      const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
+      if (tag === "") return null;
+      if (lang !== void 0 && lang !== tag) return null;
+      lang = tag;
+      spec += 10;
+      qualifiers++;
+      rest = rest.slice(m[0].length);
+    } else {
+      return null;
+    }
+  }
+  if (!hasBase && qualifiers === 0) return null;
+  return { ...scheme !== void 0 ? { scheme } : {}, ...lang !== void 0 ? { lang } : {}, spec };
+}
+var ANCESTOR_DARK_RE = /^(?:\.dark|:root\.dark|html\.dark|:host\.dark|(?::root|html|:host)?\[data-theme=(?:"dark"|'dark'|dark)\])\s+(?=\.)/;
+var ANCESTOR_LIGHT_RE = /^(?:\.light|:root\.light|html\.light|:host\.light|(?::root|html|:host)?\[data-theme=(?:"light"|'light'|light)\])\s+(?=\.)/;
+var ANCESTOR_DIR_RE = /^(?::root|html|:host)?\[dir=(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))\]\s+(?=\.)/;
+var ANCESTOR_LANG_RE = /^(?:(?::root|html|:host)?\[lang\|?=(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))(?:\s+[is])?\]|(?::root|html|:host)?:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\))\s+(?=\.)/i;
+var SUFFIX_DARK_RE = /^:((?:where|is))\(\s*(?:\.dark\s*,\s*\.dark\s*\*|\.dark\s*\*\s*,\s*\.dark|\[data-theme=(?:"dark"|'dark'|dark)\](?:\s*,\s*\[data-theme=(?:"dark"|'dark'|dark)\]\s*\*)?)\s*\)/;
+var SUFFIX_LIGHT_RE = /^:((?:where|is))\(\s*(?:\.light\s*,\s*\.light\s*\*|\.light\s*\*\s*,\s*\.light|\[data-theme=(?:"light"|'light'|light)\](?:\s*,\s*\[data-theme=(?:"light"|'light'|light)\]\s*\*)?)\s*\)/;
+var SUFFIX_DIR_WRAPPER_RE = /^:((?:where|is))\(\s*:dir\((rtl|ltr)\)(?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\](?:\s*,\s*\[dir=(?:"\2"|'\2'|\2)\]\s*\*)?)?\s*\)/;
+var SUFFIX_DIR_RE = /^:dir\((rtl|ltr)\)/;
+var SUFFIX_LANG_RE = /^:lang\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s,"']+))\s*\)/i;
+var SUFFIX_STATE_RE = /^:(active|disabled|focus-visible|focus-within|focus)(?![\w-])/;
+var SUFFIX_ATTR_RE = /^\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]/i;
+var SUFFIX_NOT_STATE_RE = /^:not\(\s*:(active|disabled|focus-visible|focus-within|focus)\s*\)/;
+var SUFFIX_NOT_DIR_RE = /^:not\(\s*:dir\((rtl|ltr)\)\s*\)/;
+var SUFFIX_NOT_ATTR_RE = /^:not\(\s*\[((?:aria|data)-[a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(?:\s+[is])?)?\]\s*\)/i;
+var SUFFIX_PLACEHOLDER_RE = /^::placeholder(?![\w-])/;
+function toAttrPredicate(match, negated) {
+  const name = match[1].toLowerCase();
+  const value = match[2] ?? match[3] ?? match[4];
+  return { name, ...value !== void 0 ? { value } : {}, ...negated ? { negated } : {} };
+}
+function prefixSpecificity(prefix) {
+  if (prefix.startsWith(":root.") || prefix.startsWith(":host.") || prefix.startsWith(":root[") || prefix.startsWith(":host[") || prefix.startsWith(":root:") || prefix.startsWith(":host:")) return 20;
+  if (prefix.startsWith("html.") || prefix.startsWith("html[") || prefix.startsWith("html:")) return 11;
+  return 10;
+}
+function classifySelector(selector) {
+  const text = selector.trim();
+  const root = parseRootSelector(text);
+  if (root !== null) return { kind: "root", ...root };
+  let rest = text;
+  const when = {};
+  const attrs = [];
+  const notStates = [];
+  let placeholder = false;
+  let valid = true;
+  let spec = 0;
+  for (let i = 0; i < 3; i++) {
+    let m;
+    if (m = ANCESTOR_DARK_RE.exec(rest)) {
+      if (when.scheme && when.scheme !== "dark") {
+        valid = false;
+        break;
+      }
+      when.scheme = "dark";
+      spec += prefixSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if (m = ANCESTOR_LIGHT_RE.exec(rest)) {
+      if (when.scheme && when.scheme !== "light") {
+        valid = false;
+        break;
+      }
+      when.scheme = "light";
+      spec += prefixSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if (m = ANCESTOR_DIR_RE.exec(rest)) {
+      const dir = m[1] ?? m[2] ?? m[3];
+      if (when.dir && when.dir !== dir) {
+        valid = false;
+        break;
+      }
+      when.dir = dir;
+      spec += prefixSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else if (m = ANCESTOR_LANG_RE.exec(rest)) {
+      const tag = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? "").trim().toLowerCase();
+      if (tag === "" || when.lang && when.lang !== tag) {
+        valid = false;
+        break;
+      }
+      when.lang = tag;
+      spec += prefixSpecificity(m[0].trim());
+      rest = rest.slice(m[0].length);
+    } else break;
+  }
+  if (valid && rest[0] === "." && rest.length > 1) {
+    const { name, end } = readIdent(rest, 1);
+    if (name !== "") {
+      spec += 10;
+      let tail = rest.slice(end);
+      while (tail.length > 0) {
+        let m;
+        if (m = SUFFIX_DARK_RE.exec(tail)) {
+          if (when.scheme && when.scheme !== "dark") {
+            valid = false;
+            break;
+          }
+          when.scheme = "dark";
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_LIGHT_RE.exec(tail)) {
+          if (when.scheme && when.scheme !== "light") {
+            valid = false;
+            break;
+          }
+          when.scheme = "light";
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_DIR_WRAPPER_RE.exec(tail)) {
+          const dir = m[2];
+          if (when.dir && when.dir !== dir) {
+            valid = false;
+            break;
+          }
+          when.dir = dir;
+          if (m[1] === "is") spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_DIR_RE.exec(tail)) {
+          const dir = m[1];
+          if (when.dir && when.dir !== dir) {
+            valid = false;
+            break;
+          }
+          when.dir = dir;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_LANG_RE.exec(tail)) {
+          const tag = (m[1] ?? m[2] ?? m[3] ?? "").trim().toLowerCase();
+          if (tag === "" || when.lang && when.lang !== tag) {
+            valid = false;
+            break;
+          }
+          when.lang = tag;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_STATE_RE.exec(tail)) {
+          const st = m[1] === "focus-visible" ? "focus" : m[1];
+          if (when.state && when.state !== st) {
+            valid = false;
+            break;
+          }
+          when.state = st;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_ATTR_RE.exec(tail)) {
+          attrs.push(toAttrPredicate(m));
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_NOT_STATE_RE.exec(tail)) {
+          const st = m[1] === "focus-visible" ? "focus" : m[1];
+          if (!notStates.includes(st)) notStates.push(st);
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_NOT_DIR_RE.exec(tail)) {
+          const flipped = m[1] === "rtl" ? "ltr" : "rtl";
+          if (when.dir && when.dir !== flipped) {
+            valid = false;
+            break;
+          }
+          when.dir = flipped;
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_NOT_ATTR_RE.exec(tail)) {
+          attrs.push(toAttrPredicate(m, true));
+          spec += 10;
+          tail = tail.slice(m[0].length);
+        } else if (m = SUFFIX_PLACEHOLDER_RE.exec(tail)) {
+          placeholder = true;
+          spec += 1;
+          tail = tail.slice(m[0].length);
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (valid && tail.length === 0) {
+        if (attrs.length > 0) when.attrs = attrs;
+        if (notStates.length > 0) when.notStates = notStates;
+        return {
+          kind: "class",
+          className: name,
+          spec,
+          ...Object.keys(when).length > 0 ? { when } : {},
+          ...placeholder ? { placeholder: true } : {}
+        };
+      }
+    }
+  }
+  const last = /^:is\(:where\(\.(?:group|peer)\b/.test(text);
+  return { kind: "unsupported", className: classOf(text, last), reason: describeSelector(text) };
+}
+function classOf(text, last = false) {
+  let found = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === '"' || c === "'") {
+      i++;
+      while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
+    } else if (c === "[") {
+      const close = text.indexOf("]", i);
+      i = close < 0 ? text.length : close;
+    } else if (c === ".") {
+      const { name, end } = readIdent(text, i + 1);
+      if (name !== "") {
+        if (!last) return name;
+        found = name;
+      }
+      i = end;
+    }
+  }
+  return found;
+}
+function describeSelector(text) {
+  const pseudo = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === ":") {
+      const element2 = text[i + 1] === ":";
+      const { name, end } = readIdent(text, i + (element2 ? 2 : 1));
+      pseudo.push({ element: element2, name });
+      i = end - 1;
+    }
+  }
+  const element = pseudo.find((p) => p.element);
+  if (element) return `pseudo-element ::${element.name} (selector ${text})`;
+  if (/[>~]|\s\+\s/.test(text)) return `combinator in selector ${text}`;
+  const wrappers = /* @__PURE__ */ new Set(["is", "where", "not", "has", "matches"]);
+  const named = pseudo.find((p) => !wrappers.has(p.name));
+  if (named) return `pseudo-class :${named.name} (selector ${text})`;
+  if (pseudo.length > 0) return `functional pseudo-class :${pseudo[0].name}() depends on other elements (selector ${text})`;
+  if (splitTop(text, " ").length > 1) return `combinator in selector ${text}`;
+  if (text.startsWith(".") && text.indexOf(".", 1) > 0) return `several classes in selector ${text}`;
+  if (text[0] !== ".") return `not a class selector (${text})`;
+  return `selector ${text} is not a single class`;
 }
 
 // src/css/table.ts
@@ -3449,8 +3451,8 @@ function convertCss(css, options = {}) {
 }
 
 export {
-  parseCss,
   splitTop,
+  parseCss,
   TRANSFORM_KEYS,
   RING_KEYS,
   composeFilterSlots,

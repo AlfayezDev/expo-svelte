@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-E3BEE43C.js";
+} from "./chunks/chunk-N2KK6IZP.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -55,7 +55,7 @@ if (command === "ios-autolinking") {
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
-  const { buildClasses } = await import("./chunks/build-OTRNAADX.js");
+  const { buildClasses } = await import("./chunks/build-J7DJHQGI.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
   if (file === void 0) throw new Error("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
@@ -74,7 +74,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-DHDGXV2V.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-QGGT42I6.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
@@ -116,7 +116,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/bundler-LMNUUQZF.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +152,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/bundler-LMNUUQZF.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({
