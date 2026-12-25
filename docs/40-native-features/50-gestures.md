@@ -3,142 +3,138 @@ title: Gestures
 video: gestures
 ---
 
-Drags, pinches, swipes and long presses are recognised by the platform, with [react-native-gesture-handler](https://docs.swmansion.com/react-native-gesture-handler/). `expo-svelte` puts its gestures on Svelte views. You build a gesture with the library's own builders, and attach it to a view with `gesture={...}`.
+Drags, pinches, taps, long presses, and swipeable rows are recognised directly on the native UI thread by the Direct Engine gesture host (`GestureArenaCore` on Android and iOS, with no `react-native-gesture-handler` dependency and no wrapper root view). Gestures can drive [`MotionValue`](animation)s directly on the UI thread and report lifecycle callbacks back to JavaScript.
 
 ```svelte
 <!--- file: src/routes/+mobile.svelte --->
 <script lang="ts">
-	import { AnimatedView, Gesture, Screen, createSharedValue, withSpring } from 'expo-svelte';
+	import { onDestroy } from 'svelte';
+	import {
+		Screen,
+		View,
+		attachPanGesture,
+		createMotionValue,
+		motionBind,
+		type MotionTargetLike
+	} from 'expo-svelte';
 
-	const x = createSharedValue(0);
-	const y = createSharedValue(0);
+	const x = createMotionValue(0);
+	const y = createMotionValue(0);
+	let boxRef = $state<MotionTargetLike | null>(null);
 
-	const drag = Gesture.Pan()
-		.onUpdate((event) => {
-			x.value = event.translationX;
-			y.value = event.translationY;
-		})
-		.onEnd(() => {
-			x.value = withSpring(0);
-			y.value = withSpring(0);
+	$effect(() => {
+		if (!boxRef) return;
+		const binding = motionBind(boxRef, { translateX: x, translateY: y });
+		const pan = attachPanGesture(boxRef, {
+			driveX: { value: x },
+			driveY: { value: y },
+			onEnd() {
+				x.spring(0);
+				y.spring(0);
+			},
+			onCancel() {
+				x.spring(0);
+				y.spring(0);
+			}
 		});
+		return () => {
+			pan.dispose();
+			binding.dispose();
+		};
+	});
+
+	onDestroy(() => {
+		x.dispose();
+		y.dispose();
+	});
 </script>
 
 <Screen title="Drag">
-	<AnimatedView
-		gesture={drag}
-		style={{ width: 96, height: 96, borderRadius: 16, backgroundColor: '#0091ff' }}
-		animatedStyle={() => {
-			'worklet';
-			return { transform: [{ translateX: x.value }, { translateY: y.value }] };
+	<View
+		ref={(handle) => {
+			boxRef = handle as MotionTargetLike | null;
 		}}
+		style={{ width: 96, height: 96, borderRadius: 16, backgroundColor: '#0091ff' }}
 	/>
 </Screen>
 ```
 
-The box follows the finger and springs back when you let go. The gesture's callbacks run on the UI thread, so the drag stays smooth while JavaScript is busy. For a plain tap, use [`Pressable`](pressable) instead: it's simpler and accessible by default.
+The box tracks the finger on the UI thread with zero JS work during the drag, then springs back on release. For a plain tap, use [`Pressable`](pressable) instead: it is simpler and accessible by default.
 
-## Building a gesture
+## Recognizers
 
-`Gesture` has the library's builders, with their configuration and callbacks unchanged:
+All four native recognizers attach to a view ref (or raw native tag) and return a `NativeGestureHandle` with `setEnabled(boolean)` and `dispose()`:
 
-| Builder | Recognises |
-| --- | --- |
-| `Gesture.Tap()` | One or more taps. `.numberOfTaps(2)` for a double tap. |
-| `Gesture.LongPress()` | A press held for `.minDuration(ms)`. |
-| `Gesture.Pan()` | A drag. `.activeOffsetX([-10, 10])` and friends decide when it starts. |
-| `Gesture.Fling()` | A quick swipe in a `.direction(...)`. |
-| `Gesture.Pinch()` | Two fingers moving apart or together: `event.scale`. |
-| `Gesture.Rotation()` | Two fingers turning: `event.rotation`, in radians. |
-| `Gesture.Native()` | Lets a native scrolling view take part in the arbitration. |
-| `Gesture.Manual()` | A gesture whose state you drive yourself. |
+| Function | Recognises | Key options |
+| --- | --- | --- |
+| `attachPanGesture(target, config)` | Single or multi-finger drag. | `activeOffsetX`/`Y`, `failOffsetX`/`Y`, `minDistance`, `maxPointers`, `edge`, `onlyWhenScrollTop`, `driveX`/`driveY`, `arm`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
+| `attachPinchGesture(target, config)` | Two-finger pinch scale and focal point. | `scaleValue`, `focalXValue`, `focalYValue`, `minScale`, `maxScale`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
+| `attachTapGesture(target, config)` | Single or multi-tap. | `numberOfTaps`, `maxDurationMs`, `maxDistanceDp`, `onEnd`. |
+| `attachLongPressGesture(target, config)` | Press held past a threshold. | `minDurationMs`, `maxDistanceDp`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
 
-Each has the callbacks `onBegin`, `onStart`, `onUpdate`, `onChange`, `onEnd` and `onFinalize`, and the touch callbacks `onTouchesDown`, `onTouchesMove`, `onTouchesUp` and `onTouchesCancelled`. The module also exports the library's constants: `State`, `Directions`, `PointerType`.
+Calls batch automatically onto the microtask queue; call `flushGestures()` only when you need an immediate synchronous flush.
 
-To recognise several gestures on one view, compose them:
+## Driving motion on the UI thread
 
-- `Gesture.Simultaneous(a, b)` recognises both at once, such as a pinch and a rotation.
-- `Gesture.Race(a, b)` lets the first one to start win.
-- `Gesture.Exclusive(a, b)` tries `a` first and `b` only if `a` fails, such as a double tap before a single tap.
+`driveX` and `driveY` on `attachPanGesture` (and `scaleValue` / `focalXValue` / `focalYValue` on `attachPinchGesture`) write straight into `MotionValue`s on the UI thread without waking JavaScript on every move event:
 
-```ts
-const pinchAndRotate = Gesture.Simultaneous(
-	Gesture.Pinch().onUpdate((event) => { scale.value = event.scale; }),
-	Gesture.Rotation().onUpdate((event) => { angle.value = event.rotation; })
-);
-```
+- `mode: 'absolute'` (default): writes scaled translation directly.
+- `mode: 'addStart'`: adds translation to the value's position at gesture start (ideal for sliders and chart scrubbers).
+- `mode: 'rubber'`: applies rubber-band resistance past `rubberLinearEnd` using `rubberFactor`.
 
-Relations across views work too: `simultaneousWithExternalGesture`, `requireExternalGestureToFail` and `blocksExternalGesture` take gestures attached to other views, in other components.
+Each drive config also accepts `scale`, `min`, and `max`. Use `arm: { value?, threshold, disarmThreshold? }` for pull-to-action hysteresis without JS move events. Leave `emitUpdates` off unless your JS callback actually needs per-frame coordinates.
 
-## Attaching a gesture
+## Directional arbitration with scroll views
 
-`gesture={...}` works on `View`, `Pressable`, `ScrollView`, `Image`, `Text` and `AnimatedView`. Set it to `undefined` to detach the gesture. One gesture object drives one view: build another for a second view.
-
-Two other forms do the same:
-
-- `<GestureDetector gesture={g}>...</GestureDetector>` is a `View` that carries the gesture, for wrapping content you don't control.
-- `use:gesture={g}` is an action, for a native element.
-
-```svelte
-<script lang="ts">
-	import { Gesture, GestureDetector, Text } from 'expo-svelte';
-
-	let liked = $state(false);
-	const doubleTap = Gesture.Tap().numberOfTaps(2).runOnJS(true).onEnd(() => (liked = !liked));
-</script>
-
-<GestureDetector gesture={doubleTap}>
-	<Text>{liked ? 'Liked' : 'Double-tap to like'}</Text>
-</GestureDetector>
-```
-
-## UI thread or JavaScript thread
-
-A gesture whose callbacks are all worklets runs on the UI thread. An inline callback in a `Gesture.X().onY(...)` chain is a worklet without a `'worklet'` directive. On the UI thread a callback can capture:
-
-- shared values, numbers, strings and plain objects;
-- other worklets, and plain functions through `runOnJS`.
-
-It can't capture `$state`, `$derived` or props. To change Svelte state from a UI callback, call a JavaScript function with `runOnJS`:
+Pass `activeOffsetX` / `failOffsetY` (or vice versa) as `[minNeg, maxPos]` dp tuples (`NaN` leaves one side unbounded) so horizontal pans win cleanly over vertical `ScrollView`s and `List`s:
 
 ```ts
-import { runOnJS } from 'expo-svelte';
+attachPanGesture(chartRef, {
+	activeOffsetX: [-2, 2],
+	driveX: { value: scrubPx, mode: 'addStart', min: 0, max: chartWidth }
+});
+```
 
+Set `onlyWhenScrollTop: true` for pull-down gestures nested inside a scroll container, or `edge: { side: 'left' | 'right', zoneDp }` for screen-edge drags.
+
+## Swipeable rows (`SwipeRow`)
+
+For list rows with left/right action trays or pull-to-trigger actions, use the built-in `SwipeRow` component backed by C++20 `SwipeRowCore` (`EngineSwipeRow` on Android and `DirectSwipeRowView` on iOS). It arbitrates against vertical scrolling natively and snaps back cleanly on closing flicks.
+
+## Callbacks and Svelte state
+
+Lifecycle callbacks (`onActive`, `onUpdate`, `onEnd`, `onCancel`) run as ordinary JavaScript functions on the JS thread, so they can read and mutate Svelte `$state` directly without worklet wrappers:
+
+```ts
 let held = $state(0);
-const markHeld = () => (held += 1);
 
-const hold = Gesture.LongPress()
-	.minDuration(600)
-	.onStart(() => {
-		runOnJS(markHeld)();
-	});
+attachLongPressGesture(holdRef, {
+	minDurationMs: 600,
+	onActive() {
+		held += 1;
+	}
+});
 ```
 
-In a development build, a UI callback that captures Svelte state throws when the gesture attaches, naming the callback and the variable.
-
-A gesture with `.runOnJS(true)`, or with any callback that isn't a worklet, runs entirely on the JavaScript thread instead. There, callbacks can read and change Svelte state directly, as in the double tap above. Don't mix the two kinds of callback in one gesture.
-
-## Load order
-
-The first `Gesture` or `createSharedValue` call loads Reanimated. A worklet defined before that captures placeholders instead of `withSpring`, `runOnJS` and the other helpers. Create your shared values or gestures first, and write helper worklets below them, as the examples on this page do.
+Each callback receives a `NativeGestureEvent` with `target`, `gestureId`, `phase` (`GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL`), `translationX`/`Y`, `velocityX`/`Y`, `x`/`y`, `scale`, and `absoluteY`.
 
 ## Accessibility
 
-A screen reader can't perform a drag or a swipe. Give everything a gesture can do a second way that it can: a button, or `accessibilityActions` on the view:
+A screen reader cannot perform a drag, pinch, or swipe. Give every gesture an accessible alternative such as a button or `accessibilityActions` on the view:
 
 ```svelte
-<AnimatedView
-	gesture={hold}
+<View
+	ref={(handle) => {
+		holdRef = handle as MotionTargetLike | null;
+	}}
 	accessible
 	accessibilityRole="button"
 	accessibilityLabel="Hold me"
 	accessibilityActions={[{ name: 'activate', label: 'Count a hold' }]}
-	onAccessibilityAction={markHeld}
+	onAccessibilityAction={() => {
+		held += 1;
+	}}
 />
 ```
 
-A swipeable row needs a delete button or an action; a carousel needs next and previous.
-
-## Not supported
-
-The library's React components aren't available: `PanGestureHandler` and the other handler components, `Swipeable`, `ReanimatedSwipeable`, `DrawerLayout`, its buttons and touchables, and `GestureHandlerRootView` (which an app doesn't need). Build those from the gestures above. `Gesture.ForceTouch` isn't supported either.
+A swipeable row needs a delete button or accessibility action; a carousel needs next and previous actions.

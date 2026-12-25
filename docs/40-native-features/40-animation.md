@@ -3,29 +3,47 @@ title: Animation
 video: animation
 ---
 
-Animations in Expo Svelte run on the UI thread, with [Reanimated](https://docs.swmansion.com/react-native-reanimated/), so they stay smooth while JavaScript is busy. `expo-svelte` gives you an `AnimatedView`, shared values to animate, and Reanimated's helpers that move them.
+Animations in Expo Svelte run on the native UI thread through the built-in C++20 `MotionGraph` engine (no Reanimated runtime, no worklets, and no JS thread hops per frame). You create motion values, drive them with timing, spring, decay, or sequence curves, and bind them directly onto native view properties, formatted text, or 2D canvas charts.
 
 ```svelte
 <!--- file: src/routes/+mobile.svelte --->
 <script lang="ts">
-	import { AnimatedView, Pressable, Screen, Text, createSharedValue, withSpring } from 'expo-svelte';
+	import { onDestroy } from 'svelte';
+	import {
+		Pressable,
+		Screen,
+		Text,
+		View,
+		createMotionValue,
+		motionBind,
+		type MotionTargetLike
+	} from 'expo-svelte';
 
-	const x = createSharedValue(0);
+	const x = createMotionValue(0);
 	let right = $state(false);
+	let boxRef = $state<MotionTargetLike | null>(null);
 
 	function move() {
 		right = !right;
-		x.value = withSpring(right ? 160 : 0);
+		x.spring(right ? 160 : 0, { damping: 14, stiffness: 180 });
 	}
+
+	$effect(() => {
+		const binding = boxRef ? motionBind(boxRef, { translateX: x }) : null;
+		return () => binding?.dispose();
+	});
+
+	onDestroy(() => {
+		x.dispose();
+	});
 </script>
 
 <Screen title="Spring">
-	<AnimatedView
-		style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: '#0091ff' }}
-		animatedStyle={() => {
-			'worklet';
-			return { transform: [{ translateX: x.value }] };
+	<View
+		ref={(handle) => {
+			boxRef = handle as MotionTargetLike | null;
 		}}
+		style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: '#0091ff' }}
 	/>
 	<Pressable onPress={move} accessibilityRole="button">
 		<Text>Move</Text>
@@ -35,189 +53,162 @@ Animations in Expo Svelte run on the UI thread, with [Reanimated](https://docs.s
 
 There are three parts:
 
-- A **shared value** holds a number (or any value) that both threads can read. `createSharedValue(0)` makes one; set `.value` to change it.
-- An **animation helper** such as `withSpring` or `withTiming` moves a shared value to a target over time, on the UI thread.
-- A **worklet** turns shared values into style. `animatedStyle` is a function marked `'worklet'`, which runs on the UI thread every frame the values change.
+- A **motion value** (`createMotionValue(initial)`) holds a scalar number on the native UI thread. Call `.set()`, `.timing()`, `.spring()`, `.decay()`, `.sequence()`, or `.cancel()` on it, and `.dispose()` when the component unmounts.
+- **Derived nodes** (`motionInterp`, `motionAffine`, `motionClamp`, `motionAdd`, `motionSub`, `motionMul`, `motionDiv`, `motionMin`, `motionMax`, `motionAbs`, `motionStep`) build a pure DAG evaluated on the UI thread every frame.
+- **Bindings** (`motionBind`, `motionBindText`, `motionBindScroll`, `motionBindKeyboard`) attach motion nodes to native views, scroll offsets, or keyboard frames without triggering JS re-renders or Yoga layout passes.
 
-Reanimated and its worklets are part of every Expo Svelte app: the library carries them (they are not dependencies of your app) and compiles your worklets with its copy of the Worklets plugin. They load the first time you call `createSharedValue` or another animation function.
+The native graph demand-allocates up to 2,048 nodes and 4,096 property bindings, and keeps zero allocations per frame once bound.
 
-## AnimatedView
-
-`AnimatedView` is a [`View`](view) that can be animated. It takes every prop of `View`, and:
-
-| Prop | Description |
-| --- | --- |
-| `animatedStyle` | A worklet returning the style to animate, or an array of them, which are merged. |
-| `animatedProps` | A worklet returning props that aren't style, or an array of them. |
-| `entering`, `exiting`, `layout` | Reanimated's layout animations: how the view appears, leaves, and moves when the layout changes. |
-| `gesture` | A gesture from [Gestures](gestures). |
-
-The `style` keys of Reanimated's CSS animations and transitions work too: see [CSS animations](#css-animations).
-
-## Shared values
+## Motion values and curves
 
 ```ts
-const opacity = createSharedValue(1);
-opacity.value = withTiming(0, { duration: 500 });
+const opacity = createMotionValue(1);
+opacity.timing(0, { duration: 500, easing: 'cubicInOut' });
 ```
 
-Call `createSharedValue` while the component initialises, at the top of its script. When the component is destroyed, the animation running on its shared value is cancelled.
-
-The helpers are Reanimated's own, with the same options:
-
-| Function | What it does |
+| Method | What it does |
 | --- | --- |
-| `withTiming(to, { duration, easing }?)` | Moves to `to` over a duration (300 ms by default), along an `Easing` curve. |
-| `withSpring(to, { damping, stiffness, mass, ... }?)` | Moves to `to` with spring physics. |
-| `withRepeat(animation, count, reverse?)` | Repeats an animation. `-1` repeats forever; `reverse` goes back and forth. |
-| `withSequence(...animations)` | Runs animations one after another. |
-| `withDelay(ms, animation)` | Starts an animation after a delay. |
-| `cancelAnimation(sharedValue)` | Stops the animation of a shared value where it is. |
+| `value.set(v)` | Writes `v` immediately and cancels any running animation on the value. |
+| `value.timing(to, { duration?, easing?, delay?, onFinish? })` | Moves to `to` along `'linear'`, `'cubicOut'`, `'cubicInOut'`, `'quadOut'`, or a cubic bezier `[x1, y1, x2, y2]`. |
+| `value.spring(to, { stiffness?, damping?, mass?, velocity?, overshootClamping?, restDisplacementThreshold?, restSpeedThreshold?, onFinish? })` | Moves to `to` with spring physics. Omit `velocity` to inherit the value's current native velocity. |
+| `value.decay({ velocity, deceleration?, clamp?, onFinish? })` | Decelerates from `velocity` with optional `[min, max]` clamping. |
+| `value.sequence(steps, onFinish?)` | Runs an array of `{ kind: 'timing', ... }` and `{ kind: 'spring', ... }` steps in order on the UI thread. |
+| `value.cancel()` | Stops the running animation at its current native value. |
+| `value.dispose()` | Releases the native node slot. |
 
-`Easing` has Reanimated's curves (`Easing.inOut(Easing.cubic)`, `Easing.bezier(...)`). Every helper respects the system's reduce motion setting by default; pass `reduceMotion: ReduceMotion.Never` in its options for an animation that must always run.
+`onFinish(finished, value, finishedAtMs?)` runs back on the JS thread when a curve settles or is interrupted.
+
+## Binding properties (`motionBind`)
+
+`motionBind(target, bindings)` maps motion nodes onto any native view (`View`, `Text`, `Pressable`, `Image`, `native-canvas`, or lowered HTML elements):
+
+- **Transforms and paint:** `opacity`, `translateX`, `translateY`, `scaleX`, `scaleY`, `scale`, `rotate`, `originX`, `originY`, `borderRadius`, `zIndex`, `pointerEvents`.
+- **Colors:** `backgroundColor`, `borderColor`, `textColor` with `{ source, input, colors, extrapolate? }`.
+- **Canvas scrubbing:** `canvasScrubX` and `canvasProgress` on `<native-canvas>` views built with `createCanvasCommands()`.
+- **Layout properties:** `width`, `height`, `top`, `left` (prefer transforms over layout properties to keep frame times flat).
+
+Each scalar binding accepts a node directly, a compact tuple `[node, inputRange, outputRange, extrapolate?]`, or an object `{ source, input?, output?, extrapolate?, extrapolateLeft?, extrapolateRight? }` where extrapolation is `'clamp'`, `'extend'`, or `'identity'`.
+
+Calling `binding.dispose(true)` restores the view's committed base properties; `binding.dispose()` detaches while leaving the last drawn value in place.
 
 ## Driving an animation from state
 
-A worklet runs on the UI thread, where Svelte's state doesn't exist, so a worklet can't read `$state`, `$derived` or a prop. Read the state in JavaScript and write the target into a shared value; the worklet reads the shared value:
+Write targets from Svelte state into a motion value inside `$effect`:
 
 ```svelte
 <script lang="ts">
-	import { AnimatedView, Switch, createSharedValue, withTiming } from 'expo-svelte';
+	import { onDestroy } from 'svelte';
+	import { Switch, View, createMotionValue, motionBind, type MotionTargetLike } from 'expo-svelte';
 
 	let big = $state(false);
-	const grow = createSharedValue(0);
+	const grow = createMotionValue(0);
+	let boxRef = $state<MotionTargetLike | null>(null);
 
 	$effect(() => {
-		grow.value = withTiming(big ? 1 : 0, { duration: 250 });
+		grow.timing(big ? 1 : 0, { duration: 250 });
+	});
+
+	$effect(() => {
+		const binding = boxRef
+			? motionBind(boxRef, {
+					opacity: [grow, [0, 1], [0.5, 1]],
+					scale: [grow, [0, 1], [1, 1.6]]
+				})
+			: null;
+		return () => binding?.dispose();
+	});
+
+	onDestroy(() => {
+		grow.dispose();
 	});
 </script>
 
-<Switch bind:value={big} accessibilityLabel="Big" />
-<AnimatedView
+<Switch value={big} onValueChange={(next) => (big = next)} accessibilityLabel="Big" />
+<View
+	ref={(handle) => {
+		boxRef = handle as MotionTargetLike | null;
+	}}
 	style={{ width: 56, height: 56, backgroundColor: '#0091ff' }}
-	animatedStyle={() => {
-		'worklet';
-		return { transform: [{ scale: 1 + 0.6 * grow.value }] };
-	}}
 />
 ```
 
-A worklet that reads Svelte state fails the build, with the name of the variable, rather than crashing on the device.
+## Zero-JS formatted text (`motionBindText`)
 
-The same rule makes runes mode matter. Expo Svelte compiles your components in runes mode, where state is only what `$state` and `$derived` declare. A component in legacy mode (one with `<svelte:options runes={false} />`) treats a variable the markup changes as state, even a `const` shared value, and its worklets can't capture it. Give such a component `<svelte:options runes />`.
-
-## CSS animations
-
-For motion that repeats or decorates, such as a pulse, a spinner or a shimmer, use Reanimated's CSS animation keys in the `style` of an `AnimatedView`. They run in native code with no worklet, and cost less than a worklet that does the same:
-
-```svelte
-<AnimatedView
-	style={{
-		width: 56,
-		height: 56,
-		backgroundColor: '#0091ff',
-		animationName: { from: { transform: [{ scale: 0.7 }] }, to: { transform: [{ scale: 1.2 }] } },
-		animationDuration: '700ms',
-		animationIterationCount: 'infinite',
-		animationDirection: 'alternate',
-		animationTimingFunction: 'ease-in-out'
-	}}
-/>
-```
-
-`transitionProperty`, `transitionDuration` and the other transition keys animate a style key whenever its value changes, without a shared value. Here `visible` is ordinary `$state`:
-
-```svelte
-<AnimatedView style={{ opacity: visible ? 1 : 0, transitionProperty: 'opacity', transitionDuration: '200ms' }} />
-```
-
-Use worklets when the motion follows state, a gesture or a value that changes every frame; use CSS keys for the rest.
-
-## Svelte transitions
-
-Svelte's `transition:`, `in:`, `out:` and `animate:` work on the HTML elements you write, with the functions from `svelte/transition` and `svelte/animate`:
-
-```svelte
-<script>
-  import { fade, fly } from 'svelte/transition';
-  import { flip } from 'svelte/animate';
-
-  let open = $state(false);
-  let items = $state([1, 2, 3]);
-</script>
-
-{#if open}
-  <div in:fly={{ y: 24 }} out:fade>
-    <p>Hello</p>
-  </div>
-{/if}
-
-<ul>
-  {#each items as item (item)}
-    <li animate:flip={{ duration: 250 }}>{item}</li>
-  {/each}
-</ul>
-```
-
-Svelte decides when a transition runs and works out its frames, as on the web. The library then plays those frames on the UI thread, so a busy script doesn't make them stutter. An `in:` that turns into an `out:` carries on from where it was. `animate:flip` moves each item of a keyed `{#each}` from where it was.
-
-What plays:
-
-- `opacity` and transforms: `translate`, `scale`, `rotate`, `skew` and `perspective`. These are the cheapest to animate.
-- Lengths and percentages, such as `height`, `width`, `padding`, `margin` and border widths. These cost a layout pass per frame, so `slide` costs more than `fade`.
-- Colours.
-
-What doesn't:
-
-- `filter`, so `blur` fades without blurring.
-- SVG stroke properties, so `draw` does nothing.
-- `matrix()` and the 3D transform functions.
-
-A transition skips what doesn't play and still plays the rest; in development you get one warning. A transition that only has `tick` runs on the JavaScript thread. While an element plays its outro, it takes no touches.
-
-An item can show a single frame in the wrong place when it is reordered while its `animate:flip` is still running, or in the few frames after an animation ends. Reanimated keeps the last values it drew a view with and applies them over the next layout until it has been told to forget them; the library does that as soon as it can, but not before the new animation's first frame is committed. The item is never left in the wrong place: the next frame draws it correctly. The first reorder after the app starts can show the new order for a frame or two before the items start from where they were, while the animation layer runs for the first time.
-
-Write the directives on HTML elements (`div`, `p`, `li`, `button`, `img`, ...). Svelte takes a directive only on an element, so `svelte-check` reports one on a component such as `<View in:fly>`, even though Vite compiles it; `<div in:fly>` is checked, and builds the same native view. The elements that are components in their own right, `input`, `textarea` and `dialog`, take none: the build leaves it out and warns. On a `span` or other text inside a paragraph a transition runs its length and draws nothing, because React Native draws it as part of the paragraph.
-
-## Keyboard motion
+For live counters, sliders, and scrubbed chart readouts, `motionBindText(target, source, options)` formats numbers directly into native `Text` on the UI thread with zero JS commits and zero Yoga passes:
 
 ```ts
-const keyboard = createKeyboardMotion();
-```
-
-`createKeyboardMotion()` gives the keyboard's motion as three shared values, which move with every frame of the keyboard's animation: `height` (the points of the screen the keyboard covers), `progress` (0 closed, 1 open) and `state` (`'closed'`, `'opening'`, `'open'` or `'closing'`). Call it where you call `createSharedValue`, while the component initialises; the subscription ends with the component.
-
-```svelte
-<AnimatedView
-	style={{ height: 4, backgroundColor: '#0091ff' }}
-	animatedStyle={() => {
-		'worklet';
-		return { opacity: 1 - keyboard.progress.value };
-	}}
-/>
-```
-
-On Android the engine writes the values on the UI thread, inside the frame the keyboard moves in, and Reanimated runs the styles that depend on them at once, so a view follows the keyboard whatever JavaScript is doing. On iOS the values go to the keyboard's height when its animation starts, with a 250 ms timing. [`insets`](platform-apis#safe-area-and-keyboard) has the same facts as reactive state, once for each move.
-
-## Running code on either thread
-
-| Function | What it does |
-| --- | --- |
-| `runOnUISync(worklet, ...args)` | Runs a worklet on the UI thread and returns its result. |
-| `runOnUIAsync(worklet, ...args)` | Runs a worklet on the UI thread and resolves with its result. |
-| `runOnJS(fn)(...args)` | From a worklet, calls a plain JavaScript function on the JavaScript thread, where it can change Svelte state. |
-| `scheduleOnRN(fn, ...args)` | The same as `runOnJS`, in Reanimated 4's newer form. |
-
-`runOnJS` is how a [gesture](gestures) or an animation's end callback reaches your state:
-
-```ts
-const done = () => (finished = true);
-x.value = withTiming(100, undefined, (completed) => {
-	'worklet';
-	if (completed) runOnJS(done)();
+const binding = motionBindText(totalRef, scrubProgress, {
+	scale: 3_600_000,
+	offset: 50_000,
+	step: 1000,
+	decimals: 0,
+	grouping: true,
+	arabicDigits: true,
+	suffix: ' ر.س'
 });
 ```
 
-## Animating other views
+Options include `decimals` (`0..6`), `grouping`, `groupingChar`, `decimalChar`, `arabicDigits` (Eastern Arabic-Indic numerals), `plusSign`, `scale`, `offset`, `min`/`max` clamp, `step` quantization, and UTF-8 `prefix`/`suffix` (up to 24 bytes each). Give the target `Text` an explicit `width`, `height`, and `fontVariant: ['tabular-nums']` so glyph widths stay steady without relayout. Active formatted text survives Dark Mode and Dynamic Type commits while picking up the updated font and color.
 
-`animatedProps` works on more than `AnimatedView`: on any element, next to `animatedStyle`. [SVG](svg#animation) elements animate their geometry with it, and [`AnimateableText`](native-views#animateabletext) its string.
+## Lazy press feedback (`createLazyMotionPress`)
+
+Attaching eager motion values to every button or card in a large screen wastes node capacity while idle. `createLazyMotionPress(target, options)` allocates zero native nodes until `pressIn()` runs and releases them after `pressOut()` settles:
+
+```ts
+const press = createLazyMotionPress(() => cardRef, { pressedScale: 0.96 });
+```
+
+Wire `press.pressIn()` / `press.pressOut()` to `Pressable`'s `onPressIn` / `onPressOut`, and call `press.dispose()` on destroy.
+
+## Scroll-driven motion and canvas scrubbing
+
+Use `motionBindScroll(scrollTarget, value, { axis?, clampMax? })` to feed a `ScrollView` or `List` offset into a `MotionValue` on the UI thread, or use the higher-level `bindScrollDrive(scrollTarget, bindings)` with `scrollInterpolate`, `scrollColor`, `scrollSticky`, `scrollHide`, and `scrollThreshold`.
+
+For interactive charts, pair `<native-canvas>` + `createCanvasCommands().scrubSeries(points, options)` with `motionBind(chartRef, { canvasScrubX: normalizedValue })` and `attachPanGesture(chartRef, { driveX: ... })` from [Gestures](gestures). The crosshair, active dot, and any `motionBindText` readouts stay at full display refresh rate with zero JS work during the drag.
+
+## Keyboard motion
+
+`motionBindKeyboard({ height, progress })` writes native IME keyboard height (dp) and open progress (`0..1`) directly into `MotionValue`s on the UI thread:
+
+```ts
+const kbProgress = createMotionValue(0);
+const stop = motionBindKeyboard({ progress: kbProgress });
+```
+
+[`insets`](platform-apis#safe-area-and-keyboard) exposes the same measurements as reactive Svelte state once per keyboard transition.
+
+## Occlusion auto-pause (`VisibilityState`)
+
+Opaque modals and offscreen views mark their covered subtrees occluded in `MotionGraph` so looping animations pause their native frame callbacks until visible again. You can also control tag visibility explicitly with `motionSetTagVisibility(target, VisibilityState.Occluded)` (`Visible`, `Offscreen`, `Occluded`, `Background`).
+
+## Svelte transitions
+
+Svelte's `transition:`, `in:`, `out:`, and `animate:` directives work on HTML elements with `svelte/transition` and `svelte/animate`:
+
+```svelte
+<script>
+	import { fade, fly } from 'svelte/transition';
+	import { flip } from 'svelte/animate';
+
+	let open = $state(false);
+	let items = $state([1, 2, 3]);
+</script>
+
+{#if open}
+	<div in:fly={{ y: 24 }} out:fade>
+		<p>Hello</p>
+	</div>
+{/if}
+
+<ul>
+	{#each items as item (item)}
+		<li animate:flip={{ duration: 250 }}>{item}</li>
+	{/each}
+</ul>
+```
+
+Svelte computes the frames as on the web and the Direct Engine plays opacity, transforms, border radius, background color, and border color tracks on the UI thread (`armNativeFlip` drives single-commit native FLIP). Write directives on HTML elements (`div`, `p`, `li`, `button`, `img`) rather than components so `svelte-check` accepts them. `filter` and SVG stroke properties are skipped on native, and transitions that only define `tick` run on the JavaScript thread.
+
+## Telemetry and dev tripwires
+
+Use `inspectEngineTelemetry()` and `resetEngineTelemetry()` to read zero-allocation commit and motion counters (visited slots, Yoga microseconds, relayout boundaries hit, paint-only text updates, lazy culled slots, active motion nodes/bindings, occluded paused animations). In development or QA harnesses, `enablePerfTripwires(config)` flags Yoga budget overruns, full-tree sweeps, layout-property animations, high motion-pool utilization, and eager hidden subtrees.

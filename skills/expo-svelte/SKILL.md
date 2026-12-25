@@ -1,11 +1,11 @@
 ---
 name: expo-svelte
-description: "Build, configure, and structure iOS, Android, and shared web/native apps with Expo Svelte (Vite 8, Fabric, Svelte 5, SvelteKit). Use when creating screens, configuring vite.config.ts or app.config.ts, splitting .native.* files, routing with +mobile.svelte, or choosing between HTML, expo-svelte components, Web APIs, and expo-svelte/react. Triggers on: expo-svelte, +mobile.svelte, +layout.mobile.svelte, .native.ts, .native.svelte.ts, expoSvelte, expo-svelte sync, expo-svelte dev, expo-svelte bundle, expo-svelte doctor, Svelte Native, SvelteKit mobile."
+description: "Build, configure, and structure iOS, Android, and shared web/native apps with Expo Svelte (Vite 8, Direct Engine, Svelte 5, SvelteKit). Use when creating screens, configuring vite.config.ts or app.config.ts, splitting .native.* files, routing with +mobile.svelte, tuning scale performance, or choosing between HTML, expo-svelte components, Direct MotionGraph/Canvas/Gestures, and Web APIs. Triggers on: expo-svelte, +mobile.svelte, +layout.mobile.svelte, .native.ts, .native.svelte.ts, expoSvelte, expo-svelte sync, expo-svelte dev, expo-svelte bundle, expo-svelte doctor, Svelte Native, SvelteKit mobile."
 ---
 
 # Using `expo-svelte`
 
-`expo-svelte` compiles Svelte 5 directly to React Native Fabric shadow trees with Vite 8 and Hermes. No Metro, no Babel app config, and no React reconciler unless you explicitly opt into `expo-svelte/react`.
+`expo-svelte` compiles Svelte 5 onto the Direct Svelte Engine (C++20 `DirectEngineCore` + Yoga -> native Android Views and iOS UIKit/CoreText) with Vite 8 and Hermes. No Metro, no Babel app config, no Fabric shadow tree for core views, and no Reanimated/RNGH dependency in core.
 
 ## Element choice decision tree
 
@@ -15,13 +15,13 @@ Walk this tree for every UI element you write:
 Does this screen need to share code with the web build, or is it standard UI?
 ├── Box, text, button, link, input, textarea, checkbox, dialog, or <svg>
 │   └── Write standard HTML (<div>, <p>, <button>, <input>, <dialog>, <svg>)
-│       Why: native builds lower HTML to Fabric views; web keeps it as HTML.
-├── Scrollable list, native stack/tabs chrome, blur, safe area, gestures, or UI-thread animation
-│   └── Import from `expo-svelte` (ScrollView, List, Screen, Stack, Tabs, BlurView, SafeAreaView, GestureDetector, AnimatedView)
-│       Why: HTML has no native navigation header, virtualized list, or UI-thread gesture handler.
+│       Why: native builds lower HTML to Direct Engine native views; web keeps it as HTML.
+├── Scrollable list, swipeable row, native stack/tabs chrome, blur, safe area, gestures, or UI-thread motion/canvas
+│   └── Import from `expo-svelte` (ScrollView, List, SwipeRow, Screen, Stack, Tabs, BlurView, SafeAreaView, createMotionValue, motionBind, motionBindText, createLazyMotionPress, attachPanGesture, createCanvasCommands)
+│       Why: HTML has no native navigation header, virtualized list, 2D binary canvas, or UI-thread motion/gesture host.
 └── React Native library with hooks, Context, or a custom reconciler (Skia, react-native-webgpu)
     └── Bridge via `sveltify()` or `<ReactView>` from `expo-svelte/react`
-        Why: mounts React 19 inside the same `NativeNode` Yoga tree with zero bundle cost unless imported.
+        Why: mounts React 19 inside the same Yoga tree with zero bundle cost unless imported.
 ```
 
 ## Web API vs platform file decision tree
@@ -58,7 +58,7 @@ Does the feature need:
 5. **Never import server modules from shared or mobile code.** Native builds reject `*.server.ts`, `src/lib/server/*`, `$app/server`, and `$env/*/private`.
 6. **Never name a package script `doctor`.** Name it `check-setup: "expo-svelte doctor"`. `pnpm doctor` runs pnpm's own command, not Expo Svelte's.
 7. **Always typecheck both web and native targets.** Run `svelte-check --tsconfig ./tsconfig.json` and `expo-svelte sync && svelte-check --tsconfig ./tsconfig.native.json`, where `tsconfig.native.json` extends `./.expo-svelte/tsconfig.json` with `"moduleSuffixes": [".native", ""]`. Without the native check, broken `.native.*` and `+mobile.svelte` imports go unnoticed until bundle time.
-8. **Keep unvirtualized lists short.** Use `List` (not `{#each}` in a `ScrollView`) for long or growing feeds. Mounting 300 lowered rows takes ~82 ms on mid-range Android, whereas `List` mounts its first window in 10 to 15 ms.
+8. **Keep unvirtualized lists short and follow Direct Engine scale-perf patterns.** Use `List` (not `{#each}` in a `ScrollView`) for long or growing feeds. For 60/90/120 Hz numeric readouts (scrubbers, sliders, timers), give `<Text>` explicit `width`/`height` + `fontVariant: ['tabular-nums']` and bind via `motionBindText` (zero JS commits and zero Yoga passes). Use `createLazyMotionPress` instead of eager motion bindings on dense lists/cards, keep collapsed offscreen blocks under `display: 'none'` (lazy native view culling), and audit frame costs with `inspectEngineTelemetry()` / `enablePerfTripwires()`.
 9. **Never run `expo-svelte dev` with `CI=1`.** Expo disables file watching under `CI=1` and serves stale bundles.
 10. **Run `expo-svelte doctor` after dependency or plugin changes**, and run `expo prebuild` after editing `app.json` / `app.config.ts` plugin options (`libraries`, `capabilities`, `locales`, `sodiumEnabled`).
 
