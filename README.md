@@ -64,4 +64,4 @@ After a change to code that runs in Node, or to a public type, run `pnpm --dir p
    git push origin v0.4.0
    ```
 
-A version with a suffix, such as `0.4.0-rc.26`, goes to npm's `next` tag and any other to `latest`. Never move a tag that somebody may have installed.
+A version with a suffix, such as `0.4.0-rc.27`, goes to npm's `next` tag and any other to `latest`. Never move a tag that somebody may have installed.

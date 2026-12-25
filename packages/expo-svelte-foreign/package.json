@@ -1,7 +1,7 @@
 {
   "name": "@expo-svelte/foreign",
   "private": true,
-  "version": "0.4.0-rc.26",
+  "version": "0.4.0-rc.27",
   "type": "module",
   "license": "MIT",
   "description": "Optional React Native Fabric / third-party native view interop, SVG, and React bridge for expo-svelte Direct Engine.",

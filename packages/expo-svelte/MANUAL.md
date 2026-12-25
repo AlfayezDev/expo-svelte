@@ -25,7 +25,7 @@ pnpm add expo-svelte@next svelte@5.61.0
 ```json
 {
   "dependencies": {
-    "expo-svelte": "0.4.0-rc.26",
+    "expo-svelte": "0.4.0-rc.27",
     "svelte": "5.61.0"
   }
 }
@@ -403,7 +403,7 @@ peer dependencies
   pass  expo 59.0.1 satisfies ~59.0.1
 
 build integration
-  pass  expo-svelte 0.4.0-rc.26 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.27 is a dependency of the app
   ????  could not tell: vite.config.ts does not mention expoSvelte (a config that applies it from a file it imports is fine)
         fix: add expoSvelte() from "expo-svelte/vite" to your Vite plugins
   pass  app.json lists the expo-svelte plugin

@@ -4,6 +4,18 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.27 - 2026-12-26
+
+### Changed
+
+- **Direct Engine v3 codebase and native core cleanup (~23,100 net lines removed).** Culled superseded `ui-state`, `scroll-drive`, `vsync-batch`, legacy Reanimated CSS transition/animation parsing and `@kf:` hydration, dead `SwipeRow` fallback, legacy `nativeID="svelte:..."` encoding, unused `whatwg-fetch` runtime dependency, dead Reanimated layout overrides and RNGH shims across C++20/Android/iOS, unused `DirectTextFragment` words on iOS, and obsolete Fabric-era tests and fixtures.
+- **Shared web + mobile Tailwind motion classes compile cleanly with zero warnings.** Web CSS `transition*`, `duration-*`, `ease-*`, and `animate-*` declarations are silently ignored on native instead of emitting unsupported warnings or dead style keys.
+- **Docs, reference, skills, and native `SPEC.md` aligned with Direct Engine v3.** Updated the docs site, published `REFERENCE.md`, `MANUAL.md`, guide pages, agent skills, and rewrote `native/svelte-core/SPEC.md` for the Fabric-free Direct Engine v3 architecture.
+
+### Fixed
+
+- **Direct Engine runtime telemetry (`__svelteDirectStats`) and web `__DEV__` type safety.** Added zero-overhead flush and gesture counters to `DirectRuntimeStats`, wired QA telemetry/soak probes (`Churn`, `Stress`, `foreign-libraries-checks`) to `__svelteDirectStats`, added local `__DEV__` declarations in `classes.ts` and `html-style.ts` for standalone web typechecking, gated `ExpoSvelteOnDemandPackage.kt` generation on non-empty `androidOnDemandViewManagers`, and fixed `apps/qa` typecheck (`0` errors, `0` warnings) and `scripts/consumer-check.sh` Vite paths.
+
 ## 0.4.0-rc.26 - 2026-12-25
 
 ### Added

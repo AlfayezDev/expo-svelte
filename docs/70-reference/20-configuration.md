@@ -18,7 +18,7 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 		"check-setup": "expo-svelte doctor"
 	},
 	"dependencies": {
-		"expo-svelte": "0.4.0-rc.26",
+		"expo-svelte": "0.4.0-rc.27",
 		"expo": "59.0.1",
 		"react-native": "0.89.0"
 	},
