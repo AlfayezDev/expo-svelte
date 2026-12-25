@@ -1,6 +1,6 @@
 # Screen reader checklists: TalkBack and VoiceOver
 
-What a person must check with a screen reader running, and what the harness already checks without one. Two checklists, one per platform, each about 30 minutes once the device is set up. Tick a box when the behavior matches "Expect"; when it does not, leave the box empty and write one line under it (screen, what was said or done, what you expected). The results go to PLAN.md, step 7, and the final gates table.
+What a person must check with a screen reader running, and what the harness already checks without one. Two checklists, one per platform, each about 30 minutes once the device is set up. Tick a box when the behavior matches "Expect"; when it does not, leave the box empty and write one line under it (screen, what was said or done, what you expected). Record results in the release notes and QA gates log.
 
 The state of the code this was written against is `48d746e54`. Where reading the source shows that a behavior is missing, the step says "Known gap": check it anyway, because a gap that disappears is a fix to record, and one that was not a gap is a bug in this document.
 
@@ -20,7 +20,7 @@ The state of the code this was written against is `48d746e54`. Where reading the
 | state (Android) | the accessibility lab's controls publish the state, value, hint, actions, live region and role React Native's views would, read from the dump and from the app's own node info | `a11y.stateMismatches` |
 | touch targets | an enabled control under 48 dp (Android only) is counted | `a11y.smallTargets`, not gated |
 
-Last results (pre-final, see PLAN.md): OVH emulator 100 screens, 460 interactive elements, 0 findings (`86a2de13e`, 27 Oct); iPhone SE 3 48 screens, 0 findings (`86a2de13e`). Related automation: the parity suite compares screenshots at font scale 2.0 and in Arabic with 0 differing pixels (it freezes what is drawn, it does not judge legibility), and the resilience suite changes font scale, locale and rotation under a running app and fails on a crash or ANR.
+Last results: OVH emulator 100 screens, 460 interactive elements, 0 findings (`86a2de13e`, 27 Oct); iPhone SE 3 48 screens, 0 findings (`86a2de13e`). Related automation: the parity suite compares screenshots at font scale 2.0 and in Arabic with 0 differing pixels (it freezes what is drawn, it does not judge legibility), and the resilience suite changes font scale, locale and rotation under a running app and fails on a crash or ANR.
 
 **What a person must check** (everything below): what is spoken and in what order when a real screen reader walks the screen; focus movement through sheets, modals and tabs; announcements on navigation; alternatives to swipes and drags; live regions; the largest text size where it is not automated; reading order in Arabic with an Arabic voice; the date picker; and video.
 
@@ -98,7 +98,7 @@ Settings > Apps > the QA app > Language > Arabic (Samsung: Settings > General ma
 ### T7. Date picker and video (2 min)
 
 - [ ] `/__dev/foreign?mode=libraries`, date picker section: on Android the button opens the system date dialog; TalkBack reads the dialog natively; select a day and OK: the chosen date is spoken and focus returns to the button.
-- [ ] Video section (a muted, looping video with no controls): the video is either skipped or labeled as media; it does not trap focus or spam announcements. To check real controls, add `controls` to the `<Video>` in `apps/qa/src/lib/native/dev/LibrarySet.svelte` in a Metro dev build (do not commit it): play or pause, the seek bar (adjustable, announces position) and full screen are labeled and operable by double-tap.
+- [ ] Video section (a muted, looping video with no controls): the video is either skipped or labeled as media; it does not trap focus or spam announcements. To check real controls, add `controls` to the `<Video>` in `apps/qa/src/lib/native/dev/LibrarySet.svelte` in a dev build (do not commit it): play or pause, the seek bar (adjustable, announces position) and full screen are labeled and operable by double-tap.
 
 ### T8. Accessibility lab: state, value, hint, actions (4 min)
 
@@ -170,7 +170,7 @@ Settings > Apps > the QA app > Language > Arabic (or the device language). Insta
 
 ## Recording results
 
-Copy this into PLAN.md, step 7, with the date and the build identity (APK digest or CDHash):
+Record this in the QA pass log with the date and the build identity (APK digest or CDHash):
 
 ```
 Screen reader pass, <platform>, <device>, <date>, build <identity>, reader <TalkBack version | iOS version>

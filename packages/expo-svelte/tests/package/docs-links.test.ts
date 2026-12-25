@@ -11,7 +11,7 @@ import { basename, dirname, relative, resolve } from "node:path";
  */
 const repository = resolve(import.meta.dirname, "../../../..");
 const roots = ["README.md", "docs", "packages/expo-svelte", "apps/qa/qa"];
-// `vendor` holds third-party packages with their own documents (VENDORING.md): their links are theirs.
+// Skip build outputs, generated caches, and third-party trees whose links are external.
 const skipped = new Set(["node_modules", "out", "runs", "build", ".gradle", "Pods", ".expo-svelte", "vendor"]);
 const specFile = resolve(repository, "packages/expo-svelte/native/svelte-core/SPEC.md");
 
@@ -96,6 +96,8 @@ test('every quoted section of SPEC.md (SPEC "Name") names a heading it has', () 
   const named = (name: string) => specHeadings.some((heading) => heading === name || (heading.startsWith(name) && /^[\s(:,]/.test(heading.slice(name.length))));
   const missing: string[] = [];
   for (const file of files) {
+    // Historical release notes in CHANGELOG.md may quote archived SPEC section titles.
+    if (basename(file) === "CHANGELOG.md") continue;
     for (const match of unfenced(readFileSync(file, "utf8")).matchAll(/SPEC(?:\.md)?`?[,:]?\s+(?:section\s+)?[“"]([^”"]+)[”"]/g)) {
       if (!named(match[1].replaceAll("`", ""))) missing.push(`${relative(repository, file)}: "${match[1]}"`);
     }

@@ -62,24 +62,24 @@ The features of `src/lib/features/native.ts`: optional third-party view wrappers
 | Video (react-native-video) | `/native-views/video` | `Video` with a bundled clip: `paused`, `repeat`, `onProgress`, `ref.seek` |
 | Lottie | `/native-views/lottie` | `LottieView` with a bundled JSON file: `autoPlay`, `loop`, `speed`, `ref.pause` |
 | PDF (react-native-pdf) | `/native-views/pdf` | `Pdf`: `enablePaging`, `onLoadComplete`, `onPageChanged`, `ref.setPage` |
-| SVG (react-native-svg) | `/native-views/svg` | the SVG components of `expo-svelte`: shapes, gradient, `SvgText`, `animatedProps`, `SvgXml` |
+| SVG (react-native-svg) | `/native-views/svg` | `@expo-svelte/foreign/svg`: shapes, gradient, `SvgText`, Svelte `Tween` ring, `SvgXml` |
 | Rive | `/native-views/rive` | `Rive` from a URL (needs the network): `ref.play`, `onPlay`, `onError` |
 | Shadow (fast-shadow) | `/native-views/shadow` | `ShadowedView` and `shadowStyle` |
-| Animateable text | `/native-views/animateable-text` | `AnimateableText`: a counter written on the UI thread by a worklet |
+| Animateable text | `/native-views/animateable-text` | `AnimateableText`: counter driven by Svelte `Tween` (for zero-JS UI-thread text, see core `motionBindText`) |
 | View capture (view-shot) | `/native-views/view-shot` | `ViewShot` and `capture()` into a data URI |
 | Date and time picker | `/native-views/date-time-picker` | `DateTimePicker` on iOS, `openDatePicker` on Android |
 | WebView | `/native-views/web-view` | `WebView` with inline HTML: `onMessage`, `ref.injectJavaScript` |
 | Map (react-native-maps) | `/native-views/map` | `MapView`, `Marker`, `ref.animateToRegion` |
 | Any Expo view | `/native-views/any-expo-view` | `defineExpoView` for an Expo library with no wrapper: expo-camera's `ExpoCamera` (`onCameraReady`, `ref.takePicture`) and expo-image's `ExpoImage` (`onLoad`, `ref.reloadAsync`) |
-| Animation | `/animation` | `AnimatedView` with `withTiming`, `withSpring`, `withRepeat`, CSS keyframes, and state written into a shared value |
-| Gestures | `/gestures` | `Gesture.Pan`, `Pinch`, `Rotation`, `LongPress` and a swipeable row (`components/native/SwipeRow.svelte`) |
+| Animation | `/animation` | Direct Engine `createMotionValue`, `motionBind`, `.timing()`, `.spring()`, `.sequence()`, and state-driven UI-thread motion |
+| Gestures | `/gestures` | Direct Engine `attachPanGesture`, `attachPinchGesture`, `attachLongPressGesture`, and `SwipeRow` |
 | Remote functions | `/remote` | the host (`extra.expoSvelte.remote`, `configureRemote`) and a query, a command and a form of `src/lib/remote/notes.remote.ts` |
 | Updates | `/updates` | `isEnabled`, `updateId`, `channel`, `checkForUpdateAsync`, `fetchUpdateAsync`, `reloadAsync` |
 
 Things a build or a device must provide:
 
 - **Assets.** `assets/images/sample.png` (15 KB), `assets/media/pattern.mp4` (4 KB) and `assets/media/pulse.json` (1 KB) are the lab's samples, kept small. The PDF is a data URI in `src/lib/media.ts`: react-native-pdf opens a `require`d file on iOS only.
-- **Map.** iOS draws Apple Maps. Android needs a Google Maps key in the manifest: build with `GOOGLE_MAPS_API_KEY=...` (`app.config.ts` passes it to react-native-maps' plugin). With the placeholder key the map mounts and draws no tiles.
+- **Map.** iOS draws Apple Maps. Android needs a Google Maps API key in the manifest when `react-native-maps` is installed and configured. With a placeholder key the map mounts and draws no tiles.
 - **Remote functions.** The functions run on a SvelteKit server, which this app does not have. To try them, copy `src/lib/remote/notes.remote.ts` to the same path in a SvelteKit app (the function ids are a hash of the path from the app's root) with `experimental: { remoteFunctions: true }`, make the server load the module, and build this app with `EXPO_SVELTE_REMOTE_ORIGIN=https://that-server` (an `http:` origin works for a development server; `adb reverse` reaches a PC). Without a host the screen says so and offers a field for an origin.
 - **Updates.** The app config has no `updates` key, so the screen reads "off in this build". To turn updates on, add `updates.url`, `runtimeVersion` and a channel (`UPDATES_CHANNEL`), as the library's README describes under "Updates".
 - **Rive** loads `vehicles.riv` from Rive's CDN: it needs a connection.
@@ -89,7 +89,7 @@ Things a build or a device must provide:
 
 - **React Native's JavaScript modules are imported by path** (`react-native/Libraries/Utilities/Platform`, `Appearance`, `Dimensions`, `Linking`): the library has none of its own, and the `react-native` index would load React's components. React Native ships no types for these paths, so `src/lib/modules.d.ts` declares the few members the app uses. It also declares two modules the library's own source imports, because a workspace link is type-checked with the app.
 - **The app lists no native package for `crypto`, `localStorage` or `Intl`.** `crypto` (`react-native-quick-crypto` + `react-native-quick-base64`), `localStorage` (`react-native-mmkv` + `react-native-nitro-modules`), and `Intl` (`hermes-intl`) are direct dependencies of `expo-svelte` and autolink transitively.
-- **`@sveltejs/kit` and `vite` are dependencies too**, because the library lists them as peers (the web target and remote functions use them). A native-only app like this one does not run either.
+- **`vite` powers native bundling** via `@alfayez-dev/vite-native` (Vite 8 / Rolldown); `@sveltejs/kit` is an optional peer for apps that share a web target or remote functions.
 - **`expo-system-ui`** makes `userInterfaceStyle: "automatic"` in `app.config.ts` apply on Android, so the app follows the system's dark mode there (Expo warns at prebuild without it).
 - **Dark mode** is the theme's: `src/lib/theme.svelte.ts` keeps the system's colour scheme in `$state` (React Native's `Appearance`), and a screen reads `theme.colors`. There is no in-app switch; change the phone's appearance.
 - **Fonts**: the system fonts need no setup. `JetBrainsMono-Regular.ttf` (SIL Open Font License, `assets/fonts/OFL.txt`) is embedded by the `expo-font` plugin in `app.config.ts`.
@@ -118,5 +118,5 @@ pnpm test         # bun test: the registries, the screens and the Vite native bu
 ```
 
 - `test/routes.test.ts`: every route of `src/routes` is listed in a registry and every listed route is a folder; screens stay short; the app imports only the library's public entries.
-- `test/screens.test.ts`: every screen of the core registry mounts on the library's fake Fabric binding (Android and iOS) without an error, and every demo script of a screen it can mount plays to its end on a fake clock. The scripts of the native-view and gesture screens run on a device only (the test lists them with the library that stops it).
-- `test/bundle.test.ts`: the Metro bundle of the app is made for Android and iOS (`expo export:embed`, release, not minified), which is what a build runs before Hermes. None of these needs a device.
+- `test/screens.test.ts`: every screen of the core registry mounts on the library's `DirectTestHost` (Android and iOS) without an error, and every demo script of a screen it can mount plays to its end on a fake clock. The scripts of the native-view and gesture screens run on a device only (the test lists them with the library that stops it).
+- `test/bundle.test.ts`: builds the Vite 8 / Rolldown native bundle (`expo-svelte bundle`) for Android and iOS (release, unminified), which is what a native build runs before Hermes. None of these needs a device.

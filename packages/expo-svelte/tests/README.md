@@ -1,6 +1,6 @@
 # Tests of `expo-svelte`
 
-The package's tests run under Bun (`bun test`). Most of them mount Svelte components, bundled with esbuild, on a fake Fabric host; some compile Kotlin and C++ for the host, bundle a SvelteKit server, or run Node on the packed package. Each test reads as a sentence of the behaviour it checks, and a comment says why, not what.
+The package's tests run under Bun (`bun test`). Most of them mount Svelte components, bundled with esbuild, on `DirectTestHost` (the in-process Direct Engine host); some compile Kotlin and C++20 for the host (`run-core-cpp.sh`, `engine.sh`), bundle a SvelteKit server, or run Node on the packed package. Each test reads as a sentence of the behaviour it checks, and a comment says why, not what.
 
 ## Layout
 
@@ -42,15 +42,15 @@ In `packages/expo-svelte`:
 
 | Helper | What it is |
 |---|---|
-| `host.ts` | The one fake Fabric host: `createHost()` gives the `nativeFabricUIManager` binding (Fabric's rules: a committed node takes no more children, a ScrollView holds one), the log of calls, the committed roots, the event handler, and `install()`, which returns what `restore()`s every global it set; `FakeNode`, `flatten`, `settle` |
-| `fake-host.ts` | `fakeHost(options)`: a host installed before each test of a file (or once, `scope: "file"`) and restored after it |
+| `direct-host.ts` (`host.ts`, `fake-host.ts`) | The in-process `DirectTestHost` (`createDirectTestHost`, aliased as `createHost` / `fakeHost`): decodes binary `DirectHost` command batches, tracks committed roots, layout frames, events, and `install()` / `restore()` globals; `FakeNode`, `flatten`, `settle` |
+| `nav-native-id.ts` | Test-only legacy `nativeID="svelte:..."` projection and `decodeRecords` reference decoder used by navigation tests and `DirectTestHost` |
 | `globals.ts` | `snapshotGlobals()`: puts the global object back as it was found |
 | `preload.ts` | Restores what a test installed when it ends, and what is left when the run ends (Bun runs a preload's `afterAll` once for the process, not for each file), so no file starts with what the one before it left; clears the fake timers a test set (`timers.ts`) |
 | `timers.ts` | Clears the timers a test set while its fake timers were on when it ends: Bun keeps the ones that did not fire, and the bundle each one's callback closes over, for the life of the process |
 | `bundle.ts` | The one loader of host tests: a fixture and the library's sources bundled with esbuild against stand-ins for React Native, built once per (entry, platform, options) and run afresh for each `load()` as a function, not imported (Bun keeps an imported module for the life of the process, and every collection after a few hundred of them is slower); `bundle`, `evaluate`, `baseStubs`, `appStubs`, `hostPlugin`, `src()` |
 | `router.ts` | `loadRouter`, `loadRouterApp`: the bundles of the router tests, with React Native's router-facing modules stood in for by one table whose answers a test chooses through globals (`__navigationOS`, `__navigationInsets`, `__initialURL`, `__backHandlers`, ...) |
 | `app-surface.ts` | `appSurface()`: an app started through the app registry, for the surfaces' life, hot updates and restoring |
-| `rn-reference.ts` | React Native's own code bundled as the oracle: `loadReference`, `reactNativeConverters`, `importWithReactNative`, `withReactNativeGlobals` |
+| `rn-reference.ts` | Esbuild plugins (`reactNativeSources`, `reactNativeConverters`) that strip Flow and run React Native codegen for tests bundling real RN helpers (`dismissKeyboard`, `StyleSheet/process*`) |
 | `html-harness.ts` | The harness of the HTML elements tests: `load`, `settle`, `host`, `fake`, `emit`, `flat`, `textOf` |
 | `fork-harness.ts` | The harness of the `fork()` tests, with Svelte's async mode on: `loadFork`, `fabric`, `find` |
 | `tree.ts`, `tree-app.ts` | Hand-written route trees (`page`, `stackOf`) and the stand-in app's tree (`appTree`), with their page fixtures in `fixtures/` |
@@ -279,7 +279,7 @@ Old file (tests/) to new file; fixtures, probes and helpers moved with their tes
 - svg-bundle, svg-colors, svg-configs, svg-dynamic, svg-elements, svg-extract, svg-native, svg-xml: foreign/svg/ (the oracle, harness, cases and icons are foreign/svg/support/; svg-colors' Java/ObjC pin is upstream/react-native-svg-colors.test.ts)
 - worklets-frame-loop.test.ts: upstream/worklets-frame-loop.test.ts
 - New helpers: support/app-surface.ts (an app started through the app registry, for renderer/ and navigation/), gestures/support/touches.ts (touch events, for gestures/, components/ and foreign/svg/)
-- html-harness.ts, fork-harness.ts, reanimated-stubs.ts, rn-reference.ts, svg-library-stubs.ts, view-configs-stub.ts, css-project.ts, async-run.ts, async-mode-setup.ts, tree.ts, tree-app.ts, native/host-tools.ts: support/ (host-tools.ts; the route and tree pages are support/fixtures/)
+- `html-harness.ts`, `fork-harness.ts`, `rn-reference.ts`, `nav-native-id.ts`, `css-project.ts`, `async-run.ts`, `async-mode-setup.ts`, `tree.ts`, `tree-app.ts`, `host-tools.ts`: `support/` (the route and tree pages are `support/fixtures/`)
 - route-empty.svelte, route-layout.svelte, route-page.svelte, tree-*.svelte, fixtures/stand-in-app: support/fixtures/
 - remote-harness.ts: kit/support/; removed-entries.ts: package/support/; updates-fixtures/eas.ts: updates/support/
 - router-fixture.svelte, screen-fixture.svelte, tabs-fixture.svelte, toolbar-fixture.svelte, toolbar-probe.svelte, header-probe.svelte: navigation/fixtures/

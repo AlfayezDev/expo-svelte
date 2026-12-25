@@ -93,9 +93,13 @@ export default defineConfig({
 | Option | Default | What it does |
 | --- | --- | --- |
 | `css` | none | Your CSS file, relative to the project (`'src/global.css'`): its classes, Tailwind's included, become the styles of `class`. See [Classes](styling#classes). |
+| `continuousCorners` | `false` | Apply iOS squircle (`borderCurve: "continuous"`) automatically on CSS classes with non-zero border radius. |
+| `htmlImage` | `'native'` | Lower HTML `<img>` elements to Direct Engine `<native-image>` (`'native'`) or `@expo-svelte/foreign`'s `<ExpoImage>` (`'expo-image'`). |
+| `liveDirection` | `true` | Enable live RTL/LTR switching (`setDirection()`) in native bundles. |
 | `lowerPackages` | `[]` | Third-party Svelte packages in `node_modules` whose HTML and inline `<svg>` markup should be lowered on native (for example `['@lucide/svelte']`). |
 | `rasterizeSvgPackages` | `[]` | Opt-in packages in `node_modules` whose static monochrome SVG icons (such as `@lucide/svelte` v0 and v1) compile at build time to tinted `<Image>` assets, falling back to `react-native-svg` when dynamic or multi-color. |
 | `rasterizeIconSize` | `72` | Target `@3x` pixel size for rasterized icons (`72` renders `24` dp at `3×`). |
+| `nativePlugins` | `[]` | Extra Vite/Rolldown plugins applied strictly to native (`ios`/`android`) builds without affecting web SSR/client builds. |
 | `runes` | `true` | Compile every component of the app in runes mode. Set `false` while you migrate legacy components: Svelte then decides per file. |
 | `async` | `false` | Experimental. Compile every Svelte file with Svelte's async mode, which [`router.prepare`](routing#preparing-a-screen-experimental) needs and which allows `await` in `$derived`, in the markup and at the top of a component. See [Preparing a screen](routing#preparing-a-screen-experimental) for what changes. |
 | `variant` | `APP_VARIANT` or `'app'` | The variant whose route and class tables the native build writes. |

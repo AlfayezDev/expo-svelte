@@ -2,7 +2,7 @@ import type { Feature } from "./feature.ts";
 
 /** The features that show native views, motion and touch. Add one here and a folder of the same name under `src/routes`. */
 export const nativeFeatures: Feature[] = [
-  // Native views: the library's wrappers of other native libraries, one screen each (`expo-svelte/foreign`, and the SVG components of `expo-svelte`), and `ExpoView` for an Expo library with none.
+  // Native views: optional third-party wrappers from `@expo-svelte/foreign` (and `@expo-svelte/foreign/svg`), plus `ExpoView` for any Expo library without a wrapper.
   { group: "Native views", route: "/native-views/image", title: "Image (expo-image)", summary: "Fit, blurhash placeholder and fade-in" },
   { group: "Native views", route: "/native-views/blur", title: "Blur", summary: "The built-in BlurView: blur whatever is behind a view" },
   { group: "Native views", route: "/native-views/linear-gradient", title: "Linear gradient", summary: "expo-linear-gradient: colours, direction, children" },
@@ -13,7 +13,7 @@ export const nativeFeatures: Feature[] = [
   { group: "Native views", route: "/native-views/svg", title: "SVG (react-native-svg)", summary: "Shapes, gradients, text, an animated circle" },
   { group: "Native views", route: "/native-views/rive", title: "Rive", summary: "Play a Rive file from the network" },
   { group: "Native views", route: "/native-views/shadow", title: "Shadow (fast-shadow)", summary: "The same soft shadow on both platforms" },
-  { group: "Native views", route: "/native-views/animateable-text", title: "Animateable text", summary: "A number that counts on the UI thread" },
+  { group: "Native views", route: "/native-views/animateable-text", title: "Animateable text", summary: "A foreign native text counter driven by Svelte Tween" },
   { group: "Native views", route: "/native-views/view-shot", title: "View capture (view-shot)", summary: "Turn a view into a picture" },
   { group: "Native views", route: "/native-views/date-time-picker", title: "Date and time picker", summary: "A native view on iOS, a dialog on Android" },
   { group: "Native views", route: "/native-views/web-view", title: "WebView", summary: "A web page with messages both ways" },
