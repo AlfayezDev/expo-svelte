@@ -4,6 +4,9 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       target: ci
+    # ThreadSanitizer turns off address randomization for itself, which Docker refuses. This is Docker's default profile plus that one value (`personality` 0x40000).
+    security_opt:
+      - seccomp:./ci.seccomp.json
     restart: "no"
 
   gate:
