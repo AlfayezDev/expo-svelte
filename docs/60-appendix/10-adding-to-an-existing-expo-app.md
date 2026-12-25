@@ -16,7 +16,7 @@ Expo Svelte has its own entry point and router, and runs without React by defaul
 
 Keep `app.json` with its name, identifiers, icons, permissions and other plugins, your `assets/`, `eas.json`, your own Expo modules in `modules/`, and every library that doesn't need React ([Native libraries](native-libraries)).
 
-## 2. Allow esbuild, pin `@react-native/metro-config` and shorten pnpm's store names
+## 2. Set up pnpm
 
 The first install already needs these settings. If your project isn't a pnpm workspace, `pnpm-workspace.yaml` holds just them:
 
@@ -25,6 +25,7 @@ The first install already needs these settings. If your project isn't a pnpm wor
 allowBuilds:
   esbuild: true
 overrides:
+  expo-modules-core: 59.0.1
   "@react-native/metro-config": 0.89.0
 virtualStoreDirMaxLength: 60
 ```

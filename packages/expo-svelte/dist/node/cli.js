@@ -31,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-USXEHNQT.js");
+  const { runInit } = await import("./chunks/init-app-GMTI2SDC.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {

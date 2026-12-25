@@ -22,6 +22,9 @@ export const appDependencies: Readonly<Record<string, string>> = {
   "react-native": "0.89.0",
 };
 
+/** `expo` takes any 59.0.x of it, and from 59.0.3 on it only compiles with React Native 0.89.1. */
+export const expoModulesCoreVersion = "59.0.1";
+
 /** Packages whose patch every app needs (none for core Direct Svelte Engine apps). */
 const alwaysPatched: readonly string[] = [];
 // The package's own name: Expo finds the package's `app.plugin.js`, the same plugin as `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the file's name, which a hand-written entry may have: init keeps it and adds no second one).
@@ -506,7 +509,7 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   // pnpm-workspace.yaml: allowBuilds, overrides, patchedDependencies.
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
-  const overrides: Record<string, string> = {};
+  const overrides: Record<string, string> = { "expo-modules-core": expoModulesCoreVersion };
   const reactNative = appDependencies["react-native"];
   if (reactNative !== undefined) overrides["@react-native/metro-config"] = reactNative;
   const patched: Record<string, string> = Object.fromEntries(needed.map((patch) => [patchKey(patch), `patches/expo-svelte/${patch.file}`]));

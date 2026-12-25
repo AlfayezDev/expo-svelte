@@ -22,6 +22,7 @@ var appDependencies = {
   expo: "59.0.1",
   "react-native": "0.89.0"
 };
+var expoModulesCoreVersion = "59.0.1";
 var alwaysPatched = [];
 var plugin = "expo-svelte";
 var pluginNames = [plugin, `${plugin}/app.plugin`, `${plugin}/app.plugin.js`];
@@ -390,7 +391,7 @@ function planInit(root, options = {}) {
   const needed = patches.filter((patch) => alwaysPatched.includes(patch.package));
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
-  const overrides = {};
+  const overrides = { "expo-modules-core": expoModulesCoreVersion };
   const reactNative = appDependencies["react-native"];
   if (reactNative !== void 0) overrides["@react-native/metro-config"] = reactNative;
   const patched = Object.fromEntries(needed.map((patch) => [patchKey(patch), `patches/expo-svelte/${patch.file}`]));
@@ -694,6 +695,7 @@ export {
   appDependencies,
   appNames,
   applyPlan,
+  expoModulesCoreVersion,
   expoSvelteViteConfig,
   formatPlan,
   installArguments,

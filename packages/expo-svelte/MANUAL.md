@@ -61,6 +61,7 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
   allowBuilds:
     esbuild: true              # a dependency of the package; pnpm 12 stops with ERR_PNPM_IGNORED_BUILDS until its install script is allowed
   overrides:
+    expo-modules-core: 59.0.1  # `expo` asks for it by a range, and 59.0.3 needs React Native 0.89.1
     "@react-native/metro-config": 0.89.0 # the tools around react-native ask for it by a range or for any version: it stays at React Native's version
   ```
 
