@@ -8,27 +8,34 @@ const DEMOS = [
 		slug: "animation",
 		video: "animation",
 		code: `<script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
-		AnimatedView, Pressable, Screen, Text,
-		createSharedValue, withSpring,
+		Pressable, Screen, Text, View,
+		createMotionValue, motionBind,
+		type HostHandle,
 	} from 'expo-svelte';
 
-	const x = createSharedValue(0);
+	const x = createMotionValue(0);
 	let right = $state(false);
+	let box = $state<HostHandle | null>(null);
 
 	function move() {
 		right = !right;
-		x.value = withSpring(right ? 160 : 0);
+		x.spring(right ? 160 : 0, { damping: 14, stiffness: 180 });
 	}
+
+	$effect(() => {
+		const binding = box ? motionBind(box, { translateX: x }) : null;
+		return () => binding?.dispose();
+	});
+
+	onDestroy(() => x.dispose());
 </script>
 
 <Screen title="Spring">
-	<AnimatedView
+	<View
+		ref={(handle) => (box = handle)}
 		style={{ width: 56, height: 56, borderRadius: 12 }}
-		animatedStyle={() => {
-			'worklet';
-			return { transform: [{ translateX: x.value }] };
-		}}
 	/>
 	<Pressable onPress={move}>
 		<Text>Move</Text>
@@ -41,38 +48,44 @@ const DEMOS = [
 		slug: "gestures",
 		video: "gestures",
 		code: `<script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
-		AnimatedView, Gesture, Screen,
-		createSharedValue, withSpring,
+		Screen, View,
+		attachPanGesture, createMotionValue, motionBind,
+		type HostHandle,
 	} from 'expo-svelte';
 
-	const x = createSharedValue(0);
-	const y = createSharedValue(0);
+	const x = createMotionValue(0);
+	const y = createMotionValue(0);
+	let box = $state<HostHandle | null>(null);
 
-	const drag = Gesture.Pan()
-		.onUpdate((e) => {
-			x.value = e.translationX;
-			y.value = e.translationY;
-		})
-		.onEnd(() => {
-			x.value = withSpring(0);
-			y.value = withSpring(0);
+	$effect(() => {
+		if (!box) return;
+		const binding = motionBind(box, { translateX: x, translateY: y });
+		const pan = attachPanGesture(box, {
+			driveX: { value: x },
+			driveY: { value: y },
+			onEnd: () => {
+				x.spring(0);
+				y.spring(0);
+			},
 		});
+		return () => {
+			pan.dispose();
+			binding.dispose();
+		};
+	});
+
+	onDestroy(() => {
+		x.dispose();
+		y.dispose();
+	});
 </script>
 
 <Screen title="Drag">
-	<AnimatedView
-		gesture={drag}
+	<View
+		ref={(handle) => (box = handle)}
 		style={{ width: 96, height: 96, borderRadius: 16 }}
-		animatedStyle={() => {
-			'worklet';
-			return {
-				transform: [
-					{ translateX: x.value },
-					{ translateY: y.value },
-				],
-			};
-		}}
 	/>
 </Screen>`,
 	},

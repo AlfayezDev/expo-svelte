@@ -1,6 +1,6 @@
 # Expo Svelte showcase
 
-A tour of [`expo-svelte`](../../packages/expo-svelte/README.md): a small app where every feature of the library is its own screen with one short example. It is written the way an app that installs the library would be written, and it imports nothing but the library's public entries (`expo-svelte`, `/animation`, `/gestures`, `/foreign`, `/svg`, ...). Read it with the library's [README](../../packages/expo-svelte/README.md) and [REFERENCE](../../packages/expo-svelte/REFERENCE.md) beside it.
+A tour of [`expo-svelte`](../../packages/expo-svelte/README.md): a small app where every feature of the library is its own screen with one short example. It is written the way an app that installs the library would be written, importing from `expo-svelte`'s public entries (`expo-svelte`, `/platform`, `/remote`, `/updates`, `/push`, `/mmkv`, `/universal`) plus `@expo-svelte/foreign` for optional third-party Fabric/SVG screens. Read it with the library's [README](../../packages/expo-svelte/README.md) and [REFERENCE](../../packages/expo-svelte/REFERENCE.md) beside it.
 
 The app id is `dev.alfayez.exposvelte.example`, the name is "Expo Svelte" and the link scheme is `expo-svelte://`.
 
@@ -12,8 +12,8 @@ You need the repository's tools (Node 25, pnpm, see the [root README](../../READ
 pnpm install --frozen-lockfile      # once, from the repository root
 pnpm --dir apps/example android     # expo-svelte android: prebuild, build and install on a device or emulator
 pnpm --dir apps/example ios         # expo-svelte ios (a Mac with Xcode)
-pnpm --dir apps/example start       # only the Metro server, for a build that is already installed
-pnpm --dir apps/example check-setup # expo-svelte doctor: checks the app's setup (peer versions, patches, Metro and Expo wiring)
+pnpm --dir apps/example start       # only the Vite 8 native dev server, for a build that is already installed
+pnpm --dir apps/example check-setup # expo-svelte doctor: checks the app's setup (peer versions, Vite and Expo wiring)
 ```
 
 `android` and `ios` are the library's command line (`expo-svelte android|ios`), which writes the route table into `.expo-svelte/` and runs `expo run:android|ios`. A change to a native dependency or to `app.config.ts` needs a new native build; a change to a screen does not (a save remounts the app).
@@ -51,7 +51,7 @@ The home screen groups these under Basics, Layout and style, Lists and input, Na
 
 ## Native views, motion and touch, platform
 
-The features of `src/lib/features/native.ts`: the library's wrappers of other native libraries (and `defineExpoView`, for an Expo library it has none for), its animation and gesture API, and two platform features. Each is one route and one short file. The native views are libraries the package carries (`vendor/`); this app turns on the ones its screens use in the plugin's `libraries` option (`app.config.ts`), and installs none of them, so a change to that list needs a native build.
+The features of `src/lib/features/native.ts`: optional third-party view wrappers from `@expo-svelte/foreign` (and `defineExpoView`, for an Expo library without a wrapper), core Direct Engine animations and gestures, and platform features. Each is one route and one short file.
 
 | Feature | Route | What it shows |
 | ------- | ----- | ------------- |
@@ -88,7 +88,7 @@ Things a build or a device must provide:
 ## Notes for a reader
 
 - **React Native's JavaScript modules are imported by path** (`react-native/Libraries/Utilities/Platform`, `Appearance`, `Dimensions`, `Linking`): the library has none of its own, and the `react-native` index would load React's components. React Native ships no types for these paths, so `src/lib/modules.d.ts` declares the few members the app uses. It also declares two modules the library's own source imports, because a workspace link is type-checked with the app.
-- **The app lists no native package for `crypto`, `localStorage` or `Intl`.** `crypto` is react-native-quick-crypto (and the base64 module it asks for), `localStorage` is MMKV (on the Nitro runtime they share) and the `Intl` constructors Hermes lacks are hermes-intl: the library carries all five (`packages/expo-svelte/VENDORING.md`) and links them itself, so none is a dependency of the app and an app that lists one is refused.
+- **The app lists no native package for `crypto`, `localStorage` or `Intl`.** `crypto` (`react-native-quick-crypto` + `react-native-quick-base64`), `localStorage` (`react-native-mmkv` + `react-native-nitro-modules`), and `Intl` (`hermes-intl`) are direct dependencies of `expo-svelte` and autolink transitively.
 - **`@sveltejs/kit` and `vite` are dependencies too**, because the library lists them as peers (the web target and remote functions use them). A native-only app like this one does not run either.
 - **`expo-system-ui`** makes `userInterfaceStyle: "automatic"` in `app.config.ts` apply on Android, so the app follows the system's dark mode there (Expo warns at prebuild without it).
 - **Dark mode** is the theme's: `src/lib/theme.svelte.ts` keeps the system's colour scheme in `$state` (React Native's `Appearance`), and a screen reads `theme.colors`. There is no in-app switch; change the phone's appearance.
@@ -114,7 +114,7 @@ xcrun simctl openurl booted "expo-svelte:///animation/transitions?demo"
 cd apps/example
 pnpm typecheck    # svelte-check on the app, tsc on the tests
 pnpm lint         # eslint
-pnpm test         # bun test: the registries, the screens and the Metro bundles
+pnpm test         # bun test: the registries, the screens and the Vite native bundles
 ```
 
 - `test/routes.test.ts`: every route of `src/routes` is listed in a registry and every listed route is a folder; screens stay short; the app imports only the library's public entries.

@@ -10,11 +10,10 @@ The root of `tests/` holds directories, `tsconfig.json` (the type check of the h
 |---|---|
 | `renderer/` | The renderer and the Fabric host on the fake binding: nodes, payloads against React Native's, refs, view configs, surfaces and hot updates, `fork()`, the app registry |
 | `components/` | The components and the HTML elements the lowering turns into them: accessibility, HTML elements and their flow, lists, insets, the keyboard, text whitespace, the HTML differential test (`html-differential.test.ts`), and the mounted Fabric CSS runtime DST bisimulation suite (`css-runtime-dst.test.ts`, 2,000 seeded live transitions against a stateless `EvalSpec` with a 22-cell FSM coverage ledger) |
-| `animation/` | The animation layer (Reanimated's fakes), layout animations, transitions and keyframes |
-| `gestures/` | The gesture host against react-native-gesture-handler's own call sequences (golden vectors), lifecycle, guards, responders, HTML presses |
-| `foreign/` | The foreign components (maps, video, image, blur, gradients, Lottie, PDF, Rive, shadow, text, capture, ...), and `foreign/svg/`: the SVG components against react-native-svg's own classes |
+| `animation/` | The UI-thread animation layer (`MotionGraphCore` / `EngineAnimator`), transitions, and keyframes |
+| `gestures/` | Native gesture hosts (`GestureArenaCore`), responders, pressability, and HTML presses |
 | `navigation/` | The route tree, the router, screens, tabs, toolbar, `router.prepare`, restoring the navigation state; the stand-in app's tree |
-| `kit/` | SvelteKit on the device: `$app/*`, Metro's resolution of it, the remote functions (against a SvelteKit server of the fixture app), `updated` |
+| `kit/` | SvelteKit on the device: `$app/*`, Vite native resolution of it, the remote functions (against a SvelteKit server of the fixture app), `updated`, and SSR-safe `expo-svelte/universal` |
 | `web-apis/` | `fetch`, `Blob`, `FormData`, `crypto` and storage, `navigator`, geolocation, `matchMedia`, window size, colour scheme, lazy globals |
 | `push/` | Push notifications: on the device, the client against a stand-in of the native module `SveltePush`, the `push` state and its hooks in the library's bundle, and a tapped notification through the real router; for a server, the sender (`/push/server`) against local stand-ins for FCM, Google's token endpoint and APNs (HTTP/2): the tokens, the message mapping, every provider answer, the connection |
 | `updates/` | The over-the-air updates client, its launch hook and the protocol |
@@ -23,7 +22,7 @@ The root of `tests/` holds directories, `tsconfig.json` (the type check of the h
 | `package/` | What the package ships: exports, `dist/`, declarations and their type budget, packing, the package run by plain Node, docs, and push's and location's place in the one native module (`push-native.test.ts`: the module lists, Firebase `compileOnly` at the plugin's pin, no manifest entry in svelte-core, one gated registration path, the plugin writing and taking away; `location-native.test.ts`: the module lists, no expo-location or Google library in the library or the example app, nothing registered at start-up, what packs, the plugin writing and taking away) |
 | `startup/` | What loads at boot, the platform lookups and the lite React Native shim |
 | `native-host/` | Kotlin and C++ of the native modules, compiled for the host and run; `native-host/contracts/` reads our own native sources and pins what JavaScript relies on |
-| `upstream/` | Pins of third-party code: the text of libraries in `node_modules` (or, for the ones the library carries, in `vendor/`) and of our patches of them, so an update of one fails here and says what changed |
+| `upstream/` | Pins of third-party code in `node_modules` (such as SvelteKit client runtime files), so an update of one fails here and says what changed |
 | `support/` | The shared helpers (below), their own tests, and the fixtures several areas mount |
 
 ## Running
@@ -51,11 +50,7 @@ In `packages/expo-svelte`:
 | `bundle.ts` | The one loader of host tests: a fixture and the library's sources bundled with esbuild against stand-ins for React Native, built once per (entry, platform, options) and run afresh for each `load()` as a function, not imported (Bun keeps an imported module for the life of the process, and every collection after a few hundred of them is slower); `bundle`, `evaluate`, `baseStubs`, `appStubs`, `hostPlugin`, `src()` |
 | `router.ts` | `loadRouter`, `loadRouterApp`: the bundles of the router tests, with React Native's router-facing modules stood in for by one table whose answers a test chooses through globals (`__navigationOS`, `__navigationInsets`, `__initialURL`, `__backHandlers`, ...) |
 | `app-surface.ts` | `appSurface()`: an app started through the app registry, for the surfaces' life, hot updates and restoring |
-| `layout-host.ts` | `attachLayout(host)`: the layout half of a fake host for the animation tests (`getBoundingClientRect`, the shadow node family, Reanimated's props registry laid over every commit) |
-| `payload-tap.ts` | A view config that also asks React Native's registry for every payload the host builds and records both |
 | `rn-reference.ts` | React Native's own code bundled as the oracle: `loadReference`, `reactNativeConverters`, `importWithReactNative`, `withReactNativeGlobals` |
-| `reanimated-stubs.ts` | Reanimated's fakes, recorded on `globalThis.__anim` (`AnimLog`) |
-| `svg-library-stubs.ts`, `view-configs-stub.ts` | The stubs for react-native-svg's modules, and view configs that pass every prop through |
 | `html-harness.ts` | The harness of the HTML elements tests: `load`, `settle`, `host`, `fake`, `emit`, `flat`, `textOf` |
 | `fork-harness.ts` | The harness of the `fork()` tests, with Svelte's async mode on: `loadFork`, `fabric`, `find` |
 | `tree.ts`, `tree-app.ts` | Hand-written route trees (`page`, `stackOf`) and the stand-in app's tree (`appTree`), with their page fixtures in `fixtures/` |
@@ -64,8 +59,8 @@ In `packages/expo-svelte`:
 | `project.ts` | `createProject`, `withProject`: a scratch project on disk for Metro, CLI and build tests, always removed |
 | `css-project.ts` | `cssProject`, `removeCssProjects`: a project with Tailwind linked in |
 | `metro.ts` | Metro's side: `fakeConfig`, `resolveFrom`, `realModule`, `until`, `watchUntouched` |
-| `versions.ts` | `libraryVersion`, `peerRange`, `peerVersion`, `patchVersion`: versions read from `package.json` and `patches/` |
-| `paths.ts` | `packageRoot`, `repoRoot`, `nodeModules`, and for the packages the library carries (`vendor/`, VENDORING.md) `vendorRoot`, `vendored(name)`, `libraryPath(file)` and `vendoredAliases` (esbuild's `alias`: what Metro does for every importer; a test reads a package's files from its copy, never from `node_modules`, which may hold an unpatched original) |
+| `versions.ts` | `libraryVersion`, `peerRange`, `peerVersion`: versions read from `package.json` |
+| `paths.ts` | `packageRoot`, `repoRoot`, `nodeModules` |
 | `random.ts` | `random(seed)`: the deterministic generator of the property tests |
 | `async-run.ts`, `async-mode-setup.ts` | Which async-mode run this is, and the preload that makes it |
 | `fixtures/` | `hello.svelte`, the route and tree pages, and `stand-in-app/`, an app of this package's own that the navigation and compiler tests build |

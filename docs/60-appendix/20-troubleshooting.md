@@ -46,7 +46,7 @@ allowBuilds:
 
 ### no such option /…/expo-svelte@…_patch_hash (CXX1429)
 
-The Android build stops in the `:app:` C++ build of `react-native-mmkv` or `react-native-reanimated` with `Error: no such option` and a path containing `=`. Android's prefab tool treats an `=` in a package path as a CLI option, which happens when a patched dependency in `node_modules/.pnpm` keeps `patch_hash=<hash>` in its folder name. Setting `virtualStoreDirMaxLength: 60` in `pnpm-workspace.yaml` (which `expo-svelte init` does automatically) makes pnpm hash long folder names before any `=`. Run `pnpm install` again (`pnpm install --config.confirmModulesPurge=false` in non-interactive shells) and `pnpm exec expo prebuild`. `pnpm exec expo-svelte doctor` fails on such a folder, and flags an `=` elsewhere in the project's own path (such as `/ci/job=7/app`).
+The Android build stops in a `:app:` C++ build (such as `react-native-mmkv`) with `Error: no such option` and a path containing `=`. Android's prefab tool treats an `=` in a package path as a CLI option, which happens when a patched dependency in `node_modules/.pnpm` keeps `patch_hash=<hash>` in its folder name. Setting `virtualStoreDirMaxLength: 60` in `pnpm-workspace.yaml` (which `expo-svelte init` does automatically) makes pnpm hash long folder names before any `=`. Run `pnpm install` again (`pnpm install --config.confirmModulesPurge=false` in non-interactive shells) and `pnpm exec expo prebuild`. `pnpm exec expo-svelte doctor` fails on such a folder, and flags an `=` elsewhere in the project's own path (such as `/ci/job=7/app`).
 
 ### A frozen lockfile in CI
 

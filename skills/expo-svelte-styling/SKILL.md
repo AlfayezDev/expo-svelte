@@ -1,6 +1,6 @@
 ---
 name: expo-svelte-styling
-description: "Style Expo Svelte screens with Tailwind v4 classes, dark mode oklch() variables, live RTL/LTR direction, interactive states, and text truncation on React Native Fabric. Use when writing classes or styles for mobile or shared web/native Svelte components, debugging missing styles, fixing layout direction, or configuring app.json dark mode. Triggers on: expo-svelte styling, Tailwind native, dark mode native, rtl: native, active: native, disabled: native, focus: native, placeholderTextColor, line-clamp native, Pressable style."
+description: "Style Expo Svelte screens with Tailwind v4 classes, dark mode oklch() variables, live RTL/LTR direction, interactive states, and text truncation on the Direct Engine. Use when writing classes or styles for mobile or shared web/native Svelte components, debugging missing styles, fixing layout direction, or configuring app.json dark mode. Triggers on: expo-svelte styling, Tailwind native, dark mode native, rtl: native, active: native, disabled: native, focus: native, placeholderTextColor, line-clamp native, Pressable style."
 ---
 
 # Styling in `expo-svelte`
@@ -19,9 +19,9 @@ What drives the value?
 ├── Runtime JS value (computed dimensions, dynamic hex color from data)
 │   └── Pass inline `style={{ ... }}`
 │       Why: Tailwind only emits classes found verbatim in source files; template strings like `bg-${color}-500` are never in the table.
-└── Gesture or 60/120 fps animation (transforms, opacity, layout moves)
-    └── Use `animatedStyle` on `AnimatedView` or Svelte `transition:` / `animate:`
-        Why: plain `style` updates commit across JS to Fabric; worklets run on the UI thread.
+└── Gesture or 60/120 fps animation (transforms, opacity, paint, layout moves)
+    └── Use `createMotionValue` + `motionBind` (or `motionBindText` / `createLazyMotionPress`) or Svelte `transition:` / `animate:`
+        Why: plain `style` updates commit across JS to the native engine; `MotionGraph` runs on the native UI thread with zero worklets.
 ```
 
 ## Strict rules
@@ -33,7 +33,7 @@ What drives the value?
 5. **Never pass a callback function to `Pressable`'s `style` prop.** Write `class="active:opacity-80"` or pass a plain style object and update JS state with `onPressChange` when needed. React Native's `style={({ pressed }) => ...}` type-checks, but drops layout props at runtime.
 6. **Do not rely on `active:` on a decorative `<div>`.** Only `<button>`, `<Pressable>`, or elements carrying an `onclick` / press handler attach `Pressability` for `active:`. A plain `<div class="active:opacity-50">` stays non-interactive so it cannot steal touches from ancestors.
 7. **Use `disabled` (not `readonly`) when you want `disabled:` styles.** On lowered `<input>` and `<textarea>`, `readonly` sets `editable={false}` without activating `disabled:` styles.
-8. **Use `line-clamp-none` to clear a clamp dynamically.** It compiles `-webkit-line-clamp: unset` to `numberOfLines: null`, which tells Fabric to clear the prior line count. Removing a `line-clamp-2` class from a dynamic expression also resets it, and clamping on a block `<div>` propagates to direct text and `<span>` children.
+8. **Use `line-clamp-none` to clear a clamp dynamically.** It compiles `-webkit-line-clamp: unset` to `numberOfLines: null`, which tells the native text view to clear the prior line count. Removing a `line-clamp-2` class from a dynamic expression also resets it, and clamping on a block `<div>` propagates to direct text and `<span>` children.
 9. **Use `direction.current` and `rtl:` / `ltr:` for live RTL switching.** Never call `I18nManager.forceRTL` and ask the user to restart. `setDirection('rtl')` flips Yoga, native headers, tab bars, and only the views carrying `rtl:` / `ltr:` classes in place.
 10. **Keep multi-line `<Text>` content on one line or inside `{"..."}`.** Unlike HTML `<p>` (which collapses whitespace), `<Text>` keeps source line breaks and leading indentation verbatim.
 11. **Write complete class names, never concatenated fragments.** Tailwind scans `src/` statically; write `active ? 'bg-primary' : 'bg-muted'`, never `` `bg-${token}` ``.

@@ -148,7 +148,7 @@ Hook `press.pressIn()` and `press.pressOut()` to `Pressable`'s `onPressIn` and `
 
 ## Scroll motion and chart scrubbing
 
-`motionBindScroll(scrollTarget, value, { axis?, clampMax? })` writes a `ScrollView` or `List` offset into a `MotionValue` on the UI thread. For common patterns, `bindScrollDrive` packages `scrollInterpolate`, `scrollColor`, `scrollSticky`, `scrollHide`, and `scrollThreshold` on top of the same graph.
+`motionBindScroll(scrollTarget, value, { axis?, clampMax? })` writes a `ScrollView` or `List` offset into a `MotionValue` on the UI thread. Combine it with `motionInterp`, `motionClamp`, `motionStep`, and `motionBind` to build collapsing headers, sticky bars, and scroll-linked reveals without waking JavaScript.
 
 Interactive charts can stay on the UI thread too. Draw the series into a `<native-canvas>` with `createCanvasCommands().scrubSeries(points, options)`, bind `{ canvasScrubX: normalizedValue }`, and drive `normalizedValue` from `attachPanGesture` ([Gestures](gestures)). The crosshair, active dot, and any `motionBindText` readouts move at screen refresh rate without waking JavaScript during the drag.
 

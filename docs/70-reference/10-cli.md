@@ -83,14 +83,8 @@ svelte
 
 peer dependencies
   pass  react-native 0.89.0 satisfies 0.89.0
-  …
-  FAIL  react 19.2.6 does not satisfy 19.3.1
-        fix: pnpm add react@19.3.1
-
-vendored packages
-  pass  react-native-gesture-handler 3.5.1 comes with expo-svelte (vendor/react-native-gesture-handler); the app does not list it
-  …
-  pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and the bundler stubs them
+  pass  expo 59.0.1 satisfies ~59.0.1
+  pass  expo 59.0.1 has src/winter, the runtime (URL, fetch, TextDecoder) that the library's polyfills import
 
 build integration
   pass  expo-svelte 0.4.0-rc.26 is a dependency of the app
@@ -98,7 +92,7 @@ build integration
   pass  app.json lists the expo-svelte plugin
   pass  android/app/src/main/AndroidManifest.xml has Tier 3 adaptive configChanges flags
 
-27 passed, 1 failed, 0 could not tell, 0 skipped
+12 passed, 0 failed, 0 could not tell, 0 skipped
 ```
 
 | Status | Meaning |
@@ -108,7 +102,7 @@ build integration
 | `skip` | Nothing to check, such as an optional package you haven't installed. |
 | `????` | It couldn't tell, such as a `vite.config.ts` that imports `expoSvelte` from another file. |
 
-It checks Node, pnpm, Svelte's custom-renderer export and version, and peer dependency ranges. It also verifies that the vendored engine packages are intact and not duplicated in `package.json`, reports which optional view libraries are turned on, confirms that Vite and Expo are wired up, verifies Android Tier 3 adaptive `configChanges` flags (and flags portrait locks or `resizeableActivity="false"`), and checks push configuration when enabled (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
+It checks Node, pnpm, Svelte's custom-renderer export and version, peer dependency ranges, Expo's `src/winter` runtime, pnpm store path length (`virtualStoreDirMaxLength`), Vite and Expo config integration, Android Tier 3 adaptive `configChanges` flags (flagging portrait locks or `resizeableActivity="false"`), and push configuration when enabled (below). It exits with status 1 when a check failed, and 0 otherwise. `--json` prints the same checks as JSON.
 
 Run it after an install that went wrong, after an upgrade, and before you report a bug. [Troubleshooting](troubleshooting) explains the failures you're likely to see.
 

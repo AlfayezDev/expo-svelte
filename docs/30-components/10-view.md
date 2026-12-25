@@ -80,7 +80,7 @@ The press props of a `View` are the same as [`Pressable`'s](pressable#props). To
 | --- | --- |
 | `measure(callback)` | Calls `callback(x, y, width, height, pageX, pageY)` with the view's frame. |
 | `measureInWindow(callback)` | Calls `callback(x, y, width, height)` with the frame in window coordinates. |
-| `getBoundingClientRect()` | Synchronously reads `{ x, y, width, height, top, right, bottom, left }` from the committed Fabric tree. |
+| `getBoundingClientRect()` | Synchronously reads `{ x, y, width, height, top, right, bottom, left }` from the committed native view tree. |
 | `dispatchCommand(name, args)` | Sends a command to the native view. |
 | `tag` | The native view's number. |
 

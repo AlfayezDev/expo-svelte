@@ -12,7 +12,7 @@ Expo Svelte has its own entry point and router, and runs without React by defaul
 
 - the React entry: `App.tsx`, an `index.js` that calls `registerRootComponent`, or `expo-router/entry` as `"main"`
 - expo-router: its `app/` directory, and `"expo-router"` in the `plugins` of `app.json`
-- your React screens (keep React components you still want to mount through [`expo-svelte/react`](react-components))
+- your React screens (keep React components you still want to mount through [`@expo-svelte/foreign/react`](react-components))
 
 Keep `app.json` with its name, identifiers, icons, permissions and other plugins, your `assets/`, `eas.json`, your own Expo modules in `modules/`, and every library that doesn't need React ([Native libraries](native-libraries)).
 

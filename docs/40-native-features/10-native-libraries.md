@@ -3,9 +3,9 @@ title: Native libraries
 video: native-views
 ---
 
-The Expo and React Native ecosystem has libraries for most of what a phone can do: sensors, notifications, location, secure storage, haptics. Expo Svelte can use the ones whose API is plain JavaScript functions directly, and can mount React component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) through [`expo-svelte/react`](react-components).
+The Expo and React Native ecosystem has libraries for most of what a phone can do: sensors, notifications, location, secure storage, haptics. Expo Svelte can use the ones whose API is plain JavaScript functions directly, and can mount React component and hook libraries (such as `@shopify/react-native-skia` and `react-native-webgpu`) through the optional companion package [`@expo-svelte/foreign/react`](react-components).
 
-For libraries that draw a plain native view (images, video, maps), see [Native views](native-views): Expo Svelte carries the common ones, and an app turns on the ones it uses.
+For libraries that draw a plain native view (images, video, maps), see [Native views](native-views).
 
 ## Adding a library
 
@@ -37,7 +37,7 @@ pnpm android
 2. If the library has a config plugin or needs permissions, add them to `app.json` as its documentation says.
 3. Prebuild and build again, because the app on your device doesn't contain the new native code yet. [Development builds](development-builds#when-to-run-expo-prebuild) says when a prebuild is needed.
 
-Libraries that have been loaded this way include `expo-notifications`, `expo-location`, `expo-secure-store`, `expo-web-browser`, `expo-file-system`, and `@react-native-async-storage/async-storage`. `react-native-mmkv` and `react-native-nitro-modules` are not on the list: the library carries both, and an app that installs either is refused.
+Libraries that have been loaded this way include `expo-notifications`, `expo-location`, `expo-secure-store`, `expo-web-browser`, `expo-file-system`, and `@react-native-async-storage/async-storage`. `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, `hermes-intl`, `react-native-live-direction`, and `expo-constants` are already direct dependencies of `expo-svelte` and autolink transitively.
 
 For push notifications, [Push notifications](push-notifications) compares the three ways and sets each one up: the library's own `expo-svelte/push`, which your server sends to through Firebase and APNs directly; [React Native Firebase](push-notifications#with-react-native-firebase); and [`expo-notifications`](push-notifications#with-expo-notifications) with Expo's push service. An app uses one of them: the prebuild stops when `capabilities.push` is on beside one of the others.
 
@@ -90,7 +90,7 @@ The type argument describes the module's functions. Your own Expo modules go in 
 
 ## React component and hook libraries
 
-When a library's API is React components, hooks or a custom reconciler, such as `@shopify/react-native-skia` or `react-native-webgpu`, mount it through [`expo-svelte/react`](react-components) (`sveltify` and `<ReactView>`). React 19 loads only if you import that entry. Context still crosses Svelte views, and components render straight into Expo Svelte's Fabric tree with no wrapper views.
+When a library's API is React components, hooks or a custom reconciler, such as `@shopify/react-native-skia` or `react-native-webgpu`, mount it through [`@expo-svelte/foreign/react`](react-components) (`sveltify` and `<ReactView>`). React 19 loads only if you import that entry, and components share the same Yoga layout tree with no extra wrapper views.
 
 If a React wrapper is thin and you want to avoid loading React altogether, you can also call its native module directly (as shown above), mount its native view with [Native views](native-views), or use a Svelte library that doesn't touch the DOM.
 

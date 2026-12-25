@@ -50,8 +50,7 @@ video: pressable
 | `onLoadStart`, `onLoad`, `onLoadEnd` | `(event) => void` | | Loading started, succeeded, finished either way. |
 | `onError` | `(event) => void` | | The picture couldn't be loaded. |
 | `accessibilityLabel` | `string` | | What a screen reader says. Leave it out, with `accessible={false}`, for a purely decorative image. |
-| `gesture` | `Gesture` | | A gesture to recognise on the image. See [gestures](gestures). |
 
 It also takes the other props of React Native's [`Image`](https://reactnative.dev/docs/image).
 
-For placeholders (blurhash, thumbhash), transitions between pictures and control over caching, use `ExpoImage` from `expo-svelte/foreign`, which is [expo-image](native-views#turning-a-library-on): turn it on with `libraries: { 'expo-image': true }` in the plugin's options.
+For placeholders (blurhash, thumbhash), transitions between pictures and control over caching, install `expo-image` and use `ExpoImage` from the optional companion package `@expo-svelte/foreign` ([Native views](native-views#turning-a-library-on)).

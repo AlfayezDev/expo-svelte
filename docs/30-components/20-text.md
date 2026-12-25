@@ -87,4 +87,4 @@ Write a long sentence on one source line, or as a string expression:
 
 ## Synchronous text layout
 
-A `Text` handle from `ref` exposes an optional `getTextLayout()` method (`TextLayoutMetrics`, containing `lines: readonly TextLayoutLine[]` with `text`, `x`, `y`, `width`, `height`, `ascender`, `descender`, `capHeight`, and `xHeight`). It forwards to Fabric's synchronous `getTextLayout` when present on the React Native runtime and returns `undefined` on older runtimes without it.
+A `Text` handle from `ref` exposes an optional `getTextLayout()` method (`TextLayoutMetrics`, containing `lines: readonly TextLayoutLine[]` with `text`, `x`, `y`, `width`, `height`, `ascender`, `descender`, `capHeight`, and `xHeight`). It reads synchronous line geometry from the native text host when available and returns `undefined` on runtimes without it.

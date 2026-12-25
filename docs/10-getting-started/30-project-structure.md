@@ -76,7 +76,7 @@ Browser and native builds share one Vite 8 config: `expoSvelte()` sits alongside
 
 ### pnpm-workspace.yaml
 
-Consumer apps need zero pnpm patches (`expoSvelte()` handles SvelteKit route filtering at runtime, `expo-modules-core` runs unpatched, and the patched engine libraries live inside `expo-svelte`'s own `vendor/` folder). `init` only adds `allowBuilds` for `esbuild`, the `@react-native/metro-config` version override, and `virtualStoreDirMaxLength: 60` so Android's prefab tool never sees an `=` in a dependency path. See [Configuration](configuration#pnpm-workspaceyaml).
+Consumer apps need zero pnpm patches (`expoSvelte()` handles SvelteKit route filtering at runtime, `expo-modules-core` runs unpatched, and core animation/gesture engines live inside `expo-svelte`'s own native module). `init` only adds `allowBuilds` for `esbuild`, the Expo/React Native overrides, and `virtualStoreDirMaxLength: 60` so Android's prefab tool never sees an `=` in a dependency path. See [Configuration](configuration#pnpm-workspaceyaml).
 
 ## Generated files
 

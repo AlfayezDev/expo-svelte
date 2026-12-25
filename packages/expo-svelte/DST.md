@@ -27,9 +27,9 @@ Evaluates **real `src/` code** (zero hand-written mirrors; Svelte components com
 
 | Domain | Real Production Code Driven | Key Oracles & Adversaries |
 | --- | --- | --- |
-| `fabric-host` | `src/fabric/host.ts`, `src/renderer.ts`, `responder.ts`, `pressability.ts`, `engine-animator.ts`, `navigation.ts` | ShadowTree + `SvelteEngine` (`F_VISUAL_AHEAD`, `flushVisualBatch`), multi-touch dropped `topTouchEnd`, re-entrant `Pressability.reset()`, native `finished: false` cancel vs safety timer, nav wire fuzzing. |
+| `fabric-host` | `src/runtime/host.ts`, `src/renderer.ts`, `responder.ts`, `pressability.ts`, `engine-animator.ts`, `navigation.ts` | ShadowTree + `SvelteEngine` (`F_VISUAL_AHEAD`, `flushVisualBatch`), multi-touch dropped `topTouchEnd`, re-entrant `Pressability.reset()`, native `finished: false` cancel vs safety timer, nav wire fuzzing. |
 | `router-portal` | `src/router.svelte.ts`, `src/portal.svelte.ts`, `src/back-handler.svelte.ts` | `createStore` stack + `keepAlive` cap & z-order, `prepareLink`/`discardLink`, Svelte `fork()` + `discard()` vs `parkOrder`, pop+repush before `exited()`, hardware Back vs visual portal z-order. |
-| `list-vsync` | `src/components/List.svelte`, `src/list-window.ts`, `src/vsync-batch.ts` | `onEndReached` across same-length refreshes, heterogeneous `assignRecycleSlots` coverage & slot pool bounds, `computeViewportHoldBounds`, keyed `VsyncBatch` coalescing & re-entrant `dispose()`. |
+| `list-vsync` | `src/components/List.svelte`, `src/list-window.ts`, `src/list-recycle.ts` | `onEndReached` across same-length refreshes, heterogeneous `assignRecycleSlots` coverage & slot pool bounds, `computeViewportHoldBounds`. |
 | `push-client` | `src/push/client.ts` (`PushClient`) | `unsubscribe()` vs `subscribe()` provider race, concurrent account-switch `subscribe({ save })`, startup launch-tap vs `<Router>` listener window, out-of-order `opened()` hooks, `backgroundDone` on throw. |
 | `fetch-websocket` | `src/fetch/*`, `src/websocket/websocket.ts` (`SvelteWebSocket`) | Chunked streaming byte reconstruction, redirect policies, mid-body drops, abort-vs-buffered-read, `FileReader` re-entrant reads, mixed `Blob`+sync FIFO, rejecting `Blob` chain poison, queued `Uint8Array` aliasing, RFC 6455 `1009` close. |
 | `updates-client` | `src/updates/client.ts`, `protocol.ts`, `native.ts` | Persisted `manifestFilters`, `pending` monotonicity across `noUpdateAvailable`, iOS uppercase `UUID().uuidString` store lookup, SHA-256 verification, rollback directives, single-flight coalescing. |
@@ -39,7 +39,7 @@ Evaluates **real `src/` code** (zero hand-written mirrors; Svelte components com
 Compiles **23 real production `.kt` files** directly with `kotlinc` (cached JAR in `tests/dst/.cache/kotlin-vopr.jar`) and drives 8 deterministic VOPR suites (`tx`, `anim`, `viewport`, `wire`, `updates`, `ws`, `body`, `push`), including real **OkHttp** over an in-process RFC 6455 loopback server with an `InlineExecutorService` dispatcher.
 
 ### Layer 3: Native Android & iOS C++20 ASan+UBSan VOPR (`tests/dst/native/cpp/`)
-Directly `#include`s Android `ForeignSplit.h`, `AnimatedBridge.h`, `PropsEncoderNavRecords.h` and iOS `SvelteScreensCore.h`, `ExpoSvelteID.h` + `ExpoSvelteID.cpp`, compiled with `g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined` (cached binary in `tests/dst/.cache/native-vopr-cpp`). Drives 4 suites (`foreign`, `animated`, `nav-diff` Android↔iOS differential fuzzer, `screens`) with forked-subprocess crash/ASan capture.
+Compiles production Direct Engine C++20 core headers (`DirectEngineCore`, `NodeArena`, `DirectEventRing`, `TextMeasurer`, `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, `SwipeRowCore`) with `g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined` (cached binary in `tests/dst/.cache/native-vopr-cpp`). Drives 4 native C++ suites under forked-subprocess crash/ASan capture.
 
 ---
 

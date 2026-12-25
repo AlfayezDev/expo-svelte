@@ -582,7 +582,7 @@ A data-only message (no `notification`) reaches `setBackgroundMessageHandler`; o
 
 - **A silent push on iOS mounts the first screen.** iOS starts the app in the background, and the screen mounts nobody can see. Only the standalone package keeps it from mounting.
 - **Taps are your code.** A tap's `url` opens because `listen` calls `goto`; a layout that doesn't run it opens nothing.
-- **React hooks don't run directly in Svelte scripts.** React Native Firebase's API is functions, so it works directly; anything a guide shows as a React hook or component belongs in an [`expo-svelte/react`](react-components) wrapper or a plain-function equivalent. See [Native libraries](native-libraries#functions-work-hooks-dont).
+- **React hooks don't run directly in Svelte scripts.** React Native Firebase's API is functions, so it works directly; anything a guide shows as a React hook or component belongs in an [`@expo-svelte/foreign/react`](react-components) wrapper or a plain-function equivalent. See [Native libraries](native-libraries#functions-work-hooks-dont).
 
 ## With Expo notifications
 

@@ -20,8 +20,8 @@ Does this screen need to share code with the web build, or is it standard UI?
 │   └── Import from `expo-svelte` (ScrollView, List, SwipeRow, Screen, Stack, Tabs, BlurView, SafeAreaView, createMotionValue, motionBind, motionBindText, createLazyMotionPress, attachPanGesture, createCanvasCommands)
 │       Why: HTML has no native navigation header, virtualized list, 2D binary canvas, or UI-thread motion/gesture host.
 └── React Native library with hooks, Context, or a custom reconciler (Skia, react-native-webgpu)
-    └── Bridge via `sveltify()` or `<ReactView>` from `expo-svelte/react`
-        Why: mounts React 19 inside the same Yoga tree with zero bundle cost unless imported.
+    └── Bridge via `sveltify()` or `<ReactView>` from `@expo-svelte/foreign/react`
+        Why: optional companion package that mounts React 19 inside the same Yoga tree with zero bundle cost unless imported.
 ```
 
 ## Web API vs platform file decision tree
@@ -52,7 +52,7 @@ Does the feature need:
 ## Strict rules
 
 1. **Always bundle through `expoSvelte()` in `vite.config.ts`.** Never add `metro.config.cjs`, `babel.config.js`, or consumer pnpm patches for `@sveltejs/kit` or `expo-modules-core`. Vite 8 handles native bundling, Hermes `.hbc` emission, and `+mobile.svelte` route filtering out of the box.
-2. **Never add optional vendored libraries to the app's `package.json`.** Do not install libraries enabled under `plugins: [['expo-svelte', { libraries }]]`, and do not add `react-native-reanimated`, `react-native-worklets`, or `react-native-gesture-handler` for core animations or gestures (core uses `MotionGraph` and `GestureArenaCore`). Duplicates break autolinking and fail `expo-svelte doctor`.
+2. **Do not install `react-native-reanimated`, `react-native-worklets`, or `react-native-gesture-handler` for core animations or gestures.** Core UI-thread animation (`MotionGraph`) and gestures (`GestureArenaCore`) live inside `expo-svelte`'s native engine with zero extra native dependencies.
 3. **Keep `.ts` and `.svelte.ts` specifiers distinct when siblings exist.** Import `./foo` for `foo.ts` and `./foo.svelte` for `foo.svelte.ts`. Extensionless imports check `.ts`/`.js` before `.svelte.ts`/`.svelte` inside each platform tier, while explicit `.svelte` / `.svelte.ts` imports stay inside the Svelte family so an unrelated `foo.native.ts` never hijacks `./foo.svelte`.
 4. **Always write route metadata as string literals.** `export const presentation = 'modal'` and `export const navigator = 'tabs'` (or `'stack'`) are parsed statically by `expo-svelte sync`. Computed expressions fail sync.
 5. **Never import server modules from shared or mobile code.** Native builds reject `*.server.ts`, `src/lib/server/*`, `$app/server`, and `$env/*/private`.
@@ -60,9 +60,9 @@ Does the feature need:
 7. **Always typecheck both web and native targets.** Run `svelte-check --tsconfig ./tsconfig.json` and `expo-svelte sync && svelte-check --tsconfig ./tsconfig.native.json`, where `tsconfig.native.json` extends `./.expo-svelte/tsconfig.json` with `"moduleSuffixes": [".native", ""]`. Without the native check, broken `.native.*` and `+mobile.svelte` imports go unnoticed until bundle time.
 8. **Keep large screens off the JS and Yoga hot path.** Use `List` (not `{#each}` in a `ScrollView`) for long or growing feeds. For live numeric text (scrubbers, sliders, counters), give `<Text>` explicit `width`/`height` and `fontVariant: ['tabular-nums']` and bind it with `motionBindText`. Use `createLazyMotionPress` instead of eager motion bindings on dense card grids, keep collapsed sections under `display: 'none'` so native views stay uncreated until opened, and check budgets with `inspectEngineTelemetry()` / `enablePerfTripwires()`.
 9. **Never run `expo-svelte dev` with `CI=1`.** Expo disables file watching under `CI=1` and serves stale bundles.
-10. **Run `expo-svelte doctor` after dependency or plugin changes**, and run `expo prebuild` after editing `app.json` / `app.config.ts` plugin options (`libraries`, `capabilities`, `locales`, `sodiumEnabled`).
+10. **Run `expo-svelte doctor` after dependency or plugin changes**, and run `expo prebuild` after editing `app.json` / `app.config.ts` plugin options (`capabilities`, `locales`, `sodiumEnabled`, `androidAdaptiveConfigChanges`).
 
 ## Related skills
 
 - Load `expo-svelte-styling` when writing Tailwind classes, dark mode tokens, RTL layouts, interactive states, or text truncation.
-- Load `expo-svelte-native-views` when adding icon libraries (`lowerPackages`), optional native views (`expo-svelte/foreign`), `expo-svelte/react`, animations, or gestures.
+- Load `expo-svelte-native-views` when adding icon libraries (`lowerPackages`), native canvas/plugins, optional third-party native views (`@expo-svelte/foreign`), animations, or gestures.

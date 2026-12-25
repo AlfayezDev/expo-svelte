@@ -2,7 +2,7 @@
 	"name": "expo-svelte-repo",
 	"version": "0.0.0",
 	"private": true,
-	"description": "Expo Svelte: Svelte 5 on React Native Fabric, with no React. The library, its Expo modules and the QA harness.",
+	"description": "Expo Svelte: Svelte 5 compiled to native Android and iOS views via the Direct Engine, with no React. The library, its Expo modules and the QA harness.",
 	"type": "module",
 	"scripts": {
 		"lint": "biome check . && pnpm --dir packages/expo-svelte lint && pnpm --dir apps/qa lint && pnpm --dir apps/example lint && pnpm --dir apps/docs lint",

@@ -42,7 +42,7 @@
 		<div class="hero-copy">
 			<h1>Svelte 5, compiled to native iOS and Android views.</h1>
 			<p class="lead">
-				Real Fabric views on Hermes, with no WebView and no React reconciler unless you import <code>expo-svelte/react</code>. Built on Expo’s prebuild, autolinking, and EAS pipeline.
+				Native UIKit and Android views driven directly on Hermes through C++20 Yoga and binary commits, with no WebView, no Fabric shadow tree, and no React reconciler. Built on Vite 8 and Expo’s prebuild, autolinking, and EAS pipeline.
 			</p>
 			<div class="cta">
 				<a class="button primary" href={resolve("/docs/[slug]", { slug: "creating-a-project" })}>Create a project</a>
@@ -91,7 +91,7 @@
 		</div>
 		<div class="target">
 			<code>src/routes/+mobile.svelte</code>
-			<p>Native UIKit and Android views via Fabric.</p>
+			<p>Native UIKit and Android views via the Direct Engine.</p>
 		</div>
 		<div class="target">
 			<code>src/lib/*</code>
@@ -144,7 +144,7 @@
 	</section>
 
 	<footer class="home-footer">
-		<span class="footer-brand">Expo Svelte · Svelte 5 on React Native Fabric</span>
+		<span class="footer-brand">Expo Svelte · Svelte 5 on Native iOS and Android</span>
 		<div class="footer-links">
 			<a href={REPOSITORY} rel="noreferrer">GitHub</a>
 			<a href="{REPOSITORY}/releases" rel="noreferrer">Releases</a>
@@ -188,15 +188,6 @@
 		font-size: 16.5px;
 		line-height: 1.6;
 		color: var(--docs-text-secondary);
-	}
-
-	.lead code {
-		padding: 0.1em 0.36em;
-		font: 400 0.85em/1.4 var(--docs-mono);
-		color: var(--docs-text-default);
-		background: var(--docs-bg-subtle);
-		border: 1px solid var(--docs-border-secondary);
-		border-radius: var(--docs-radius-xs);
 	}
 
 	.cta {

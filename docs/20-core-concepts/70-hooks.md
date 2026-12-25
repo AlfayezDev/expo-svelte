@@ -87,7 +87,7 @@ saveStartupChrome({
 ```
 
 - On Android, the native shell attaches during Activity creation ahead of React Native's surface setup. On iOS, it attaches at app launch and retries when the scene activates under SceneDelegate.
-- The overlay dismisses on the first Fabric commit, with a 3-second native fail-safe if JavaScript fails to start.
+- The overlay dismisses on the first native commit, with a 3-second native fail-safe if JavaScript fails to start.
 - Pass `saveStartupChrome(null)` to clear the saved shell (for example, on sign-out). Malformed payloads fail closed and keep the last valid snapshot intact.
 
 ## While you develop

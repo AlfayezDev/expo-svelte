@@ -70,4 +70,4 @@ You don't need it for:
 
 ## Checking the setup
 
-`pnpm check-setup` runs [`expo-svelte doctor`](cli), which checks the versions, the vendored libraries and the configuration, and prints how to fix what is wrong. Run it after an upgrade, or when a build fails in a way you don't understand.
+`pnpm check-setup` runs [`expo-svelte doctor`](cli), which checks the versions, peers, and configuration, and prints how to fix what is wrong. Run it after an upgrade, or when a build fails in a way you don't understand.

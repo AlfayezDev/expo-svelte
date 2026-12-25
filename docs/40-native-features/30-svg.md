@@ -3,12 +3,17 @@ title: SVG
 video: svg
 ---
 
-`expo-svelte` draws vector graphics with [react-native-svg](https://github.com/software-mansion/react-native-svg), as Svelte components. The elements and their props are the ones you know from SVG on the web, written in camelCase (`strokeWidth`, `stopColor`).
+Expo Svelte handles icons and vector drawing in three ways:
+
+- **Inline HTML `<svg>` and monochrome icon sets (`@lucide/svelte`):** compile directly to build-time tinted `<RasterIcon>` assets via `lowerPackages` + `rasterizeSvgPackages` in `vite.config.ts` — zero extra native dependencies and zero runtime SVG tree overhead.
+- **Interactive 2D charts and custom paths:** use `<native-canvas>` + `createCanvasCommands()` directly on the Direct Engine (`EngineCanvas` / `DirectCanvasView`), driven on the UI thread with `motionBind`.
+- **Full `react-native-svg` vector trees:** install `react-native-svg` and import Svelte SVG components from the optional companion package `@expo-svelte/foreign/svg`.
 
 ```svelte
 <!--- file: src/routes/+mobile.svelte --->
 <script lang="ts">
-	import { Circle, Defs, Rect, Screen, Stop, Svg, SvgLinearGradient, SvgText } from 'expo-svelte';
+	import { Screen } from 'expo-svelte';
+	import { Circle, Defs, Rect, Stop, Svg, SvgLinearGradient, SvgText } from '@expo-svelte/foreign/svg';
 </script>
 
 <Screen title="SVG">
@@ -26,24 +31,6 @@ video: svg
 </Screen>
 ```
 
-`react-native-svg` (version 15.16.2) is a direct dependency of `expo-svelte` and autolinks on Android and iOS. Unlike the optional [native views](native-views), you don't need to install or enable it separately.
-
-## Elements
-
-| Kind | Components |
-| --- | --- |
-| Root | `Svg` |
-| Shapes | `Rect`, `Circle`, `Ellipse`, `Line`, `Polygon`, `Polyline`, `Path` |
-| Text | `SvgText`, `TSpan`, `TextPath` |
-| Structure | `G`, `Defs`, `Use`, `Symbol`, `SvgImage`, `ForeignObject` |
-| Paint | `SvgLinearGradient`, `RadialGradient`, `Stop`, `Pattern`, `Mask`, `ClipPath`, `SvgMarker` |
-| Filters | `Filter`, `FeBlend`, `FeColorMatrix`, `FeComposite`, `FeDropShadow`, `FeFlood`, `FeGaussianBlur`, `FeMerge`, `FeMergeNode`, `FeOffset` |
-| Documents | `SvgXml`, `SvgUri` |
-
-react-native-svg calls its text and image elements `Text` and `Image`, which are the names of the [`Text`](text) and [`Image`](image) views. Here they are `SvgText` and `SvgImage`. Two more get an `Svg` prefix because [`expo-svelte/foreign`](native-views) has components of the same names (expo-linear-gradient's `LinearGradient` and the map's `Marker`): react-native-svg's are `SvgLinearGradient` and `SvgMarker`. Every other element keeps its name.
-
-Inside a `Text` or `TextPath`, a string is a text span of its own. Whitespace between elements counts as text, as in HTML.
-
 ## Inline HTML `<svg>` and icon libraries
 
 In any file where [HTML lowering](html-elements) runs, you can write standard lowercase `<svg>` markup directly without importing `Svg` or `Path`:
@@ -57,9 +44,7 @@ In any file where [HTML lowering](html-elements) runs, you can write standard lo
 </button>
 ```
 
-Kebab-case SVG attributes (`stroke-width`, `stroke-linecap`, `fill-rule`) convert to `react-native-svg` props at build time, `class` handles sizing (`size-4`, `w-5 h-5`), and `currentColor` inherits the enclosing HTML element's text colour (falling back to the system text ink when no colour is set). Dynamic `<svelte:element this={tag}>` nodes inside an `<svg>` lower to the matching native SVG component too.
-
-To use an icon package such as `@lucide/svelte` from `node_modules` inside shared web and native components, add it to `lowerPackages` in `vite.config.ts`. To compile static monochrome icons (including `@lucide/svelte` v0 and v1) into tinted native images instead of SVG trees, add the package to `rasterizeSvgPackages` (icons with custom stroke widths, fills, or multi-color paths fall back to `react-native-svg`):
+To use an icon package such as `@lucide/svelte` from `node_modules` inside shared web and native components, add it to `lowerPackages` and `rasterizeSvgPackages` in `vite.config.ts`. Static monochrome icons (including `@lucide/svelte` v0 and v1) rasterize at build time into tinted `<RasterIcon>` images that inherit `currentColor` from the enclosing element's text color:
 
 ```ts
 /// file: vite.config.ts
@@ -70,13 +55,29 @@ expoSvelte({
 });
 ```
 
+## Elements (`@expo-svelte/foreign/svg`)
+
+When you need multi-color vectors, gradients, clip paths, or SVG documents via `react-native-svg`, import from `@expo-svelte/foreign/svg`:
+
+| Kind | Components |
+| --- | --- |
+| Root | `Svg` |
+| Shapes | `Rect`, `Circle`, `Ellipse`, `Line`, `Polygon`, `Polyline`, `Path` |
+| Text | `SvgText`, `TSpan`, `TextPath` |
+| Structure | `G`, `Defs`, `Use`, `Symbol`, `SvgImage`, `ForeignObject` |
+| Paint | `SvgLinearGradient`, `RadialGradient`, `Stop`, `Pattern`, `Mask`, `ClipPath`, `SvgMarker` |
+| Filters | `Filter`, `FeBlend`, `FeColorMatrix`, `FeComposite`, `FeDropShadow`, `FeFlood`, `FeGaussianBlur`, `FeMerge`, `FeMergeNode`, `FeOffset` |
+| Documents | `SvgXml`, `SvgUri` |
+
+`react-native-svg` calls its text and image elements `Text` and `Image`, which collide with [`Text`](text) and [`Image`](image); here they are `SvgText` and `SvgImage`, and `SvgLinearGradient` / `SvgMarker` avoid colliding with `LinearGradient` / `Marker` in [`@expo-svelte/foreign`](native-views). Inside a `SvgText` or `TextPath`, a string is a text span of its own and whitespace between elements counts as text, as in HTML.
+
 ## Drawing a document
 
-`SvgXml` draws an SVG document from a string, and `SvgUri` from a URL, a file or a data URI. This is the way to use icons exported from a design tool:
+`SvgXml` draws an SVG document from a string, and `SvgUri` from a URL, a file or a data URI:
 
 ```svelte
 <script lang="ts">
-	import { SvgXml } from 'expo-svelte';
+	import { SvgXml } from '@expo-svelte/foreign/svg';
 
 	const check = `<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" fill="none" stroke="#191b1e" stroke-width="2"/></svg>`;
 </script>
@@ -92,7 +93,7 @@ An element's `ref` gets a handle with the library's geometry functions: `getBBox
 
 ```svelte
 <script lang="ts">
-	import { Path, Svg, type SvgHandle } from 'expo-svelte';
+	import { Path, Svg, type SvgHandle } from '@expo-svelte/foreign/svg';
 
 	let length = $state(0);
 </script>
@@ -104,22 +105,7 @@ An element's `ref` gets a handle with the library's geometry functions: `getBBox
 
 ## Animation
 
-`animatedProps` on any element is a worklet that returns the props to animate. It runs on the UI thread and reads shared values, as `animatedStyle` does on an [`AnimatedView`](animation):
-
-```svelte
-<script lang="ts">
-	import { Circle, Svg, createSharedValue, withRepeat, withTiming } from 'expo-svelte';
-
-	const radius = createSharedValue(6);
-	radius.value = withRepeat(withTiming(12, { duration: 800 }), -1, true);
-</script>
-
-<Svg width={48} height={48}>
-	<Circle cx="24" cy="24" r="6" fill="#0091ff" animatedProps={() => { 'worklet'; return { r: radius.value }; }} />
-</Svg>
-```
-
-Animate numbers (`r`, `cx`, `strokeDashoffset`, `opacity`), a path's `d`, or a colour (`fill`, `stroke`) given as a CSS string such as `'#ff8000'` or `'rgba(0, 128, 255, 0.5)'`.
+Wrap an `<Svg>` (or `<RasterIcon>`) in a `<View>` and drive transforms or opacity on the UI thread with [`createMotionValue` and `motionBind`](animation). For animated paths, progress rings, or scrubbed charts without `react-native-svg`, use `<native-canvas>` + `createCanvasCommands()` with `canvasProgress` / `canvasScrubX`.
 
 ## Touches
 

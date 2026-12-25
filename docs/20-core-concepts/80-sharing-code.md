@@ -4,7 +4,7 @@ title: Sharing web and native code
 
 Most of a SvelteKit app has nothing to do with the DOM. Data stores, validation, i18n, forms, settings screens, dialogs, buttons, and inputs do the same work in a browser and on a phone. Writing them twice is where drift starts.
 
-With Expo Svelte, one component tree compiles to HTML in the browser and to React Native Fabric views on iOS and Android. You keep platform-specific files only where the platforms diverge, such as navigation chrome, gesture-driven drawers, or chat lists.
+With Expo Svelte, one component tree compiles to HTML in the browser and to native UIKit and Android views via the Direct Engine. You keep platform-specific files only where the platforms diverge, such as navigation chrome, gesture-driven drawers, or chat lists.
 
 ## Splitting files by platform
 
@@ -28,7 +28,7 @@ Routes split at the file name too: `+page.svelte` serves the web route, `+mobile
 
 ## Sharing HTML, design tokens, and Tailwind classes
 
-The native build lowers standard HTML tags (`<div>`, `<p>`, `<button>`, `<input>`, `<textarea>`, `<dialog>`, `<svg>`) to Fabric views, while the web build leaves them untouched ([HTML elements](html-elements)). Point `expoSvelte({ css: 'src/routes/layout.css' })` at the same Tailwind v4 stylesheet your web app already loads:
+The native build lowers standard HTML tags (`<div>`, `<p>`, `<button>`, `<input>`, `<textarea>`, `<dialog>`, `<svg>`) to native views, while the web build leaves them untouched ([HTML elements](html-elements)). Point `expoSvelte({ css: 'src/routes/layout.css' })` at the same Tailwind v4 stylesheet your web app already loads:
 
 ```css
 /// file: src/routes/layout.css

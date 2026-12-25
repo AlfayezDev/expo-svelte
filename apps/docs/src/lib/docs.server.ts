@@ -505,7 +505,7 @@ export function getMarkdown(slug: string): string | undefined {
 }
 
 export function getLlmsTxt(): string {
-	const lines = ["# Expo Svelte", "", "> Svelte 5 on React Native Fabric. Write Android and iOS apps as Svelte components, with React only when you import `expo-svelte/react`. Every page is also available as Markdown at the address listed.", ""];
+	const lines = ["# Expo Svelte", "", "> Svelte 5 compiled to native UIKit and Android views via the Direct Engine on Hermes and Vite 8, with no WebView and no React reconciler. Every page is also available as Markdown at the address listed.", ""];
 	const where = (slug: string) => `${SITE_URL || BASE}/docs/${slug}.md`;
 	let section = "";
 	for (const page of loadGuide().pages.values()) {

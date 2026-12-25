@@ -61,7 +61,7 @@ Not there yet:
 - tvOS is not supported yet, and tablet and foldable layouts are not yet verified on hardware.
 - Screen reader support is checked by automated tests, not yet by people using TalkBack and VoiceOver.
 - Svelte transitions play on HTML elements only, and a few CSS properties, such as `filter`, don't animate: see [Svelte transitions](animation#svelte-transitions).
-- No DOM libraries and no Expo dev client. React components work only through [`expo-svelte/react`](react-components).
+- No DOM libraries and no Expo dev client. React components work only through the optional companion package [`@expo-svelte/foreign/react`](react-components).
 - EAS Build works via custom build YAML invoking `expo-svelte bundle` directly (verified on iOS and Android); default Metro `EAGER_BUNDLE` builds are not used.
 - Expo Svelte needs Svelte 5.61.0 and SvelteKit 3.5.2, exactly. `init` installs both.
 

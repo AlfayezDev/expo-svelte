@@ -1,8 +1,6 @@
 # expo-svelte manual
 
-The details behind the [README](README.md): every setting an app needs, how each part behaves, and why it was built that way. [REFERENCE.md](REFERENCE.md) is about the code, [native/svelte-core/SPEC.md](native/svelte-core/SPEC.md) about the native engine, and [PLAN.md](PLAN.md) about what was measured.
-
-Much of this was written before 0.4.0-rc.24, which replaced the native engine. What it says about `vendor/`, Reanimated, Gesture Handler and `expo-svelte/foreign`, `/react`, `/svg`, `/animation` and `/gestures` no longer applies to this package. Those parts are moving to `packages/expo-svelte-foreign`.
+The details behind the [README](README.md): every setting an app needs, how each part behaves, and why it was built that way. [REFERENCE.md](REFERENCE.md) is about the code and [native/svelte-core/SPEC.md](native/svelte-core/SPEC.md) is about the native engine.
 
 ## Supported platforms
 
@@ -43,17 +41,17 @@ A checkout of the repository installs as a pnpm git dependency naming the packag
 git config --global url."git@github.com:AlfayezDev/".insteadOf "https://github.com/AlfayezDev/"
 ```
 
-A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install` copies is the package as `files` packs it (`pnpm pack` lists it): `src/` (TypeScript that Vite compiles for native), `dist/node/` (the JavaScript that Node itself loads, built from `src/`; see "Set up an app"), `dist/types/` (the type declarations an app's type checker reads, built from `src/`), `native/` (the library's native modules), `vendor/` (the third-party packages the library carries, with the library's changes already in them), `vendor-patches/`, `expo-module.config.json`, `app.plugin.js` and the documents. Nothing is built at install time and nothing outside the package directory is needed: pnpm builds nothing for a git dependency, and refuses one whose `package.json` has a `prepare`, `prepack` or `prepublish` script (`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`, until the app lists it under `allowBuilds`, and then it installs the package's development dependencies and runs the script in a clone), so `dist/node/` and `dist/types/` are committed and the package has no such script (a test checks both).
+A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install` copies is the package as `files` packs it (`pnpm pack` lists it): `src/` (TypeScript that Vite compiles for native), `dist/node/` (the JavaScript that Node itself loads, built from `src/`; see "Set up an app"), `dist/types/` (the type declarations an app's type checker reads, built from `src/`), `native/` (the library's native modules), `expo-module.config.json`, `app.plugin.js` and the documents. Nothing is built at install time and nothing outside the package directory is needed: pnpm builds nothing for a git dependency, and refuses one whose `package.json` has a `prepare`, `prepack` or `prepublish` script (`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`, until the app lists it under `allowBuilds`, and then it installs the package's development dependencies and runs the script in a clone), so `dist/node/` and `dist/types/` are committed and the package has no such script (a test checks both).
 
 - **Svelte.** The renderer needs custom renderers, which came with Svelte 5.59.0 (an older `svelte` has no `./renderer` export), and the package declares `svelte` 5.61.0 as an exact peer dependency: `pnpm add svelte@5.61.0`, from the registry. A package manager that finds another version warns. The Vite native transform and the native target of `expoSvelte()` check the installed package for `./renderer` and fail with the same instructions. The web target of SvelteKit runs on the same Svelte.
-- **Dependencies of the app.** Next to the library and `svelte`, the app's `package.json` lists the peers that are not optional, at the versions it was exercised on:
-  - `expo` 59.0.1 (`~59.0.1`), `react` 19.3.1 and `react-native` 0.89.0;
-  - Direct dependencies and vendored engine packages stay off your app's dependency list. `expo-svelte` ships `expo-constants` (`~59.0.0`), `react-native-live-direction` (0.2.2), `react-native-svg` (15.16.2), `react-native-mmkv` (4.3.2), `react-native-nitro-modules` (0.37.2), `react-native-quick-crypto` (1.1.11), `react-native-quick-base64` (3.0.3) and `hermes-intl` (0.5.0) as direct dependencies (autolinked transitively on Android and iOS), and carries `react-native-gesture-handler` (3.5.1), `react-native-reanimated` (4.8.1) and `react-native-worklets` (0.14.1) in `vendor/` ([VENDORING.md](VENDORING.md), patched for the native engine). An app's `package.json` lists none of the vendored packages, and an app that lists one is refused (the Expo plugin stops the prebuild, `expo-svelte doctor` and autolinking fail, naming the package to remove before reinstalling and prebuilding again). A library of the app that asks for one as a peer dependency is served by the vendored copy; Vite resolves the name and every subpath to it, the Gradle project and the pod keep the name, and the Worklets Babel plugin comes from the copy. libsodium for `crypto` is controlled by the plugin's `sodiumEnabled` option, which replaces quick-crypto's own Expo plugin.
+- **Dependencies of the app.** Next to the library and `svelte`, the app's `package.json` lists the required peers:
+  - `expo` 59.0.1 (`~59.0.1`) and `react-native` 0.89.0;
+  - Seven native packages install as direct dependencies of `expo-svelte` and autolink transitively on Android and iOS: `expo-constants` (`~59.0.0`), `react-native-live-direction` (0.2.2), `react-native-mmkv` (4.3.2), `react-native-nitro-modules` (0.37.2), `react-native-quick-crypto` (1.1.11), `react-native-quick-base64` (3.0.3) and `hermes-intl` (0.5.0). Core apps need no `react`, `react-native-reanimated`, `react-native-worklets`, or `react-native-gesture-handler` (UI-thread animation and gesture recognition live in `native/svelte-core`). libsodium for `crypto` is controlled by the plugin's `sodiumEnabled` option, which replaces quick-crypto's own Expo plugin.
 
   `@sveltejs/kit` (3.5.2 exactly), `vite` (`^8.4.2`), `tailwindcss` (4.3.5) and `@babel/core` are optional peers. Remote functions and the web target need `@sveltejs/kit`; native builds use Vite 8.
 
-  The view libraries behind the `/foreign` components (`expo-image`, `react-native-maps`, `lottie-react-native`, ...) are not peers: the package carries them (`vendor/`, patched where they need it) and an app turns on the ones it uses with `libraries` in the plugin's options ("Native views from other libraries"). An app that lists one in its `package.json` is refused.
-- **`package.json` entries.** `"main": ".expo-svelte/entry.ts"`, the file `expo-svelte sync` writes; without it Expo falls back to `expo/AppEntry.js`, which is not the library's entry. Nothing else: Reanimated's flag `ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS`, which its package ships off, is on in the library's copy (the patched Android update, the native sink of the engine's animation write path, is reached only through the synchronous update this flag turns on, and the animation numbers in [PLAN.md](PLAN.md) were measured with it), so an app no longer writes `{ "reanimated": { "staticFeatureFlags": … } }`. An app that has one still wins: its value is read over the copy's (`ENABLE_SHARED_ELEMENT_TRANSITIONS` and this flag cannot both be on, which Reanimated's build checks).
+  Optional third-party Fabric views, `react-native-svg`, and the React 19 bridge live in the separate companion workspace package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`).
+- **`package.json` entries.** `"main": ".expo-svelte/entry.ts"`, the file `expo-svelte sync` writes; without it Expo falls back to `expo/AppEntry.js`, which is not the library's entry.
 - **pnpm settings.** pnpm 12 reads them from the app's `pnpm-workspace.yaml` (an app that is not a workspace has the file with these keys only):
 
   ```yaml
@@ -74,7 +72,7 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
 
   The override keeps `@react-native/metro-config` matched to React Native's version. `virtualStoreDirMaxLength: 60` protects Android's prefab tool from `CXX1429` (`Error: no such option`) if any dependency in the workspace carries a `patch_hash=` in `node_modules/.pnpm` (`expo-svelte doctor` flags paths containing `=`).
 - **Native modules.** Nothing is copied into the app. The package's `expo-module.config.json` links its one native module through Expo's autolinking (the Android Gradle project `:svelte-core` and the iOS pod `SvelteCore`, both in `native/svelte-core`), so `expo prebuild` and `pod install` find it in `node_modules/expo-svelte/native/`. Keep the app's own Expo modules in its `modules/` directory as usual.
-- **Patches.** Consumer apps need no pnpm patches ("Patches" below). Patches to the vendored engine and view libraries live inside `vendor/` (`vendor-patches/`), and `pnpm exec expo-svelte doctor` checks them.
+- **Patches.** Consumer apps need no pnpm patches ("Patches" below).
 - **App config.** The Vite and Expo wiring is in "Set up an app" below; run `npx expo prebuild` after the first install and after a native dependency or a plugin option changes.
 - **CI.** Updating dependencies or `pnpm-workspace.yaml` changes the lockfile, and with `CI=1` pnpm refuses a frozen install of a lockfile that does not match: run `pnpm install --no-frozen-lockfile` once and commit `pnpm-lock.yaml`.
 
@@ -125,9 +123,9 @@ expo-svelte sync              # only regenerate .expo-svelte/
 | `expo-svelte/routes` | the web build (the table is empty there); Vite resolves it to the generated table | `dist/node/routes.js` (empty) |
 | `.` and every other entry | Vite 8 / Rolldown, which compiles them with the app (they import `react-native`) | `src/*.ts` |
 
-The entries an app imports are `.` (components, navigation, animation, gestures, `NativeResizeObserver`, `saveStartupChrome`, and SVG), `/universal` (SSR-safe web and native components and reactive state), `/foreign`, `/react`, `/platform`, `/mmkv`, `/remote`, `/updates`, and `/push`. `/app` is the one the generated entry imports: it runs `init`, then `polyfills`, then loads the Fabric host. `/core`, `/router`, `/renderer`, `/elements`, `/classes-table`, `/remote/runtime` and `/remote/globals` are the library's own inside (the lowering, the Vite native bundler and the generated route table import them). `/animation`, `/gestures`, `/svg`, `/native-modules`, `/expo`, `/init`, `/polyfills` and `/fabric` were removed in 0.4.0-rc.7; each is replaced by `.`, `/platform`, the plugin's package name or `/app` ([CHANGELOG](CHANGELOG.md)).
+The entries an app imports are `.` (components, navigation, Direct Engine animation, gestures, 2D canvas, `NativeResizeObserver`, `saveStartupChrome`), `/universal` (SSR-safe web and native components and reactive state), `/platform`, `/mmkv`, `/remote`, `/updates`, and `/push`. `/app` is the one the generated entry imports: it runs `init`, then `polyfills`, then loads the Direct Engine host. `/core`, `/router`, `/renderer`, `/elements`, `/classes-table`, `/bridge`, `/remote/runtime` and `/remote/globals` are the library's own internals (the lowering, the Vite native bundler, the companion `@expo-svelte/foreign` package, and the generated route table import them). Optional third-party Fabric views, `react-native-svg`, and the React 19 bridge live in the separate companion package `@expo-svelte/foreign` (`/svg`, `/react`).
 
-The built files are split bundles of the Node-side code (the command line, Vite 8 native bundler/dev server, route generator, remote function transform, doctor) with every package left as an import: they use the app's `svelte`, `expo`, `@sveltejs/kit` and the package's own dependencies, and name the runtime files compiled for native (`src/fabric/…`) by path into the installed package.
+The built files are split bundles of the Node-side code (the command line, Vite 8 native bundler/dev server, route generator, remote function transform, doctor) with every package left as an import: they use the app's `svelte`, `expo`, `@sveltejs/kit` and the package's own dependencies, and name the runtime files compiled for native (`src/runtime/…`) by path into the installed package.
 
 Generated files live in the ignored `.expo-svelte/`: the entry and one route table per variant (`routes.<variant>.ts`, from `APP_VARIANT`; `routes.app.ts` for an app that sets none). A change to native dependencies, to the config plugin options or to a patch needs a native rebuild; a change to Svelte code does not. Details of the plugin and variants: [REFERENCE.md](REFERENCE.md#integration).
 
@@ -260,86 +258,11 @@ UI-thread animations run inside `MotionGraphCore` without worklets, growing on d
 
 For live numeric readouts and scrubbed charts, `motionBindText` formats numbers and Eastern Arabic-Indic digits into native text on the UI thread while keeping the active value across Dark Mode and Dynamic Type commits. `createLazyMotionPress` keeps idle press targets at zero native nodes, `VisibilityState` pauses animations behind opaque modals, `<native-canvas>` + `createCanvasCommands()` draws 2D paths and `scrubSeries` charts, and `inspectEngineTelemetry()` / `enablePerfTripwires()` expose frame and commit counters. Svelte's `transition:`, `in:`, `out:`, and `animate:flip` play on the same UI-thread engine.
 
-## Native views from other libraries
+## Native views from other libraries (`@expo-svelte/foreign`)
 
-`expo-svelte/foreign` mounts views other libraries own inside the tree, and the main entry exports `react-native-svg` as Svelte components (`Svg`, `Path`, ..., with `SvgText`, `SvgImage`, `SvgLinearGradient` and `SvgMarker` for its `Text`, `Image`, `LinearGradient` and `Marker`; `react-native-svg` is a direct dependency of `expo-svelte`). None imports the library's React code, and `/foreign` is evaluated only when the app imports it.
+Core `expo-svelte` includes `BlurView`, `<native-canvas>`, `<native-plugin>` (`DirectViewRegistry`), and build-time `<RasterIcon>` (`lowerPackages` + `rasterizeSvgPackages`) with zero Fabric, SVG, or React dependencies.
 
-The optional view libraries are the package's own copies (`vendor/<name>/`, VENDORING.md), turned on one by one in the Expo plugin's options, which also give each library's own config plugin its options. Nothing is installed:
-
-```ts
-// app.config.ts
-plugins: [["expo-svelte", { libraries: { "expo-image": true, "react-native-maps": { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY } } }]]
-```
-
-A library that is on is linked on Android and iOS and bundled by Vite; one that is off is not in the build at all (on iOS not even compiled: react-native-maps references CoreLocation, which App Store Connect would hold every app to), Vite resolves its name to a stub, and its components throw how to turn it on. `react-native-pdf` brings `react-native-blob-util`. The prebuild refuses an app that lists a library in its `package.json` or `plugins`; `expo-svelte doctor` lists the libraries that are on. `createVideoPlayer` (`expo-video`'s own function) is exported by `/foreign`.
-
-| Library (a key of `libraries`) | Components |
-|---|---|
-| expo-image, expo-blur, expo-linear-gradient, expo-conic-gradient | `ExpoImage`; `ExpoBlurView`, `BlurTargetView`; `LinearGradient`; `ConicGradient` |
-| react-native-video, expo-video, lottie-react-native, rive-react-native | `Video`; `VideoView`, `createVideoPlayer`; `LottieView`; `Rive` |
-| @react-native-community/datetimepicker | `DateTimePicker` (iOS), `openDatePicker` (Android dialog) |
-| react-native-pdf, react-native-view-shot | `Pdf`; `captureRef`, `ViewShot` |
-| react-native-webview, react-native-maps | `WebView`; `MapView`, `Marker` |
-| react-native-fast-shadow, react-native-animateable-text | `ShadowedView`, `shadowStyle`; `AnimateableText` |
-| react-native-svg 15.16.2 (direct dependency; main entry exports them, not `/foreign`) | `Svg`, shapes, `SvgText`, gradients, filters, `SvgXml`, `SvgUri` (36 components) |
-| any other Expo module's view | `ExpoView`, `defineExpoView` mount it by the module's name, with the module's own props |
-| anything else | `ForeignView` mounts a Fabric component by name |
-
-The library also has its own blur, `BlurView`, which needs no extra package (a native module of the library, `native/svelte-core`): `intensity` and `tint`, children on top. The main entry exports it; `/foreign` does too. `ExpoBlurView` is `expo-blur`'s.
-
-An Expo library that has no component above (`expo-camera`) needs no wrapper written for it. `defineExpoView` makes a component of a module's view once; the view's props and events are read from the native module at run time, and `ref` gives the host handle with the functions the module defines for the view, as Expo's React adapter does:
-
-```svelte
-<script lang="ts">
-  import { Pressable, Text } from "expo-svelte";
-  import { defineExpoView, type ExpoViewHandle } from "expo-svelte/foreign";
-  import type { CameraNativeProps, CameraViewRef } from "expo-camera";
-
-  const CameraView = defineExpoView<CameraNativeProps, CameraViewRef>("ExpoCamera");
-  let camera: ExpoViewHandle<CameraViewRef> | null = null;
-</script>
-
-<CameraView facing="back" barcodeScannerEnabled={false} style={{ flex: 1 }} ref={(handle) => (camera = handle)}
-  onMountError={(event) => console.warn(event.nativeEvent.message)} />
-<Pressable onPress={async () => console.log((await camera?.takePicture({ quality: 1 }))?.uri)}><Text>Take a picture</Text></Pressable>
-```
-
-The component is the native view, not the library's React component: its props are the names the native module declares, an `on…` handler gets React Native's event object (`{ nativeEvent }`), and a shared object (an `expo-video` player) is given as its id. A library whose React component changes what it is given before the view sees it still needs that step done by the app: `expo-camera`'s `CameraView` maps `flash` to the native `flashMode`, `autofocus` to `autoFocus` and always sends `barcodeScannerEnabled` (from `onBarcodeScanned`; on Android that prop is what starts the camera, so the example gives it), and `expo-linear-gradient` converts its colours. That is why the dedicated components above stay, and why the example types the native props (`CameraNativeProps`), not `CameraViewProps`. A view function that only normalises its options in JavaScript (`takePictureAsync`) is not on the handle; call the native one (`takePicture`). `<ExpoView module="ExpoCamera" ... />` is the same without the typing, for one place. [REFERENCE.md](REFERENCE.md#foreign-views) has the props, the handle and the errors.
-
-A touch inside a foreign view goes to the view and not to JavaScript, except on Android for react-native-svg's `Svg` and views built on `ReactViewGroup` or `ExpoView` that handle no touch (a tap on one presses the `Pressable` around it; a WebView, a map, a video, a PDF and a Lottie animation keep their touches) (`pointerEvents="box-only"` keeps the frame's touches for JavaScript). Foreign views work inside list rows and sheets.
-
-On Android, React Native's event queue replaces an unread event of one name with the next one from the same view while JavaScript is busy, unless the event class opts out. Four of the libraries sent events that must not be replaced (a PDF's `onLoadComplete` was overwritten by the `onPageChanged` that follows it, so 28 of 182 row mounts on the emulator raised no load event), and their vendored copies patch those events to be non-coalescable: pdf, video, Lottie and maps (progress, bandwidth and the other streams still coalesce). `rive-react-native` also carries a patch in `vendor-patches/rive-react-native/` so its events route through the Fabric event dispatcher. The package's copies carry all five patches (`vendor-patches/<name>/`, applied by `scripts/vendor.ts`), so an app declares nothing; a test reads each copy and fails when it no longer has the shape the patch was written for, and the doctor looks for the same shape in the installed copy. iOS cannot lose them. SPEC "Foreign views", "Events on Android" has the mechanism and the lab checks that prove it both ways. Props, events, what is not ported and the verification of each library: SPEC "Foreign views" and [REFERENCE.md](REFERENCE.md#foreign-views).
-
-## React components (`expo-svelte/react`)
-
-Mount React Native libraries that need custom reconcilers, hooks or React context, such as `@shopify/react-native-skia` and `react-native-webgpu`, inside Svelte 5 screens without rewriting them. `expo-svelte/react` is opt-in: apps that don't import it bundle no bytes of `react` or `react-reconciler`.
-
-- **`sveltify(Component)` / `sveltify({ ... })`** wraps React components as typed Svelte 5 components. Prop unions and `ref` types carry over, and React `children` become Svelte snippets.
-- **`<ReactView component={Comp} props={{ ... }} />`** mounts a single React component dynamically.
-- **Nesting and context.** Pure React child trees (like Skia's `<Canvas><Group><Circle /></Group></Canvas>`) pass straight into the inner reconciler with no wrapper views. When Svelte elements sit between a React provider and consumer, the inner component mounts through a React portal on the same Yoga tree so `useContext` works.
-
-```svelte
-<script lang="ts">
-  import { BlurMask, Canvas, Circle, Group } from "@shopify/react-native-skia";
-  import { createSharedValue, withRepeat, withTiming } from "expo-svelte";
-  import { sveltify } from "expo-svelte/react";
-  import { onMount } from "svelte";
-
-  const skia = sveltify({ Canvas, Group, Circle, BlurMask });
-  const r = createSharedValue(28);
-  onMount(() => { r.value = withRepeat(withTiming(46, { duration: 1200 }), -1, true); });
-</script>
-
-<skia.Canvas style={{ height: 220 }}>
-  <skia.Group>
-    <skia.Circle cx={160} cy={110} {r} color="#22d3ee">
-      <skia.BlurMask blur={14} style="solid" />
-    </skia.Circle>
-  </skia.Group>
-</skia.Canvas>
-```
-
-For hook-driven libraries like `react-native-webgpu`, write a small `.tsx` component using `useCanvasRef` and `useMainDevice`, wrap `GPUDeviceProvider` and your component with `sveltify`, and pass `transparent` on Android `<Canvas>` when clipping inside rounded views. Skia and WebGPU examples: [docs/40-native-features/25-react-components.md](../../docs/40-native-features/25-react-components.md) and [REFERENCE.md](REFERENCE.md#react-components).
+When an app needs third-party Fabric native views (`expo-image`, `expo-linear-gradient`, `react-native-video`, `react-native-maps`, `react-native-webview`, `lottie-react-native`, `rive-react-native`, `react-native-pdf`, `defineExpoView`, `ForeignView`), full `react-native-svg` vector trees (`@expo-svelte/foreign/svg`), or React 19 reconciler libraries (`@shopify/react-native-skia`, `react-native-webgpu` via `@expo-svelte/foreign/react`), install the native package directly in the app and mount it through the companion package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`). See [docs/40-native-features/20-native-views.md](../../docs/40-native-features/20-native-views.md), [docs/40-native-features/25-react-components.md](../../docs/40-native-features/25-react-components.md), and [REFERENCE.md](REFERENCE.md#foreign-views).
 
 ## Native modules
 
@@ -354,7 +277,7 @@ const legacy = nativeModule<{ ping(): void }>("MyLegacyModule");                
 const fileSystem = requireNativeModule("ExpoFileSystem");                          // Expo modules as usual
 ```
 
-For libraries whose API is React components or hooks (such as `@shopify/react-native-skia` or `react-native-webgpu`), use `expo-svelte/react` above; for plain native modules, call them directly by name. The example app proves that the native libraries a production app uses load under this host: a smoke app (`APP_VARIANT=smoke`, `dev.alfayez.exposvelte.qa.smoke`) loads 35 native libraries (the libraries of a real production app on Expo SDK 57; 34 on the Samsung phone, where the Huawei location module is skipped) and `pnpm native-qa smoke` fails when one stops loading. The example's production and QA variants link none of those libraries. SPEC "Native modules (smoke test)" lists each module and what it needed.
+For libraries whose API is React components or hooks (such as `@shopify/react-native-skia` or `react-native-webgpu`), use `@expo-svelte/foreign/react`; for plain native modules, call them directly by name. The QA app proves that the native libraries a production app uses load under this host: a smoke app (`APP_VARIANT=smoke`, `dev.alfayez.exposvelte.qa.smoke`) loads 35 native libraries and `pnpm native-qa smoke` fails when one stops loading. The product and QA variants link none of those smoke-only libraries. SPEC "Native modules (smoke test)" lists each module and what it needed.
 
 ## Updates
 
@@ -447,11 +370,11 @@ On the iPhone the dev server must be reachable from it: run it on the Mac and us
 
 ## Patches
 
-Consumer apps need no pnpm patches.
+Consumer apps need no pnpm patches:
 
 - SvelteKit needs no pnpm patch: `expoSvelte()` filters `+mobile.svelte`, `+layout.mobile.svelte` and `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor at runtime (`mobile.svelte` and `layout.mobile.svelte` filenames work too).
 - `expo-modules-core` runs unpatched.
-- The engine-patched packages (`react-native-gesture-handler`, `react-native-reanimated` and the optional view libraries) ship patched inside `vendor/` (`vendor-patches/`, [VENDORING.md](VENDORING.md)). An app declares nothing for them, and `expo-svelte doctor` checks the copies.
+- Core animations (`MotionGraphCore`) and gestures (`GestureArenaCore`) live directly in `native/svelte-core`, so there are no vendored packages or consumer patches.
 
 If upgrading from an older version that copied `@sveltejs/kit` or `expo-modules-core` patches into `patches/expo-svelte/`, delete those files and remove their `patchedDependencies` entries from `pnpm-workspace.yaml`.
 
@@ -477,14 +400,7 @@ svelte
 
 peer dependencies
   pass  react-native 0.89.0 satisfies 0.89.0
-  FAIL  react 19.2.6 does not satisfy 19.3.1
-        fix: pnpm add react@19.3.1
-
-vendored packages
-  pass  react-native-gesture-handler 3.5.1 comes with expo-svelte (vendor/react-native-gesture-handler); the app does not list it
-  …
-  pass  react-native-reanimated: the engine's views are written natively and opacity/translate/scale skip React Native's prop path (Android), the Android synchronous update is on by default, the keyboard's events come from the engine's frames, and Worklets is the copy beside it (in expo-svelte's copy)
-  pass  libraries turned on: expo-image, react-native-maps; the others are not linked, and the bundler stubs them
+  pass  expo 59.0.1 satisfies ~59.0.1
 
 build integration
   pass  expo-svelte 0.4.0-rc.26 is a dependency of the app
@@ -496,7 +412,7 @@ build integration
 …
 ```
 
-What it checks, and how: [REFERENCE.md](REFERENCE.md#doctor). Among the peers: the vendored `react-native-gesture-handler`, `react-native-reanimated` and `react-native-worklets` are not peers and not the app's (the doctor fails an app that lists one), `@sveltejs/kit` and `vite` are skipped when absent, and for the copies the library carries it reads the patched shapes in `vendor/` (the gesture handler's manager, Reanimated's sink, flag and Worklets lookup, the Android events of the view libraries that must not coalesce, and Rive's event dispatcher: patched when the library is written, so a failure means an incomplete install).
+What it checks, and how: [REFERENCE.md](REFERENCE.md#doctor). Optional peers (`@sveltejs/kit`, `vite`, `tailwindcss`, `@babel/core`) are skipped when absent.
 
 ## Development loop
 
@@ -520,13 +436,12 @@ pnpm exec biome check .  # from the repository root: lint for the TypeScript pac
 
 `dist/node/` is what `pnpm build` (`scripts/build-node.ts`, esbuild) writes for the sources of the entries in the table of "Set up an app": the command line, the route generator, `vite-native/`, `expo.ts`, `vite.ts`, `lower.ts`, `push/server.ts` and what they import (`build.ts`, `doctor/`, `remote/{transform,plugin,host}.ts`, `svelte-build.ts`, `route-tree.ts`, `variant.ts`, `package-root.ts`). The repository's own tools use the built files too (the QA app's Vite and Expo config load them through the package's `exports`), so a change to that code reaches the QA app only after `pnpm build`. `tests/package/dist.test.ts` fails when `dist/node/` differs from a fresh build, and `tests/package/node-modules.test.ts` packs the package with `pnpm pack`, unpacks it into the `node_modules` of a scratch app and loads each entry with plain `node`. Node-side code names the TypeScript Vite compiles for native by path (`sourceFile()` in `src/package-root.ts`), never by a relative import: a built file is not next to its sources.
 
-Devices are driven by the `native-qa` harness in `apps/qa/qa` (see its [README](../../apps/qa/qa/README.md)): `pnpm native-qa build|lab|boot|parity|a11y|resilience|soak|crashes|gestures|foreign|smoke|updates|product|report|gates` builds the QA app, runs the lab on an emulator, the Samsung or the iPhone, and judges `gates.json`. The lab (28 functional checks plus the stress scenarios) is in the example app's `/__dev` routes, present in development and QA builds and absent from the production variant. Pixel references, accessibility-tree checks and the resilience loop are automated; what a person must check with TalkBack and VoiceOver is in [apps/qa/qa/A11Y-MANUAL.md](../../apps/qa/qa/A11Y-MANUAL.md). The state of the production bar, the exceptions and the final gate table (every device's result on the final build, with its decision where a bar is missed) are in [PLAN.md](PLAN.md).
+Devices are driven by the `native-qa` harness in `apps/qa/qa` (see its [README](../../apps/qa/qa/README.md)): `pnpm native-qa build|lab|boot|parity|a11y|resilience|soak|crashes|gestures|foreign|smoke|updates|product|report|gates` builds the QA app, runs the lab on an emulator, the Samsung or the iPhone, and judges `gates.json`. The lab is in the QA app's `/__dev` routes, present in development and QA builds and absent from the production variant. Pixel references, accessibility-tree checks and the resilience loop are automated; what a person must check with TalkBack and VoiceOver is in [apps/qa/qa/A11Y-MANUAL.md](../../apps/qa/qa/A11Y-MANUAL.md).
 
 ## Known limits
 
 - Hot reload remounts the root; there is no Fast Refresh and no state-preserving HMR.
-- The Android engine is verified on one phone model and an emulator; iOS on one iPhone. The frame bar on the phones is at most one late interval per run and no frame over 33 ms, in nine runs of ten. Documented misses, each with its measurement and decision in [PLAN.md](PLAN.md): animated churn on the Samsung (Reanimated's worklet runtime), the iOS header (UIKit's navigation bar), the Samsung's `churn-static` (short late intervals at 90 Hz, capped) and the first touch of a process. The Samsung's boot p90 reads 295–371 ms across the last three proofs against a bar of 350 (the last two met it; a miss is an accepted exception, D9) and the windowed list's cold mount there 25–33 ms against 10 (an accepted exception too); the iPhone meets its boot and list-mount bars. On Android, parity (216 signed-out cases at 0 px, twice, the Arabic variants included) and the accessibility oracle (108 screens, 0 findings) run on the emulator only, where the boot and frame rows are informational (software GL).
-- On the iPhone the gesture checks (12 scenarios) and the resilience steps (126) pass through XCUITest (measured on `1919e8f03` and carried to the final build, D14: the iOS app's code since then differs only in the foreign lab page), whose synthetic touches get no touch boost: the gesture frames measured that way (a `box` drag reads 6.7–7.1 % and 52 ms, a finger on the same `box` 0.3 % and 33 ms) are a documented exception (D13). The thirteen view libraries are verified on the iPhone (390 checks, measured on `c8faf5e97`, whose iOS code is the final build's apart from the foreign lab's race helper). [PLAN.md](PLAN.md) lists what is open.
+- The Direct Engine is verified on physical phones (Samsung SM-A165F, iPhone SE 3rd gen) and emulators/simulators; tablet and foldable hardware layouts have not yet been verified on physical devices.
 - Screen-reader behavior (TalkBack order and announcements, VoiceOver focus) is covered by the automated oracle and by a manual checklist, not by a recorded person-run yet.
 - The Android engine publishes `accessibilityState`, `accessibilityValue`, `accessibilityHint`, `accessibilityActions`, `accessibilityLiveRegion` and `role` (checked by the automated oracle); what TalkBack says for them has not been confirmed by a person yet, see the checklist.
 - Svelte and SvelteKit are pinned: review the pin when updating either. Boundary `failed` snippets must be declared outside `<svelte:boundary>` and passed with `{failed}`.

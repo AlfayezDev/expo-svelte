@@ -20,7 +20,6 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 	"dependencies": {
 		"expo-svelte": "0.4.0-rc.26",
 		"expo": "59.0.1",
-		"react": "19.3.1",
 		"react-native": "0.89.0"
 	},
 	"devDependencies": {
@@ -33,10 +32,9 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 
 - `svelte` is pinned to `5.61.0` (custom renderers came with Svelte 5.59.0). The web app compiles with the same Svelte.
 - `@sveltejs/kit` is pinned to `3.5.2` when present; `expoSvelte()` filters `.mobile.svelte` routes at runtime with no pnpm patch. A native-only app doesn't need SvelteKit at all.
-- `expo` (`59.0.1`), `react` (`19.3.1`), and `react-native` (`0.89.0`) stay matched to the native engine build. `react` is only loaded at runtime if you opt into [`expo-svelte/react`](react-components).
-- These native packages are direct dependencies of `expo-svelte` and autolink on Android and iOS (Nitro modules stay off Android cold start): `react-native-quick-crypto` and `react-native-quick-base64` (`crypto`, `node:crypto`), `hermes-intl` (`Intl`), `react-native-mmkv` and `react-native-nitro-modules` (`localStorage`), `react-native-live-direction` (live RTL/LTR), `expo-constants` and `react-native-svg` ([SVG](svg)). The patched engine libraries (`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets`) live in `expo-svelte`'s `vendor/` folder. An app that lists any of those three in `package.json` is refused: remove it, reinstall and prebuild again.
+- `expo` (`59.0.1`) and `react-native` (`0.89.0`) stay matched to the native engine build. Core `expo-svelte` requires no `react`, `react-native-reanimated`, `react-native-worklets`, or `react-native-gesture-handler`.
+- These seven native packages are direct dependencies of `expo-svelte` and autolink transitively on Android and iOS (Nitro modules stay off Android cold start): `react-native-quick-crypto` and `react-native-quick-base64` (`crypto`, `node:crypto`), `hermes-intl` (`Intl`), `react-native-mmkv` and `react-native-nitro-modules` (`localStorage`, `indexedDB`), `react-native-live-direction` (live RTL/LTR), and `expo-constants`.
 - `main` points at the entry point Expo Svelte generates. Without it, Expo looks for `expo/AppEntry.js`.
-- Nothing else is needed for animations: the fast path Expo Svelte uses for them on Android is on in the library's copy of Reanimated. (An older app has a `reanimated` entry with `staticFeatureFlags` for it; you can delete it, and what it sets still wins.)
 - `dev`, `build`, `preview` and `check` stay the web app's. Don't name a script `doctor`: `pnpm doctor` is pnpm's own command.
 
 ## pnpm-workspace.yaml
@@ -72,7 +70,7 @@ Consumer apps need no pnpm patches:
 
 - SvelteKit needs no pnpm patch: `expoSvelte()` in `vite.config.ts` hides `+mobile.svelte`, `+layout.mobile.svelte` and `+error.mobile.svelte` from SvelteKit's route scanner and warning preprocessor (`mobile.svelte` and `layout.mobile.svelte` work too).
 - `expo-modules-core` runs unpatched.
-- The engine-patched libraries (`react-native-gesture-handler`, `react-native-reanimated`, and the optional view libraries) are patched in `expo-svelte`'s own `vendor/` copies, so there is nothing to declare for them: see [Native views](native-views#patches).
+- Core animations (`MotionGraphCore`) and gestures (`GestureArenaCore`) live directly in `native/svelte-core`, so there are no vendored packages or patches to maintain.
 
 ## vite.config.ts
 
@@ -150,8 +148,7 @@ export default {
 | Option | What it does |
 | --- | --- |
 | `remote` | `{ origin, base?, appDir? }`: the SvelteKit server your [remote functions](loading-data#remote-functions) call. An `http:` origin also allows plain HTTP to it. |
-| `libraries` | The native view libraries the app uses, from the ones Expo Svelte carries: `{ 'expo-image': true, 'react-native-maps': { androidGoogleMapsApiKey } }`. See [Libraries](#libraries). |
-| `androidOnDemandViewManagers` | Android: create a package's views on first use instead of at startup, by the package's class name: `{ "com.brentvatne.react.ReactVideoPackage": ["RCTVideo"] }`. Shortens startup when you link libraries with many views. The entries of a library you didn't turn on are ignored. |
+| `androidOnDemandViewManagers` | Android: create a third-party Fabric package's views on first use instead of at startup, by package class name: `{ "com.horcrux.svg.SvgPackage": ["RNSVGSvgViewAndroid", ...] }`. Shortens startup when linking optional Fabric packages through `@expo-svelte/foreign`. |
 | `androidAdaptiveConfigChanges` | Default `true`. Adds Android adaptive `configChanges` flags (`orientation`, `screenLayout`, `screenSize`, `smallestScreenSize`, `density`), removes `android:resizeableActivity="false"` from `<application>` and `MainActivity`, and clears portrait orientation locks when `"orientation"` is not pinned in `app.json` so tablets, foldables, and split-screen resizes keep live Svelte state without Activity recreation. Set `false` to opt out. |
 | `autolinkingExclude` | Packages and local modules to leave out of this build's native code. |
 | `sodiumEnabled` | `true` adds libsodium to [`crypto`](web-apis#crypto) (XSalsa20 and the other libsodium ciphers, which OpenSSL lacks): the option of the same name that react-native-quick-crypto's own Expo plugin took. An app that listed that plugin, `['react-native-quick-crypto', { sodiumEnabled: true }]`, removes it and sets the option here. Off by default; it makes the iOS build download and compile libsodium. |
@@ -162,31 +159,7 @@ Run `expo prebuild` after changing the plugin's options ([Development builds](de
 
 ### Libraries
 
-Expo Svelte carries the native view libraries of [Native views](native-views) (`expo-image`, `expo-blur`, `expo-linear-gradient`, `expo-conic-gradient`, `expo-video`, `react-native-video`, `lottie-react-native`, `rive-react-native`, `@react-native-community/datetimepicker`, `react-native-pdf` with `react-native-blob-util`, `react-native-webview`, `react-native-maps`, `react-native-view-shot`, `react-native-fast-shadow` and `react-native-animateable-text`). An app turns on the ones it uses; nothing is installed.
-
-```ts
-/// file: app.config.ts
-export default {
-	expo: {
-		plugins: [
-			[
-				'expo-svelte',
-				{
-					libraries: {
-						'expo-image': true,
-						'expo-video': { supportsPictureInPicture: true },
-						'react-native-maps': { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY }
-					}
-				}
-			]
-		]
-	}
-};
-```
-
-Each value is `true`, `false` (the same as leaving the library out) or the options of the library's own Expo config plugin, which Expo Svelte runs from the library's copy. A library without a config plugin takes no options. The prebuild refuses a name that isn't one of the libraries, and an app that lists a library in its `package.json` or in `plugins`: remove it there, and give its options here.
-
-A library that is on is linked on Android and iOS, bundled by Vite and configured by its plugin. One that is off is none of those: its native code isn't in the build (on iOS it isn't even compiled), Vite gives its name a stub, and its components say how to turn it on. `pnpm exec expo-svelte doctor` lists the libraries that are on. Run `expo prebuild` after changing the option.
+Core `expo-svelte` ships zero third-party Fabric view wrappers or vendored native view libraries. To mount third-party Fabric views (`expo-image`, `react-native-maps`, `react-native-webview`, `react-native-svg`, etc.) or React 19 reconciler libraries (`@shopify/react-native-skia`, `react-native-webgpu`), install the native package directly in your app and use the companion package `@expo-svelte/foreign` (see [Native views](native-views) and [React components](react-components)). For custom Direct Engine views without Fabric or React, register a view in `DirectViewRegistry` and mount `<native-plugin>`.
 
 ### capabilities.push
 

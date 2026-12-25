@@ -2,11 +2,11 @@
 title: Modules
 ---
 
-Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/universal`, `/foreign`, `/react`, `/platform`, `/remote`, `/updates` and `/push` for the rest. This page lists each entry point and what it exports, with a link to the page that explains it.
+Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/universal`, `/platform`, `/mmkv`, `/remote`, `/updates` and `/push` for the rest. Optional third-party Fabric views, `react-native-svg` components, and the React 19 bridge live in the companion workspace package `@expo-svelte/foreign` (`/svg`, `/react`). This page lists each entry point and what it exports, with a link to the page that explains it.
 
 ## expo-svelte
 
-The main entry: components, navigation, the app's state, animation, gestures and SVG.
+The main entry: components, navigation, reactive device state, UI-thread animation, native gestures, and 2D canvas.
 
 | Export | Description |
 | --- | --- |
@@ -63,11 +63,9 @@ Animations on the UI thread through the native `MotionGraph` engine (no Reanimat
 | `createLazyMotionPress(target, options?)` | Press-scale feedback that allocates no native nodes while idle. |
 | `motionInterp`, `motionAffine`, `motionClamp`, `motionAdd`, `motionSub`, `motionMul`, `motionDiv`, `motionMin`, `motionMax`, `motionAbs`, `motionStep` | Derived graph nodes evaluated on the UI thread. |
 | `motionBindScroll(scrollTarget, value, options?)` | Writes a scroll view or list offset into a `MotionValue` on the UI thread. |
-| `bindScrollDrive`, `scrollInterpolate`, `scrollColor`, `scrollSticky`, `scrollHide`, `scrollThreshold` | Scroll-driven property, sticky, hide-on-scroll, and threshold helpers. |
 | `motionBindKeyboard({ height?, progress? })` | Writes keyboard height and open progress (`0..1`) into `MotionValue`s as the keyboard moves. |
 | `motionSetTagVisibility(target, visibility)`, `VisibilityState` | Marks a view `Visible`, `Offscreen`, `Occluded`, or `Background` so covered animations pause. |
 | `armNativeFlip(target, durationMs, easing?)` | Arms a single-commit native FLIP transition. |
-| `uiState`, `uiDrive`, `attachUiDrive`, `interpolate`, `interpolateColor`, `scrollX`, `scrollY`, `keyboardHeight` | Reactive UI-drive helpers backed by `MotionGraph`. |
 | `flushMotion()`, `measureNodeRect(ref, includeTransform?)`, `resolveMotionTag(ref)` | Synchronous motion flush, native bounds readback, and tag lookup. |
 
 ### Gestures
@@ -82,10 +80,6 @@ Native UI-thread recognisers backed by `GestureArenaCore` (no `react-native-gest
 | `attachLongPressGesture(target, config)` | Long-press recogniser with duration and distance thresholds. |
 | `flushGestures()` | Flushes queued gesture commands synchronously. |
 | `GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL` | Lifecycle phase constants on `NativeGestureEvent.phase`. |
-
-### SVG
-
-SVG with react-native-svg, which the library carries itself: `Svg`, `G`, `Path`, `Rect`, `Circle`, `Ellipse`, `Line`, `Polygon`, `Polyline`, `SvgText`, `TSpan`, `TextPath`, `Use`, `SvgImage`, `Defs`, `ClipPath`, `SvgLinearGradient`, `RadialGradient`, `Stop`, `Pattern`, `Mask`, `SvgMarker`, `Symbol`, `ForeignObject`, the filters (`Filter`, `FeBlend`, `FeColorMatrix`, `FeComposite`, `FeDropShadow`, `FeFlood`, `FeGaussianBlur`, `FeMerge`, `FeMergeNode`, `FeOffset`), `SvgXml` and `SvgUri`, and the handle types `SvgHandle` and `SvgRootHandle`. react-native-svg's `Text`, `Image`, `LinearGradient` and `Marker` are `SvgText`, `SvgImage`, `SvgLinearGradient` and `SvgMarker` here, because `Text` and `Image` are the views and `/foreign` has a `LinearGradient` and a `Marker` of its own (expo-linear-gradient and react-native-maps). [SVG](svg)
 
 ## expo-svelte/universal
 
@@ -105,43 +99,13 @@ Cross-platform components and reactive state that run on iOS, Android, and Svelt
 | `ResizeObserver` | Native `HostHandle` observer on mobile; SSR-safe browser `ResizeObserver` on web. [Web APIs](web-apis#resizeobserver) |
 | `useRouter` | Native stack/tabs router on mobile; SvelteKit router bridge on web. |
 
-## expo-svelte/foreign
+## @expo-svelte/foreign (companion package)
 
-Native views of other libraries. [Native views](native-views). Each component needs its library turned on in `libraries` of the [plugin's options](configuration#libraries); a component whose library is off throws a message that says so.
+Optional Fabric interop, third-party native views, `react-native-svg`, and the React 19 reconciler bridge live in the separate companion package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`) so core `expo-svelte` carries zero Fabric, SVG, or React reconciler dependencies.
 
-| Export | Description |
-| --- | --- |
-| `ExpoImage` | `expo-image`. |
-| `BlurView` | Expo Svelte's own blur ([BlurView](blur-view)). The main entry exports it too. |
-| `ExpoBlurView`, `BlurTargetView` | `expo-blur`. |
-| `LinearGradient` | `expo-linear-gradient`. |
-| `ConicGradient` | `expo-conic-gradient`. |
-| `Video` | `react-native-video`. |
-| `VideoView`, `createVideoPlayer` | `expo-video`. `createVideoPlayer` is the library's own function, which makes the `player` a `VideoView` shows. |
-| `LottieView` | `lottie-react-native`. |
-| `Rive` | `rive-react-native`. |
-| `DateTimePicker`, `openDatePicker`, `dismissDatePicker` | `@react-native-community/datetimepicker`. |
-| `Pdf` | `react-native-pdf` (and `react-native-blob-util`, which it brings). |
-| `WebView` | `react-native-webview`. |
-| `MapView`, `Marker` | `react-native-maps`. |
-| `ViewShot`, `captureRef`, `captureScreen`, `releaseCapture` | `react-native-view-shot`. |
-| `ShadowedView`, `shadowStyle` | `react-native-fast-shadow`. |
-| `AnimateableText` | `react-native-animateable-text`. |
-| `ExpoView`, `defineExpoView` | The native view of any Expo module. |
-| `ForeignView` | Any native component, by its Fabric name. |
-
-The handle and option types (`VideoHandle`, `LottieHandle`, `MapHandle`, `WebViewHandle`, `RiveHandle`, `PdfHandle`, `ExpoViewHandle`, `CaptureOptions`, ...) are exported with them.
-
-## expo-svelte/react
-
-Mount React Native libraries such as `@shopify/react-native-skia` and `react-native-webgpu` on React 19. [React components](react-components). Nothing is bundled or loaded unless you import it.
-
-| Export | Description |
-| --- | --- |
-| `sveltify(component)` / `sveltify(map)` | Wraps a React component (or a map of them) as typed Svelte 5 components. Keeps prop unions, `ref` types and React context across Svelte views. |
-| `ReactView` | Mounts a single React component via `<ReactView component={Comp} props={{ ... }} />`. |
-
-The types `ReactComponentType`, `ReactViewProps`, `Sveltified`, `SveltifiedComponent` and `SveltifiedProps` are exported alongside them.
+- **`@expo-svelte/foreign`** ([Native views](native-views)): `ExpoImage`, `ExpoBlurView`, `BlurTargetView`, `LinearGradient`, `ConicGradient`, `Video`, `VideoView`, `createVideoPlayer`, `LottieView`, `Rive`, `DateTimePicker`, `openDatePicker`, `dismissDatePicker`, `Pdf`, `WebView`, `MapView`, `Marker`, `ViewShot`, `captureRef`, `captureScreen`, `releaseCapture`, `ShadowedView`, `shadowStyle`, `AnimateableText`, `ExpoView`, `defineExpoView`, `ForeignView`, and `FabricForeignSlotAdapter`.
+- **`@expo-svelte/foreign/svg`** ([SVG](svg)): `react-native-svg` components (`Svg`, `G`, `Path`, `Rect`, `Circle`, `SvgText`, `SvgXml`, `SvgUri`, filters, and handles).
+- **`@expo-svelte/foreign/react`** ([React components](react-components)): `sveltify(component | map)` and `<ReactView component={Comp} props={{ ... }} />` on React 19.
 
 ## expo-svelte/platform
 
@@ -217,9 +181,10 @@ These paths no longer resolve: they were removed in 0.4.0-rc.7. An app that upgr
 
 | Removed in 0.4.0-rc.7 | Use |
 | --- | --- |
-| `expo-svelte/animation` | `expo-svelte` |
-| `expo-svelte/gestures` | `expo-svelte` |
-| `expo-svelte/svg` | `expo-svelte`, where its `Text`, `Image`, `LinearGradient` and `Marker` are `SvgText`, `SvgImage`, `SvgLinearGradient` and `SvgMarker` |
+| `expo-svelte/animation` | `expo-svelte` (`createMotionValue`, `motionBind`, `motionBindText`, `createLazyMotionPress`) |
+| `expo-svelte/gestures` | `expo-svelte` (`attachPanGesture`, `attachPinchGesture`, `attachTapGesture`, `attachLongPressGesture`, `SwipeRow`) |
+| `expo-svelte/svg` | `@expo-svelte/foreign/svg` (or build-time `<RasterIcon>` / `<native-canvas>` in `expo-svelte`) |
+| `expo-svelte/foreign`, `expo-svelte/react` | `@expo-svelte/foreign` and `@expo-svelte/foreign/react` |
 | `expo-svelte/native-modules` | `expo-svelte/platform` |
 | `expo-svelte/expo` | `expo-svelte` in `plugins` (`expo-svelte init` rewrites it; `expo-svelte doctor` reports it) |
 | `expo-svelte/init`, `/polyfills`, `/fabric` | `expo-svelte/app`: run `expo-svelte sync` and the generated entry imports it |

@@ -215,9 +215,9 @@ An element with no native equivalent is a build error, naming the element, the f
 | Element | Use |
 | --- | --- |
 | `table`, `tr`, `td`, ... | `div`s with flex classes |
-| `canvas` | the [SVG components](svg) or inline `<svg>` |
-| `video` | [`Video` or `VideoView`](native-views#video) from `expo-svelte/foreign` |
-| `iframe` | [`WebView`](native-views#webview) from `expo-svelte/foreign` |
+| `canvas` | `<native-canvas>` + `createCanvasCommands()` or inline `<svg>` |
+| `video` | [`Video` or `VideoView`](native-views#video) from `@expo-svelte/foreign` |
+| `iframe` | [`WebView`](native-views#webview) from `@expo-svelte/foreign` |
 | `select`, `option` | a list of buttons, or a `Modal` |
 | `input type="radio"`, `range`, `date`, `file`, ... | a `button` per choice, a gesture, [`DateTimePicker`](native-views#datetimepicker-and-opendatepicker) |
 | `bind:clientWidth` and the other size bindings | `onLayout` |
