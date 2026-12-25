@@ -979,8 +979,8 @@ export function motionBindText(
   const hasStep = typeof stepOpt === "number" && Number.isFinite(stepOpt) && stepOpt > 0;
   if (hasStep) flags |= MOTION_TEXT_FMT_STEP;
 
-  const groupChar = options.groupingChar ? (options.groupingChar.codePointAt(0) ?? 44) : 44;
-  const decChar = options.decimalChar ? (options.decimalChar.codePointAt(0) ?? 46) : 46;
+  const groupChar = options.groupingChar?.codePointAt(0) ?? 44;
+  const decChar = options.decimalChar?.codePointAt(0) ?? 46;
   const scale = typeof options.scale === "number" && Number.isFinite(options.scale) ? options.scale : 1;
   const offset = typeof options.offset === "number" && Number.isFinite(options.offset) ? options.offset : 0;
   const minVal = hasClamp ? minOpt : 0;

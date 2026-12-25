@@ -226,7 +226,6 @@ public final class DirectModalView: UIView, DirectNodeView {
 
   deinit {
     if holdingRootOcclusion {
-      holdingRootOcclusion = false
       DirectMountingManager.shared.setRootOccludedByModal(false)
     }
   }
@@ -282,7 +281,7 @@ public final class DirectModalView: UIView, DirectNodeView {
     syncPresentation()
     // Fail-safe reclaim if UIKit drops a concurrent present/dismiss completion block so heldViews never leaks.
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(750)) { [weak self] in
-      guard let self, self.pendingDelete, self.onFinishExit != nil else { return }
+      guard let self, self.onFinishExit != nil else { return }
       self.modalVC?.dismiss(animated: false, completion: nil)
       self.modalVC = nil
       self.modalState = .idle

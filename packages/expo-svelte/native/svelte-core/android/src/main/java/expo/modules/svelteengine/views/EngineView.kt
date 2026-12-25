@@ -131,11 +131,7 @@ class DirectReanimatedState {
                 changed = true
               }
             }
-            if (changed) {
-              spec.prepared = null
-              view.refreshMotionTextStyle()
-              view.rebuild()
-            }
+            if (changed) view.invalidateStyleAndRebuild()
           }
         }
       }
@@ -178,11 +174,7 @@ class DirectReanimatedState {
                 changed = true
               }
             }
-            if (changed) {
-              spec.prepared = null
-              view.refreshMotionTextStyle()
-              view.rebuild()
-            }
+            if (changed) view.invalidateStyleAndRebuild()
           }
           baseFragSpec = null
           baseFragColors = null

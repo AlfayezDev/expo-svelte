@@ -40,7 +40,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     fatalError("DirectTextView does not support NSCoder")
   }
 
-  public func applyText(from props: DirectPropSet, hasContent: Bool = true) {
+  public func applyText(from props: DirectPropSet, hasContent: Bool) {
     maxLines = props.maxLines
     ellipsize = props.ellipsize
     textAlignVertical = props.vAlign
@@ -54,48 +54,47 @@ public final class DirectTextView: UIView, DirectNodeView {
       return
     }
 
+    let baseText: String?
     if let prep = props.prepared {
       prepared = prep
       fallbackAttributed = nil
-      let textStr = prep.attributedString.string
-      if motionFormattedString == nil && (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel) {
-        accessibilityLabel = textStr
-        lastAutoA11yLabel = textStr
-      }
+      baseText = prep.attributedString.string
       updateLinkAccessibilityTraits(prep: prep)
     } else if !props.fragments.isEmpty {
       prepared = nil
       let fb = buildFallbackAttributed(from: props)
       fallbackAttributed = fb
-      let textStr = fb.string
-      if motionFormattedString == nil && (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel) {
-        accessibilityLabel = textStr
-        lastAutoA11yLabel = textStr
-      }
+      baseText = fb.string
     } else {
       prepared = nil
       fallbackAttributed = nil
-      if motionFormattedString == nil && accessibilityLabel == lastAutoA11yLabel {
-        accessibilityLabel = nil
-        lastAutoA11yLabel = nil
-      }
+      baseText = nil
     }
     if let activeMotion = motionFormattedString {
       // Preserve live UI-thread formatted text across Dark Mode / Dynamic Type commits while picking up updated style attributes.
       motionFormattedAttr = buildMotionFormattedAttr(activeMotion)
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
-        accessibilityLabel = activeMotion
-        lastAutoA11yLabel = activeMotion
-      }
+      syncAutoAccessibilityLabel(activeMotion)
     } else {
-      motionFormattedAttr = nil
+      syncAutoAccessibilityLabel(baseText)
     }
     setNeedsDisplay()
   }
 
+  private func syncAutoAccessibilityLabel(_ text: String?) {
+    if let text {
+      if (accessibilityLabel?.isEmpty ?? true) || accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = text
+        lastAutoA11yLabel = text
+      }
+    } else if accessibilityLabel == lastAutoA11yLabel {
+      accessibilityLabel = nil
+      lastAutoA11yLabel = nil
+    }
+  }
+
   /// Restores the auto-derived text `accessibilityLabel` when a style-only prop update clears `p.label`.
   public func restoreAutoAccessibilityLabelIfNeeded() {
-    if (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true), let auto = lastAutoA11yLabel {
+    if (accessibilityLabel?.isEmpty ?? true), let auto = lastAutoA11yLabel {
       accessibilityLabel = auto
     }
   }
@@ -132,25 +131,18 @@ public final class DirectTextView: UIView, DirectNodeView {
   /// preserving font/color/paragraphStyle from the committed text attributes without Yoga or JS commits.
   public func setMotionFormattedText(_ text: String?) {
     guard let text else {
-      if motionFormattedString != nil || motionFormattedAttr != nil {
+      if motionFormattedString != nil {
         motionFormattedString = nil
         motionFormattedAttr = nil
-        if accessibilityLabel == lastAutoA11yLabel {
-          let baseStr = prepared?.attributedString.string ?? fallbackAttributed?.string
-          accessibilityLabel = baseStr
-          lastAutoA11yLabel = baseStr
-        }
+        syncAutoAccessibilityLabel(prepared?.attributedString.string ?? fallbackAttributed?.string)
         setNeedsDisplay()
       }
       return
     }
-    if motionFormattedString == text && motionFormattedAttr != nil { return }
+    if motionFormattedString == text { return }
     motionFormattedString = text
     motionFormattedAttr = buildMotionFormattedAttr(text)
-    if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
-      accessibilityLabel = text
-      lastAutoA11yLabel = text
-    }
+    syncAutoAccessibilityLabel(text)
     setNeedsDisplay()
   }
 

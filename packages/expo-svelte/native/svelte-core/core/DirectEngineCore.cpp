@@ -555,7 +555,7 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       const CoreStatus r = arena_.reclaimSlot(slot);
       assert(r == CoreStatus::Ok);
       (void)r;
-      if (outBatch && !emitDel && immediateReclaimedSlots_.size() < kMaxSlots) {
+      if (outBatch && immediateReclaimedSlots_.size() < kMaxSlots) {
         immediateReclaimedSlots_.push_back(slot);
       }
     }
@@ -616,23 +616,23 @@ void DirectEngineCore::resetAll() noexcept {
     aux_[s] = SlotAux{};
     props_[s] = NodeProps{};
   }
-  edgePool_.shrinkOnReset();
-  decorPool_.shrinkOnReset();
-  a11yPool_.shrinkOnReset();
-  textPool_.shrinkOnReset();
-  navPool_.shrinkOnReset();
-  overridePool_.shrinkOnReset();
-  scrollPool_.shrinkOnReset();
-  inputPool_.shrinkOnReset();
-  switchPool_.shrinkOnReset();
-  spinnerPool_.shrinkOnReset();
-  imagePool_.shrinkOnReset();
-  modalPool_.shrinkOnReset();
-  listPool_.shrinkOnReset();
-  swipePool_.shrinkOnReset();
-  blurPool_.shrinkOnReset();
-  pluginPool_.shrinkOnReset();
-  canvasPool_.shrinkOnReset();
+  edgePool_.resetAll();
+  decorPool_.resetAll();
+  a11yPool_.resetAll();
+  textPool_.resetAll();
+  navPool_.resetAll();
+  overridePool_.resetAll();
+  scrollPool_.resetAll();
+  inputPool_.resetAll();
+  switchPool_.resetAll();
+  spinnerPool_.resetAll();
+  imagePool_.resetAll();
+  modalPool_.resetAll();
+  listPool_.resetAll();
+  swipePool_.resetAll();
+  blurPool_.resetAll();
+  pluginPool_.resetAll();
+  canvasPool_.resetAll();
   if (motionCore_ != nullptr) motionCore_->clear();
   if (gestureCore_ != nullptr) gestureCore_->clear();
   resetTelemetry();

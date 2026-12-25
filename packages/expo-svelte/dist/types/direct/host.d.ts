@@ -63,7 +63,7 @@ export declare class DirectHost {
     private clearSlotRecord;
     /** Invokes a user `ref` attach/detach callback outside any active Svelte reaction (`state_unsafe_mutation`). */
     private invokeRef;
-    /** Single unified teardown path for a `NodeRecord` (shared by `stopSurface` and `teardownSubtree`). */
+    /** Unified teardown path for a `NodeRecord` across unmount, stopSurface, and flush-failure recovery. */
     private releaseSlotRecord;
     private txSeq;
     private flushScheduled;

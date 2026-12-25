@@ -33,6 +33,7 @@ export interface ParsedShadow {
     color: number;
     inset: boolean;
 }
+export declare function isCurrentColorKeyword(v: unknown): boolean;
 export declare function parseBoxShadows(raw: unknown, currentColorArgb?: number): ParsedShadow[];
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
 export declare function flattenStyle(input: unknown, out?: Record<string, unknown>): Record<string, unknown>;

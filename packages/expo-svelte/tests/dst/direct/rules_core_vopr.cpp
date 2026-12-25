@@ -1002,9 +1002,8 @@ void testOcclusionAndDemandPools() {
   std::printf("PASS  rules:occlusion-and-demand-pools (1200 nodes / 2400 binds + O(N) occlusion pause + Mutant M33 + track overflow + NaN safety)\n");
 }
 
-void testAdversarialRulesRegressions() {
-  // 1. ListAnchorCore: consumedDelta == 0 at clamped boundary (`scrollDelta - shift`), clamped pendingJumpIndex,
-  //    no emptyItem flash when totalCount > 0 && rowCount == 0, and O(measured) estimatedPrefix on 100k items.
+void testRulesBoundaryAndEdgeInvariants() {
+  // ListAnchorCore: clamped consumedDelta, stale pendingJumpIndex, non-empty 0-row emptyItem suppression, 100k estimatedPrefix.
   {
     list::AnchorState ls;
     ls.totalCount = 4;
@@ -1017,21 +1016,17 @@ void testAdversarialRulesRegressions() {
     };
     const auto r0 = ls.layout(150.f, rows, 4, 0.f, 0.f, 0.f);
     assert(r0.scrollOffset == 0.f);
-    // Scrollable list (content 200 > vp 150): scrolling +80 clamps by shift=+30, so consumedDelta MUST be 50 (not 110!).
+    // Content 200 > viewport 150: +80 clamps by shift=+30, leaving consumedDelta=50.
     const auto rPartial = ls.layout(150.f, rows, 4, 80.f, 0.f, 0.f);
     assert(std::fabs(rPartial.consumedDelta - 50.f) < 0.01f);
     assert(std::fabs(rPartial.scrollOffset - 50.f) < 0.01f);
-    // Scrolling further past bottom clamps shift=+50, so consumedDelta MUST be 0 (aborts fling scroller!).
     const auto rBot = ls.layout(150.f, rows, 4, 50.f, 0.f, 0.f);
     assert(std::fabs(rBot.consumedDelta) < 0.01f);
-    // Scrolling back past top (-90 when only 50 available) consumes -50, then -40 at top consumes 0!
     const auto rBackTop = ls.layout(150.f, rows, 4, -90.f, 0.f, 0.f);
     assert(std::fabs(rBackTop.consumedDelta - (-50.f)) < 0.01f);
     const auto rTop = ls.layout(150.f, rows, 4, -40.f, 0.f, 0.f);
     assert(std::fabs(rTop.consumedDelta) < 0.01f);
 
-    // Shrinking totalCount while pendingJumpIndex is stale must produce valid reqStart <= reqEnd < totalCount,
-    // and non-empty dataset with 0 mounted rows must NOT place emptyItem.
     list::AnchorState lsJump;
     lsJump.totalCount = 5;
     lsJump.pendingJumpIndex = 40;
@@ -1040,7 +1035,6 @@ void testAdversarialRulesRegressions() {
     assert(rEmpty.placedCount == 0);
     assert(rEmpty.reqStart >= 0 && rEmpty.reqStart <= rEmpty.reqEnd && rEmpty.reqEnd < 5);
 
-    // estimatedPrefix on 100,000 items with 1 measured override must match exact sum cleanly.
     list::AnchorState lsHuge;
     lsHuge.totalCount = 100000;
     lsHuge.estimatedItem = 50.f;
@@ -1048,47 +1042,45 @@ void testAdversarialRulesRegressions() {
     assert(std::fabs(lsHuge.estimatedPrefix(100000) - (100000.0f * 50.f + 70.f)) < 1.f);
   }
 
-  // 2. SwipeRowCore: closing flick slightly past 0 must snap to 0 instead of latching opposite tray.
+  // SwipeRowCore: closing flick slightly past 0 snaps to 0 instead of latching opposite tray.
   {
     const auto resRight = swipe::resolveRelease(-2.f, -900.f, 1.f, swipe::kModeTray, 100.f, 100.f, 0, 1, false);
     assert(resRight.nextLatchedSide == 0 && resRight.target == 0.f);
     const auto resLeft = swipe::resolveRelease(2.f, 900.f, 1.f, swipe::kModeTray, 100.f, 100.f, 0, 1, false);
     assert(resLeft.nextLatchedSide == 0 && resLeft.target == 0.f);
-    // Intentional flick past 15% of tray width still latches cleanly.
     const auto resOpen = swipe::resolveRelease(-20.f, -900.f, 1.f, swipe::kModeTray, 100.f, 100.f, 0, 1, false);
     assert(resOpen.nextLatchedSide == -1 && resOpen.target == -100.f);
   }
 
-  // 3. MotionGraphCore: Arabic separators (U+066C/U+066B), UTF-8 safe prefix truncation, step+clamp bound,
-  //    3-hop derived occlusion auto-pause, diamond DAG acceptance, out-of-order ScrollThreshold,
-  //    same-batch BindScroll+ReleaseNode, partial keyboardLinks release, keyframe retarget restore, overshootClamping.
+  // MotionGraphCore: Arabic separators, UTF-8 prefix truncation, step+clamp, 3-hop occlusion,
+  // diamond DAG, out-of-order ScrollThreshold, same-batch scroll release, keyboard release, retarget, overshoot.
   {
     using namespace expo::sveltecore::motion;
     GraphState g;
     const int32_t tagA = 0x40030100;
     const int32_t tagB = 0x40030102;
 
-    // Arabic separators U+066C ('٬') and U+066B ('٫') + Arabic-Indic digits:
     assert(g.createValue(1, 12345.6f));
     assert(g.bindTextFormat(
         1, tagA, 1, 1, kTextFmtGrouping | kTextFmtArabicDigits,
         0x066Cu, 0x066Bu, 1.f, 0.f, 0.f, 0.f, 0.f, nullptr, 0, nullptr, 0));
-    // Step + clamp: value 9.9 clamped to [0, 8] = 8.0, stepped to 5 = 10.0, re-clamped MUST stay <= 8!
+    // Step + clamp: 9.9 clamped to [0, 8] -> 8.0, stepped by 5 -> 10.0, re-clamped to 8.
     assert(g.createValue(2, 9.9f));
     assert(g.bindTextFormat(
         2, tagB, 2, 0, kTextFmtStep | kTextFmtClamp,
         ',', '.', 1.f, 0.f, 0.f, 8.f, 5.f, nullptr, 0, nullptr, 0));
-    // UTF-8 multibyte prefix truncation at 24 bytes must never emit a split UTF-8 sequence.
-    const char *longArabicPrefix = "مبلغ الاستثمار الإجمالي ";  // > 24 bytes UTF-8
+    // UTF-8 prefix truncation at 24 bytes backs off mid-codepoint cuts and keeps exact codepoint boundaries.
+    const char *longArabicPrefix = "مبلغ الاستثمار الإجمالي ";
     assert(g.bindTextFormat(
         3, tagA + 4, 2, 0, 0, ',', '.', 1.f, 0.f, 0.f, 0.f, 0.f,
         longArabicPrefix, static_cast<uint8_t>(std::strlen(longArabicPrefix)), nullptr, 0));
+    const char *exactBoundaryUtf8 = "أبجدهوزحطيكلم";  // 13 x 2-byte chars = 26 bytes (24 bytes ends cleanly at char 12)
+    assert(clampUtf8PrefixLen(exactBoundaryUtf8, 26u, 24u) == 24u);
     DirtyTextWrite writes[8]{};
     const int32_t nw = g.collectDirtyTextWrites(writes, 8);
     assert(nw == 3);
     assert(std::strcmp(writes[0].utf8, "١٢٬٣٤٥٫٦") == 0);
     assert(std::strcmp(writes[1].utf8, "8") == 0);
-    // Validate writes[2] is valid UTF-8 (no dangling lead byte before ASCII digits).
     const char *p2 = writes[2].utf8;
     const size_t len2 = std::strlen(p2);
     for (size_t i = 0; i < len2;) {
@@ -1099,12 +1091,11 @@ void testAdversarialRulesRegressions() {
       else { assert(false); }
     }
 
-    // 3-hop derived occlusion auto-pause (`v10 -> d11 -> d12 -> binding(tagA)`) + diamond DAG `wouldCreateCycle`.
+    // 3-hop derived occlusion auto-pause + diamond DAG (`d13 = d11 + d12`, shared ancestor 10).
     GraphState occ3;
     assert(occ3.createValue(10, 0.f));
     assert(occ3.defineDerived(11, kOpAffine, 10, 0, 2.f, 0.f));
     assert(occ3.defineDerived(12, kOpAffine, 11, 0, 1.f, 5.f));
-    // Diamond DAG: d13 = d11 + d12 (both share ancestor 10 -> NOT a cycle!).
     assert(occ3.defineDerived(13, kOpAdd, 11, 12));
     assert(occ3.bindProp(1, tagA, kPropOpacity, 13, 0, kExtrapClamp, nullptr, nullptr, nullptr));
     assert(occ3.startTiming(10, 1, 100.f, 1000.f, kEaseLinear));
@@ -1114,15 +1105,13 @@ void testAdversarialRulesRegressions() {
     assert(occ3.setTagVisibility(tagA, 0 /*Visible*/));
     assert(occ3.runnableWorkCount() == 1);
 
-    // Out-of-order derived IDs: stateful ScrollThreshold (id=2) reading higher-ID derived input (id=5)
-    // must NOT fire a bogus crossing when id=5 converges from 0 -> 100 in the same eval.
+    // Out-of-order derived IDs: ScrollThreshold (id=2) reading higher-ID derived input (id=5) sees converged input.
     GraphState ord;
     assert(ord.createValue(6, 100.f));
     assert(ord.defineDerived(5, kOpAffine, 6, 0, 1.f, 0.f));
     assert(ord.defineDerived(2, kOpScrollThreshold, 5, 0, 50.f, 5.f));
     ord.evaluateGraph();
     assert(ord.readValue(2) == 1.f);
-    // Drain initial crossing, then nudge value 6 from 100 -> 110 (still above 50): MUST emit 0 new crossings!
     ord.clearFinishes();
     assert(ord.setValue(6, 110.f));
     ord.evaluateGraph();
@@ -1155,17 +1144,20 @@ void testAdversarialRulesRegressions() {
     assert(kt.startKeyframeTrack(77, tagB, 0.f, 200.f, kFillForwards, kEaseLinear, kTrackOpacity, 2, ops, nullptr, nullptr, nullptr, nullptr));
     assert(kt.restoredTagCount == 1 && kt.restoredTags[0] == tagA);
 
-    // overshootClamping when starting at target (`fromValue == toValue`) with nonzero velocity clamps immediately.
+    // overshootClamping starting at target with positive velocity clamps on return crossing without going below target.
     GraphState sp;
     assert(sp.createValue(1, 10.f));
     assert(sp.startSpring(1, 1, 10.f, 300.f, 10.f, 1.f, 500.f, true));
     (void)sp.step(0.016f);
     assert(sp.readValue(1) >= 10.f);
-    for (int i = 0; i < 40; ++i) (void)sp.step(0.016f);
+    for (int i = 0; i < 40; ++i) {
+      (void)sp.step(0.016f);
+      assert(sp.readValue(1) >= 10.f);
+    }
     assert(std::fabs(sp.readValue(1) - 10.f) < 0.01f);
   }
 
-  std::printf("PASS  rules:adversarial-regressions (ListAnchor consumedDelta/jump/empty/100k, SwipeRow flick-guard, MotionGraph Arabic/UTF8/3-hop/diamond/threshold/batch/kb/retarget/overshoot)\n");
+  std::printf("PASS  rules:boundary-and-edge-invariants (ListAnchor consumedDelta/jump/empty/100k, SwipeRow flick-guard, MotionGraph Arabic/UTF8/3-hop/diamond/threshold/batch/kb/retarget/overshoot)\n");
 }
 
 }  // namespace
@@ -1180,6 +1172,6 @@ int main() {
   testMotionUnbindAndGestureArmInvariants();
   testTextFormatBindings();
   testOcclusionAndDemandPools();
-  testAdversarialRulesRegressions();
+  testRulesBoundaryAndEdgeInvariants();
   return 0;
 }

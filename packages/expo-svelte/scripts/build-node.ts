@@ -108,13 +108,7 @@ export function filesUnder(directory: string): string[] {
 }
 
 // Node 22.0-22.17 leaves `import.meta.main` undefined; fall back to `process.argv[1]` URL comparison.
-const isDirectEntry =
-  Boolean(import.meta.main) ||
-  (typeof process !== "undefined" &&
-    typeof process.argv[1] === "string" &&
-    import.meta.url === pathToFileURL(resolve(process.argv[1])).href);
-
-if (isDirectEntry) {
+if (import.meta.main || (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)) {
   const names = await writeNode();
   for (const name of names) console.log(`dist/node/${name}  ${readFileSync(join(outputDirectory, name)).length} bytes`);
   // The type declarations (`dist/types/`) are the other half of the build: `pnpm build` writes both, and `tests/package/types.test.ts` checks them. Loaded here so that

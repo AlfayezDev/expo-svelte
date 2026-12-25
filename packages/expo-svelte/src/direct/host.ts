@@ -80,6 +80,9 @@ import {
 export { resolveFontFamilyForText };
 export type { DirectHostHandle, DirectResizeListener, DirectSurfaceConfig };
 
+// Headroom below C++ StyleAtomPool's 1,048,576-int op cap so syncAtomPool never overflows.
+const MAX_AUTO_ATOM_OPS = 900_000;
+
 function toRefCallback(rawRef: unknown): ((h: DirectHostHandle | null) => void) | null {
   if (typeof rawRef === "function") return rawRef as (h: DirectHostHandle | null) => void;
   if (rawRef !== null && typeof rawRef === "object" && "current" in rawRef) {
@@ -288,7 +291,7 @@ export class DirectHost {
     else fn(handle);
   }
 
-  /** Single unified teardown path for a `NodeRecord` (shared by `stopSurface` and `teardownSubtree`). */
+  /** Unified teardown path for a `NodeRecord` across unmount, stopSurface, and flush-failure recovery. */
   private releaseSlotRecord(rec: NodeRecord, emitDelete: boolean): void {
     if (rec.activeRef) {
       const fn = rec.activeRef;
@@ -1441,8 +1444,7 @@ export class DirectHost {
       if (cachedId !== undefined) {
         atomId = cachedId;
       } else if (this.seenStyleRefs.has(staticObj)) {
-        // Stay comfortably below C++ StyleAtomPool's 1,048,576-int op limit so syncAtomPool never overflows.
-        if (this.atomPool.size < MAX_ATOMS_IN_POOL && this.atomPool.opCount < 900_000) {
+        if (this.atomPool.size < MAX_ATOMS_IN_POOL && this.atomPool.opCount < MAX_AUTO_ATOM_OPS) {
           const keyCount = Object.keys(staticObj).length;
           if (keyCount >= 2 && keyCount <= 32) {
             const baked = this.atomPool.bake(staticObj);
@@ -1619,18 +1621,13 @@ export class DirectHost {
     rec.lastDerivedInherited = nextInherited;
     const isRasterIcon = rec.kind === Kind.Image && node.getProp("nativeRasterIcon") === true;
     const isHtmlForeign = rec.kind === Kind.Foreign && ownProps.nativeHtml === true;
-    rec.usesDefaultInk =
-      !nextInherited.hasExplicitColor && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon || isHtmlForeign);
+    const inheritsInk = rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon || isHtmlForeign;
+    rec.usesDefaultInk = !nextInherited.hasExplicitColor && inheritsInk;
 
     // Emit style & view-kind props when dirty or newly created.
     const propsWereDirty = rec.propsDirty;
     const currentColorChanged = rec.committedOnCore && rec.usesCurrentColorStyle && rec.prevCurrentColor !== nextInherited.color;
-    if (
-      propsWereDirty ||
-      !rec.committedOnCore ||
-      currentColorChanged ||
-      (inheritedChanged && (rec.kind === Kind.Text || rec.kind === Kind.Input || isRasterIcon || isHtmlForeign))
-    ) {
+    if (propsWereDirty || !rec.committedOnCore || currentColorChanged || (inheritedChanged && inheritsInk)) {
       const skipSingleLineEcho =
         rec.kind === Kind.Input &&
         rec.committedOnCore &&

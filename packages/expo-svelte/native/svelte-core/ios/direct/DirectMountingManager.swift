@@ -358,7 +358,7 @@ public final class DirectMountingManager {
         i += 2
         let vis = DirectVisibility(rawValue: visRaw) ?? .visible
         if let v = view(forTag: tag) {
-          propagateSubtreeVisibility(rootView: v, visibility: vis, visRaw: visRaw)
+          propagateSubtreeVisibility(rootView: v, visibility: vis)
         } else {
           motionHost.setTagVisibility(tag: tag, visibility: visRaw)
         }
@@ -455,15 +455,15 @@ public final class DirectMountingManager {
     let now = opaqueModalCount > 0
     if now == prev { return }
     let vis: DirectVisibility = now ? .occluded : .visible
-    let visRaw = vis.rawValue
     for sub in rootView.subviews {
       if let node = sub as? DirectNodeView {
-        propagateSubtreeVisibility(rootView: node, visibility: vis, visRaw: visRaw)
+        propagateSubtreeVisibility(rootView: node, visibility: vis)
       }
     }
   }
 
-  private func propagateSubtreeVisibility(rootView: DirectNodeView, visibility: DirectVisibility, visRaw: Int32) {
+  private func propagateSubtreeVisibility(rootView: DirectNodeView, visibility: DirectVisibility) {
+    let visRaw = visibility.rawValue
     var stack: [UIView] = [rootView]
     while let cur = stack.popLast() {
       if let node = cur as? DirectNodeView {
@@ -639,7 +639,7 @@ public final class DirectMountingManager {
     for _ in 0..<5 {
       guard let node = cur else { break }
       if let iconView = node as? DirectTabIconView {
-        iconView.tab?.markSnippetIconDirty()
+        iconView.tab?.snippetIconDirty = true
         if let tabs = iconView.tab?.tabs { markDirtyTabs(tabs) }
         return
       }

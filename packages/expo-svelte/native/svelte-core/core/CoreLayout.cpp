@@ -198,24 +198,24 @@ void DirectEngineCore::markSubtreeDirectionDirty(uint16_t rootSlot, bool surface
 
 
 void DirectEngineCore::resetPreparedTextHandles(uint8_t surfIdxU8) noexcept {
-  if (surfIdxU8 >= kMaxSurfaces) return;
+  assert(surfIdxU8 < kMaxSurfaces);
   auto &sd = surfaceDirty_[surfIdxU8];
   for (uint16_t ps : sd.preparedTextSlots) {
-    if (ps < aux_.size() && arena_.surfaceIdxOf(ps) == surfIdxU8) {
+    if (arena_.surfaceIdxOf(ps) == surfIdxU8) {
       aux_[ps].lastPreparedHandle = -1;
     }
   }
   sd.preparedTextSlots.clear();
 }
 
-bool DirectEngineCore::hasDirtyModalOnSurface(const SurfaceSlot *surf, bool configDirty) const noexcept {
-  if (activeModalCount_ == 0u || !surf) return false;
+bool DirectEngineCore::hasDirtyModalOnSurface(const SurfaceSlot &surf) const noexcept {
+  if (activeModalCount_ == 0u) return false;
   uint32_t hops = 0;
-  for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+  for (uint32_t s = surf.headSlot; s != kNoSlot && hops <= arena_.capacity();
        s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
     const uint16_t slot = static_cast<uint16_t>(s);
     if (arena_.kindOf(slot) == kModal && modalRootYg_[slot] != nullptr) {
-      if (configDirty || aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
+      if (aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
         return true;
       }
     }
@@ -279,11 +279,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   const bool rootReady = surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr &&
                          aux_[surf->rootSlot].committedLayout.valid;
 
-  const bool dirtyModal = hasDirtyModalOnSurface(surf, configDirty);
+  const bool canUseFastLayout = !configDirty && !sd.structuralDirty && surfaceDeletes.empty() && rootReady;
+  const bool dirtyModal = canUseFastLayout && hasDirtyModalOnSurface(*surf);
 
   // O(dirty) paint-only and fixed-box text fast path: touches only mutated slots without running Yoga.
-  if (!configDirty && !sd.structuralDirty && !sd.layoutDirty && surfaceDeletes.empty() &&
-      rootReady && !dirtyModal) {
+  if (canUseFastLayout && !sd.layoutDirty && !dirtyModal) {
     const auto tYogaEnd = std::chrono::steady_clock::now();
     uint32_t visited = 0u;
     for (uint16_t slot : sd.dirtySlots) {
@@ -370,8 +370,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     // RelayoutBoundary fast path: when every layout-dirty slot sits inside a valid fixed-box
     // boundary with pixel-aligned origin and no structural/config/modal changes, run Yoga only on
     // those boundary subtrees instead of `rootYg` (avoids full-tree `roundLayoutResultsToPixelGrid`).
-    if (!configDirty && !sd.structuralDirty && !sd.fullLayoutDirty && surfaceDeletes.empty() &&
-        rootReady && !dirtyModal && !sd.layoutDirtySlots.empty()) {
+    if (canUseFastLayout && !sd.fullLayoutDirty && !dirtyModal && !sd.layoutDirtySlots.empty()) {
       const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
       bool allBounded = true;
       for (uint16_t ls : sd.layoutDirtySlots) {

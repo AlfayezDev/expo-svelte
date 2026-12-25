@@ -3805,8 +3805,8 @@ void testTsanConcurrencySuite() {
   std::printf("PASS  direct:tsan-concurrency (updateScrollOffset + updateListItemOffsets + publish/readMotionTelemetry race-free)\n");
 }
 
-void testAdversarialCoreRegressions() {
-  // 1. Cross-commit leaked `lastPreparedHandle` must never attach a stale prepared handle from commit N to commit N+1.
+void testLayoutBoundaryModalAndEventInvariants() {
+  // Cross-commit leaked `lastPreparedHandle` must never attach a stale prepared handle from commit N to commit N+1.
   {
     struct SequencePreparedMeasurer final : public HostMeasurer {
       DeterministicHostMeasurer base{};
@@ -3853,7 +3853,7 @@ void testAdversarialCoreRegressions() {
     const int32_t maxHandleAfterCommit1 = measurer.nextHandle - 1;
 
     // Commit 2: width change re-measures `flexTxt` inside Yoga without setting `stateDirty`,
-    // leaving a Commit-2 prepared handle that `resetPreparedTextHandles` MUST clear before Commit 3.
+    // leaving a Commit-2 prepared handle that `resetPreparedTextHandles` clears before Commit 4.
     const int32_t resizeCmd[] = {kCmdSetProp, flexTxt.handle.tag, kStyleWidth, kUnitPoint, fbits(180.f)};
     assert(core.execCommands(resizeCmd, 5, nullptr, 0) == CoreStatus::Ok);
     OutBatch b2;
@@ -3928,7 +3928,7 @@ void testAdversarialCoreRegressions() {
     buildTree(core, sibTag, b2Tag, leafTag);
     buildTree(refCore, refSib, refB2, refLeaf);
 
-    // Step 1: mutate leaf inside inner boundary B2 so B2 runs boundary layout and caches its origin.
+    // Mutate leaf inside inner boundary B2 so B2 runs boundary layout and caches its origin.
     const int32_t leafGrow[] = {kCmdSetProp, leafTag, kStyleHeight, kUnitPoint, fbits(36.f)};
     const int32_t refLeafGrow[] = {kCmdSetProp, refLeaf, kStyleHeight, kUnitPoint, fbits(36.f)};
     assert(core.execCommands(leafGrow, 5, nullptr, 0) == CoreStatus::Ok);
@@ -3937,7 +3937,7 @@ void testAdversarialCoreRegressions() {
     assert(core.commit(71, 2, b) == CoreStatus::Ok);
     assert(refCore.commit(71, 2, b) == CoreStatus::Ok);
 
-    // Step 2: grow sibling above B2 inside outer boundary B1 -> B2 must shift down by +60dp, matching full layout!
+    // Grow sibling above B2 inside outer boundary B1 so B2 shifts down by +60dp, matching full layout.
     const int32_t sibGrow[] = {kCmdSetProp, sibTag, kStyleHeight, kUnitPoint, fbits(100.f)};
     const int32_t refSibGrow[] = {kCmdSetProp, refSib, kStyleHeight, kUnitPoint, fbits(100.f)};
     assert(core.execCommands(sibGrow, 5, nullptr, 0) == CoreStatus::Ok);
@@ -3951,7 +3951,7 @@ void testAdversarialCoreRegressions() {
     assert(std::fabs(rB2.y - 100.f) < 0.01f);
     assert(std::fabs(rB2.y - rRefB2.y) < 0.01f);
 
-    // Step 3: mutate leaf inside B2 again -> B2 must stay at y=100dp (never snap back to stale y=40dp!).
+    // Mutate leaf inside B2 again; B2 must stay at y=100dp rather than snapping back to stale y=40dp.
     const int32_t leafGrow2[] = {kCmdSetProp, leafTag, kStyleHeight, kUnitPoint, fbits(48.f)};
     assert(core.execCommands(leafGrow2, 5, nullptr, 0) == CoreStatus::Ok);
     assert(core.commit(71, 4, b) == CoreStatus::Ok);
@@ -3962,7 +3962,7 @@ void testAdversarialCoreRegressions() {
     assert(refCore.destroySurface(71) == CoreStatus::Ok);
   }
 
-  // 3. RelayoutBoundary rejects % padding & alignItems:baseline, and Allocated dirty node never wedges inDirtyList.
+  // RelayoutBoundary rejects % padding, and an Allocated dirty node never wedges inDirtyList.
   {
     DirectEngineCore core;
     assert(core.createSurface(72, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -4015,7 +4015,7 @@ void testAdversarialCoreRegressions() {
     assert(core.destroySurface(72) == CoreStatus::Ok);
   }
 
-  // 4. kModal under display:none ancestor is NOT culled; normal descendants under display:none return {0,0,0,0} layout/gBCR.
+  // kModal under display:none ancestor is not culled; normal descendants return {0,0,0,0} layout/gBCR.
   {
     DirectEngineCore core;
     assert(core.createSurface(73, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -4038,18 +4038,20 @@ void testAdversarialCoreRegressions() {
     assert(core.execCommands(cmds, static_cast<uint32_t>(sizeof(cmds) / sizeof(int32_t)), nullptr, 0) == CoreStatus::Ok);
     OutBatch b1;
     assert(core.commit(73, 1, b1) == CoreStatus::Ok);
-    // Now hide parent `hidden` with display:none -> hiddenChild becomes {0,0,0,0} while modal remains mounted!
+    // Hide parent `hidden` with display:none: hiddenChild collapses to {0,0,0,0} while modalBody keeps its layout.
     const int32_t hideCmd[] = {kCmdSetProp, hidden.handle.tag, kStyleDisplay, 1};
     assert(core.execCommands(hideCmd, 4, nullptr, 0) == CoreStatus::Ok);
     OutBatch b2;
     assert(core.commit(73, 2, b2) == CoreStatus::Ok);
-    LayoutRect rHidden{}, rBcr{};
+    LayoutRect rHidden{}, rBcr{}, rModalBody{};
     assert(core.getLayoutFrame(hiddenChild.handle.tag, rHidden));
     assert(rHidden.width == 0.f && rHidden.height == 0.f);
     assert(core.getBoundingClientRect(hiddenChild.handle.tag, false, rBcr));
     assert(rBcr.width == 0.f && rBcr.height == 0.f);
+    assert(core.getLayoutFrame(modalBody.handle.tag, rModalBody));
+    assert(std::fabs(rModalBody.width - 240.f) < 0.01f && std::fabs(rModalBody.height - 180.f) < 0.01f);
 
-    // Fresh modal created under an already display:none parent must emit kOpCreate (not culled!).
+    // Fresh modal created under an already display:none parent emits kOpCreate.
     auto modal2 = core.createNode(73, kModal);
     const int32_t hiddenKids2[3] = {hiddenChild.handle.tag, modal.handle.tag, modal2.handle.tag};
     assert(core.setChildren(hidden.handle.tag, hiddenKids2, 3) == CoreStatus::Ok);
@@ -4061,7 +4063,7 @@ void testAdversarialCoreRegressions() {
     }
     assert(sawModal2Create);
 
-    // setSurfaceRoot(73, 0) emits kOpRemove for old root; destroySurface with OutBatch populates immediateReclaimedSlots_.
+    // setSurfaceRoot(73, 0) emits kOpRemove for old root; destroySurface frees all Yoga nodes.
     assert(core.setSurfaceRoot(73, 0) == CoreStatus::Ok);
     OutBatch b4;
     assert(core.commit(73, 4, b4) == CoreStatus::Ok);
@@ -4076,7 +4078,7 @@ void testAdversarialCoreRegressions() {
     assert(core.yogaAllocatedCount() == 0u);
   }
 
-  // 5. Multi-commit in one `execCommands` fails closed without overwriting first surface's OutBatch.
+  // Multi-commit in one `execCommands` fails closed without overwriting first surface's OutBatch.
   {
     DirectEngineCore core;
     assert(core.createSurface(74, 300.f, 400.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -4094,8 +4096,8 @@ void testAdversarialCoreRegressions() {
     assert(core.destroySurface(75) == CoreStatus::Ok);
   }
 
-  // 6. TextMeasureCache includes `fontVariant` (tabular-nums) even when `includeColors == false`;
-  //    DirectEventRing multi-touch TouchMove does not coalesce across another tag's TouchStart/TouchEnd.
+  // TextMeasureCache includes `fontVariant` even when `includeColors == false`;
+  // DirectEventRing multi-touch TouchMove does not coalesce across another tag's TouchStart/TouchEnd.
   {
     TextMeasureCache<int32_t> cache;
     ParagraphSpec p{};
@@ -4131,7 +4133,7 @@ void testAdversarialCoreRegressions() {
     assert(evs[2].kind == DirectEventKind::TouchMove && evs[2].f[0] == 20.f);
   }
 
-  std::printf("PASS  direct:adversarial-core-regressions (prepared-handle, nested-boundary, pct-pad/inDirtyList, modal-cull, multi-commit, fontVariant-cache, multitouch-barrier)\n");
+  std::printf("PASS  direct:layout-boundary-modal-and-event-invariants (prepared-handle, nested-boundary, pct-pad/inDirtyList, modal-cull, multi-commit, fontVariant-cache, multitouch-barrier)\n");
 }
 
 }  // namespace
@@ -4168,7 +4170,7 @@ int main(int argc, char **argv) {
   testScalePerfBenchmarks();
   testDirectPluginAndCanvas();
   testBoundaryReclaimIsolationAndIosPointSwarm();
-  testAdversarialCoreRegressions();
+  testLayoutBoundaryModalAndEventInvariants();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

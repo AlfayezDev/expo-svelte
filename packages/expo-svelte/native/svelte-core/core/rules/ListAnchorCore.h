@@ -262,11 +262,8 @@ class AnchorState {
       }
       if (hasFooter) { placed_[placedCount++] = {footer.slotIndex, y, y + footerH}; y += footerH; }
       const float contentTotal = y + effectivePadEnd;
-      const int32_t clampedJump = totalCount > 0
-          ? std::max<int32_t>(0, std::min<int32_t>(pendingJumpIndex, totalCount - 1))
-          : 0;
       const int32_t target = pendingJumpIndex >= 0
-          ? clampedJump
+          ? (totalCount > 0 ? std::min<int32_t>(pendingJumpIndex, totalCount - 1) : 0)
           : (alignToEnd && totalCount > 0 ? totalCount - 1 : 0);
       const WindowRange req = computeRequestedWindow(target, target, totalCount, overscan, velocityUnitsPerSec);
       return LayoutResult{
@@ -431,7 +428,7 @@ class AnchorState {
     const int32_t lastVisIdx = rows_[refLastPos].itemIndex;
     WindowRange req{};
     if (pendingJumpIndex >= 0) {
-      const int32_t clampedJump = std::max<int32_t>(0, std::min<int32_t>(pendingJumpIndex, totalCount - 1));
+      const int32_t clampedJump = std::min<int32_t>(pendingJumpIndex, totalCount - 1);
       req = computeRequestedWindow(clampedJump, clampedJump, totalCount, overscan, 0.f);
     } else if (pinnedToEnd && alignToEnd && !coversBottom) {
       req = computeRequestedWindow(std::max<int32_t>(0, totalCount - 1 - overscan), totalCount - 1, totalCount, overscan, 0.f);

@@ -280,18 +280,19 @@ public final class DirectImageView: UIImageView, DirectNodeView {
       deferredLayoutLoad = true
       return
     }
-    startImageLoad(uri: uri, gen: loadGeneration)
+    startImageLoad(uri: uri)
   }
 
   public func directDidUpdateLayout() {
-    if deferredLayoutLoad, let uri = currentUri, !uri.isEmpty,
+    if deferredLayoutLoad, let uri = currentUri,
        max(directState.width, directState.height) > 0 {
       deferredLayoutLoad = false
-      startImageLoad(uri: uri, gen: loadGeneration)
+      startImageLoad(uri: uri)
     }
   }
 
-  private func startImageLoad(uri: String, gen: UInt64) {
+  private func startImageLoad(uri: String) {
+    let gen = loadGeneration
     let tag = directState.tag
     SvelteDirectBridge.dispatchImageEvent(forTag: tag, kind: 0, width: 0, height: 0, stringPayload: nil)
 

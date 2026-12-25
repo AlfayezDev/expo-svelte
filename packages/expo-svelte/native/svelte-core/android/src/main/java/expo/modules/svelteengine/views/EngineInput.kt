@@ -513,7 +513,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     if (eventCount < nativeEventCount) return
     val current = text?.toString() ?: ""
     if (current == newText) return
-    // Preserve active Arabic/CJK IME composing text unless explicitly clearing to empty.
     if (newText.isNotEmpty() && BaseInputConnection.getComposingSpanStart(editableText) >= 0) return
     val start = selectionStart
     settingText = true

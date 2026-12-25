@@ -12,6 +12,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import expo.modules.svelteengine.A11y
 import expo.modules.svelteengine.BoxStyle
+import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.TextHitRules
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.TextSpec
@@ -30,8 +31,6 @@ class EngineText(context: Context) : View(context), EngineNode {
       } else if (active != null) {
         // Preserve live UI-thread formatted text across Dark Mode / fontScale commits while picking up updated style attributes.
         motionSpec = buildMotionSpec(value, active)
-      } else {
-        motionSpec = null
       }
     }
   private var motionTextOverride: String? = null
@@ -74,7 +73,7 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   private fun buildMotionSpec(base: TextSpec, text: String): TextSpec? {
     val baseFrags = base.fragments
-    if (baseFrags == null || baseFrags.isEmpty()) return null
+    if (baseFrags.isNullOrEmpty()) return null
     val first = baseFrags[0]
     return TextSpec().also { m ->
       m.align = base.align
@@ -87,17 +86,17 @@ class EngineText(context: Context) : View(context), EngineNode {
       m.minFontSize = base.minFontSize
       m.vAlign = base.vAlign
       m.rtl = base.rtl
-      m.fragments = ArrayList<expo.modules.svelteengine.Fragment>(1).apply {
-        add(first.restyled(first.size, first.color).also { it.text = text })
-      }
+      m.fragments = arrayListOf(first.restyled(first.size, first.color).also { it.text = text })
     }
   }
 
-  /** Rebuilds the active motion-formatted [TextSpec] after `MASK_TEXT_COLOR` updates base fragment colors. */
-  internal fun refreshMotionTextStyle() {
-    val active = motionTextOverride ?: return
+  /** Invalidates cached prepared layout and refreshes active motion-formatted text after base fragment restyling. */
+  internal fun invalidateStyleAndRebuild() {
     val base = spec ?: return
-    motionSpec = buildMotionSpec(base, active)
+    base.prepared = null
+    val active = motionTextOverride
+    if (active != null) motionSpec = buildMotionSpec(base, active)
+    rebuild()
   }
 
   /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
@@ -112,7 +111,7 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   /** Clears any UI-thread `TextFormatBinding` override and restores the committed [spec]. */
   fun clearDirectFormattedText() {
-    if (motionSpec == null && motionTextOverride == null) return
+    if (motionTextOverride == null) return
     motionTextOverride = null
     motionSpec = null
     rebuild()
@@ -121,8 +120,6 @@ class EngineText(context: Context) : View(context), EngineNode {
   /** Drops the content so the view can serve another tag ([ViewPool]). */
   fun clearForReuse() {
     spec = null
-    motionTextOverride = null
-    motionSpec = null
     layout = null
     linked = null
     verticalOffset = 0f

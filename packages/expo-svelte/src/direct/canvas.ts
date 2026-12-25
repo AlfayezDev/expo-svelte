@@ -169,10 +169,8 @@ export class CanvasCommandBuilder {
    * crosshair + active dot scrubbing driven directly by `MotionGraphCore` (`canvasScrubX`).
    */
   scrubSeries(points: readonly (readonly [number, number])[], options: CanvasScrubSeriesOptions = {}): this {
-    if (points.length === 0) return this;
-    const availFloats = CANVAS_MAX_FLOATS - this.floats.length - 2;
-    const maxPoints = availFloats >= 2 ? availFloats >> 1 : 0;
-    if (maxPoints <= 0 || this.ops.length + 4 > CANVAS_MAX_OPS) return this;
+    if (points.length === 0 || !this.canFit(4, 4)) return this;
+    const maxPoints = (CANVAS_MAX_FLOATS - this.floats.length - 2) >> 1;
     const count = Math.min(points.length, maxPoints);
     const lineArgb = resolveArgb(options.lineColor ?? "#94a3b888", 0x8894a3b8);
     const dotArgb = resolveArgb(options.dotColor ?? "#10b981", 0xff10b981);
@@ -181,16 +179,15 @@ export class CanvasCommandBuilder {
     this.ops.push(CANVAS_OP_SCRUB_SERIES, count, lineArgb, dotArgb);
     this.floats.push(dotR, sw);
     if (count === points.length) {
-      for (let i = 0; i < count; i++) {
-        const pt = points[i]!;
-        this.floats.push(finiteOrZero(pt[0]), finiteOrZero(pt[1]));
+      for (const [x, y] of points) {
+        this.floats.push(finiteOrZero(x), finiteOrZero(y));
       }
     } else {
       const denom = Math.max(1, count - 1);
       const last = points.length - 1;
       for (let i = 0; i < count; i++) {
-        const pt = points[Math.round((i * last) / denom)]!;
-        this.floats.push(finiteOrZero(pt[0]), finiteOrZero(pt[1]));
+        const [x, y] = points[Math.round((i * last) / denom)];
+        this.floats.push(finiteOrZero(x), finiteOrZero(y));
       }
     }
     return this;

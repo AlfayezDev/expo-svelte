@@ -43,6 +43,19 @@
     principalSeries.push([x, CHART_H - 14 - Math.min(1, principal / maxVal) * (CHART_H - 28)]);
   }
 
+  function traceSeries(b: ReturnType<typeof createCanvasCommands>, series: readonly (readonly [number, number])[]) {
+    b.beginPath();
+    let first = true;
+    for (const [x, y] of series) {
+      if (first) {
+        b.moveTo(x, y);
+        first = false;
+      } else {
+        b.lineTo(x, y);
+      }
+    }
+  }
+
   const chartCommands = $derived.by(() => {
     const gridColor = theme.dark ? "#ffffff14" : "#191b1e14";
     const hairlineColor = theme.muted;
@@ -51,16 +64,13 @@
       const y = (CHART_H / 4) * g;
       b.beginPath().moveTo(CHART_PAD_X, y).lineTo(CHART_W - CHART_PAD_X, y).stroke(gridColor, 1, false);
     }
-    b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
-    for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
+    traceSeries(b, totalSeries);
     b.lineTo(CHART_W - CHART_PAD_X, CHART_H).lineTo(CHART_PAD_X, CHART_H).closePath()
       .fillLinearGradient("#22a06b38", "#22a06b00", 0, 12, 0, CHART_H);
-    b.beginPath().moveTo(totalSeries[0]![0], totalSeries[0]![1]);
-    for (let i = 1; i < totalSeries.length; i++) b.lineTo(totalSeries[i]![0], totalSeries[i]![1]);
+    traceSeries(b, totalSeries);
     b.stroke(POSITIVE, 2.25, true);
 
-    b.beginPath().moveTo(principalSeries[0]![0], principalSeries[0]![1]);
-    for (let i = 1; i < principalSeries.length; i++) b.lineTo(principalSeries[i]![0], principalSeries[i]![1]);
+    traceSeries(b, principalSeries);
     b.stroke(hairlineColor, 1.5, true);
 
     b.scrubSeries(totalSeries, { lineColor: hairlineColor, dotColor: POSITIVE, dotRadius: 5, strokeWidth: 1 });
@@ -91,10 +101,20 @@
   const asMotionTarget = (handle: unknown): MotionTargetLike | null => handle as MotionTargetLike | null;
 
   const cleanups: Array<() => void> = [];
+  const pendingTimers: Array<ReturnType<typeof setTimeout>> = [];
   let lazyPress: ReturnType<typeof createLazyMotionPress> | null = null;
 
   function refreshTelemetry() {
     telemetry = inspectEngineTelemetry();
+  }
+
+  function scheduleTelemetry(delayMs: number) {
+    const id = setTimeout(() => {
+      const idx = pendingTimers.indexOf(id);
+      if (idx >= 0) pendingTimers.splice(idx, 1);
+      refreshTelemetry();
+    }, delayMs);
+    pendingTimers.push(id);
   }
 
   function runFixedBoxPaintBurst() {
@@ -102,7 +122,7 @@
     for (let i = 0; i < 60; i++) {
       paintTick = i + 1;
     }
-    setTimeout(refreshTelemetry, 50);
+    scheduleTelemetry(50);
   }
 
   onMount(() => {
@@ -192,16 +212,14 @@
       orbPulse.dispose();
     });
     flushMotion();
-    const t1 = setTimeout(refreshTelemetry, 120);
-    // Catch slow software-rendered cold boots where Batch #2 (`onTagReady` binds) drains on a later UI frame.
-    const t2 = setTimeout(refreshTelemetry, 450);
-    cleanups.push(() => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    });
+    scheduleTelemetry(120);
+    // Software-rendered cold boots can drain onTagReady binds on a later frame.
+    scheduleTelemetry(450);
   });
 
   onDestroy(() => {
+    for (const id of pendingTimers) clearTimeout(id);
+    pendingTimers.length = 0;
     for (const fn of cleanups) fn();
     cleanups.length = 0;
   });
@@ -232,9 +250,7 @@
           </View>
         </View>
 
-        <View style={{ height: 1, backgroundColor: theme.border }} />
-
-        <View style={{ padding: 12, alignItems: "center" }}>
+        <View style={{ paddingHorizontal: 12, paddingVertical: 6, alignItems: "center" }}>
           <native-canvas
             nativeProps={{
               testID: "scale-perf.chart",
@@ -244,8 +260,6 @@
             }}
           ></native-canvas>
         </View>
-
-        <View style={{ height: 1, backgroundColor: theme.border }} />
 
         <View style={{ padding: 14, gap: 8 }}>
           <Text style={{ color: theme.muted, fontSize: 12 }}>Monthly contribution</Text>
@@ -264,16 +278,15 @@
       </View>
 
       <View style={{ gap: 8 }}>
-        <Button label="Refresh Telemetry" onPress={refreshTelemetry} />
         <View style={{ flexDirection: "row", gap: 8 }}>
           <View style={{ flex: 1 }}>
-            <Button label={`Paint Burst (${paintTick})`} variant="secondary" onPress={runFixedBoxPaintBurst} />
+            <Button label="Refresh telemetry" onPress={refreshTelemetry} />
           </View>
           <View style={{ flex: 1 }}>
-            <Button label={modalOpen ? "Close Modal" : "Occlusion Modal"} variant="secondary" onPress={() => { modalOpen = !modalOpen; setTimeout(refreshTelemetry, 120); }} />
+            <Button label="Occlusion modal" variant="secondary" onPress={() => { modalOpen = true; scheduleTelemetry(120); }} />
           </View>
         </View>
-        <Button label={accordionOpen ? "Collapse 500 Nodes" : "Expand 500 Culled Nodes"} variant="secondary" onPress={() => { accordionOpen = !accordionOpen; setTimeout(refreshTelemetry, 80); }} />
+        <Button label={accordionOpen ? "Collapse 500 nodes" : "Expand 500 culled nodes"} variant="secondary" onPress={() => { accordionOpen = !accordionOpen; scheduleTelemetry(80); }} />
       </View>
 
       <Pressable
@@ -319,13 +332,10 @@
         {/each}
       </View>
 
-      <Modal visible={modalOpen} transparent={false} animationType="fade" onRequestClose={() => { modalOpen = false; }}>
+      <Modal visible={modalOpen} transparent={false} animationType="fade" onRequestClose={() => { modalOpen = false; scheduleTelemetry(120); }}>
         <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: "center", alignItems: "center", padding: 24, gap: 16 }}>
           <Text style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Occlusion modal</Text>
-          <Text style={{ color: theme.muted, fontSize: 14, textAlign: "center" }}>
-            Covering the screen marks the indicator occluded and pauses its native animation.
-          </Text>
-          <Button label="Dismiss Modal" onPress={() => { modalOpen = false; setTimeout(refreshTelemetry, 120); }} />
+          <Button label="Dismiss" onPress={() => { modalOpen = false; scheduleTelemetry(120); }} />
         </View>
       </Modal>
     </ScrollView>

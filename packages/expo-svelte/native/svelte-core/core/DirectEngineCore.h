@@ -935,7 +935,7 @@ class DirectEngineCore {
   void markSlotLayoutDirty(uint16_t slot);
   void recordPreparedTextSlot(uint16_t slot);
   void resetPreparedTextHandles(uint8_t surfIdxU8) noexcept;
-  bool hasDirtyModalOnSurface(const SurfaceSlot *surf, bool configDirty) const noexcept;
+  bool hasDirtyModalOnSurface(const SurfaceSlot &surf) const noexcept;
   bool isSlotOrAncestorDisplayNone(uint16_t slot) const noexcept;
   bool isFixedBoxText(uint16_t slot) const noexcept;
   bool isDisplayNone(uint16_t slot) const noexcept;

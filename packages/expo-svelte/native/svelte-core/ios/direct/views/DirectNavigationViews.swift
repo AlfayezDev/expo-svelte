@@ -839,7 +839,7 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
 
   private var tabs: [DirectTabView] = []
   private var selectedIndexValue: Int = 0
-  private var labelsHidden = false
+  fileprivate var labelsHidden = false
   private var tintColorVal: UIColor?
   private var inactiveTintVal: UIColor?
   private var bgColorVal: UIColor?
@@ -858,8 +858,6 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
   required init?(coder: NSCoder) {
     fatalError("DirectTabsView does not support NSCoder")
   }
-
-  public var isLabelsHidden: Bool { labelsHidden }
 
   public func applyTabsProps(from props: DirectPropSet) {
     let n = props.nav
@@ -949,13 +947,6 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     reportBarMetrics()
   }
 
-  public func relayoutTabBarIfNeeded() {
-    let vcs = tabs.map { $0.placeholderController }
-    if tabController.viewControllers == vcs && !vcs.isEmpty {
-      tabController.tabBar.setNeedsLayout()
-    }
-  }
-
   public func reportBarMetrics() {
     let h = tabController.tabBar.frame.height
     let inset = safeAreaInsets.bottom
@@ -985,12 +976,10 @@ public final class DirectTabView: UIView, DirectNodeView {
   private var iconUri: String?
   private var selectedIconUri: String?
   private var iconIsView = false
-  private var loadedIconUri: String?
-  private var loadedSelectedIconUri: String?
   private var uriIconImage: UIImage?
   private var uriSelectedIconImage: UIImage?
   private var snippetIconImage: UIImage?
-  private var snippetIconDirty = true
+  var snippetIconDirty = true
   private var snippetImageCache: [Int: UIImage] = [:]
   private weak var iconView: DirectTabIconView?
   private var badgeKind: Int32 = 0
@@ -1008,10 +997,6 @@ public final class DirectTabView: UIView, DirectNodeView {
   }
 
   public var directChildContainer: UIView { pane }
-
-  public func markSnippetIconDirty() {
-    snippetIconDirty = true
-  }
 
   public func registerIconView(_ view: DirectTabIconView) {
     iconView = view
@@ -1045,63 +1030,58 @@ public final class DirectTabView: UIView, DirectNodeView {
     if n.tabSeen {
       tabKey = n.tabKey
       tabTitle = n.tabTitle
-      iconUri = n.iconUri
-      selectedIconUri = n.selectedIconUri
       iconIsView = n.iconIsView
       badgeKind = n.badgeKind
       badgeText = n.badgeText
       tabDisabled = n.tabDisabled
-      loadUriIconsIfNeeded()
+      if iconIsView {
+        iconUri = nil
+        selectedIconUri = nil
+        uriIconImage = nil
+        uriSelectedIconImage = nil
+      } else {
+        let maxPx = Int((Self.iconPointSize * UIScreen.main.scale).rounded(.up))
+        syncUriIcon(n.iconUri, maxPx: maxPx, uriPath: \.iconUri, imagePath: \.uriIconImage)
+        syncUriIcon(n.selectedIconUri, maxPx: maxPx, uriPath: \.selectedIconUri, imagePath: \.uriSelectedIconImage)
+      }
     }
   }
 
-  private static func renderTemplateImage(from source: UIImage, pointSize: CGFloat = 24) -> UIImage {
+  private static let iconPointSize: CGFloat = 24
+
+  private static func renderTemplate(size: CGSize, _ draw: (UIGraphicsImageRendererContext) -> Void) -> UIImage {
     let fmt = UIGraphicsImageRendererFormat()
     fmt.opaque = false
     fmt.scale = UIScreen.main.scale
-    let target = CGSize(width: pointSize, height: pointSize)
-    let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
-    let img = renderer.image { _ in
-      let sw = max(1, source.size.width)
-      let sh = max(1, source.size.height)
-      let scale = min(pointSize / sw, pointSize / sh)
-      let dw = sw * scale
-      let dh = sh * scale
-      source.draw(in: CGRect(x: (pointSize - dw) * 0.5, y: (pointSize - dh) * 0.5, width: dw, height: dh))
-    }
-    return img.withRenderingMode(.alwaysTemplate)
+    return UIGraphicsImageRenderer(size: size, format: fmt).image(actions: draw).withRenderingMode(.alwaysTemplate)
   }
 
-  private func loadUriIconsIfNeeded() {
-    if iconIsView {
-      loadedIconUri = nil
-      loadedSelectedIconUri = nil
-      uriIconImage = nil
-      uriSelectedIconImage = nil
-      return
+  private static func renderTemplateImage(from source: UIImage) -> UIImage {
+    let pt = iconPointSize
+    return renderTemplate(size: CGSize(width: pt, height: pt)) { _ in
+      let sw = max(1, source.size.width)
+      let sh = max(1, source.size.height)
+      let scale = min(pt / sw, pt / sh)
+      let dw = sw * scale
+      let dh = sh * scale
+      source.draw(in: CGRect(x: (pt - dw) * 0.5, y: (pt - dh) * 0.5, width: dw, height: dh))
     }
-    let maxPx = Int((24.0 * UIScreen.main.scale).rounded(.up))
-    if iconUri != loadedIconUri {
-      loadedIconUri = iconUri
-      uriIconImage = nil
-      if let uri = iconUri, !uri.isEmpty {
-        DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
-          guard let self, !self.iconIsView, self.iconUri == uri else { return }
-          self.uriIconImage = img.map { Self.renderTemplateImage(from: $0) }
-          self.applyItem(labelsHidden: self.tabs?.isLabelsHidden ?? false)
-        }
-      }
-    }
-    if selectedIconUri != loadedSelectedIconUri {
-      loadedSelectedIconUri = selectedIconUri
-      uriSelectedIconImage = nil
-      if let uri = selectedIconUri, !uri.isEmpty {
-        DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
-          guard let self, !self.iconIsView, self.selectedIconUri == uri else { return }
-          self.uriSelectedIconImage = img.map { Self.renderTemplateImage(from: $0) }
-          self.applyItem(labelsHidden: self.tabs?.isLabelsHidden ?? false)
-        }
-      }
+  }
+
+  private func syncUriIcon(
+    _ nextUri: String?,
+    maxPx: Int,
+    uriPath: ReferenceWritableKeyPath<DirectTabView, String?>,
+    imagePath: ReferenceWritableKeyPath<DirectTabView, UIImage?>
+  ) {
+    if self[keyPath: uriPath] == nextUri { return }
+    self[keyPath: uriPath] = nextUri
+    self[keyPath: imagePath] = nil
+    guard let uri = nextUri, !uri.isEmpty else { return }
+    DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
+      guard let self, !self.iconIsView, self[keyPath: uriPath] == uri else { return }
+      self[keyPath: imagePath] = img.map { Self.renderTemplateImage(from: $0) }
+      self.applyItem(labelsHidden: self.tabs?.labelsHidden ?? false)
     }
   }
 
@@ -1123,9 +1103,9 @@ public final class DirectTabView: UIView, DirectNodeView {
     return h.finalize()
   }
 
-  public func refreshSnippetIcon() {
+  private func refreshSnippetIcon() {
     guard iconIsView, let iv = iconView, !iv.subviews.isEmpty else { return }
-    if !snippetIconDirty && snippetIconImage != nil { return }
+    if !snippetIconDirty { return }
     var contentW = iv.bounds.width
     var contentH = iv.bounds.height
     for sub in iv.subviews {
@@ -1139,15 +1119,11 @@ public final class DirectTabView: UIView, DirectNodeView {
       snippetIconImage = cached
       return
     }
-    let canvasSize = CGSize(width: max(24, contentW), height: max(24, contentH))
-    let fmt = UIGraphicsImageRendererFormat()
-    fmt.opaque = false
-    fmt.scale = UIScreen.main.scale
-    let renderer = UIGraphicsImageRenderer(size: canvasSize, format: fmt)
-    let img = renderer.image { ctx in
+    let canvasSize = CGSize(width: max(Self.iconPointSize, contentW), height: max(Self.iconPointSize, contentH))
+    let img = Self.renderTemplate(size: canvasSize) { ctx in
       ctx.cgContext.translateBy(x: (canvasSize.width - contentW) * 0.5, y: (canvasSize.height - contentH) * 0.5)
       iv.layer.render(in: ctx.cgContext)
-    }.withRenderingMode(.alwaysTemplate)
+    }
     snippetIconImage = img
     if let key = cacheKey {
       if snippetImageCache.count >= 4 { snippetImageCache.removeAll(keepingCapacity: true) }
@@ -1192,8 +1168,8 @@ public final class DirectTabView: UIView, DirectNodeView {
     }
     if item.badgeValue != nextBadge { item.badgeValue = nextBadge }
     if item.accessibilityLabel != nextA11y { item.accessibilityLabel = nextA11y }
-    if !hadImage && item.image != nil {
-      tabs?.relayoutTabBarIfNeeded()
+    if !hadImage && item.image != nil, let tabs, !(tabs.tabController.viewControllers?.isEmpty ?? true) {
+      tabs.tabController.tabBar.setNeedsLayout()
     }
   }
 }
@@ -1205,17 +1181,10 @@ public final class DirectTabIconView: UIView, DirectNodeView {
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .tabIcon)
     super.init(frame: .zero)
-    isUserInteractionEnabled = false
-    isAccessibilityElement = false
-    accessibilityElementsHidden = true
   }
 
   required init?(coder: NSCoder) {
     fatalError("DirectTabIconView does not support NSCoder")
-  }
-
-  public func directDidUpdateLayout() {
-    tab?.markSnippetIconDirty()
   }
 }
 

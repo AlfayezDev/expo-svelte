@@ -6,7 +6,8 @@
 //   1. At most ONE wake notification is in flight toward JS at any time (`wakeArmed_`), across ALL
 //      event kinds combined (touch, scroll, input, switch, image, modal, a11y, nav, surfaceConfig).
 //   2. Strict FIFO causal ordering across all events. Coalescable events (`isCoalescableEventKind`)
-//      overwrite in place only when no lifecycle barrier for the same `tag` sits after them.
+//      overwrite in place only when no lifecycle barrier sits after them (scroll/gesture barriers
+//      match `tag`; touch barriers block `TouchMove` across all tags for multi-touch ordering).
 //   3. Zero heap allocations on the UI thread for numeric/touch/scroll/focus/click/modal/switch/config
 //      events; string payloads live in a pre-reserved bounded pool cleared on drain.
 //   4. Bounded capacity (`kMaxQueuedDirectEvents = 256`, power of 2): overflow evicts the oldest
@@ -28,6 +29,8 @@ static_assert(kMaxQueuedDirectEvents > 0u && (kMaxQueuedDirectEvents & (kMaxQueu
 constexpr uint32_t kDirectEventRingMask = kMaxQueuedDirectEvents - 1u;
 constexpr uint32_t kMaxDirectTouchPoints = 16u;
 constexpr uint32_t kMaxDirectEventStrings = 256u;
+static_assert(kMaxDirectEventStrings >= kMaxQueuedDirectEvents,
+              "kMaxDirectEventStrings must cover at least one string per queued event");
 
 enum class DirectEventKind : uint8_t {
   Scroll = 0,
@@ -111,8 +114,6 @@ enum class EventPushOutcome : uint8_t {
   Coalesced = 2,
   // Invalid tag rejected fail-closed.
   InvalidTag = 3,
-  // Event dropped because bounded string pool remained full even after compaction.
-  Dropped = 4,
 };
 
 inline bool isCoalescableEventKind(DirectEventKind k) noexcept {
@@ -186,7 +187,6 @@ class DirectEventRing {
               ev.strIndex = cur.strIndex;
             } else {
               ev.strIndex = appendString(*strPayload);
-              if (ev.strIndex < 0) return EventPushOutcome::Dropped;
             }
           }
           cur = ev;
@@ -203,7 +203,6 @@ class DirectEventRing {
         // Respect causal ordering barriers (mutant #2 bypasses barriers so VOPR catches illegal reorder).
         if (dstMutant_ != 2u) {
           if (ev.kind == DirectEventKind::Scroll && isScrollLifecycleBarrier(cur.kind)) break;
-          if (ev.kind == DirectEventKind::TouchMove && isTouchLifecycleBarrier(cur.kind)) break;
           if (ev.kind == DirectEventKind::GestureUpdate && isGestureLifecycleBarrier(cur.kind)) break;
         }
       }
@@ -216,10 +215,6 @@ class DirectEventRing {
 
     if (strPayload != nullptr) {
       ev.strIndex = appendString(*strPayload);
-      if (ev.strIndex < 0) {
-        assertInvariants();
-        return EventPushOutcome::Dropped;
-      }
     }
 
     const uint32_t tail = (head_ + count_) & kDirectEventRingMask;
@@ -327,11 +322,7 @@ class DirectEventRing {
     if (strings_.size() >= kMaxDirectEventStrings) {
       compactStrings();
     }
-    if (strings_.size() >= kMaxDirectEventStrings) {
-      // Fail closed without clobbering an earlier queued event's string payload.
-      ++droppedCount_;
-      return -1;
-    }
+    assert(strings_.size() < kMaxDirectEventStrings);
     strings_.push_back(s);
     return static_cast<int32_t>(strings_.size() - 1u);
   }

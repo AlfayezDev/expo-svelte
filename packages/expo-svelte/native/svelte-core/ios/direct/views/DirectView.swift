@@ -536,6 +536,7 @@ public final class DirectView: UIView, DirectNodeView {
     let bgColor: UIColor = bgAlpha > 0 ? uiColorFromArgb(lastBgArgb) : .clear
     let rawMaxR = max(max(lastRadii.0, lastRadii.1), max(lastRadii.2, lastRadii.3))
     let maxR = DirectStyleApplier.clampedCornerRadius(rawMaxR, in: b.size)
+    let cornerCurve: CALayerCornerCurve = maxR >= min(b.width, b.height) * 0.5 - 0.5 ? .circular : .continuous
 
     // Sync inner clip container geometry when dual shadow+clip is active.
     if let inner = clipContainer {
@@ -547,9 +548,8 @@ public final class DirectView: UIView, DirectNodeView {
       clipsToBounds = false
       layer.masksToBounds = false
       if lastUniformRadius {
-        let isCapsuleOrCircle = maxR >= min(b.width, b.height) * 0.5 - 0.5
         inner.layer.cornerRadius = maxR
-        inner.layer.cornerCurve = isCapsuleOrCircle ? .circular : .continuous
+        inner.layer.cornerCurve = cornerCurve
         inner.layer.mask = nil
         clipMaskLayer = nil
       } else {
@@ -562,9 +562,8 @@ public final class DirectView: UIView, DirectNodeView {
     } else {
       backgroundColor = bgColor
       if lastUniformRadius {
-        let isCapsuleOrCircle = maxR >= min(b.width, b.height) * 0.5 - 0.5
         layer.cornerRadius = maxR
-        layer.cornerCurve = isCapsuleOrCircle ? .circular : .continuous
+        layer.cornerCurve = cornerCurve
         layer.mask = nil
         clipMaskLayer = nil
         clipsToBounds = lastWantsClip

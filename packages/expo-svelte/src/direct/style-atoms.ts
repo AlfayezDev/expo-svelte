@@ -331,7 +331,7 @@ function splitTopLevel(s: string, bySpaces: boolean): string[] {
 const splitTopLevelCommas = (s: string) => splitTopLevel(s, false);
 const splitTopLevelSpaces = (s: string) => splitTopLevel(s, true);
 
-function isCurrentColorKeyword(v: unknown): boolean {
+export function isCurrentColorKeyword(v: unknown): boolean {
   return typeof v === "string" && v.length === 12 && v.toLowerCase() === "currentcolor";
 }
 
@@ -991,29 +991,24 @@ export function encodeStyleDiff(
   // skip unsetting and force-re-emit the surviving sibling so it isn't clobbered.
   let forceEmitOpacity = false;
   let forceEmitElevation = false;
+  const hasDefined = (obj: StyleObject, key: string): boolean => Object.hasOwn(obj, key) && isDefinedStyleVal(obj[key]);
+  const unsetOrPreserveSibling = (key: string, includeAtom: boolean): void => {
+    const survives = (k: string): boolean => hasDefined(nextStyle, k) || (includeAtom && (atomKeys?.has(k) ?? false));
+    if ((key === "visibility" && survives("opacity")) || (key === "opacity" && survives("visibility"))) {
+      forceEmitOpacity = true;
+      return;
+    }
+    if ((key === "zIndex" && survives("elevation")) || (key === "elevation" && survives("zIndex"))) {
+      forceEmitElevation = true;
+      return;
+    }
+    emitStyleUnset(w, tag, key);
+  };
   if (prevStyle) {
     for (const key in prevStyle) {
-      if (!Object.hasOwn(prevStyle, key)) continue;
-      if (!isDefinedStyleVal(prevStyle[key])) continue;
-      const hasNext = Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key]);
-      if (!hasNext && !atomKeys?.has(key)) {
-        if (key === "visibility" && ((Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) || atomKeys?.has("opacity"))) {
-          forceEmitOpacity = true;
-          continue;
-        }
-        if (key === "opacity" && ((Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) || atomKeys?.has("visibility"))) {
-          forceEmitOpacity = true;
-          continue;
-        }
-        if (key === "zIndex" && ((Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) || atomKeys?.has("elevation"))) {
-          forceEmitElevation = true;
-          continue;
-        }
-        if (key === "elevation" && ((Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) || atomKeys?.has("zIndex"))) {
-          forceEmitElevation = true;
-          continue;
-        }
-        emitStyleUnset(w, tag, key);
+      if (!hasDefined(prevStyle, key)) continue;
+      if (!hasDefined(nextStyle, key) && !atomKeys?.has(key)) {
+        unsetOrPreserveSibling(key, true);
       }
     }
   }
@@ -1021,24 +1016,9 @@ export function encodeStyleDiff(
   // unset it immediately after `applyAtom` so the atom's default does not stick on native.
   if (atomKeys) {
     for (const key of atomKeys) {
-      if (Object.hasOwn(nextStyle, key) && isDefinedStyleVal(nextStyle[key])) continue;
-      if (key === "visibility" && Object.hasOwn(nextStyle, "opacity") && isDefinedStyleVal(nextStyle.opacity)) {
-        forceEmitOpacity = true;
-        continue;
+      if (!hasDefined(nextStyle, key)) {
+        unsetOrPreserveSibling(key, false);
       }
-      if (key === "opacity" && Object.hasOwn(nextStyle, "visibility") && isDefinedStyleVal(nextStyle.visibility)) {
-        forceEmitOpacity = true;
-        continue;
-      }
-      if (key === "zIndex" && Object.hasOwn(nextStyle, "elevation") && isDefinedStyleVal(nextStyle.elevation)) {
-        forceEmitElevation = true;
-        continue;
-      }
-      if (key === "elevation" && Object.hasOwn(nextStyle, "zIndex") && isDefinedStyleVal(nextStyle.zIndex)) {
-        forceEmitElevation = true;
-        continue;
-      }
-      emitStyleUnset(w, tag, key);
     }
   }
 

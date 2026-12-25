@@ -87,24 +87,6 @@ class SlabPool {
   uint32_t liveCount() const noexcept { return liveCount_; }
 
   void resetAll() noexcept {
-    freeList_.clear();
-    freeList_.reserve(items_.size());
-    for (size_t i = items_.size(); i > 0; --i) {
-      const uint16_t idx = static_cast<uint16_t>(i - 1);
-      if (alive_[idx] != 0u) {
-        if constexpr (HasResetForReuse<T>) {
-          items_[idx].resetForReuse();
-        } else {
-          items_[idx] = T{};
-        }
-        alive_[idx] = 0u;
-      }
-      freeList_.push_back(idx);
-    }
-    liveCount_ = 0u;
-  }
-
-  void shrinkOnReset() noexcept {
     items_.clear();
     items_.shrink_to_fit();
     freeList_.clear();

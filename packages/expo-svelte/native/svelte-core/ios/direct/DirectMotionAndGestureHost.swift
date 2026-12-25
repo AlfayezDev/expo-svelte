@@ -306,15 +306,11 @@ public final class DirectMotionHost: NSObject {
     }
     DirectStyleApplier.applyEffectiveTransform(to: view)
     DirectStyleApplier.applyBoxVisuals(to: view)
-    if hadTextColor {
-      if let tv = view as? DirectTextView {
-        tv.setMotionTextColor(nil)
-      } else if let iv = view as? DirectInputView {
-        iv.setMotionTextColor(nil)
-      }
-    }
     if let tv = view as? DirectTextView {
       tv.setMotionFormattedText(nil)
+      if hadTextColor { tv.setMotionTextColor(nil) }
+    } else if hadTextColor, let iv = view as? DirectInputView {
+      iv.setMotionTextColor(nil)
     }
     if let cv = view as? DirectCanvasView {
       cv.resetMotionOverrides()

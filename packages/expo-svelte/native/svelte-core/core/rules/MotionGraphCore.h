@@ -559,22 +559,15 @@ struct DirtyTextWrite {
 };
 
 inline uint8_t clampUtf8PrefixLen(const char *s, uint8_t rawLen, uint8_t maxBytes) noexcept {
-  uint8_t len = rawLen > maxBytes ? maxBytes : rawLen;
-  if (!s || len == 0u) return 0u;
-  // Back off any trailing incomplete multibyte UTF-8 sequence when truncated.
-  if (rawLen > maxBytes) {
-    while (len > 0u && (static_cast<uint8_t>(s[len - 1u]) & 0xC0u) == 0x80u) {
-      --len;
-    }
-    if (len > 0u) {
-      const uint8_t lead = static_cast<uint8_t>(s[len - 1u]);
-      uint8_t expected = 1u;
-      if ((lead & 0xE0u) == 0xC0u) expected = 2u;
-      else if ((lead & 0xF0u) == 0xE0u) expected = 3u;
-      else if ((lead & 0xF8u) == 0xF0u) expected = 4u;
-      if (expected > 1u) --len;
-    }
+  if (!s || rawLen == 0u || maxBytes == 0u) return 0u;
+  if (rawLen <= maxBytes) return rawLen;
+  // A non-continuation byte at `maxBytes` means `s[0..maxBytes-1]` already ends on a codepoint boundary.
+  if ((static_cast<uint8_t>(s[maxBytes]) & 0xC0u) != 0x80u) return maxBytes;
+  uint8_t len = maxBytes;
+  while (len > 0u && (static_cast<uint8_t>(s[len - 1u]) & 0xC0u) == 0x80u) {
+    --len;
   }
+  if (len > 0u) --len;
   return len;
 }
 
@@ -720,8 +713,8 @@ class GraphState {
   // and zero allocations during steady-state `step()` / `evaluateGraph()` / `collectDirtyTags()`.
   std::vector<Node> nodes;
   std::vector<uint8_t> scrollBound;
-  mutable std::vector<uint16_t> pausedBoundScratch;
-  mutable std::vector<uint16_t> pausedHitScratch;
+  mutable std::vector<uint8_t> hasConsumerScratch;
+  mutable std::vector<uint8_t> hasUnpausedConsumerScratch;
   std::vector<PropBinding> bindings;
   TextFormatBinding textBindings[kMaxTextBindings]{};
   std::vector<FinishEvent> finishes;
@@ -809,8 +802,8 @@ class GraphState {
     if (nextCap > kMaxNodes) nextCap = kMaxNodes;
     nodes.resize(static_cast<size_t>(nextCap));
     scrollBound.resize(static_cast<size_t>(nextCap), 0u);
-    pausedBoundScratch.resize(static_cast<size_t>(nextCap), 0u);
-    pausedHitScratch.resize(static_cast<size_t>(nextCap), 0u);
+    hasConsumerScratch.resize(static_cast<size_t>(nextCap), 0u);
+    hasUnpausedConsumerScratch.resize(static_cast<size_t>(nextCap), 0u);
     if (static_cast<int32_t>(finishes.size()) < nextCap) finishes.resize(static_cast<size_t>(nextCap));
     if (id > highWaterNodeId) highWaterNodeId = id;
     assert(id < static_cast<int32_t>(nodes.size()));
@@ -837,42 +830,39 @@ class GraphState {
     return false;
   }
 
-  // Precomputes reachability of any consumer (`pausedBoundScratch`) and any unpaused consumer
-  // (`pausedHitScratch`) across arbitrary multi-hop and diamond derived DAGs.
   void buildPausedNodeSummary() const noexcept {
     if (pausedTagCount == 0 || dstMutant == 33 || highWaterNodeId <= 0) return;
-    const int32_t n = std::min<int32_t>(highWaterNodeId, static_cast<int32_t>(pausedBoundScratch.size()) - 1);
+    const int32_t n = std::min<int32_t>(highWaterNodeId, static_cast<int32_t>(hasConsumerScratch.size()) - 1);
     for (int32_t i = 1; i <= n; ++i) {
-      pausedBoundScratch[i] = 0u;
-      pausedHitScratch[i] = 0u;
+      hasConsumerScratch[i] = 0u;
+      hasUnpausedConsumerScratch[i] = 0u;
     }
     for (int32_t i = 0; i < bindingCount; ++i) {
       const PropBinding &b = bindings[i];
       if (!b.active || b.valueId < 1 || b.valueId > n) continue;
-      pausedBoundScratch[b.valueId] = 1u;
-      if (!isTagPaused(b.targetTag)) pausedHitScratch[b.valueId] = 1u;
+      hasConsumerScratch[b.valueId] = 1u;
+      if (!isTagPaused(b.targetTag)) hasUnpausedConsumerScratch[b.valueId] = 1u;
     }
     for (int32_t i = 0; i < textBindingCount; ++i) {
       const TextFormatBinding &tb = textBindings[i];
       if (!tb.active || tb.valueId < 1 || tb.valueId > n) continue;
-      pausedBoundScratch[tb.valueId] = 1u;
-      if (!isTagPaused(tb.targetTag)) pausedHitScratch[tb.valueId] = 1u;
+      hasConsumerScratch[tb.valueId] = 1u;
+      if (!isTagPaused(tb.targetTag)) hasUnpausedConsumerScratch[tb.valueId] = 1u;
     }
     for (int32_t pass = 0; pass < kMaxEvalPasses; ++pass) {
       bool changed = false;
       for (int32_t d = 1; d <= n; ++d) {
-        if (nodes[d].kind != kKindDerived || pausedBoundScratch[d] == 0u) continue;
-        const uint16_t anyC = pausedBoundScratch[d];
-        const uint16_t unpausedC = pausedHitScratch[d];
+        if (nodes[d].kind != kKindDerived || hasConsumerScratch[d] == 0u) continue;
+        const uint8_t unpausedC = hasUnpausedConsumerScratch[d];
         const int32_t parents[2] = {nodes[d].parentA, nodes[d].parentB};
         for (int32_t p : parents) {
           if (p < 1 || p > n) continue;
-          if (anyC != 0u && pausedBoundScratch[p] == 0u) {
-            pausedBoundScratch[p] = 1u;
+          if (hasConsumerScratch[p] == 0u) {
+            hasConsumerScratch[p] = 1u;
             changed = true;
           }
-          if (unpausedC != 0u && pausedHitScratch[p] == 0u) {
-            pausedHitScratch[p] = 1u;
+          if (unpausedC != 0u && hasUnpausedConsumerScratch[p] == 0u) {
+            hasUnpausedConsumerScratch[p] = 1u;
             changed = true;
           }
         }
@@ -885,7 +875,7 @@ class GraphState {
     if (pausedTagCount == 0 || dstMutant == 33 || !hasNodeSlot(id)) return false;
     const Node &n = nodes[id];
     if (n.ownerTag > 0 && isTagPaused(n.ownerTag)) return true;
-    return pausedBoundScratch[id] != 0u && pausedHitScratch[id] == 0u;
+    return hasConsumerScratch[id] != 0u && hasUnpausedConsumerScratch[id] == 0u;
   }
 
   int32_t runnableWorkCount() const noexcept {
@@ -1379,11 +1369,11 @@ class GraphState {
     tb.maxVal = std::isfinite(maxVal) ? maxVal : 0.f;
     tb.step = std::isfinite(step) ? step : 0.f;
     tb.prefixLen = clampUtf8PrefixLen(prefix, prefixLen, kMaxTextAffixBytes);
-    if (tb.prefixLen > 0u && prefix != nullptr) {
+    if (tb.prefixLen > 0u) {
       std::memcpy(tb.prefix, prefix, tb.prefixLen);
     }
     tb.suffixLen = clampUtf8PrefixLen(suffix, suffixLen, kMaxTextAffixBytes);
-    if (tb.suffixLen > 0u && suffix != nullptr) {
+    if (tb.suffixLen > 0u) {
       std::memcpy(tb.suffix, suffix, tb.suffixLen);
     }
     nodes[valueId].dirty = true;
@@ -2235,7 +2225,7 @@ class GraphState {
           if (n.kind != kKindDerived || n.op == kOpScrollHide || n.op == kOpScrollThreshold) continue;
           const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
           const float b = hasNodeSlot(n.parentB) ? nodes[n.parentB].value : 0.f;
-          float nextVal = a;
+          float nextVal = 0.f;
           switch (n.op) {
             case kOpInterp: nextVal = interpolateFloat(a, n.inputs, n.outputs, n.stopCount, n.extrap); break;
             case kOpAdd: nextVal = a + b; break;
@@ -2270,7 +2260,7 @@ class GraphState {
       Node &n = nodes[id];
       if (n.kind != kKindDerived || (n.op != kOpScrollHide && n.op != kOpScrollThreshold)) continue;
       const float a = hasNodeSlot(n.parentA) ? nodes[n.parentA].value : 0.f;
-      float nextVal = a;
+      float nextVal = 0.f;
       if (n.op == kOpScrollHide) {
         const float h = (n.p0 > 0.f && std::isfinite(n.p0)) ? n.p0 : 0.f;
         const float thresh = (n.p1 > 0.f && std::isfinite(n.p1)) ? n.p1 : 0.f;
@@ -2653,8 +2643,14 @@ class GraphState {
       if (!hasNodeSlot(cur)) continue;
       const Node &cn = nodes[cur];
       if (cn.kind != kKindDerived) continue;
-      if (cn.parentA != 0 && sp < 64) stack[sp++] = cn.parentA;
-      if (cn.parentB != 0 && sp < 64) stack[sp++] = cn.parentB;
+      if (cn.parentA != 0) {
+        if (sp >= 64) return true;
+        stack[sp++] = cn.parentA;
+      }
+      if (cn.parentB != 0) {
+        if (sp >= 64) return true;
+        stack[sp++] = cn.parentB;
+      }
     }
     return false;
   }
