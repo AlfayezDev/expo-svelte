@@ -146,6 +146,7 @@
     "build": "node scripts/build-node.ts"
   },
   "dependencies": {
+    "@alfayez-dev/vite-native": "github:AlfayezDev/vite-native#d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52",
     "@babel/parser": "7.29.8",
     "@jridgewell/remapping": "^2.3.5",
     "@jridgewell/trace-mapping": "0.3.31",
@@ -157,7 +158,6 @@
     "react-native-nitro-modules": "0.37.2",
     "react-native-quick-base64": "3.0.3",
     "react-native-quick-crypto": "1.1.11",
-    "vite-native": "github:AlfayezDev/vite-native#5704ff9066c90981344a356334d4dacbbe1b4c72",
     "whatwg-fetch": "^3.6.20"
   },
   "peerDependencies": {

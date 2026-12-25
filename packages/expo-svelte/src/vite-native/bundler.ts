@@ -1,9 +1,9 @@
 /** The builds and the development server of `vite-native`, set up for a Svelte app. */
 import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
-import type { NativePlatform } from "vite-native/adapter";
-import type * as Bundler from "vite-native/bundler";
-import type * as Server from "vite-native/server";
+import type { NativePlatform } from "@alfayez-dev/vite-native/adapter";
+import type * as Bundler from "@alfayez-dev/vite-native/bundler";
+import type * as Server from "@alfayez-dev/vite-native/server";
 import { svelteAdapter } from "./adapter.ts";
 import { loadUserConfig, mergeUserViteConfig, resolveSvelteOptions, type SvelteNativeOptions } from "./options.ts";
 
@@ -40,7 +40,7 @@ async function setUp(input: SvelteNativeOptions, command: "serve" | "build") {
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<Bundler.NativeBuildResult> {
   const shared = await setUp(input, input.dev ? "serve" : "build");
   const { platform, dev, bundleOutput, sourcemapOutput, assetsDest, assetCatalogDest, bytecode, minify, keepJs, report } = input;
-  const { buildNativeBundle: build } = await import("vite-native/bundler");
+  const { buildNativeBundle: build } = await import("@alfayez-dev/vite-native/bundler");
   return build({
     ...shared,
     outDir: input.outDir ?? join(shared.root, ".expo-svelte/dist", platform),
@@ -51,6 +51,6 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Bund
 export async function startNativeDevServer(input: NativeDevServerOptions = {}): Promise<Server.NativeDevServerHandle> {
   const shared = await setUp(input, "serve");
   const { port, host, platforms, onDeviceLog, devMiddleware } = input;
-  const { startNativeDevServer: start } = await import("vite-native/server");
+  const { startNativeDevServer: start } = await import("@alfayez-dev/vite-native/server");
   return start({ ...shared, port, host: host ?? true, platforms, onDeviceLog, devMiddleware });
 }

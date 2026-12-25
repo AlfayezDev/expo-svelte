@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
-import type { NativeFrameworkAdapter, NativePlatform } from "vite-native/adapter";
+import type { NativeFrameworkAdapter, NativePlatform } from "@alfayez-dev/vite-native/adapter";
 import { kitResolution } from "../kit/modules.ts";
 import {
   isInPackage,

@@ -490,6 +490,9 @@ importers:
 
   packages/expo-svelte:
     dependencies:
+      '@alfayez-dev/vite-native':
+        specifier: github:AlfayezDev/vite-native#d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52
+        version: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       '@babel/parser':
         specifier: 7.29.8
         version: 7.29.8
@@ -529,9 +532,6 @@ importers:
       react-native-quick-crypto:
         specifier: 1.1.11
         version: 1.1.11(expo@59.0.1)(react-native-nitro-modules@0.37.2(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1))(react-native-quick-base64@3.0.3(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
-      vite-native:
-        specifier: github:AlfayezDev/vite-native#5704ff9066c90981344a356334d4dacbbe1b4c72
-        version: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       whatwg-fetch:
         specifier: ^3.6.20
         version: 3.6.20
@@ -621,6 +621,28 @@ packages:
       typescript: '>=5.8.0'
     peerDependenciesMeta:
       typescript:
+        optional: true
+
+  '@alfayez-dev/vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52':
+    resolution: {gitHosted: true, integrity: sha512-dBdqwwTzIUMXCvccx5FCrKpukrnJUM2wohUAaT9YvdmTWnkgGwz6pt0OFrYvKkfOZoE6zD1TR5c6BgIq8ytpug==, tarball: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52}
+    version: 0.1.0
+    engines: {node: '>=22.0.0'}
+    hasBin: true
+    peerDependencies:
+      '@babel/core': 7.29.7
+      expo: '>=56.0.0'
+      react: '>=19.0.0'
+      react-native: '>=0.84.0'
+      react-refresh: '>=0.14.0'
+      vite: ^8.0.0
+    peerDependenciesMeta:
+      '@babel/core':
+        optional: true
+      expo:
+        optional: true
+      react:
+        optional: true
+      react-refresh:
         optional: true
 
   '@babel/code-frame@7.29.20':
@@ -5110,28 +5132,6 @@ packages:
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
 
-  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72:
-    resolution: {gitHosted: true, integrity: sha512-ypgXGU1E3MeYQ+qtmIZ+CqE3PBrVjGAFjPR35PYSHRzdk8r8VS+CAauauWmufa3DKBTqDujPFRsxmvtAfCV8ug==, tarball: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72}
-    version: 0.1.0
-    engines: {node: '>=22.0.0'}
-    hasBin: true
-    peerDependencies:
-      '@babel/core': 7.29.7
-      expo: '>=56.0.0'
-      react: '>=19.0.0'
-      react-native: '>=0.84.0'
-      react-refresh: '>=0.14.0'
-      vite: ^8.0.0
-    peerDependenciesMeta:
-      '@babel/core':
-        optional: true
-      expo:
-        optional: true
-      react:
-        optional: true
-      react-refresh:
-        optional: true
-
   vite@8.4.2:
     resolution: {integrity: sha512-d4dCHvfwICKgIMhjM/z7jeDck0b8i/Wx+gXXKNPeJ/kWiwssd8b0euHVSV1AXPJfnT/WcTIaxsueWBemexUpzw==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -5308,6 +5308,32 @@ snapshots:
   2g@1.0.1(typescript@6.0.3):
     optionalDependencies:
       typescript: 6.0.3
+
+  '@alfayez-dev/vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))':
+    dependencies:
+      '@babel/code-frame': 7.29.20
+      '@babel/parser': 7.29.8
+      '@babel/plugin-transform-async-generator-functions': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
+      '@babel/plugin-transform-block-scoping': 7.29.13(@babel/core@7.29.7(supports-color@8.1.1))
+      '@babel/plugin-transform-class-static-block': 7.29.14(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
+      '@babel/plugin-transform-flow-strip-types': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))
+      '@babel/plugin-transform-typescript': 7.29.9(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
+      '@babel/types': 7.29.18
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/trace-mapping': 0.3.31
+      esbuild: 0.28.2
+      react-native: 0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)
+      vite: 8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)
+      ws: 8.23.2
+    optionalDependencies:
+      '@babel/core': 7.29.7(supports-color@8.1.1)
+      expo: 59.0.1(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@59.0.0)(react-native-worklets@0.14.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)(typescript@6.0.3)
+      react: 19.3.1
+      react-refresh: 0.14.2
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
 
   '@babel/code-frame@7.29.20':
     dependencies:
@@ -10356,32 +10382,6 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
-
-  vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/5704ff9066c90981344a356334d4dacbbe1b4c72(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)):
-    dependencies:
-      '@babel/code-frame': 7.29.20
-      '@babel/parser': 7.29.8
-      '@babel/plugin-transform-async-generator-functions': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
-      '@babel/plugin-transform-block-scoping': 7.29.13(@babel/core@7.29.7(supports-color@8.1.1))
-      '@babel/plugin-transform-class-static-block': 7.29.14(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
-      '@babel/plugin-transform-flow-strip-types': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))
-      '@babel/plugin-transform-typescript': 7.29.9(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
-      '@babel/types': 7.29.18
-      '@jridgewell/remapping': 2.3.5
-      '@jridgewell/trace-mapping': 0.3.31
-      esbuild: 0.28.2
-      react-native: 0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1)
-      vite: 8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2)
-      ws: 8.23.2
-    optionalDependencies:
-      '@babel/core': 7.29.7(supports-color@8.1.1)
-      expo: 59.0.1(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@59.0.0)(react-native-worklets@0.14.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)(typescript@6.0.3)
-      react: 19.3.1
-      react-refresh: 0.14.2
-    transitivePeerDependencies:
-      - bufferutil
-      - supports-color
-      - utf-8-validate
 
   vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2):
     dependencies:

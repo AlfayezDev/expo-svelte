@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
-import type { HmrServerMessage } from "vite-native/protocol";
+import type { HmrServerMessage } from "@alfayez-dev/vite-native/protocol";
 import { startNativeDevServer } from "../../src/vite-native/bundler.ts";
 import { VIRTUAL_CLASSES, VIRTUAL_ROUTES } from "../../src/vite-native/resolve.ts";
 import { nativeApp } from "../support/native-app.ts";

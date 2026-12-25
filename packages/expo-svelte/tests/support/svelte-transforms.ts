@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Plugin } from "vite";
-import type { ResolvedNativeOptions } from "vite-native/adapter";
+import type { ResolvedNativeOptions } from "@alfayez-dev/vite-native/adapter";
 import { resolveSvelteOptions, type SvelteNativeOptions } from "../../src/vite-native/options.ts";
 import { createSvelteTransformPlugins } from "../../src/vite-native/transform.ts";
 

@@ -4,7 +4,7 @@
  * `remountSurfaces()` and keeps the navigation state (`hmrState()`). It also shows compile errors in `ErrorScreen.svelte` and
  * sends `console.*` to the terminal.
  */
-import type { DevRuntimeApplyFn, HmrPatchModule, HmrServerMessage, LogLevel } from "vite-native/protocol";
+import type { DevRuntimeApplyFn, HmrPatchModule, HmrServerMessage, LogLevel } from "@alfayez-dev/vite-native/protocol";
 import { TurboModuleRegistry } from "./react-native-lite.ts";
 
 // Lazy: `init.ts` registers `HMRClient` before `polyfills.ts` runs `expo/src/winter`.

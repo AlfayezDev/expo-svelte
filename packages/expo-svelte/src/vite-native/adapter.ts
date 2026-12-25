@@ -1,7 +1,7 @@
 /** Compiles Svelte apps with `vite-native`, the bundler and development server. */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { NativeFrameworkAdapter } from "vite-native/adapter";
+import type { NativeFrameworkAdapter } from "@alfayez-dev/vite-native/adapter";
 import { buildClasses } from "../css/build.ts";
 import { sourceFile } from "../package-root.ts";
 import type { ResolvedSvelteOptions } from "./options.ts";

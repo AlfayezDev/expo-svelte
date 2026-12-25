@@ -8,7 +8,7 @@ import { join } from "node:path";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import type { Plugin } from "vite";
-import type { ResolvedNativeOptions } from "vite-native/adapter";
+import type { ResolvedNativeOptions } from "@alfayez-dev/vite-native/adapter";
 import { formatSvelteError, type Locate } from "../svelte-error.ts";
 import { componentOptions, lowersHtml, matchesPackage, moduleOptions } from "../compile-options.ts";
 import { lowerWithMap } from "../lower.ts";
