@@ -28,7 +28,6 @@ async function loadRuntime() {
       "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
       "react-native": "export const AppRegistry = { registerRunnable() {} };",
     },
-    viewConfigs: "pass-through",
     converters: false,
     cacheKey: "css-mutations-runtime-v2",
   });

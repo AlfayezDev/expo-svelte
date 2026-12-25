@@ -31,11 +31,6 @@ export type BundleOptions = {
   platform?: Platform;
   /** The stand-ins for `react-native*`, `expo-modules-core` and any other import path that is a key (source text of an ES module). Default: `baseStubs(platform)`. */
   stubs?: Record<string, string>;
-  /**
-   * What stands in for `src/fabric/view-configs.ts`: the real tables (default), `view-configs-stub.ts`, which passes every prop through, or `payload-tap.ts`, which also asks React
-   * Native's own registry for every payload the host builds (for the importer `fabric/host.ts` only) and records both.
-   */
-  viewConfigs?: "real" | "pass-through" | "payload-tap";
   /** Let React Native's own style converters and platform file resolve (`rn-reference.ts`). Default true. */
   converters?: boolean;
   /** Lower the primitives of `expo-svelte` to host tags as the Metro transformer does; `html` also lowers the HTML elements, in the files `lowersHtml` names. */
@@ -105,7 +100,7 @@ function keyOf(options: BundleOptions): string | undefined {
   return JSON.stringify({ ...serialisable, compiled: typeof options.compiled === "function" ? "function" : options.compiled, environment });
 }
 
-export type HostPluginOptions = Pick<BundleOptions, "platform" | "stubs" | "viewConfigs" | "lower" | "compiled" | "patches"> & {
+export type HostPluginOptions = Pick<BundleOptions, "platform" | "stubs" | "lower" | "compiled" | "patches"> & {
   /** Lets any module import any name from a stub, as a CommonJS module does: for the tests that read the import graph and do not run the code. */
   openStubs?: boolean;
   /** Where what the lowering warned about is collected. */

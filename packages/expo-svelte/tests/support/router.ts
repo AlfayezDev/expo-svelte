@@ -44,11 +44,11 @@ export const routerStubs: Record<string, string> = {
     };`,
 };
 
-export type RouterBundleOptions = Omit<BundleOptions, "entry" | "stubs" | "viewConfigs" | "converters"> & { stubs?: Record<string, string> };
+export type RouterBundleOptions = Omit<BundleOptions, "entry" | "stubs" | "converters"> & { stubs?: Record<string, string> };
 
 /** Bundles `entry` for a router test (the host passes every prop through, no React Native style converters) and evaluates it afresh. */
 export function loadRouter<T = Record<string, unknown>>(entry: string, options: RouterBundleOptions = {}): Promise<T> {
-  return load<T>({ ...options, entry, stubs: { ...routerStubs, ...options.stubs }, viewConfigs: "pass-through", converters: false });
+  return load<T>({ ...options, entry, stubs: { ...routerStubs, ...options.stubs }, converters: false });
 }
 
 /** What `loadRouterApp` exports: the host's entry points and the fixture, as the router tests drive them. */

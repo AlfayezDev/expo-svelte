@@ -78,7 +78,7 @@ function byTestId(rootTag: number, testID: string): FakeNode {
   return found;
 }
 
-describe("#158 reactive CSS custom properties & lazy Reanimated worklet tokens", () => {
+describe("#158 reactive CSS custom properties & lazy token resolution", () => {
   test("build-time conversion resolves oklch/color-mix/lengths/numbers, skips --tw-*, and keeps dark/lang deltas minimal", () => {
     const { table } = convertCss(`
       :root {

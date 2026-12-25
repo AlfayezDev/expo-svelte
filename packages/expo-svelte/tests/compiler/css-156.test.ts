@@ -11,7 +11,6 @@ import { convertCss } from "../../src/css/convert.ts";
 import { appearanceStub, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
 
@@ -76,7 +75,6 @@ async function loadHarness(table: ReturnType<typeof convertCss>["table"]): Promi
   return load<Harness>({
     plugins: [virtualPlugin],
     stubs: {
-      ...reanimatedStubs,
       "react-native/Libraries/Utilities/Appearance": appearanceStub,
       "react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo": `
         let enabled = false;

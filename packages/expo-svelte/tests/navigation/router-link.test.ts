@@ -37,7 +37,6 @@ const load = (fixture: string) => loadBundle<Module>({
     export { currentUrl } from ${JSON.stringify(src("remote/link.ts"))};
     export { startSurface, stopSurface, tick, Fixture, probe };`,
   stubs,
-  viewConfigs: "pass-through",
   converters: false,
 });
 

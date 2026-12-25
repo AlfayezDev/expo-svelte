@@ -69,7 +69,6 @@ function getFabricBundleCode(): Promise<string> {
       "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = (name) => name === 'SvelteEngine' ? (globalThis.__svelteDirectTestEngine ?? null) : null;",
       "react-native": "export const AppRegistry = { registerRunnable() {} };",
     },
-    viewConfigs: "pass-through",
     converters: false,
     cacheKey: "dst-direct-host-v1",
   }).then((b) => b.code);

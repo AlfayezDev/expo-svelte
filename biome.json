@@ -7,7 +7,7 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": ["**", "!**/*.svg", "!apps/qa", "!apps/docs/**/*.svelte", "!apps/example/**/*.svelte", "!packages/expo-svelte/**/*.svelte", "!packages/expo-svelte/dist", "!packages/expo-svelte/vendor", "!examples/**/*.svelte"]
+		"includes": ["**", "!**/*.svg", "!apps/qa", "!apps/docs/**/*.svelte", "!apps/example/**/*.svelte", "!packages/expo-svelte/**/*.svelte", "!packages/expo-svelte-foreign/**/*.svelte", "!packages/expo-svelte/dist", "!examples/**/*.svelte"]
 	},
 	"formatter": {
 		"enabled": false,

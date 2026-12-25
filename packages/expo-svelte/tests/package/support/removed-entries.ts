@@ -15,34 +15,6 @@ export const keptEntries = [".", "./platform", "./app", "./app.plugin", "./remot
 
 type Moved = { values: readonly string[]; types: readonly string[] };
 
-/** `/animation`: the main entry has every name, under the same name. */
-export const animation: Moved = {
-  values: ["AnimatedView", "Easing", "ReduceMotion", "cancelAnimation", "createSharedValue", "runOnJS", "runOnUIAsync", "runOnUISync", "scheduleOnRN", "withDelay", "withRepeat", "withSequence", "withSpring", "withTiming"],
-  types: ["SharedValue"],
-};
-
-/** `/gestures`: the main entry has every name, under the same name. */
-export const gestures: Moved = {
-  values: ["ActionType", "Directions", "Gesture", "GestureDetector", "GestureStateManager", "PointerType", "State", "TouchEventType", "gesture", "runOnJS", "scheduleOnRN"],
-  types: [
-    "ComposedGesture", "GestureAttribute", "GestureEventPayload", "GestureProps", "GestureRef", "GestureStateChangeEvent", "GestureStateManagerType", "GestureTouchEvent", "GestureType",
-    "GestureUpdateEvent", "HandlerStateChangeEventPayload", "HitSlop", "FlingGestureHandlerEventPayload", "LongPressGestureHandlerEventPayload", "NativeViewGestureHandlerPayload",
-    "PanGestureHandlerEventPayload", "PinchGestureHandlerEventPayload", "RotationGestureHandlerEventPayload", "TapGestureHandlerEventPayload", "TouchData",
-  ],
-};
-
-/** `/svg` under the names the main entry keeps: react-native-svg's own. */
-export const svg: Moved = {
-  values: [
-    "Svg", "G", "Path", "Rect", "Circle", "Ellipse", "Line", "Polygon", "Polyline", "TSpan", "TextPath", "Use", "Defs", "ClipPath", "RadialGradient", "Stop", "Pattern", "Mask", "Symbol",
-    "ForeignObject", "Filter", "FeBlend", "FeColorMatrix", "FeComposite", "FeDropShadow", "FeFlood", "FeGaussianBlur", "FeMerge", "FeMergeNode", "FeOffset", "SvgXml", "SvgUri",
-  ],
-  types: ["SvgHandle", "SvgRootHandle", "SvgBoundingBoxOptions", "SvgMatrix", "SvgPoint", "SvgRect", "SvgRef", "SvgExtras"],
-};
-
-/** The four elements of `/svg` that the main entry names differently (its `Text` and `Image` are the views; `/foreign` has a `LinearGradient` and a `Marker`), and `/svg`'s default export. */
-export const svgRenamed = { Text: "SvgText", Image: "SvgImage", LinearGradient: "SvgLinearGradient", Marker: "SvgMarker", default: "Svg" } as const;
-
 /** `/native-modules`: `/platform` has both. */
 export const nativeModules: Moved = { values: ["nativeModule", "turboModule"], types: [] };
 

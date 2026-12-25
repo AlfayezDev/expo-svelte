@@ -228,7 +228,6 @@ describe("bounded LRU keep-alive pool and touch-down router.prepare()", () => {
           export const requireOptionalNativeModule = (name) => name === "SvelteEngine" ? { ...globalThis.__svelteDirectTestEngine, ...globalThis.__p3Engine } : null;
         `,
       },
-      viewConfigs: "pass-through",
       plugins: [{
         name: "phase3-virtual",
         setup(build) {

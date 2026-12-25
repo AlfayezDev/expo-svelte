@@ -15,7 +15,6 @@ import { render } from "svelte/server";
 import { baseStubs, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
 
@@ -211,7 +210,6 @@ async function loadHarness(platform: "android" | "ios" = "android"): Promise<Har
     plugins: [virtualPlugin],
     stubs: {
       ...baseStubs(platform),
-      ...reanimatedStubs,
       "react-native/Libraries/Utilities/BackHandler": `
         const listeners = [];
         export const __triggerBack = () => {

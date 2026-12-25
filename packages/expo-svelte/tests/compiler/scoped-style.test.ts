@@ -7,7 +7,6 @@ import { lowerWithMap } from "../../src/lower.ts";
 import { appearanceStub, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";
-import { reanimatedStubs } from "../support/reanimated-stubs.ts";
 
 const host = fakeHost();
 
@@ -122,7 +121,6 @@ describe("#163 scoped Svelte <style> blocks on native", () => {
     const m = await load<Harness>({
       plugins: [virtualPlugin],
       stubs: {
-        ...reanimatedStubs,
         "react-native/Libraries/Utilities/Appearance": appearanceStub,
         "expo-modules-core": "export const EventEmitter = class {}; export const requireOptionalNativeModule = () => null;",
       },

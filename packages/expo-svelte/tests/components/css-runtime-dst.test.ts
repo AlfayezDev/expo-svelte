@@ -163,7 +163,7 @@ beforeAll(async () => {
 });
 afterAll(() => globalsSnapshot.restore());
 
-async function loadHarness(platform: "android" | "ios" = "android", viewConfigs: "real" | "pass-through" = "pass-through") {
+async function loadHarness(platform: "android" | "ios" = "android") {
   const table = await getCompiledTable();
   const binding = createHost();
   const stubs: Record<string, string> = {
@@ -232,8 +232,7 @@ async function loadHarness(platform: "android" | "ios" = "android", viewConfigs:
     `,
     platform,
     stubs,
-    viewConfigs,
-    converters: viewConfigs === "real",
+    converters: false,
     lower: { html: true },
     patches: [
       {
@@ -244,7 +243,7 @@ async function loadHarness(platform: "android" | "ios" = "android", viewConfigs:
       },
     ],
     plugins: [virtualFixture],
-    cacheKey: `css-runtime-dst-${platform}-${viewConfigs}`,
+    cacheKey: `css-runtime-dst-${platform}`,
     esbuild: { nodePaths: [nodeModules] },
   });
 
@@ -287,7 +286,7 @@ afterEach(() => {
 
 describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interactive states, placeholder, and truncation", () => {
   test("setDirection reactively updates only dir-dependent elements and cleans up listeners on unmount", async () => {
-    const { mod, binding, settle } = await loadHarness("android", "pass-through");
+    const { mod, binding, settle } = await loadHarness("android");
     const ctrl = mod.createCtrl(defaultCtrl());
     const rootTag = 901;
     mod.startSurface(rootTag, mod.Fixture, { ctrl });
@@ -321,7 +320,7 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
   });
 
   test("interactive class styles never trigger mayAnimate/plainStyle, preserve inline style & !important precedence, and clear on abandon/disable", async () => {
-    const { mod, binding, settle } = await loadHarness("android", "pass-through");
+    const { mod, binding, settle } = await loadHarness("android");
     // Fast-path isolation check on the real runtime output (no enumerable internal key at all).
     const interactiveSample = mod.resolveClasses("opacity-100 active:opacity-70") as Record<string, unknown>;
     expect("nativeStateStyles" in interactiveSample).toBe(false);
@@ -387,7 +386,7 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
 
   test("input focus, disabled vs readonly, and placeholderTextColor work on Direct Engine (Android & iOS)", async () => {
     for (const platform of ["android", "ios"] as const) {
-      const { mod, binding, settle, table } = await loadHarness(platform, "pass-through");
+      const { mod, binding, settle, table } = await loadHarness(platform);
       const ctrl = mod.createCtrl(defaultCtrl());
       const rootTag = platform === "android" ? 903 : 904;
       mod.startSurface(rootTag, mod.Fixture, { ctrl });
@@ -444,7 +443,7 @@ describe("mounted Fabric host proofs for CSS dark mode, RTL reactivity, interact
   });
 
   test("truncate, line-clamp-2, and line-clamp-none propagate to <p>, <div>bare</div>, and <div><span>wrapped</span></div> and clear cleanly", async () => {
-    const { mod, binding, settle } = await loadHarness("android", "pass-through");
+    const { mod, binding, settle } = await loadHarness("android");
     const ctrl = mod.createCtrl(defaultCtrl());
     const rootTag = 905;
     mod.startSurface(rootTag, mod.Fixture, { ctrl });
@@ -564,7 +563,7 @@ function evalSpec(
 describe("seeded adversarial DST bisimulation (EvalSpec vs live Fabric host) with semantic coverage ledger", () => {
   test("20 seeds x 100 steps (2,000 live transitions) match stateless EvalSpec at every step and hit 100% of FSM ledger cells", async () => {
     jest.useFakeTimers();
-    const { mod, binding, settle, table } = await loadHarness("android", "pass-through");
+    const { mod, binding, settle, table } = await loadHarness("android");
     const tokens = {
       primaryLight: (table.classes["bg-primary"]!.find((r) => r.when?.scheme === "light")!.style.backgroundColor as string).toLowerCase(),
       primaryDark: (table.classes["bg-primary"]!.find((r) => r.when?.scheme === "dark")!.style.backgroundColor as string).toLowerCase(),
