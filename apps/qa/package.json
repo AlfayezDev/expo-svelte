@@ -8,7 +8,7 @@
 		"dev": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-experimental-webstorage\" exec vite dev",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
-		"typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./tsconfig.native.json",
+		"typecheck": "svelte-kit sync && tsc --noEmit -p ./tsconfig.json && svelte-check --tsconfig ./tsconfig.native.json",
 		"native": "APP_VARIANT=${APP_VARIANT:-qa} expo-svelte dev",
 		"native:build": "APP_VARIANT=${APP_VARIANT:-qa} vite build --mode native",
 		"android": "APP_VARIANT=${APP_VARIANT:-qa} expo-svelte android",

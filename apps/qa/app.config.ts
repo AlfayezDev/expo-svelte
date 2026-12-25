@@ -8,11 +8,11 @@ import { productApplicationId, qaApplicationId, smokeApplicationId } from "./src
 // smoke test (qa/smoke-modules.json; SPEC.md, "Native modules (smoke test)"). `smokeOnlyPackages` are the libraries the product does not
 // have: the product and the QA app exclude them from both autolinkers (and from React Native's, in react-native.config.js); only the
 // smoke app links them, and only it gets the config plugins in `smokePlugins`, the fake Firebase files and the Huawei repository.
-// The packages the library carries itself (`packages/expo-svelte/vendor/`: react-native-quick-crypto and react-native-quick-base64, which the device's `crypto` is made of, react-native-mmkv and
-// react-native-nitro-modules, and hermes-intl) are not in that list: no app lists them, the library's autolinking links its copies in every app, and the smoke test still checks them (`shared` in
+// Core native dependencies (`react-native-quick-crypto`, `react-native-quick-base64`, `react-native-mmkv`, `react-native-nitro-modules`,
+// and `hermes-intl`) are direct dependencies of `expo-svelte`, so autolinking links them in every app and the smoke test still checks them (`shared` in
 // smoke-modules.json). A real app's `["react-native-quick-crypto", { sodiumEnabled: true }]` is the library plugin's own `sodiumEnabled` option, set in the smoke variant below.
 const { smokeOnlyPackages } = createRequire(import.meta.url)("./qa/smoke-packages.cjs") as { smokeOnlyPackages: string[] };
-// The library's default variant (no `APP_VARIANT`) is `app`; this app's is `qa`, whose route table the library's plugin writes (`routes.qa.ts`, as Metro's config does).
+// The library's default variant (no `APP_VARIANT`) is `app`; this app's is `qa`, whose route table the library's plugin writes (`routes.qa.ts`).
 const variant = process.env.APP_VARIANT || "qa";
 const production = process.env.APP_VARIANT === "production";
 const smoke = process.env.APP_VARIANT === "smoke";
@@ -42,11 +42,11 @@ const smokePlugins: NonNullable<ExpoConfig["plugins"]> = !smoke ? [] : [
   ["expo-build-properties", { ios: { useFrameworks: "static" }, android: { extraMavenRepos: [{ url: "https://developer.huawei.com/repo/" }] } }],
 ];
 // The library's own native modules (the engine, the updates module and the four iOS modules) are not local modules: they come from `node_modules/expo-svelte`, which
-// links them with its `expo-module.config.json`, and the product ships all of them. Local Expo modules (directories of `modules/`) that exist for the QA lab and must not ship: the in-app touch injector (Android), the QA
-// inspection and gesture trace module (iOS) and the view-creation bench (Android). The product build leaves them out of autolinking
+// links them with its `expo-module.config.json`, and the product ships all of them. Local Expo modules (directories of `modules/`) that exist for the QA lab and must not ship: the in-app touch injector (Android) and the QA
+// inspection and gesture trace module (iOS). The product build leaves them out of autolinking
 // (the expo-svelte plugin writes the names into settings.gradle and the Podfile), so their classes are not compiled into the app.
 // `qa/test/product-modules.test.ts` resolves the module list with this exclusion.
-const qaOnlyModules = ["svelte-qa-android", "svelte-qa-ios", "view-bench"];
+const qaOnlyModules = ["svelte-qa-android", "svelte-qa-ios"];
 // What the expo-svelte plugin leaves out of both autolinkers, one list for both reasons: the product has neither the smoke test's libraries
 // nor the QA modules; the QA app has the QA modules but not the libraries; the smoke app is the QA app plus the libraries, so it excludes none
 // of them (its QA modules stay). `qa/test/product-modules.test.ts` and `qa/test/smoke.test.ts` resolve the module list with this.

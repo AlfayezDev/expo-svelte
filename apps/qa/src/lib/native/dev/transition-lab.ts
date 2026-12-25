@@ -26,7 +26,6 @@ type Animation = { playState: string; currentTime: number | null };
 type AnimatedNode = {
   parent: unknown;
   hostState: unknown;
-  dom: { animation?: { entries?: readonly unknown[]; restore?: unknown; updater?: unknown } | null } | null;
   getAnimations(): readonly Animation[];
   getBoundingClientRect(): { x: number; y: number; width: number; height: number };
 };
@@ -80,21 +79,19 @@ function progress(node: AnimatedNode): number | null {
   const running = node.getAnimations().filter((animation) => animation.playState === "running" && animation.currentTime !== null);
   return running.length === 0 ? null : Math.max(...running.map((animation) => animation.currentTime as number));
 }
-const animationState = (node: AnimatedNode) => node.dom?.animation ?? null;
-/** True if a restore is pending or an animation entry remained attached after the node left the tree. */
+/** True if an animation entry remained attached after the node left the tree. */
 const restoring = (node: AnimatedNode): boolean =>
-  (animationState(node)?.restore ?? null) !== null || (node.parent === null && node.getAnimations().length > 0);
+  node.parent === null && node.getAnimations().length > 0;
 
 function settledOf(node: AnimatedNode): Settled {
   const built = builtOf(node as unknown as HtmlNode);
-  const state = animationState(node);
   const activeCount = node.getAnimations().length;
   return {
     animations: activeCount,
-    drawing: state?.entries?.length ?? activeCount,
+    drawing: activeCount,
     restoring: restoring(node),
     // In Direct Engine, an active animation handle staying attached after the transition ended means cleanup never ran.
-    animated: built?.props.collapsable === false || (state?.updater ?? null) !== null || activeCount > 0,
+    animated: built?.props.collapsable === false || activeCount > 0,
     opacity: built?.style.opacity,
     transform: built?.style.transform,
     moved: moved(node),

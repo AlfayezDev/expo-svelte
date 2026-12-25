@@ -238,20 +238,20 @@ export const cases: ScreenCase[] = [
 		"/__dev (animation)",
 		dev,
 		label(
-			"Transforms and opacity run through Reanimated. Normal controls respect the system’s reduced-motion setting.",
+			"Transforms and opacity run on the Direct Engine UI thread. Normal controls respect the system’s reduced-motion setting.",
 		),
 		{
 			steps: [
 				tapLabel("animation"),
 				waitFor(
-					"Transforms and opacity run through Reanimated. Normal controls respect the system’s reduced-motion setting.",
+					"Transforms and opacity run on the Direct Engine UI thread. Normal controls respect the system’s reduced-motion setting.",
 				),
 			],
 			layout: "header",
 			title: "Mobile development lab",
 			controls: devCommon,
-			// The Reanimated test square is driven by a shared value and is drawn differently from one launch to the next.
-			masksWhenShown: [label("Reanimated test square")],
+			// The motion test square is driven by a UI-thread motion value and is drawn differently from one launch to the next.
+			masksWhenShown: [label("Motion test square")],
 			scrolled: [
 				"Animated touch target",
 				"Animate timing",

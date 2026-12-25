@@ -33,7 +33,7 @@ describe("selectors and masks", () => {
 		if (!animation) throw new Error("no dev-animation case");
 		expect(maskRects(tree, animation, "ltr")).toEqual([]);
 		const shown = parseHierarchy(
-			`<?xml version='1.0' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.view.ViewGroup" package="p" content-desc="Reanimated test square" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[105,1526][242,1663]" /></hierarchy>`,
+			`<?xml version='1.0' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.view.ViewGroup" package="p" content-desc="Motion test square" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[105,1526][242,1663]" /></hierarchy>`,
 		);
 		expect(maskRects(shown, animation, "ltr")).toEqual([
 			{ x: 105, y: 1526, width: 137, height: 137 },

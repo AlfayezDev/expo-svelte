@@ -309,27 +309,21 @@
   /**
    * Mounts the 300 rows of the windowed list and times the layout events: `mountMs` is when the last row that shows has reported
    * its layout (the number gated), `windowMs` when row 9 has (the end of the first window of ten rows that came before the
-   * window was sized by what fills the list), `svelteMs` the Svelte flush and the host's. `profile` turns on the host's per-flush
-   * timings (`__svelteFabricProfile`) for the gated part and returns them as `flushes`.
+   * window was sized by what fills the list), `svelteMs` the Svelte flush and the host's. When `profile` is true, captures a
+   * Direct Engine telemetry snapshot delta in `detail.flushes`.
    */
   async function mountVirtual(signal: AbortSignal, profile = false) {
-    const scope = globalThis as { __svelteFabricProfile?: boolean; __svelteFlushLog?: unknown[] };
+    const statsFn = (globalThis as { __svelteDirectStats?: () => { flushes: number } }).__svelteDirectStats;
     const laidOut = waitFor(signal, (resolve) => { rowsLaidOut = resolve; }, 8000, "Row layout");
     const windowed = waitFor(signal, (resolve) => { windowLaidOut = resolve; }, 8000, "Window layout");
-    scope.__svelteFlushLog = [];
-    scope.__svelteFabricProfile = profile;
+    const flushesBefore = statsFn?.().flushes ?? 0;
     const start = performance.now();
-    let svelteMs: number;
-    try {
-      rows = Array.from({ length: 300 }, (_, index) => index);
-      await tick();
-      svelteMs = performance.now() - start;
-      await laidOut;
-    } finally {
-      scope.__svelteFabricProfile = false;
-    }
+    rows = Array.from({ length: 300 }, (_, index) => index);
+    await tick();
+    const svelteMs = performance.now() - start;
+    await laidOut;
     const mountMs = performance.now() - start;
-    const flushes = profile ? (scope.__svelteFlushLog ?? []).map((flush) => ({ ...(flush as Record<string, number>), at: (flush as { at: number }).at - start })) : undefined;
+    const flushes = profile ? [{ at: mountMs, commits: (statsFn?.().flushes ?? flushesBefore) - flushesBefore }] : undefined;
     await windowed;
     return { mountMs, windowMs: performance.now() - start, svelteMs, flushes };
   }
@@ -375,7 +369,7 @@
     return { unmountMs, teardown };
   }
 
-  /** `profile` turns on the host's per-flush timings (`__svelteFabricProfile`) and returns every flush of the mount in `detail.flushes`. */
+  /** `profile` records the Direct Engine commit count delta for the mount in `detail.flushes`. */
   async function virtualList300(signal: AbortSignal, profile: boolean): Promise<Omit<Result, "name">> {
     view = "virtual-list"; rows = []; await settle(); await mountFrames(signal);
     const { mountMs, windowMs, svelteMs, flushes } = await mountVirtual(signal, profile);
@@ -411,7 +405,7 @@
       const frames = summarizeFrames(stats, period);
       return { verdict: verdict(frames), summary: `frame period ${period.toFixed(2)} ms (${Math.round(1000 / period)} Hz) · ${describe(frames)}`, frames };
     } },
-    ...([["animation-48", "default", "48 animated tiles · 8 s"], ["animation-48-square", "square", "48 animated tiles without rounded corners · 8 s"], ["animation-48-translate", "translate", "48 tiles animating only translateY · 8 s"], ["animation-48-css", "css", "48 tiles as Reanimated CSS keyframe animations · 8 s"]] as const).map(([name, variant, label]): Scenario => ({ name, label, async run(signal) {
+    ...([["animation-48", "default", "48 animated tiles · 8 s"], ["animation-48-square", "square", "48 animated tiles without rounded corners · 8 s"], ["animation-48-translate", "translate", "48 tiles animating only translateY · 8 s"], ["animation-48-css", "css", "48 animated tiles (css variant) · 8 s"]] as const).map(([name, variant, label]): Scenario => ({ name, label, async run(signal) {
       animatedTiles = true; tileVariant = variant; view = "tiles"; tiles = Array.from({ length: 48 }, (_, index) => index); await settle();
       const { frames } = await measure(() => pause(8000, signal));
       tiles = []; tileVariant = "default"; await settle();

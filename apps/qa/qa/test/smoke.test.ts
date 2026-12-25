@@ -17,10 +17,10 @@ import { smokeModules } from "../../src/lib/native/dev/smoke-rules.ts";
 import { formatSmokeLine as format, formatSmokeSummary as summarize, oneLine, type SmokePath } from "../../src/lib/native/dev/smoke-log.ts";
 
 /** The packages only the smoke app links or bundles: the CommonJS file app.config.ts and react-native.config.js read. */
-const { smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyPackages: string[]; smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[]; libraryDependencyPackages: string[] };
-/** The local Expo modules for the QA lab only (`qaOnlyModules` in app.config.ts), and the ones of them each platform links: the touch injector and the view bench are Android's, SvelteQA is iOS's. */
-const qaOnlyModules = ["svelte-qa-android", "svelte-qa-ios", "view-bench"];
-const qaOnlyLinked = { android: ["svelte-qa-android", "view-bench"], ios: ["svelte-qa-ios"] };
+const { smokeOnlyPackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyPackages: string[]; libraryDependencyPackages: string[] };
+/** The local Expo modules for the QA lab only (`qaOnlyModules` in app.config.ts), and the ones each platform links: the touch injector is Android's, SvelteQA is iOS's. */
+const qaOnlyModules = ["svelte-qa-android", "svelte-qa-ios"];
+const qaOnlyLinked = { android: ["svelte-qa-android"], ios: ["svelte-qa-ios"] };
 const gatesFile = JSON.parse(readFileSync(join(platformDir, "qa/gates.json"), "utf8")) as GatesFile;
 /** The app's formatter takes a path of its own type; the harness's results carry the text the log had. */
 const formatSmokeLine = (entry: SmokeModuleResult): string => format({ ...entry, path: entry.path as SmokePath, ms: entry.ms ?? 0 });
@@ -282,7 +282,7 @@ const checked = checks.map((check) => check.module);
 const listed = [...smokeModules];
 const table = JSON.parse(readFileSync(join(platformDir, "qa/smoke-modules.json"), "utf8")) as { modules: { id: string; packages: string[]; link: string; shared: boolean; platforms: string[] }[] };
 const packageJson = JSON.parse(readFileSync(join(platformDir, "package.json"), "utf8")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
-/** The library's own package.json: the packages it carries itself (`libraryVendoredPackages`) are no one's dependency, and none is one of its peers. */
+/** The library's own package.json: core native dependencies are direct dependencies of `expo-svelte`, not peers or app deps. */
 const libraryPackageJson = JSON.parse(readFileSync(join(platformDir, "../../packages/expo-svelte/package.json"), "utf8")) as { dependencies: Record<string, string>; peerDependencies: Record<string, string> };
 
 describe("the pinned list, the module table and the checks agree", () => {
@@ -305,8 +305,7 @@ describe("the pinned list, the module table and the checks agree", () => {
 		expect(used["@react-native-firebase/app"]).toBe("^24.0.0");
 		expect(used["@sentry/react-native"]).toBe("~8.28.0");
 		expect(used["@intercom/intercom-react-native"]).toBe("10.7.0");
-		// Direct Engine carries zero vendored packages; core native dependencies (`mmkv`, `nitro`, `quick-crypto`, `quick-base64`) are direct dependencies of `expo-svelte`.
-		expect(libraryVendoredPackages).toEqual([]);
+		// Core native dependencies (`mmkv`, `nitro`, `quick-crypto`, `quick-base64`) are direct dependencies of `expo-svelte`.
 		for (const name of libraryDependencyPackages) {
 			expect([name, name in used, name in libraryPackageJson.dependencies, name in libraryPackageJson.peerDependencies, table.modules.some((entry) => entry.packages.includes(name))]).toEqual([name, false, true, false, false]);
 		}
@@ -319,8 +318,6 @@ describe("the pinned list, the module table and the checks agree", () => {
 		for (const shared of ["expo-secure-store", "expo-localization", "expo-constants", "expo-asset", "expo-system-ui", "expo-splash-screen"]) expect(smokeOnlyPackages).not.toContain(shared);
 		expect(smokeOnlyPackages).not.toContain("@statsig/react-native-bindings");
 		for (const name of ["@react-native-async-storage/async-storage", "@sentry/react-native", "@react-native-firebase/app", "expo-haptics", "@hmscore/react-native-hms-location"]) expect(smokeOnlyPackages).toContain(name);
-		// The library carries these four (`crypto` is made of quick-crypto and quick-base64, `localStorage` of MMKV and the Nitro runtime): every app links and bundles all four; the smoke test still checks them.
-		for (const name of libraryVendoredPackages) expect([name, smokeOnlyPackages.includes(name), smokeOnlyBundlePackages.includes(name)]).toEqual([name, false, false]);
 		for (const module of ["mmkv", "quick-crypto", "quick-base64", "nitro"]) expect([module, checked.includes(module)]).toEqual([module, true]);
 		expect(table.modules.find((entry) => entry.id === "hms")?.platforms).toEqual(["android"]);
 		// The libraries with code for one platform say so in their check, which then skips on the other.
@@ -409,7 +406,6 @@ describe("three apps: the product and the QA app link the product's native modul
 		for (const variant of ["production", "qa"] as const) {
 			expect(Object.keys(read(variant).dependencies).toSorted()).toEqual([...smokeOnlyPackages].toSorted());
 			expect(read(variant).dependencies["@react-native-async-storage/async-storage"]).toEqual({ platforms: { android: null, ios: null } });
-			for (const name of libraryVendoredPackages) expect([name, read(variant).dependencies[name]]).toEqual([name, undefined]);
 		}
 		expect(read("smoke").dependencies).toEqual({});
 	});

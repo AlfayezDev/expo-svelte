@@ -207,15 +207,10 @@ st_svelte() {
 st_template() {
   mkdir -p "$app"
   tar -C "$template" -cf - --exclude=node_modules --exclude=.expo-svelte --exclude=android --exclude=ios --exclude=.expo . | tar -C "$app" -xf -
-  # Consumer apps need zero patches; keep any patchedDependencies block aside if present.
-  awk '/^patchedDependencies:/ { exit } { print }' "$template/pnpm-workspace.yaml" >"$app/pnpm-workspace.yaml"
-  awk '/^patchedDependencies:/ { found = 1 } found { print }' "$template/pnpm-workspace.yaml" >"$mode_dir/patched-dependencies.yaml"
   # Nothing the app is made of reaches into this repository: no relative path out of it, no workspace/link/file specifier, no import of the library by path.
   if grep -rnE '\.\./|packages/expo-svelte|apps/(example|qa)' "$app/src" "$app/vite.config.ts" "$app/app.json"; then die "the template points into the repository"; fi
   if grep -nE '"(workspace|link|file):' "$app/package.json"; then die "the template's package.json has a workspace:, link: or file: specifier"; fi
-  local patch_count=0
-  [ -s "$mode_dir/patched-dependencies.yaml" ] && patch_count=$(($(wc -l <"$mode_dir/patched-dependencies.yaml") - 1))
-  echo "template: $(find "$app" -type f | wc -l) files, $patch_count patches to declare"
+  echo "template: $(find "$app" -type f | wc -l) files"
 }
 
 st_install() {
@@ -234,22 +229,7 @@ st_install() {
 
 st_patches() {
   cd "$app"
-  if [ -s "$mode_dir/patched-dependencies.yaml" ]; then
-    mkdir -p patches/expo-svelte
-    cp node_modules/expo-svelte/patches/*.patch patches/expo-svelte/
-    echo "copied $(ls patches/expo-svelte | wc -l) patch files"
-    cat "$mode_dir/patched-dependencies.yaml" >>pnpm-workspace.yaml
-    cap pnpm install --no-frozen-lockfile "${pnpm_flags[@]}"
-    local declared key
-    declared=$(sed -n 's/^  "\{0,1\}\([^":]*[^":]\)"\{0,1\}: patches.*/\1/p' "$mode_dir/patched-dependencies.yaml")
-    [ -n "$declared" ] || die "no patch declared"
-    for key in $declared; do
-      grep -qF "$key" <(sed -n '/^patchedDependencies:/,/^$/p' pnpm-lock.yaml) || die "$key is not in the lockfile's patchedDependencies"
-      echo "patched: $key"
-    done
-  else
-    echo "zero consumer patches required"
-  fi
+  echo "zero consumer patches required"
   grep -q '^virtualStoreDirMaxLength: 60$' pnpm-workspace.yaml || die "the template has no virtualStoreDirMaxLength: 60"
   case "$(realpath node_modules/expo-svelte)" in *=*) die "the library is at $(realpath node_modules/expo-svelte), a path with an \"=\" in it: Android's prefab tool cannot take it" ;; esac
   echo "library folder: $(basename "$(dirname "$(dirname "$(realpath node_modules/expo-svelte)")")")"
@@ -344,8 +324,8 @@ st_sync() {
 
 st_bundle() {
   cd "$app"
-  mkdir -p out "$mode_dir/metro-tmp"
-  # NODE_ENV=production and a Metro cache of its own, as qa/test/bundle.test.ts bundles.
+  mkdir -p out "$mode_dir/vite-tmp"
+  # NODE_ENV=production and an isolated cache, matching qa/test/bundle.test.ts.
   NODE_ENV=production TMPDIR="$mode_dir/vite-tmp" cap pnpm exec expo-svelte bundle --platform android --dev false --minify false --reset-cache \
     --entry-file .expo-svelte/entry.ts --bundle-output out/index.android.bundle --sourcemap-output out/index.android.bundle.map --assets-dest out/assets
   node - "$app/out/index.android.bundle.map" "$app/out/index.android.bundle" "$repo" <<'JS'

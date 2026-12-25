@@ -5,7 +5,7 @@ import { skipName, type Os, type SmokePath } from "./smoke-log.ts";
 import { hmsNativeModules, hmsOutcome } from "./smoke-rules.ts";
 
 /**
- * The 36 checks of the native module smoke test (SPEC.md, "Native modules (smoke test)"): one core call for each native library a
+ * The 35 checks of the native module smoke test (SPEC.md, "Native modules (smoke test)"): one core call for each native library a
  * real app uses, made from Expo Svelte without React. Each check requires its library when it runs, calls it once, and
  * reports through `smoke.ts` `ok`, `fail` or `skip` with the path it took: `js` (the library's own JavaScript API), `direct` (its
  * TurboModule or NativeModule by name, when its JavaScript needs React or reaches another module than the one under test). Nothing
@@ -13,7 +13,7 @@ import { hmsNativeModules, hmsOutcome } from "./smoke-rules.ts";
  * fetches are off (`firebase.json`), Sentry and Statsig run disabled, Intercom and Adjust are not initialized.
  *
  * Only the smoke app (`dev.alfayez.exposvelte.qa.smoke`) links these libraries and carries this file: the product and the QA app resolve
- * it, and the libraries, to a stub in Metro (`metro.config.cjs`), so none of it is in their bundles.
+ * it, and the libraries, to a stub in Vite (`vite.config.ts`), so none of it is in their bundles.
  */
 
 /** A check that did not apply: the reason is the detail of its `skip`. Tagged by name, not by class: `instanceof` on a transpiled Error subclass is not dependable. */
@@ -57,7 +57,7 @@ export const checks: Check[] = [
 		module: "mmkv",
 		path: "js",
 		run: () => {
-			// By its name, as an app's own code would import it: Metro resolves it to the library's copy (the library carries MMKV, VENDORING.md), which is what the check is for. The types are the library's re-export.
+			// By its name, as an app's own code would import it (`react-native-mmkv` is a direct dependency of `expo-svelte`). The types are the library's re-export.
 			const { createMMKV } = require("react-native-mmkv") as typeof import("expo-svelte/mmkv");
 			const storage = createMMKV({ id: "svelte-smoke" });
 			storage.set("key", "value");
@@ -138,7 +138,7 @@ export const checks: Check[] = [
 		module: "quick-crypto",
 		path: "js",
 		run: () => {
-			// By its name, as an app's own code would import it: Metro resolves it to the library's copy (the library carries quick-crypto, VENDORING.md), which is what the check is for.
+			// By its name, as an app's own code would import it (`react-native-quick-crypto` is a direct dependency of `expo-svelte`).
 			const { createHash, randomBytes } = require("react-native-quick-crypto") as { createHash(algorithm: string): { update(data: string): { digest(encoding: "hex"): string } }; randomBytes(size: number): Uint8Array };
 			const random = randomBytes(16);
 			const digest = createHash("sha256").update("abc").digest("hex");
@@ -151,7 +151,7 @@ export const checks: Check[] = [
 		module: "quick-base64",
 		path: "js",
 		run: () => {
-			// The library's copy too, by the name Metro resolves.
+			// Direct dependency of `expo-svelte`, resolved by Vite.
 			const base64 = require("react-native-quick-base64") as { fromByteArray(bytes: Uint8Array): string; toByteArray(text: string): Uint8Array; atob(text: string): string; btoa(text: string): string };
 			const text = "Expo Svelte";
 			const encoded = base64.fromByteArray(ascii(text));
@@ -164,7 +164,7 @@ export const checks: Check[] = [
 		module: "nitro",
 		path: "js",
 		run: () => {
-			// The Nitro runtime is the library's copy too (VENDORING.md): the name is resolved by Metro, and the type is what this check reads of it (no app installs the package for its types).
+			// Nitro runtime is a direct dependency of `expo-svelte`, resolved by Vite.
 			const { NitroModules } = require("react-native-nitro-modules") as { NitroModules: { version: string; buildType: string; getAllHybridObjectNames(): string[] } };
 			const names = NitroModules.getAllHybridObjectNames();
 			expect(typeof NitroModules.version === "string" && NitroModules.version.length > 0, `version ${String(NitroModules.version)}`);

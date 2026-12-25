@@ -168,12 +168,6 @@ public final class SvelteQAModule: Module {
       SvelteQAUIKit.blur()
     }.runOnQueue(.main)
 
-    // The gesture recognizers on the view with a React Native tag and on the views above it (JSON text): what the `gestures-*` probes check.
-    AsyncFunction("gestureRecognizers") { (tag: Int) -> String in
-      try SvelteQA.requireEnabled()
-      return try SvelteQAGestures.recognizers(tag: tag)
-    }.runOnQueue(.main)
-
     // What the checks of the native-view libraries read back (`foreign-libraries-checks.ts`): the view UIKit built for a React tag, and the colours of an image
     // the app made of itself (a `captureRef` result), at fractions of it.
     Function("inspect") { (tag: Int) -> [String: Any]? in

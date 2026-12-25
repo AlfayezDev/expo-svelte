@@ -658,8 +658,8 @@ async function pdf(c: Ctx): Promise<void> {
   await loadsWhileBusy(c);
 }
 
-/** How many Fabric transactions the host has committed (`fabricStats().flushes`, which the host publishes on `globalThis.__svelteFabric` so that app code needs no import). */
-const hostFlushes = (): number => (globalThis as { __svelteFabric?: { stats(): { flushes: number } } }).__svelteFabric?.stats().flushes ?? 0;
+/** How many Direct Engine batches the host has committed (`fabricStats().flushes` published on `globalThis.__svelteDirectStats` so app code needs no renderer import). */
+const hostFlushes = (): number => (globalThis as { __svelteDirectStats?: () => { flushes: number } }).__svelteDirectStats?.().flushes ?? 0;
 
 /**
  * Android's view sends every message it has (loadComplete, pageChanged, scaleChanged, error, ...) as the one Fabric event `topChange`. An event that can coalesce is dispatched

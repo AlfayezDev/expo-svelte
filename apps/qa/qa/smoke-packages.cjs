@@ -10,17 +10,14 @@ const smokeOnlyPackages = [...new Set(modules.filter((entry) => !entry.shared &&
 /**
  * The packages the product and the QA app's JavaScript bundles must not carry: the ones above, and the JavaScript-only ones (Statsig:
  * no native code to leave out of autolinking, but 87 modules of its own and the whole `react-native` index its imports reach).
- * Metro resolves them to a stub (metro.config.cjs).
+ * Vite resolves them to a stub (`vite.config.ts`).
  */
 const smokeOnlyBundlePackages = [...new Set(modules.filter((entry) => !entry.shared).flatMap((entry) => entry.packages))];
 
 /**
- * Direct Engine carries zero vendored native packages (`packages/expo-svelte/vendor/` was evicted).
- * The core native dependencies (`react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`)
- * are direct dependencies of `expo-svelte` and autolink transitively on Android and iOS.
+ * Core native dependencies of `expo-svelte` (`react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`,
+ * `react-native-quick-base64`) that autolink transitively on Android and iOS.
  */
-/** @type {string[]} */
-const libraryVendoredPackages = [];
 const libraryDependencyPackages = ["react-native-mmkv", "react-native-nitro-modules", "react-native-quick-crypto", "react-native-quick-base64"];
 
-module.exports = { modules, smokeOnlyPackages, smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages };
+module.exports = { modules, smokeOnlyPackages, smokeOnlyBundlePackages, libraryDependencyPackages };

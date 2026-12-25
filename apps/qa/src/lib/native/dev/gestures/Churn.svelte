@@ -13,8 +13,8 @@
    */
   let { session }: { session: Session } = $props();
 
-  /** The gesture host's counts (`fabricStats().gestures` of `expo-svelte/app`, which the host publishes on `globalThis.__svelteFabric`; importing the module would pull the renderer into the app's type check). */
-  const hostStats = () => (globalThis as { __svelteFabric?: { stats(): { gestures: { records: number; handlers: number; eventHandlers: number } | null } } }).__svelteFabric?.stats().gestures ?? null;
+  /** The gesture host's counts (`fabricStats().gestures` published on `globalThis.__svelteDirectStats`; importing `expo-svelte/app` would pull the renderer into the app's type check). */
+  const hostStats = () => (globalThis as { __svelteDirectStats?: () => { gestures: { records: number; handlers: number; eventHandlers: number } | null } }).__svelteDirectStats?.().gestures ?? null;
   const engine = requireOptionalNativeModule<{ stats?: () => Record<string, number> | null }>("SvelteEngine");
   let round = $state(0);
   let shown = $state(false);

@@ -373,7 +373,7 @@
       catch (error) { check("HTML checks completed", false, error instanceof Error ? error.message : String(error)); console.error("[native lab html]", error); }
 
       htmlProbeOn = false;
-      // Transitions (`TransitionsScreen.svelte`: `in:`, `out:`, `transition:` and `animate:flip` on HTML elements): five checks of what the host and Reanimated did to the elements, last because they take a few seconds of real time.
+      // Transitions (`TransitionsScreen.svelte`: `in:`, `out:`, `transition:` and `animate:flip` on HTML elements): five checks of what Direct Engine's animator did to the elements, last because they take a few seconds of real time.
       transitionProbeOn = true;
       await settle();
       try { await runTransitionChecks(transitionProbe, check); }
@@ -442,7 +442,7 @@
   {:else if panel === "stress"}
     <Stress autorun={stressAutorun} onResult={(results, done) => { stressResults = results; stressDone = done; saveResults(done ? "done" : "stress"); }} />
   {:else}
-    <Text style={textStyle}>Transforms and opacity run through Reanimated. Normal controls respect the system’s reduced-motion setting.</Text>
+    <Text style={textStyle}>Transforms and opacity run on the Direct Engine UI thread. Normal controls respect the system’s reduced-motion setting.</Text>
     <View style={{ height: 100, padding: 16, borderRadius: 16, backgroundColor: theme.surface }}>
       <View ref={(handle) => { animSquare = handle as MotionTargetLike | null; }} testID="qa-mask-square" onLayout={() => { animationMounted = true; animationReady?.(); }} accessibilityLabel="Motion test square" style={{ width: 52, height: 52, borderRadius: 12, backgroundColor: "#3685ff" }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Animated touch target" onPress={() => { animatedTaps++; }} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Text style={{ color: "white" }}>Tap</Text></Pressable>

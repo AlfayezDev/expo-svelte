@@ -40,7 +40,7 @@ function resolved(platform: "android" | "apple", exclude: string[]): Resolved {
 const classes = (result: Resolved) => result.modules.flatMap((module) => (module.projects ?? []).flatMap((project) => (project.modules ?? []).map((entry) => entry.classifier)));
 const packages = (result: Resolved) => result.modules.map((module) => module.packageName);
 
-const qaOnly = ["svelte-qa-android", "svelte-qa-ios", "view-bench"];
+const qaOnly = ["svelte-qa-android", "svelte-qa-ios"];
 /** The library's own native modules are linked from the installed package, as an app outside this repository gets them (packages/expo-svelte/expo-module.config.json). */
 const library = "expo-svelte";
 const libraryDirectory = dirname(require.resolve("expo-svelte/package.json"));
@@ -56,13 +56,12 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		expect(configuredExclude("smoke")).toEqual([]);
 	});
 
-	test("Android: the QA build links the injector and the bench, the product's module list has neither, and keeps the engine and the updates module", () => {
+	test("Android: the QA build links the touch/pixel modules, the product's module list has neither, and keeps the engine and the updates module", () => {
 		const qa = classes(resolved("android", configuredExclude("qa")));
 		expect(qa).toContain("expo.modules.svelteqa.SvelteQaTouchModule");
 		expect(qa).toContain("expo.modules.svelteqa.SvelteQaPixelsModule");
-		expect(qa).toContain("expo.modules.viewbench.ViewBenchModule");
 		const product = classes(resolved("android", configuredExclude("production")));
-		expect(product.filter((name) => /Qa|QA|ViewBench/.test(name))).toEqual([]);
+		expect(product.filter((name) => /Qa|QA/.test(name))).toEqual([]);
 		expect(product).not.toContain("expo.modules.svelteqa.SvelteQaPixelsModule");
 		expect(product).toContain("expo.modules.svelteengine.SvelteEngineModule");
 		expect(product).toContain("expo.modules.svelteupdates.SvelteUpdatesModule");
@@ -95,8 +94,6 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 			const others = result.modules.filter((module) => module.packageName !== library && /^svelte-/.test(module.packageName));
 			expect(others.map((module) => module.packageName).sort()).toEqual(platform === "android" ? ["svelte-qa-android"] : ["svelte-qa-ios"]);
 		}
-		const android = resolved("android", exclude);
-		expect(android.modules.find((module) => module.packageName === "view-bench")?.projects?.[0]?.sourceDir).toBe(resolve(app, "modules/view-bench/android"));
 	});
 
 	test("iOS: the product links the capture sweep with its launch subscriber (react-native-view-shot's tmpfile leftovers are deleted when a process starts, as Android's engine does), and the QA build does too", () => {

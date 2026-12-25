@@ -21,7 +21,7 @@ const repoRoot = resolve(platformDir, "../..");
  * which Metro writes when its config loads, so a bundle never touches another variant's table, and the tests below can run beside a live
  * development server of the QA app.
  */
-const { smokeOnlyBundlePackages, libraryVendoredPackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyBundlePackages: string[]; libraryVendoredPackages: string[]; libraryDependencyPackages: string[] };
+const { smokeOnlyBundlePackages, libraryDependencyPackages } = createRequire(import.meta.url)("../smoke-packages.cjs") as { smokeOnlyBundlePackages: string[]; libraryDependencyPackages: string[] };
 
 /**
  * The size of the same bundle at a reference commit (JavaScript before Hermes, bytes), built with this recipe: the QA app may grow by
@@ -184,11 +184,6 @@ describe("the JavaScript bundles", () => {
 			for (const library of ["react-native-reanimated", "react-native-worklets", "react-native-gesture-handler"]) {
 				expect([variant, library, modules.filter((module) => module.includes(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, []]);
 				expect([variant, library, modules.filter((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, []]);
-			}
-			for (const library of libraryVendoredPackages) {
-				expect([variant, library, modules.some((module) => module.startsWith(`packages/expo-svelte/vendor/${library}/`))]).toEqual([variant, library, true]);
-				expect([variant, library, modules.filter((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, []]);
-				expect([variant, library, modules.filter((module) => stubModule.test(module) && module.includes(library))]).toEqual([variant, library, []]);
 			}
 			for (const library of libraryDependencyPackages) {
 				expect([variant, library, modules.some((module) => module.includes(`node_modules/${library}/`))]).toEqual([variant, library, true]);

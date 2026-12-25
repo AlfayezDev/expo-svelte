@@ -123,7 +123,7 @@ describe("when a generated project has to be made again", () => {
 		for (const name of ["apps/qa/app.config.ts", "apps/qa/package.json", "apps/qa/react-native.config.js", "apps/qa/qa/smoke-modules.json", "apps/qa/qa/smoke-packages.cjs", "apps/qa/qa/firebase-fake/google-services.json", "packages/expo-svelte/dist/node/expo.cjs", "packages/expo-svelte/expo-module.config.json"])
 			expect(inputs).toContain(name);
 		// the app's own local modules (the QA ones) are inputs too; the library's six are not local modules and are covered by the package's one config
-		expect(inputs.filter((name) => name.startsWith("apps/qa/modules/"))).toEqual(["apps/qa/modules/svelte-qa-android/expo-module.config.json", "apps/qa/modules/svelte-qa-ios/expo-module.config.json", "apps/qa/modules/view-bench/expo-module.config.json"]);
+		expect(inputs.filter((name) => name.startsWith("apps/qa/modules/"))).toEqual(["apps/qa/modules/svelte-qa-android/expo-module.config.json", "apps/qa/modules/svelte-qa-ios/expo-module.config.json"]);
 		for (const input of await prebuildInputs()) expect([input, existsSync(input)]).toEqual([input, true]);
 	});
 	test("an input newer than the generated project is a reason, the oldest and the missing are not", async () => {

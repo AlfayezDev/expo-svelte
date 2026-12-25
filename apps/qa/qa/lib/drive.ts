@@ -38,7 +38,7 @@ export function findNode(tree: UiTree, selector: Selector, direction: Direction)
  * there for a node that moves (a spinner, a photo); one over a control hides what the comparison is for. Rectangles that only touch do not cover.
  *
  * A control that is inside a masked node is not covered by the mask but carried by it: its parent, or any node above it, lies wholly within the mask, so it moves with the
- * node the mask is for (the Reanimated test square holds the "Animated touch target" that is its whole surface). The mask is on the node that moves, and the control cannot
+ * node the mask is for (the Motion test square holds the "Animated touch target" that is its whole surface). The mask is on the node that moves, and the control cannot
  * be compared without it.
  */
 export function maskedChrome(tree: UiTree, screen: ScreenCase, direction: Direction, masks: Rect[]): string[] {
