@@ -1,7 +1,7 @@
 /**
  * Production Hybrid Fabric Foreign Island Driver (`src/fabric-bridge/fabric-island-driver.ts`).
  *
- * Mounts `<native-foreign>` slots (`ExpoImage`, `Svg` + T3 `<G>/<Defs>/<LinearGradient>/<Stop>/<Path animatedProps/>`,
+ * Mounts `<native-foreign>` slots (`ExpoImage`, `Svg` + `<G>/<Defs>/<LinearGradient>/<Stop>/<Path/>`,
  * `RasheedSupportView`, `WebView`, `MapView`, `Video`) onto React Native's existing Fabric `rootTag` surface
  * while keeping 100% of Svelte's view tree on `DirectEngineCore`.
  *

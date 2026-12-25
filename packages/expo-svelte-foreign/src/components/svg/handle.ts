@@ -20,8 +20,6 @@ export function rootRef(ref: SvgRef<SvgRootHandle> | undefined): (host: unknown)
 
 /** What every element takes next to the library's own props. */
 export type SvgExtras = {
-  /** A worklet returning native props (`{ r: 12 }`, `{ d: "M0 0L10 10" }`): Reanimated writes them on the UI thread (SPEC.md, "react-native-svg"). */
-  animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>>;
   /** Receives the element's handle (`getBBox`, `getTotalLength`, `getPointAtLength`, `isPointInFill`, ...) or null when it goes away. */
   ref?: SvgRef;
 };

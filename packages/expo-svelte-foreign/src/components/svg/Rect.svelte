@@ -6,9 +6,9 @@
   import type { RectProps } from "react-native-svg";
 
   /** `react-native-svg`'s `Rect`: `x`, `y`, `width`, `height`, `rx`, `ry`. */
-  let { ref, animatedProps, ...props }: RectProps & SvgExtras = $props();
+  let { ref, ...props }: RectProps & SvgExtras = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(handleRef(ref));
   const native = $derived(rectNativeProps(props));
 </script>
-<native-foreign component="RNSVGRect" nativeProps={resolveProps({ ...native, ...(animatedProps ? { animatedProps } : null), ref: hostRef })}></native-foreign>
+<native-foreign component="RNSVGRect" nativeProps={resolveProps({ ...native, ref: hostRef })}></native-foreign>

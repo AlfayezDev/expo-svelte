@@ -213,14 +213,14 @@ const styleColors = `
     shadowColor textDecorationColor textShadowColor tintColor
   `;
 const androidEvents = `
-    onGestureHandlerEvent onGestureHandlerStateChange topAccessibilityAction topBlur topChange topClick
+    topAccessibilityAction topBlur topChange topClick
     topContentSizeChange topFocus topGotPointerCapture topKeyDown topKeyUp topLayout topLoadingError topLoadingFinish topLoadingStart
     topLostPointerCapture topMessage topMomentumScrollBegin topMomentumScrollEnd topPointerCancel topPointerDown topPointerEnter
     topPointerLeave topPointerMove topPointerOut topPointerOver topPointerUp topSafeAreaInsetsChange topScroll topScrollBeginDrag
     topScrollEndDrag topSelect topSelectionChange topTouchCancel topTouchEnd topTouchMove topTouchStart
   `;
 const iosEvents = `
-    onGestureHandlerEvent onGestureHandlerStateChange topAccessibilityAction topAccessibilityEscape
+    topAccessibilityAction topAccessibilityEscape
     topAccessibilityTap topBlur topChange topClick topEndEditing topFocus topGotPointerCapture topKeyPress topLayout
     topLostPointerCapture topMagicTap topPointerCancel topPointerDown topPointerEnter topPointerLeave topPointerMove
     topPointerOut topPointerOver topPointerUp topPress topSafeAreaInsetsChange topSubmitEditing topTouchCancel topTouchEnd topTouchMove
@@ -392,9 +392,6 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       `,
       events: "topTextLayout",
     },
-    RCTVirtualText: {
-      plain: "isHighlighted isPressable maxFontSizeMultiplier",
-    },
     RCTScrollView: {
       plain: `
         contentOffset decelerationRate disableIntervalMomentum fadingEdgeLength horizontal isInvertedVirtualizedList
@@ -429,37 +426,10 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       colors: "overlayColor tintColor",
       events: "topError topLoad topLoadEnd topLoadStart topProgress",
     },
-    AndroidSwitch: {
-      plain: "disabled enabled on value",
-      colors: "thumbColor thumbTintColor trackColorForFalse trackColorForTrue trackTintColor",
-    },
-    AndroidProgressBar: {
-      plain: "animating indeterminate progress styleAttr typeAttr",
-      colors: "color",
-    },
-    RCTModalHostView: {
-      plain: `
-        allowSwipeDismissal animationType hardwareAccelerated identifier navigationBarTranslucent
-        presentationStyle statusBarTranslucent supportedOrientations transparent visible
-      `,
-      events: "topDismiss topOrientationChange topRequestClose topShow",
-    },
-    RCTSafeAreaView: {},
     ...foreignKinds,
   },
   ios: {
     RCTView: {},
-    // The iOS screen components (native/svelte-core/ios/screens) take the same props as a view plus their own events, so the
-    // first screen does not need React Native's view-config registry at boot.
-    SvelteStack: {},
-    SvelteScreen: { events: "topAppear topDisappear topDismissed topDetentChange" },
-    SvelteHeader: { events: "topMetrics" },
-    SvelteHeaderSlot: { events: "topCancel topChange topSubmitEditing" },
-    SvelteTabs: { events: "topSelect topMetrics" },
-    SvelteTab: {},
-    SvelteToolbar: { events: "topPress topMetrics" },
-    SvelteToolbarItem: {},
-    SvelteToolbarCenter: {},
     RCTText: {
       plain: `
         adjustsFontSizeToFit allowFontScaling android_hyphenationFrequency dataDetectorType disabled dynamicTypeRamp
@@ -467,9 +437,6 @@ const kinds: Record<Platform, Record<string, Kind>> = {
         numberOfLines onTextLayout selectable selectionColor textBreakStrategy wordBreak
       `,
       events: "topTextLayout",
-    },
-    RCTVirtualText: {
-      plain: "isHighlighted isPressable maxFontSizeMultiplier",
     },
     RCTScrollView: {
       plain: `
@@ -503,22 +470,6 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       colors: "color placeholderTextColor selectionColor textDecorationColor textShadowColor",
       events: "topChangeSync topContentSizeChange topKeyPressSync topScroll topSelectionChange",
     },
-    RCTMultilineTextInputView: {
-      variationSettings: true,
-      plain: `
-        acceptDragAndDropTypes allowFontScaling autoCapitalize autoCorrect autoFocus caretHidden clearButtonMode
-        clearTextOnFocus contextMenuHidden dataDetectorTypes disableKeyboardShortcuts dynamicTypeRamp editable
-        enablesReturnKeyAutomatically fontFamily fontSize fontStyle fontVariant fontWeight
-        inputAccessoryViewButtonLabel inputAccessoryViewID isHighlighted keyboardAppearance keyboardType letterSpacing
-        lineBreakModeIOS lineBreakStrategyIOS lineHeight maxFontSizeMultiplier maxLength mostRecentEventCount
-        multiline numberOfLines onChange onChangeSync onContentSizeChange onKeyPressSync onScroll onSelectionChange
-        passwordRules placeholder returnKeyType scrollEnabled secureTextEntry selectTextOnFocus selection
-        showSoftInputOnFocus smartInsertDelete spellCheck submitBehavior text textAlign textContentType
-        textDecorationLine textDecorationStyle textShadowOffset textShadowRadius textTransform writingDirection
-      `,
-      colors: "color placeholderTextColor selectionColor textDecorationColor textShadowColor",
-      events: "topChangeSync topContentSizeChange topKeyPressSync topScroll topSelectionChange",
-    },
     RCTImageView: {
       plain: `
         blurRadius capInsets internal_analyticTag onError onLoad onLoadEnd onLoadStart onPartialLoad onProgress
@@ -528,23 +479,6 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       events: "topError topLoad topLoadEnd topLoadStart topPartialLoad topProgress",
       assetSources: "defaultSource",
     },
-    RCTSwitch: {
-      plain: "disabled onChange value",
-      colors: "onTintColor thumbColor thumbTintColor tintColor trackColorForFalse trackColorForTrue",
-    },
-    RCTActivityIndicatorView: {
-      plain: "animating hidesWhenStopped size",
-      colors: "color",
-    },
-    RCTModalHostView: {
-      plain: `
-        allowSwipeDismissal animationType hardwareAccelerated identifier navigationBarTranslucent onDismiss
-        onOrientationChange onRequestClose onShow presentationStyle statusBarTranslucent supportedOrientations
-        transparent visible
-      `,
-      events: "topDismiss topOrientationChange topRequestClose topShow",
-    },
-    RCTSafeAreaView: {},
     ...foreignKinds,
   },
 };
@@ -699,48 +633,9 @@ export function createPayload(props: Props, config: ViewConfig): Payload | null 
   return payload;
 }
 
-/** The props of `setNativeProps` the engine reads converted, as a view's style is: a colour as an integer, a box shadow as the list `processBoxShadow` makes of it, a transform origin as an array. */
-const engineConverted = ["boxShadow", "transformOrigin", "backgroundColor", "borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "borderStartColor", "borderEndColor"];
-
-/** A style (one object or lists of them) without the converted keys: what is left is read as it is. */
-function withoutConverted(style: unknown): unknown {
-  if (Array.isArray(style)) return style.map(withoutConverted);
-  if (style === null || typeof style !== "object") return style;
-  const kept: Props = {};
-  for (const key in style as Props) if (!engineConverted.includes(key)) kept[key] = (style as Props)[key];
-  return kept;
-}
-
-/**
- * What `setNativeProps` hands the engine: the props as they came, with the colours, the box shadow and the transform origin (at the top or in `style`, one object or a list of them)
- * converted the way the view's own style is, so the engine reads integers and a list of layers and not the strings a style is written in (`"rgba(0,0,0,0.5)"`, `"0 0 0 1px red"`,
- * `"top left"`). The converted values are at the top, the last one written winning as it does in a style; the style has no such key left, so a raw one cannot override a converted one.
- */
-export function engineNativeProps(props: Props, platform: Platform): Props {
-  const picked: Props = {};
-  const sources: unknown[] = [props, ...(Array.isArray(props.style) ? props.style.flat(Number.POSITIVE_INFINITY) : [props.style])];
-  for (const source of sources) {
-    if (source === null || typeof source !== "object") continue;
-    for (const key of engineConverted) if (key in source) picked[key] = (source as Props)[key];
-  }
-  if (Object.keys(picked).length === 0) return props;
-  const rest: Props = { ...props };
-  for (const key of engineConverted) delete rest[key];
-  if ("style" in props) rest.style = withoutConverted(props.style);
-  return { ...rest, ...createPayload({ style: picked }, viewConfigFor("RCTView", platform)) };
-}
-
 /** The payload for a cloned node: the native props whose value changed, `null` for each one that went away; `null` when nothing did. */
 export function diffPayload(previous: Props, next: Props, config: ViewConfig): Payload | null {
   if (config.foreign) return reactNativePayload().diff(previous, next, config.attributes);
-  return diffPayloadFlat(previous, next, config)!.payload;
-}
-
-type FlatDiff = { payload: Payload | null; before: Props; after: Props };
-
-/** Single-pass diff returning both the changed payload and the flattened encoded before/after props (for zero-clone visual wire encoding). */
-export function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig): FlatDiff | null {
-  if (config.foreign) return null;
   const before: Props = {};
   const after: Props = {};
   flatten(previous, config.attributes, before);
@@ -753,5 +648,5 @@ export function diffPayloadFlat(previous: Props, next: Props, config: ViewConfig
   for (const key in before) {
     if (before[key] !== undefined && after[key] === undefined) payload = put(payload, key, null);
   }
-  return { payload, before, after };
+  return payload;
 }

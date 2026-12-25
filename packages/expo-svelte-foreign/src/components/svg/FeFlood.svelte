@@ -6,9 +6,9 @@
   import type { FeFloodProps, FilterPrimitiveCommonProps } from "react-native-svg";
 
   /** `react-native-svg`'s `FeFlood`: fills the filter region with `floodColor` at `floodOpacity`. */
-  let { ref, animatedProps, ...props }: FeFloodProps & FilterPrimitiveCommonProps & SvgExtras = $props();
+  let { ref, ...props }: FeFloodProps & FilterPrimitiveCommonProps & SvgExtras = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(handleRef(ref));
   const native = $derived(feFloodNativeProps(props));
 </script>
-<native-foreign component="RNSVGFeFlood" nativeProps={resolveProps({ ...native, ...(animatedProps ? { animatedProps } : null), ref: hostRef })}></native-foreign>
+<native-foreign component="RNSVGFeFlood" nativeProps={resolveProps({ ...native, ref: hostRef })}></native-foreign>

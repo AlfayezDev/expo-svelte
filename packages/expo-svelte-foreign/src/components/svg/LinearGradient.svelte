@@ -12,7 +12,7 @@
    * `react-native-svg`'s `LinearGradient`: a definition (`id`) that `fill="url(#id)"` and `stroke="url(#id)"` name. Its `Stop`s are its children;
    * they tell the gradient their `offset`, `stopColor` and `stopOpacity` and the gradient sends the sorted list to the native view.
    */
-  let { children, ref, animatedProps, ...props }: Omit<LinearGradientProps, "children"> & { children?: Snippet } & SvgExtras = $props();
+  let { children, ref, ...props }: Omit<LinearGradientProps, "children"> & { children?: Snippet } & SvgExtras = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(handleRef(ref));
   let version = $state(0);
@@ -20,4 +20,4 @@
   setContext(stopsKey, stops);
   const native = $derived.by(() => { void version; return linearGradientNativeProps(props, stops.read()); });
 </script>
-<native-foreign component="RNSVGLinearGradient" nativeProps={resolveProps({ ...native, ...(animatedProps ? { animatedProps } : null), ref: hostRef })}>{@render children?.()}</native-foreign>
+<native-foreign component="RNSVGLinearGradient" nativeProps={resolveProps({ ...native, ref: hostRef })}>{@render children?.()}</native-foreign>

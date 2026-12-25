@@ -10,9 +10,9 @@
    * `react-native-svg`'s `Text`. A string between its tags is a `TSpan` of its own and so is each string next to a `TSpan`; the host builds them
    * (`foreign-text.ts`). Whitespace between elements is text, as in HTML. Fonts come from the font props (`fontSize`, `fontFamily`, `fontWeight`, `font`, ...).
    */
-  let { children, ref, animatedProps, ...props }: Omit<TextProps, "children"> & { children?: Snippet } & SvgExtras = $props();
+  let { children, ref, ...props }: Omit<TextProps, "children"> & { children?: Snippet } & SvgExtras = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(handleRef(ref, { matrix: true }));
   const native = $derived(textNativeProps(props));
 </script>
-<native-foreign component="RNSVGText" nativeProps={resolveProps({ ...native, ...(animatedProps ? { animatedProps } : null), ref: hostRef })}>{@render children?.()}</native-foreign>
+<native-foreign component="RNSVGText" nativeProps={resolveProps({ ...native, ref: hostRef })}>{@render children?.()}</native-foreign>

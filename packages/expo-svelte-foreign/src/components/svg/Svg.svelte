@@ -20,8 +20,6 @@
     ref?: SvgRef<SvgRootHandle>;
     /** Set by HTML lowering of `<svg>`: normalizes web SVG attributes (`stroke-width`, `class` sizing/color) and inherits `currentColor` from enclosing HTML elements. */
     nativeHtml?: boolean;
-    /** A worklet returning native props of the root (`{ bbWidth: 64 }`): Reanimated writes them on the UI thread. */
-    animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>>;
   } = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(rootRef(ref));

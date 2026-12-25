@@ -9,7 +9,7 @@
   import type { RadialGradientProps } from "react-native-svg";
 
   /** `react-native-svg`'s `RadialGradient`: `cx`, `cy`, `r` (or `rx`, `ry`) and the focal point `fx`, `fy`; its `Stop`s are its children. */
-  let { children, ref, animatedProps, ...props }: Omit<RadialGradientProps, "children"> & { children?: Snippet } & SvgExtras = $props();
+  let { children, ref, ...props }: Omit<RadialGradientProps, "children"> & { children?: Snippet } & SvgExtras = $props();
   const resolveProps = createNativeProps();
   const hostRef = $derived(handleRef(ref));
   let version = $state(0);
@@ -17,4 +17,4 @@
   setContext(stopsKey, stops);
   const native = $derived.by(() => { void version; return radialGradientNativeProps(props, stops.read()); });
 </script>
-<native-foreign component="RNSVGRadialGradient" nativeProps={resolveProps({ ...native, ...(animatedProps ? { animatedProps } : null), ref: hostRef })}>{@render children?.()}</native-foreign>
+<native-foreign component="RNSVGRadialGradient" nativeProps={resolveProps({ ...native, ref: hostRef })}>{@render children?.()}</native-foreign>
