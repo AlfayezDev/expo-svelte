@@ -6,7 +6,7 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ### Changed
 
-- **Native builds and the development server run on [`vite-native`](https://github.com/AlfayezDev/vite-native).** The bundler that was part of this package is a package of its own, which React Native apps without Svelte use as well. Commands, options and output files are the same.
+- **Native builds and the development server run on [`@alfayez-dev/vite-native`](https://github.com/AlfayezDev/vite-native).** The bundler that was part of this package is a package of its own, which React Native apps without Svelte use as well. Commands, options and output files are the same.
 - **An import with an extension inside an npm package means that file, as in Metro.** `./Widget.js` in a package no longer becomes `Widget.android.js`. Nothing changes for imports without an extension, for the app's own files and for `.svelte` files.
 
 ### Fixed

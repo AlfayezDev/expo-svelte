@@ -491,8 +491,8 @@ importers:
   packages/expo-svelte:
     dependencies:
       '@alfayez-dev/vite-native':
-        specifier: github:AlfayezDev/vite-native#d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52
-        version: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
+        specifier: ^0.1.0
+        version: 0.1.0(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))
       '@babel/parser':
         specifier: 7.29.8
         version: 7.29.8
@@ -623,9 +623,8 @@ packages:
       typescript:
         optional: true
 
-  '@alfayez-dev/vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52':
-    resolution: {gitHosted: true, integrity: sha512-dBdqwwTzIUMXCvccx5FCrKpukrnJUM2wohUAaT9YvdmTWnkgGwz6pt0OFrYvKkfOZoE6zD1TR5c6BgIq8ytpug==, tarball: https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52}
-    version: 0.1.0
+  '@alfayez-dev/vite-native@0.1.0':
+    resolution: {integrity: sha512-1tRImJSlN17In51yOUUAJFC1SGVnu9n8a3VWoIKNF/xC90WPNzxONcCwvYOajbm+fvlryb5pKWRvgGwosIqwYg==}
     engines: {node: '>=22.0.0'}
     hasBin: true
     peerDependencies:
@@ -5309,7 +5308,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  '@alfayez-dev/vite-native@https://codeload.github.com/AlfayezDev/vite-native/tar.gz/d21fc9c8e4b0adb4c661ad71e7e39dd0c944bd52(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))':
+  '@alfayez-dev/vite-native@0.1.0(@babel/core@7.29.7(supports-color@8.1.1))(expo@59.0.1)(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.1)(supports-color@8.1.1))(react-refresh@0.14.2)(react@19.3.1)(supports-color@8.1.1)(vite@8.4.2(@types/node@26.6.6)(esbuild@0.28.2)(terser@5.51.2))':
     dependencies:
       '@babel/code-frame': 7.29.20
       '@babel/parser': 7.29.8
