@@ -5,7 +5,7 @@ import { patchFiles } from "../../src/doctor/patches.ts";
 import { createProject } from "../support/project.ts";
 import { peerVersion } from "../support/versions.ts";
 import { fixture, library, readJson, initProjects } from "./support/init-project.ts";
-import { appDependencies, appNames, expoModulesCoreVersion, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
+import { appDependencies, appNames, expoNativePackages, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
 import { compile } from "svelte/compiler";
 import { requiredSvelte } from "../../src/svelte-build.ts";
 
@@ -471,19 +471,22 @@ export default defineConfig({
 });
 
 describe("the Metro config package follows React Native", () => {
-  test("a fresh app gets the expo-modules-core that this repository builds with, and not the newest", () => {
+  test("a fresh app gets Expo's native packages at the versions this repository builds with, and not the newest", () => {
     const root = project();
     run(root);
-    const override = `  expo-modules-core: ${expoModulesCoreVersion}\n`;
-    expect(readFileSync(join(root, "pnpm-workspace.yaml"), "utf8")).toContain(override);
-    expect(readFileSync(resolve(import.meta.dirname, "../../../../pnpm-workspace.yaml"), "utf8")).toContain(override);
+    const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+    for (const [name, version] of Object.entries(expoNativePackages)) {
+      expect(yaml).toContain(`  ${name}: ${version}\n`);
+      const installed = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../node_modules", name, "package.json"), "utf8")) as { version: string };
+      expect(`${name} ${version}`).toBe(`${name} ${installed.version}`);
+    }
   });
 
   test("a fresh app gets @react-native/metro-config pinned to the React Native version init writes, so the install does not take another React Native's beside it", () => {
     const root = project();
     const plan = planInit(root);
     const workspace = plan.changes.find((change) => change.path === "pnpm-workspace.yaml");
-    expect(workspace?.summary).toContain("overrides: expo-modules-core, @react-native/metro-config");
+    expect(workspace?.summary).toContain(`overrides: ${Object.keys(expoNativePackages).join(", ")}, @react-native/metro-config`);
     expect(appDependencies["react-native"]).toBe(peerVersion("react-native"));
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");

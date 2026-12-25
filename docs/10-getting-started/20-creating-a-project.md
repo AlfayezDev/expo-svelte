@@ -51,7 +51,7 @@ Turns the SvelteKit project into an Expo Svelte one. It prints a plan, makes the
 expo-svelte init: /home/you/my-app
 
   edit    package.json                       "main", svelte 5.61.0 (exact: …), @sveltejs/kit 3.5.2 (exact: …), 5 dependencies, scripts, …
-  edit    pnpm-workspace.yaml                allowBuilds: esbuild, overrides: expo-modules-core, @react-native/metro-config, virtualStoreDirMaxLength: 60
+  edit    pnpm-workspace.yaml                allowBuilds: esbuild, overrides: expo-asset, …, @react-native/metro-config, virtualStoreDirMaxLength: 60
   create  app.json                           my-app, dev.example.myapp
   edit    vite.config.ts                     expoSvelte() alongside SvelteKit's plugin
   create  src/lib/theme.ts                   light and dark colours for the native screens

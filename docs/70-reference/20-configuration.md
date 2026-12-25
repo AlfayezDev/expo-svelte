@@ -50,14 +50,20 @@ allowBuilds:
   esbuild: true
 
 overrides:
+  expo-asset: 59.0.0
+  expo-constants: 59.0.0
+  expo-file-system: 59.0.0
+  expo-font: 59.0.0
+  expo-keep-awake: 59.0.0
   expo-modules-core: 59.0.1
+  expo-modules-jsi: 59.0.1
   "@react-native/metro-config": 0.89.0
 
 virtualStoreDirMaxLength: 60
 ```
 
 - `allowBuilds` lets esbuild run its install script. Without it, pnpm stops with `ERR_PNPM_IGNORED_BUILDS`.
-- `overrides` keeps two packages at the versions that go with React Native 0.89.0. Otherwise a new install takes newer ones, and `expo-modules-core` 59.0.3 and later do not compile with it.
+- `overrides` keeps packages at the versions that go with React Native 0.89.0. Otherwise a new install takes the newest, and `expo-modules-core` 59.0.3 and later do not compile with it.
 - `virtualStoreDirMaxLength` is how long a folder name of `node_modules/.pnpm` may be before pnpm cuts it (at `60`, pnpm hashes before any `=` so Android's prefab tool never fails with `CXX1429`).
 
 ## Patches

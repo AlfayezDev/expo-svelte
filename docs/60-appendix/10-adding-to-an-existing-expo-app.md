@@ -25,7 +25,13 @@ The first install already needs these settings. If your project isn't a pnpm wor
 allowBuilds:
   esbuild: true
 overrides:
+  expo-asset: 59.0.0
+  expo-constants: 59.0.0
+  expo-file-system: 59.0.0
+  expo-font: 59.0.0
+  expo-keep-awake: 59.0.0
   expo-modules-core: 59.0.1
+  expo-modules-jsi: 59.0.1
   "@react-native/metro-config": 0.89.0
 virtualStoreDirMaxLength: 60
 ```
