@@ -146,7 +146,7 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		// UI-thread scroll-driven visual bindings (`ScrollDrive`), commit-ordered viewport holds (`ViewportHold`), and native paint-only transitions / single-commit FLIP (`EngineAnimator`)
 		"scrollDrive", "setViewportHold", "clearViewportHold", "engineAnimate", "engineCancelAnim", "engineArmFlip",
 		// native startup chrome manifest persistence/dismissal, app locale, and frame-0 navigation mount boost
-		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "boostMount",
+		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "setColorScheme", "boostMount",
 		// Direct Engine hybrid foreign slot binding/teardown and UI-thread layout animation flags
 		"bindForeignSlot", "prepareForeignUnmount", "setDirectLayoutAnim",
 		// Native EngineImage cache & prefetch helpers
