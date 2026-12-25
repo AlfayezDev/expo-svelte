@@ -1,6 +1,6 @@
 // C++20 ASan+UBSan+LSan verification suite for DirectEngineCore:
 //   - All view kinds + wire decoder & topological OP_REMOVE < OP_DELETE / OP_INSERT checks
-//   - 3-way nav parity: NavBinaryWire <-> Android PropsEncoderNavRecords.h <-> iOS ExpoSvelteID.cpp
+//   - Nav binary parity: NavBinaryWire <-> Android/iOS Direct Engine hosts
 //   - Differential layout parity (fractional DPR, RTL symmetry, contentInsets=padding+border,
 //     Text/Input fontScale invalidation, Modal detached Yoga root, intrinsic sizing, Scroll gBCR,
 //     StyleAtomPool + CMD_UNSET_PROP)
@@ -9,6 +9,7 @@
 
 #include "DirectEngineCore.h"
 #include "DirectEventRing.h"
+#include "rules/GestureArenaCore.h"
 #include "rules/SvelteScreensCore.h"
 
 #include <algorithm>
@@ -1146,39 +1147,9 @@ void testAnimatedLayoutAndModalBoundary() {
   assert(core.getLayoutFrame(box.handle.tag, r0));
   assert(std::abs(r0.width - 100.f) < 0.01f && std::abs(r0.height - 40.f) < 0.01f);
 
-  // 1. UI-thread animated layout override (`width: 100 -> 220`, `height: 40 -> 88`) emits updated frames synchronously.
-  AnimatedLayoutOp animOps[2] = {
-      {kStyleWidth, 0, kUnitPoint, 220.f},
-      {kStyleHeight, 0, kUnitPoint, 88.f},
-  };
-  std::vector<int32_t> frames;
-  assert(core.applyAnimatedLayout(box.handle.tag, animOps, 2, frames) == CoreStatus::Ok);
-  assert(frames.size() >= 10 && frames[0] == box.handle.tag);
-  LayoutRect rAnim{};
-  assert(core.getLayoutFrame(box.handle.tag, rAnim));
-  assert(std::abs(rAnim.width - 220.f) < 0.01f && std::abs(rAnim.height - 88.f) < 0.01f);
-
-  // 2. Concurrent JS prop update on the same node MUST NOT clobber the active UI-thread layout override,
-  //    AND must update the saved base value so `clearAnimatedLayout` restores the NEW base (`150`!).
-  const int32_t jsUpdateCmds[] = {
-      kCmdSetProp, box.handle.tag, kStyleWidth, kUnitPoint, fbits(150.f),
-  };
-  assert(core.execCommands(jsUpdateCmds, 5, nullptr, 0) == CoreStatus::Ok);
-  assert(core.commit(1, 2, b) == CoreStatus::Ok);
-  LayoutRect rDuringJs{};
-  assert(core.getLayoutFrame(box.handle.tag, rDuringJs));
-  assert(std::abs(rDuringJs.width - 220.f) < 0.01f);
-
-  // 3. Clearing animated layout restores the latest committed JS base (`width: 150, height: 40`).
-  assert(core.clearAnimatedLayout(box.handle.tag, frames) == CoreStatus::Ok);
-  assert(!frames.empty());
-  LayoutRect rRestored{};
-  assert(core.getLayoutFrame(box.handle.tag, rRestored));
-  assert(std::abs(rRestored.width - 150.f) < 0.01f && std::abs(rRestored.height - 40.f) < 0.01f);
-
-  // 4. `setModalSize` marks modal dirty and re-lays out `modalChild`, and `getBoundingClientRect` stops at `kModal`.
+  // `setModalSize` marks modal dirty and re-lays out `modalChild`, and `getBoundingClientRect` stops at `kModal`.
   assert(core.setModalSize(modal.handle.tag, 320.f, 500.f) == CoreStatus::Ok);
-  assert(core.commit(1, 3, b) == CoreStatus::Ok);
+  assert(core.commit(1, 2, b) == CoreStatus::Ok);
   LayoutRect mr{};
   assert(core.getBoundingClientRect(modalChild.handle.tag, true, mr));
   assert(std::abs(mr.x) < 0.01f && std::abs(mr.y) < 0.01f);
@@ -1186,7 +1157,7 @@ void testAnimatedLayoutAndModalBoundary() {
 
   assert(core.destroySurface(1) == CoreStatus::Ok);
   assert(core.yogaAllocatedCount() == 0);
-  std::printf("PASS  direct:animated-layout-and-modal (UI override, concurrent JS preserve, base restore, modal boundary)\n");
+  std::printf("PASS  direct:modal-detached-root (modal resize, detached Yoga root, gBCR boundary)\n");
 }
 
 void testJustifyAndPercentRadius() {
@@ -2301,17 +2272,6 @@ void testFableAuditCoreInvariants() {
     OutBatch b;
     assert(core.commit(5, 1, b) == CoreStatus::Ok);
 
-    // Animate box to display:none (wire code 1), then clearAnimatedLayout -> must restore to display:flex (80x40)!
-    AnimatedLayoutOp hideOp{kStyleDisplay, 0, kUnitPoint, 1.f};
-    std::vector<int32_t> frames;
-    assert(core.applyAnimatedLayout(box.handle.tag, &hideOp, 1u, frames) == CoreStatus::Ok);
-    LayoutRect rHidden{};
-    assert(core.getLayoutFrame(box.handle.tag, rHidden) && rHidden.width == 0.f && rHidden.height == 0.f);
-    assert(core.clearAnimatedLayout(box.handle.tag, frames) == CoreStatus::Ok);
-    LayoutRect rRestored{};
-    assert(core.getLayoutFrame(box.handle.tag, rRestored));
-    assert(std::abs(rRestored.width - 80.f) < 0.01f && std::abs(rRestored.height - 40.f) < 0.01f);
-
     // Unset overflow on kScroll -> must retain clipsToBounds=true (overflow=1 on wire), NOT reset to visible!
     const int32_t unsetOverflow[] = {kCmdUnsetProp, scroll.handle.tag, kStyleOverflow};
     assert(core.execCommands(unsetOverflow, 3u, nullptr, 0) == CoreStatus::Ok);
@@ -2664,13 +2624,11 @@ void testUnifiedLifetimesAndMutants20to22() {
     assert(m20.destroySurface(72) == CoreStatus::Ok);
   }
 
-  // Owner-slot teardown race (`EXITING` view + active MotionNode + active Gesture) + Mutant M21.
+  // Owner-slot teardown contract (`EXITING` view + UI-thread MotionGraph & GestureArena teardown on native reclaim).
   {
     DirectEngineCore core;
     expo::sveltecore::motion::GraphState motion;
     expo::sveltecore::gesture::SpecStore gesture;
-    core.attachMotionCore(&motion);
-    core.attachGestureCore(&gesture);
 
     assert(core.createSurface(73, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
     auto root = core.createNode(73, kView);
@@ -2689,96 +2647,167 @@ void testUnifiedLifetimesAndMutants20to22() {
     assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
     assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
 
-    // Delete committed view -> enters PendingReclaim (`EXITING`); motion/gesture stay pinned until reclaimSlot.
+    // Delete committed view -> enters PendingReclaim (`EXITING`); motion/gesture stay pinned until native reclaim.
     assert(core.setChildren(root.handle.tag, nullptr, 0) == CoreStatus::Ok);
     assert(core.deleteNode(exiting.handle.tag, exiting.handle.gen) == CoreStatus::Ok);
     assert(core.commit(73, 2, b) == CoreStatus::Ok);
+    assert(core.arena().pendingReclaimCount() == 1u);
     assert(motion.liveNodeCount() == 1 && motion.liveBindingCount() == 1 && gesture.liveGestureCount() == 1);
 
-    // Native EXITING finishes -> reclaimSlots atomically cascades teardown to motion and gesture.
+    // Native EXITING finishes -> UI-thread host releases owned motion/gesture, then JS/core reclaims slot.
+    motion.releaseOwnedByTag(exiting.handle.tag);
+    gesture.detachTag(exiting.handle.tag);
     const uint16_t exSlot = exiting.handle.slot;
     assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::Ok);
     assert(motion.liveNodeCount() == 0 && motion.liveBindingCount() == 0 && gesture.liveGestureCount() == 0);
     // Double reclaim rejected cleanly.
     assert(core.reclaimSlots(&exSlot, 1) == CoreStatus::InvalidStateTransition);
     assert(core.destroySurface(73) == CoreStatus::Ok);
-
-    // Mutant M21: prematurely freeing MotionNode on OP_DELETE breaks the EXITING invariant.
-    DirectEngineCore m21;
-    expo::sveltecore::motion::GraphState m21Motion;
-    m21.attachMotionCore(&m21Motion);
-    m21.setDstMutant(21);
-    assert(m21.createSurface(74, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
-    auto r21 = m21.createNode(74, kView);
-    auto c21 = m21.createNode(74, kView);
-    assert(m21.setSurfaceRoot(74, r21.handle.tag) == CoreStatus::Ok);
-    assert(m21.setChildren(r21.handle.tag, &c21.handle.tag, 1) == CoreStatus::Ok);
-    assert(m21.commit(74, 1, b) == CoreStatus::Ok);
-    assert(m21Motion.createValue(1, 1.f) && m21Motion.setNodeOwner(1, c21.handle.tag));
-    assert(m21.deleteNode(c21.handle.tag, c21.handle.gen) == CoreStatus::Ok);
-    assert(m21Motion.liveNodeCount() == 0);  // Caught premature teardown before reclaimSlot.
-    assert(m21.destroySurface(74) == CoreStatus::Ok);
   }
 
-  // Surface unmount cascade under 100 active animations + 50 gestures + rich slabs + Mutant M22.
+  // Surface unmount emits OP_DELETE for all committed nodes so UI-thread host cascades 100 animations + 50 gestures cleanly.
   {
-    auto runSurfaceCascade = [](uint32_t mutantId, int32_t &outGesturesLeft) {
-      DirectEngineCore core;
-      expo::sveltecore::motion::GraphState motion;
-      expo::sveltecore::gesture::SpecStore gesture;
-      core.attachMotionCore(&motion);
-      core.attachGestureCore(&gesture);
-      core.setDstMutant(mutantId);
-      assert(core.createSurface(75, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
-      auto root = core.createNode(75, kView);
-      assert(core.setSurfaceRoot(75, root.handle.tag) == CoreStatus::Ok);
-      std::vector<int32_t> kids;
-      kids.reserve(100);
-      for (int i = 0; i < 100; ++i) {
-        auto n = core.createNode(75, (i % 3 == 0) ? kList : kView);
-        assert(n.status == CoreStatus::Ok);
-        kids.push_back(n.handle.tag);
-        assert(motion.createValue(i + 1, 0.f));
-        assert(motion.setNodeOwner(i + 1, n.handle.tag));
-        assert(motion.startTiming(i + 1, 1, 1.f, 300.f, expo::sveltecore::motion::kEaseLinear));
-        assert(motion.bindProp(i + 1, n.handle.tag, expo::sveltecore::motion::kPropOpacity, i + 1, 0, 0, nullptr, nullptr, nullptr));
-        if (i < 50) {
-          const int32_t gInts[] = {expo::sveltecore::gesture::kCmdUpsertTap, i + 1, n.handle.tag, expo::sveltecore::gesture::kFlagEnabled, 1, 260};
-          const float gFloats[] = {12.f};
-          assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
-        }
+    DirectEngineCore core;
+    expo::sveltecore::motion::GraphState motion;
+    expo::sveltecore::gesture::SpecStore gesture;
+    assert(core.createSurface(75, 360.f, 640.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(75, kView);
+    assert(core.setSurfaceRoot(75, root.handle.tag) == CoreStatus::Ok);
+    std::vector<int32_t> kids;
+    kids.reserve(100);
+    for (int i = 0; i < 100; ++i) {
+      auto n = core.createNode(75, (i % 3 == 0) ? kList : kView);
+      assert(n.status == CoreStatus::Ok);
+      kids.push_back(n.handle.tag);
+      assert(motion.createValue(i + 1, 0.f));
+      assert(motion.setNodeOwner(i + 1, n.handle.tag));
+      assert(motion.startTiming(i + 1, 1, 1.f, 300.f, expo::sveltecore::motion::kEaseLinear));
+      assert(motion.bindProp(i + 1, n.handle.tag, expo::sveltecore::motion::kPropOpacity, i + 1, 0, 0, nullptr, nullptr, nullptr));
+      if (i < 50) {
+        const int32_t gInts[] = {expo::sveltecore::gesture::kCmdUpsertTap, i + 1, n.handle.tag, expo::sveltecore::gesture::kFlagEnabled, 1, 260};
+        const float gFloats[] = {12.f};
+        assert(gesture.applyBatch(gInts, static_cast<uint32_t>(std::size(gInts)), gFloats, 1));
       }
-      assert(core.setChildren(root.handle.tag, kids.data(), static_cast<uint32_t>(kids.size())) == CoreStatus::Ok);
-      OutBatch b;
-      assert(core.commit(75, 1, b) == CoreStatus::Ok);
-      assert(motion.liveNodeCount() == 100 && motion.liveBindingCount() == 100 && gesture.liveGestureCount() == 50);
+    }
+    assert(core.setChildren(root.handle.tag, kids.data(), static_cast<uint32_t>(kids.size())) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(75, 1, b) == CoreStatus::Ok);
+    assert(motion.liveNodeCount() == 100 && motion.liveBindingCount() == 100 && gesture.liveGestureCount() == 50);
 
-      assert(core.destroySurface(75, nullptr) == CoreStatus::Ok);
-      assert(core.arena().liveCount() == 0u);
-      assert(core.arena().pendingReclaimCount() == 0u);
-      assert(core.yogaAllocatedCount() == 0u);
-      assert(core.liveKindSlabCount() == 0u);
-      assert(core.liveAuxSlabCount() == 0u);
-      assert(motion.liveNodeCount() == 0);
-      assert(motion.liveBindingCount() == 0);
-      core.assertInvariants();
-      outGesturesLeft = gesture.liveGestureCount();
-    };
-
-    int32_t cleanGesturesLeft = -1;
-    runSurfaceCascade(0u, cleanGesturesLeft);
-    assert(cleanGesturesLeft == 0);
-
-    int32_t mutantGesturesLeft = -1;
-    runSurfaceCascade(22u, mutantGesturesLeft);
-    assert(mutantGesturesLeft == 50);  // Mutant M22 leak caught deterministically.
+    OutBatch destroyBatch;
+    assert(core.destroySurface(75, &destroyBatch) == CoreStatus::Ok);
+    bool sawRootRemove = false;
+    std::vector<uint16_t> deletedSlots;
+    for (size_t i = 0; i < destroyBatch.ops.size();) {
+      const int32_t op = destroyBatch.ops[i++];
+      if (op == kOpRemove) {
+        const int32_t parentTag = destroyBatch.ops[i++];
+        const int32_t childTag = destroyBatch.ops[i++];
+        const int32_t index = destroyBatch.ops[i++];
+        assert(parentTag == 75 && childTag == root.handle.tag && index == 0);
+        assert(deletedSlots.empty());  // REMOVE must precede DELETE
+        sawRootRemove = true;
+      } else if (op == kOpDelete) {
+        const int32_t delTag = destroyBatch.ops[i++];
+        motion.releaseOwnedByTag(delTag);
+        gesture.detachTag(delTag);
+        deletedSlots.push_back(slotOfTag(delTag));
+      } else if (op == kOpEnd) {
+        break;
+      } else {
+        assert(false && "Unexpected op in destroySurface batch");
+      }
+    }
+    assert(sawRootRemove);
+    assert(deletedSlots.size() == 101u);
+    assert(core.reclaimSlots(deletedSlots.data(), static_cast<uint32_t>(deletedSlots.size())) == CoreStatus::Ok);
+    assert(core.arena().liveCount() == 0u);
+    assert(core.arena().pendingReclaimCount() == 0u);
+    assert(core.yogaAllocatedCount() == 0u);
+    assert(core.liveKindSlabCount() == 0u);
+    assert(core.liveAuxSlabCount() == 0u);
+    assert(motion.liveNodeCount() == 0);
+    assert(motion.liveBindingCount() == 0);
+    assert(gesture.liveGestureCount() == 0);
+    core.assertInvariants();
   }
 
-  std::printf("PASS  direct:unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutants M20..M22)\n",
+  std::printf("PASS  direct:unified-lifetimes (NodeProps=%zuB, 200-seed slab ABA + EXITING cascade + 100-anim/50-gesture surface teardown + Mutant M20)\n",
               sizeof(NodeProps));
 }
 
 void testTextMeasureCacheAndLookaheadM29() {
+  struct TextLookaheadItem {
+    const ParagraphSpec *spec = nullptr;
+    float widthDp = 0.f;
+    MeasureMode widthMode = MeasureMode::AtMost;
+    float heightDp = 0.f;
+    MeasureMode heightMode = MeasureMode::Undefined;
+    float density = 1.f;
+    float fontScale = 1.f;
+    bool rtl = false;
+  };
+  class CachedHostMeasurer final : public HostMeasurer {
+   public:
+    explicit CachedHostMeasurer(HostMeasurer &inner) noexcept : inner_(inner) {}
+    void setCategoryToken(int32_t token) noexcept { categoryToken_.store(token, std::memory_order_relaxed); }
+    void setDstMutant(uint32_t mutant) noexcept {
+      dstMutant_.store(mutant, std::memory_order_relaxed);
+      cache_.setDstMutant(mutant);
+    }
+    const TextMeasureCache<int32_t> &cache() const noexcept { return cache_; }
+    void invalidateCache() noexcept { cache_.invalidateAll(); }
+    uint32_t premeasureLookahead(const TextLookaheadItem *items, size_t count) {
+      if (!items || count == 0u) return 0u;
+      const size_t n = std::min<size_t>(count, 64u);
+      uint32_t warmed = 0u;
+      for (size_t i = 0u; i < n; ++i) {
+        const auto &it = items[i];
+        if (!it.spec || it.spec->fragments.empty()) continue;
+        (void)measureText(*it.spec, it.widthDp, it.widthMode, it.heightDp, it.heightMode, it.density, it.fontScale, it.rtl);
+        ++warmed;
+      }
+      return warmed;
+    }
+    MeasureResult measureText(
+        const ParagraphSpec &spec, float widthDp, MeasureMode widthMode, float heightDp, MeasureMode heightMode,
+        float density, float fontScale, bool rtl) override {
+      if (spec.fragments.size() == 1u) {
+        const auto &f = spec.fragments[0];
+        const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
+        const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
+        const bool effectiveRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
+        const uint32_t mutant = dstMutant_.load(std::memory_order_relaxed);
+        const float mult = mutant == 29u
+            ? 1.0f
+            : DeterministicHostMeasurer::effectiveFontScale(safeFontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+        const TextMeasureKey key = makeSingleTextMeasureKey(
+            spec, f, f.fontSizeDp * mult, f.letterSpacingDp * mult, f.lineHeightDp * mult,
+            widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl,
+            categoryToken_.load(std::memory_order_relaxed), false);
+        float w = 0.f, h = 0.f;
+        if (cache_.lookup(key, w, h)) return {w, h, -1};
+        const MeasureResult mr = inner_.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, safeFontScale, effectiveRtl);
+        cache_.insert(key, mr.widthDp, mr.heightDp, -1);
+        return mr;
+      }
+      return inner_.measureText(spec, widthDp, widthMode, heightDp, heightMode, density, fontScale, rtl);
+    }
+    MeasureResult measureInput(const InputMeasureSpec &spec, float w, MeasureMode wm, float h, MeasureMode hm, float d, float fs) override {
+      return inner_.measureInput(spec, w, wm, h, hm, d, fs);
+    }
+    MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float density) override {
+      return inner_.measureIntrinsicView(kind, styleCode, density);
+    }
+    MeasureResult measureForeign(int32_t slotTag, float w, MeasureMode wm, float h, MeasureMode hm) override {
+      return inner_.measureForeign(slotTag, w, wm, h, hm);
+    }
+   private:
+    HostMeasurer &inner_;
+    TextMeasureCache<int32_t> cache_{};
+    std::atomic<int32_t> categoryToken_{0};
+    std::atomic<uint32_t> dstMutant_{0u};
+  };
   struct CountingMeasurer final : HostMeasurer {
     DeterministicHostMeasurer base{};
     std::atomic<uint64_t> calls{0u};
@@ -2994,7 +3023,7 @@ void testPropUnsetAndDensityInvariants() {
     assert(iosCore.yogaAllocatedCount() == 0);
   }
 
-  // Dynamic kStyleDirection flip re-emits descendant text paraRtl + logical borders; applyAnimatedLayout rejects 33rd override; TextMeasureCache keys baseWritingDirection.
+  // Dynamic kStyleDirection flip re-emits descendant text paraRtl + logical borders; TextMeasureCache keys baseWritingDirection.
   {
     DirectEngineCore core;
     assert(core.createSurface(3, 390.f, 844.f, 2.f, 1.f, false) == CoreStatus::Ok);
@@ -3034,17 +3063,6 @@ void testPropUnsetAndDensityInvariants() {
     }
     assert(sawParaRtl1);
     assert(sawBorderRight8);
-
-    // applyAnimatedLayout cap: 33 distinct (propId, edge) overrides returns CapacityExceeded without mutating Yoga.
-    std::vector<AnimatedLayoutOp> ops33;
-    const int32_t edgeProps[4] = {kStyleMargin, kStylePadding, kStylePosition, kStyleBorderWidth};
-    for (int p = 0; p < 4; ++p) {
-      for (int e = 0; e < 8; ++e) ops33.push_back({edgeProps[p], e, kUnitPoint, 2.f});
-    }
-    ops33.push_back({kStyleWidth, 8, kUnitPoint, 123.f});
-    std::vector<int32_t> lo;
-    assert(core.applyAnimatedLayout(box.handle.tag, ops33.data(), static_cast<uint32_t>(ops33.size()), lo) == CoreStatus::CapacityExceeded);
-    assert(core.clearAnimatedLayout(box.handle.tag, lo) == CoreStatus::Ok);
 
     // TextMeasureCache distinguishes baseWritingDirection (-1 auto vs 0 explicit LTR) under effectiveRtl=false.
     TextMeasureCache<int32_t> cache;

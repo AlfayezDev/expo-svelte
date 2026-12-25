@@ -72,9 +72,6 @@ internal object TransitionRules {
     return out
   }
 
-  /** The screen coming in the default transition (the one on top on a push, the one below on a pop): transparent until 35 % of the movement. */
-  fun fadeIn(p: Float): Float = ((p - FADE_THROUGH) / (1f - FADE_THROUGH)).coerceIn(0f, 1f)
-
   /**
    * The fade of the screen below on a pop: [fade], the table's, unless the pop takes over a push that is less than 35 % done, when the screen on top is [topX] px
    * from its place and the push moves it [shift] px. That push has faded the screen below part of the way out and shows nothing on top yet, so the table's pop
@@ -312,7 +309,4 @@ internal object TransitionRules {
 
   /** The end of that strip; the same as its start when the screen has not moved. */
   fun stripEnd(left: Float, right: Float, translation: Float): Float = if (translation < 0f) right else left + translation
-
-  /** A dismissal a gesture started (the edge swipe, predictive back) that has taken the screen further right than the shift: it slides off across the width instead. */
-  fun exitsAcross(translation: Float, shift: Float): Boolean = translation > shift
 }

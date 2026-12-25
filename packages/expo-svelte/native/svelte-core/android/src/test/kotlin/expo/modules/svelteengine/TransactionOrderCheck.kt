@@ -371,7 +371,6 @@ private fun source(path: String) {
   expect("SvelteEngineModule routes dispatchCommand through TransactionOrder", mod.contains("manager.submitCommand(tag, name, args)"), true)
   expect("SvelteEngineModule wires single coalesced directWake event", mod.contains("\"directWake\"") && mod.contains("manager.onDirectWake"), true)
   val scroll = File("$dir/views/EngineScroll.kt").readText().replace(Regex("\\s+"), " ")
-  expect("EngineScroll/HScroll implement full RNGH ScrollViewHook parity", scroll.split("override fun shouldClearChildTouchTargets() = true").size - 1 == 2 && scroll.split("override fun shouldStopNestedScroll() = true").size - 1 == 2, true)
   expect("EngineScroll/HScroll sync Frames.layoutContent before clamping scroll commands", scroll.split("Frames.layoutContent(this)").size - 1 >= 8, true)
   val a11ySrc = File("$dir/A11y.kt").readText()
   val delegateIdx = a11ySrc.indexOf("ViewCompat.setAccessibilityDelegate(view, EngineDelegate(st))")

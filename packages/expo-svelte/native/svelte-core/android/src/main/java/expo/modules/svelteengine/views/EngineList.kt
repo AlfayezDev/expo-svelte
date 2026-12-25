@@ -12,7 +12,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
-import com.swmansion.gesturehandler.core.NativeViewGestureHandler.NativeViewGestureHandlerHook
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.ListAnchorCoreJni
 import expo.modules.svelteengine.Props
@@ -29,7 +28,7 @@ import kotlin.math.roundToInt
  * Uses pre-allocated flat primitive JNI buffers so scroll and fling frames perform zero
  * Kotlin/JNI heap allocations while preserving exact `(anchorKey, anchorOffsetPx)` invariance.
  */
-class EngineList(context: Context) : EngineView(context), EngineScrollable, NativeViewGestureHandlerHook {
+class EngineList(context: Context) : EngineView(context), EngineScrollable {
   var native: SvelteEngineNative? = null
 
   /** Synchronous UI-thread scroll listener for `MotionGraph` bindings (`scrollX`, `scrollY` px). */
@@ -776,12 +775,6 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     if (delta == 0) return
     performScrollStep(delta, 0f)
   }
-
-  // RNGH NativeViewGestureHandlerHook compatibility
-  override fun shouldCancelRootViewGestureHandlerIfNecessary() = true
-  override fun shouldStopNestedScroll() = true
-  override fun shouldClearChildTouchTargets() = true
-  override fun sendTouchEvent(view: View?, event: MotionEvent): Boolean = onTouchEvent(event)
 
   private fun recycleTracker() {
     tracker?.recycle()

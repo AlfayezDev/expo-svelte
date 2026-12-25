@@ -211,7 +211,6 @@ class NodeArena {
     else if (prev == SlotState::Live) --liveCount_;
     ++pendingReclaimCount_;
     state_[slot] = SlotState::PendingReclaim;
-    auxMask_[slot] = kAuxNone;
     return CoreStatus::Ok;
   }
 
@@ -220,7 +219,6 @@ class NodeArena {
     if (state_[slot] != SlotState::PendingReclaim) return CoreStatus::InvalidStateTransition;
     assert(parent_[slot] == kNoSlot);
     assert(firstChild_[slot] == kNoSlot);
-    assert(auxMask_[slot] == kAuxNone);
     --pendingReclaimCount_;
     state_[slot] = SlotState::Free;
     kind_[slot] = kSkip;
@@ -307,7 +305,6 @@ class NodeArena {
   int32_t tagOf(uint16_t s) const noexcept { return packDirectTag(s, gen_[s]); }
   SlotState stateOf(uint16_t s) const noexcept { return state_[s]; }
   Kind kindOf(uint16_t s) const noexcept { return kind_[s]; }
-  void setAuxBit(uint16_t s, uint16_t bit) noexcept { auxMask_[s] |= bit; }
   uint8_t surfaceIdxOf(uint16_t s) const noexcept { return surfaceSlot_[s]; }
   uint32_t parentOf(uint16_t s) const noexcept { return parent_[s]; }
   uint32_t firstChildOf(uint16_t s) const noexcept { return firstChild_[s]; }
@@ -338,7 +335,6 @@ class NodeArena {
       gen_[s] = 0u;
       state_[s] = SlotState::Free;
       kind_[s] = kSkip;
-      auxMask_[s] = kAuxNone;
       surfaceSlot_[s] = 0xFFu;
       parent_[s] = kNoSlot;
       firstChild_[s] = kNoSlot;
@@ -367,7 +363,6 @@ class NodeArena {
           assert(firstChild_[s] == kNoSlot);
           assert(lastChild_[s] == kNoSlot);
           assert(childCount_[s] == 0);
-          assert(auxMask_[s] == kAuxNone);
           assert(surfaceSlot_[s] == 0xFFu);
           ++cFree;
           break;
@@ -403,7 +398,6 @@ class NodeArena {
         case SlotState::PendingReclaim:
           assert(parent_[s] == kNoSlot);
           assert(firstChild_[s] == kNoSlot);
-          assert(auxMask_[s] == kAuxNone);
           assert(surfaceSlot_[s] == 0xFFu);
           ++cPend;
           break;
@@ -448,7 +442,6 @@ class NodeArena {
     gen_[slot] = fullGen;
     state_[slot] = SlotState::Allocated;
     kind_[slot] = kind;
-    auxMask_[slot] = kAuxNone;
     surfaceSlot_[slot] = surfaceIdx;
     parent_[slot] = kNoSlot;
     firstChild_[slot] = kNoSlot;
@@ -491,7 +484,6 @@ class NodeArena {
     gen_.resize(nextCap, 0u);
     state_.resize(nextCap, SlotState::Free);
     kind_.resize(nextCap, kSkip);
-    auxMask_.resize(nextCap, kAuxNone);
     surfaceSlot_.resize(nextCap, 0xFFu);
     parent_.resize(nextCap, kNoSlot);
     firstChild_.resize(nextCap, kNoSlot);
@@ -562,7 +554,6 @@ class NodeArena {
   std::vector<uint32_t> gen_;
   std::vector<SlotState> state_;
   std::vector<Kind> kind_;
-  std::vector<uint16_t> auxMask_;
   std::vector<uint8_t> surfaceSlot_;
   std::vector<uint32_t> parent_;
   std::vector<uint32_t> firstChild_;

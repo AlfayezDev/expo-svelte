@@ -372,7 +372,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
       x = { i -> if (i < samples) ev.getHistoricalX(index, i) else ev.getX(index) },
       y = { i -> if (i < samples) ev.getHistoricalY(index, i) else ev.getY(index) },
       claims = { k, dx, dy -> claimers[k]?.claims(dx, dy) == true },
-      handlersOwnAt = { false },
     )
     if (outcome.kind != ClaimOutcome.Kind.CLAIM) return
     claimers[outcome.claimer]?.claim(ev, outcome.sample)

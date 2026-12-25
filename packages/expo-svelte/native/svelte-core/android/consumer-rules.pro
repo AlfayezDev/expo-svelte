@@ -3,7 +3,6 @@
 # `expo.modules.sveltepush.enabled` meta-data first): R8 is told not to stop on the references it cannot resolve.
 -dontwarn com.google.firebase.messaging.**
 -dontwarn com.google.android.gms.tasks.**
--dontwarn com.swmansion.**
 
 # Room creates its database class by reflection, through its constructor without arguments. react-native-maps brings WorkManager, whose Room (2.5.0) ships the rule
 # `-keep class * extends androidx.room.RoomDatabase`, which keeps the class and, in the strict full mode of keep rules that Android Gradle plugin 9 turns on, not the
@@ -31,9 +30,6 @@
 -keep class expo.modules.svelteengine.MountingManager {
   public void onTransaction(int, int[], java.lang.String[], java.lang.Object[]);
   public void onDirectWake();
-  public void applyDirectLayoutFrames(int[], int);
-  public void applyDirectReanimatedPaint(int, int, float[], int[]);
-  public void clearDirectReanimated(int);
   public void submitMotionBatch(int[], float[]);
   public void submitGestureBatch(int[], float[]);
   public int[] drainReclaimedDirectSlots();

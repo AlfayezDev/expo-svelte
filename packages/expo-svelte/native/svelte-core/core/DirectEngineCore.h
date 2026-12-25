@@ -11,7 +11,6 @@
 #include "StyleAtomPool.h"
 #include "TextMeasurer.h"
 #include "WireConstants.h"
-#include "rules/GestureArenaCore.h"
 #include "rules/MotionGraphCore.h"
 
 #include <yoga/Yoga.h>
@@ -153,13 +152,6 @@ struct ForeignFrameUpdate {
   int32_t heightPx = 0;
   float widthDp = 0.f;
   float heightDp = 0.f;
-};
-
-struct AnimatedLayoutOp {
-  int32_t propId = 0;
-  int32_t edge = 0;
-  int32_t unit = 0;
-  float val = 0.f;
 };
 
 // Per-commit and cumulative observability counters (`DirectEngineCore::lastCommitTelemetry()`).
@@ -685,18 +677,11 @@ class DirectEngineCore {
     hasPublishedMotionTelemetry_ = true;
   }
   bool readMotionTelemetry(motion::MotionTelemetry &out) const noexcept {
-    if (motionCore_ != nullptr) {
-      out = motionCore_->telemetry();
-      return true;
-    }
     std::lock_guard<std::mutex> lock(scrollMutex_);
     if (!hasPublishedMotionTelemetry_) return false;
     out = publishedMotionTelemetry_;
     return true;
   }
-  // Owner-cascading rule engine hooks (Tier 2 lifetime teardown on `reclaimSlots` / `destroySurface`).
-  void attachMotionCore(motion::GraphState *motion) noexcept { motionCore_ = motion; }
-  void attachGestureCore(gesture::SpecStore *gesture) noexcept { gestureCore_ = gesture; }
   uint32_t liveKindSlabCount() const noexcept {
     return scrollPool_.liveCount() + inputPool_.liveCount() + switchPool_.liveCount() +
            spinnerPool_.liveCount() + imagePool_.liveCount() + modalPool_.liveCount() +
@@ -705,7 +690,7 @@ class DirectEngineCore {
   }
   uint32_t liveAuxSlabCount() const noexcept {
     return edgePool_.liveCount() + decorPool_.liveCount() + a11yPool_.liveCount() +
-           textPool_.liveCount() + navPool_.liveCount() + overridePool_.liveCount();
+           textPool_.liveCount() + navPool_.liveCount();
   }
   // Android emits physical pixels (`true`); iOS UIKit operates in points (`false`) while Yoga still snaps to Retina scale.
   void setEmitPixels(bool emitPixels) noexcept { emitPixels_ = emitPixels; }
@@ -764,16 +749,6 @@ class DirectEngineCore {
   // Run standalone Yoga layout + iterative topological diff -> emit `OP_CREATE..OP_END`.
   [[nodiscard]] CoreStatus commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch);
 
-  // UI-thread Reanimated / CSS layout animation overrides: applies animated Yoga props, runs standalone
-  // `YGNodeCalculateLayout`, diffs committed frames, and outputs 10-int frames `[tag, x..displayNone]`
-  // for synchronous UI-thread placement in the same Choreographer frame.
-  [[nodiscard]] CoreStatus applyAnimatedLayout(
-      int32_t tag,
-      const AnimatedLayoutOp *ops,
-      uint32_t count,
-      std::vector<int32_t> &outLayoutOps);
-  [[nodiscard]] CoreStatus clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps);
-
   // Thread-safe leaf-locked scroll offset update (Main thread -> leaf lock level 0).
   void updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept;
 
@@ -824,7 +799,6 @@ class DirectEngineCore {
     int32_t lastPreparedHandle = -1;
     uint16_t textSlab = kNoSlab;
     uint16_t navSlab = kNoSlab;
-    uint16_t overrideSlab = kNoSlab;
   };
 
   static constexpr uint32_t kMaxBoundaryDirtySlots = 16u;
@@ -858,17 +832,6 @@ class DirectEngineCore {
     }
   };
 
-  struct AnimatedLayoutOverride {
-    AnimatedLayoutOp op{};
-    int32_t baseUnit = kUnitUndefined;
-    float baseVal = 0.f;
-  };
-
-  struct OverrideBucket {
-    std::vector<AnimatedLayoutOverride> ops;
-    void resetForReuse() noexcept { ops.clear(); }
-  };
-
   template <typename T>
   T &ensureSlab(uint16_t &idx, SlabPool<T> &pool) {
     if (idx == kNoSlab) idx = pool.alloc();
@@ -896,9 +859,7 @@ class DirectEngineCore {
   BlurState &ensureBlurState(uint16_t slot) { return ensureKindSlab<kBlur>(slot, blurPool_); }
   PluginState &ensurePluginState(uint16_t slot) { return ensureKindSlab<kDirectPlugin>(slot, pluginPool_); }
   CanvasState &ensureCanvasState(uint16_t slot) { return ensureKindSlab<kCanvas>(slot, canvasPool_); }
-  OverrideBucket &ensureOverrideBucket(uint16_t slot) { return ensureSlab(aux_[slot].overrideSlab, overridePool_); }
   void releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept;
-  void cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept;
 
   void ensureParallelCapacity(uint32_t cap);
   void initSlotStorage(uint16_t slot, Kind kind);
@@ -954,19 +915,11 @@ class DirectEngineCore {
       float height,
       YGMeasureMode heightMode);
 
-  void applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept;
-  void snapshotYogaBaseOp(YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept;
-  void restoreAnimatedLayoutBase(uint16_t slot) noexcept;
-  void reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept;
-  CoreStatus runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps);
-
   DeterministicHostMeasurer defaultMeasurer_{};
   HostMeasurer *measurer_ = nullptr;
   YGConfigRef ygConfig_ = nullptr;
   NodeArena arena_{};
   StyleAtomPool atomPool_{};
-  motion::GraphState *motionCore_ = nullptr;
-  gesture::SpecStore *gestureCore_ = nullptr;
 
   std::vector<YGNodeRef> ygNodes_;
   std::vector<YGNodeRef> modalRootYg_;
@@ -980,7 +933,6 @@ class DirectEngineCore {
   SlabPool<A11yAux> a11yPool_;
   SlabPool<TextAux> textPool_;
   SlabPool<nav::NavSpec> navPool_;
-  SlabPool<OverrideBucket> overridePool_;
   SlabPool<ScrollState> scrollPool_;
   SlabPool<InputState> inputPool_;
   SlabPool<SwitchState> switchPool_;

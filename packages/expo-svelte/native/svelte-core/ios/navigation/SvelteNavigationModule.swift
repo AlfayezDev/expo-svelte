@@ -54,12 +54,6 @@ public final class SvelteNavigationModule: Module {
       }
       return true
     }
-
-    // Dismisses any active frame-0 startup chrome overlay atomically after the first Fabric commit.
-    Function("dismissStartupChrome") { () -> Bool in
-      SvelteStartupChromeOverlay.shared.dismiss()
-      return true
-    }
   }
 }
 

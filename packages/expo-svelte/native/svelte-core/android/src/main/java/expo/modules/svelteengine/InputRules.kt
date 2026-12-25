@@ -130,19 +130,7 @@ object InputRules {
   }
 
   /**
-   * Whether the platform masks the text of an input of this [type]: `TextView.isPasswordInputType`, whose `setInputType` then sets `PasswordTransformationMethod`. A text password
-   * (`secureTextEntry`), a web password and a number password (the numeric keyboards'); not `visible-password`.
-   */
-  fun isPassword(type: Int): Boolean {
-    val variation = type and (TYPE_MASK_CLASS or TYPE_MASK_VARIATION)
-    return variation == (TYPE_CLASS_TEXT or TYPE_TEXT_VARIATION_PASSWORD) || variation == (TYPE_CLASS_TEXT or TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
-      variation == (TYPE_CLASS_NUMBER or TYPE_NUMBER_VARIATION_PASSWORD)
-  }
-
-  /**
-   * Whether a field masks its text: `secureTextEntry`, except under the `visible-password` keyboard, which wins over it (as it does in React Native's flags). Not a question for [isPassword] of
-   * the type: React Native's own flags for a secure field with the email, phone or url keyboard (`0x40a1`, `0x13`, `0x80`) are no password type to Android, whose `setInputType` then
-   * leaves the text unmasked (React Native shows it: a known gap of its own). A password shown in plain text is worse than a flag that differs, so the masking is the field's to set by itself.
+   * Whether a field masks its text: `secureTextEntry`, except under the `visible-password` keyboard, which wins over it (as it does in React Native's flags).
    */
   fun masks(secure: Boolean, keyboard: Int): Boolean = secure && keyboard != KEYBOARD_VISIBLE_PASSWORD
 

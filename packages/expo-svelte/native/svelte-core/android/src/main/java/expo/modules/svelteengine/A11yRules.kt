@@ -85,9 +85,6 @@ object A11yRules {
     return null
   }
 
-  /** The ids of every action [names] declares, in order. */
-  fun actionIds(names: Array<String>): IntArray = IntArray(names.size) { actionId(names[it]) }
-
   /** Strings React Native resolves from its resources for a role description (`R.string.*_description`). */
   enum class RoleText { LINK, IMAGE, IMAGEBUTTON, SUMMARY, ALERT, COMBOBOX, MENU, MENUBAR, MENUITEM, PROGRESSBAR, RADIOGROUP, SCROLLBAR, SPINBUTTON, TAB, TABLIST, TIMER, TOOLBAR }
 

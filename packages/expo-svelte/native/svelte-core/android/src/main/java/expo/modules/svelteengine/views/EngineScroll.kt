@@ -15,7 +15,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
-import com.swmansion.gesturehandler.core.NativeViewGestureHandler.NativeViewGestureHandlerHook
 import expo.modules.svelteengine.SvelteEngineNative
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -569,7 +568,7 @@ private fun resetOffset(view: ViewGroup, standIn: View, offset: Boolean, scrollT
   view.removeView(standIn)
 }
 
-class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineScrollable, NativeViewGestureHandlerHook {
+class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineScrollable {
   override val node = NodeState()
   val bridge = ScrollBridge(this, node)
   private val standIn by lazy(LazyThreadSafetyMode.NONE) { View(context) }
@@ -657,20 +656,6 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
     return super.onTouchEvent(ev)
   }
 
-  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7):
-  // full parity with RNGH's `ScrollViewHook`: clears stale child touch targets on UP so the root's next ACTION_CANCEL
-  // cannot hit `ScrollView.onInterceptTouchEvent` and call `springBack()` to abort the fling that UP just started.
-  override fun shouldCancelRootViewGestureHandlerIfNecessary() = true
-
-  override fun shouldStopNestedScroll() = true
-
-  override fun shouldClearChildTouchTargets() = true
-
-  override fun sendTouchEvent(view: View?, event: MotionEvent): Boolean {
-    bridge.onDispatch(event)
-    return onTouchEvent(event)
-  }
-
   override fun fling(velocityY: Int) {
     if (bridge.snapping) bridge.flingAndSnap(velocityY) else super.fling(velocityY)
   }
@@ -706,7 +691,7 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
   }
 }
 
-class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNode, EngineScrollable, NativeViewGestureHandlerHook {
+class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNode, EngineScrollable {
   override val node = NodeState()
   val bridge = ScrollBridge(this, node)
   private val standIn by lazy(LazyThreadSafetyMode.NONE) { View(context) }
@@ -791,19 +776,6 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
     if (!bridge.scrollEnabled || !bridge.canBeTouchTarget) return false
     bridge.onTouch(ev)
     return super.onTouchEvent(ev)
-  }
-
-  // react-native-gesture-handler's `Gesture.Native()` on this view (SPEC.md, "Gestures", Android contract item 7):
-  // full parity with RNGH's `ScrollViewHook` (prevents stale child targets from aborting flings on ACTION_CANCEL).
-  override fun shouldCancelRootViewGestureHandlerIfNecessary() = true
-
-  override fun shouldStopNestedScroll() = true
-
-  override fun shouldClearChildTouchTargets() = true
-
-  override fun sendTouchEvent(view: View?, event: MotionEvent): Boolean {
-    bridge.onDispatch(event)
-    return onTouchEvent(event)
   }
 
   override fun fling(velocityX: Int) {

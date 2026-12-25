@@ -13,7 +13,6 @@ internal object StyleRules {
   // The layers of a `boxShadow` are record 140's ints ([StyleRecords.SHADOW_INTS] each, the style's order, first on top: `BackgroundStyleApplicator` stacks them the other way round).
   // Every layer counts, a fully transparent one too (`0 0 0 0 transparent`, the focus ring switched off): React Native makes a drawable for it and draws the view's border with its own
   // `BorderDrawable`, so the view's border is drawn the same whether the ring is on or off.
-  fun colorOf(layers: IntArray, k: Int): Int = layers[k * StyleRecords.SHADOW_INTS + 4]
   fun isInset(layers: IntArray, k: Int): Boolean = layers[k * StyleRecords.SHADOW_INTS + 5] != 0
   fun layerCount(layers: IntArray?): Int = if (layers == null) 0 else layers.size / StyleRecords.SHADOW_INTS
 

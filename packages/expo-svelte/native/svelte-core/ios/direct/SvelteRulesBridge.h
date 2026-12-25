@@ -48,19 +48,15 @@ SVELTE_DIRECT_EXPORT
 
 @property(nonatomic) int32_t totalCount;
 @property(nonatomic) float estimatedItem;
-@property(nonatomic) float padStart;
 @property(nonatomic) float padEnd;
-@property(nonatomic) float keyboardInset;
 @property(nonatomic) int32_t overscan;
 @property(nonatomic) BOOL alignToEnd;
 @property(nonatomic) int32_t pendingJumpIndex;
 @property(nonatomic) float pendingJumpAlign;
 @property(nonatomic) BOOL pinnedToEnd;
-@property(nonatomic, readonly) float lastScrollOffset;
 
 - (void)updatePadStart:(float)nextPadStart;
 - (void)resetForEmpty;
-- (void)clearCaches;
 
 - (SvelteListLayoutSummary)layoutWithViewport:(float)viewport
                                  mountedItems:(nullable const SvelteMountedListItem *)mounted

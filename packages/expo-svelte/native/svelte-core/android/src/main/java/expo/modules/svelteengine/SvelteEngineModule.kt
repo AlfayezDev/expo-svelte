@@ -1,7 +1,6 @@
 package expo.modules.svelteengine
 
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -49,28 +48,16 @@ class SvelteEngineModule : Module() {
       }
     }
 
-    Function("install") { _: Boolean? ->
+    Function("install") {
       if (native != null) return@Function true
       val reactContext = appContext.reactContext as? ReactApplicationContext
         ?: throw IllegalStateException("SvelteEngine: no ReactApplicationContext")
-      val manifestDirect = try {
-        val ai = reactContext.packageManager.getApplicationInfo(
-          reactContext.packageName,
-          PackageManager.GET_META_DATA,
-        )
-        ai.metaData?.getBoolean("expo.modules.svelteengine.direct", true) != false
-      } catch (_: PackageManager.NameNotFoundException) {
-        true
-      }
       val launch = (appContext.currentActivity ?: reactContext.currentActivity)?.intent
       val lab = LabSwitches.read(
         reactContext.packageName,
         (reactContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
         engineExtra = { launch?.takeIf { it.hasExtra("svelteEngine") }?.getBooleanExtra("svelteEngine", true) },
-        gesturesExtra = { launch?.getBooleanExtra("svelteGestures", false) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
-        directExtra = { launch?.takeIf { it.hasExtra("svelteDirect") }?.getBooleanExtra("svelteDirect", true) },
-        manifestDirect = manifestDirect,
       )
       if (!lab.engineEnabled) {
         android.util.Log.i("SvelteEngine", "disabled by intent extra")
@@ -115,9 +102,6 @@ class SvelteEngineModule : Module() {
       true
     }
 
-    // Gestures run natively through `EngineGestureHost`; kept as a no-op for module compatibility.
-    Function("enableGestures") { false }
-
     // The commits JavaScript makes next belong together (a layout read needs one, the first frames of an animation are the next): the engine applies them in one message, so no
     // frame shows the first alone (`MountingManager.holdMounts`, SPEC.md "Transaction order"). Released by `releaseMounts`, or by itself after 100 ms.
     Function("holdMounts") { mountingManager?.holdMounts() }
@@ -133,11 +117,6 @@ class SvelteEngineModule : Module() {
     Function("saveStartupChrome") { encoded: String? ->
       val context = appContext.reactContext ?: return@Function false
       StartupChrome.save(context, encoded)
-      true
-    }
-
-    Function("dismissStartupChrome") {
-      StartupChrome.dismissActivityOverlay()
       true
     }
 

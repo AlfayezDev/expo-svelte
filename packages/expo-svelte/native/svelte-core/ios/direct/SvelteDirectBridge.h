@@ -68,12 +68,6 @@ SVELTE_DIRECT_EXPORT
 /// and flushes transient prepared text handles. Safe to call from any thread on module destroy / HMR reload.
 + (void)invalidate;
 
-/// Returns the monotonic invalidation epoch (useful for reload teardown tests).
-+ (uint64_t)currentEpoch;
-
-/// Returns YES if `tag` is in the Direct Engine generational handle range `[0x40020000..0x5FFFFFFE]`.
-+ (BOOL)isDirectTag:(int32_t)tag;
-
 /// Leaf-locked (L0 `scrollMutex_`, never blocks on `gCoreMutex`): updates scroll offset in points.
 + (void)updateScrollOffsetForTag:(int32_t)tag xPt:(float)xPt yPt:(float)yPt;
 
@@ -127,8 +121,6 @@ SVELTE_DIRECT_EXPORT
                       pageY:(const float *)pageY
                      localX:(const float *)localX
                      localY:(const float *)localY;
-
-+ (void)dispatchClickForTag:(int32_t)tag;
 
 + (void)dispatchInputEventForTag:(int32_t)tag
                             kind:(int32_t)kind
@@ -199,20 +191,6 @@ SVELTE_DIRECT_EXPORT
                             localY:(float)localY
                              scale:(float)scale
                               absY:(float)absY;
-
-/// Direct CoreText measurement entry point for unit / XCTest verification.
-+ (CGSize)measureSingleTextForTesting:(NSString *)text
-                           fontSizePt:(float)fontSizePt
-                               weight:(int32_t)weight
-                               italic:(BOOL)italic
-                           fontFamily:(nullable NSString *)fontFamily
-                         lineHeightPt:(float)lineHeightPt
-                             maxLines:(int32_t)maxLines
-                              widthPt:(float)widthPt
-                            widthMode:(int32_t)widthMode
-                                scale:(float)scale
-                            fontScale:(float)fontScale
-                                  rtl:(BOOL)rtl;
 
 @end
 

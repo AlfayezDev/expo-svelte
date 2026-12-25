@@ -77,7 +77,7 @@ export type StartupChromeManifest = {
 };
 
 type EngineModuleWithMeta = DirectEngineModuleLike & {
-  install?(reanimatedReady?: boolean): boolean;
+  install?(): boolean;
   saveNavigation?(json: string | null): void;
   finishing?(): boolean;
   boostMount?(): boolean;
@@ -248,7 +248,7 @@ function ensureDirectRuntime(): DirectRuntimeController {
   if (directRuntime !== null) return directRuntime;
   const mod = probeEngine();
   if (mod && !engineInstalled) {
-    engineInstalled = Boolean(mod.install?.(false));
+    engineInstalled = Boolean(mod.install?.());
     if (engineInstalled) engineModule = mod;
   }
   setMountBooster(() => {

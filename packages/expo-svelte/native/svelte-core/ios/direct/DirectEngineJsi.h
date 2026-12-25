@@ -16,7 +16,4 @@ namespace expo::sveltecore::ios {
 // Returns the process-global `DirectEngineCore` configured with `emitPixels = false` (iOS pt mode).
 DirectEngineCore &directCoreSingleton() noexcept;
 
-// Pushes a typed `DirectEventRecord` under L0 `gEventRingMutex` and invokes the wake callback OUTSIDE the lock.
-void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload = nullptr) noexcept;
-
 }  // namespace expo::sveltecore::ios

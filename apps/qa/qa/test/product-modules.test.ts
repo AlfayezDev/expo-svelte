@@ -132,7 +132,7 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 	// (`LabSwitches.allowed`), and each of those functions starts with the check. The functions are found by scanning the module, so a new one cannot be missed: every
 	// function either starts with `requireLab(<its own name>)` or is one of the product's, named here.
 	const productFunctions = [
-		"install", "enableGestures", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
+		"install", "saveNavigation", "finishing", "getInsets", "dispatchCommand", "setNativeProps", "captureView", "measure",
 		// counters and microbenchmarks: they read and write no content of the app's
 		"foreignStats", "collectJava", "stats",
 		// two hints with no content: the commits JavaScript makes next belong together (a layout read and the first frames of an animation), so the engine applies them in one message
@@ -140,7 +140,7 @@ describe("the product build leaves the QA-only modules out of autolinking", () =
 		// the views that follow the keyboard, registered by tag (`KeyboardDrive`): a registration reads nothing of the app's
 		"keyboardDrive",
 		// native startup chrome manifest persistence/dismissal, app locale, color scheme, and frame-0 navigation mount boost
-		"saveStartupChrome", "dismissStartupChrome", "setApplicationLocale", "setColorScheme", "boostMount",
+		"saveStartupChrome", "setApplicationLocale", "setColorScheme", "boostMount",
 		// Direct Engine hybrid foreign slot binding/teardown
 		"bindForeignSlot", "prepareForeignUnmount",
 		// Native EngineImage cache & prefetch helpers

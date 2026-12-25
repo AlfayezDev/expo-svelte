@@ -52,16 +52,12 @@ class ClaimOutcome private constructor(
     /** Nothing to do: no claimer wants the gesture, or it is not for the root to decide (see [ClaimArbiter.mayClaim]). */
     NONE,
 
-    /** A handler activated on a sample before the one that crossed the slop: the handlers keep the gesture. */
-    HANDLER_FIRST,
-
     /** The view claims the gesture. */
     CLAIM,
   }
 
   companion object {
     val NONE = ClaimOutcome(Kind.NONE, -1, -1)
-    fun handlerFirst(sample: Int, claimer: Int) = ClaimOutcome(Kind.HANDLER_FIRST, sample, claimer)
     fun claim(sample: Int, claimer: Int) = ClaimOutcome(Kind.CLAIM, sample, claimer)
   }
 }
@@ -141,7 +137,6 @@ class ClaimArbiter {
     x: (Int) -> Float,
     y: (Int) -> Float,
     claims: (claimer: Int, dx: Float, dy: Float) -> Boolean,
-    handlersOwnAt: (Int) -> Boolean,
   ): ClaimOutcome {
     if (!mayClaim(isMove, claimers, pointerCount)) return ClaimOutcome.NONE
     for (i in 0..samples) {
@@ -152,7 +147,6 @@ class ClaimArbiter {
         if (claims(k, dx, dy)) { claimer = k; break }
       }
       if (claimer < 0) continue
-      if (i > 0 && handlersOwnAt(i - 1)) return ClaimOutcome.handlerFirst(i, claimer)
       return ClaimOutcome.claim(i, claimer)
     }
     return ClaimOutcome.NONE

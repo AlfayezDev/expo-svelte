@@ -1,6 +1,5 @@
 package expo.modules.svelteengine
 
-import com.facebook.react.uimanager.PointerEvents
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -51,20 +50,6 @@ object GestureRules {
     val id = internalId
     internalId = if (id >= INTERNAL_ID_LAST) INTERNAL_ID_BASE else id + 1
     return id
-  }
-
-  /**
-   * RNGH's pointer events of a node: [pointer] is the record the encoder writes (0 auto, 1 none, 2 box-none, 3 box-only, the
-   * numbers `HitTest` reads) and [touchable] false is a screen that is not the top of its stack, which `HitTest` skips.
-   */
-  fun pointerEvents(pointer: Int, touchable: Boolean = true): PointerEvents {
-    if (!touchable) return PointerEvents.NONE
-    return when (pointer) {
-      1 -> PointerEvents.NONE
-      2 -> PointerEvents.BOX_NONE
-      3 -> PointerEvents.BOX_ONLY
-      else -> PointerEvents.AUTO
-    }
   }
 
   /**

@@ -106,17 +106,6 @@ void DirectEngineCore::releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept {
   }
   if (a.textSlab != kNoSlab) textPool_.release(a.textSlab);
   if (a.navSlab != kNoSlab) navPool_.release(a.navSlab);
-  if (a.overrideSlab != kNoSlab) overridePool_.release(a.overrideSlab);
-}
-
-void DirectEngineCore::cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept {
-  if (tag == 0) return;
-  if (motionCore_ != nullptr) {
-    motionCore_->releaseOwnedByTag(tag);
-  }
-  if (gestureCore_ != nullptr && !(inDestroySurface && dstMutant_ == 22)) {
-    gestureCore_->detachTag(tag);
-  }
 }
 
 void DirectEngineCore::ensureParallelCapacity(uint32_t cap) {
@@ -149,7 +138,6 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   assert(props_[slot].a11ySlab == kNoSlab);
   assert(aux_[slot].textSlab == kNoSlab);
   assert(aux_[slot].navSlab == kNoSlab);
-  assert(aux_[slot].overrideSlab == kNoSlab);
 
   props_[slot] = NodeProps{};
   auto &a = aux_[slot];
@@ -214,10 +202,6 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeRef modalRoot = allocYgNode();
     modalRootYg_[slot] = modalRoot;
     ++activeModalCount_;
-    arena_.setAuxBit(slot, kAuxModalRoot);
-  }
-  if (kind == kForeign) {
-    arena_.setAuxBit(slot, kAuxForeign);
   }
 }
 
@@ -324,9 +308,6 @@ CoreStatus DirectEngineCore::setNodeVisibility(int32_t tag, uint8_t vis) {
   aux_[slot].visibility = vis;
   aux_[slot].visibilityDirty = true;
   enqueueDirtySlot(slot);
-  if (motionCore_ != nullptr) {
-    (void)motionCore_->setTagVisibility(tag, vis);
-  }
   return CoreStatus::Ok;
 }
 
@@ -343,9 +324,6 @@ CoreStatus DirectEngineCore::setSurfaceVisibility(int32_t surfaceId, uint8_t vis
       aux_[slot].visibility = vis;
       aux_[slot].visibilityDirty = true;
       enqueueDirtySlot(slot);
-      if (motionCore_ != nullptr) {
-        (void)motionCore_->setTagVisibility(arena_.tagOf(slot), vis);
-      }
     }
   }
   return CoreStatus::Ok;
@@ -547,7 +525,6 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       outBatch->putInt(tag);
     }
     releaseSlotYogaAndAux(slot);
-    cascadeReclaimTag(tag, /*inDestroySurface=*/true);
     const CoreStatus st = arena_.transitionToPendingReclaim(slot);
     assert(st == CoreStatus::Ok);
     (void)st;
@@ -571,7 +548,6 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
         const bool pendingOnWire = aux_[pd.slot].pendingDeleteOnWire;
         aux_[pd.slot].committedChildren.clear();
         aux_[pd.slot].pendingDeleteOnWire = false;
-        cascadeReclaimTag(tag, /*inDestroySurface=*/true);
         if (outBatch && pendingOnWire) {
           outBatch->putInt(kOpDelete);
           outBatch->putInt(tag);
@@ -621,7 +597,6 @@ void DirectEngineCore::resetAll() noexcept {
   a11yPool_.resetAll();
   textPool_.resetAll();
   navPool_.resetAll();
-  overridePool_.resetAll();
   scrollPool_.resetAll();
   inputPool_.resetAll();
   switchPool_.resetAll();
@@ -633,8 +608,6 @@ void DirectEngineCore::resetAll() noexcept {
   blurPool_.resetAll();
   pluginPool_.resetAll();
   canvasPool_.resetAll();
-  if (motionCore_ != nullptr) motionCore_->clear();
-  if (gestureCore_ != nullptr) gestureCore_->clear();
   resetTelemetry();
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
@@ -706,14 +679,9 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   if (wasCreatedOnWire) {
     aux_[slot].pendingDeleteOnWire = true;
     pendingDeleteQueue_.push_back({ownerSid, slot});
-    // Mutant M21: prematurely release owned MotionNode while view may still be EXITING.
-    if (dstMutant_ == 21 && motionCore_ != nullptr) {
-      motionCore_->releaseOwnedByTag(tag);
-    }
   } else {
     // Deleted before ever committed to native (or lazily culled under `display: none`):
-    // safe to cascade & immediately return to FIFO freeList and report back to JS SlotAllocator.
-    cascadeReclaimTag(tag, /*inDestroySurface=*/false);
+    // safe to immediately return to FIFO freeList and report back to JS SlotAllocator.
     const CoreStatus r = arena_.reclaimSlot(slot);
     assert(r == CoreStatus::Ok);
     (void)r;
@@ -947,7 +915,6 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
       aux_[slot].committedLayout.displayNone == 0 &&
       isFixedBoxText(slot);
   textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
-  arena_.setAuxBit(slot, kAuxTextSpec);
   aux_[slot].lastPreparedHandle = -1;
   aux_[slot].stateDirty = true;
   if (paraPropsChanged) {
@@ -972,7 +939,6 @@ CoreStatus DirectEngineCore::setNavSpec(int32_t tag, nav::NavSpec spec) {
   if (aux_[slot].navSlab == kNoSlab) aux_[slot].navSlab = navPool_.alloc();
   assert(aux_[slot].navSlab != kNoSlab);
   navPool_.at(aux_[slot].navSlab) = std::move(spec);
-  arena_.setAuxBit(slot, kAuxNavSpec);
   aux_[slot].propsDirty = true;
   enqueueDirtySlot(slot);
   return CoreStatus::Ok;
@@ -1002,11 +968,8 @@ CoreStatus DirectEngineCore::setModalSize(int32_t tag, float widthDp, float heig
 CoreStatus DirectEngineCore::reclaimSlots(const uint16_t *slots, uint32_t count) {
   if (count > kMaxSlots) return CoreStatus::CapacityExceeded;
   for (uint32_t i = 0; i < count; ++i) {
-    const uint16_t s = slots[i];
-    const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
-    const CoreStatus st = arena_.reclaimSlot(s);
+    const CoreStatus st = arena_.reclaimSlot(slots[i]);
     if (st != CoreStatus::Ok) return st;
-    cascadeReclaimTag(tag, /*inDestroySurface=*/false);
   }
   return CoreStatus::Ok;
 }
@@ -1021,9 +984,7 @@ uint32_t DirectEngineCore::reclaimSlotsFiltering(
   uint32_t added = 0u;
   for (uint32_t i = 0u; i < count; ++i) {
     const uint16_t s = slots[i];
-    const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
     if (arena_.reclaimSlot(s) == CoreStatus::Ok) {
-      cascadeReclaimTag(tag, /*inDestroySurface=*/false);
       reclaimedOut.push_back(s);
       ++added;
     }

@@ -1117,305 +1117,6 @@ static inline void unpackYgVal(const T &v, int32_t &unitOut, float &valOut) noex
   }
 }
 
-void DirectEngineCore::snapshotYogaBaseOp(
-    YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept {
-  outUnit = kUnitUndefined;
-  outVal = 0.f;
-  if (!yg) return;
-  switch (propId) {
-    case kStyleWidth: unpackYgVal(YGNodeStyleGetWidth(yg), outUnit, outVal); break;
-    case kStyleHeight: unpackYgVal(YGNodeStyleGetHeight(yg), outUnit, outVal); break;
-    case kStyleMinWidth: unpackYgVal(YGNodeStyleGetMinWidth(yg), outUnit, outVal); break;
-    case kStyleMinHeight: unpackYgVal(YGNodeStyleGetMinHeight(yg), outUnit, outVal); break;
-    case kStyleMaxWidth: unpackYgVal(YGNodeStyleGetMaxWidth(yg), outUnit, outVal); break;
-    case kStyleMaxHeight: unpackYgVal(YGNodeStyleGetMaxHeight(yg), outUnit, outVal); break;
-    case kStyleFlexBasis: unpackYgVal(YGNodeStyleGetFlexBasis(yg), outUnit, outVal); break;
-    case kStyleMargin: unpackYgVal(YGNodeStyleGetMargin(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStylePadding: unpackYgVal(YGNodeStyleGetPadding(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStylePosition: unpackYgVal(YGNodeStyleGetPosition(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStyleGap: unpackYgVal(YGNodeStyleGetGap(yg, gutterFromCode(edge)), outUnit, outVal); break;
-    case kStyleFlex: unpackYgVal(YGNodeStyleGetFlex(yg), outUnit, outVal); break;
-    case kStyleFlexGrow: unpackYgVal(YGNodeStyleGetFlexGrow(yg), outUnit, outVal); break;
-    case kStyleFlexShrink: unpackYgVal(YGNodeStyleGetFlexShrink(yg), outUnit, outVal); break;
-    case kStyleAspectRatio: unpackYgVal(YGNodeStyleGetAspectRatio(yg), outUnit, outVal); break;
-    case kStyleDisplay:
-      outUnit = kUnitPoint;
-      outVal = static_cast<float>(wireCodeFromDisplay(YGNodeStyleGetDisplay(yg)));
-      break;
-    default: break;
-  }
-}
-
-void DirectEngineCore::applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept {
-  if (!yg) return;
-  const int32_t u = op.unit;
-  const float v = op.val;
-  switch (op.propId) {
-    case kStyleWidth:
-      if (u == kUnitPoint) YGNodeStyleSetWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetWidthPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetWidthAuto(yg);
-      else YGNodeStyleSetWidth(yg, YGUndefined);
-      break;
-    case kStyleHeight:
-      if (u == kUnitPoint) YGNodeStyleSetHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetHeightPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetHeightAuto(yg);
-      else YGNodeStyleSetHeight(yg, YGUndefined);
-      break;
-    case kStyleMinWidth:
-      if (u == kUnitPoint) YGNodeStyleSetMinWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMinWidthPercent(yg, v);
-      else YGNodeStyleSetMinWidth(yg, YGUndefined);
-      break;
-    case kStyleMinHeight:
-      if (u == kUnitPoint) YGNodeStyleSetMinHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMinHeightPercent(yg, v);
-      else YGNodeStyleSetMinHeight(yg, YGUndefined);
-      break;
-    case kStyleMaxWidth:
-      if (u == kUnitPoint) YGNodeStyleSetMaxWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMaxWidthPercent(yg, v);
-      else YGNodeStyleSetMaxWidth(yg, YGUndefined);
-      break;
-    case kStyleMaxHeight:
-      if (u == kUnitPoint) YGNodeStyleSetMaxHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMaxHeightPercent(yg, v);
-      else YGNodeStyleSetMaxHeight(yg, YGUndefined);
-      break;
-    case kStyleFlexBasis:
-      if (u == kUnitPoint) YGNodeStyleSetFlexBasis(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetFlexBasisPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetFlexBasisAuto(yg);
-      else YGNodeStyleSetFlexBasis(yg, YGUndefined);
-      break;
-    case kStyleMargin: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetMargin(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, v);
-      else if (u == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
-      else YGNodeStyleSetMargin(yg, e, YGUndefined);
-      break;
-    }
-    case kStylePadding: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetPadding(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, v);
-      else YGNodeStyleSetPadding(yg, e, YGUndefined);
-      break;
-    }
-    case kStylePosition: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetPosition(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, v);
-      else YGNodeStyleSetPosition(yg, e, YGUndefined);
-      break;
-    }
-    case kStyleGap: {
-      const YGGutter g = gutterFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetGap(yg, g, v);
-      else if (u == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, v);
-      else YGNodeStyleSetGap(yg, g, YGUndefined);
-      break;
-    }
-    case kStyleFlex:
-      YGNodeStyleSetFlex(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleFlexGrow:
-      YGNodeStyleSetFlexGrow(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleFlexShrink:
-      YGNodeStyleSetFlexShrink(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleAspectRatio:
-      YGNodeStyleSetAspectRatio(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleDisplay: {
-      YGNodeStyleSetDisplay(yg, displayFromCode(static_cast<int32_t>(v)));
-      break;
-    }
-    default: break;
-  }
-}
-
-void DirectEngineCore::restoreAnimatedLayoutBase(uint16_t slot) noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg || aux_[slot].overrideSlab == kNoSlab) return;
-  for (const auto &entry : overridePool_.at(aux_[slot].overrideSlab).ops) {
-    AnimatedLayoutOp baseOp{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
-    applyYogaAnimatedOp(yg, baseOp);
-  }
-}
-
-void DirectEngineCore::reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg || aux_[slot].overrideSlab == kNoSlab) return;
-  auto &list = overridePool_.at(aux_[slot].overrideSlab).ops;
-  for (auto &entry : list) {
-    // Capture the freshly committed JS base style before re-imposing the active animated override.
-    snapshotYogaBaseOp(yg, entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal);
-    applyYogaAnimatedOp(yg, entry.op);
-  }
-}
-
-CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(changedSlot));
-  if (!surf || surf->rootSlot == kNoSlot) return CoreStatus::Ok;
-  activeDensity_ = surf->density;
-  activeFontScale_ = surf->fontScale;
-  activeRtl_ = surf->rtl;
-
-  const uint8_t animSurfIdx = arena_.surfaceIdxOf(changedSlot);
-  if (animSurfIdx < kMaxSurfaces) {
-    auto &asd = surfaceDirty_[animSurfIdx];
-    for (uint16_t ps : asd.preparedTextSlots) {
-      if (arena_.surfaceIdxOf(ps) == animSurfIdx) aux_[ps].lastPreparedHandle = -1;
-    }
-    asd.preparedTextSlots.clear();
-  }
-
-  uint32_t modalAncestor = kNoSlot;
-  uint32_t cur = changedSlot;
-  uint32_t hops = 0;
-  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
-    const uint16_t s = static_cast<uint16_t>(cur);
-    if (arena_.kindOf(s) == kModal && modalRootYg_[s] != nullptr) {
-      modalAncestor = s;
-      break;
-    }
-    cur = arena_.parentOf(s);
-    ++hops;
-  }
-
-  if (lastPointScaleFactor_ != activeDensity_) {
-    YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
-    lastPointScaleFactor_ = activeDensity_;
-  }
-  const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
-  uint16_t walkRoot = static_cast<uint16_t>(surf->rootSlot);
-  try {
-    if (modalAncestor != kNoSlot) {
-      const uint16_t ms = static_cast<uint16_t>(modalAncestor);
-      const uint16_t kIdx = props_[ms].kindSlab;
-      const float modalW = kIdx != kNoSlab ? modalPool_.at(kIdx).widthDp : 0.f;
-      const float modalH = kIdx != kNoSlab ? modalPool_.at(kIdx).heightDp : 0.f;
-      const float mw = modalW > 0.f ? modalW : surf->widthDp;
-      const float mh = modalH > 0.f ? modalH : surf->heightDp;
-      YGNodeCalculateLayout(modalRootYg_[ms], mw, mh, dir);
-      walkRoot = ms;
-    } else if (ygNodes_[walkRoot] != nullptr) {
-      uint32_t clrHops = 0;
-      for (uint32_t s = surf->headSlot; s != kNoSlot && clrHops <= arena_.capacity();
-           s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++clrHops) {
-        aux_[static_cast<uint16_t>(s)].boundaryOriginValid = false;
-      }
-      YGNodeCalculateLayout(ygNodes_[walkRoot], surf->widthDp, surf->heightDp, dir);
-    }
-  } catch (const std::exception &) {
-    return CoreStatus::LayoutException;
-  }
-
-  auto &stack = scratchStack_;
-  stack.clear();
-  stack.push_back({walkRoot, 0});
-  while (!stack.empty()) {
-    const DfsFrame f = stack.back();
-    stack.pop_back();
-    if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-    const uint16_t s = f.slot;
-    YGNodeRef yg = ygNodes_[s];
-    if (aux_[s].createdOnWire && (!yg || YGNodeGetHasNewLayout(yg))) {
-      const CommittedLayout lm = computeCommittedLayout(s, wireScale());
-      if (yg) YGNodeSetHasNewLayout(yg, false);
-      if (lm != aux_[s].committedLayout) {
-        const bool sizeChanged = (lm.wPxBits != aux_[s].committedLayout.wPxBits || lm.hPxBits != aux_[s].committedLayout.hPxBits);
-        aux_[s].committedLayout = lm;
-        if (sizeChanged && props_[s].radiusPercentMask != 0) {
-          aux_[s].propsDirty = true;
-          enqueueDirtySlot(s);
-        }
-        outLayoutOps.push_back(arena_.tagOf(s));
-        outLayoutOps.push_back(lm.xPxBits);
-        outLayoutOps.push_back(lm.yPxBits);
-        outLayoutOps.push_back(lm.wPxBits);
-        outLayoutOps.push_back(lm.hPxBits);
-        outLayoutOps.push_back(lm.padLPxBits);
-        outLayoutOps.push_back(lm.padTPxBits);
-        outLayoutOps.push_back(lm.padRPxBits);
-        outLayoutOps.push_back(lm.padBPxBits);
-        outLayoutOps.push_back(lm.wireFlags());
-      }
-    }
-    const size_t mark = scratchKids_.size();
-    for (uint32_t ch = arena_.firstChildOf(s); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-      scratchKids_.push_back(static_cast<uint16_t>(ch));
-    }
-    for (size_t i = scratchKids_.size(); i > mark; --i) {
-      stack.push_back({scratchKids_[i - 1], f.depth + 1});
-    }
-    scratchKids_.resize(mark);
-  }
-  return CoreStatus::Ok;
-}
-
-CoreStatus DirectEngineCore::applyAnimatedLayout(
-    int32_t tag,
-    const AnimatedLayoutOp *ops,
-    uint32_t count,
-    std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  if (!ops || count == 0) return CoreStatus::Ok;
-  if (count > 64) return CoreStatus::CapacityExceeded;
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return CoreStatus::Ok;
-
-  auto &list = ensureOverrideBucket(slot).ops;
-  for (uint32_t i = 0; i < count; ++i) {
-    const AnimatedLayoutOp &op = ops[i];
-    bool found = false;
-    for (auto &entry : list) {
-      if (entry.op.propId == op.propId && entry.op.edge == op.edge) {
-        entry.op = op;
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      if (list.size() >= 32) return CoreStatus::CapacityExceeded;
-      AnimatedLayoutOverride ov{};
-      ov.op = op;
-      snapshotYogaBaseOp(yg, op.propId, op.edge, ov.baseUnit, ov.baseVal);
-      list.push_back(ov);
-    }
-    applyYogaAnimatedOp(yg, op);
-  }
-  return runAnimatedLayoutPass(slot, outLayoutOps);
-}
-
-CoreStatus DirectEngineCore::clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return CoreStatus::Ok;
-  if (aux_[slot].overrideSlab == kNoSlab) return CoreStatus::Ok;
-  auto &list = overridePool_.at(aux_[slot].overrideSlab).ops;
-  if (list.empty()) {
-    overridePool_.release(aux_[slot].overrideSlab);
-    return CoreStatus::Ok;
-  }
-  YGNodeRef yg = ygNodes_[slot];
-  if (yg) {
-    for (const auto &entry : list) {
-      AnimatedLayoutOp restore{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
-      applyYogaAnimatedOp(yg, restore);
-    }
-  }
-  overridePool_.release(aux_[slot].overrideSlab);
-  return runAnimatedLayoutPass(slot, outLayoutOps);
-}
-
 void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
   if (!isDirectTag(tag)) return;
   const uint16_t slot = slotOfTag(tag);
@@ -1628,7 +1329,6 @@ void DirectEngineCore::assertInvariants() const {
   a11yPool_.assertInvariants();
   textPool_.assertInvariants();
   navPool_.assertInvariants();
-  overridePool_.assertInvariants();
   scrollPool_.assertInvariants();
   inputPool_.assertInvariants();
   switchPool_.assertInvariants();
@@ -1642,7 +1342,7 @@ void DirectEngineCore::assertInvariants() const {
   canvasPool_.assertInvariants();
 
   uint32_t expectedYoga = 0;
-  uint32_t cEdge = 0, cDecor = 0, cA11y = 0, cText = 0, cNav = 0, cOv = 0;
+  uint32_t cEdge = 0, cDecor = 0, cA11y = 0, cText = 0, cNav = 0;
   uint32_t cScroll = 0, cInput = 0, cSw = 0, cSpin = 0, cImg = 0, cMod = 0, cList = 0, cSwipe = 0, cBlur = 0;
   uint32_t cPlugin = 0, cCanvas = 0;
   for (uint32_t s = 0; s < arena_.capacity(); ++s) {
@@ -1664,7 +1364,6 @@ void DirectEngineCore::assertInvariants() const {
       if (p.a11ySlab != kNoSlab) { assert(a11yPool_.isAlive(p.a11ySlab)); ++cA11y; }
       if (a.textSlab != kNoSlab) { assert(textPool_.isAlive(a.textSlab)); ++cText; }
       if (a.navSlab != kNoSlab) { assert(navPool_.isAlive(a.navSlab)); ++cNav; }
-      if (a.overrideSlab != kNoSlab) { assert(overridePool_.isAlive(a.overrideSlab)); ++cOv; }
       if (p.kindSlab != kNoSlab) {
         switch (arena_.kindOf(slot)) {
           case kScroll: assert(scrollPool_.isAlive(p.kindSlab)); ++cScroll; break;
@@ -1690,7 +1389,6 @@ void DirectEngineCore::assertInvariants() const {
       assert(p.a11ySlab == kNoSlab);
       assert(a.textSlab == kNoSlab);
       assert(a.navSlab == kNoSlab);
-      assert(a.overrideSlab == kNoSlab);
     }
   }
   assert(expectedYoga == yogaAllocatedCount_);
@@ -1699,7 +1397,6 @@ void DirectEngineCore::assertInvariants() const {
   assert(cA11y == a11yPool_.liveCount());
   assert(cText == textPool_.liveCount());
   assert(cNav == navPool_.liveCount());
-  assert(cOv == overridePool_.liveCount());
   assert(cScroll == scrollPool_.liveCount());
   assert(cInput == inputPool_.liveCount());
   assert(cSw == switchPool_.liveCount());
@@ -1712,7 +1409,7 @@ void DirectEngineCore::assertInvariants() const {
   assert(cPlugin == pluginPool_.liveCount());
   assert(cCanvas == canvasPool_.liveCount());
   (void)expectedYoga;
-  (void)cEdge; (void)cDecor; (void)cA11y; (void)cText; (void)cNav; (void)cOv;
+  (void)cEdge; (void)cDecor; (void)cA11y; (void)cText; (void)cNav;
   (void)cScroll; (void)cInput; (void)cSw; (void)cSpin; (void)cImg; (void)cMod;
   (void)cList; (void)cSwipe; (void)cBlur; (void)cPlugin; (void)cCanvas;
 }

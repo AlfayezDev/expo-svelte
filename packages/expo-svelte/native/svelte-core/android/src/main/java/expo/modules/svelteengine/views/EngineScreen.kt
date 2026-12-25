@@ -12,9 +12,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.facebook.react.bridge.ReactContext
-import com.facebook.react.uimanager.PointerEvents
 import expo.modules.svelteappearance.isNight
-import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NavProps
 import expo.modules.svelteengine.SystemBarsRules
 import expo.modules.svelteengine.TransitionRules
@@ -57,9 +55,6 @@ open class EngineScreen(context: Context) : EngineView(context) {
   var gesturing = false
   /** Only the top active screen takes touches ([HitTest]). */
   var touchable = true
-
-  /** The same rule for react-native-gesture-handler, which does not ask [HitTest]: a screen that takes no touches is none. */
-  override val pointerEvents: PointerEvents get() = GestureRules.pointerEvents(node.pointer, touchable)
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean = touchable && super.dispatchTouchEvent(ev)
   /** `topAppear` was sent and `topDisappear` has not followed ([EngineStack.syncAppearance]). */

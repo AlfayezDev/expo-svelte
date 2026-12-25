@@ -30,8 +30,6 @@ CoreStatus DirectEngineCore::applyPropStream(
     bool isUnset) {
   const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
   const bool rtl = surf ? surf->rtl : false;
-  const bool hasAnimOv = aux_[slot].overrideSlab != kNoSlab && !overridePool_.at(aux_[slot].overrideSlab).ops.empty();
-  if (hasAnimOv) restoreAnimatedLayoutBase(slot);
   uint32_t cursor = 0;
   CoreStatus res = CoreStatus::Ok;
   bool anyLayoutProp = false;
@@ -50,7 +48,6 @@ CoreStatus DirectEngineCore::applyPropStream(
       anyLayoutProp = true;
     }
   }
-  if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
   if (res == CoreStatus::Ok) {
     if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
       enqueueDirtySlot(slot);
@@ -1138,12 +1135,9 @@ CoreStatus DirectEngineCore::execCommands(
         if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
         const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
         const bool rtl = surf ? surf->rtl : false;
-        const bool hasAnimOv = aux_[slot].overrideSlab != kNoSlab && !overridePool_.at(aux_[slot].overrideSlab).ops.empty();
-        if (hasAnimOv) restoreAnimatedLayoutBase(slot);
         const CoreStatus st = (op == kCmdUnsetProp)
             ? unsetSingleProp(slot, propId, cmds, cursor, cmdCount)
             : applySingleProp(slot, propId, cmds, cursor, cmdCount, strings, stringCount, rtl);
-        if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
         if (st != CoreStatus::Ok) return st;
         if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
           enqueueDirtySlot(slot);
@@ -1364,10 +1358,8 @@ CoreStatus DirectEngineCore::execCommands(
             return CoreStatus::InvalidStateTransition;
           }
           const uint16_t s = static_cast<uint16_t>(rawSlot);
-          const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
           const CoreStatus st = arena_.reclaimSlot(s);
           if (st != CoreStatus::Ok) return st;
-          cascadeReclaimTag(tag, /*inDestroySurface=*/false);
         }
         break;
       }

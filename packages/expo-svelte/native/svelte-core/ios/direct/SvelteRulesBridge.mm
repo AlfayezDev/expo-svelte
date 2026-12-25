@@ -47,14 +47,8 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 - (float)estimatedItem { return _state.estimatedItem; }
 - (void)setEstimatedItem:(float)v { _state.estimatedItem = std::max(1.f, v); }
 
-- (float)padStart { return _state.padStart; }
-- (void)setPadStart:(float)v { _state.padStart = v; }
-
 - (float)padEnd { return _state.padEnd; }
 - (void)setPadEnd:(float)v { _state.padEnd = v; }
-
-- (float)keyboardInset { return _state.keyboardInset; }
-- (void)setKeyboardInset:(float)v { _state.keyboardInset = std::max(0.f, v); }
 
 - (int32_t)overscan { return _state.overscan; }
 - (void)setOverscan:(int32_t)v { _state.overscan = v; }
@@ -70,7 +64,6 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 
 - (BOOL)pinnedToEnd { return _state.pinnedToEnd ? YES : NO; }
 - (void)setPinnedToEnd:(BOOL)v { _state.pinnedToEnd = (v != NO); }
-- (float)lastScrollOffset { return _state.lastScrollOffset; }
 
 - (void)updatePadStart:(float)nextPadStart {
   _state.updatePadStart(nextPadStart);
@@ -78,10 +71,6 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
 
 - (void)resetForEmpty {
   _state.resetForEmpty();
-}
-
-- (void)clearCaches {
-  _state.clearCaches();
 }
 
 - (SvelteListLayoutSummary)layoutWithViewport:(float)viewport

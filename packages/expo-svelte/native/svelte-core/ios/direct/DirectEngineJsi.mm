@@ -133,11 +133,6 @@ inline auto wakeFor(const std::shared_ptr<DirectEngineState> &st) {
 
 DirectEngineCore &directCoreSingleton() noexcept { return sharedState()->core; }
 
-void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload) noexcept {
-  auto st = sharedState();
-  st->pushEvent(ev, strPayload, wakeFor(st));
-}
-
 }  // namespace expo::sveltecore::ios
 
 namespace bridge = expo::sveltecore::bridge;
@@ -182,9 +177,6 @@ namespace bridge = expo::sveltecore::bridge;
   st->resetForReload([](expo::sveltecore::ios::IosHostMeasurer &m) { m.clearPreparedBatch(); });
 }
 
-+ (uint64_t)currentEpoch { return expo::sveltecore::ios::sharedState()->currentEpoch(); }
-+ (BOOL)isDirectTag:(int32_t)tag { return expo::sveltecore::isDirectTag(tag) ? YES : NO; }
-
 + (void)updateScrollOffsetForTag:(int32_t)tag xPt:(float)xPt yPt:(float)yPt {
   expo::sveltecore::ios::sharedState()->core.updateScrollOffset(tag, xPt, yPt);
 }
@@ -226,11 +218,6 @@ namespace bridge = expo::sveltecore::bridge;
                      localX:(const float *)localX localY:(const float *)localY {
   auto st = expo::sveltecore::ios::sharedState();
   bridge::dispatchTouch(*st, expo::sveltecore::ios::wakeFor(st), tag, kind, timestampMs, changedIndex, touchCount, targets, identifiers, pageX, pageY, localX, localY);
-}
-
-+ (void)dispatchClickForTag:(int32_t)tag {
-  auto st = expo::sveltecore::ios::sharedState();
-  bridge::dispatchClick(*st, expo::sveltecore::ios::wakeFor(st), tag);
 }
 
 + (void)dispatchInputEventForTag:(int32_t)tag kind:(int32_t)kind eventCount:(int32_t)eventCount
@@ -313,35 +300,6 @@ namespace bridge = expo::sveltecore::bridge;
   auto st = expo::sveltecore::ios::sharedState();
   bridge::dispatchGestureEvent(*st, expo::sveltecore::ios::wakeFor(st), tag, gestureId, phase, stateFlags,
                                tx, ty, vx, vy, localX, localY, scale, absY);
-}
-
-+ (CGSize)measureSingleTextForTesting:(NSString *)text fontSizePt:(float)fontSizePt weight:(int32_t)weight
-                               italic:(BOOL)italic fontFamily:(nullable NSString *)fontFamily
-                         lineHeightPt:(float)lineHeightPt maxLines:(int32_t)maxLines
-                              widthPt:(float)widthPt widthMode:(int32_t)widthMode
-                                scale:(float)scale fontScale:(float)fontScale rtl:(BOOL)rtl {
-  expo::sveltecore::ParagraphSpec spec;
-  spec.maxLines = maxLines;
-  expo::sveltecore::TextFragmentSpec frag;
-  frag.text = std::string(text.UTF8String ?: "");
-  frag.fontSizeDp = fontSizePt;
-  frag.fontWeight = weight;
-  frag.italic = (italic != NO);
-  if (fontFamily != nil) frag.fontFamily = std::string(fontFamily.UTF8String ?: "");
-  frag.lineHeightDp = lineHeightPt;
-  spec.fragments.push_back(std::move(frag));
-
-  expo::sveltecore::MeasureMode wm = expo::sveltecore::MeasureMode::Undefined;
-  if (widthMode == 1) wm = expo::sveltecore::MeasureMode::Exactly;
-  else if (widthMode == 2) wm = expo::sveltecore::MeasureMode::AtMost;
-
-  auto st = expo::sveltecore::ios::sharedState();
-  std::lock_guard<std::mutex> lock(st->coreMutex);
-  st->measurer.beginBatch();
-  const auto res = st->measurer.measureText(
-      spec, widthPt, wm, 0.f, expo::sveltecore::MeasureMode::Undefined, scale, fontScale, rtl != NO);
-  st->measurer.clearPreparedBatch();
-  return CGSizeMake(res.widthDp, res.heightDp);
 }
 
 @end

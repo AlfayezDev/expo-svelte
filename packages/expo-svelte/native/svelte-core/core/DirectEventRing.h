@@ -190,7 +190,6 @@ class DirectEventRing {
             }
           }
           cur = ev;
-          ++coalescedCount_;
           if (!wakeArmed_ || dstMutant_ == 1u) {
             wakeArmed_ = true;
             ++wakeCount_;
@@ -261,7 +260,6 @@ class DirectEventRing {
   uint32_t size() const noexcept { return count_; }
   bool wakeArmed() const noexcept { return wakeArmed_; }
   uint64_t wakeCount() const noexcept { return wakeCount_; }
-  uint64_t coalescedCount() const noexcept { return coalescedCount_; }
   uint64_t droppedCount() const noexcept { return droppedCount_; }
 
   // Test-only mutation hook for anti-theatre DST (`0` = production, `1` = duplicate wakes, `2` = coalesce past barrier).
@@ -357,7 +355,6 @@ class DirectEventRing {
   uint32_t count_ = 0u;
   bool wakeArmed_ = false;
   uint64_t wakeCount_ = 0u;
-  uint64_t coalescedCount_ = 0u;
   uint64_t droppedCount_ = 0u;
   uint32_t dstMutant_ = 0u;
 };

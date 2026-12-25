@@ -56,7 +56,7 @@ public final class SvelteDirectModule: Module {
       }
     }
 
-    Function("install") { [weak self] (_ reanimatedReady: Bool?) -> Bool in
+    Function("install") { [weak self] () -> Bool in
       guard let self else { return false }
       if self.installed { return true }
       guard let runtime = try? self.appContext?.runtime else {

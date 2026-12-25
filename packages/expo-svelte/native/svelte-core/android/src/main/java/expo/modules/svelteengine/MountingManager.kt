@@ -92,7 +92,7 @@ private const val SPARE_CONFIGURATION = ActivityInfo.CONFIG_FONT_SCALE or Activi
 
 /** Applies C++ mounting batches to the engine view tree. Main thread only. C++ calls into it by name (`onTransaction`), so R8 keeps the class and its name too. */
 @DoNotStrip
-class MountingManager(private val reactContext: ReactApplicationContext, private val lab: LabSwitches = LabSwitches(engineEnabled = true, gesturesAtStart = false)) {
+class MountingManager(private val reactContext: ReactApplicationContext, private val lab: LabSwitches = LabSwitches(engineEnabled = true)) {
   private val appContext = reactContext.applicationContext
   private var seenConfiguration = Configuration(reactContext.resources.configuration)
   private val handler = Handler(Looper.getMainLooper())
@@ -230,7 +230,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
       handler.post {
         TextLayouts.clearCache()
-        if (lab.directEngine && root.surfaceId > 0 && root.width > 0 && root.height > 0) {
+        if (root.surfaceId > 0 && root.width > 0 && root.height > 0) {
           val dm = reactContext.resources.displayMetrics
           val d = if (dm.density > 0f) dm.density else 1f
           val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
@@ -251,7 +251,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   init {
     TextLayouts.init(reactContext.assets)
     root.onSurfaceSizeChanged = { sid, widthDp, heightDp, density, fontScale, rtl ->
-      if (lab.directEngine && sid > 0) {
+      if (sid > 0) {
         native?.dispatchSurfaceConfig(sid, widthDp, heightDp, density, fontScale, rtl)
       }
     }
@@ -501,7 +501,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     // one's teardown comes after the new one's first mount.
     if (surfaceId > root.surfaceId) {
       root.surfaceId = surfaceId
-      if (lab.directEngine && surfaceId > 0 && root.width > 0 && root.height > 0) {
+      if (surfaceId > 0 && root.width > 0 && root.height > 0) {
         root.reportDirectSurfaceConfig()
       }
     }
