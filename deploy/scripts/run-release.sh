@@ -53,13 +53,13 @@ npm --userconfig "$NPMRC_TMP" publish "$TGZ" --tag "$TAG" --access public
 
 echo "[release] Verifying expo-svelte@${VERSION} is visible on npm registry..."
 PUBLISHED=""
-for attempt in $(seq 1 18); do
+for attempt in $(seq 1 90); do
   PUBLISHED="$(npm view "expo-svelte@${VERSION}" version dist.shasum 2>/dev/null || true)"
   if [[ -n "$PUBLISHED" ]]; then
     printf '%s\n' "$PUBLISHED"
     break
   fi
-  echo "[release] Registry still indexing expo-svelte@${VERSION} (attempt ${attempt}/18); retrying in 10s..."
+  echo "[release] Registry still indexing expo-svelte@${VERSION} (attempt ${attempt}/90); retrying in 10s..."
   sleep 10
 done
 if [[ -z "$PUBLISHED" ]]; then
