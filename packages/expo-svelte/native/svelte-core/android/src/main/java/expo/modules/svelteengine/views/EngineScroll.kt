@@ -79,7 +79,6 @@ class ScrollBridge(private val view: ViewGroup, private val node: NodeState) {
   private var stateY = Float.NaN
   private var lastStatePush = 0L
 
-  val isScrollable get() = scrollEnabled
   val snapping get() = paging || snapInterval > 0 || snapOffsets != null
   /** Mirrors PointerEvents.canBeTouchTarget / canChildrenBeTouchTarget for the scroll view's own pointerEvents. */
   val canBeTouchTarget get() = node.pointer == 0 || node.pointer == 3

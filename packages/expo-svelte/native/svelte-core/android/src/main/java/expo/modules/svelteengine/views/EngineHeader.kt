@@ -381,8 +381,6 @@ class EngineHeader(context: Context) : EngineView(context) {
   /** The inset the bar is drawn with: the window's, or Yoga's padding until the window reports. */
   private fun inset() = if (cachedInset >= 0) cachedInset else node.padT.toInt()
 
-  private fun expandedHeight() = inset() + barPx + if (large) largePx else 0
-
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(node.w, node.h)
     Frames.measureChildren(this)

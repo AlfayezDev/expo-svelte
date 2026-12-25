@@ -1089,34 +1089,6 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   return CoreStatus::Ok;
 }
 
-template <typename T>
-static inline void unpackYgVal(const T &v, int32_t &unitOut, float &valOut) noexcept {
-  if constexpr (std::is_same_v<T, YGValue>) {
-    if (v.unit == YGUnitPoint) {
-      unitOut = kUnitPoint;
-      valOut = v.value;
-    } else if (v.unit == YGUnitPercent) {
-      unitOut = kUnitPercent;
-      valOut = v.value;
-    } else if (v.unit == YGUnitAuto) {
-      unitOut = kUnitAuto;
-      valOut = 0.f;
-    } else {
-      unitOut = kUnitUndefined;
-      valOut = 0.f;
-    }
-  } else {
-    const float f = static_cast<float>(v);
-    if (std::isnan(f)) {
-      unitOut = kUnitUndefined;
-      valOut = 0.f;
-    } else {
-      unitOut = kUnitPoint;
-      valOut = f;
-    }
-  }
-}
-
 void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
   if (!isDirectTag(tag)) return;
   const uint16_t slot = slotOfTag(tag);

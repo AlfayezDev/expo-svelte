@@ -32,7 +32,6 @@ object InputRules {
 
   // `android.text.InputType`'s values, which `InputRulesCheck` compares with the platform's own class where an android.jar is at hand. This file has no Android type.
   const val TYPE_MASK_CLASS = 0xF
-  const val TYPE_MASK_VARIATION = 0xFF0
   const val TYPE_CLASS_TEXT = 0x1
   const val TYPE_CLASS_NUMBER = 0x2
   const val TYPE_CLASS_PHONE = 0x3
@@ -48,7 +47,6 @@ object InputRules {
   const val TYPE_TEXT_VARIATION_URI = 0x10
   const val TYPE_TEXT_VARIATION_EMAIL_ADDRESS = 0x20
   const val TYPE_TEXT_VARIATION_PASSWORD = 0x80
-  const val TYPE_TEXT_VARIATION_WEB_PASSWORD = 0xE0
   const val TYPE_TEXT_VARIATION_VISIBLE_PASSWORD = 0x90
 
   /** The codes of record 47's keyboard (`keyboardCode` in `PropsEncoderViews.cpp`): 0 is the default keyboard, and any name React Native does not know. */
@@ -208,7 +206,6 @@ object InputRules {
     return from to end.coerceIn(from, length)
   }
 
-  const val AUTOFILL_AUTO = 0
   const val AUTOFILL_NO = 1
 
   /**

@@ -1,46 +1,10 @@
 import Foundation
 
-/// Decoded single text fragment matching `DirectEngineCore` Record 21 / 24 / 27.
-public final class DirectTextFragment {
-  public var text: String
-  public var sizePt: Float
-  public var color: Int32
-  public var weight: Int32
-  public var italic: Bool
-  public var family: String?
-  public var letterSpacingPt: Float
-  public var lineHeightPt: Float
-  public var flags: Int32 = 0
-  public var transform: Int32 = 0
-  public var background: Int32 = 0
-  public var opacity: Float = .nan
-  public var shadowDx: Float = 0
-  public var shadowDy: Float = 0
-  public var shadowRadius: Float = 0
-  public var shadowColor: Int32 = 0
-  public var variant: Int32 = 0
-  public var targetTag: Int32 = 0
-  public var isLink: Bool = false
-
-  public init(
-    text: String,
-    sizePt: Float,
-    color: Int32,
-    weight: Int32,
-    italic: Bool,
-    family: String?,
-    letterSpacingPt: Float,
-    lineHeightPt: Float
-  ) {
-    self.text = text
-    self.sizePt = sizePt
-    self.color = color
-    self.weight = weight
-    self.italic = italic
-    self.family = family
-    self.letterSpacingPt = letterSpacingPt
-    self.lineHeightPt = lineHeightPt
-  }
+/// Minimal fallback text fragment for `DirectTextView` when Record 22 `SveltePreparedText` is absent.
+public struct DirectTextFragment {
+  public let text: String
+  public let sizePt: Float
+  public let color: Int32
 }
 
 /// Decoded accessibility records (16..19, 25, 26).
@@ -607,9 +571,8 @@ public final class DirectPropSet {
       case 21:
         guard r.has(8) else { return r.end }
         textSeen = true
-        fragments.append(DirectTextFragment(
-          text: r.str() ?? "", sizePt: r.float(), color: r.int(), weight: r.int(),
-          italic: r.bool(), family: r.str(), letterSpacingPt: r.float(), lineHeightPt: r.float()))
+        fragments.append(DirectTextFragment(text: r.str() ?? "", sizePt: r.float(), color: r.int()))
+        r.i += 5  // weight, italic, family, letterSpacingPt, lineHeightPt are pre-shaped by IosHostMeasurer (Record 22)
       case 22:
         guard r.has(1) else { return r.end }
         textSeen = true
@@ -622,13 +585,10 @@ public final class DirectPropSet {
         fit = r.bool(); minFontSize = r.float(); vAlign = r.int(); rtl = r.bool()
       case 24:
         guard r.has(9) else { return r.end }
-        if let fr = fragments.last {
-          fr.flags = r.int(); fr.transform = r.int(); fr.background = r.int(); fr.opacity = r.float()
-          fr.shadowDx = r.float(); fr.shadowDy = r.float(); fr.shadowRadius = r.float(); fr.shadowColor = r.int(); fr.variant = r.int()
-        } else { r.i += 9 }
+        r.i += 9  // fragment styling pre-shaped by IosHostMeasurer (Record 22)
       case 27:
         guard r.has(2) else { return r.end }
-        if let fr = fragments.last { fr.targetTag = r.int(); fr.isLink = (r.int() & 1) != 0 } else { r.i += 2 }
+        r.i += 2  // fragment link metadata pre-shaped by IosHostMeasurer (Record 22)
 
       // Scroll records (30..39)
       case 30: guard r.has(1) else { return r.end }; horizontal = r.int() != 0

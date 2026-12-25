@@ -270,7 +270,6 @@ internal object TransitionRules {
 
   /** Where the path's two curves meet. */
   val JOIN_X = PATH[6]
-  val JOIN_Y = PATH[7]
 
   /** `fast_out_extra_slow_in`: the share of the movement done at [t] of the time. */
   fun emphasized(t: Float): Float {

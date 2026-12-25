@@ -226,21 +226,13 @@ static_assert(!isVirtualSpanTag(static_cast<int32_t>(0x60000000u)) && !isVirtual
               "zero or odd virtual span tags must be rejected");
 static_assert(!isVirtualSpanTag(packDirectTag(0, 1)), "direct tags must not look like virtual span tags");
 
-// 4-state core slot lifetime machine (`Exiting` is native-host-only) and auxiliary subsystem bitmask.
+// 4-state core slot lifetime machine (`Exiting` is native-host-only).
 enum class SlotState : uint8_t {
   Free = 0,
   Allocated = 1,
   Live = 2,
   Exiting = 3,
   PendingReclaim = 4,
-};
-
-enum AuxBit : uint16_t {
-  kAuxNone = 0,
-  kAuxForeign = 1u << 4,
-  kAuxModalRoot = 1u << 7,
-  kAuxTextSpec = 1u << 8,
-  kAuxNavSpec = 1u << 9,
 };
 
 // Static upper bounds (power-of-two / explicit hard caps)

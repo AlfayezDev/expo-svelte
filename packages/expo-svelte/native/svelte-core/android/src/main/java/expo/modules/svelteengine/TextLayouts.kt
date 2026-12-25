@@ -19,7 +19,6 @@ import android.text.style.MetricAffectingSpan
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.common.assets.ReactFontManager as CommonReactFontManager
 import com.facebook.react.views.text.ReactFontManager
-import java.lang.reflect.Method
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -264,60 +263,6 @@ object TextLayouts {
   internal fun transformed(text: String, mode: Int): String = TextTransform.apply(text, mode)
 
   /**
-   * Reads React Native's internal `com.facebook.react.views.text.PreparedLayout` (public JVM class, `internal` in Kotlin; the
-   * constructor `val`s are public so the getters are `getLayout()` and `getVerticalOffset()`, `@DoNotStrip`). Method and
-   * field objects are resolved once from the first instance's class; any failure disables the prepared path (null).
-   */
-  private object Prepared {
-    @Volatile private var resolved = false
-    private var getLayout: Method? = null
-    private var getVerticalOffset: Method? = null
-    private var layoutField: java.lang.reflect.Field? = null
-    private var offsetField: java.lang.reflect.Field? = null
-
-    private fun resolve(cls: Class<*>) {
-      if (resolved) return
-      synchronized(this) {
-        if (resolved) return
-        try {
-          getLayout = cls.getMethod("getLayout")
-          getVerticalOffset = cls.getMethod("getVerticalOffset")
-        } catch (_: Throwable) {
-          try {
-            layoutField = cls.getDeclaredField("layout").also { it.isAccessible = true }
-            offsetField = cls.getDeclaredField("verticalOffset").also { it.isAccessible = true }
-          } catch (_: Throwable) {
-            layoutField = null
-            offsetField = null
-          }
-        }
-        // Release-publish `resolved` strictly after reflective handles are populated.
-        resolved = true
-      }
-    }
-
-    fun layout(o: Any): Layout? {
-      if (o is Layout) return o
-      resolve(o.javaClass)
-      return try {
-        (getLayout?.invoke(o) ?: layoutField?.get(o)) as? Layout
-      } catch (_: Throwable) {
-        null
-      }
-    }
-
-    fun verticalOffset(o: Any): Float {
-      if (o is Layout) return 0f
-      resolve(o.javaClass)
-      return try {
-        ((getVerticalOffset?.invoke(o) ?: offsetField?.get(o)) as? Number)?.toFloat() ?: 0f
-      } catch (_: Throwable) {
-        0f
-      }
-    }
-  }
-
-  /**
    * Pre-built Direct Engine text layout transferred directly from JS-thread Yoga measurement to UI-thread
    * `EngineText.rebuild()` via Record 22 (`objects[]`), eliminating duplicate `StaticLayout` builds and
    * `TextLayouts.cache` hash/lock overhead while validating exact width compatibility on resize.
@@ -360,12 +305,10 @@ object TextLayouts {
     }
   }
 
-  /** The prepared layout of the spec when React Native or Direct Engine built one; drawn as is with its own vertical offset. */
+  /** The prepared layout of the spec when Direct Engine built one; drawn as is with its own vertical offset. */
   private fun prepared(spec: TextSpec, width: Int): BuiltText? {
-    val o = spec.prepared ?: return null
-    if (o is DirectPrepared) return if (o.matches(width, spec)) o.built else null
-    val l = Prepared.layout(o) ?: return null
-    return BuiltText(l, Prepared.verticalOffset(o))
+    val o = spec.prepared as? DirectPrepared ?: return null
+    return if (o.matches(width, spec)) o.built else null
   }
 
   /** `getTextAlignment` (paragraph versus script direction swap) and `getTextJustificationMode`. */

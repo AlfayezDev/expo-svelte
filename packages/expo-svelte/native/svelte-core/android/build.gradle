@@ -83,26 +83,10 @@ android {
     // Intermediate link libraries from prefab; the app packages the real ones.
     excludes += [
       "**/libc++_shared.so",
-      "**/libfabricjni.so",
       "**/libfbjni.so",
-      "**/libfolly_json.so",
-      "**/libfolly_runtime.so",
-      "**/libglog.so",
-      "**/libhermesvm.so",
       "**/libjsi.so",
       "**/libreactnative.so",
       "**/libreactnativejni.so",
-      "**/libreact_debug.so",
-      "**/libreact_nativemodule_core.so",
-      "**/libreact_utils.so",
-      "**/libreact_render_debug.so",
-      "**/libreact_render_graphics.so",
-      "**/libreact_render_core.so",
-      "**/libreact_render_componentregistry.so",
-      "**/libreact_render_mapbuffer.so",
-      "**/librrc_view.so",
-      "**/libruntimeexecutor.so",
-      "**/libyoga.so",
     ]
   }
 }

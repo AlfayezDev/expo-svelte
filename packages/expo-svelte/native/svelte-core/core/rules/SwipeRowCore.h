@@ -41,8 +41,6 @@ constexpr float kActionlessRubberFactor = 0.16f;
 constexpr float kActionlessCapDp = 26.f;
 constexpr float kSpringStiffness = 380.f;
 constexpr float kSpringDamping = 36.f;
-constexpr float kPullSpringStiffness = 520.f;
-constexpr float kPullSpringDamping = 38.f;
 
 struct ReleaseOutcome {
   float target = 0.f;

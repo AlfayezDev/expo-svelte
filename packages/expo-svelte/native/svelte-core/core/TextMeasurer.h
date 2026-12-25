@@ -453,7 +453,6 @@ class TextMeasureCache {
       if (outPrepared != nullptr) *outPrepared = e.prepared;
       return true;
     }
-    ++misses_;
     return false;
   }
 
@@ -619,7 +618,6 @@ class TextMeasureCache {
   int32_t envCategoryToken_ = 0;
   uint32_t dstMutant_ = 0u;
   uint64_t hits_ = 0u;
-  uint64_t misses_ = 0u;
 };
 
 }  // namespace expo::sveltecore

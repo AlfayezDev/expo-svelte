@@ -66,7 +66,6 @@ public enum DirectHandle {
 /// Record 15 view flag bits (matching `WireConstants.h` / `Props.kt`).
 public enum DirectViewFlags {
   public static let offscreenAlpha: Int32 = 1 << 0
-  public static let hardwareTexture: Int32 = 1 << 1
   public static let clickable: Int32 = 1 << 2
 }
 

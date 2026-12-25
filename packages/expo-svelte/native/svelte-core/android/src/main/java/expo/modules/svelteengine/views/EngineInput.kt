@@ -106,9 +106,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       }
     }
 
-    /** Whether the spare is there (the lab and the tests ask). */
-    internal fun hasSpare(): Boolean = state.get().spare != null
-
     private const val RESTOCK_MS = 300L
     private const val EXACT_ADVANCES = Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
   }

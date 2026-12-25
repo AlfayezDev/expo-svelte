@@ -94,10 +94,6 @@ inline YGDisplay displayFromCode(int32_t code) noexcept {
   return enumFromCode(code, kLut, YGDisplayFlex);
 }
 
-inline int32_t wireCodeFromDisplay(YGDisplay d) noexcept {
-  return d == YGDisplayNone ? 1 : (d == YGDisplayContents ? 2 : 0);
-}
-
 inline YGOverflow overflowFromCode(int32_t code) noexcept {
   static constexpr YGOverflow kLut[] = {YGOverflowVisible, YGOverflowHidden, YGOverflowScroll};
   return enumFromCode(code, kLut, YGOverflowVisible);

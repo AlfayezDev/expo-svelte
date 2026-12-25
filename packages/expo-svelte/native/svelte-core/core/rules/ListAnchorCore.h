@@ -156,12 +156,6 @@ class AnchorState {
     pinnedToEnd = alignToEnd;
   }
 
-  void clearCaches() noexcept {
-    std::memset(keyHashes_, 0, sizeof(keyHashes_));
-    std::memset(keySizes_, 0, sizeof(keySizes_));
-    measuredByIndex_.clear();
-  }
-
   bool hasMeasuredKey(uint64_t keyHash) const noexcept {
     if (keyHash == 0ULL) return false;
     const uint32_t idx = static_cast<uint32_t>(keyHash) & (kKeyCacheSize - 1u);

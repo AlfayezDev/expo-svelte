@@ -45,19 +45,6 @@ bool encodeLinearGradient(Out &out, const LinearGradient &g) {
   return true;
 }
 
-enum FilterOp : int32_t {
-  kFilterBlur = 0,
-  kFilterBrightness = 1,
-  kFilterContrast = 2,
-  kFilterGrayscale = 3,
-  kFilterHueRotate = 4,
-  kFilterInvert = 5,
-  kFilterOpacity = 6,
-  kFilterSaturate = 7,
-  kFilterSepia = 8,
-  kFilterDropShadow = 9,
-};
-
 struct FilterItem {
   int32_t op = 0;
   float a = 0, b = 0, c = 0;

@@ -24,7 +24,6 @@ object GestureArenaCoreJni {
   const val FLAG_EDGE_LEFT = 1 shl 3
   const val FLAG_EDGE_RIGHT = 1 shl 4
 
-  const val PAN_WAIT = 0
   const val PAN_ACTIVATE = 1
   const val PAN_FAIL = 2
 

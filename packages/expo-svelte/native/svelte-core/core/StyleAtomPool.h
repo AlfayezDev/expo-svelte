@@ -17,7 +17,6 @@ namespace expo::sveltecore {
 struct AtomSpan {
   uint32_t offset = 0;
   uint32_t length = 0;
-  uint32_t metaFlags = 0;
 };
 
 class StyleAtomPool {
@@ -40,9 +39,10 @@ class StyleAtomPool {
       if (end > opCount) return CoreStatus::TruncatedCommand;
     }
     ops_.assign(ops, ops + opCount);
+    (void)metaFlags;
     spans_.resize(atomCount);
     for (uint32_t i = 0; i < atomCount; ++i) {
-      spans_[i] = AtomSpan{offsets[i], lengths[i], metaFlags ? metaFlags[i] : 0u};
+      spans_[i] = AtomSpan{offsets[i], lengths[i]};
     }
     strings_.assign(strings, strings + stringCount);
     return CoreStatus::Ok;
@@ -54,7 +54,6 @@ class StyleAtomPool {
     strings_.clear();
   }
 
-  uint32_t atomCount() const noexcept { return static_cast<uint32_t>(spans_.size()); }
   bool hasAtom(uint32_t atomId) const noexcept { return atomId < spans_.size(); }
   const AtomSpan &spanOf(uint32_t atomId) const noexcept { return spans_[atomId]; }
   const int32_t *opsData() const noexcept { return ops_.data(); }
