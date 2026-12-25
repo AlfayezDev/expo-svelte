@@ -359,7 +359,7 @@ collect(JSON.parse(text));
 const sources = [...listed];
 const inRepo = sources.filter((source) => source.includes(`${repo}/`));
 if (text.includes(`${repo}/`)) { console.error(`the source map mentions ${repo}`); process.exit(1); }
-const need = ["src/routes/+mobile.svelte", "src/routes/+layout.mobile.svelte", "src/routes/details/+mobile.svelte", "expo-svelte/src/router.svelte.ts", "expo-svelte/src/fabric/index.ts"];
+const need = ["src/routes/+mobile.svelte", "src/routes/+layout.mobile.svelte", "src/routes/details/+mobile.svelte", "expo-svelte/src/router.svelte.ts", "expo-svelte/src/direct/host.ts"];
 const missing = need.filter((suffix) => !sources.some((source) => source.endsWith(suffix)));
 if (missing.length) { console.error(`not in the bundle: ${missing.join(", ")}`); process.exit(1); }
 console.log(`bundle: ${fs.statSync(bundle).size} bytes, ${sources.length} modules, none from ${repo} (${inRepo.length})`);
