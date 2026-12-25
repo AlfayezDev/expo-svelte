@@ -12,7 +12,7 @@ import { convertColor } from "./color.ts";
 import { classifySelector, type Declaration, type Item, parseCss, type SelectorKind } from "./parse.ts";
 import { convertDeclaration, emptyResult, isEmptyResult, type Result } from "./properties.ts";
 import { splitTop } from "./split.ts";
-import { TRANSFORM_KEYS, type AttrPredicate, type ClassCondition, type ClassRule, type ClassTable, type CssVarTable, type CssVarValue, type InteractiveState, type KeyframeBlock, type KeyframeMap, type KeyframePropValue, type StyleValue, type Unsupported } from "./table.ts";
+import { type AttrPredicate, type ClassCondition, type ClassRule, type ClassTable, type CssVarTable, type CssVarValue, type InteractiveState, type Unsupported } from "./table.ts";
 import { evaluate, evaluateLength, substituteVars, type VarLookup } from "./values.ts";
 
 type Scheme = "light" | "dark";
@@ -196,8 +196,6 @@ class Converter {
   private readonly layers = new Map<string, number>();
   private readonly themeVars = new Map<string, VarDef[]>();
   private readonly propertyDefaults = new Map<string, string>();
-  private readonly rawKeyframes = new Map<string, Item[]>();
-  private readonly keyframes = new Map<string, KeyframeMap>();
   private readonly fontRanges = new Map<string, string>();
   private readonly pending: Pending[] = [];
   private readonly unsupported: Unsupported[] = [];
@@ -223,7 +221,6 @@ class Converter {
     const items = parseCss(css);
     this.registerLayers(items, null);
     this.collect(items, { layer: null, when: {}, blocked: null });
-    this.buildKeyframes();
     this.emit(items, { layer: null, when: {}, blocked: null });
     return { table: this.table(), unsupported: this.unsupported };
   }
@@ -267,7 +264,6 @@ class Converter {
           this.collectRule(":root", item.body, ctx);
           this.collect(item.body, ctx);
         }
-        else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
         else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
         else if (item.name === "media" && item.body !== null) {
           const media = narrow(ctx.when, item.prelude, this.remPx);
@@ -278,11 +274,6 @@ class Converter {
         }
       } else if (item.kind === "rule") this.collectRule(item.selector, item.body, ctx);
     }
-  }
-
-  private collectKeyframes(item: Extract<Item, { kind: "at" }>): void {
-    const name = item.prelude.trim().replace(/^["']|["']$/g, "");
-    if (name !== "" && item.body !== null) this.rawKeyframes.set(name, item.body);
   }
 
   private collectFontFace(body: Item[]): void {
@@ -296,65 +287,6 @@ class Converter {
     if (family && range) {
       const prev = this.fontRanges.get(family);
       this.fontRanges.set(family, prev ? `${prev}, ${range}` : range);
-    }
-  }
-
-  private buildKeyframes(): void {
-    const lookup: VarLookup = (name) => {
-      const defs = this.themeVars.get(name);
-      if (defs !== undefined) {
-        const applicable = defs.filter((def) => (def.scheme === undefined || def.scheme === "light") && def.lang === undefined);
-        const best = applicable.reduce<VarDef | undefined>(
-          (a, b) => (a === undefined || b.rank > a.rank || (b.rank === a.rank && (b.spec > a.spec || (b.spec === a.spec && b.seq > a.seq))) ? b : a),
-          undefined,
-        );
-        if (best !== undefined) return { value: best.value, source: "theme" };
-      }
-      const fallback = this.propertyDefaults.get(name);
-      return fallback === undefined ? undefined : { value: fallback, source: "default" };
-    };
-    const transformPrefix = "transform:";
-    for (const [name, body] of this.rawKeyframes) {
-      const map: KeyframeMap = {};
-      for (const item of inlineSupports(body)) {
-        if (item.kind !== "rule") continue;
-        const stops: string[] = [];
-        for (const rawStop of splitTop(item.selector, ",")) {
-          const lower = rawStop.trim().toLowerCase();
-          if (lower === "from") stops.push("0%");
-          else if (lower === "to") stops.push("100%");
-          else if (/^\d+(?:\.\d+)?%$/.test(lower)) stops.push(lower);
-        }
-        if (stops.length === 0) continue;
-        const result = emptyResult();
-        for (const decl of inlineSupports(item.body)) {
-          if (decl.kind !== "decl" || decl.property.startsWith("--")) continue;
-          convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, inKeyframe: true }, result, () => {});
-        }
-        const transformParts: Record<string, string | number>[] = [];
-        for (const key of TRANSFORM_KEYS) {
-          if (!(key in result.style)) continue;
-          const val = result.style[key];
-          if (val !== null && val !== undefined) transformParts.push({ [key.slice(transformPrefix.length)]: val as string | number });
-          delete result.style[key];
-        }
-        if (transformParts.length > 0) {
-          const existing = Array.isArray(result.style.transform) ? (result.style.transform as Record<string, string | number>[]) : [];
-          result.style.transform = [...transformParts, ...existing];
-        }
-        if ("visibility" in result.style) {
-          const vis = result.style.visibility;
-          delete result.style.visibility;
-          if (vis === "hidden" || vis === "collapse") result.style.opacity = 0;
-        }
-        const block: KeyframeBlock = {};
-        for (const [key, val] of Object.entries(result.style)) {
-          if (val !== null && val !== undefined) block[key] = val as KeyframePropValue;
-        }
-        if (Object.keys(block).length === 0) continue;
-        for (const stop of stops) map[stop] = { ...map[stop], ...block };
-      }
-      if (Object.keys(map).length > 0) this.keyframes.set(name, map);
     }
   }
 
@@ -637,13 +569,12 @@ class Converter {
       return fallback === undefined ? undefined : { value: fallback, source: "default" };
     };
     const result = emptyResult();
-    const hasKeyframe = (name: string) => this.keyframes.has(name);
     for (const decl of decls) {
       if (placeholder) {
-        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
+        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
         else this.report(className, decl.property, `::placeholder only supports color on native (not ${decl.property})`);
       } else {
-        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
+        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
       }
     }
     if (this.continuousCorners && result.style.borderCurve === undefined) {
@@ -756,35 +687,21 @@ class Converter {
   private table(): ClassTable {
     const sorted = [...this.pending].sort((a, b) => a.rank - b.rank || a.spec - b.spec || a.seq - b.seq);
     const classes = new Map<string, ClassRule[]>();
-    const referencedKeyframes = new Set<string>();
-    const recordKf = (val: StyleValue | null | undefined) => {
-      if (typeof val === "string" && val.startsWith("@kf:")) referencedKeyframes.add(val.slice(4));
-      else if (Array.isArray(val)) {
-        for (const item of val) if (typeof item === "string" && item.startsWith("@kf:")) referencedKeyframes.add(item.slice(4));
-      }
-    };
     let order = 0;
     let last = "";
     for (const { className, rank, spec, seq, rule } of sorted) {
       const key = `${rank}:${spec}:${seq}`;
       if (key !== last) order++;
       last = key;
-      recordKf(rule.style.animationName);
       const rules = classes.get(className) ?? [];
       rules.push({ order, ...rule });
       classes.set(className, rules);
-    }
-    const keyframes: Record<string, KeyframeMap> = {};
-    for (const name of [...referencedKeyframes].sort()) {
-      const map = this.keyframes.get(name);
-      if (map !== undefined) keyframes[name] = map;
     }
     const vars = this.skipVars ? undefined : this.buildVars();
     const fontRanges = this.fontRanges.size > 0 ? Object.fromEntries([...this.fontRanges.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : undefined;
     return {
       version: 1,
       classes: Object.fromEntries(classes),
-      ...(Object.keys(keyframes).length > 0 ? { keyframes } : {}),
       ...(vars !== undefined ? { vars } : {}),
       ...(fontRanges !== undefined ? { fontRanges } : {}),
     };

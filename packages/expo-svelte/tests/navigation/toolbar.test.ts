@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseNativeID } from "../../src/runtime/navigation.ts";
+import { parseNativeID } from "../support/nav-native-id.ts";
 import { type FakeNode, ofKind, ofTestID, withInsets, onPlatform, settle, flat, navigationWorld } from "./support/world.ts";
 
 /** The toolbar of a `Screen` (SPEC.md "Toolbar") through the Fabric host. */

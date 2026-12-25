@@ -11,10 +11,6 @@ declare module "react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegis
     directEventTypes?: Record<string, { registrationName?: string }>;
   };
 }
-declare module "react-native/Libraries/Core/registerCallableModule" {
-  const registerCallableModule: (name: string, module: object | (() => object)) => void;
-  export default registerCallableModule;
-}
 declare module "react-native/Libraries/Image/resolveAssetSource" {
   const resolveAssetSource: (source: unknown) => { uri: string; width?: number; height?: number; scale: number } | null | undefined;
   export default resolveAssetSource;
@@ -44,7 +40,6 @@ declare module "react-native/Libraries/Components/Keyboard/Keyboard" {
 }
 declare module "react-native/Libraries/vendor/emitter/EventEmitter" { export interface EventSubscription { remove(): void } }
 declare module "react-native/Libraries/Core/setUpGlobals" {}
-declare module "react-native/Libraries/Core/setUpXHR" {}
 declare module "react-native/Libraries/Utilities/PolyfillFunctions" { export function polyfillGlobal<T>(name: string, getValue: () => T): void; }
 declare module "react-native/Libraries/vendor/core/ErrorUtils" { const ErrorUtils: { setGlobalHandler(handler: (error: unknown, isFatal?: boolean) => void): void }; export default ErrorUtils; }
 declare module "react-native/Libraries/Core/Devtools/parseErrorStack" { export default function parseErrorStack(stack?: string): Array<Record<string, unknown>>; }

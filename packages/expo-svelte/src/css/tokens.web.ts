@@ -89,7 +89,7 @@ export const tokens = {
   },
 };
 
-/** Web shim for `cssVarShared`: returns a lightweight `{ value }` reader without importing Reanimated. */
+/** Web shim for `cssVarShared`: returns a lightweight `{ value }` reader backed by `:root` CSS variables. */
 export function cssVarShared<T extends ResolvedCssVar = string>(name: string, fallback?: T): { value: T } {
   return {
     get value(): T {

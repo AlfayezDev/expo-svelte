@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseNativeID } from "../../src/runtime/navigation.ts";
+import { parseNativeID } from "../support/nav-native-id.ts";
 import { type FakeNode, find, ofKind, ofTestID, withInsets, onPlatform, settle, flat, navigationWorld } from "./support/world.ts";
 
 /** `Screen` through the Fabric host: the tags reach the engine as RCTView nodes carrying the encoded nativeID (SPEC.md "Screen API contract"). */

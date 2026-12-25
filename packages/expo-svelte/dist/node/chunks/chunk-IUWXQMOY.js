@@ -7,7 +7,7 @@ import {
   emptyResult,
   parseCss,
   splitTop
-} from "./chunk-KX3CL2DJ.js";
+} from "./chunk-EWY66OED.js";
 
 // src/lower.ts
 import { parse } from "svelte/compiler";
@@ -25,19 +25,6 @@ var ELEMENT_TAG_PREFIX_RE = /^([a-z][a-z0-9]*)((?::(?:active|disabled|focus|focu
 var SPECIAL_RUNTIME_KEYS = /* @__PURE__ */ new Set([
   "visibility",
   "fontFamily",
-  "transitionProperty",
-  "transitionDuration",
-  "transitionTimingFunction",
-  "transitionDelay",
-  "transitionBehavior",
-  "animationName",
-  "animationDuration",
-  "animationDelay",
-  "animationTimingFunction",
-  "animationIterationCount",
-  "animationDirection",
-  "animationFillMode",
-  "animationPlayState",
   ...RING_KEYS
 ]);
 var TRANSFORM_PREFIX = "transform:";
@@ -162,25 +149,6 @@ function tryBuildStaticStyle(rules) {
   }
   return Object.keys(merged).length > 0 ? merged : null;
 }
-function namespaceRuleKeyframes(rules, scopeId, localKeyframes) {
-  if (!localKeyframes) return [...rules];
-  return rules.map((rule) => {
-    const anim = rule.style.animationName;
-    if (anim === void 0) return rule;
-    const rewrite = (v) => {
-      if (typeof v === "string" && v.startsWith("@kf:") && Object.hasOwn(localKeyframes, v.slice(4))) {
-        return `@kf:${scopeId}:${v.slice(4)}`;
-      }
-      if (Array.isArray(v)) {
-        return v.map((item) => typeof item === "string" && item.startsWith("@kf:") && Object.hasOwn(localKeyframes, item.slice(4)) ? `@kf:${scopeId}:${item.slice(4)}` : item);
-      }
-      return v;
-    };
-    const nextAnim = rewrite(anim);
-    if (nextAnim === anim) return rule;
-    return { ...rule, style: { ...rule.style, animationName: nextAnim } };
-  });
-}
 function compileScopedStyle(rawCss, filename, options = {}) {
   const scopeId = scopeHash(`${filename}\0${rawCss}`);
   const elementTags = /* @__PURE__ */ new Set();
@@ -204,14 +172,13 @@ function compileScopedStyle(rawCss, filename, options = {}) {
     if (staticStyle !== null) {
       staticStyles[name] = staticStyle;
     } else {
-      dynamicClasses[name] = namespaceRuleKeyframes(rules, scopeId, table2.keyframes);
+      dynamicClasses[name] = [...rules];
     }
   }
   const hasDynamic = Object.keys(dynamicClasses).length > 0;
   const dynamicTable = hasDynamic ? {
     version: 1,
-    classes: dynamicClasses,
-    ...table2.keyframes !== void 0 ? { keyframes: table2.keyframes } : {}
+    classes: dynamicClasses
   } : void 0;
   return { scopeId, staticStyles, dynamicTable, elementClasses, classNames, unsupported, usesVars };
 }
@@ -1116,14 +1083,13 @@ var PRESS_HANDLERS = /* @__PURE__ */ new Set(["onPress", "onPressIn", "onPressOu
 function fromPackage(source) {
   return typeof source === "string" && (source === PACKAGE2 || source.startsWith(`${PACKAGE2}/`));
 }
-function collectImports(program, locals, actions) {
+function collectImports(program, locals) {
   for (const statement of program?.body ?? []) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !fromPackage(statement.source?.value)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
       const imported = specifier.imported.name ?? specifier.imported.value;
       if (Object.hasOwn(LOWERED_TAGS, imported)) locals.set(specifier.local.name, imported);
-      if (imported === "gesture" && statement.source?.value === PACKAGE2) actions.add(specifier.local.name);
     }
   }
 }
@@ -1213,9 +1179,8 @@ function lowerWithMap(content, options = {}) {
     return unchanged();
   }
   const locals = /* @__PURE__ */ new Map();
-  const actions = /* @__PURE__ */ new Set();
-  collectImports(ast.instance?.content, locals, actions);
-  collectImports(ast.module?.content, locals, actions);
+  collectImports(ast.instance?.content, locals);
+  collectImports(ast.module?.content, locals);
   const warn = options.warn ?? ((message) => console.warn(message));
   const rawStyleText = hasStyleTag && typeof ast.css?.content?.styles === "string" ? ast.css.content.styles : "";
   let scoped;
@@ -1417,7 +1382,7 @@ function lowerWithMap(content, options = {}) {
       if (attribute.type === "Attribute" && attribute.value === true) {
         edits.push({ start: attribute.end, end: attribute.end, text: "={true}" });
       }
-      if (attribute.type === "UseDirective" && !actions.has(attribute.name)) {
+      if (attribute.type === "UseDirective") {
         warn(`${options.filename ?? "component"}: use:${attribute.name} on <${node.name}> is passed to <${tag}> unchanged; native elements do not run DOM actions`);
       }
     }

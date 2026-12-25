@@ -7,6 +7,8 @@
 
 import { NATIVE_DISPLAY } from "./runtime/html-flow.ts";
 
+declare const __DEV__: boolean | undefined;
+
 const LENGTH = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)?$/;
 const EM = /^(-?(?:\d+\.?\d*|\.\d+))em$/;
 const PLAIN = /^(?:-?(?:\d+\.?\d*|\.\d+)%|#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([^)]*\)|[a-z][a-z-]*)$/i;

@@ -143,12 +143,9 @@ export declare function hostKeyEvent(type: "keydown" | "keyup", event: unknown):
  */
 export declare function hostBind(set: (keys: unknown[], value: unknown) => void, get: (keys: unknown[]) => unknown, keys?: unknown[]): (handle: unknown) => void;
 export { hostStyleProps } from "./html-style.js";
-/**
- * Why a node must be committed again. `animation`: what the node's transitions draw changed (`fabric/transitions.ts`), and only in paint (opacity, transforms,
- * colours), so the layout of the committed tree is still right: a layout read (`getBoundingClientRect`) does not commit it first.
- */
-export type Invalidation = "props" | "children" | "text" | "animation";
-/** The host (see `fabric/`) hears every change through this sink. */
+/** Why a node must be committed again. */
+export type Invalidation = "props" | "children" | "text";
+/** The Direct Engine host (`src/direct/`) hears every change through this sink. */
 export declare function setInvalidationSink(sink: ((node: NativeNode, reason: Invalidation) => void) | null): void;
 /** The host hears of a node that is given a transition (Svelte reads `element.inert` when it binds one), and holds its next commit for the animation Svelte starts a microtask later. */
 export declare function setTransitionSink(sink: (() => void) | null): void;
@@ -191,8 +188,6 @@ export type DomState = {
     /** What was written to `node.style` (`overflow`, `position`, `width`, `height`, `transform`), as CSS text. */
     inline: Record<string, string> | null;
     shim: InlineStyle | null;
-    /** The host's record of the animations playing on the node (`fabric/transitions.ts`). */
-    animation: object | null;
 };
 /**
  * `node.style`, as far as Svelte writes it: `overflow` (a transition that clips), and `position`, `width`, `height`, `transform` (`animate:` takes a leaving item out of the flow and

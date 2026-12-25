@@ -73,7 +73,6 @@
     style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;
     onPress?: (event: unknown) => void;
-    animatedProps?: unknown;
     ref?: unknown;
     children?: Snippet;
     [key: string]: unknown;
@@ -109,7 +108,6 @@
     style,
     onclick,
     onPress,
-    animatedProps,
     ref,
     children,
     ...rest
@@ -134,7 +132,7 @@
   });
 
   const needsSvgFallback = $derived.by(() => {
-    if (children !== undefined || animatedProps !== undefined || ref !== undefined || nonScalingStroke) return true;
+    if (children !== undefined || ref !== undefined || nonScalingStroke) return true;
     if (Math.abs(effectiveStrokeWidth - defaultStrokeWidth) > 1e-4) return true;
     const cap = strokeLinecap ?? strokeLinecapAttr;
     if (cap !== undefined && cap !== defaultStrokeLinecap) return true;
@@ -195,7 +193,6 @@
     if (cls !== undefined) out.class = cls;
     if (style !== undefined) out.style = style;
     if (color !== undefined) out.color = color;
-    if (animatedProps !== undefined) out.animatedProps = animatedProps;
     if (ref !== undefined) out.ref = ref;
     if (pressHandler !== undefined) out.onPress = pressHandler;
     out.viewBox = viewBox;

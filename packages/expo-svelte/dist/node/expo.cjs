@@ -1737,7 +1737,9 @@ var withExpoSvelte = (config, options) => {
     const file = (0, import_node_path5.join)(directory, `${headlessPackageName}.kt`);
     await (0, import_promises2.mkdir)(directory, { recursive: true });
     await (0, import_promises2.writeFile)(file, headlessPackageSource(applicationId));
-    await (0, import_promises2.writeFile)((0, import_node_path5.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    if (options?.androidOnDemandViewManagers && Object.keys(options.androidOnDemandViewManagers).length > 0) {
+      await (0, import_promises2.writeFile)((0, import_node_path5.join)(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    }
     return config2;
   }]);
   config = (0, import_config_plugins3.withAndroidManifest)(config, (config2) => {

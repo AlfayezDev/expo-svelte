@@ -202,6 +202,12 @@ export function resetGestureJsStateForTest(): void {
   callbacksById.clear();
 }
 
+/** Active native gesture registration counts for QA churn diagnostics. */
+export function gestureHostStats(): { readonly records: number; readonly handlers: number; readonly eventHandlers: number } {
+  const count = callbacksById.size;
+  return { records: count, handlers: count, eventHandlers: count };
+}
+
 /** Routes native gesture events from `DirectEventRing` or iOS `SvelteGestureModule`. */
 export function dispatchNativeGestureEvent(payload: Record<string, unknown>): boolean {
   const gestureId = typeof payload.gestureId === "number" ? payload.gestureId : 0;

@@ -23,7 +23,8 @@ import {
 } from "../../src/direct/wire-constants.ts";
 import type { DirectRect } from "../../src/direct/host-context.ts";
 import type { DirectDrainedEvent, GlobalDirectEngineJsi } from "../../src/direct/jsi-transport.ts";
-import { encodeNavSpecToNativeId, type NavSpec, type OptColor } from "../../src/nav-spec.ts";
+import { type NavSpec, type OptColor } from "../../src/nav-spec.ts";
+import { encodeNavSpecToNativeId } from "./nav-native-id.ts";
 import { snapshotGlobals } from "./globals.ts";
 
 function resetRuntimeHost(): void {

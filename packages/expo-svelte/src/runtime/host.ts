@@ -334,6 +334,8 @@ export function fabricStats() {
     engineInstalled,
     directEngine: directRuntime !== null,
     waiting: direct?.waiting ?? 0,
+    flushes: direct?.flushes ?? 0,
+    gestures: direct?.gestures ?? null,
     direct,
   };
 }
@@ -352,4 +354,5 @@ export function resetDirectHostForTest(): void {
 
 if (typeof globalThis !== "undefined") {
   (globalThis as { __expoSvelteResetDirectHost?: () => void }).__expoSvelteResetDirectHost = resetDirectHostForTest;
+  (globalThis as { __svelteDirectStats?: typeof fabricStats }).__svelteDirectStats = fabricStats;
 }

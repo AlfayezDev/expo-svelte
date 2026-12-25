@@ -5,7 +5,7 @@
  * - `cssVar(name)`: reactive Svelte read (tracks `colorScheme` and `lang` only when `name` varies on them).
  * - `getCssVar(name)`: non-reactive snapshot read for imperative APIs (`StatusBar`, `expo-system-ui`, callbacks).
  * - `tokens.current`: reactive frozen snapshot of all active tokens for the current `(scheme, lang)`.
- * - `cssVarShared(name)`: lazy singleton Reanimated `SharedValue` per token name; Reanimated loads only if called.
+ * - `cssVarShared(name)`: lazy singleton reactive value box per token name, kept in sync with scheme/lang/HMR.
  */
 import { colorScheme, getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme.ts";
 import { addLangListener, getLang, lang as appLang, matchesLang } from "../lang.ts";

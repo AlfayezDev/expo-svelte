@@ -40,6 +40,12 @@ export interface DirectRuntimeStats {
     readonly atoms: number;
     readonly foreignSlots: number;
     readonly waiting: number;
+    readonly flushes: number;
+    readonly gestures: {
+        readonly records: number;
+        readonly handlers: number;
+        readonly eventHandlers: number;
+    };
 }
 export interface DirectRuntimeController {
     readonly host: DirectHost;

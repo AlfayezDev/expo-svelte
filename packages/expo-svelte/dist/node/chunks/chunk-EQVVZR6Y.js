@@ -1,6 +1,6 @@
 import {
   convertCss
-} from "./chunk-KX3CL2DJ.js";
+} from "./chunk-EWY66OED.js";
 import {
   classesTableFile
 } from "./chunk-N4LYWA6A.js";
@@ -161,7 +161,7 @@ import type Table from "expo-svelte/classes-table";
 
 export default {
   "version": ${JSON.stringify(table.version)},
-${block("classes", lines(table.classes)) || '  "classes": {},\n'}${block("keyframes", lines(table.keyframes ?? {}))}${varsBlock}${block("fontRanges", lines(table.fontRanges ?? {}))}${block("unsupported", lines(table.unsupported ?? {}))}} as typeof Table;
+${block("classes", lines(table.classes)) || '  "classes": {},\n'}${varsBlock}${block("fontRanges", lines(table.fontRanges ?? {}))}${block("unsupported", lines(table.unsupported ?? {}))}} as typeof Table;
 `;
 }
 function unsupportedReasons(unsupported) {

@@ -1,4 +1,4 @@
-import { type Snippet } from "svelte";
+import type { Snippet } from "svelte";
 import type { ViewProps, ViewStyle } from "react-native";
 import type { ClassProps } from "../classes.js";
 type SwipeHandle = {

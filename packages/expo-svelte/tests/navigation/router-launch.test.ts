@@ -1,6 +1,6 @@
 import { expect, jest, test } from "bun:test";
 import { routeFiles } from "../../src/build.ts";
-import { parseNativeID } from "../../src/runtime/navigation.ts";
+import { parseNativeID } from "../support/nav-native-id.ts";
 import { type FakeNode, type TreeRouter, ofKind, withInsets, handlersOf, treeGlobals, pathsOf, paneRouter, tabScreens, navigationWorld, standInRoutes } from "./support/world.ts";
 
 /** The launch link: read once and bounded, opened ahead of the <Router> or by it, and what a restart does with it. */

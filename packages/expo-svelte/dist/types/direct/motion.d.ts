@@ -182,7 +182,7 @@ export declare function flushMotion(): boolean;
 export declare function resetMotionJsStateForTest(): void;
 /** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
 export declare function syncMotionValueMirror(id: number, value: number): void;
-/** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
+/** Routes a `motionFinish` event from `DirectEventRing` (value anims and keyframe tracks). */
 export declare function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number, finishedAtMs?: number): boolean;
 /** Resolves a Svelte ref (`bind:this`), `<List>`, or raw numeric tag to a native view tag (`-1` if unmounted). */
 export declare function resolveMotionTag(ref: MotionTargetRef): number;
@@ -206,12 +206,6 @@ export declare function motionMax(a: MotionNode, b: MotionNode): MotionDerived;
 export declare function motionClamp(source: MotionNode, minVal: number, maxVal: number): MotionDerived;
 export declare function motionStep(source: MotionNode, threshold: number, highValue?: number): MotionDerived;
 export declare function motionAbs(source: MotionNode): MotionDerived;
-/** Derived sticky-pin scroll offset (`MotionGraphCore::evalScrollSticky`). */
-export declare function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived;
-/** Derived hide-on-scroll header/bar offset (`MotionGraphCore::kOpScrollHide`). */
-export declare function motionScrollHide(source: MotionNode, heightDp: number, thresholdDp?: number, hideUp?: boolean): MotionDerived;
-/** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
-export declare function motionScrollThreshold(source: MotionNode, thresholdDp: number, hysteresisDp: number, onChange: (above: boolean) => void): MotionDerived;
 export interface MotionKeyframeTracks {
     readonly opacities?: readonly number[] | null;
     readonly transforms?: readonly number[] | null;

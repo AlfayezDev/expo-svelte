@@ -706,7 +706,9 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     const file = join(directory, `${headlessPackageName}.kt`);
     await mkdir(directory, { recursive: true });
     await writeFile(file, headlessPackageSource(applicationId));
-    await writeFile(join(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    if (options?.androidOnDemandViewManagers && Object.keys(options.androidOnDemandViewManagers).length > 0) {
+      await writeFile(join(directory, `${onDemandPackageName}.kt`), onDemandPackageSource(applicationId));
+    }
     return config;
   }]);
   config = withAndroidManifest(config, (config) => {

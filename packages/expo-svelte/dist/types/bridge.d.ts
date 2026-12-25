@@ -21,8 +21,8 @@ export declare const resolveAssetSource: (source: unknown) => {
     height?: number;
     scale?: number;
 } | null;
-export { parseColorArgb, parseColorRgba } from "./runtime/color-parse.js";
+export { parseColorRgba } from "./runtime/color-parse.js";
 export { flattenStyle } from "./runtime/flatten-style.js";
 export { turboModule } from "./native-modules.js";
-export { registerRasterIconSvgFallback, type RasterIconSvgFallback } from "./components/RasterIcon.svelte";
+export { registerRasterIconSvgFallback } from "./components/RasterIcon.svelte";
 export { clearImageDiskCache, clearImageMemoryCache, prefetchImage, type NativeImagePrefetchCachePolicy, type NativeImagePrefetchOptions, type NativeImageSource, } from "./image-cache.js";

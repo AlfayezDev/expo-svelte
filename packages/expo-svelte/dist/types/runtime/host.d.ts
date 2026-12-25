@@ -91,6 +91,12 @@ export declare function fabricStats(): {
     engineInstalled: boolean;
     directEngine: boolean;
     waiting: number;
+    flushes: number;
+    gestures: {
+        readonly records: number;
+        readonly handlers: number;
+        readonly eventHandlers: number;
+    } | null;
     direct: import("./direct-runtime.js").DirectRuntimeStats | null;
 };
 /** Resets cached singletons in unit tests (`tests/support/direct-host.ts`). */

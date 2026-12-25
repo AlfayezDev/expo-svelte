@@ -13,6 +13,7 @@ import {
   createDefaultDirectHostContext,
   dispatchMotionFinishEvent,
   dispatchNativeGestureEvent,
+  gestureHostStats,
   getMotionBackend,
   isDirectTag,
   slotOf,
@@ -76,6 +77,8 @@ export interface DirectRuntimeStats {
   readonly atoms: number;
   readonly foreignSlots: number;
   readonly waiting: number;
+  readonly flushes: number;
+  readonly gestures: { readonly records: number; readonly handlers: number; readonly eventHandlers: number };
 }
 
 export interface DirectRuntimeController {
@@ -712,6 +715,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         atoms: host.atomPool.size,
         foreignSlots: foreignAdapter?.activeCount() ?? 0,
         waiting: host.waitingRefOpCount,
+        flushes: host.flushes,
+        gestures: gestureHostStats(),
       };
     },
     dispose(): void {

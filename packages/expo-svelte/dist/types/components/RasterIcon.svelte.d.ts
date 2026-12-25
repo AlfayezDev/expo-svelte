@@ -44,7 +44,6 @@ interface Props {
     style?: ImageProps["style"] | string;
     onclick?: (event: unknown) => void;
     onPress?: (event: unknown) => void;
-    animatedProps?: unknown;
     ref?: unknown;
     children?: Snippet;
     [key: string]: unknown;

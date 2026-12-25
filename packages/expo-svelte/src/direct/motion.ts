@@ -220,7 +220,6 @@ interface FinishEntry {
 
 const activeValues = new Map<number, { syncValue(v: number): void; syncFromFinish(seq: number, v: number): void }>();
 const finishCallbacks = new Map<number, FinishEntry>();
-const thresholdCallbacks = new Map<number, (above: boolean) => void>();
 let trackFinishHandler: ((id: number, finished: boolean) => void) | null = null;
 
 export function registerMotionTrackFinishHandler(handler: ((id: number, finished: boolean) => void) | null): void {
@@ -237,7 +236,6 @@ function releaseNodeId(id: number): void {
   if (id > 0 && id < MOTION_MAX_NODES) {
     activeValues.delete(id);
     finishCallbacks.delete(id);
-    thresholdCallbacks.delete(id);
     freeNodeIds.push(id);
   }
 }
@@ -288,7 +286,6 @@ export function resetMotionJsStateForTest(): void {
   nextSeq = 1;
   activeValues.clear();
   finishCallbacks.clear();
-  thresholdCallbacks.clear();
   trackFinishHandler = null;
 }
 
@@ -299,7 +296,7 @@ export function syncMotionValueMirror(id: number, value: number): void {
   }
 }
 
-/** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
+/** Routes a `motionFinish` event from `DirectEventRing` (value anims and keyframe tracks). */
 export function dispatchMotionFinishEvent(
   id: number,
   seq: number,
@@ -307,12 +304,6 @@ export function dispatchMotionFinishEvent(
   value: number,
   finishedAtMs?: number,
 ): boolean {
-  if (seq === MOTION_THRESHOLD_FINISH_SEQ) {
-    const cb = thresholdCallbacks.get(id);
-    if (!cb) return false;
-    cb(finished);
-    return true;
-  }
   if (id >= MOTION_MAX_NODES) {
     if (!trackFinishHandler) return false;
     trackFinishHandler(id, finished);
@@ -675,33 +666,6 @@ export function motionStep(source: MotionNode, threshold: number, highValue = 1)
 
 export function motionAbs(source: MotionNode): MotionDerived {
   return createDerivedNode(MOTION_OP_ABS, source.id, 0, 0, 0);
-}
-
-/** Derived sticky-pin scroll offset (`MotionGraphCore::evalScrollSticky`). */
-export function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived {
-  return createDerivedNode(MOTION_OP_SCROLL_STICKY, source.id, 0, startDp, endDp ?? Number.NaN);
-}
-
-/** Derived hide-on-scroll header/bar offset (`MotionGraphCore::kOpScrollHide`). */
-export function motionScrollHide(
-  source: MotionNode,
-  heightDp: number,
-  thresholdDp = 8,
-  hideUp = true,
-): MotionDerived {
-  return createDerivedNode(MOTION_OP_SCROLL_HIDE, source.id, 0, heightDp, thresholdDp, undefined, undefined, hideUp ? 1 : 0);
-}
-
-/** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
-export function motionScrollThreshold(
-  source: MotionNode,
-  thresholdDp: number,
-  hysteresisDp: number,
-  onChange: (above: boolean) => void,
-): MotionDerived {
-  const node = createDerivedNode(MOTION_OP_SCROLL_THRESHOLD, source.id, 0, thresholdDp, hysteresisDp);
-  if (node.id > 0) thresholdCallbacks.set(node.id, onChange);
-  return node;
 }
 
 export interface MotionKeyframeTracks {

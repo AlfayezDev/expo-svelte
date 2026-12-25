@@ -55,11 +55,7 @@ export type Spec = {
     backwards: boolean;
     /** Nothing to draw: no keyframe has a property that can be played. */
     empty: boolean;
-    /** Every track has the same value in every keyframe: the animation holds a state for its length and moves nothing. */
-    constant: boolean;
 };
-/** Whether playing the spec changes layout (a length, a discrete value such as `position`), not only paint (opacity, transforms, colours). */
-export declare function affectsLayout(spec: Spec): boolean;
 export type Warn = (key: string, message: string) => void;
 /** Reads `keyframes` and `options` as a `Spec`. Properties that cannot be played are reported through `warn` and left out. */
 export declare function parseKeyframes(keyframes: readonly Keyframe[], options: AnimationOptions, report: Warn): Spec;
@@ -68,14 +64,6 @@ export declare function parseKeyframes(keyframes: readonly Keyframe[], options: 
  * backwards, and after the end nothing unless it is forwards, as a Web Animation does. Runs on the UI runtime and on the JS thread.
  */
 export declare function sampleSpec(spec: Spec, progress: number, out: Record<string, unknown>): void;
-/**
- * The values to write when an animation that wrote `spec` is cancelled, so the view goes back to what the node's own style says: opacity, transform and the origin to the style's (or the
- * defaults), and every other key to the style's value. Every key the animation wrote is in it: an animation cancelled in the middle (a `slide` turned around) has left lengths and colours
- * at values of its own. A key the node has no value for is `null`, never `undefined`: Reanimated's JSI conversion drops `undefined` and the registry then keeps what the animation wrote
- * (a `height` pinned half way), while `null` resets the prop. A colour cannot be `null` (it throws in the colour processor): the node's own, or `transparent` for `backgroundColor`;
- * another colour the node has no value for has no neutral one and is left out (it is released with the registry, `forgetAnimatedValues`).
- */
-export declare function restoreValues(spec: Spec, natural: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /** Whether the spec writes a transform. */
 export declare const hasTransform: (spec: Spec) => boolean;
 export {};

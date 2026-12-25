@@ -32,10 +32,10 @@ export const resolveAssetSource: (
   source: unknown,
 ) => { uri?: string; width?: number; height?: number; scale?: number } | null = _resolveAssetSource as never;
 
-export { parseColorArgb, parseColorRgba } from "./runtime/color-parse.ts";
+export { parseColorRgba } from "./runtime/color-parse.ts";
 export { flattenStyle } from "./runtime/flatten-style.ts";
 export { turboModule } from "./native-modules.ts";
-export { registerRasterIconSvgFallback, type RasterIconSvgFallback } from "./components/RasterIcon.svelte";
+export { registerRasterIconSvgFallback } from "./components/RasterIcon.svelte";
 export {
   clearImageDiskCache,
   clearImageMemoryCache,

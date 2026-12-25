@@ -487,7 +487,7 @@ export class DirectHost {
     if (rec) {
       const surf = this.surfaces.get(rec.surfaceId);
       if (!surf) return;
-      if (reason === "props" || reason === "animation") {
+      if (reason === "props") {
         rec.propsDirty = true;
         // An inline HTML text element changing `display` (e.g. `hidden` <-> `inline`) can enter or leave its parent's coalesced text run.
         if (rec.kind === Kind.Text && node.peekProps().nativeHtml === "inline") {
@@ -888,6 +888,11 @@ export class DirectHost {
       this.notifyLayoutHandlers(surf.surfaceId);
       this.notifyResizeObservers();
     }
+  }
+
+  /** Number of committed batches submitted to `DirectEngineCore`. */
+  get flushes(): number {
+    return this.txSeq - 1;
   }
 
   /** Flushes all dirty surfaces synchronously. */

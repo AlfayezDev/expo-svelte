@@ -115,8 +115,8 @@ function byTestId(rootTag: number, testID: string): FakeNode {
   return found;
 }
 
-describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynamic min/max/clamp", () => {
-  test("Tailwind 4.3.5 conversion, Reanimated normalizer compatibility, visibility cascade, and ring composition", async () => {
+describe("#157 CSS properties, rings, corners, and dynamic min/max/clamp", () => {
+  test("Tailwind 4.3.5 conversion, web-only transition/animation no-ops, visibility cascade, and ring composition", async () => {
     const css = await compileTailwind(
       `
 @import "tailwindcss";
@@ -145,10 +145,6 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
 
     const { table, unsupported } = convertCss(css);
     expect(unsupported).toEqual([]);
-
-    // Only referenced @keyframes are emitted (unused-kf is pruned).
-    expect(Object.keys(table.keyframes ?? {}).sort()).toEqual(["bounce", "ping", "pulse", "spin"]);
-    expect(table.keyframes?.["unused-kf"]).toBeUndefined();
 
     // `continuousCorners: true` adds borderCurve: "continuous" automatically on non-zero borderRadius classes.
     const withContinuous = convertCss(css, { continuousCorners: true });
@@ -189,37 +185,17 @@ describe("#157 CSS properties, Reanimated CSS motion, rings, corners, and dynami
     const clearedRing = resolveClasses("ring-2 !ring-0 shadow-md") as Record<string, unknown>;
     expect(clearedRing.boxShadow).toBe("0px 4px 6px -1px rgba(0, 0, 0, 0.1), 0px 2px 4px -2px rgba(0, 0, 0, 0.1)");
 
-    // Stray `duration-200 ease-out`, `transition-none`, and `animate-none` strip all CSS animation/transition keys.
+    // Web-only CSS transition/animation classes convert cleanly without unsupported warnings and emit no dead runtime style keys.
     expect(resolveClasses("duration-200 ease-out")).toBeUndefined();
     expect(resolveClasses("transition-transform duration-120 transition-none")).toBeUndefined();
+    expect(resolveClasses("transition-transform duration-120 ease-out")).toBeUndefined();
+    expect(resolveClasses("step-ease")).toBeUndefined();
+    expect(resolveClasses("lin-ease")).toBeUndefined();
     expect(resolveClasses("animate-none")).toBeUndefined();
-    expect(resolveClasses("animate-spin !animate-none")).toBeUndefined();
-
-    // Active transition hydrates parametrized cubic-bezier / steps / linear easings with stable identity.
-    const tr = resolveClasses("transition-transform duration-120 ease-out") as Record<string, unknown>;
-    expect(tr.transitionProperty).toBe("transform");
-    expect(tr.transitionDuration).toBe("120ms");
-    expect(tr.transitionTimingFunction).toBeDefined();
-    expect(resolveClasses("transition-transform duration-120 ease-out")).toBe(tr);
-
-    const stepStyle = resolveClasses("step-ease") as Record<string, unknown>;
-    expect(stepStyle.transitionTimingFunction).toBeDefined();
-
-    const linStyle = resolveClasses("lin-ease") as Record<string, unknown>;
-    expect(linStyle.transitionTimingFunction).toBeDefined();
-
-    // Animations resolve deduplicated `@kf:*` objects.
-    for (const cls of ["animate-spin", "animate-pulse", "animate-bounce", "animate-ping"]) {
-      const anim = resolveClasses(cls) as Record<string, unknown>;
-      const kf = anim.animationName as Record<string, Record<string, unknown>>;
-      expect(typeof kf).toBe("object");
-      expect(Object.keys(kf).length).toBeGreaterThan(0);
-      expect((resolveClasses(cls) as Record<string, unknown>).animationName).toBe(kf);
-    }
-    // `animate-bounce` 50% keyframe has `transform: []` (not null) and distinct JSON strings for its two cubic-bezier stops!
-    const bounceKf = (resolveClasses("animate-bounce") as Record<string, unknown>).animationName as Record<string, Record<string, unknown>>;
-    expect(bounceKf["50%"]?.transform).toEqual([]);
-    expect(JSON.stringify(bounceKf["0%"]?.animationTimingFunction)).not.toBe(JSON.stringify(bounceKf["50%"]?.animationTimingFunction));
+    expect(resolveClasses("animate-spin")).toBeUndefined();
+    expect(resolveClasses("animate-pulse")).toBeUndefined();
+    expect(resolveClasses("animate-bounce")).toBeUndefined();
+    expect(resolveClasses("animate-ping")).toBeUndefined();
   });
 
   test("mounted Fabric host resolves dynamic min/max/clamp reactively and resolves currentColor in ring/outline", async () => {

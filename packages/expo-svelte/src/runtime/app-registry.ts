@@ -52,7 +52,8 @@ export function setSurfaceProps(appKey: string, parameters: Parameters<Runnable>
 }
 
 export function unmountApplicationComponentAtRootTag(rootTag: number): void {
-  (globalThis as { __svelteFabricStop?: (rootTag: number) => void }).__svelteFabricStop?.(rootTag);
+  const scope = globalThis as { __svelteSurfaceStop?: (rootTag: number) => void; __svelteFabricStop?: (rootTag: number) => void };
+  (scope.__svelteSurfaceStop ?? scope.__svelteFabricStop)?.(rootTag);
 }
 
 /** A headless task: code that runs without a screen, started by native code (`startHeadlessTask`) under `taskKey`. As React Native's. */

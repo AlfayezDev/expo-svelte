@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyInlineStyle, computedStyleOf, effectiveStyle, entriesToOps, parseLength, parseOrigin, parseTransform, transformRect, transformToCss } from "../../src/runtime/dom-style.ts";
-import { parseKeyframes, restoreValues, sampleSpec, type Keyframe, type Spec } from "../../src/runtime/keyframes.ts";
+import { parseKeyframes, sampleSpec, type Keyframe, type Spec } from "../../src/runtime/keyframes.ts";
 
 // Svelte's keyframes (what `element.animate` receives) as tracks, and the sampling of tracks: opacity, every transform form, px lengths, colours, what is dropped.
 const spec = (keyframes: Keyframe[], options = { duration: 100, fill: "forwards" as const }) => {
@@ -57,7 +57,6 @@ test("opacity and px lengths become number tracks, sampled linearly between the 
   const { parsed, warnings } = spec([{ opacity: "0", height: "0px" }, { opacity: "0.5", height: "20px" }, { opacity: "1", height: "40px" }]);
   expect(warnings).toEqual([]);
   expect(parsed.empty).toBe(false);
-  expect(parsed.constant).toBe(false);
   expect(parsed.keys.sort()).toEqual(["height", "opacity"]);
   expect(parsed.scalars.find((track) => track.key === "opacity")?.values).toEqual([0, 0.5, 1]);
   expect(at(parsed, 0)).toEqual({ opacity: 0, height: 0 });
@@ -140,9 +139,8 @@ test("a property that is missing from a keyframe takes the nearest keyframe's va
   expect(parsed.scalars.find((track) => track.key === "height")?.values).toEqual([10, 10, 30]);
 });
 
-test("a hold (every keyframe the same) is constant; no keyframes, or none that can be drawn, is empty", () => {
+test("no keyframes, or none that can be drawn, is empty", () => {
   const hold = spec([{ opacity: "0", transform: "translate(0px, 20px)" }, { opacity: "0", transform: "translate(0px, 20px)" }], { duration: 300, fill: "forwards" });
-  expect(hold.parsed.constant).toBe(true);
   expect(hold.parsed.empty).toBe(false);
   expect(hold.parsed.total).toBe(300);
   expect(spec([]).parsed.empty).toBe(true);
@@ -166,23 +164,6 @@ test("fill and delay: nothing before the delay, nothing after the end, unless th
   // a hold of no length with a forwards fill draws its keyframe at once, and a single keyframe is a constant
   const instant = spec([{ opacity: "0.3" }], { duration: 0, fill: "forwards" }).parsed;
   expect(at(instant, 1)).toEqual({ opacity: 0.3 });
-});
-
-test("restoring a cancelled animation gives the node's own values back: every key it wrote, reset (null, never undefined) when the node has none", () => {
-  const { parsed } = spec([{ opacity: 0, transform: "scale(0)", height: "0px", paddingTop: "0px", borderTopWidth: "0px", backgroundColor: "#000000", transformOrigin: "top left" }, { opacity: 1, transform: "scale(1)", height: "10px", paddingTop: "4px", borderTopWidth: "1px", backgroundColor: "#ffffff", transformOrigin: "top left" }]);
-  // Reanimated's JSI conversion drops an `undefined`, so a key the node has no value for is `null`; a colour cannot be (the colour processor throws): `transparent` for a background.
-  const bare = restoreValues(parsed, {});
-  expect(bare).toEqual({ opacity: 1, transform: [], height: null, paddingTop: null, borderTopWidth: null, backgroundColor: "transparent", transformOrigin: "50% 50%" });
-  expect(Object.values(bare).includes(undefined)).toBe(false);
-  expect(restoreValues(parsed, { opacity: 0.8, transform: [{ rotate: "10deg" }], height: 40, paddingTop: 3, borderTopWidth: 2, backgroundColor: "red", transformOrigin: "center" })).toEqual({
-    opacity: 0.8, transform: [{ rotate: "10deg" }], height: 40, paddingTop: 3, borderTopWidth: 2, backgroundColor: "red", transformOrigin: "center",
-  });
-  // every key of the spec is in it
-  expect(Object.keys(bare).sort()).toEqual([...parsed.keys].sort());
-  // a colour the node has no value for and that has no neutral one is left out, not written as undefined or null
-  const text = spec([{ color: "#000000", borderTopColor: "#000000" }, { color: "#ffffff", borderTopColor: "#ffffff" }]).parsed;
-  expect(restoreValues(text, {})).toEqual({});
-  expect(restoreValues(text, { color: "#123456" })).toEqual({ color: "#123456" });
 });
 
 test("colours are blended premultiplied by their alpha, as CSS does: transparent to red is half red at the half, not a pink", () => {

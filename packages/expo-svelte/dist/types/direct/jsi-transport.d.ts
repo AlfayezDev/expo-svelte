@@ -27,22 +27,18 @@ export interface GlobalDirectEngineJsi {
     getTelemetry?(): DirectEngineTelemetry | null;
     resetTelemetry?(): void;
 }
-/** Air-gapped motion backend interface (Android JSI or iOS `SvelteMotion` Expo module). */
+/** Air-gapped motion backend interface installed on Direct Engine JSI (`globalThis.__svelteDirectEngine`). */
 export interface DirectMotionBackend {
     motionBatch(ints: Int32Array, floats: Float32Array): boolean;
     getBoundingClientRect?(tag: number, includeTransform?: boolean): DirectRect | null;
 }
-/** Air-gapped gesture backend interface (Android JSI or iOS `SvelteGesture` Expo module). */
+/** Air-gapped gesture backend interface installed on Direct Engine JSI (`globalThis.__svelteDirectEngine`). */
 export interface DirectGestureBackend {
     gestureBatch(ints: Int32Array, floats: Float32Array): boolean;
 }
-/** Registers a platform-native Motion Graph backend (e.g. iOS `SvelteMotionModule`) without coupling `src/direct/` to Fabric/Expo. */
-export declare function registerMotionBackend(backend: DirectMotionBackend | null): void;
-/** Registers a platform-native Gesture Arena backend (e.g. iOS `SvelteGestureModule`) without coupling `src/direct/` to Fabric/Expo. */
-export declare function registerGestureBackend(backend: DirectGestureBackend | null): void;
-/** Returns the active native Motion Graph backend (Android Direct JSI or registered iOS backend), else `null`. */
+/** Returns the active native Motion Graph backend (`__svelteDirectEngine`), else `null`. */
 export declare function getMotionBackend(): DirectMotionBackend | null;
-/** Returns the active native Gesture Arena backend (Android Direct JSI or registered iOS backend), else `null`. */
+/** Returns the active native Gesture Arena backend (`__svelteDirectEngine`), else `null`. */
 export declare function getGestureBackend(): DirectGestureBackend | null;
 export interface JsiDirectTransportHooks {
     readonly holdMounts?: () => void;

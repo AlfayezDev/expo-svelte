@@ -10,7 +10,7 @@
  */
 import { convertCss } from "./convert.ts";
 import { splitTop } from "./split.ts";
-import { RING_KEYS, TRANSFORM_KEYS, type ClassRule, type ClassTable, type KeyframeMap, type StyleValue, type Unsupported } from "./table.ts";
+import { RING_KEYS, TRANSFORM_KEYS, type ClassRule, type ClassTable, type Unsupported } from "./table.ts";
 
 export type ScopedStyleResult = {
   scopeId: string;
@@ -42,19 +42,6 @@ const ELEMENT_TAG_PREFIX_RE = /^([a-z][a-z0-9]*)((?::(?:active|disabled|focus|fo
 const SPECIAL_RUNTIME_KEYS = new Set<string>([
   "visibility",
   "fontFamily",
-  "transitionProperty",
-  "transitionDuration",
-  "transitionTimingFunction",
-  "transitionDelay",
-  "transitionBehavior",
-  "animationName",
-  "animationDuration",
-  "animationDelay",
-  "animationTimingFunction",
-  "animationIterationCount",
-  "animationDirection",
-  "animationFillMode",
-  "animationPlayState",
   ...RING_KEYS,
 ]);
 const TRANSFORM_PREFIX = "transform:";
@@ -194,27 +181,6 @@ function tryBuildStaticStyle(rules: readonly ClassRule[]): Record<string, unknow
   return Object.keys(merged).length > 0 ? merged : null;
 }
 
-/** Prefixes `@kf:<name>` refs inside scoped rules with `scopeId` so component-local `@keyframes` never collide globally. */
-function namespaceRuleKeyframes(rules: readonly ClassRule[], scopeId: string, localKeyframes: Record<string, KeyframeMap> | undefined): ClassRule[] {
-  if (!localKeyframes) return [...rules];
-  return rules.map((rule) => {
-    const anim = rule.style.animationName;
-    if (anim === undefined) return rule;
-    const rewrite = (v: StyleValue | null): StyleValue | null => {
-      if (typeof v === "string" && v.startsWith("@kf:") && Object.hasOwn(localKeyframes, v.slice(4))) {
-        return `@kf:${scopeId}:${v.slice(4)}`;
-      }
-      if (Array.isArray(v)) {
-        return v.map((item) => (typeof item === "string" && item.startsWith("@kf:") && Object.hasOwn(localKeyframes, item.slice(4)) ? `@kf:${scopeId}:${item.slice(4)}` : item)) as StyleValue;
-      }
-      return v;
-    };
-    const nextAnim = rewrite(anim);
-    if (nextAnim === anim) return rule;
-    return { ...rule, style: { ...rule.style, animationName: nextAnim } };
-  });
-}
-
 export function compileScopedStyle(
   rawCss: string,
   filename: string,
@@ -245,7 +211,7 @@ export function compileScopedStyle(
     if (staticStyle !== null) {
       staticStyles[name] = staticStyle;
     } else {
-      dynamicClasses[name] = namespaceRuleKeyframes(rules, scopeId, table.keyframes);
+      dynamicClasses[name] = [...rules];
     }
   }
 
@@ -254,7 +220,6 @@ export function compileScopedStyle(
     ? {
         version: 1,
         classes: dynamicClasses,
-        ...(table.keyframes !== undefined ? { keyframes: table.keyframes } : {}),
       }
     : undefined;
 

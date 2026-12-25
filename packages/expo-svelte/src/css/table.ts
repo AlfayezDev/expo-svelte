@@ -7,22 +7,7 @@
  * all its classes that apply, merged in `order` (the cascade: a later rule wins), then `dynamic` resolved against the device.
  */
 
-/** Serialized parametrized CSS timing function hydrated at runtime into a Reanimated-compatible easing object with `.normalize()`. */
-export type CssEasingSpec =
-  | { readonly __easing: "cubicBezier"; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }
-  | { readonly __easing: "steps"; readonly stepsNumber: number; readonly modifier: "jump-start" | "jump-end" | "jump-none" | "jump-both" | "start" | "end" }
-  | { readonly __easing: "linear"; readonly points: readonly (number | readonly [number, string])[] };
-
-export type KeyframePropValue =
-  | string
-  | number
-  | CssEasingSpec
-  | readonly (string | number | CssEasingSpec | Record<string, string | number>)[];
-
-export type KeyframeBlock = Record<string, KeyframePropValue>;
-export type KeyframeMap = Record<string, KeyframeBlock>;
-
-/** A resolved CSS custom property value exported for JS and Reanimated worklets. */
+/** A resolved CSS custom property value exported for JS reads (`cssVar`, `getCssVar`, `tokens`). */
 export type CssVarValue = string | number | DynamicValue;
 
 /** Pre-resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties. */
@@ -51,8 +36,13 @@ export type FilterEntry =
   | { readonly sepia: number }
   | { readonly dropShadow: DropShadowFilter };
 
-/** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword/keyframe ref), a list, filter entry, or an easing descriptor. */
-export type StyleValue = KeyframePropValue | KeyframeMap | FilterEntry | DropShadowFilter | readonly (KeyframePropValue | KeyframeMap | FilterEntry | DropShadowFilter)[];
+/** A value a style key takes in React Native: a number (dp), a string (colour/percentage/keyword), a list, or a filter entry. */
+export type StyleValue =
+  | string
+  | number
+  | FilterEntry
+  | DropShadowFilter
+  | readonly (string | number | Record<string, string | number> | FilterEntry | DropShadowFilter)[];
 
 /** A value only the device knows: an inset of the safe area, a share of the window, a physical hairline multiple, a linear sum of device terms, or a min/max/clamp tree. */
 export type DynamicValue =
@@ -169,8 +159,6 @@ export type ClassTable = {
   version: 1;
   /** By class name as written in markup (`p-4`, `md:p-10`, `bg-sky-500/50`, `card`): unescaped. */
   classes: Record<string, readonly ClassRule[]>;
-  /** Deduplicated `@keyframes` definitions referenced by `animationName: "@kf:<name>"`. Absent when empty. */
-  keyframes?: Record<string, KeyframeMap>;
   /** Resolved `:root` / `.dark` / `@theme` / `:root[lang="..."]` CSS custom properties (`cssVar` / `cssVarShared`). Absent when empty. */
   vars?: CssVarTable;
   /** Optional `@font-face` `unicode-range` specs keyed by font-family name for script-based multi-font fallbacks. Absent when empty. */

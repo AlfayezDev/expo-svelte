@@ -379,13 +379,10 @@ export function hostBind(set: (keys: unknown[], value: unknown) => void, get: (k
 export { hostStyleProps } from "./html-style.ts";
 
 
-/**
- * Why a node must be committed again. `animation`: what the node's transitions draw changed (`fabric/transitions.ts`), and only in paint (opacity, transforms,
- * colours), so the layout of the committed tree is still right: a layout read (`getBoundingClientRect`) does not commit it first.
- */
-export type Invalidation = "props" | "children" | "text" | "animation";
+/** Why a node must be committed again. */
+export type Invalidation = "props" | "children" | "text";
 let invalidationSink: ((node: NativeNode, reason: Invalidation) => void) | null = null;
-/** The host (see `fabric/`) hears every change through this sink. */
+/** The Direct Engine host (`src/direct/`) hears every change through this sink. */
 export function setInvalidationSink(sink: ((node: NativeNode, reason: Invalidation) => void) | null): void { invalidationSink = sink; }
 let transitionSink: (() => void) | null = null;
 /** The host hears of a node that is given a transition (Svelte reads `element.inert` when it binds one), and holds its next commit for the animation Svelte starts a microtask later. */
@@ -440,8 +437,6 @@ export type DomState = {
   /** What was written to `node.style` (`overflow`, `position`, `width`, `height`, `transform`), as CSS text. */
   inline: Record<string, string> | null;
   shim: InlineStyle | null;
-  /** The host's record of the animations playing on the node (`fabric/transitions.ts`). */
-  animation: object | null;
 };
 
 /**
@@ -612,7 +607,7 @@ export class NativeNode {
 
   /** The node's DOM state, made at the first use. */
   domState(): DomState {
-    this.dom ??= { inline: null, shim: null, animation: null };
+    this.dom ??= { inline: null, shim: null };
     return this.dom;
   }
 

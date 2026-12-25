@@ -38,6 +38,7 @@ export function createFabricApp(App: Component<never>, props: Record<string, unk
   registry().registerRunnable(appKey, (parameters: { rootTag: number; initialProps?: Record<string, unknown> }) => {
     launchSurface(parameters.rootTag, parameters.initialProps);
   });
+  (globalThis as { __svelteSurfaceStop?: (rootTag: number) => void; __svelteFabricStop?: (rootTag: number) => void }).__svelteSurfaceStop = stopApplication;
   (globalThis as { __svelteFabricStop?: (rootTag: number) => void }).__svelteFabricStop = stopApplication;
 }
 mark("fabric");

@@ -21,7 +21,7 @@ import {
   tryEngineAnimate,
 } from "../../../src/runtime/engine-animator.ts";
 import type { NativeAnimation } from "../../../src/renderer.ts";
-import { decodeRecords, navigationProps } from "../../../src/runtime/navigation.ts";
+import { decodeRecords, navigationProps } from "../../support/nav-native-id.ts";
 import { Pressability, type PressEvent } from "../../../src/runtime/pressability.ts";
 import { createResponder } from "../../../src/runtime/responder.ts";
 import { parseColorArgb } from "../../../src/runtime/color-parse.ts";

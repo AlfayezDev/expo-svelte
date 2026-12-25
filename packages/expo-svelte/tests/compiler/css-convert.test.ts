@@ -635,8 +635,8 @@ test("Tailwind's own element rules and theme variables make no entries and no wa
   expect(unsupported.some((entry) => entry.className.startsWith(":") || entry.className.startsWith("["))).toBe(false);
 });
 
-test("a class whose every declaration is unsupported has no entry; one with some supported ones keeps those", () => {
-  expect(table.classes.transition).toBeDefined();
+test("a class whose every declaration is unsupported or a web-only motion no-op has no entry; one with some supported ones keeps those", () => {
+  expect(table.classes.transition).toBeUndefined();
   expect(unsupportedFor("transition")).toEqual([]);
   const mixed = convert(".x { color: red; cursor: pointer; float: left }");
   expect(ruleOf("x", mixed.table).style).toEqual({ color: "#ff0000" });

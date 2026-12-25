@@ -1933,318 +1933,27 @@ handlers["stroke-width"] = (d, text) => {
   if ("dynamic" in len) d.setDynamic("strokeWidth", len.dynamic);
   else d.set("strokeWidth", len.value);
 };
-var PREDEFINED_EASINGS = /* @__PURE__ */ new Set(["linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end"]);
-var STEP_MODIFIERS = /* @__PURE__ */ new Set(["jump-start", "jump-end", "jump-none", "jump-both", "start", "end"]);
-function parseTimeMs(text) {
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(ms|s)?$/i.exec(text.trim());
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n)) return null;
-  const unit = (m[2] ?? "").toLowerCase();
-  if (unit === "" && n !== 0) return null;
-  const ms = unit === "s" ? clean(n * 1e3) : clean(n);
-  return `${ms}ms`;
+var ignoreWebMotion = () => {
+};
+for (const prop of [
+  "transition",
+  "transition-property",
+  "transition-duration",
+  "transition-delay",
+  "transition-timing-function",
+  "transition-behavior",
+  "animation",
+  "animation-name",
+  "animation-duration",
+  "animation-delay",
+  "animation-timing-function",
+  "animation-iteration-count",
+  "animation-direction",
+  "animation-fill-mode",
+  "animation-play-state"
+]) {
+  handlers[prop] = ignoreWebMotion;
 }
-function parseTimingFunction(text) {
-  const trimmed = text.trim();
-  const lower = trimmed.toLowerCase();
-  if (PREDEFINED_EASINGS.has(lower)) return lower;
-  const cb = /^cubic-bezier\(\s*([^)]+)\s*\)$/i.exec(trimmed);
-  if (cb) {
-    const nums = splitTop(cb[1], ",").map((p) => Number(p.trim()));
-    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return null;
-    const [x1, y1, x2, y2] = nums;
-    if (x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1) return null;
-    return { __easing: "cubicBezier", x1, y1, x2, y2 };
-  }
-  const st = /^steps\(\s*([^)]+)\s*\)$/i.exec(trimmed);
-  if (st) {
-    const parts = splitTop(st[1], ",").map((p) => p.trim());
-    if (parts.length < 1 || parts.length > 2) return null;
-    const stepsNumber = Number(parts[0]);
-    const modifier = (parts[1] ?? "jump-end").toLowerCase();
-    if (!Number.isInteger(stepsNumber) || stepsNumber <= 0 || !STEP_MODIFIERS.has(modifier)) return null;
-    return { __easing: "steps", stepsNumber, modifier };
-  }
-  const lin = /^linear\(\s*([^)]+)\s*\)$/i.exec(trimmed);
-  if (lin) {
-    const points = [];
-    for (const part of splitTop(lin[1], ",")) {
-      const toks = splitTop(part.trim(), " ");
-      const y = Number(toks[0]);
-      if (!Number.isFinite(y)) return null;
-      if (toks.length === 1) points.push(y);
-      else if (toks.length === 2 && /%$/.test(toks[1])) points.push([y, toks[1]]);
-      else return null;
-    }
-    return points.length > 0 ? { __easing: "linear", points } : null;
-  }
-  return null;
-}
-var TRANSITION_PROP_MAP = {
-  all: ["all"],
-  none: ["none"],
-  opacity: ["opacity"],
-  color: ["color"],
-  "background-color": ["backgroundColor"],
-  "box-shadow": ["boxShadow"],
-  filter: ["filter"],
-  transform: ["transform"],
-  translate: ["transform"],
-  scale: ["transform"],
-  rotate: ["transform"],
-  width: ["width"],
-  height: ["height"],
-  "min-width": ["minWidth"],
-  "max-width": ["maxWidth"],
-  "min-height": ["minHeight"],
-  "max-height": ["maxHeight"],
-  top: ["top"],
-  right: ["right"],
-  bottom: ["bottom"],
-  left: ["left"],
-  inset: ["top", "right", "bottom", "left"],
-  "border-color": ["borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "borderStartColor", "borderEndColor"],
-  "border-top-color": ["borderTopColor"],
-  "border-right-color": ["borderRightColor"],
-  "border-bottom-color": ["borderBottomColor"],
-  "border-left-color": ["borderLeftColor"],
-  "border-width": ["borderWidth", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"],
-  "border-radius": ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"],
-  "outline-color": ["outlineColor"],
-  "outline-width": ["outlineWidth"],
-  "outline-offset": ["outlineOffset"],
-  padding: ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"],
-  margin: ["marginTop", "marginRight", "marginBottom", "marginLeft"],
-  gap: ["rowGap", "columnGap"],
-  "font-size": ["fontSize"],
-  "letter-spacing": ["letterSpacing"],
-  "line-height": ["lineHeight"],
-  flex: ["flexGrow", "flexShrink", "flexBasis"],
-  "flex-grow": ["flexGrow"],
-  "flex-shrink": ["flexShrink"],
-  "flex-basis": ["flexBasis"],
-  "z-index": ["zIndex"]
-};
-function mapTransitionProps(list) {
-  const out = [];
-  for (const part of splitTop(list, ",")) {
-    const key = part.trim().toLowerCase();
-    if (key === "") continue;
-    const mapped = own(TRANSITION_PROP_MAP, key);
-    if (mapped !== void 0) {
-      for (const rnKey of mapped) if (!out.includes(rnKey)) out.push(rnKey);
-    }
-  }
-  return out;
-}
-handlers["transition-property"] = (d, text) => {
-  const mapped = mapTransitionProps(text);
-  if (mapped.length === 0) return d.fail(`transition-property: ${text} has no supported React Native properties`);
-  d.set("transitionProperty", mapped.length === 1 ? mapped[0] : mapped);
-};
-handlers["transition-duration"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p) => p !== null);
-  if (parsed.length === 0) return d.fail(`transition-duration: ${text} is not a valid time`);
-  d.set("transitionDuration", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["transition-delay"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p) => p !== null);
-  if (parsed.length === 0) return d.fail(`transition-delay: ${text} is not a valid time`);
-  d.set("transitionDelay", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["transition-timing-function"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimingFunction(p));
-  if (parsed.length === 0 || parsed.some((p) => p === null)) return d.fail(`transition-timing-function: ${text} is not supported`);
-  d.set("transitionTimingFunction", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["transition-behavior"] = (d, text) => {
-  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
-  if (vals.length === 0 || vals.some((v) => v !== "normal" && v !== "allow-discrete")) return d.fail(`transition-behavior: ${text} is not supported`);
-  d.set("transitionBehavior", vals.length === 1 ? vals[0] : vals);
-};
-handlers.transition = (d, text) => {
-  if (text.trim().toLowerCase() === "none") {
-    d.set("transitionProperty", "none");
-    return;
-  }
-  const props = [];
-  const durations = [];
-  const timings = [];
-  const delays = [];
-  for (const item of splitTop(text, ",")) {
-    let propList = ["all"];
-    let dur;
-    let del;
-    let timing;
-    let unknownProp = false;
-    for (const token of splitTop(item, " ")) {
-      const time = parseTimeMs(token);
-      if (time !== null) {
-        if (dur === void 0) dur = time;
-        else if (del === void 0) del = time;
-        continue;
-      }
-      const ease = parseTimingFunction(token);
-      if (ease !== null) {
-        timing = ease;
-        continue;
-      }
-      const lower = token.toLowerCase();
-      if (lower === "normal" || lower === "allow-discrete") continue;
-      const mapped = own(TRANSITION_PROP_MAP, lower);
-      if (mapped !== void 0) propList = mapped;
-      else unknownProp = true;
-    }
-    if (unknownProp && propList[0] === "all") continue;
-    for (const rnProp of propList) {
-      props.push(rnProp);
-      durations.push(dur ?? "0ms");
-      timings.push(timing ?? "ease");
-      delays.push(del ?? "0ms");
-    }
-  }
-  if (props.length === 0) return d.fail(`transition: ${text} has no supported React Native properties`);
-  d.set("transitionProperty", props.length === 1 ? props[0] : props);
-  d.set("transitionDuration", durations.length === 1 ? durations[0] : durations);
-  d.set("transitionTimingFunction", timings.length === 1 ? timings[0] : timings);
-  if (delays.some((del) => del !== "0ms")) d.set("transitionDelay", delays.length === 1 ? delays[0] : delays);
-};
-var ANIMATION_DIRECTIONS = /* @__PURE__ */ new Set(["normal", "reverse", "alternate", "alternate-reverse"]);
-var ANIMATION_FILL_MODES = /* @__PURE__ */ new Set(["none", "forwards", "backwards", "both"]);
-var ANIMATION_PLAY_STATES = /* @__PURE__ */ new Set(["running", "paused"]);
-function keyframeRef(d, name) {
-  const trimmed = name.trim();
-  if (trimmed.toLowerCase() === "none") return "none";
-  if (d.env.hasKeyframe && !d.env.hasKeyframe(trimmed)) return null;
-  return `@kf:${trimmed}`;
-}
-handlers["animation-name"] = (d, text) => {
-  const names = splitTop(text, ",").map((p) => keyframeRef(d, p));
-  if (names.length === 0 || names.some((n) => n === null)) return d.fail(`animation-name: @keyframes ${text} is not defined`);
-  d.set("animationName", names.length === 1 ? names[0] : names);
-};
-handlers["animation-duration"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p) => p !== null);
-  if (parsed.length === 0) return d.fail(`animation-duration: ${text} is not a valid time`);
-  d.set("animationDuration", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["animation-delay"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimeMs(p)).filter((p) => p !== null);
-  if (parsed.length === 0) return d.fail(`animation-delay: ${text} is not a valid time`);
-  d.set("animationDelay", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["animation-timing-function"] = (d, text) => {
-  const parsed = splitTop(text, ",").map((p) => parseTimingFunction(p));
-  if (parsed.length === 0 || parsed.some((p) => p === null)) return d.fail(`animation-timing-function: ${text} is not supported`);
-  d.set("animationTimingFunction", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["animation-iteration-count"] = (d, text) => {
-  const parsed = [];
-  for (const part of splitTop(text, ",")) {
-    const lower = part.trim().toLowerCase();
-    if (lower === "infinite") parsed.push("infinite");
-    else {
-      const n = Number(lower);
-      if (!Number.isFinite(n) || n < 0) return d.fail(`animation-iteration-count: ${part} is invalid`);
-      parsed.push(n);
-    }
-  }
-  d.set("animationIterationCount", parsed.length === 1 ? parsed[0] : parsed);
-};
-handlers["animation-direction"] = (d, text) => {
-  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
-  if (vals.length === 0 || vals.some((v) => !ANIMATION_DIRECTIONS.has(v))) return d.fail(`animation-direction: ${text} is not supported`);
-  d.set("animationDirection", vals.length === 1 ? vals[0] : vals);
-};
-handlers["animation-fill-mode"] = (d, text) => {
-  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
-  if (vals.length === 0 || vals.some((v) => !ANIMATION_FILL_MODES.has(v))) return d.fail(`animation-fill-mode: ${text} is not supported`);
-  d.set("animationFillMode", vals.length === 1 ? vals[0] : vals);
-};
-handlers["animation-play-state"] = (d, text) => {
-  const vals = splitTop(text.toLowerCase(), ",").map((v) => v.trim());
-  if (vals.length === 0 || vals.some((v) => !ANIMATION_PLAY_STATES.has(v))) return d.fail(`animation-play-state: ${text} is not supported`);
-  d.set("animationPlayState", vals.length === 1 ? vals[0] : vals);
-};
-handlers.animation = (d, text) => {
-  if (text.trim().toLowerCase() === "none") {
-    d.set("animationName", "none");
-    return;
-  }
-  const names = [];
-  const durations = [];
-  const timings = [];
-  const delays = [];
-  const iterations = [];
-  const directions = [];
-  const fillModes = [];
-  const playStates = [];
-  for (const item of splitTop(text, ",")) {
-    let name;
-    let dur;
-    let del;
-    let timing;
-    let iter;
-    let dir;
-    let fill;
-    let play;
-    for (const token of splitTop(item, " ")) {
-      const time = parseTimeMs(token);
-      if (time !== null) {
-        if (dur === void 0) dur = time;
-        else if (del === void 0) del = time;
-        continue;
-      }
-      const ease = parseTimingFunction(token);
-      if (ease !== null) {
-        timing = ease;
-        continue;
-      }
-      const lower = token.toLowerCase();
-      if (lower === "infinite") {
-        iter = "infinite";
-        continue;
-      }
-      if (/^(?:\d+\.?\d*|\.\d+)$/.test(lower)) {
-        iter = Number(lower);
-        continue;
-      }
-      if (ANIMATION_DIRECTIONS.has(lower)) {
-        dir = lower;
-        continue;
-      }
-      if (ANIMATION_FILL_MODES.has(lower)) {
-        fill = lower;
-        continue;
-      }
-      if (ANIMATION_PLAY_STATES.has(lower)) {
-        play = lower;
-        continue;
-      }
-      name = token;
-    }
-    if (name === void 0) return d.fail(`animation: missing keyframe name in ${item}`);
-    const ref = keyframeRef(d, name);
-    if (ref === null) return d.fail(`animation: @keyframes ${name} is not defined`);
-    names.push(ref);
-    durations.push(dur ?? "0ms");
-    timings.push(timing ?? "ease");
-    delays.push(del ?? "0ms");
-    iterations.push(iter ?? 1);
-    directions.push(dir ?? "normal");
-    fillModes.push(fill ?? "none");
-    playStates.push(play ?? "running");
-  }
-  d.set("animationName", names.length === 1 ? names[0] : names);
-  d.set("animationDuration", durations.length === 1 ? durations[0] : durations);
-  d.set("animationTimingFunction", timings.length === 1 ? timings[0] : timings);
-  if (delays.some((v) => v !== "0ms")) d.set("animationDelay", delays.length === 1 ? delays[0] : delays);
-  if (iterations.some((v) => v !== 1)) d.set("animationIterationCount", iterations.length === 1 ? iterations[0] : iterations);
-  if (directions.some((v) => v !== "normal")) d.set("animationDirection", directions.length === 1 ? directions[0] : directions);
-  if (fillModes.some((v) => v !== "none")) d.set("animationFillMode", fillModes.length === 1 ? fillModes[0] : fillModes);
-  if (playStates.some((v) => v !== "running")) d.set("animationPlayState", playStates.length === 1 ? playStates[0] : playStates);
-};
 function components(d, text) {
   const out = [];
   for (const part of splitTop(text, " ")) {
@@ -2673,12 +2382,8 @@ function parseTransformList(d, text) {
 }
 handlers.transform = (d, text) => {
   if (text.trim().toLowerCase() === "none") {
-    if (d.env.inKeyframe) {
-      d.set("transform", []);
-    } else {
-      for (const key of TRANSFORM_KEYS) d.set(key, null);
-      d.set("transform", null);
-    }
+    for (const key of TRANSFORM_KEYS) d.set(key, null);
+    d.set("transform", null);
     return;
   }
   const parsed = parseTransformList(d, text);
@@ -2908,8 +2613,6 @@ var Converter = class {
   layers = /* @__PURE__ */ new Map();
   themeVars = /* @__PURE__ */ new Map();
   propertyDefaults = /* @__PURE__ */ new Map();
-  rawKeyframes = /* @__PURE__ */ new Map();
-  keyframes = /* @__PURE__ */ new Map();
   fontRanges = /* @__PURE__ */ new Map();
   pending = [];
   unsupported = [];
@@ -2932,7 +2635,6 @@ var Converter = class {
     const items = parseCss(css);
     this.registerLayers(items, null);
     this.collect(items, { layer: null, when: {}, blocked: null });
-    this.buildKeyframes();
     this.emit(items, { layer: null, when: {}, blocked: null });
     return { table: this.table(), unsupported: this.unsupported };
   }
@@ -2969,8 +2671,7 @@ var Converter = class {
         else if (item.name === "theme" && item.body !== null) {
           this.collectRule(":root", item.body, ctx);
           this.collect(item.body, ctx);
-        } else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
-        else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
+        } else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
         else if (item.name === "media" && item.body !== null) {
           const media = narrow(ctx.when, item.prelude, this.remPx);
           if (!("error" in media) && media.when !== null) this.collect(item.body, { ...ctx, when: media.when });
@@ -2979,10 +2680,6 @@ var Converter = class {
         }
       } else if (item.kind === "rule") this.collectRule(item.selector, item.body, ctx);
     }
-  }
-  collectKeyframes(item) {
-    const name = item.prelude.trim().replace(/^["']|["']$/g, "");
-    if (name !== "" && item.body !== null) this.rawKeyframes.set(name, item.body);
   }
   collectFontFace(body) {
     let family;
@@ -2995,65 +2692,6 @@ var Converter = class {
     if (family && range) {
       const prev = this.fontRanges.get(family);
       this.fontRanges.set(family, prev ? `${prev}, ${range}` : range);
-    }
-  }
-  buildKeyframes() {
-    const lookup = (name) => {
-      const defs = this.themeVars.get(name);
-      if (defs !== void 0) {
-        const applicable = defs.filter((def) => (def.scheme === void 0 || def.scheme === "light") && def.lang === void 0);
-        const best = applicable.reduce(
-          (a, b) => a === void 0 || b.rank > a.rank || b.rank === a.rank && (b.spec > a.spec || b.spec === a.spec && b.seq > a.seq) ? b : a,
-          void 0
-        );
-        if (best !== void 0) return { value: best.value, source: "theme" };
-      }
-      const fallback = this.propertyDefaults.get(name);
-      return fallback === void 0 ? void 0 : { value: fallback, source: "default" };
-    };
-    const transformPrefix = "transform:";
-    for (const [name, body] of this.rawKeyframes) {
-      const map = {};
-      for (const item of inlineSupports(body)) {
-        if (item.kind !== "rule") continue;
-        const stops = [];
-        for (const rawStop of splitTop(item.selector, ",")) {
-          const lower = rawStop.trim().toLowerCase();
-          if (lower === "from") stops.push("0%");
-          else if (lower === "to") stops.push("100%");
-          else if (/^\d+(?:\.\d+)?%$/.test(lower)) stops.push(lower);
-        }
-        if (stops.length === 0) continue;
-        const result = emptyResult();
-        for (const decl of inlineSupports(item.body)) {
-          if (decl.kind !== "decl" || decl.property.startsWith("--")) continue;
-          convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, inKeyframe: true }, result, () => {
-          });
-        }
-        const transformParts = [];
-        for (const key of TRANSFORM_KEYS) {
-          if (!(key in result.style)) continue;
-          const val = result.style[key];
-          if (val !== null && val !== void 0) transformParts.push({ [key.slice(transformPrefix.length)]: val });
-          delete result.style[key];
-        }
-        if (transformParts.length > 0) {
-          const existing = Array.isArray(result.style.transform) ? result.style.transform : [];
-          result.style.transform = [...transformParts, ...existing];
-        }
-        if ("visibility" in result.style) {
-          const vis = result.style.visibility;
-          delete result.style.visibility;
-          if (vis === "hidden" || vis === "collapse") result.style.opacity = 0;
-        }
-        const block = {};
-        for (const [key, val] of Object.entries(result.style)) {
-          if (val !== null && val !== void 0) block[key] = val;
-        }
-        if (Object.keys(block).length === 0) continue;
-        for (const stop of stops) map[stop] = { ...map[stop], ...block };
-      }
-      if (Object.keys(map).length > 0) this.keyframes.set(name, map);
     }
   }
   collectProperty(item) {
@@ -3298,13 +2936,12 @@ var Converter = class {
       return fallback === void 0 ? void 0 : { value: fallback, source: "default" };
     };
     const result = emptyResult();
-    const hasKeyframe = (name) => this.keyframes.has(name);
     for (const decl of decls) {
       if (placeholder) {
-        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
+        if (decl.property === "color") convertDeclaration("placeholder-text-color", decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
         else this.report(className, decl.property, `::placeholder only supports color on native (not ${decl.property})`);
       } else {
-        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup, hasKeyframe }, result, (property, reason) => this.report(className, property, reason));
+        convertDeclaration(decl.property, decl.value, { remPx: this.remPx, lookup }, result, (property, reason) => this.report(className, property, reason));
       }
     }
     if (this.continuousCorners && result.style.borderCurve === void 0) {
@@ -3412,35 +3049,21 @@ var Converter = class {
   table() {
     const sorted = [...this.pending].sort((a, b) => a.rank - b.rank || a.spec - b.spec || a.seq - b.seq);
     const classes = /* @__PURE__ */ new Map();
-    const referencedKeyframes = /* @__PURE__ */ new Set();
-    const recordKf = (val) => {
-      if (typeof val === "string" && val.startsWith("@kf:")) referencedKeyframes.add(val.slice(4));
-      else if (Array.isArray(val)) {
-        for (const item of val) if (typeof item === "string" && item.startsWith("@kf:")) referencedKeyframes.add(item.slice(4));
-      }
-    };
     let order = 0;
     let last = "";
     for (const { className, rank, spec, seq, rule } of sorted) {
       const key = `${rank}:${spec}:${seq}`;
       if (key !== last) order++;
       last = key;
-      recordKf(rule.style.animationName);
       const rules = classes.get(className) ?? [];
       rules.push({ order, ...rule });
       classes.set(className, rules);
-    }
-    const keyframes = {};
-    for (const name of [...referencedKeyframes].sort()) {
-      const map = this.keyframes.get(name);
-      if (map !== void 0) keyframes[name] = map;
     }
     const vars = this.skipVars ? void 0 : this.buildVars();
     const fontRanges = this.fontRanges.size > 0 ? Object.fromEntries([...this.fontRanges.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : void 0;
     return {
       version: 1,
       classes: Object.fromEntries(classes),
-      ...Object.keys(keyframes).length > 0 ? { keyframes } : {},
       ...vars !== void 0 ? { vars } : {},
       ...fontRanges !== void 0 ? { fontRanges } : {}
     };

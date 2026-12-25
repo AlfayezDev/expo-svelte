@@ -129,9 +129,4 @@ export declare function normalizeNavSpec(tagName: string, attrs: Readonly<Record
 export declare function sheetStyle(detents: readonly Detent[], available: number | undefined): Record<string, unknown>;
 /** Layout box styles owned by navigation tags (identical across Android Direct Engine and iOS Fabric). */
 export declare function navLayoutStyle(tagName: string, attrs: Readonly<Record<string, unknown>>): Record<string, unknown>;
-/**
- * Encodes a canonical `NavSpec` into the iOS `nativeID="svelte:..."` wire format
- * (consumed by `ExpoSvelteID.cpp` and verified differentially against Android `NavBinaryWire`).
- */
-export declare function encodeNavSpecToNativeId(spec: NavSpec): string;
 export {};

@@ -51,14 +51,13 @@ function fromPackage(source: unknown): boolean {
   return typeof source === "string" && (source === PACKAGE || source.startsWith(`${PACKAGE}/`));
 }
 
-function collectImports(program: Node | null | undefined, locals: Map<string, string>, actions: Set<string>) {
+function collectImports(program: Node | null | undefined, locals: Map<string, string>) {
   for (const statement of program?.body ?? []) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !fromPackage(statement.source?.value)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
       const imported = specifier.imported.name ?? specifier.imported.value;
       if (Object.hasOwn(LOWERED_TAGS, imported)) locals.set(specifier.local.name, imported);
-      if (imported === "gesture" && statement.source?.value === PACKAGE) actions.add(specifier.local.name);
     }
   }
 }
@@ -195,9 +194,8 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
     return unchanged();
   }
   const locals = new Map<string, string>();
-  const actions = new Set<string>();
-  collectImports(ast.instance?.content, locals, actions);
-  collectImports(ast.module?.content, locals, actions);
+  collectImports(ast.instance?.content, locals);
+  collectImports(ast.module?.content, locals);
   const warn = options.warn ?? ((message: string) => console.warn(message));
   const rawStyleText = hasStyleTag && typeof ast.css?.content?.styles === "string" ? (ast.css.content.styles as string) : "";
   let scoped: ScopedStyleResult | undefined;
@@ -428,8 +426,8 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
       if (attribute.type === "Attribute" && attribute.value === true) {
         edits.push({ start: attribute.end, end: attribute.end, text: "={true}" });
       }
-      // `transition:`, `in:`, `out:` and `animate:` stay as they are: the host tag plays them (`fabric/transitions.ts`). An action other than `use:gesture` is passed on unchanged, but nothing runs it against a DOM.
-      if (attribute.type === "UseDirective" && !actions.has(attribute.name)) {
+      // `transition:`, `in:`, `out:` and `animate:` stay as they are: the host tag plays them (`runtime/engine-animator.ts`). Actions are passed on unchanged, but nothing runs them against a DOM.
+      if (attribute.type === "UseDirective") {
         warn(`${options.filename ?? "component"}: use:${attribute.name} on <${node.name}> is passed to <${tag}> unchanged; native elements do not run DOM actions`);
       }
     }

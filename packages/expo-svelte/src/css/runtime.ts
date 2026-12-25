@@ -19,7 +19,7 @@ import { subscribeInsets } from "../runtime/insets.ts";
 import { lang as appLang, matchesLang } from "../lang.ts";
 import { Dimensions, PixelRatio, Platform } from "../platform.ts";
 import { readReducedMotion } from "../reduced-motion.ts";
-import { composeFilterSlots, RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type CssEasingSpec, type DynamicValue, type InteractiveState, type KeyframeBlock, type KeyframeMap } from "./table.ts";
+import { composeFilterSlots, RING_KEYS, TRANSFORM_KEYS, type AttrPredicate, type ClassRule, type ClassTable, type DynamicValue, type InteractiveState } from "./table.ts";
 
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -93,153 +93,8 @@ let table: ClassTable = { version: 1, classes: {} };
 let empty = true;
 const scopedTables = new Map<string, ClassTable>();
 const analyses = new Map<string, Analysis>();
-const hydratedKeyframes = new Map<string, KeyframeMap>();
 const SCOPED_PREFIX = "__sc:";
 const SCOPED_ORDER_OFFSET = 1_000_000;
-
-// --- Reanimated CSS easing & keyframe hydration (cached per table/variant for O(1) shallowEqual) -----------------------------
-
-function isEasingSpec(value: unknown): value is CssEasingSpec {
-  return value !== null && typeof value === "object" && "__easing" in value;
-}
-
-function normalizeSteps(stepsNumber: number, modifier: Extract<CssEasingSpec, { __easing: "steps" }>["modifier"]) {
-  if (modifier === "jump-none" && stepsNumber === 1) return "linear" as const;
-  const points: { x: number; y: number }[] = [];
-  if (modifier === "jump-start" || modifier === "start") {
-    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: (i + 1) / stepsNumber });
-  } else if (modifier === "jump-both") {
-    const div = stepsNumber + 1;
-    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: (i + 1) / div });
-    points.push({ x: 1, y: 1 });
-  } else if (modifier === "jump-none") {
-    const div = stepsNumber - 1;
-    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: i / div });
-  } else {
-    for (let i = 0; i < stepsNumber; i++) points.push({ x: i / stepsNumber, y: i / stepsNumber });
-    points.push({ x: 1, y: 1 });
-  }
-  return { name: "steps" as const, points };
-}
-
-function extrapolateLinear(x: number, p1: { x: number; y: number }, p2: { x: number; y: number }): number {
-  if (p1.x === p2.x) return x <= p1.x ? p1.y : p2.y;
-  return p1.y + ((p2.y - p1.y) / (p2.x - p1.x)) * (x - p1.x);
-}
-
-function normalizeLinear(rawPoints: readonly (number | readonly [number, string])[]) {
-  const result: { x?: number; y: number }[] = [];
-  for (let i = 0; i < rawPoints.length; i++) {
-    const pt = rawPoints[i]!;
-    if (Array.isArray(pt)) {
-      const pct = Number.parseFloat(pt[1]) / 100;
-      result.push({ x: pct, y: pt[0] });
-    } else {
-      result.push({ y: pt as number });
-    }
-  }
-  if (result.length === 0) return { name: "linear" as const, points: [] as { x: number; y: number }[] };
-  if (result[0]!.x === undefined) result[0]!.x = 0;
-  if (result[result.length - 1]!.x === undefined) result[result.length - 1]!.x = 1;
-  let maxX = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < result.length; i++) {
-    const x = result[i]!.x;
-    if (x !== undefined) {
-      if (x < maxX) result[i]!.x = maxX;
-      else maxX = x;
-    }
-  }
-  let prevX = result[0]!.x as number;
-  let missing = 0;
-  for (let i = 1; i < result.length; i++) {
-    const x = result[i]!.x;
-    if (x === undefined) {
-      missing++;
-      continue;
-    }
-    if (missing > 0) {
-      const span = x - prevX;
-      for (let j = 0; j < missing; j++) result[i - missing + j]!.x = prevX + (span * (j + 1)) / (missing + 1);
-    }
-    prevX = x;
-    missing = 0;
-  }
-  const points = result as { x: number; y: number }[];
-  if (points.length >= 2) {
-    if (points[0]!.x > 0) points.unshift({ x: 0, y: extrapolateLinear(0, points[0]!, points[1]!) });
-    if (points[points.length - 1]!.x < 1) {
-      points.push({ x: 1, y: extrapolateLinear(1, points[points.length - 2]!, points[points.length - 1]!) });
-    }
-  }
-  return { name: "linear" as const, points };
-}
-
-/**
- * Hydrates a serialized `CssEasingSpec` into a frozen object satisfying Reanimated's `ParametrizedTimingFunction` protocol:
- * enumerable parameter keys (so `CSSAnimationsManager`'s `JSON.stringify` cache never collides) plus a non-enumerable `.normalize()`.
- */
-function hydrateEasing(spec: CssEasingSpec): object {
-  if (spec.__easing === "cubicBezier") {
-    const { x1, y1, x2, y2 } = spec;
-    const obj = { x1, y1, x2, y2 };
-    Object.defineProperties(obj, {
-      normalize: { value: () => ({ name: "cubicBezier", x1, y1, x2, y2 }) },
-      toString: { value: () => `cubicBezier(${x1}, ${y1}, ${x2}, ${y2})` },
-    });
-    return Object.freeze(obj);
-  }
-  if (spec.__easing === "steps") {
-    const { stepsNumber, modifier } = spec;
-    const obj = { stepsNumber, modifier };
-    Object.defineProperties(obj, {
-      normalize: { value: () => normalizeSteps(stepsNumber, modifier) },
-      toString: { value: () => `steps(${stepsNumber}, ${modifier})` },
-    });
-    return Object.freeze(obj);
-  }
-  const points = spec.points;
-  const obj = { points };
-  Object.defineProperties(obj, {
-    normalize: { value: () => normalizeLinear(points) },
-    toString: { value: () => `linear(${points.map((p) => (Array.isArray(p) ? `[${p[0]}, "${p[1]}"]` : String(p))).join(", ")})` },
-  });
-  return Object.freeze(obj);
-}
-
-function hydrateTimingValue(value: unknown): unknown {
-  if (isEasingSpec(value)) return hydrateEasing(value);
-  if (Array.isArray(value) && value.some(isEasingSpec)) return value.map((item) => (isEasingSpec(item) ? hydrateEasing(item) : item));
-  return value;
-}
-
-function resolveKeyframeRef(ref: unknown): unknown {
-  if (typeof ref !== "string" || !ref.startsWith("@kf:")) return ref;
-  const key = ref.slice(4);
-  const cached = hydratedKeyframes.get(key);
-  if (cached !== undefined) return cached;
-  let raw: KeyframeMap | undefined;
-  const colon = key.indexOf(":");
-  if (colon > 0) {
-    const scopeId = key.slice(0, colon);
-    const name = key.slice(colon + 1);
-    raw = scopedTables.get(scopeId)?.keyframes?.[name];
-  }
-  raw ??= table.keyframes?.[key];
-  if (raw === undefined) return "none";
-  const hydrated: KeyframeMap = {};
-  for (const stop in raw) {
-    const src = raw[stop] as KeyframeBlock;
-    const next: KeyframeBlock = { ...src };
-    if ("animationTimingFunction" in next) next.animationTimingFunction = hydrateTimingValue(next.animationTimingFunction) as KeyframeBlock[string];
-    hydrated[stop] = Object.freeze(next);
-  }
-  const frozen = Object.freeze(hydrated);
-  hydratedKeyframes.set(key, frozen);
-  return frozen;
-}
-
-const TRANSITION_KEYS = ["transitionProperty", "transitionDuration", "transitionTimingFunction", "transitionDelay", "transitionBehavior"] as const;
-const ANIMATION_KEYS = ["animationName", "animationDuration", "animationDelay", "animationTimingFunction", "animationIterationCount", "animationDirection", "animationFillMode", "animationPlayState"] as const;
 
 // --- Dynamic length evaluation (`min`/`max`/`clamp` + multi-device `calc`) ---------------------------------------------------
 
@@ -394,7 +249,6 @@ export function registerScopedTable(scopeId: string, scoped: ClassTable): void {
   scopedTables.set(scopeId, scoped);
   if (replacing) {
     analyses.clear();
-    hydratedKeyframes.clear();
     for (const update of [...tableListeners]) update();
   }
 }
@@ -403,7 +257,6 @@ export function registerScopedTable(scopeId: string, scoped: ClassTable): void {
 export function unregisterScopedTable(scopeId: string): void {
   if (!scopedTables.delete(scopeId)) return;
   analyses.clear();
-  hydratedKeyframes.clear();
   for (const update of [...tableListeners]) update();
 }
 
@@ -415,7 +268,6 @@ export function setClassTable(next: ClassTable): void {
   table = next;
   empty = Object.keys(next.classes).length === 0;
   analyses.clear();
-  hydratedKeyframes.clear();
   setFontRanges(next.fontRanges);
   for (const update of [...tableListeners]) update();
   for (const listener of [...tableChangeListeners]) listener();
@@ -603,25 +455,6 @@ function merge(rules: readonly ClassRule[]): Variant {
     style.boxShadow = layers.join(", ");
   }
   composeFilterSlots(style);
-  // Strip orphan transition settings when no `transitionProperty` is active (or `"none"`) so stray `duration-*`/`ease-*` never boot Reanimated.
-  if (style.transitionProperty === undefined || style.transitionProperty === "none") {
-    for (let i = 0; i < TRANSITION_KEYS.length; i++) delete style[TRANSITION_KEYS[i] as string];
-  } else if ("transitionTimingFunction" in style) {
-    style.transitionTimingFunction = hydrateTimingValue(style.transitionTimingFunction);
-  }
-  // Resolve `@kf:<name>` keyframe references and strip `animation*` when `animationName` is absent or `"none"`.
-  if (style.animationName === undefined || style.animationName === "none") {
-    for (let i = 0; i < ANIMATION_KEYS.length; i++) delete style[ANIMATION_KEYS[i] as string];
-  } else {
-    const resolvedName = Array.isArray(style.animationName) ? style.animationName.map(resolveKeyframeRef) : resolveKeyframeRef(style.animationName);
-    const allNone = Array.isArray(resolvedName) ? resolvedName.every((n) => n === "none") : resolvedName === "none";
-    if (allNone) {
-      for (let i = 0; i < ANIMATION_KEYS.length; i++) delete style[ANIMATION_KEYS[i] as string];
-    } else {
-      style.animationName = resolvedName;
-      if ("animationTimingFunction" in style) style.animationTimingFunction = hydrateTimingValue(style.animationTimingFunction);
-    }
-  }
   // CSS's `translate`, `rotate` and `scale` are properties of their own, applied in that order before `transform`: React Native has the one list.
   const transform: Record<string, string | number>[] = [];
   for (const key of TRANSFORM_KEYS) {

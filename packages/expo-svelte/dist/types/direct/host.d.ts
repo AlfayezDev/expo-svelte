@@ -134,6 +134,8 @@ export declare class DirectHost {
     private syncForeignAndReclaim;
     /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
     setModalSize(tag: number, widthDp: number, heightDp: number): void;
+    /** Number of committed batches submitted to `DirectEngineCore`. */
+    get flushes(): number;
     /** Flushes all dirty surfaces synchronously. */
     flushAll(): void;
     /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch (O(dirty)). */

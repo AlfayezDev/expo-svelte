@@ -3,34 +3,8 @@ import type { NavigationState } from "../hmr-state.js";
 import { BACK_BUTTON_WIDTH, SHEET_DEFAULT_DETENTS, SHEET_MAX_DETENTS, SLOT_CENTER, SLOT_LEFT, SLOT_RIGHT, SLOT_SEARCH, SLOT_TOOLBAR_CENTER, TAB_ICON_SIZE, TOOLBAR_METRICS, badgeText, colorToWire, normalizeDetents, sheetStyle } from "../nav-spec.js";
 export { BACK_BUTTON_WIDTH, SHEET_DEFAULT_DETENTS, SHEET_MAX_DETENTS, SLOT_CENTER, SLOT_LEFT, SLOT_RIGHT, SLOT_SEARCH, SLOT_TOOLBAR_CENTER, TAB_ICON_SIZE, TOOLBAR_METRICS, badgeText, colorToWire, normalizeDetents, sheetStyle, };
 /**
- * The navigation tags on the Fabric host. They are plain `RCTView` nodes: the engine tells them apart by `nativeID`
- * and reads their configuration from it, because `RCTView` has no codegen props for them and Fabric keeps no raw
- * props it could rely on. The contract (API, grammar, records, events) is `native/svelte-core/SPEC.md`,
- * "Screen API contract (header, sheet, tabs)"; this module is its executable form: pure encoders, a reference decoder
- * (`decodeRecords`) that native decoders are tested against, and the layout constants JavaScript and native share.
- *
- * `nativeID` = `svelte:<kind>` followed by `;key=value` pairs. Values are `encodeURIComponent` output (so `;`, `=`, `,`
- * and `%` never appear raw); a list is its items encoded and joined by `,`. Keys are unique per kind, unknown keys are
- * ignored by decoders, and a key that is absent means its default. Kinds and keys:
- *
- * - `stack`
- * - `screen`: `a` activityState, `p` presentation, `g` gesture, `s` animation, `b` nativeBack (always present, in this order);
- *   `dt` detents and `di` initial detent index (sheet only), `gr` grabber (`0` off for a sheet, `1` on for a form sheet),
- *   `dm=0` not dismissible, `bd=1` no backdrop (sheet and formSheet);
- *   `ss` status bar style (`l`|`d`), `sx=1` status bar hidden, `nc` navigation bar color, `ns` navigation bar style (`l`|`d`)
- * - `header`: `t` title, `st` subtitle, `bt` backTitle, `l=1` large, `tl=1` translucent, `bk=1` back button, `hs=1` no shadow,
- *   `tc` tint, `bg` background, `sl` slot mask
- * - `header-left`, `header-center`, `header-right`
- * - `header-search`: `ph` placeholder, `v` value, `ec` event count
- * - `tabs`: `sel` selected index, `sc` select count, `tc` tint, `uc` inactive tint, `bg` background, `lb=1` no labels
- * - `tab`: `k` key, `t` title, `ic` icon uri, `is` selected icon uri, `iv=1` icon is a view, `bd` badge text (present and empty = dot), `ds=1` disabled
- * - `tab-icon`
- * - `toolbar`: `hd=1` hidden, `tl=1` translucent, `tc` tint, `bg` background, `sl` slot mask (bit 1 center)
- * - `toolbar-item`: `k` key, `t` title, `ic` icon uri, `iv=1` icon is a view, `bd` badge text (present and empty = dot), `ds=1` disabled, `sp=1` flexible space (a spacer carries no other key)
- * - `toolbar-center`
- *
- * Colors are `rrggbbaa` (8 hex digits). Events are ordinary handlers: the engine emits `top<Name>` on the node's emitter
- * and the host maps it to the `on<Name>` attribute.
+ * Shared navigation context keys, screen option types/merging, and layout metrics used by
+ * `Screen`, `Header`, `Tabs`, and `Toolbar` on Direct Engine (`src/direct/nav-binary.ts`).
  */
 export declare const navigationTags: ReadonlySet<string>;
 /** Context keys shared by the components: the nearest `Screen` (nested screens register into it) and its header geometry. */
@@ -222,30 +196,3 @@ export type ScreenOptions = {
  * `sheet`, ...) merge key by key, and event handlers are chained (`base` first) so neither side loses its callbacks.
  */
 export declare function mergeScreenOptions(base: Readonly<ScreenOptions>, over: Readonly<ScreenOptions>): ScreenOptions;
-type Pair = readonly [key: string, value: string | number | undefined];
-/** `svelte:<kind>` plus the pairs whose value is defined; values are percent-encoded. */
-export declare function encodeNativeID(kind: string, pairs: readonly Pair[]): string;
-/** The parts of a `nativeID`: its kind and its raw (still encoded) values; use `decodeValue` and `decodeList` to read them. */
-export declare function parseNativeID(id: string): {
-    kind: string;
-    pairs: Record<string, string>;
-} | null;
-export declare const decodeValue: (raw: string) => string;
-export declare const decodeList: (raw: string) => string[];
-/** `activityState` 0 detached/inactive, 1 transitioning, 2 active; the other props default as in react-native-screens. */
-export declare function navigationProps(name: string, attributes: Record<string, unknown>): Record<string, unknown>;
-export type NavRecord = {
-    id: number;
-    values: (number | string)[];
-};
-/** Engine view kinds of the navigation tags (10 and 11 predate the screen API). */
-export declare const NAV_KINDS: Record<string, number>;
-/**
- * The prop records a `nativeID` stands for, in the order the batch carries them, as the SPEC tables define them.
- * Strings are the decoded text or -1 when absent, colors are `hasColor` then unsigned `0xAARRGGBB`, flags and enums
- * are their codes, detents are fractions with -1 for `"auto"`. Null for a string that is not a navigation `nativeID`.
- */
-export declare function decodeRecords(nativeID: string): {
-    kind: number;
-    records: NavRecord[];
-} | null;

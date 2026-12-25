@@ -1,6 +1,6 @@
 import { afterEach, jest } from "bun:test";
 import { resolve } from "node:path";
-import { parseNativeID } from "../../../src/runtime/navigation.ts";
+import { parseNativeID } from "../../support/nav-native-id.ts";
 import { fakeHost } from "../../support/fake-host.ts";
 import { type FakeNode, flatten, settle } from "../../support/direct-host.ts";
 import { type RouterBundleOptions, loadRouterApp } from "../../support/router.ts";

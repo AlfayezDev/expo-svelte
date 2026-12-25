@@ -93,6 +93,12 @@ export interface NativeGestureHandle {
 }
 export declare function flushGestures(): boolean;
 export declare function resetGestureJsStateForTest(): void;
+/** Active native gesture registration counts for QA churn diagnostics. */
+export declare function gestureHostStats(): {
+    readonly records: number;
+    readonly handlers: number;
+    readonly eventHandlers: number;
+};
 /** Routes native gesture events from `DirectEventRing` or iOS `SvelteGestureModule`. */
 export declare function dispatchNativeGestureEvent(payload: Record<string, unknown>): boolean;
 export declare function attachPanGesture(target: MotionTargetRef, config: PanGestureConfig): NativeGestureHandle;

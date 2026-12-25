@@ -49,6 +49,8 @@ export function unregisterScopedTable(scopeId: string): void {
   scopedSink?.unregister(scopeId);
 }
 
+declare const __DEV__: boolean | undefined;
+
 const dev = () => typeof __DEV__ !== "undefined" && __DEV__;
 
 export type StateStyleKey = "disabled" | "focus" | "active" | "focus+active";

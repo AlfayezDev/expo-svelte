@@ -11,7 +11,7 @@
  * What cannot be played is dropped with a warning and the rest plays: `filter` (React Native has no filter on a view for `blur`), the SVG stroke properties (`draw`), `matrix()` and the 3D
  * transform functions. `overflow` is not a track: Svelte also writes it to `element.style`, which a node applies for the length of the transition (`NativeNode.style`).
  */
-import { nativeTransform, parseLength, parseTransform, transformOps, type NativeTransform, type Unit } from "./dom-style.ts";
+import { nativeTransform, parseLength, parseTransform, type NativeTransform, type Unit } from "./dom-style.ts";
 
 export type Keyframe = Readonly<Record<string, string | number | null | undefined>>;
 /** What Svelte passes to `element.animate`: `{ duration, fill: "forwards" }`. `delay` and the other fill modes are honoured too. */
@@ -40,16 +40,7 @@ export type Spec = {
   backwards: boolean;
   /** Nothing to draw: no keyframe has a property that can be played. */
   empty: boolean;
-  /** Every track has the same value in every keyframe: the animation holds a state for its length and moves nothing. */
-  constant: boolean;
 };
-
-/** Reports a property or function that cannot be played, once per `key`. */
-const PAINT_ONLY = /^(?:opacity|transform)$|(?:^|[a-z])Color$|^color$/;
-/** Whether playing the spec changes layout (a length, a discrete value such as `position`), not only paint (opacity, transforms, colours). */
-export function affectsLayout(spec: Spec): boolean {
-  return spec.keys.some((key) => !PAINT_ONLY.test(key));
-}
 
 export type Warn = (key: string, message: string) => void;
 
@@ -107,8 +98,6 @@ function fillGaps<T>(values: (T | undefined)[]): T[] | null {
   return values.map((value) => (previous = value === undefined ? previous : value));
 }
 
-const same = (values: readonly unknown[]): boolean => values.every((value) => value === values[0]);
-
 /** Reads `keyframes` and `options` as a `Spec`. Properties that cannot be played are reported through `warn` and left out. */
 export function parseKeyframes(keyframes: readonly Keyframe[], options: AnimationOptions, report: Warn): Spec {
   const told = new Set<string>();
@@ -118,7 +107,7 @@ export function parseKeyframes(keyframes: readonly Keyframe[], options: Animatio
   const fill = options.fill;
   const spec: Spec = {
     frames: Math.max(1, keyframes.length), keys: [], scalars: [], colours: [], discrete: [], ops: null, transform: null, transforms: null,
-    delay, duration, total: delay + duration, forwards: fill === "forwards" || fill === "both", backwards: fill === "backwards" || fill === "both", empty: true, constant: true,
+    delay, duration, total: delay + duration, forwards: fill === "forwards" || fill === "both", backwards: fill === "backwards" || fill === "both", empty: true,
   };
   const names = new Set<string>();
   for (const frame of keyframes) for (const key in frame) if (!META.has(key)) names.add(key);
@@ -133,11 +122,6 @@ export function parseKeyframes(keyframes: readonly Keyframe[], options: Animatio
     else addProperty(spec, key, raw, warn);
   }
   spec.empty = spec.keys.length === 0;
-  spec.constant = spec.scalars.every((track) => same(track.values))
-    && spec.colours.every((track) => track.values.every((channels) => channels.every((value, at) => value === (track.values[0] as number[])[at])))
-    && spec.discrete.every((track) => same(track.values))
-    && (spec.transform === null || spec.transform.every((row) => row.every((value, at) => value === (spec.transform as number[][])[0]?.[at])))
-    && (spec.transforms === null || spec.transforms.every((list) => JSON.stringify(list) === JSON.stringify((spec.transforms as NativeTransform[][])[0])));
   return spec;
 }
 
@@ -192,7 +176,6 @@ function addProperty(spec: Spec, key: string, raw: (string | number | undefined)
  * backwards, and after the end nothing unless it is forwards, as a Web Animation does. Runs on the UI runtime and on the JS thread.
  */
 export function sampleSpec(spec: Spec, progress: number, out: Record<string, unknown>): void {
-  "worklet";
   const time = progress * spec.total;
   let local: number;
   if (time < spec.delay) {
@@ -249,28 +232,6 @@ export function sampleSpec(spec: Spec, progress: number, out: Record<string, unk
     }
     out.transform = entries;
   } else if (spec.transforms !== null) out.transform = spec.transforms[fraction < 0.5 ? index : next];
-}
-
-/**
- * The values to write when an animation that wrote `spec` is cancelled, so the view goes back to what the node's own style says: opacity, transform and the origin to the style's (or the
- * defaults), and every other key to the style's value. Every key the animation wrote is in it: an animation cancelled in the middle (a `slide` turned around) has left lengths and colours
- * at values of its own. A key the node has no value for is `null`, never `undefined`: Reanimated's JSI conversion drops `undefined` and the registry then keeps what the animation wrote
- * (a `height` pinned half way), while `null` resets the prop. A colour cannot be `null` (it throws in the colour processor): the node's own, or `transparent` for `backgroundColor`;
- * another colour the node has no value for has no neutral one and is left out (it is released with the registry, `forgetAnimatedValues`).
- */
-export function restoreValues(spec: Spec, natural: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of spec.keys) {
-    const own = natural[key];
-    if (key === "opacity") out.opacity = typeof own === "number" ? own : 1;
-    else if (key === "transform") out.transform = nativeTransform(transformOps(own));
-    else if (key === "transformOrigin") out.transformOrigin = own ?? "50% 50%";
-    else if (COLOUR_KEY.test(key)) {
-      if (own !== undefined && own !== null) out[key] = own;
-      else if (key === "backgroundColor") out[key] = "transparent";
-    } else out[key] = own ?? null;
-  }
-  return out;
 }
 
 /** Whether the spec writes a transform. */
